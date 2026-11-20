@@ -2350,7 +2350,7 @@ function buildLlmPromptSnapshot(
     event: AgentEvent,
     node: AgentNode,
     interactions: RawInteraction[],
-    reportedRequestMessagesSource: 'langfuse' | 'actrail' | null,
+    reportedRequestMessagesSource: 'langfuse' | 'actrail' | 'autogen' | null,
 ): LlmPromptSnapshot {
     const eventIdx = event.interactionIndex;
     const previousLlmEvents = node.events
@@ -2399,9 +2399,10 @@ function buildLlmPromptSnapshot(
     };
 }
 
-function reportedRequestMessagesSourceForFramework(framework?: string): 'langfuse' | 'actrail' | null {
+function reportedRequestMessagesSourceForFramework(framework?: string): 'langfuse' | 'actrail' | 'autogen' | null {
     const normalized = framework?.trim().toLowerCase();
     if (normalized === 'actrail') return 'actrail';
+    if (normalized === 'autogen') return 'autogen';
     if (normalized === 'langfuse-langgraph' || normalized === 'dify') return 'langfuse';
     if (normalized === 'qwenpaw') return null;
     return null;

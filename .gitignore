@@ -144,3 +144,10 @@ agent_fault_injection/*.egg-info/
 
 # Generated standalone Trace dataset Worker
 generated/trace-datasets/
+
+# AutoGen Trace build and validation output
+public/autogen/packages/
+scripts/autogen_trace/build/
+scripts/autogen_trace/dist/
+scripts/autogen_trace/*.egg-info/
+.tmp/

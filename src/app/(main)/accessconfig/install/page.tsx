@@ -28,6 +28,7 @@ import {
     UserCircle,
     Boxes,
 } from 'lucide-react';
+import { AutoGenInstallCard } from '@/components/accessconfig/AutoGenInstallCard';
 import { AppTopBar } from '@/components/shell/AppTopBar';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useLocale } from '@/lib/client/locale-context';
@@ -322,6 +323,14 @@ export default function AccessInstallPage() {
                                 copied={copied === 'llamaindex-setup'}
                                 onCopy={() => handleCopy(llamaIndexSetupCode, 'llamaindex-setup')}
                                 locale={locale}
+                            />
+
+                            <AutoGenInstallCard
+                                baseUrl={host ? `${host}${getApiUrl('')}` : ''}
+                                apiKey={authReady ? apiKey : null}
+                                locale={locale}
+                                copied={copied}
+                                onCopy={handleCopy}
                             />
 
                             {/* Footer hint */}

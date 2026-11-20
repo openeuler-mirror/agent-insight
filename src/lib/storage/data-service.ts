@@ -25,6 +25,7 @@ import { judgeAnswer } from '@/lib/engine/evaluation/judge';
 import { normalizeEndpointUrl } from '@/lib/infra/endpoint-resolve';
 import { resolveTraceClientSnapshot } from '@/lib/reliability/trace-client';
 import { computeCallStats } from '@/lib/fleet/call-stats';
+import { autoGenCallStatsInteractions } from '@/lib/ingest/adapters/autogen';
 import { db, prisma, prismaRaw } from '@/lib/storage/prisma';
 import { getModelPricing, calculateCost, getModelContextWindow, DEFAULT_CACHE_READ_RATIO, DEFAULT_CACHE_CREATION_RATIO } from '@/lib/shared/model-config';
 import {
@@ -72,6 +73,7 @@ import {
 
 /** 允许派生子 Agent 树的框架集合。先落地者集合化，后落地者仅加值。 */
 const SUBAGENT_TREE_FRAMEWORKS = new Set([
+    'autogen',
     'opencode',
     'openclaw',
     'hermes',
@@ -3468,7 +3470,10 @@ async function saveExecutionRecordInternal(data: ExecutionRecord, options?: { re
     if (Array.isArray(mergedInteractionsForSession)) {
         let callStatsJson: string | null = null;
         try {
-            callStatsJson = JSON.stringify(computeCallStats(mergedInteractionsForSession, {
+            const statsInteractions = targetRecord.framework === 'autogen'
+                ? autoGenCallStatsInteractions(mergedInteractionsForSession)
+                : mergedInteractionsForSession;
+            callStatsJson = JSON.stringify(computeCallStats(statsInteractions, {
                 fallbackModel: targetRecord.model ?? null,
                 failures: targetRecord.failures ? JSON.stringify(targetRecord.failures) : null,
             }));
