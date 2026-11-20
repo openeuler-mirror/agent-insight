@@ -196,6 +196,11 @@ class ObservedAgent(BaseChatAgent):
         super().__init__(agent.name, agent.description)
         self.delegate = agent
 
+    def __getattr__(self, name):
+        if name == "delegate":
+            raise AttributeError(name)
+        return getattr(self.delegate, name)
+
     @property
     def produced_message_types(self):
         return self.delegate.produced_message_types
@@ -484,6 +489,8 @@ class AutoGenTrace:
                                     pass
                             except asyncio.CancelledError:
                                 pass
+                            except Exception:
+                                _warn_observation("AutoGen Trace stream cleanup failed", exc_info=True)
             if result is not None:
                 yield result
         finally:

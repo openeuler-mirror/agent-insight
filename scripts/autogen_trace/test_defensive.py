@@ -1,7 +1,7 @@
 """Standalone Trace faults never replace business execution or cancellation."""
 import asyncio
 import logging
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 import threading
 import unittest
 import importlib.util
@@ -221,6 +221,77 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                     await insight.run(agent, task='closed')
             finally:
                 await model.close()
+
+
+    async def test_custom_agent_public_members_are_forwarded(self):
+        class Custom(AssistantAgent):
+            @property
+            def public_label(self):
+                return "custom-label"
+
+            def public_method(self):
+                return "custom-method"
+
+        model = ReplayChatCompletionClient(['unused'])
+        try:
+            agent = self.insight.agent(Custom, 'worker', model_client=model)
+            self.assertEqual(agent.public_label, 'custom-label')
+            self.assertEqual(agent.public_method(), 'custom-method')
+            with self.assertRaises(AttributeError):
+                getattr(agent, 'missing_member')
+            if hasattr(agent.delegate, 'model_context'):
+                self.assertIs(agent.model_context, agent.delegate.model_context)
+            uninitialized = object.__new__(sdk.ObservedAgent)
+            with self.assertRaises(AttributeError):
+                getattr(uninitialized, 'delegate')
+        finally:
+            await model.close()
+
+    async def test_drain_failure_preserves_early_exit_business_error_and_cancellation(self):
+        class CleanupFailure(ReplayChatCompletionClient):
+            async def create_stream(self, messages, **kwargs):
+                yield 'first chunk'
+                pending = asyncio.create_task(asyncio.Event().wait())
+                kwargs['cancellation_token'].link_future(pending)
+                try:
+                    await pending
+                except asyncio.CancelledError:
+                    raise RuntimeError('client failed during cleanup')
+
+        for original in (None, ValueError('caller business failure'), asyncio.CancelledError('caller cancel')):
+            with self.subTest(original=type(original).__name__):
+                model = CleanupFailure(['unused'])
+                agent = self.insight.agent(AssistantAgent, 'worker', model_client=model, model_client_stream=True)
+                caught = None
+                try:
+                    with self.assertLogs('agent_insight_autogen', level='WARNING'):
+                        try:
+                            async with aclosing(self.insight.run_stream(agent, task='interrupt')) as stream:
+                                async for item in stream:
+                                    if type(item).__name__ == 'ModelClientStreamingChunkEvent':
+                                        if original is not None:
+                                            raise original
+                                        break
+                        except BaseException as error:
+                            caught = error
+                    self.assertIs(caught, original)
+                    self.assertIsNone(sdk._task.get())
+                    self.assertIsNone(sdk._agent.get())
+                finally:
+                    await model.close()
+
+    async def test_drain_warning_failure_does_not_break_early_close(self):
+        class BrokenTeam:
+            async def run_stream(self, **kwargs):
+                yield 'first'
+                raise RuntimeError('cleanup failed')
+
+        with patch.object(sdk.logger, 'warning', side_effect=RuntimeError('logging failed')):
+            async with aclosing(self.insight.run_stream(BrokenTeam(), task='close')) as stream:
+                async for _ in stream:
+                    break
+        self.assertIsNone(sdk._task.get())
+
 
 
 if __name__ == '__main__':
