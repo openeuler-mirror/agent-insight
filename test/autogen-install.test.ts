@@ -50,6 +50,7 @@ test('AutoGen card is wired into install page and handles unavailable packages',
 
 test('AutoGen release hooks build packages and fail rather than publishing stale artifacts', () => {
     const project = JSON.parse(readFileSync('package.json', 'utf8'));
+    assert.match(project.scripts.predev, /node scripts\/build-autogen-packages.cjs/);
     assert.match(project.scripts.prebuild, /node scripts\/build-autogen-packages.cjs/);
     assert.match(project.scripts.prepack, /prepare-npm-package.js/);
     const dockerfile = readFileSync('Dockerfile', 'utf8');

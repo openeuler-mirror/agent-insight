@@ -134,6 +134,7 @@ Trace 通过现有 OTLP 接口 `/api/ingest/otel/v1/traces` 批量上报，以 `
 
 平台构建机需提供 Python >=3.11、venv 和可访问的 Python 包索引；Debian/Ubuntu 可安装 `python3-venv`。SDK 运行环境仍只要求 Python >=3.10。构建使用临时虚拟环境，不往平台的 Python 环境安装依赖。
 
+- 首次源码开发启动执行 `npm ci`、`npm run dev` 即可；`predev` 自动先生成安装包，再启动开发服务，无需手动运行打包脚本。启动机器仍需上述 Python 构建环境，生成失败会停止启动并显示错误。
 - `npm run build` 在 Next.js 编译前自动生成 wheel 和 `public/autogen/packages/manifest.json`；构建失败则停止，不继续产出缺包的部署。
 - `npm pack` / `npm publish` 的现有 prepack 流程重新生成产物，并刷新 `.next/standalone/public/autogen/packages`，随 npm 包交付。先执行 `npm run build` 再打包。
 - npm 版镜像使用发布包自带的静态产物；源码模式镜像通过 `npm run build` 生成。Dockerfile 提供 `python3-venv`，不在服务请求中构建。

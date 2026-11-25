@@ -86,7 +86,7 @@
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
     "benchmark:catalog": "node scripts/benchmark/generate-catalog.cjs",
-    "predev": "node scripts/benchmark/generate-catalog.cjs",
+    "predev": "node scripts/benchmark/generate-catalog.cjs && node scripts/build-autogen-packages.cjs",
     "dev": "next dev -p 3000",
     "prebuild": "node scripts/benchmark/generate-catalog.cjs && node scripts/build-autogen-packages.cjs",
     "build": "next build",
