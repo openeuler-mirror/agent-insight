@@ -30,12 +30,27 @@ export function autoGenIntegrationCode() {
     return {
         imports: {
             before: 'from autogen_agentchat.agents import AssistantAgent',
-            after: 'from agent_insight_autogen import AssistantAgent, AutoGenTrace',
+            after: 'from agent_insight_autogen import AssistantAgent',
         },
         run: {
             before: 'result = await team.run(task=task)',
-            after: `async with AutoGenTrace.from_env() as insight:
+            after: `from agent_insight_autogen import AutoGenTrace
+
+async with AutoGenTrace.from_env() as insight:
     result = await insight.run(team, task=task)`,
         },
+        stream: `from contextlib import aclosing
+from agent_insight_autogen import AutoGenTrace
+
+async with AutoGenTrace.from_env() as insight:
+    async with aclosing(insight.run_stream(team, task=task)) as stream:
+        async for message in stream:
+            print(message)`,
+        otherAgent: `from autogen_agentchat.agents import CodeExecutorAgent
+
+def get_executor_agent(executor, insight):
+    return insight.agent(
+        CodeExecutorAgent, name="executor", code_executor=executor
+    )`,
     };
 }

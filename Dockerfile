@@ -32,6 +32,7 @@ RUN apt-get update \
         curl \
         openssl \
         python3 \
+        python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm init -y \

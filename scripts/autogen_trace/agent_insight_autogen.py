@@ -54,6 +54,11 @@ def _observation_scope(factory, fallback=None):
     try:
         yield value
     except BaseException as exc:
+        if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
+            with _observation():
+                value.set_attribute("error.type", "CancelledError")
+            with _observation():
+                value.set_status(trace.Status(trace.StatusCode.ERROR, "AutoGen execution cancelled"))
         if manager is not None:
             with _observation():
                 manager.__exit__(type(exc), exc, exc.__traceback__)

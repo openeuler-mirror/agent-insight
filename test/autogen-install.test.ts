@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
+import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { autoGenInstallCommand, autoGenIntegrationCode, parseAutoGenManifest } from '@/lib/ingest/setup/autogen-install';
 const manifest = { schema: 1, version: '0.1.0', artifacts: [
@@ -30,7 +32,8 @@ test('AutoGen snippet uses the current factory and automatic lifecycle', () => {
     assert.equal(snippets.imports.before, 'from autogen_agentchat.agents import AssistantAgent');
     assert.equal(snippets.run.before, 'result = await team.run(task=task)');
     const code = snippets.imports.after + '\n' + snippets.run.after;
-    assert.match(code, /import AssistantAgent, AutoGenTrace/);
+    assert.match(snippets.imports.after, /import AssistantAgent/);
+    assert.match(snippets.run.after, /import AutoGenTrace/);
     assert.match(code, /async with AutoGenTrace.from_env\(\) as insight:/);
     assert.match(code, /await insight.run\(team, task=task\)/);
     assert.doesNotMatch(code, /ras|dotenv|TracedAssistantAgent/);
@@ -43,4 +46,21 @@ test('AutoGen card is wired into install page and handles unavailable packages',
     assert.match(card, /Packages unavailable/);
     assert.match(card, /<details/);
     assert.doesNotMatch(card, /RAS|ras=True|python-dotenv/);
+});
+
+test('AutoGen release hooks build packages and fail rather than publishing stale artifacts', () => {
+    const project = JSON.parse(readFileSync('package.json', 'utf8'));
+    assert.match(project.scripts.prebuild, /node scripts\/build-autogen-packages.cjs/);
+    assert.match(project.scripts.prepack, /prepare-npm-package.js/);
+    const dockerfile = readFileSync('Dockerfile', 'utf8');
+    assert.match(dockerfile, /python3-venv/);
+    const original = new Error('Python build failed');
+    const sandboxModule = { exports: {} as { buildAutoGenPackages: (root: string) => void } };
+    vm.runInNewContext(readFileSync('scripts/build-autogen-packages.cjs', 'utf8'), {
+        module: sandboxModule, __dirname: '/scripts', process: { platform: process.platform },
+        require: (name: string) => name === 'node:path' ? path : {
+            execFileSync: () => { throw original; },
+        },
+    });
+    assert.throws(() => sandboxModule.exports.buildAutoGenPackages('/source'), error => error === original);
 });

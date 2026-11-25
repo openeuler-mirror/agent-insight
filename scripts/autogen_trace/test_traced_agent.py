@@ -140,7 +140,10 @@ async def lifecycle(insight, capture):
             raise AssertionError('Cancellation swallowed')
         owned = [s for s in capture.spans if attrs(s).get('session.id') == 'cancel-' + mode and attrs(s).get('agent.insight.span.kind') in ('agent', 'llm', 'workflow')]
         assert len(owned) == 3
-        assert all(('autogen.status' not in attrs(s) and s.status.status_code.name != 'ERROR' for s in owned))
+        assert all('autogen.status' not in attrs(s) for s in owned)
+        root = next(s for s in owned if attrs(s).get('agent.insight.span.kind') == 'workflow')
+        assert root.status.status_code.name == 'ERROR'
+        assert attrs(root)['error.type'] == 'CancelledError'
         assert client.close_calls == 0
 
         class Failing(CountingReplay):

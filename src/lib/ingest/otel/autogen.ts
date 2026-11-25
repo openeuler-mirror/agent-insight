@@ -47,7 +47,10 @@ export function normalizeAutoGenOtlpTraces(body: any, opts: { receivedAt?: strin
           : semantic === 'llm' ? 'llm' : operation === 'execute_tool' || a.tool_name ? 'tool' : 'span';
         a['autogen.messages'] = array(span.events).filter(e => object(e) && e.name === 'autogen.message')
           .map(e => ({ data: attributes(e.attributes).data, time: milliseconds(e.timeUnixNano) }));
-        a['agent.insight.status'] = count(span.status?.code) === 2 || span.status?.code === 'STATUS_CODE_ERROR' ? 'failed' : 'completed';
+        const failed = count(span.status?.code) === 2 || span.status?.code === 'STATUS_CODE_ERROR';
+        a['agent.insight.status'] = failed
+          ? a['error.type'] === 'CancelledError' ? 'cancelled' : 'failed'
+          : 'completed';
         if (count(span.droppedEventsCount) > 0) a['autogen.incomplete'] = true;
         if (typeof span.status?.message === 'string') a['error.message'] = span.status.message;
         const start = milliseconds(span.startTimeUnixNano);

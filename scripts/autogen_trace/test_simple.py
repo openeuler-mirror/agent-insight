@@ -154,7 +154,8 @@ def integration():
         assert len(llms) == (2 if task in ('simple-normal', 'simple-failure') else 1), task
         assert all(attrs(s).get('autogen.agent.run_id', '').startswith(task + '/agent/') for s in llms)
         if task == 'simple-cancel':
-            assert 'autogen.status' not in attrs(roots[0]) and roots[0].status.code != 2
+            assert 'autogen.status' not in attrs(roots[0]) and roots[0].status.code == 2
+            assert attrs(roots[0])['error.type'] == 'CancelledError'
         else:
             expected = 'streamed' if task == 'simple-stream' else 'reviewed'
             assert json.loads(attrs(roots[0])['output.value'])['content'] == expected

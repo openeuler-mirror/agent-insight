@@ -20,7 +20,8 @@ The SDK uses AutoGen native OTel spans and official tool events. Public interfac
 wrappers supplement task/Agent boundaries, model input/output, tokens and execution
 association. No AutoGen source changes or global method patches are performed.
 Observation faults log warnings without replacing business exceptions or results.
-Standard OTel ERROR indicates failure; cancellation adds no private status field.
+Standard OTel ERROR indicates failure. Cancelled tasks use ERROR with
+error.type=CancelledError and appear as interrupted; no private status field is added.
 
 Use contextlib.aclosing around run_stream when ending iteration early, in the same
 asyncio task. Per-run cancellation is independent of caller tokens; a caller token
@@ -28,10 +29,11 @@ can still cancel the run. Custom tools and clients must honor cancellation.
 
 Verified framework versions: 0.4.9, 0.5.7, 0.6.2, 0.7.5. Other versions in the
 supported dependency range are not automatically certified. Python >=3.10 is
-required for the SDK; wheel building requires Python >=3.11 and pip.
+required for the SDK; wheel building requires Python >=3.11, venv, and access to a Python package index.
 
 Install the demo extra with a matching autogen-ext version to run the free local
 Replay demo command: agent-insight-autogen-demo.
-Build: python scripts/autogen_trace/build_wheels.py
-Publish public/autogen/packages with platform static assets. The install manifest
+Platform npm run build and npm pack/publish automatically build the wheel in a
+temporary Python environment and include it with the platform static assets.
+Standalone SDK build: python3 scripts/autogen_trace/build_wheels.py The install manifest
 contains a single SDK wheel. This is a standalone Trace package.

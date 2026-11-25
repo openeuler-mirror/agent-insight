@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import tomllib
 import zipfile
+import venv
 
 def main():
     parser = argparse.ArgumentParser()
@@ -21,15 +21,20 @@ def main():
     artifacts = []
     with tempfile.TemporaryDirectory(prefix="autogen-wheel-build-") as folder:
         stage = Path(folder)
-        for source in [root / "scripts/autogen_trace"]:
-            subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(stage), str(source)], check=True)
+        environment = stage / "builder"
+        venv.EnvBuilder(with_pip=True).create(environment)
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        source = stage / "source"
+        shutil.copytree(root / "scripts/autogen_trace", source,
+                        ignore=shutil.ignore_patterns("build", "dist", "__pycache__", "*.egg-info"))
+        subprocess.run([str(python), "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(stage), str(source)], check=True)
         for wheel in sorted(stage.glob("*.whl")):
             with zipfile.ZipFile(wheel) as archive:
                 from email.parser import BytesParser
                 metadata = BytesParser().parsebytes(archive.read(next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))))
             artifacts.append({"distribution": metadata["Name"], "version": metadata["Version"], "filename": wheel.name,
                               "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()})
-        if {a["distribution"] for a in artifacts} != {"agent-insight-autogen"}:
+        if len(artifacts) != 1 or artifacts[0]["distribution"] != "agent-insight-autogen" or artifacts[0]["version"] != version:
             raise RuntimeError("Exactly one AutoGen Trace wheel must be built")
         destination = output / version
         destination.mkdir(parents=True, exist_ok=True)

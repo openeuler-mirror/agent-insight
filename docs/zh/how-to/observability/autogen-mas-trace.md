@@ -12,7 +12,7 @@
 python -m pip install "https://你的平台地址/autogen/packages/0.1.0/agent_insight_autogen-0.1.0-py3-none-any.whl"
 ```
 
-SDK 尚未发布到 PyPI。下载 404 时由平台维护者构建和部署文件，不能用不带下载地址的包名代替。
+SDK 尚未发布到 PyPI。标准构建和发布会生成安装产物；下载 404 时请维护者检查部署是否包含对应静态文件，不能用不带下载地址的包名代替。
 
 开发者本地也可从仓库安装：
 
@@ -38,7 +38,7 @@ AGENT_INSIGHT_API_KEY=平台生成的APIKey
 在创建普通 AssistantAgent 的文件中，将 `from autogen_agentchat.agents import AssistantAgent` 替换为下列导入，原创建语句保持不变：
 
 ```python
-from agent_insight_autogen import AutoGenTrace, AssistantAgent
+from agent_insight_autogen import AssistantAgent
 
 agent = AssistantAgent("worker", model_client=model, tools=tools)
 ```
@@ -46,6 +46,8 @@ agent = AssistantAgent("worker", model_client=model, tools=tools)
 在原有 async 函数中，将 `result = await team.run(task=task)` 替换为下列代码，沿用原来的运行参数。初始化、刷新和关闭由上下文统一管理：
 
 ```python
+from agent_insight_autogen import AutoGenTrace
+
 async with AutoGenTrace.from_env() as insight:
     result = await insight.run(team, task=task)
 ```
@@ -59,6 +61,32 @@ async with AutoGenTrace.from_env() as insight:
 任务名默认使用工作目录名，也可给 `run()` 传入 `name`。非标准编排提供 `run(task=..., **kwargs)` 薄入口即可，不要求改成 GroupChat。
 
 流式入口使用 `insight.run_stream()`；可能提前结束时，在同一个 asyncio Task 中使用 `contextlib.aclosing` 清理流。取消令牌单向传入每次任务，不会因提前关闭一个流而取消调用方共享的令牌。
+
+```python
+from contextlib import aclosing
+from agent_insight_autogen import AutoGenTrace
+
+async with AutoGenTrace.from_env() as insight:
+    async with aclosing(insight.run_stream(team, task=task)) as stream:
+        async for message in stream:
+            print(message)
+```
+
+`print(message)` 可替换为原有消息处理。非流式和流式入口二选一。
+
+其他官方 Agent（例如 CodeExecutorAgent）保留官方类，通过通用入口创建：
+
+```python
+from autogen_agentchat.agents import CodeExecutorAgent
+
+def get_executor_agent(executor, insight):
+    return insight.agent(
+        CodeExecutorAgent, name="executor", code_executor=executor
+    )
+```
+
+在采集器上下文内创建这类 Agent 和 Team；如果创建函数分散在多个文件，将同一个 `insight` 逐层传入，例如 `get_executor_agent(executor, insight)`。任务入口文件需导入 `AutoGenTrace`。MAS 在其他机器上运行时，安装命令和 `.env` 中的平台地址均应使用该机器可访问的地址，不能使用 `localhost`。
+
 
 ## 4. 免费最小示例
 
@@ -96,7 +124,7 @@ Trace 通过现有 OTLP 接口 `/api/ingest/otel/v1/traces` 批量上报，以 `
 
 - SDK 依赖范围为 `autogen-agentchat>=0.4.9,<0.8`；代表版本是 0.4.9、0.5.7、0.6.2、0.7.5，不承诺其他版本已经逐一认证。
 - Python 运行要求 >=3.10，构建脚本要求 Python >=3.11。
-- 执行失败依据 OTel 标准 ERROR 状态，映射到平台已有 `executionStatus`；不增加自定义取消状态，取消和业务异常继续向上传递。
+- 执行失败依据 OTel 标准 ERROR 状态；任务取消或提前关闭流时，受中断的任务、Agent 和模型 Span 使用 ERROR 状态及 `error.type=CancelledError`，平台映射为已有的“已中断”（`executionStatus=interrupted`），普通异常映射为“失败”。`agent.insight.trace.completed` 仅表示轨迹已结束，不表示执行成功。取消和业务异常继续向上传递，资源清理保持执行。
 - 输入输出可能含敏感内容。观测故障记录警告并尽量保留业务执行，可能导致观测数据缺失；不保证进程被强制终止后尾部数据仍能送达。
 - 自定义 Agent 绕过 `on_messages_stream` 或 `model_client` 时，需要核对覆盖情况。
 - Skill 识别复用平台已有规则：MAS 通过 `load_skill(name=...)` 或 `skill(name=...)` 明确加载技能时，官方工具请求/结果会显示为 Skill 节点，保留参数、返回内容、可获得的官方工具耗时及所属 Agent。普通工具和仅写入提示词的技能不自动识别。
@@ -104,8 +132,17 @@ Trace 通过现有 OTLP 接口 `/api/ingest/otel/v1/traces` 批量上报，以 `
 
 ## 6. 平台维护者构建
 
+平台构建机需提供 Python >=3.11、venv 和可访问的 Python 包索引；Debian/Ubuntu 可安装 `python3-venv`。SDK 运行环境仍只要求 Python >=3.10。构建使用临时虚拟环境，不往平台的 Python 环境安装依赖。
+
+- `npm run build` 在 Next.js 编译前自动生成 wheel 和 `public/autogen/packages/manifest.json`；构建失败则停止，不继续产出缺包的部署。
+- `npm pack` / `npm publish` 的现有 prepack 流程重新生成产物，并刷新 `.next/standalone/public/autogen/packages`，随 npm 包交付。先执行 `npm run build` 再打包。
+- npm 版镜像使用发布包自带的静态产物；源码模式镜像通过 `npm run build` 生成。Dockerfile 提供 `python3-venv`，不在服务请求中构建。
+- 源码部署使用 `npm start` 时，已有入口会将 public 同步到 standalone。手动部署 standalone 时，同步 `.next/static` 和 public。
+
+仅需单独构建 SDK 时，可执行：
+
 ```bash
-python scripts/autogen_trace/build_wheels.py
+python3 scripts/autogen_trace/build_wheels.py
 ```
 
-构建一个 SDK wheel 和 `manifest.json`，部署 `public/autogen/packages` 静态文件。SDK 不含模型凭据。安装页面卡片从该目录读取版本清单并生成安装命令。
+wheel 和 manifest 是发布产物，不提交到 Git；SDK 不含模型凭据。安装卡片读取清单并生成下载命令。部署后应确认 `/autogen/packages/manifest.json` 和清单对应的版本目录下 wheel 均返回 200，再在全新 Python 虚拟环境运行卡片命令及 `python -m pip check`。

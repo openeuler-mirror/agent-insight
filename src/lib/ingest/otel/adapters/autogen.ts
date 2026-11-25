@@ -40,9 +40,9 @@ export const autoGenOtelTraceAdapter: OtelTraceAdapter = {
     const agentName = (typeof root.name === 'string' ? root.name.trim() : '') || 'AutoGen task';
     const status = root.attributes['agent.insight.status'];
     const failures = [];
-    if (status === 'failed' || status === 'cancelled') failures.push({
-      failure_type: status === 'cancelled' ? 'autogen-task-cancelled' : 'autogen-task-failed',
-      description: status === 'cancelled' ? 'AutoGen task cancelled' : 'AutoGen task failed',
+    if (status === 'failed') failures.push({
+      failure_type: 'autogen-task-failed',
+      description: 'AutoGen task failed',
       context: asString(root.attributes['error.message'], status),
       recovery: '',
     });
@@ -62,7 +62,8 @@ export const autoGenOtelTraceAdapter: OtelTraceAdapter = {
       interactions.push({ role: parentRun ? 'subagent' : 'assistant', subagent_session_id: parentRun,
         trace_synthetic: true, agent: parentRun ? undefined : agentName,
         content: '', timestamp: iso(agent.startTimeMs), tool_calls: [{
-        id: `spawn:${run}`, type: 'function', trace_synthetic: true, state: agent.attributes['agent.insight.status'] === 'failed' ? 'error' : 'success',
+        id: `spawn:${run}`, type: 'function', trace_synthetic: true, state: agent.attributes['agent.insight.status'] === 'cancelled' ? 'cancelled' : agent.attributes['agent.insight.status'] === 'failed' ? 'error' : 'success',
+        error: agent.attributes['error.message'],
         function: { name: 'task', arguments: JSON.stringify({ subagent_type: asString(agent.attributes['gen_ai.agent.name'], 'unknown'),
           subagent_session_id: run, description: text(agent.attributes['input.value']) }) },
         output: text(agent.attributes['output.value']), timing: { started_at: iso(agent.startTimeMs), completed_at: iso(end(agent)) },
@@ -114,7 +115,7 @@ export const autoGenOtelTraceAdapter: OtelTraceAdapter = {
     }
     const tools = interactions.flatMap(i => i.tool_calls || []).filter(t => !t.trace_synthetic);
     return { task_id: sessionId, framework: 'autogen', agent: 'autogen', agentName,
-      executionStatus: status === 'failed' ? 'failed' : root.attributes['agent.insight.trace.completed'] ? 'completed' : undefined,
+      executionStatus: status === 'cancelled' ? 'interrupted' : status === 'failed' ? 'failed' : root.attributes['agent.insight.trace.completed'] ? 'completed' : undefined,
       failures,
       query: text(root.attributes['input.value']), final_result: text(root.attributes['output.value']),
       timestamp: new Date(root.startTimeMs), trace_started_at: new Date(root.startTimeMs),

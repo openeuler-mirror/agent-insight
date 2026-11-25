@@ -18,6 +18,7 @@ for (const version of ['075', '0.4.9', '0.5.7', '0.6.2']) {
     const streaming = aggregateOtelTraceEvents('autogen-smoke-stream', events)!;
     assert.equal(streaming.llm_call_count, 1);
     assert.equal(streaming.final_result, 'streamed answer');
+    // Historical fixtures predate cancellation metadata; do not infer it from missing output.
     const cancelled = events.filter(e => e.sessionId === 'autogen-smoke-cancel');
     assert.ok(cancelled.filter(e => ['chain', 'agent', 'llm'].includes(e.kind)).every(e => e.attributes['agent.insight.status'] === 'completed'));
     const cancelledRecord = aggregateOtelTraceEvents('autogen-smoke-cancel', cancelled)!;
@@ -287,3 +288,31 @@ test('AutoGen official loader events reuse Skill rendering without converting or
     assert.deepEqual(autoGenAdapter.extractSkills!(record.interactions), [{ name: 'financial-analysis', version: 1 }]);
   }
 });
+
+for (const version of ['0.4.9', '0.5.7', '0.6.2', '0.7.5']) {
+  test(`AutoGen ${version}: SDK OTLP lifecycle distinguishes success, failure and interruption`, () => {
+    const body = JSON.parse(fs.readFileSync(`test/fixtures/autogen/cancellation-${version}.json`, 'utf8'));
+    const events = normalizeOtlpTraces(body);
+    const sessions = [...new Set(events.filter(e => e.framework === 'autogen').map(e => e.sessionId))];
+    assert.equal(sessions.length, 10);
+    for (const id of sessions) {
+      const record = aggregateOtelTraceEvents(id, events)!;
+      const expected = id.includes('success') ? 'completed' : id.includes('failure') ? 'failed' : 'interrupted';
+      assert.equal(record.executionStatus, expected, id);
+      assert.ok(record.trace_completed_at, id);
+      assert.equal(getTraceLifecycle(record.trace_completed_at, record).traceStatus,
+        expected === 'completed' ? 'success' : expected, id);
+      assert.equal(record.failures?.some(f => f.failure_type === 'autogen-task-failed'), expected === 'failed', id);
+      if (expected === 'interrupted') {
+        const owned = events.filter(e => e.framework === 'autogen' && e.sessionId === id);
+        for (const event of owned.filter(e => ['chain', 'agent', 'llm'].includes(e.kind))) {
+          assert.equal(event.attributes['agent.insight.status'], 'cancelled', `${id}:${event.kind}`);
+        }
+        const rows = record.interactions as any[];
+        assert.ok(rows.filter(row => row.model).every(row => row.status === 'cancelled'), id);
+        const spawns = rows.flatMap(row => row.tool_calls || []).filter(call => call.trace_synthetic);
+        assert.ok(spawns.length > 0 && spawns.every(call => call.state === 'cancelled'), id);
+      }
+    }
+  });
+}

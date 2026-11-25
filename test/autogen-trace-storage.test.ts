@@ -71,4 +71,15 @@ test('AutoGen root failure agrees with stored list counts and status filters', a
   const reviewer = skillChildren.find(child => child.subagentName === 'reviewer')!;
   assert.ok(JSON.parse(researcher.invokedSkills!).some((skill: { name: string }) => skill.name === 'Trace'));
   assert.equal(reviewer.invokedSkills, null);
+
+  const lifecycleEvents = normalizeOtlpTraces(JSON.parse(fs.readFileSync('test/fixtures/autogen/cancellation-0.7.5.json', 'utf8')));
+  for (const id of new Set(lifecycleEvents.filter(e => e.framework === 'autogen').map(e => e.sessionId))) {
+    const record = aggregateOtelTraceEvents(id, lifecycleEvents)!;
+    assert.equal((await saveExecutionRecord({ ...record, user: 'lifecycle-test' })).success, true);
+    const stored = await prismaRaw.execution.findUniqueOrThrow({ where: { id } });
+    const expected = id.includes('success') ? 'completed' : id.includes('failure') ? 'failed' : 'interrupted';
+    assert.equal(stored.executionStatus, expected, id);
+    assert.equal(getTraceLifecycle(record.trace_completed_at, stored).traceStatus,
+      expected === 'completed' ? 'success' : expected, id);
+  }
 });
