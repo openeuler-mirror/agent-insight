@@ -38,6 +38,19 @@
 
 ---
 
+## 🤖 交给你的 AI 助手（推荐）
+
+不想手动配置？把下面整段复制给你的编程助手（Claude Code / Codex / OpenCode 等），它会装好平台、接入本机 Agent，并告诉你怎么打开：
+
+```text
+请把 Agent Insight 装到本机，并接入我常用的 Agent。命令你自己执行。
+1. 读 https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.zh.md 的「支持平台」表，查 Agent Insight 支持哪些 Agent、接入参数名是什么，对照本机装了哪些（也算上你自己）。
+2. 在空目录（如 ~/agent-insight）里执行 npx agent-insight install --frameworks <匹配到的参数名，逗号分隔>；末尾「步骤 5」添加技能失败可忽略；装不上就把第 1 条地址里的 README.zh.md 换成 docs/zh/how-to/platform/qa.md，读排查方法。
+3. 自检后告诉我怎么打开使用。
+```
+
+---
+
 ## ✨ 功能特性
 
 - 🔭 **链路追踪** · 采用白盒追踪机制完整还原Agent端到端执行链路，提供调用树、时序时间线等视图，全局视角分析Agent行为轨迹。

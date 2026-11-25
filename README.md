@@ -31,6 +31,17 @@ Agent Insight is an open-source AgentOps platform that helps teams understand Ag
 
 It integrates with multiple Agent platforms through native plugins, hooks, file collectors, or OTLP, depending on the platform. Steps that require model inference use model services configured by the user; Agent Insight does not include an AI model.
 
+## Install With Your AI Assistant (Recommended)
+
+Skip the manual setup: copy the prompt below into your coding agent (Claude Code, Codex, OpenCode, …). It installs the platform, connects the agents on this machine, and tells you how to open it.
+
+```text
+Install Agent Insight on this machine and connect the agents I use. Run the commands yourself.
+1. Read the "Supported Platforms" table in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md to see which agents Agent Insight supports and their install names, then match them against what is installed here (include yourself).
+2. In an empty directory (for example ~/agent-insight), run npx agent-insight install --frameworks <matched names, comma-separated>. A failed "步骤 5" (adding skills) at the end can be ignored. If the install fails, replace README.md in the URL from step 1 with docs/zh/how-to/platform/qa.md and follow its troubleshooting (that page is in Chinese).
+3. Check that it works, then tell me how to open and use it.
+```
+
 ## Features
 
 - **Execution tracing**: inspect Agent call trees, execution timelines, tool calls, and model interactions.
