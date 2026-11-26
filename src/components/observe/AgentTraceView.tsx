@@ -1177,7 +1177,8 @@ export default function AgentTraceView({
         initialStepTarget.current = target.selectedKey;
         setSelectedKey(target.selectedKey);
         setExpandedKeys(current => new Set([...current, ...target.expandedKeys]));
-        setTreeKindFilter([]); setEventTypeFilter('all'); setSearchQuery('');
+        setTreeKindFilter([]);
+        setSearchQuery('');
         setMinDurationMs(0); setMinTokenK(0);
         if (slowOnly) void setSlowOnlyParam(null);
     }, [initialStep, tree, sourceInteractions, interactions, displayInteractions, stableTraceIdentity, rootSessionId, slowOnly, setSlowOnlyParam]);
