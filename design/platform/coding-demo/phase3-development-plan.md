@@ -123,19 +123,20 @@
 
 ## 阶段 6：标签与生命周期
 
-1. 服务端派生「示例数据」标签（Trace 列表/详情/Task Insight 共用）。
-2. Dashboard 三个 fleet 端点与 Task Insight 增加排除条件；`breakdowns` 需在 root 归并前剔除 demo root 及其子行。
-3. 页面增加「排除示例数据」开关，默认开启，只影响当前筛选，不写用户偏好。
+1. 修复运行解析出 executionId 后，写入固定业务标签「示例数据」并绑定 root Trace。
+2. Dashboard 四个 fleet 端点与 Task Insight 增加按 `DemoRun.taskId` 的排除条件；`breakdowns` 在 root 归并前按 taskId 剔除整棵树。
+3. 页面增加「包含示例数据」开关，默认关闭（即默认排除），只影响当前筛选，不写用户偏好。
 4. 重置与可选删除按 phase2 第 11 节实现；删除前列数量、删后逐项计数。
 
 **验收**：同一环境同时存在 demo 与真实 Trace，开关两种状态的统计均正确；删除只影响本 session。
 
 ## 阶段 7：E2E 与文档
 
-1. 新增 `test/e2e/cases/006-coding-demo`，mock 模式跑 9 步；real 模式可选。
-2. 记录端到端报告：每步耗时、Trace 数（root/subagent）、诊断发现、三方对比。
-3. 更新四类文档与导航；更新 `docs/zh/reference/reliability/client-control-api.md` 的 action 白名单。
-4. 浏览器验收附截图与 console 检查结果；未验证项明确列出。
+1. `scripts/demo-e2e.cjs` 跑通复现、两轮修复、验收、快照与幂等；`scripts/demo-e2e-opencode.cjs` 通过 OpenCode 替身跑真实客户端链路（runExperimentCase + 事件通道）。
+2. `examples/coding-demo/scripts/verify-example.cjs` 验证示例缺陷版失败、参考修复版全绿。
+3. 记录端到端报告：每步耗时、Trace 数（root/subagent）、诊断发现、三方对比。
+4. 更新四类文档与导航；更新 `docs/zh/reference/reliability/client-control-api.md` 的 action 白名单。
+5. 浏览器验收附截图与 console 检查结果；未验证项明确列出。
 
 **验收**：issue 验收标准逐条映射通过，E2E 报告可复核。
 

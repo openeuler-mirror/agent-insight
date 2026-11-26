@@ -12,6 +12,7 @@ changefreq: "monthly"
 ## 平台公共
 
 - [5 分钟上手](./platform/01-quick-start.md)（含 OpenCode 1.x / 2.x 接入与 Skill 实验准备）
+- [端到端 Coding 示例](./platform/02-coding-demo.md)（复现、两轮 Agent 修复、诊断、Skill 优化与三方对比）
 
 ## 观测
 

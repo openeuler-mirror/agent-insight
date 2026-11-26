@@ -206,6 +206,7 @@ done/awaiting_confirmation/failed/skipped -> (重跑) running
 - 重新选择客户端必须新建 session；session 创建后 `clientId` 不可变。
 - `access` 与 `model` 是检测型步骤：检测通过可直接进入 `awaiting_confirmation`，不产生 Run。
 - `inspect`（第 5 步）与 `compare`（第 9 步）是展示型步骤：进入即 `awaiting_confirmation`，只提供跳转与继续；没有「运行」，也不产生 Run。
+- `optimize`（第 7 步）在工作台完成编辑，进入时同样标记待确认；确认时读取当前 `activeVersion` 作为下一轮使用的版本。
 - 第 9 步确认后 `status=completed`；用户再次进入时创建新 session，旧 session 进入历史。
 
 ### 4.5 两种失败文案
@@ -421,11 +422,12 @@ payload 只允许以下字段，全部是引用或枚举：
 - 2 分钟内未入库：Run 仍标记成功，`executionId` 置空，页面提示「Trace 尚未入库」并提供刷新；第 9 步对比时再次惰性解析。
 - 解析必须带 `user` 条件，避免同 taskId 跨用户串数据；taskId 冲突时返回 `DEMO_TRACE_AMBIGUOUS`，不猜测。
 
-### 8.3 示例标签
+### 8.3 示例标签与统计排除
 
-- 不写用户 `Tag`，不污染标签体系。读取 Trace 时由服务端派生系统标签：`DemoRun.taskId` 命中即为「示例数据」。
-- 派生逻辑集中在一个 helper（`isDemoTaskId(user, taskId)` 与批量版本），Trace 列表、详情、Task Insight 共用。
-- 页面上标签只读，不可通过普通标签 API 增删。
+- 每次修复运行解析出 `executionId` 后，写入一个固定的用户业务标签「示例数据」并绑定 root Trace；只在真实运行后产生，不在注册或启动时批量注入。
+- 统计排除不依赖标签，而是按 `DemoRun.taskId` 集合过滤；这样标签被删除后统计口径仍然稳定，也避免标签写入影响高频 Trace 表。
+- 排除 helper 统一返回 `OR: [{ taskId: null }, { taskId: { notIn: demoTaskIds } }]`，不能直接用 `NOT IN` 把没有 taskId 的历史记录一起排掉。
+- 页面上标签走现有标签展示；「包含示例数据」开关默认关闭（即默认排除）。
 
 ## 9. 诊断与 Skill 优化建议
 
@@ -530,7 +532,9 @@ DemoSession（一次完整示例，重置后标记结束）
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/skip` | 显式跳过 | 记录 `skipped` 与原因 |
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/retry` | 失败重试 | 清错误、生成新 Run |
 | `POST` | `/api/demo/coding/sessions/:id/diagnose` | 触发/复用诊断 | 需要 round1 executionId |
-| `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比 | 支持 `round1RunId/round2RunId` |
+| `GET` | `/api/demo/coding/sessions/:id/suggestions` | 提取 Skill 建议 | 来自最新诊断报告 |
+| `POST` | `/api/demo/coding/sessions/:id/runs/:runId/report` | 命令行回退回报结果 | 用户会话或设备凭证 |
+| `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比 | 支持 `baselineRunId/round1RunId/round2RunId` |
 | `POST` | `/api/demo/coding/sessions/:id/reset` | 重置 | `deleteTraces` 需二次确认字段 |
 | `GET` | `/api/demo/coding/skills/:name/versions/:version/artifact` | 客户端拉取 Skill 文件 | 仅 demo 客户端凭证；只允许 patchCopilot |
 

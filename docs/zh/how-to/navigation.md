@@ -17,6 +17,7 @@ changefreq: "monthly"
 - [在 OpenShift 上部署服务端](./platform/deploy-openshift.md)（含 Developer Sandbox 集群内构建）
 - [升级与回滚](./platform/upgrade-and-rollback.md)
 - [备份与恢复](./platform/backup-and-restore.md)
+- [运行与排障：端到端 Coding 示例](./platform/coding-demo.md)
 - [Conventions & Extension](./platform/conventions-and-extension.md)
 - [Agent-insight 共享账户接入说明](./platform/deploy-shared-account.md)
 - [Docker 测试构建](./platform/docker-testing.md)

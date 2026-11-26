@@ -76,6 +76,9 @@ const copy = {
     entries: '个入口',
     enter: '进入',
     start: '开始接入',
+    demoTitle: '端到端 Coding 示例',
+    demoDescription: '在自己的机器上复现问题、跑两轮 Agent 修复、诊断并优化 Skill，最后看到业务问题的前后对比。',
+    demoAction: '开始示例',
   },
   en: {
     title: 'Quick Start',
@@ -88,6 +91,9 @@ const copy = {
     entries: 'entries',
     enter: 'Open',
     start: 'Get started',
+    demoTitle: 'End-to-end coding demo',
+    demoDescription: 'Reproduce bugs on your own machine, run two agent repair rounds, diagnose, optimize the skill, and compare the outcome.',
+    demoAction: 'Start demo',
   },
 } as const;
 
@@ -233,6 +239,23 @@ export default function QuickstartPage() {
             {text.scope}
           </div>
         </section>
+
+        <Link
+          href="/demo/coding"
+          className="group flex items-center gap-4 rounded-xl border border-primary-border bg-primary-subtle p-4 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary-border bg-card text-primary">
+            <Sparkles className="size-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-foreground">{text.demoTitle}</span>
+            <span className="mt-1 block text-xs leading-5 text-foreground-secondary">{text.demoDescription}</span>
+          </span>
+          <span className="hidden shrink-0 items-center gap-1 text-xs font-medium text-primary sm:inline-flex">
+            {text.demoAction}
+            <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </Link>
 
         <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-sm sm:grid-cols-5" role="tablist" aria-label={text.kicker}>
           {stages.map((stage, index) => {

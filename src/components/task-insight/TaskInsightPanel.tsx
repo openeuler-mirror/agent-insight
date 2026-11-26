@@ -74,11 +74,12 @@ export function TaskInsightPanel() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [reloadToken, setReloadToken] = useState(0);
+    const [includeDemo, setIncludeDemo] = useState(false);
 
     useEffect(() => {
         const ctrl = new AbortController();
         const apiKey = typeof window !== 'undefined' ? localStorage.getItem('api_key') || '' : '';
-        fetch(`${basePath}/api/observe/task-insight?range=${range}`, {
+        fetch(`${basePath}/api/observe/task-insight?range=${range}${includeDemo ? '&includeDemo=1' : ''}`, {
             headers: { 'x-witty-api-key': apiKey },
             signal: ctrl.signal,
         })
@@ -94,7 +95,7 @@ export function TaskInsightPanel() {
             });
 
         return () => ctrl.abort();
-    }, [range, reloadToken]);
+    }, [range, reloadToken, includeDemo]);
 
     const retry = useCallback(() => {
         setLoading(true);
@@ -117,7 +118,11 @@ export function TaskInsightPanel() {
                         基于 root trace 归纳 Token 消耗、任务类型与长短时判定，并识别可放到夜间执行的长时任务 · Asia/Shanghai
                     </p>
                 </div>
-                <div style={{ display: 'flex', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--text-sm)', color: 'var(--foreground-muted)', marginRight: 8 }}>
+                        <input type="checkbox" checked={includeDemo} onChange={event => setIncludeDemo(event.target.checked)} />
+                        包含示例数据
+                    </label>
                     {RANGES.map(item => (
                         <button
                             key={item.value}

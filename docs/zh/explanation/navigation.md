@@ -12,6 +12,7 @@ changefreq: "monthly"
 ## 平台公共
 
 - [Agent-Insight 架构设计文档](./platform/architecture.md)
+- [Coding 示例的设计与边界](./platform/coding-demo.md)
 - [核心概念](./platform/core-concepts.md)
 - [数据与控制流](./platform/data-control-flow.md)
 - [Agent-Insight — 开发者指南](./platform/developer-index.md)

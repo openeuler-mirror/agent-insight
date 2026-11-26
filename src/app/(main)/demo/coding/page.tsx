@@ -1,0 +1,804 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Circle,
+  Loader2,
+  Play,
+  RefreshCw,
+  SkipForward,
+  Sparkles,
+  XCircle,
+} from 'lucide-react';
+
+import { PageHeader } from '@/components/shell/PageHeader';
+import { PageContainer } from '@/components/shell/PageContainer';
+import { apiFetch } from '@/lib/client/api';
+import { useLocale } from '@/lib/client/locale-context';
+import { cn } from '@/lib/utils';
+import type {
+  DemoComparison,
+  DemoReadiness,
+  DemoSessionView,
+  DemoStep,
+  DemoFindingSuggestion,
+} from '@/lib/demo/coding/types';
+
+interface DemoPayload {
+  session: DemoSessionView | null;
+  readiness: DemoReadiness;
+}
+
+const STEPS: Array<{ key: DemoStep; zh: string; en: string }> = [
+  { key: 'access', zh: '接入', en: 'Connect' },
+  { key: 'model', zh: '配置分析模型', en: 'Analysis model' },
+  { key: 'baseline', zh: '复现问题', en: 'Reproduce' },
+  { key: 'round1', zh: '第 1 轮修复', en: 'Round 1' },
+  { key: 'inspect', zh: '查看执行', en: 'Inspect' },
+  { key: 'diagnose', zh: '诊断', en: 'Diagnose' },
+  { key: 'optimize', zh: '优化 Skill', en: 'Optimize skill' },
+  { key: 'round2', zh: '第 2 轮修复', en: 'Round 2' },
+  { key: 'compare', zh: '对比验收', en: 'Compare' },
+];
+
+const COPY = {
+  zh: {
+    title: '端到端 Coding 示例',
+    kicker: '可真实运行',
+    description: '在你自己机器的订单/库存工程上复现问题、运行两轮 Agent 修复、查看 Trace、诊断，并在最后对比业务问题的变化。',
+    create: '创建示例会话',
+    run: '运行本步',
+    rerun: '重新运行本步',
+    continue: '继续',
+    skip: '跳过',
+    check: '检查环境',
+    diagnose: '开始诊断',
+    openTrace: '查看 Trace',
+    openFault: '打开诊断页',
+    openWorkbench: '去 Skill 工作台',
+    reset: '重置示例',
+    resetDelete: '同时删除本次示例 Trace',
+    resetConfirm: '输入 DELETE DEMO TRACES 确认删除',
+    deleteConfirmRequired: '删除 Trace 需要输入确认短语。',
+    client: '目标客户端',
+    noClient: '没有在线且支持示例的客户端，执行下面这条命令同样可以完成本步：',
+    copy: '复制',
+    copyDone: '已复制',
+    status: {
+      idle: '未开始',
+      running: '进行中',
+      awaiting_confirmation: '已完成待确认',
+      done: '已完成',
+      failed: '失败',
+      skipped: '已跳过',
+    },
+    baselineHint: '示例程序本来就有问题，这一步的失败是预期的。',
+    roundHint: '本轮是 Agent 尝试修复；验收未通过说明还没修好，可以重跑。',
+    harness: '示例运行出错',
+    symptoms: '业务症状',
+    acceptance: '验收',
+    regressions: '新增回归',
+    noSymptoms: '没有遗留业务症状',
+    passed: '通过',
+    failedAcceptance: '未通过',
+    invalid: '无效消耗',
+    tokens: 'Token',
+    cost: '成本',
+    latency: '耗时',
+    trace: 'Trace',
+    notRun: '尚未运行',
+    missing: '—',
+    suggestions: '来自诊断的优化建议',
+    noSuggestions: '本次诊断没有产生可采纳的 Skill 建议。',
+    currentVersion: '当前 Skill 版本',
+    resetDone: '已重置；下次进入会创建新会话。',
+    deleteHint: '默认保留 Trace；勾选删除只清理本次会话关联的数据。',
+    loading: '加载中…',
+    error: '操作失败',
+    install: '客户端安装',
+    modelRegistry: '模型注册',
+  },
+  en: {
+    title: 'End-to-end coding demo',
+    kicker: 'Runnable by design',
+    description: 'Reproduce bugs in a small Node project, run two agent repair rounds, inspect the trace, diagnose, and compare the business symptoms.',
+    create: 'Create demo session',
+    run: 'Run step',
+    rerun: 'Re-run step',
+    continue: 'Continue',
+    skip: 'Skip',
+    check: 'Check environment',
+    diagnose: 'Start diagnosis',
+    openTrace: 'Open trace',
+    openFault: 'Open diagnosis',
+    openWorkbench: 'Open Skill Workbench',
+    reset: 'Reset demo',
+    resetDelete: 'Also delete this demo trace set',
+    resetConfirm: 'Type DELETE DEMO TRACES to confirm',
+    deleteConfirmRequired: 'Confirmation phrase is required to delete traces.',
+    client: 'Target client',
+    noClient: 'No online client supports the demo. Run this command on the target machine to complete the step:',
+    copy: 'Copy',
+    copyDone: 'Copied',
+    status: {
+      idle: 'Not started',
+      running: 'Running',
+      awaiting_confirmation: 'Done, awaiting confirmation',
+      done: 'Done',
+      failed: 'Failed',
+      skipped: 'Skipped',
+    },
+    baselineHint: 'The example is broken on purpose; failure here is expected.',
+    roundHint: 'This is the agent attempt. A failed acceptance means it is not fixed yet; re-run is allowed.',
+    harness: 'Demo harness error',
+    symptoms: 'Business symptoms',
+    acceptance: 'Acceptance',
+    regressions: 'Regressions',
+    noSymptoms: 'No remaining business symptoms',
+    passed: 'Passed',
+    failedAcceptance: 'Failed',
+    invalid: 'Invalid spend',
+    tokens: 'Tokens',
+    cost: 'Cost',
+    latency: 'Latency',
+    trace: 'Trace',
+    notRun: 'Not run yet',
+    missing: '—',
+    suggestions: 'Suggestions from diagnosis',
+    noSuggestions: 'This diagnosis produced no actionable skill suggestions.',
+    currentVersion: 'Current skill version',
+    resetDone: 'Reset complete. A new session is created next time.',
+    deleteHint: 'Traces are kept by default; deleting only removes data related to this session.',
+    loading: 'Loading…',
+    error: 'Action failed',
+    install: 'Client installation',
+    modelRegistry: 'Model registry',
+  },
+} as const;
+
+function stepStatus(session: DemoSessionView | null, step: DemoStep) {
+  return session?.state.steps[step]?.status || 'idle';
+}
+
+function latestRun(session: DemoSessionView | null, step: string) {
+  if (!session) return null;
+  const runs = session.runs.filter(run => run.step === step && run.status === 'succeeded');
+  return runs.length ? runs[runs.length - 1] : null;
+}
+
+function StatusIcon({ status }: { status: string }) {
+  if (status === 'running') return <Loader2 className="size-4 animate-spin text-primary" />;
+  if (status === 'awaiting_confirmation') return <CheckCircle2 className="size-4 text-primary" />;
+  if (status === 'done') return <CheckCircle2 className="size-4 text-foreground-muted" />;
+  if (status === 'failed') return <XCircle className="size-4 text-error" />;
+  if (status === 'skipped') return <SkipForward className="size-4 text-foreground-muted" />;
+  return <Circle className="size-4 text-foreground-muted" />;
+}
+
+export default function CodingDemoPage() {
+  const { locale } = useLocale();
+  const zh = locale !== 'en';
+  const copy = COPY[zh ? 'zh' : 'en'] as typeof COPY.zh;
+  const [data, setData] = useState<DemoPayload | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fallback, setFallback] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [selectedClient, setSelectedClient] = useState('');
+  const [comparison, setComparison] = useState<DemoComparison | null>(null);
+  const [suggestions, setSuggestions] = useState<DemoFindingSuggestion[]>([]);
+  const [suggestionReason, setSuggestionReason] = useState<string | null>(null);
+  const [deleteTraces, setDeleteTraces] = useState(false);
+  const [confirmText, setConfirmText] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const session = data?.session || null;
+  const readiness = data?.readiness || null;
+  const currentStep = session?.currentStep || 'access';
+  const currentStatus = stepStatus(session, currentStep);
+  const currentIndex = useMemo(() => STEPS.findIndex(item => item.key === currentStep), [currentStep]);
+  const usableClients = useMemo(
+    () => (readiness?.clients || []).filter(client => client.status === 'online' && client.supportsDemo),
+    [readiness],
+  );
+
+  const refresh = useCallback(async () => {
+    const response = await apiFetch('/api/demo/coding');
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload?.error?.message || copy.error);
+    setData(payload);
+    setSelectedClient(prev => prev || payload?.session?.clientId || payload?.readiness?.selectedClientId || '');
+  }, [copy.error]);
+
+  useEffect(() => {
+    refresh().catch(err => setError(err.message));
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!session || currentStatus !== 'running') return;
+    const timer = setInterval(() => {
+      refresh().catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [session, currentStatus, refresh]);
+
+  useEffect(() => {
+    if (!session || currentStep !== 'compare') return;
+    apiFetch(`/api/demo/coding/sessions/${session.id}/compare`)
+      .then(response => response.json())
+      .then(payload => { if (payload?.comparison) setComparison(payload.comparison); })
+      .catch(() => {});
+  }, [session, currentStep]);
+
+  useEffect(() => {
+    if (!session || currentStep !== 'optimize') return;
+    apiFetch(`/api/demo/coding/sessions/${session.id}/suggestions`)
+      .then(response => response.json())
+      .then(payload => {
+        setSuggestions(Array.isArray(payload?.findings) ? payload.findings : []);
+        setSuggestionReason(payload?.reason || null);
+      })
+      .catch(() => {});
+  }, [session, currentStep]);
+
+  const post = useCallback(async (path: string, body: Record<string, unknown> = {}) => {
+    setBusy(true);
+    setError(null);
+    setFallback(null);
+    try {
+      const response = await apiFetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, ...(selectedClient ? { clientId: selectedClient } : {}) }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload?.error?.message || copy.error);
+      if (payload?.fallbackCommand) setFallback(payload.fallbackCommand);
+      await refresh();
+      return payload;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : copy.error);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [selectedClient, copy.error, refresh]);
+
+  const createSession = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await apiFetch('/api/demo/coding/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(selectedClient ? { clientId: selectedClient } : {}),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload?.error?.message || copy.error);
+      setData(payload);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : copy.error);
+    } finally {
+      setBusy(false);
+    }
+  }, [selectedClient, copy.error]);
+
+  const runStep = useCallback(() => {
+    if (!session) return;
+    return post(`/api/demo/coding/sessions/${session.id}/steps/${currentStep}/run`);
+  }, [session, currentStep, post]);
+
+  const diagnose = useCallback(async () => {
+    if (!session) return;
+    const result = await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
+    if (result?.mode === 'manual' && result.href) setFallback(null);
+  }, [session, post]);
+
+  const confirmStep = useCallback(() => {
+    if (!session) return;
+    return post(`/api/demo/coding/sessions/${session.id}/steps/${currentStep}/confirm`);
+  }, [session, currentStep, post]);
+
+  const skipStep = useCallback(() => {
+    if (!session) return;
+    return post(`/api/demo/coding/sessions/${session.id}/steps/${currentStep}/skip`, { reason: '用户跳过' });
+  }, [session, currentStep, post]);
+
+  const resetSession = useCallback(async () => {
+    if (!session) return;
+    if (deleteTraces && confirmText.trim() !== 'DELETE DEMO TRACES') {
+      setError(copy.deleteConfirmRequired);
+      return;
+    }
+    const result = await post(`/api/demo/coding/sessions/${session.id}/reset`, {
+      deleteTraces,
+      ...(deleteTraces ? { confirm: confirmText.trim() } : {}),
+    });
+    if (result) {
+      setNotice(copy.resetDone);
+      setDeleteTraces(false);
+      setConfirmText('');
+      await refresh();
+    }
+  }, [session, deleteTraces, confirmText, copy.deleteConfirmRequired, copy.resetDone, post, refresh]);
+
+  const copyFallback = useCallback(async () => {
+    if (!fallback) return;
+    try {
+      await navigator.clipboard.writeText(fallback);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  }, [fallback]);
+
+  if (!data) {
+    return (
+      <>
+        <PageHeader variant="management" moduleLabel={copy.title} title={copy.title} />
+        <PageContainer variant="wide" className="gap-5 bg-background">
+          <p className="text-sm text-foreground-secondary">{copy.loading}</p>
+        </PageContainer>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader variant="management" moduleLabel={copy.title} title={copy.title} />
+      <PageContainer variant="wide" className="gap-5 bg-background">
+        <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary">
+            <Sparkles className="size-3.5" />
+            {copy.kicker}
+          </div>
+          <h2 className="text-2xl font-semibold tracking-tight text-foreground">{copy.title}</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-foreground-secondary">{copy.description}</p>
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <label className="text-xs text-foreground-secondary">
+              <span className="mb-1 block font-medium">{copy.client}</span>
+              <select
+                className="min-w-64 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                value={selectedClient}
+                onChange={event => setSelectedClient(event.target.value)}
+                disabled={Boolean(session)}
+              >
+                <option value="">{zh ? '自动选择' : 'Auto select'}</option>
+                {usableClients.map(client => (
+                  <option key={client.clientId} value={client.clientId}>
+                    {client.hostname || client.clientId}{client.hasOpenCode ? '' : ' (no OpenCode)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(!session || session.status === 'completed') && (
+              <button
+                type="button"
+                onClick={createSession}
+                disabled={busy}
+                className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                {copy.create}
+              </button>
+            )}
+          </div>
+          {readiness && (
+            <div className="mt-3 flex flex-wrap gap-3 text-xs text-foreground-secondary">
+              <span className={readiness.access.ready ? 'text-primary' : ''}>
+                {zh ? '接入' : 'Access'}: {readiness.access.ready ? copy.passed : readiness.access.reason}
+              </span>
+              <span className={readiness.model.ready ? 'text-primary' : ''}>
+                {zh ? '分析模型' : 'Analysis model'}: {readiness.model.ready ? copy.passed : readiness.model.reason}
+              </span>
+            </div>
+          )}
+        </section>
+
+        {error && <div className="rounded-lg border border-error-border bg-error-subtle px-4 py-3 text-sm text-error">{error}</div>}
+        {notice && <div className="rounded-lg border border-border bg-background-secondary px-4 py-3 text-sm text-foreground-secondary">{notice}</div>}
+
+        {session && (
+          <>
+            <nav className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-sm sm:grid-cols-9" aria-label={copy.title}>
+              {STEPS.map((item, index) => {
+                const status = stepStatus(session, item.key);
+                const active = item.key === currentStep;
+                return (
+                  <div
+                    key={item.key}
+                    className={cn(
+                      'flex items-center gap-2 border-b border-border px-3 py-3 text-xs last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0',
+                      active ? 'bg-primary-subtle' : index < currentIndex ? 'bg-background-secondary' : '',
+                    )}
+                  >
+                    <StatusIcon status={status} />
+                    <span className={cn('min-w-0', active ? 'font-semibold text-primary' : 'text-foreground-secondary')}>
+                      <span className="block truncate">{zh ? item.zh : item.en}</span>
+                      <span className="block truncate text-[10px] text-foreground-muted">{copy.status[status as keyof typeof copy.status] || status}</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </nav>
+
+            <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground-muted">
+                    {zh ? '步骤' : 'Step'} {currentIndex + 1}/{STEPS.length}
+                  </div>
+                  <h3 className="mt-1 text-lg font-semibold text-foreground">
+                    {zh ? STEPS[currentIndex]?.zh : STEPS[currentIndex]?.en}
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background-secondary px-2.5 py-1 text-xs text-foreground-secondary">
+                  <StatusIcon status={currentStatus} />
+                  {copy.status[currentStatus as keyof typeof copy.status] || currentStatus}
+                </span>
+              </div>
+
+              <div className="mt-4">
+                <StepBody
+                  step={currentStep}
+                  session={session}
+                  copy={copy}
+                  zh={zh}
+                  comparison={comparison}
+                  suggestions={suggestions}
+                  suggestionReason={suggestionReason}
+                />
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                {currentStatus === 'awaiting_confirmation' && (
+                  <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                    {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
+                    {copy.continue}
+                  </button>
+                )}
+                {['idle', 'failed', 'skipped'].includes(currentStatus) && currentStep !== 'optimize' && currentStep !== 'inspect' && currentStep !== 'compare' && (
+                  <button type="button" onClick={currentStep === 'diagnose' ? diagnose : runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                    {currentStep === 'access' || currentStep === 'model' ? copy.check : currentStep === 'diagnose' ? copy.diagnose : copy.run}
+                  </button>
+                )}
+                {currentStep === 'diagnose' && currentStatus === 'running' && (
+                  <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+                    <RefreshCw className="size-4" />
+                    {copy.diagnose}
+                  </button>
+                )}
+                {['awaiting_confirmation', 'done'].includes(currentStatus) && currentStep !== 'inspect' && currentStep !== 'compare' && currentStep !== 'optimize' && (
+                  <button type="button" onClick={runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+                    <RefreshCw className="size-4" />
+                    {copy.rerun}
+                  </button>
+                )}
+                {currentStatus !== 'running' && currentStep !== 'compare' && (
+                  <button type="button" onClick={skipStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground-secondary disabled:opacity-50">
+                    <SkipForward className="size-4" />
+                    {copy.skip}
+                  </button>
+                )}
+              </div>
+
+              {fallback && (
+                <div className="mt-4 rounded-lg border border-border bg-background-secondary p-4">
+                  <p className="text-xs text-foreground-secondary">{copy.noClient}</p>
+                  <div className="mt-2 flex items-start gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-md bg-card px-3 py-2 text-xs text-foreground">{fallback}</code>
+                    <button type="button" onClick={copyFallback} className="shrink-0 rounded-md border border-border px-3 py-2 text-xs text-foreground">
+                      {copied ? copy.copyDone : copy.copy}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+              <h3 className="text-sm font-semibold text-foreground">{copy.reset}</h3>
+              <p className="mt-1 text-xs text-foreground-secondary">{copy.deleteHint}</p>
+              <label className="mt-3 flex items-center gap-2 text-sm text-foreground">
+                <input type="checkbox" checked={deleteTraces} onChange={event => setDeleteTraces(event.target.checked)} />
+                {copy.resetDelete}
+              </label>
+              {deleteTraces && (
+                <input
+                  className="mt-2 w-full max-w-md rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  placeholder={copy.resetConfirm}
+                  value={confirmText}
+                  onChange={event => setConfirmText(event.target.value)}
+                />
+              )}
+              <button type="button" onClick={resetSession} disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+                <RefreshCw className="size-4" />
+                {copy.reset}
+              </button>
+            </section>
+          </>
+        )}
+      </PageContainer>
+    </>
+  );
+}
+
+interface StepBodyProps {
+  step: DemoStep;
+  session: DemoSessionView;
+  copy: typeof COPY.zh;
+  zh: boolean;
+  comparison: DemoComparison | null;
+  suggestions: DemoFindingSuggestion[];
+  suggestionReason: string | null;
+}
+
+function formatNumber(value: number | null | undefined, missing: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return missing;
+  return String(value);
+}
+
+function formatCost(value: number | null | undefined, missing: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return missing;
+  return `$${value.toFixed(4)}`;
+}
+
+function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; copy: typeof COPY.zh }) {
+  if (!run) return <p className="text-sm text-foreground-secondary">{copy.notRun}</p>;
+  const acceptance = run.acceptance;
+  if (!acceptance) return <p className="text-sm text-foreground-secondary">{copy.notRun}</p>;
+  if (acceptance.harnessError) {
+    return (
+      <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">
+        <p className="font-medium">{copy.harness}</p>
+        <pre className="mt-2 whitespace-pre-wrap break-all">{acceptance.harnessError}</pre>
+      </div>
+    );
+  }
+  const failed = acceptance.assertions.filter(item => item.status === 'failed');
+  return (
+    <div className="space-y-3 text-sm">
+      <p className={acceptance.passed ? 'text-primary' : 'text-error'}>
+        {copy.acceptance}: {acceptance.passed ? copy.passed : copy.failedAcceptance}
+      </p>
+      {failed.length > 0 && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.symptoms}</p>
+          <ul className="space-y-1">
+            {failed.map(item => (
+              <li key={item.id} className="rounded-md border border-border bg-background-secondary px-3 py-2 text-xs text-foreground">
+                {item.symptom || item.id}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {acceptance.regressions.length > 0 && (
+        <p className="text-xs text-error">{copy.regressions}: {acceptance.regressions.join(', ')}</p>
+      )}
+      {acceptance.passed && <p className="text-xs text-foreground-secondary">{copy.noSymptoms}</p>}
+    </div>
+  );
+}
+
+function StepBody({ step, session, copy, zh, comparison, suggestions, suggestionReason }: StepBodyProps) {
+  if (step === 'access') {
+    const run = latestRun(session, 'baseline');
+    return (
+      <div className="space-y-2 text-sm text-foreground-secondary">
+        <p>
+          {zh
+            ? '在目标机器完成客户端安装并确认首条 Trace。本步骤只做检测，不会产生新的 Trace。'
+            : 'Install the client on the target machine and confirm the first trace. This step only checks; it creates no trace.'}
+        </p>
+        <Link href="/accessconfig/install" className="inline-flex items-center gap-1 text-primary">
+          {copy.install} <ArrowRight className="size-3.5" />
+        </Link>
+        {run && <AcceptanceBlock run={run} copy={copy} />}
+      </div>
+    );
+  }
+  if (step === 'model') {
+    return (
+      <div className="space-y-2 text-sm text-foreground-secondary">
+        <p>
+          {zh
+            ? '诊断需要平台侧分析模型。这里只检测是否已注册模型，不代用户配置 OpenCode 执行模型。'
+            : 'Diagnosis needs a platform analysis model. This checks registration only; it does not configure the OpenCode model.'}
+        </p>
+        <Link href="/modelconfig/registry" className="inline-flex items-center gap-1 text-primary">
+          {copy.modelRegistry} <ArrowRight className="size-3.5" />
+        </Link>
+      </div>
+    );
+  }
+  if (step === 'baseline') {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-foreground-secondary">{copy.baselineHint}</p>
+        <AcceptanceBlock run={latestRun(session, 'baseline')} copy={copy} />
+      </div>
+    );
+  }
+  if (step === 'round1' || step === 'round2') {
+    const run = latestRun(session, step);
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-foreground-secondary">{copy.roundHint}</p>
+        <AcceptanceBlock run={run} copy={copy} />
+        {run?.taskId && (
+          <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-sm text-primary">
+            {copy.openTrace} <ArrowRight className="size-3.5" />
+          </Link>
+        )}
+      </div>
+    );
+  }
+  if (step === 'inspect') {
+    const run = latestRun(session, 'round1');
+    return (
+      <div className="space-y-3 text-sm text-foreground-secondary">
+        <p>{zh ? '在这里确认第 1 轮执行产生的 Trace；子 Agent 属于同一条 Trace，不单独计数。' : 'Inspect the trace from round 1. Sub-agents belong to the same trace and are not counted separately.'}</p>
+        {run?.taskId ? (
+          <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-primary">
+            {copy.openTrace} <ArrowRight className="size-3.5" />
+          </Link>
+        ) : <p>{copy.notRun}</p>}
+      </div>
+    );
+  }
+  if (step === 'diagnose') {
+    const run = latestRun(session, 'round1');
+    return (
+      <div className="space-y-3 text-sm text-foreground-secondary">
+        <p>
+          {zh
+            ? '诊断会读取第 1 轮 Trace；如果还没有诊断报告，会先打开诊断页，完成后回到这里再点一次。'
+            : 'Diagnosis reads the round 1 trace. If no report exists yet, open the diagnosis page, then return and click again.'}
+        </p>
+        {run?.executionId && (
+          <Link href={`/fault?taskId=${encodeURIComponent(run.executionId)}`} className="inline-flex items-center gap-1 text-primary">
+            {copy.openFault} <ArrowRight className="size-3.5" />
+          </Link>
+        )}
+        {session.state.diagnosisRunId && (
+          <p className="text-xs">{zh ? '已冻结诊断报告' : 'Diagnosis report frozen'}: {session.state.diagnosisRunId}</p>
+        )}
+      </div>
+    );
+  }
+  if (step === 'optimize') {
+    return (
+      <div className="space-y-3 text-sm text-foreground-secondary">
+        <p>
+          {zh
+            ? '把诊断建议带入 Skill 工作台，编辑并发布新版本；发布后回到这里点「继续」，下一步会拉取当前版本。'
+            : 'Take the suggestions into Skill Workbench, edit and publish a new version, then return and continue.'}
+        </p>
+        {suggestions.length > 0 ? (
+          <div>
+            <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.suggestions}</p>
+            <ul className="space-y-2">
+              {suggestions.map(item => (
+                <li key={item.id} className="rounded-md border border-border bg-background-secondary px-3 py-2 text-xs text-foreground">
+                  <p className="font-medium">{item.summary}</p>
+                  <p className="mt-1 text-foreground-secondary">{item.correctionGuidance}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : <p>{suggestionReason || copy.noSuggestions}</p>}
+        <Link href="/skill-workbench" className="inline-flex items-center gap-1 text-primary">
+          {copy.openWorkbench} <ArrowRight className="size-3.5" />
+        </Link>
+        <p className="text-xs">
+          {copy.currentVersion}: {session.state.optimizedSkillVersion ?? session.state.initialSkillVersion ?? copy.missing}
+        </p>
+      </div>
+    );
+  }
+  if (step === 'compare' && comparison) {
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-border text-left text-xs text-foreground-secondary">
+              <th className="py-2 pr-3 font-medium">{zh ? '指标' : 'Metric'}</th>
+              {comparison.columns.map(column => (
+                <th key={column.key} className="py-2 pr-3 font-medium">{column.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="text-foreground">
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.symptoms}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">
+                  {column.acceptance.symptomIds.length}
+                  {column.acceptance.regressions.length > 0 ? ` (+${column.acceptance.regressions.length} ${copy.regressions})` : ''}
+                </td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.acceptance}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">
+                  {column.acceptance.passed === null ? copy.missing : column.acceptance.passed ? copy.passed : copy.failedAcceptance}
+                </td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{zh ? '诊断发现' : 'Findings'}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">{formatNumber(column.findings.total, copy.missing)}</td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.tokens}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.tokens, copy.missing)}</td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.cost}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">{formatCost(column.usage.cost, copy.missing)}</td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.latency}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.latencyMs, copy.missing)}</td>
+              ))}
+            </tr>
+            <tr className="border-b border-border">
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.invalid}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.invalidTokens, copy.missing)} / {formatCost(column.usage.invalidCost, copy.missing)}</td>
+              ))}
+            </tr>
+            <tr>
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.trace}</td>
+              {comparison.columns.map(column => (
+                <td key={column.key} className="py-2 pr-3">
+                  {column.trace.executionId ? (
+                    <Link href={`/trace?executionId=${encodeURIComponent(column.trace.executionId)}`} className="text-primary">
+                      {zh ? '查看' : 'Open'}
+                    </Link>
+                  ) : copy.missing}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+        <p className="mt-3 text-xs text-foreground-secondary">{comparison.invalidConsumptionRule}</p>
+      </div>
+    );
+  }
+  if (step === 'compare') {
+    return <p className="text-sm text-foreground-secondary">{copy.loading}</p>;
+  }
+  return null;
+}
+
+

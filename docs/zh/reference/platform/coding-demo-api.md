@@ -1,0 +1,109 @@
+---
+title: "Coding 示例接口与命令"
+description: "/api/demo/coding 的会话、步骤、诊断、对比、清理接口，以及 RUN_DEMO_STEP 命令契约。"
+keywords: ["Agent Insight", "Coding 示例", "API", "RUN_DEMO_STEP"]
+changefreq: monthly
+---
+
+<a id="coding-示例接口与命令"></a>
+本页描述端到端 Coding 示例的接口与命令契约。设计背景见 [Coding 示例设计说明](../../explanation/platform/coding-demo.md)。
+
+## 用户接口
+
+除特别说明外，均要求登录用户，并按 `user` 隔离；错误响应为 `{ error: { code, message } }`。
+
+| 方法 | 路径 | 说明 |
+|-|-|-|
+| `GET` | `/api/demo/coding` | 当前会话、步骤状态、就绪检查与客户端列表 |
+| `POST` | `/api/demo/coding/sessions` | 新建会话；可选 `clientId` |
+| `GET` | `/api/demo/coding/sessions/:id` | 会话、步骤、Run 与命令状态 |
+| `POST` | `/api/demo/coding/sessions/:id/steps/:step/run` | 运行/重跑一步，返回 `session`、`run` 或 `fallbackCommand` |
+| `POST` | `/api/demo/coding/sessions/:id/steps/:step/confirm` | 确认当前步骤并推进 |
+| `POST` | `/api/demo/coding/sessions/:id/steps/:step/skip` | 跳过当前步骤，记录原因 |
+| `POST` | `/api/demo/coding/sessions/:id/steps/:step/retry` | 失败重试，语义同 run |
+| `POST` | `/api/demo/coding/sessions/:id/diagnose` | 生成或复用诊断并冻结为 DiagnosisRun |
+| `GET` | `/api/demo/coding/sessions/:id/suggestions` | 从诊断报告提取 Skill 建议 |
+| `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比；可用 `baselineRunId` / `round1RunId` / `round2RunId` 指定 |
+| `POST` | `/api/demo/coding/sessions/:id/reset` | 重置；`deleteTraces` + `confirm` 控制删除 |
+| `POST` | `/api/demo/coding/sessions/:id/runs/:runId/report` | 命令行回退回报结果；支持用户会话或设备凭证 |
+
+## 设备接口
+
+| 方法 | 路径 | 说明 |
+|-|-|-|
+| `GET` | `/api/demo/coding/skills/:name/versions/:version/artifact` | 客户端拉取 Skill 文件；`Authorization: Bearer <deviceCredential>` + `x-agent-insight-client-id` |
+
+- 只允许 `patchCopilot`；
+- 返回 `{ skillName, version, files: [{ path, content, sha256 }] }`；
+- 客户端必须校验 sha256，并把文件写入工作区 `.opencode/skills/patchCopilot/`。
+
+## RUN_DEMO_STEP
+
+命令白名单新增 `RUN_DEMO_STEP`。payload 只接受引用与枚举：
+
+```json
+{
+  "sessionId": "demo_xxx",
+  "scenario": "coding",
+  "step": "baseline",
+  "runId": "run_xxx",
+  "skillName": "patchCopilot",
+  "skillVersion": 1,
+  "assetsVersion": "coding-v1"
+}
+```
+
+| 字段 | 约束 |
+|-|-|
+| `sessionId` | `^demo_[A-Za-z0-9]+$` |
+| `runId` | `^run_[A-Za-z0-9]+$` |
+| `scenario` | 固定 `coding` |
+| `step` | `baseline` / `round1` / `round2` / `verify` |
+| `skillName` | 可选，固定 `patchCopilot` |
+| `skillVersion` | 可选，非负整数 |
+| `assetsVersion` | 可选，固定 `coding-v1` |
+
+任何额外字段直接拒绝；`command/shell/args/cwd/executable/script` 与 `path/url/file/config` 一律禁止。命令状态沿用
+`CREATED → SENT → RECEIVED → RUNNING → SUCCEEDED / FAILED / EXPIRED / DELIVERY_FAILED`。
+
+## 统计排除
+
+`/api/fleet/trends`、`/api/fleet/breakdowns`、`/api/fleet/reliability`、`/api/fleet/agent` 与
+`/api/observe/task-insight` 默认排除示例数据；传 `includeDemo=1` 时包含。排除按
+`DemoRun.taskId` 集合过滤，并保留 `taskId` 为空的历史记录。
+
+## 数据模型
+
+```prisma
+model DemoSession {
+  id, user, scenario, clientId, status, currentStep, stateJson,
+  baselineJson, skillName, createdAt, updatedAt
+}
+
+model DemoRun {
+  id, sessionId, user, clientId, step, version, skillName, skillVersion,
+  taskId, executionId, commandId, status, acceptanceJson,
+  errorCode, errorMessage, startedAt, completedAt
+}
+```
+
+- `stateJson` 保存九步状态机（`idle/running/awaiting_confirmation/done/failed/skipped`）；
+- `DemoRun` 是证据：`taskId` 为 OpenCode 会话 ID，`executionId` 为入库后的 root Execution；
+- 两表均为新增，启动时自动同步，不涉及历史数据回填。
+
+## 错误码
+
+| 错误码 | 含义 |
+|-|-|
+| `DEMO_SESSION_NOT_FOUND` | 会话不存在或不属于当前用户 |
+| `DEMO_STEP_OUT_OF_ORDER` | 越级运行/确认 |
+| `DEMO_STEP_NOT_AWAITING` | 步骤未完成就确认 |
+| `DEMO_CLIENT_REQUIRED` / `DEMO_CLIENT_NOT_FOUND` | 需要显式选择客户端 |
+| `DEMO_CLIENT_OFFLINE` / `DEMO_CLIENT_UNSUPPORTED` | 客户端不可用，可回退命令 |
+| `DEMO_OPENCODE_UNAVAILABLE` | 未检测到可用 OpenCode |
+| `DEMO_RUN_IN_PROGRESS` | 同一步骤正在执行 |
+| `DEMO_TRACE_PENDING` | Trace 尚未入库 |
+| `DEMO_DIAGNOSIS_FAILED` | 诊断报告冻结失败 |
+| `DEMO_STATE_CORRUPT` | 本地或服务端状态损坏，需要重置 |
+| `DEMO_DELETE_CONFIRM_REQUIRED` | 删除 Trace 缺少确认短语 |
+| `COMMAND_PAYLOAD_FORBIDDEN` | payload 含禁止字段或非法引用 |
