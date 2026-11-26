@@ -16,7 +16,27 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- npm hooks run as CommonJS without a TypeScript loader */
 
 const path = require('node:path');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+
+function checkAutoGenPackages(packageRoot = path.resolve(__dirname, '..')) {
+  const directory = path.join(packageRoot, 'public/autogen/packages');
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
+  const source = fs.readFileSync(path.join(packageRoot, 'scripts/autogen_trace/pyproject.toml'), 'utf8');
+  const version = source.match(/^version\s*=\s*["']([^"']+)["']/m)?.[1];
+  const artifact = manifest.artifacts?.[0];
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version) || manifest.schema !== 1 || manifest.version !== version
+      || manifest.artifacts.length !== 1 || artifact?.distribution !== 'agent-insight-autogen'
+      || artifact.version !== version || artifact.filename !== `agent_insight_autogen-${version}-py3-none-any.whl`
+      || !/^[a-f0-9]{64}$/.test(artifact.sha256)) {
+    throw new Error('Invalid AutoGen installation manifest');
+  }
+  const wheel = fs.readFileSync(path.join(directory, version, artifact.filename));
+  if (createHash('sha256').update(wheel).digest('hex') !== artifact.sha256) {
+    throw new Error('AutoGen wheel SHA-256 mismatch');
+  }
+}
 
 function buildAutoGenPackages(packageRoot = path.resolve(__dirname, '..')) {
   const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -24,15 +44,29 @@ function buildAutoGenPackages(packageRoot = path.resolve(__dirname, '..')) {
     cwd: packageRoot,
     stdio: 'inherit',
   });
+  checkAutoGenPackages(packageRoot);
 }
 
 if (require.main === module) {
   try {
-    buildAutoGenPackages();
+    if (process.argv.includes('--optional')) {
+      try {
+        checkAutoGenPackages();
+      } catch {
+        console.warn('AutoGen installation packages are unavailable or invalid. Web startup/build can continue. To enable SDK downloads, run node scripts/build-autogen-packages.cjs (Python >=3.11 with venv and package-index access required).');
+      }
+    } else if (process.argv.includes('--check')) {
+      checkAutoGenPackages();
+    } else {
+      buildAutoGenPackages();
+    }
   } catch (error) {
-    console.error('AutoGen installation package build failed. Python >=3.11 with venv and access to the configured Python package index are required.');
+    console.error('AutoGen installation package build/validation failed:', error.message);
+    if (!process.argv.includes('--check')) {
+      console.error('Building requires Python >=3.11 with venv and access to the configured Python package index.');
+    }
     process.exitCode = error.status || 1;
   }
 }
 
-module.exports = { buildAutoGenPackages };
+module.exports = { buildAutoGenPackages, checkAutoGenPackages };

@@ -37,6 +37,7 @@ RUN apt-get update \
 
 RUN npm init -y \
     && npm install --omit=dev --registry=https://registry.npmjs.org/ "agent-insight@${AGENT_INSIGHT_VERSION}" \
+    && node /app/node_modules/agent-insight/scripts/build-autogen-packages.cjs --check \
     && npm cache clean --force \
     && rm -rf "$HOME/.npm" "$HOME/.cache/prisma"
 

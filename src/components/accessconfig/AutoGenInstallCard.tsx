@@ -32,7 +32,7 @@ export function AutoGenInstallCard({ baseUrl, apiKey, locale, copied, onCopy }: 
         {command ? <>
             <p className="text-xs text-foreground-muted">{zh ? '1. 安装 SDK' : '1. Install SDK'} · v{current?.manifest?.version}</p>
             <pre className={block}>{command}</pre>{copy(command, 'autogen-install')}
-        </> : <p role="status" className="text-xs text-foreground-muted">{current ? (zh ? '安装包尚未就绪，请联系维护者构建并部署 AutoGen wheel。' : 'Packages unavailable. Ask the maintainer to build and deploy the AutoGen wheel.') : (zh ? '正在读取安装包信息…' : 'Loading package information…')}</p>}
+        </> : <p role="status" className="text-xs text-foreground-muted">{current ? (zh ? 'AutoGen 安装包未部署，不影响平台其他功能。请维护者运行 node scripts/build-autogen-packages.cjs 并部署产物。' : 'Packages unavailable; other platform features remain available. Ask the maintainer to run node scripts/build-autogen-packages.cjs and deploy the artifacts.') : (zh ? '正在读取安装包信息…' : 'Loading package information…')}</p>}
         <details className="text-xs text-foreground-muted">
             <summary className="cursor-pointer">{zh ? '配置与代码接入' : 'Configuration and application code'}</summary>
             <div className="mt-3 space-y-3">

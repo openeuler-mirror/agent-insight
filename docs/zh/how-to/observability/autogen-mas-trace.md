@@ -132,12 +132,12 @@ Trace 通过现有 OTLP 接口 `/api/ingest/otel/v1/traces` 批量上报，以 `
 
 ## 6. 平台维护者构建
 
-平台构建机需提供 Python >=3.11、venv 和可访问的 Python 包索引；Debian/Ubuntu 可安装 `python3-venv`。SDK 运行环境仍只要求 Python >=3.10。构建使用临时虚拟环境，不往平台的 Python 环境安装依赖。
+SDK 发布构建机需提供 Python >=3.11、venv 和可访问的 Python 包索引；Debian/Ubuntu 可安装 `python3-venv`。SDK 运行环境仍只要求 Python >=3.10。构建使用临时虚拟环境，不往平台的 Python 环境安装依赖。
 
-- 首次源码开发启动执行 `npm ci`、`npm run dev` 即可；`predev` 自动先生成安装包，再启动开发服务，无需手动运行打包脚本。启动机器仍需上述 Python 构建环境，生成失败会停止启动并显示错误。
-- `npm run build` 在 Next.js 编译前自动生成 wheel 和 `public/autogen/packages/manifest.json`；构建失败则停止，不继续产出缺包的部署。
-- `npm pack` / `npm publish` 的现有 prepack 流程重新生成产物，并刷新 `.next/standalone/public/autogen/packages`，随 npm 包交付。先执行 `npm run build` 再打包。
-- npm 版镜像使用发布包自带的静态产物；源码模式镜像通过 `npm run build` 生成。Dockerfile 提供 `python3-venv`，不在服务请求中构建。
+- 普通源码开发执行 `npm ci`、`npm run dev`，Web 构建执行 `npm run build`。前置脚本只检查并复用已有安装包，不调用 Python、不联网构建 SDK。缺少安装包时警告并继续，安装卡片显示未部署提示；不使用 AutoGen 的开发者无需安装 Python。
+- 需要启用 AutoGen 下载时，维护者执行 `node scripts/build-autogen-packages.cjs`，生成并校验 wheel、版本、清单及 SHA-256。该命令失败会返回非零退出码。
+- `npm pack` / `npm publish` 的 prepack 流程仍强制重新生成并校验产物，刷新 `.next/standalone/public/autogen/packages`；构建失败则停止发布。先执行 `npm run build` 再打包。
+- npm 版镜像使用发布包自带的静态产物，Dockerfile 在安装后通过 `--check` 校验清单和 wheel。源码模式复用已有产物；需要完整 AutoGen 功能的源码镜像应在打包前执行上述严格构建命令。SDK 不在服务请求中构建。
 - 源码部署使用 `npm start` 时，已有入口会将 public 同步到 standalone。手动部署 standalone 时，同步 `.next/static` 和 public。
 
 仅需单独构建 SDK 时，可执行：

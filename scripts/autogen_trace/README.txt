@@ -33,7 +33,9 @@ required for the SDK; wheel building requires Python >=3.11, venv, and access to
 
 Install the demo extra with a matching autogen-ext version to run the free local
 Replay demo command: agent-insight-autogen-demo.
-Platform npm run build and npm pack/publish automatically build the wheel in a
-temporary Python environment and include it with the platform static assets.
+Source npm run dev/build reuse available artifacts without requiring Python.
+Missing packages leave the Web workflow available and show an installation notice.
+Platform npm pack/publish require a fresh wheel build and artifact validation;
+production images validate the delivered manifest and wheel SHA-256.
 Standalone SDK build: python3 scripts/autogen_trace/build_wheels.py The install manifest
 contains a single SDK wheel. This is a standalone Trace package.
