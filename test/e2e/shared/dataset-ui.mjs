@@ -14,7 +14,16 @@ export async function createDatasetThroughUi({page,baseUrl,root,api,username,dat
  const dataset=await api(`/api/agent-datasets/${result.dataset.id}?user=${encodeURIComponent(username)}`),owner=readOwner(dataset.id);
  const proof=assertConstructedDataset(dataset,recipe,datasetName,username,owner);assert.equal(owner,username);
  await page.reload();const row=page.locator(`#case-${proof.case.id}`);await row.waitFor();
- for(const [index,text]of [[1,recipe.input],[2,recipe.reference]]){const cell=row.locator('td').nth(index);await cell.hover();await cell.locator('div').waitFor();assert.equal(await cell.locator('div').innerText(),text);}
+ const table = row.locator('xpath=ancestor::table[1]');
+ for (const [label, expected] of [['输入', recipe.input], ['预期输出', recipe.reference]]) {
+   const header = table.getByRole('columnheader', { name: label, exact: true });
+   const index = await header.evaluate(element => element.cellIndex);
+   const cell = row.getByRole('cell').nth(index);
+   await cell.hover();
+   const tooltip = cell.locator('div');
+   await tooltip.waitFor();
+   assert.equal(await tooltip.innerText(), expected);
+ }
  await shot('dataset');await page.mouse.move(0,0);
  writePrivate(path.join(root,'private/constructed-dataset.json'),dataset);return {dataset,proof};
 }
