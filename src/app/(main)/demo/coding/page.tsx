@@ -32,6 +32,7 @@ import {
 
 import { PageHeader } from '@/components/shell/PageHeader';
 import { PageContainer } from '@/components/shell/PageContainer';
+import { useAuth } from '@/lib/auth/auth-context';
 import { apiFetch } from '@/lib/client/api';
 import { useLocale } from '@/lib/client/locale-context';
 import { cn } from '@/lib/utils';
@@ -113,6 +114,12 @@ const COPY = {
     resetDone: '已重置；下次进入会创建新会话。',
     deleteHint: '默认保留 Trace；勾选删除只清理本次会话关联的数据。',
     loading: '加载中…',
+    loadingFailed: '示例环境加载失败',
+    loadTimeout: '加载超时，请确认预览服务已启动后重试。',
+    retry: '重试',
+    signIn: '去登录',
+    signInHint: '示例需要登录后才能读写会话数据。',
+    compareFailed: '对比数据加载失败',
     error: '操作失败',
     install: '客户端安装',
     modelRegistry: '模型注册',
@@ -169,6 +176,12 @@ const COPY = {
     resetDone: 'Reset complete. A new session is created next time.',
     deleteHint: 'Traces are kept by default; deleting only removes data related to this session.',
     loading: 'Loading…',
+    loadingFailed: 'Failed to load the demo environment',
+    loadTimeout: 'Loading timed out. Check that the preview server is running, then retry.',
+    retry: 'Retry',
+    signIn: 'Sign in',
+    signInHint: 'The demo needs a signed-in user to read and write session data.',
+    compareFailed: 'Failed to load the comparison',
     error: 'Action failed',
     install: 'Client installation',
     modelRegistry: 'Model registry',
@@ -194,13 +207,35 @@ function StatusIcon({ status }: { status: string }) {
   return <Circle className="size-4 text-foreground-muted" />;
 }
 
+const LOAD_TIMEOUT_MS = 30000;
+
+async function fetchDemoPayload(signal: AbortSignal): Promise<DemoPayload> {
+  const response = await apiFetch('/api/demo/coding', { cache: 'no-store', signal });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw Object.assign(new Error(payload?.error?.message || `HTTP ${response.status}`), {
+      status: response.status,
+    });
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw Object.assign(new Error('Invalid response payload'), { status: response.status });
+  }
+  return payload as DemoPayload;
+}
+
 export default function CodingDemoPage() {
   const { locale } = useLocale();
+  const { user, authReady } = useAuth();
   const zh = locale !== 'en';
   const copy = COPY[zh ? 'zh' : 'en'] as typeof COPY.zh;
   const [data, setData] = useState<DemoPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadStatus, setLoadStatus] = useState<number | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareToken, setCompareToken] = useState(0);
+  const [reloadToken, setReloadToken] = useState(0);
   const [fallback, setFallback] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [selectedClient, setSelectedClient] = useState('');
@@ -222,16 +257,45 @@ export default function CodingDemoPage() {
   );
 
   const refresh = useCallback(async () => {
-    const response = await apiFetch('/api/demo/coding');
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload?.error?.message || copy.error);
-    setData(payload);
-    setSelectedClient(prev => prev || payload?.session?.clientId || payload?.readiness?.selectedClientId || '');
-  }, [copy.error]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
+    try {
+      const payload = await fetchDemoPayload(controller.signal);
+      setData(payload);
+      setLoadError(null);
+      setLoadStatus(null);
+      setSelectedClient(prev => prev || payload?.session?.clientId || payload?.readiness?.selectedClientId || '');
+      return payload;
+    } finally {
+      clearTimeout(timer);
+    }
+  }, []);
 
   useEffect(() => {
-    refresh().catch(err => setError(err.message));
-  }, [refresh]);
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
+    setLoadError(null);
+    setLoadStatus(null);
+    fetchDemoPayload(controller.signal)
+      .then(payload => {
+        if (cancelled) return;
+        setData(payload);
+        setSelectedClient(prev => prev || payload?.session?.clientId || payload?.readiness?.selectedClientId || '');
+      })
+      .catch(err => {
+        if (cancelled) return;
+        const status = typeof err?.status === 'number' ? err.status : null;
+        setLoadStatus(status);
+        setLoadError(controller.signal.aborted ? copy.loadTimeout : err instanceof Error ? err.message : copy.error);
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [reloadToken, copy.loadTimeout, copy.error]);
 
   useEffect(() => {
     if (!session || currentStatus !== 'running') return;
@@ -243,11 +307,24 @@ export default function CodingDemoPage() {
 
   useEffect(() => {
     if (!session || currentStep !== 'compare') return;
-    apiFetch(`/api/demo/coding/sessions/${session.id}/compare`)
-      .then(response => response.json())
-      .then(payload => { if (payload?.comparison) setComparison(payload.comparison); })
-      .catch(() => {});
-  }, [session, currentStep]);
+    let cancelled = false;
+    setCompareError(null);
+    apiFetch(`/api/demo/coding/sessions/${session.id}/compare`, { cache: 'no-store' })
+      .then(async response => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+        return payload;
+      })
+      .then(payload => {
+        if (cancelled) return;
+        if (payload?.comparison) setComparison(payload.comparison);
+        else setCompareError(copy.compareFailed);
+      })
+      .catch(err => {
+        if (!cancelled) setCompareError(err instanceof Error ? err.message : copy.error);
+      });
+    return () => { cancelled = true; };
+  }, [session, currentStep, compareToken, copy.compareFailed, copy.error]);
 
   useEffect(() => {
     if (!session || currentStep !== 'optimize') return;
@@ -353,11 +430,42 @@ export default function CodingDemoPage() {
   }, [fallback]);
 
   if (!data) {
+    const needsSignIn = loadStatus === 401 || loadStatus === 403 || (authReady && !user);
     return (
       <>
         <PageHeader variant="management" moduleLabel={copy.title} title={copy.title} />
         <PageContainer variant="wide" className="gap-5 bg-background">
-          <p className="text-sm text-foreground-secondary">{copy.loading}</p>
+          {loadError ? (
+            <section className="rounded-xl border border-error-border bg-error-subtle p-5 text-sm text-error">
+              <p className="font-medium">{copy.loadingFailed}</p>
+              <p className="mt-2 break-words">{loadError}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReloadToken(value => value + 1)}
+                  className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm text-foreground"
+                >
+                  <RefreshCw className="size-4" />
+                  {copy.retry}
+                </button>
+                {needsSignIn && (
+                  <Link
+                    href={`/login?returnTo=${encodeURIComponent('/demo/coding')}`}
+                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+                  >
+                    {copy.signIn}
+                    <ArrowRight className="size-4" />
+                  </Link>
+                )}
+              </div>
+              {needsSignIn && <p className="mt-2 text-xs text-foreground-secondary">{copy.signInHint}</p>}
+            </section>
+          ) : (
+            <p className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
+              <Loader2 className="size-4 animate-spin" />
+              {copy.loading}
+            </p>
+          )}
         </PageContainer>
       </>
     );
@@ -465,6 +573,8 @@ export default function CodingDemoPage() {
                   copy={copy}
                   zh={zh}
                   comparison={comparison}
+                  comparisonError={compareError}
+                  onRetryComparison={() => setCompareToken(value => value + 1)}
                   suggestions={suggestions}
                   suggestionReason={suggestionReason}
                 />
@@ -549,6 +659,8 @@ interface StepBodyProps {
   copy: typeof COPY.zh;
   zh: boolean;
   comparison: DemoComparison | null;
+  comparisonError: string | null;
+  onRetryComparison: () => void;
   suggestions: DemoFindingSuggestion[];
   suggestionReason: string | null;
 }
@@ -601,7 +713,7 @@ function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; cop
   );
 }
 
-function StepBody({ step, session, copy, zh, comparison, suggestions, suggestionReason }: StepBodyProps) {
+function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetryComparison, suggestions, suggestionReason }: StepBodyProps) {
   if (step === 'access') {
     const run = latestRun(session, 'baseline');
     return (
@@ -796,7 +908,28 @@ function StepBody({ step, session, copy, zh, comparison, suggestions, suggestion
     );
   }
   if (step === 'compare') {
-    return <p className="text-sm text-foreground-secondary">{copy.loading}</p>;
+    if (comparisonError) {
+      return (
+        <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-sm text-error">
+          <p className="font-medium">{copy.compareFailed}</p>
+          <p className="mt-1 break-words">{comparisonError}</p>
+          <button
+            type="button"
+            onClick={onRetryComparison}
+            className="mt-2 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+          >
+            <RefreshCw className="size-3.5" />
+            {copy.retry}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <p className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
+        <Loader2 className="size-4 animate-spin" />
+        {copy.loading}
+      </p>
+    );
   }
   return null;
 }
