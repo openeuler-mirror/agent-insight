@@ -387,7 +387,10 @@ export default function CodingDemoPage() {
   const diagnose = useCallback(async () => {
     if (!session) return;
     const result = await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
-    if (result?.mode === 'manual' && result.href) setFallback(null);
+    // 还没有诊断报告时后端返回 manual + 诊断页地址，直接带过去，避免步骤停在「进行中」。
+    if (result?.mode === 'manual' && typeof result.href === 'string' && result.href) {
+      window.location.assign(result.href);
+    }
   }, [session, post]);
 
   const confirmStep = useCallback(() => {
