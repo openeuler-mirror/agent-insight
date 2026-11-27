@@ -52,17 +52,17 @@ export async function resetDemoSession(
       },
       select: { id: true, taskId: true, rootExecutionId: true },
     });
-    const rootIds = roots.map(row => row.id);
+    const rootIds = roots.map((row: any) => row.id);
     const children = rootIds.length
       ? await prisma.execution.findMany({
         where: { user, OR: [{ rootExecutionId: { in: rootIds } }, { parentExecutionId: { in: rootIds } }] },
         select: { id: true },
       })
       : [];
-    const executionIds = Array.from(new Set([...rootIds, ...children.map(row => row.id)]));
+    const executionIds = Array.from(new Set([...rootIds, ...children.map((row: any) => row.id)]));
     const allTaskIds = Array.from(new Set([
       ...taskIds,
-      ...roots.map(row => row.taskId).filter(Boolean) as string[],
+      ...roots.map((row: any) => row.taskId).filter(Boolean) as string[],
     ]));
 
     if (executionIds.length) {

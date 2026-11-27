@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { randomBytes } from 'node:crypto';
+
 import { prisma } from '@/lib/storage/prisma';
 import { ReliabilityError, requireOwnedClient } from '@/lib/reliability/client-registry';
 import { createCommand, markSent } from '@/lib/reliability/command-bus';
@@ -47,6 +49,11 @@ import {
 import { buildReadiness, pickDemoClient } from './readiness';
 
 const COMMAND_TTL_MS = 30 * 60 * 1000;
+
+// 命令 payload 与客户端执行器按 demo_/run_ 前缀校验，创建时直接生成同形 ID。
+function demoId(prefix: 'demo' | 'run'): string {
+  return `${prefix}_${randomBytes(12).toString('hex')}`;
+}
 
 const RUN_VERSION: Record<DemoRunStep, string> = {
   baseline: 'none',
@@ -163,6 +170,7 @@ export async function createDemoSession(user: string, input: { clientId?: string
   const state: DemoState = { ...createInitialState(), initialSkillVersion: skill.activeVersion };
   const row = await prisma.demoSession.create({
     data: {
+      id: demoId('demo'),
       user,
       scenario: DEMO_SCENARIO,
       clientId,
@@ -265,8 +273,9 @@ async function completeRun(input: { user: string; run: any; result: any }): Prom
   });
   try {
     const loaded = await loadDemoSession(user, run.sessionId);
-    if (loaded.state.steps[run.step]?.status === 'running') {
-      await applyEvent(loaded.row, loaded.state, run.step, { type: 'complete', runId: run.id, commandId: run.commandId || undefined });
+    const step = run.step === 'verify' ? null : run.step as DemoStep;
+    if (step && loaded.state.steps[step]?.status === 'running') {
+      await applyEvent(loaded.row, loaded.state, step, { type: 'complete', runId: run.id, commandId: run.commandId || undefined });
     }
   } catch {
     // 状态机已推进或会话被重置时，运行记录仍需保留。
@@ -290,8 +299,9 @@ async function failRun(input: { user: string; run: any; code?: string; message?:
   });
   try {
     const loaded = await loadDemoSession(user, run.sessionId);
-    if (loaded.state.steps[run.step]?.status === 'running') {
-      await applyEvent(loaded.row, loaded.state, run.step, { type: 'fail', errorCode: code, errorMessage: message });
+    const step = run.step === 'verify' ? null : run.step as DemoStep;
+    if (step && loaded.state.steps[step]?.status === 'running') {
+      await applyEvent(loaded.row, loaded.state, step, { type: 'fail', errorCode: code, errorMessage: message });
     }
   } catch {
     // 同上，历史运行记录不被状态机错误回滚。
@@ -362,9 +372,10 @@ export async function runDemoStep(
     ? (state.initialSkillVersion ?? skill.activeVersion)
     : runStep === 'round2' ? skill.activeVersion : null;
 
-  await applyEvent(loaded.row, state, runStep, { type: 'run' });
+  if (runStep !== 'verify') await applyEvent(loaded.row, state, runStep as DemoStep, { type: 'run' });
   const run = await prisma.demoRun.create({
     data: {
+      id: demoId('run'),
       sessionId,
       user,
       clientId: clientId || null,

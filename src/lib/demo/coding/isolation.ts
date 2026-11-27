@@ -26,7 +26,7 @@ export async function listDemoTaskIds(user: string | null): Promise<string[]> {
     distinct: ['taskId'],
     take: 2000,
   });
-  return rows.map(row => row.taskId).filter((value): value is string => Boolean(value));
+  return rows.map((row: any) => row.taskId).filter((value: any): value is string => Boolean(value));
 }
 
 /**

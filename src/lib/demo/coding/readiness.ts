@@ -36,7 +36,7 @@ export async function listDemoClients(user: string): Promise<DemoClientView[]> {
     orderBy: { lastSeenAt: 'desc' },
     take: 20,
   });
-  return rows.map(row => {
+  return rows.map((row: any) => {
     const capabilities = parseCapabilities(row.capabilitiesJson);
     const view = platformView(capabilities);
     return {
