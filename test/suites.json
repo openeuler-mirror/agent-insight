@@ -157,6 +157,7 @@
     "test/otel-consumer.test.ts",
     "test/otel-ingest-diagnostics.test.ts",
     "test/otel-ingest-route-diagnostics.test.ts",
+    "test/otel-ingest-security.test.ts",
     "test/otel-protobuf-decode.test.ts",
     "test/otel-retention.test.ts",
     "test/otel-spool-cursor.test.ts",

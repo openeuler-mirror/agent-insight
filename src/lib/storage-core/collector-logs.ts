@@ -2,12 +2,11 @@ import {buildContextSupplementEvents,maxTextChars} from '@/lib/ingest/claude-ote
 import {aggregateJiuwenOtlpFromSpans,type JiuwenSpan} from '@/lib/ingest/otel/jiuwen/aggregate';
 import {isMultiTraceSpan,traceKeyFor} from '@/lib/ingest/otel/jiuwen/spool';
 import {randomUUID} from 'node:crypto';
-import {gunzipSync} from 'node:zlib';
+import {decodeOtlpRequestWithRaw} from '@/lib/ingest/otel/decode';
 import {resolveCollectorRequest,collectorPrivate,collectorFailure,writeCoreCollectorRecord} from './collector-entry';
-import {withCoreCollectorIdentity,collectorIdentityForBackgroundActor,type CoreCollectorIdentity} from './collector-identity';
+import {withCoreCollectorIdentity,collectorIdentityForBackgroundActor,isDirectCoreApiCredential,type CoreCollectorIdentity} from './collector-identity';
 import {configuredCoreBackgroundActors} from './compat';
 import {coreServiceOrigin} from './server';
-import {isStorageCoreEnabled} from './mode';
 import {normalizeOtlpLogs} from '@/lib/ingest/claude-otel/otlp-json';
 import {isCodeAgentOtelEvent} from '@/lib/ingest/codeagent-otel/detect';
 import {qwenSkillLogToOtelEvent} from '@/lib/ingest/otel/adapters/qwencode';
@@ -24,10 +23,12 @@ function state(){let s=states.get(coreServiceOrigin());if(!s){s={running:false,i
 function groups(channel:string,events:Row[]){const rows=new Map<string,Row[]>();for(const event of events){const id=String(event.sessionId||'unknown');const values=rows.get(id)||[];values.push(event);rows.set(id,values);}return [...rows].map(([session_id,events])=>({channel,session_id,events}));}
 export async function handleCoreCollectorLogs(request:Request){
  try{
-  if(!request.headers.get('content-type')?.includes('application/json'))return Response.json({error:'Only OTLP http/json logs are supported. Set OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json.'},{status:415});
-  const encoding=(request.headers.get('content-encoding')||'identity').toLowerCase();if(!['gzip','identity'].includes(encoding))throw Object.assign(new Error('Unsupported encoding'),{status:400});
-  const raw=encoding==='gzip'?gunzipSync(Buffer.from(await request.arrayBuffer()),{maxOutputLength:64*1024*1024}).toString('utf8'):await request.text();const body=JSON.parse(raw);const identity=await resolveCollectorRequest(request,'snapshot');
+  const suppliedApiKey=request.headers.get('x-witty-api-key')?.trim();
+  if(suppliedApiKey&&!isDirectCoreApiCredential(suppliedApiKey)&&!process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE)throw Object.assign(new Error('Invalid x-witty-api-key'),{status:401});
+  const explicitApiKey=request.headers.has('x-witty-api-key');const identity=await resolveCollectorRequest(request,'snapshot');
+  const decoded=await decodeOtlpRequestWithRaw(request,'logs'),body=decoded.body,raw=JSON.stringify(body);
   const receivedAt=new Date().toISOString(),partition=partitionDeepSeekHarnessOtlpLogs(body);
+  if(partition.harnessResourceCount>0&&!explicitApiKey)throw Object.assign(new Error('DeepSeek Harness telemetry requires a valid x-witty-api-key'),{status:401});
   const harness=normalizeDeepSeekHarnessOtlpLogs(partition.harnessBody,{receivedAt,authenticatedUser:identity.username});
   const events=partition.hasRemainingResources?normalizeOtlpLogs(partition.remainingBody,{receivedAt,authenticatedUser:identity.username}):[];
   const isQwen=(event:Row)=>['qwencode','qwen-code'].includes(String(event.resource?.['service.name']||'').toLowerCase())||event.eventName.startsWith('qwen-code.');
