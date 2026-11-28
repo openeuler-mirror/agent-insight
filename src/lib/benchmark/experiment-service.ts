@@ -67,8 +67,10 @@ function newRunId(): string {
   return `erun_${randomUUID().replaceAll('-', '')}`
 }
 
-function newExperimentCaseId(): string {
-  return `ecase_${randomUUID().replaceAll('-', '')}`
+// 用例按 (createdAt, id) 排序展示；批量创建时 createdAt 相同，id 带上序号前缀，
+// 列表顺序即创建顺序（可靠性评测中同一道题的各槽位相邻）。
+function newExperimentCaseId(ordinal: number): string {
+  return `ecase_${ordinal.toString(36).padStart(6, '0')}${randomUUID().replaceAll('-', '')}`
 }
 
 function parsePublicPayload(json: string): Record<string, JsonValue> {
@@ -220,7 +222,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   }).map((row, ordinal) => ({
     ...row,
     ordinal,
-    experimentCaseId: newExperimentCaseId(),
+    experimentCaseId: newExperimentCaseId(ordinal),
     runId: newRunId(),
   }))
 

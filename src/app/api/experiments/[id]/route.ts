@@ -46,6 +46,8 @@ import { getComparisonDetail } from '@/lib/engine/experiment/comparison-runner';
 import { readExperimentDatasetCaseBinding, withoutExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { getExperimentBaselineTrend } from '@/lib/engine/experiment/baseline-trend';
 import { deriveBenchmarkTraceStatus } from '@/lib/benchmark/detail-status';
+import { getBenchmarkExperimentResult } from '@/lib/benchmark/experiment-result-service';
+import type { FrozenReliabilityConfig } from '../../../../../packages/benchmark-protocol/src/contracts';
 import { findBenchmarkExecution, reconcileJiuwenRunTraces } from '@/lib/benchmark/trace-reference';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import {
@@ -160,6 +162,13 @@ export async function GET(
     const benchmarkAdapterKey = experiment.benchmarkBinding?.adapterKey || '';
     const configSnapshot = parseJsonValue(experiment.configSnapshotJson) as Record<string, unknown> | null;
     const executionConfig = asRecord(configSnapshot?.runConfig) || asRecord(configSnapshot?.executionTarget);
+    const reliabilityConfig = experiment.scope === 'benchmark'
+      ? (asRecord(configSnapshot?.runConfig)?.reliability as FrozenReliabilityConfig | undefined) ?? null
+      : null;
+    // 可靠性指标覆盖全部槽位，不随用例分页；复用 Benchmark 结果服务的计算。
+    const reliabilitySummaryPromise = reliabilityConfig
+      ? getBenchmarkExperimentResult({ experimentId: id, user: experiment.user, page: 1, pageSize: 1 }).then(result => result.reliability)
+      : Promise.resolve(null);
     let executionAgentOptions = null;
     let executionParameterDefinition = null;
     if (executionConfig?.agentParameterDefinition) {
@@ -183,16 +192,35 @@ export async function GET(
     });
     // case 列表服务端分页（每页 case 连同其 results 一起返回，供逐 case 得分/重评）；
     // 指定 caseId 时只取该单条（下钻详情用，不受分页影响）。
+    // 可靠性评测：按条件或扰动大类筛选运行槽位（取值须在冻结配置中）。
+    const conditionFilter = q.get('condition') || '';
+    const classFilter = q.get('class') || '';
+    let reliabilityWhere: { reliabilityCondition?: { in: string[] } } = {};
+    if (conditionFilter || classFilter) {
+      const known = reliabilityConfig ? ['normal', ...Object.keys(reliabilityConfig.conditions)] : [];
+      const byClass = reliabilityConfig && classFilter
+        ? Object.entries(reliabilityConfig.conditions).filter(([, klass]) => klass === classFilter).map(([name]) => name)
+        : null;
+      if (!reliabilityConfig || (conditionFilter && !known.includes(conditionFilter)) || (byClass && !byClass.length)) {
+        return NextResponse.json({ error: '条件或扰动大类筛选值不属于该实验' }, { status: 400 });
+      }
+      const names = conditionFilter ? [conditionFilter] : known
+      reliabilityWhere = { reliabilityCondition: { in: byClass ? names.filter(name => byClass.includes(name)) : names } };
+    }
     const allExperimentCases = await prisma.experimentCase.findMany({
-      where: { experimentId: id, deletedAt: null },
+      where: { experimentId: id, deletedAt: null, ...reliabilityWhere },
       select: { id: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     const allExperimentCaseIds = allExperimentCases.map((item: Pick<ExperimentCase, 'id'>) => item.id);
-    const caseTotal = allExperimentCaseIds.length;
+    // caseTotal 始终是全部用例数（评估器汇总用）；筛选时分页按 filteredCaseTotal。
+    const filteredCaseTotal = allExperimentCaseIds.length;
+    const caseTotal = reliabilityWhere.reliabilityCondition
+      ? await prisma.experimentCase.count({ where: { experimentId: id, deletedAt: null } })
+      : filteredCaseTotal;
     const { casePage, locatedCaseId } = locateCasePage(allExperimentCaseIds, casePageRaw, casePageSize, wantCaseId || locateCaseId);
     const pagedCases = await prisma.experimentCase.findMany({
-      where: { experimentId: id, deletedAt: null, ...(wantCaseId ? { id: wantCaseId } : {}) },
+      where: { experimentId: id, deletedAt: null, ...reliabilityWhere, ...(wantCaseId ? { id: wantCaseId } : {}) },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       ...(wantCaseId ? {} : { skip: (casePage - 1) * casePageSize, take: casePageSize }),
       include: { results: { orderBy: { createdAt: 'asc' } } },
@@ -210,6 +238,7 @@ export async function GET(
     const benchmarkRunByCase = new Map<string, {
       id: string;
       retryOfRunId: string | null;
+      reliabilityEvidenceJson: string | null;
       updatedAt: Date;
       submissionSource: string;
       createdAt: Date;
@@ -731,6 +760,7 @@ export async function GET(
       createdAt: experiment.createdAt,
       scope: experiment.scope,
       benchmarkAdapterKey,
+      reliability: await reliabilitySummaryPromise,
       skillName: experiment.skillName,
       skillVersion: experiment.skillVersion,
       preset: experiment.preset,
@@ -887,6 +917,13 @@ export async function GET(
               traceTaskId: currentTraceId,
               executionId: benchmarkRoot?.id || null,
               submissionSource: benchmarkRun.submissionSource,
+              // Harbor 可靠性评测：本槽位的条件、大类、第几次重复与客户端证据。
+              reliability: reliabilityConfig && c.reliabilityCondition ? {
+                condition: c.reliabilityCondition,
+                class: c.reliabilityCondition === 'normal' ? null : reliabilityConfig.conditions[c.reliabilityCondition] ?? null,
+                repeat: c.reliabilityRepeat ?? 1,
+                evidence: parseJsonValue(benchmarkRun.reliabilityEvidenceJson || null),
+              } : null,
               adapterKey: benchmarkAdapterKey,
               displayName: experiment.benchmarkBinding?.dataset.name || 'Benchmark',
               presentation: null,
@@ -969,6 +1006,7 @@ export async function GET(
       evaluationProgress: itemProgress?.evaluationProgress || null,
       sideProgress,
       caseTotal,
+      filteredCaseTotal,
       casePage,
       casePageSize,
       locatedCaseId,

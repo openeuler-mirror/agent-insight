@@ -56,6 +56,7 @@ import { AssetVersionPicker } from '@/components/eval/AssetVersionPicker';
 import { evaluationAssetRequest, type AssetVersionView } from '@/lib/client/evaluation-assets';
 import { mergeWizardDatasetVersion, readReusableAssetVersionRefs, validateReusableTraceIds, type WizardDatasetVersionSelection, type WizardAssetVersionRefs } from '@/lib/client/wizard-asset-versions';
 import { agentAssetBusinessId } from '@/lib/evaluation-assets/identity';
+import { ReliabilityClassPicker, reliabilitySlotsPerCase, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker';
 import { useExecutionEnvironment, type EnvironmentSelection } from '@/lib/client/use-execution-environment';
 import {
   describeMatchResult,
@@ -682,6 +683,11 @@ export function ExperimentWizard({
   ));
   // 对比模式：type='llm' 时用户选变量维度 + 定义 A/B 两组取值；缺省 'single' 走单组流程
   const [expType, setExpType] = useState<'single' | 'llm'>('single');
+  // Harbor 可靠性评测：单组 Benchmark 实验 + 扰动大类；大类与默认小类来自客户端扰动目录。
+  const [reliabilityMode, setReliabilityMode] = useState(false);
+  const [reliabilityClasses, setReliabilityClasses] = useState<string[]>([]);
+  const [reliabilityCatalog, setReliabilityCatalog] = useState<ReliabilityCatalogView | null>(null);
+  const [reliabilityCatalogError, setReliabilityCatalogError] = useState('');
   const [groupAValue, setGroupAValue] = useState('');
   const [groupBValue, setGroupBValue] = useState('');
   const [agentModels, setAgentModels] = useState<string[]>([]);
@@ -766,6 +772,28 @@ export function ExperimentWizard({
     || datasetPlaceholder;
   const isReliabilityDataset = selectedDataset?.datasetKind === 'reliability';
   const isBenchmarkDataset = selectedDataset?.datasetKind === 'benchmark';
+  const reliabilityAvailable = isBenchmarkDataset && selectedDataset?.benchmark?.adapterKey === 'harbor' && !skillContext;
+  useEffect(() => {
+    if (reliabilityMode && !reliabilityAvailable) setReliabilityMode(false);
+  }, [reliabilityAvailable, reliabilityMode]);
+  useEffect(() => {
+    if (!reliabilityMode || reliabilityCatalog || !user) return;
+    let cancelled = false;
+    setReliabilityCatalogError('');
+    apiFetch(`/api/benchmark/reliability/catalog?user=${encodeURIComponent(user)}`)
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data?.error?.message || '无法读取可靠性扰动目录');
+        return data as ReliabilityCatalogView;
+      })
+      .then((catalog) => {
+        if (cancelled) return;
+        setReliabilityCatalog(catalog);
+        setReliabilityClasses((current) => (current.length ? current : catalog.classes.map((item) => item.key)));
+      })
+      .catch((error: unknown) => { if (!cancelled) setReliabilityCatalogError(error instanceof Error ? error.message : String(error)); });
+    return () => { cancelled = true; };
+  }, [reliabilityCatalog, reliabilityMode, user]);
   const executionConcurrency = Number(executionConcurrencyInput);
   const executionConcurrencyRequired = (traceMode === 'generate' || skillPreset === 'skill-ab') && !isReliabilityDataset;
   const executionConcurrencyValid = Number.isSafeInteger(executionConcurrency) && executionConcurrency >= 1;
@@ -797,12 +825,12 @@ export function ExperimentWizard({
   const targetOptions = useMemo(
     () => (selectedAgent?.targets || []).filter((target) => {
       if (skillContext && skillExecutionCapabilityIssue(target, skillPreset === 'trigger')) return false;
-      if (isBenchmarkDataset) return target.reportedByClient;
+      if (isBenchmarkDataset) return target.reportedByClient && (!reliabilityMode || target.platform === 'opencode');
       return isReliabilityDataset
         ? target.supportsFaultInjection || (target.supportsEnvironmentPreparation && ['opencode', 'xiaoo'].includes(target.platform))
         : target.supportsGenericTrace;
     }),
-    [isBenchmarkDataset, isReliabilityDataset, selectedAgent, skillPreset, skillContext],
+    [isBenchmarkDataset, isReliabilityDataset, reliabilityMode, selectedAgent, skillPreset, skillContext],
   );
   const selectedTarget = targetOptions.find(
     (target) => `${target.workerId}::${target.platform}` === selectedTargetKey,
@@ -867,6 +895,7 @@ export function ExperimentWizard({
     mode: skillPreset === 'skill-ab' ? 'skill-ab' : skillPreset === 'trigger' ? 'trigger' : 'generate',
     timeoutSeconds: agentTimeoutSeconds,
     concurrency: executionConcurrencyRequired ? executionConcurrency : 1,
+    ...(reliabilityMode ? { reliability: true } : {}),
   } : null;
   const environment = useExecutionEnvironment(user || '', environmentSelection);
   const environmentBusy = environment.busy || advancingTrace;
@@ -1951,6 +1980,7 @@ export function ExperimentWizard({
           } : undefined,
           agentTimeoutSeconds,
           ...(executionConcurrencyRequired ? { executionConcurrency } : {}),
+          ...(reliabilityMode ? { reliability: { classes: reliabilityClasses } } : {}),
           ...(expType === 'llm' ? {
             type: 'llm',
             variableDimension: 'llm',
@@ -2081,7 +2111,8 @@ export function ExperimentWizard({
     && (!isBenchmarkDataset || Boolean(selectedTarget))
     && (skillPreset !== 'skill-ab' || eligibleWizardDatasets.some((dataset) => dataset.id === selectedDatasetId))
     && (skillPreset !== 'skill-ab' || validAbComparison)
-    && (expType === 'single' || (groupAValue.trim() !== '' && groupBValue.trim() !== '' && groupAValue.trim() !== groupBValue.trim()));
+    && (expType === 'single' || (groupAValue.trim() !== '' && groupBValue.trim() !== '' && groupAValue.trim() !== groupBValue.trim()))
+    && (!reliabilityMode || (Boolean(reliabilityCatalog) && reliabilityClasses.length > 0));
   // 对比模式：case 由 autoPairGroups 自动产生（POST /api/experiments 内部调），无需手选 trace
   // 监听模式允许 0 条已选 trace 起步（纯监听后续新 trace）
   const step2SelectionValid = traceMode === 'generate'
@@ -2441,6 +2472,7 @@ export function ExperimentWizard({
                     <button
                       type="button"
                       onClick={() => {
+                        setReliabilityMode(false);
                         if (expType === 'single') return;
                         setExpType('single');
                         setTraceMode(selectedDatasetId ? 'generate' : 'existing');
@@ -2448,9 +2480,9 @@ export function ExperimentWizard({
                       }}
                       style={{
                         ...FCHIP,
-                        background: expType === 'single' ? 'var(--primary-subtle)' : 'var(--background-secondary)',
-                        border: `1px solid ${expType === 'single' ? 'var(--primary-subtle-border)' : 'var(--border)'}`,
-                        color: expType === 'single' ? 'var(--primary)' : 'var(--foreground-muted)',
+                        background: expType === 'single' && !reliabilityMode ? 'var(--primary-subtle)' : 'var(--background-secondary)',
+                        border: `1px solid ${expType === 'single' && !reliabilityMode ? 'var(--primary-subtle-border)' : 'var(--border)'}`,
+                        color: expType === 'single' && !reliabilityMode ? 'var(--primary)' : 'var(--foreground-muted)',
                         cursor: 'pointer',
                       }}
                     >🎯 无变量 · 单组</button>
@@ -2473,12 +2505,43 @@ export function ExperimentWizard({
                         opacity: isBenchmarkDataset ? 0.45 : 1,
                       }}
                     >🔄 LLM 对比</button>
+                    <button
+                      type="button"
+                      aria-pressed={reliabilityMode}
+                      disabled={!reliabilityAvailable}
+                      title={reliabilityAvailable ? undefined : '可靠性评测仅支持 Harbor Benchmark 数据集'}
+                      onClick={() => {
+                        if (!reliabilityAvailable) return;
+                        setExpType('single');
+                        setTraceMode('generate');
+                        setWatchMode(false);
+                        setReliabilityMode(true);
+                      }}
+                      style={{
+                        ...FCHIP,
+                        background: reliabilityMode ? 'var(--primary-subtle)' : 'var(--background-secondary)',
+                        border: `1px solid ${reliabilityMode ? 'var(--primary-subtle-border)' : 'var(--border)'}`,
+                        color: reliabilityMode ? 'var(--primary)' : 'var(--foreground-muted)',
+                        cursor: reliabilityAvailable ? 'pointer' : 'not-allowed',
+                        opacity: reliabilityAvailable ? 1 : 0.45,
+                      }}
+                    >🛡 可靠性评测</button>
                     {['Agent 框架对比', 'Skill 版本对比'].map((t) => (
                       <span key={t} title="即将支持" style={{ ...FCHIP, background: 'var(--background-secondary)', color: 'var(--foreground-muted)', cursor: 'not-allowed', border: '1px dashed var(--border)' }}>{t}</span>
                     ))}
                   </>
                 )}
               </div>
+              {reliabilityMode && (
+                <ReliabilityClassPicker
+                  catalog={reliabilityCatalog}
+                  error={reliabilityCatalogError}
+                  selected={reliabilityClasses}
+                  onChange={setReliabilityClasses}
+                  caseCount={selectedGenerated.size}
+                  agentSupported={(selectedAgent?.targets || []).some(target => target.reportedByClient && target.platform === 'opencode')}
+                />
+              )}
               {skillContext && skillPreset === 'skill-ab' && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14, marginTop: 14 }}>
                   <div>
@@ -2698,6 +2761,11 @@ export function ExperimentWizard({
               </div>}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700 }}>数据集 Case</div>
+                {reliabilityMode && reliabilityCatalog && (
+                  <span style={{ fontSize: 12, color: 'var(--foreground-secondary)' }}>
+                    可靠性评测：{selectedGenerated.size} 题 × {reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} = {selectedGenerated.size * reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} 次运行
+                  </span>
+                )}
                 {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
                 <span style={{ fontSize: 11.5, color: isBenchmarkDataset ? BTN_GHOST.color : 'var(--foreground-muted)' }}>
                   {isBenchmarkDataset ? '已选' : '已选择'} {selectedGenerated.size} / {generationCases.length}

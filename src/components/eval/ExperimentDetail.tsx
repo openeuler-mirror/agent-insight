@@ -34,6 +34,8 @@ import { CaseExecutionProgress } from '@/components/eval/CaseExecutionProgress';
 import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
+import { ReliabilityEvidenceBadge, ReliabilityPanel, type ReliabilityFilter } from '@/components/eval/ReliabilityPanel';
+import type { ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
 import { ExperimentBaselineTrend } from '@/components/eval/ExperimentBaselineTrend';
@@ -104,6 +106,14 @@ interface ExperimentDetail {
       runId?: string; runAttemptNo?: number; generation?: number; revision?: number; evaluationAttemptNo?: number; traceId?: string | null; traceTaskId?: string | null; executionId?: string | null;
       harborTraceStatus?: BenchmarkProgressInput['harborTraceStatus'];
       submissionSource?: string;
+      reliability?: {
+        condition: string;
+        class: string | null;
+        repeat: number;
+        evidence: { strict: boolean; applied: number; failedChecks: { check: string; detail: string }[];
+          decided: number; modelFeedbackConfirmed: number; confidence: number | null; tools: string[] | null;
+          agentSeconds: number | null } | null;
+      } | null;
       adapterKey: string;
       displayName: string;
       externalCaseId: string;
@@ -162,6 +172,10 @@ interface ExperimentDetail {
   breakdown: EvaluatorBreakdownRow[];
   baselineTrend: BaselineTrend | null;
   caseTotal: number;
+  /** 按可靠性条件或大类筛选时的用例数（分页用）。 */
+  filteredCaseTotal?: number;
+  /** Harbor 可靠性评测的指标；非可靠性实验为 null。 */
+  reliability?: ReliabilitySummary | null;
   casePage: number;
   casePageSize: number;
   locatedCaseId?: string | null;
@@ -245,6 +259,7 @@ export function ExperimentDetail({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [retryingCaseId, setRetryingCaseId] = useState('');
   const { casePage, casePageSize, focusCaseId, updatePagination, acceptPagination } = useExperimentCasePagination(embedded);
+  const [reliabilityFilter, setReliabilityFilter] = useState<ReliabilityFilter>({});
   const [highlightedCaseId, setHighlightedCaseId] = useState('');
   const [addCasesOpen, setAddCasesOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -276,7 +291,7 @@ export function ExperimentDetail({
     if (!silent) setLoading(true);
     try {
       const res = await apiFetch(
-        `/api/experiments/${encodeURIComponent(id)}?user=${encodeURIComponent(user)}&casePage=${casePage}&casePageSize=${casePageSize}${focusCaseId ? `&locateCaseId=${encodeURIComponent(focusCaseId)}` : ''}`,
+        `/api/experiments/${encodeURIComponent(id)}?user=${encodeURIComponent(user)}&casePage=${casePage}&casePageSize=${casePageSize}${focusCaseId ? `&locateCaseId=${encodeURIComponent(focusCaseId)}` : ''}${reliabilityFilter.condition ? `&condition=${encodeURIComponent(reliabilityFilter.condition)}` : ''}${reliabilityFilter.class ? `&class=${encodeURIComponent(reliabilityFilter.class)}` : ''}`,
       );
       const data = await res.json();
       if (!res.ok) throw new Error(String(data?.error || '加载实验失败'));
@@ -310,7 +325,7 @@ export function ExperimentDetail({
     } finally {
       if (!silent && sequence === loadSequence.current) setLoading(false);
     }
-  }, [user, id, casePage, casePageSize, focusCaseId, acceptPagination]);
+  }, [user, id, casePage, casePageSize, focusCaseId, acceptPagination, reliabilityFilter]);
 
   const load = useCallback(async (silent = false, force = false) => {
     const sequenceBeforeWait = loadSequence.current;
@@ -441,7 +456,8 @@ export function ExperimentDetail({
     [detail, lookup],
   );
 
-  const caseTotal = detail?.caseTotal ?? 0;
+  const caseTotal = detail?.filteredCaseTotal ?? detail?.caseTotal ?? 0;
+  const reliabilityColumns = Boolean(detail?.reliability);
   const hasItemProgress = Boolean(detail?.executionProgress && detail?.evaluationProgress);
   const totalPages = Math.max(1, Math.ceil(caseTotal / casePageSize));
   const pagedRows = caseRows;
@@ -708,6 +724,11 @@ export function ExperimentDetail({
               <ExperimentBaselineTrend key={detail.id} trend={detail.baselineTrend} />
             )}
 
+            {detail.reliability && (
+              <ReliabilityPanel summary={detail.reliability} filter={reliabilityFilter}
+                onFilter={(next) => { setReliabilityFilter(next); updatePagination(1, casePageSize); }} />
+            )}
+
             {/* Case 明细表 */}
             <div style={{ ...CARD, overflow: 'hidden' }}>
               <div style={{
@@ -739,6 +760,11 @@ export function ExperimentDetail({
                     <tr>
                       {isHarbor ? <>
                         <th style={{ ...STICKY_TH, width: 240 }}>任务标识</th>
+                        {reliabilityColumns && <>
+                          <th style={{ ...STICKY_TH, width: 150 }}>条件</th>
+                          <th style={{ ...STICKY_TH, width: 56 }}>重复</th>
+                          <th style={{ ...STICKY_TH, width: 150 }}>证据</th>
+                        </>}
                         <th style={STICKY_TH}>任务指令</th>
                         <th style={{ ...STICKY_TH, width: 220 }}>执行进度</th>
                       </> : <>
@@ -774,6 +800,17 @@ export function ExperimentDetail({
                           <td style={{ ...TD, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono, monospace)' }}>
                             {c.benchmark?.externalCaseId || '—'}
                           </td>
+                          {reliabilityColumns && <>
+                            <td style={{ ...TD, fontFamily: 'var(--font-mono, monospace)' }}>
+                              {c.benchmark?.reliability ? `${c.benchmark.reliability.condition}${c.benchmark.reliability.class ? ` · ${c.benchmark.reliability.class}` : ''}` : '—'}
+                            </td>
+                            <td style={TD}>{c.benchmark?.reliability?.repeat ?? '—'}</td>
+                            <td style={TD}>
+                              {c.benchmark?.reliability
+                                ? <ReliabilityEvidenceBadge condition={c.benchmark.reliability.condition} evidence={c.benchmark.reliability.evidence} />
+                                : '—'}
+                            </td>
+                          </>}
                           <td style={{ ...TD, maxWidth: 320 }} title={c.input}>{truncate(c.input, 100)}</td>
                           <td style={TD}>
                             {c.benchmark
@@ -924,7 +961,7 @@ export function ExperimentDetail({
                     {pagedRows.length === 0 && (
                       <tr>
                         <td
-                          colSpan={isHarbor ? 5 : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
+                          colSpan={isHarbor ? (reliabilityColumns ? 8 : 5) : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
                           style={{ ...TD, textAlign: 'center', color: 'var(--foreground-muted)' }}
                         >
                           无有效 Case，暂无评测结果

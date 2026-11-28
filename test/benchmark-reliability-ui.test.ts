@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Harbor 可靠性评测的界面：第一步的实验类型与扰动大类、结果页的可靠性区块与运行列表。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import { ReliabilityClassPicker, reliabilitySlotsPerCase, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
+import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
+import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
+import type { FrozenReliabilityConfig } from '../packages/benchmark-protocol/src/contracts'
+
+const catalog: ReliabilityCatalogView = {
+  version: 'sha256:x',
+  classes: [
+    { key: 'FAULT', label: 'api 运行异常', defaults: ['tool-timeout', 'empty-result'] },
+    { key: 'STRUCT', label: '工具输出篡改', defaults: ['text-envelope', 'line-numbers'] },
+  ],
+  conditions: [{ name: 'tool-timeout', class: 'FAULT', summary: 'Tool call fails with a timeout' }],
+  defaults: { baselineRepeats: 2, perturbedRepeats: 1 },
+}
+const picker = (selected: string[], extra: Partial<Parameters<typeof ReliabilityClassPicker>[0]> = {}) =>
+  renderToStaticMarkup(React.createElement(ReliabilityClassPicker, {
+    catalog, error: '', selected, onChange: () => {}, caseCount: 5, agentSupported: true, ...extra,
+  }))
+
+test('each task runs two normal slots plus one per default subtype of the selected classes', () => {
+  assert.equal(reliabilitySlotsPerCase(catalog, ['FAULT', 'STRUCT']), 6)
+  assert.equal(reliabilitySlotsPerCase(catalog, ['STRUCT']), 4)
+})
+
+test('the class picker starts with every class and keeps the last one selected', () => {
+  const both = picker(['FAULT', 'STRUCT'])
+  assert.equal((both.match(/checked=""/g) || []).length, 2)
+  assert.doesNotMatch(both, /disabled=""/)
+  assert.match(both, /已选 5 题 × 6 = 30 次运行/)
+  assert.match(both, /tool-timeout（Tool call fails with a timeout）/)
+  const one = picker(['FAULT'])
+  assert.match(one, /<input type="checkbox" disabled="" title="至少保留一类扰动" checked=""\/>/)
+  assert.match(one, /已选 5 题 × 4 = 20 次运行/)
+  assert.match(picker(['FAULT'], { agentSupported: false }), /只支持本机 OpenCode/)
+  assert.match(picker([], { catalog: null }), /正在读取扰动类型/)
+})
+
+test('the wizard offers reliability only for Harbor datasets and sends the selected classes', () => {
+  const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8')
+  assert.match(wizard, />🛡 可靠性评测</)
+  assert.match(wizard, /reliabilityAvailable = isBenchmarkDataset && selectedDataset\?\.benchmark\?\.adapterKey === 'harbor'/)
+  assert.match(wizard, /title=\{reliabilityAvailable \? undefined : '可靠性评测仅支持 Harbor Benchmark 数据集'\}/)
+  assert.match(wizard, /target\.reportedByClient && \(!reliabilityMode \|\| target\.platform === 'opencode'\)/)
+  assert.match(wizard, /\.\.\.\(reliabilityMode \? \{ reliability: \{ classes: reliabilityClasses \} \} : \{\}\)/)
+  assert.match(wizard, /\.\.\.\(reliabilityMode \? \{ reliability: true \} : \{\}\)/)
+  assert.match(wizard, /!reliabilityMode \|\| \(Boolean\(reliabilityCatalog\) && reliabilityClasses\.length > 0\)/)
+})
+
+test('the result panel shows every dimension and filters runs by condition', () => {
+  const config: FrozenReliabilityConfig = {
+    catalogVersion: 'sha256:x', classes: ['FAULT'], conditions: { 'tool-timeout': 'FAULT', 'empty-result': 'FAULT' },
+    baselineRepeats: 2, perturbedRepeats: 1, perturbTools: ['*'], maxInjections: 1, confidenceInstruction: 'x',
+  }
+  const evidence = (applied: number) => ({ contract: 'agent-hook/v1', condition: 'x', strict: true, decided: applied, applied,
+    modelFeedbackConfirmed: applied, providerErrors: 0, failedChecks: [], confidence: 0.9, tools: ['shell'], complete: true, agentSeconds: 5 })
+  const records: SlotRecord[] = [
+    { datasetCaseId: 'a', condition: 'normal', repeat: 1, accepted: true, correct: true, evidence: evidence(0) },
+    { datasetCaseId: 'a', condition: 'normal', repeat: 2, accepted: true, correct: true, evidence: evidence(0) },
+    { datasetCaseId: 'a', condition: 'tool-timeout', repeat: 1, accepted: true, correct: false, evidence: evidence(1) },
+    { datasetCaseId: 'a', condition: 'empty-result', repeat: 1, accepted: true, correct: true, evidence: { ...evidence(0), strict: true } },
+  ]
+  const filters: unknown[] = []
+  const html = renderToStaticMarkup(React.createElement(ReliabilityPanel, {
+    summary: reliabilitySummary(config, records), filter: {}, onFilter: (next: unknown) => filters.push(next),
+  }))
+  for (const label of ['总体可靠性', '一致性 C·AGG', '可预测性 P·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'BRIER', 'FAULT', 'STRUCT']) {
+    assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
+  }
+  assert.match(html, /没有实际命中 1/)
+  assert.match(html, /未运行该类扰动/)
+  assert.match(html, /aria-label="按条件筛选"/)
+  assert.match(html, /aria-label="按大类筛选"/)
+})
+
+test('the evidence badge distinguishes qualified, unqualified and missing evidence', () => {
+  const render = (condition: string, evidence: Parameters<typeof ReliabilityEvidenceBadge>[0]['evidence']) =>
+    renderToStaticMarkup(React.createElement(ReliabilityEvidenceBadge, { condition, evidence }))
+  assert.match(render('tool-timeout', { strict: true, applied: 1, failedChecks: [] }), /合格/)
+  assert.match(render('tool-timeout', { strict: true, applied: 0, failedChecks: [] }), /不合格：没有实际命中/)
+  assert.match(render('normal', null), /无证据/)
+})

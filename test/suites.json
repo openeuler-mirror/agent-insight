@@ -274,6 +274,7 @@
     "test/benchmark-reevaluation.test.ts",
     "test/benchmark-reliability-experiment.test.ts",
     "test/benchmark-reliability-metrics.test.ts",
+    "test/benchmark-reliability-ui.test.ts",
     "test/benchmark-result-processing-api.test.ts",
     "test/benchmark-start-script.test.ts",
     "test/case-fi-meta.test.ts",

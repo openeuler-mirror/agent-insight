@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
 import { BenchmarkArtifactActions, type BenchmarkArtifactRef } from '@/components/eval/BenchmarkArtifactActions';
+import { ReliabilityEvidenceCard } from '@/components/eval/ReliabilityPanel';
 import { BenchmarkFailureNotice } from '@/components/eval/BenchmarkFailureNotice';
 import { benchmarkExecutionProgress, benchmarkFailureDisplayMessage, harborTraceStatusLabel, isHarborTracePending, type BenchmarkProgressDetails, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress';
 import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
@@ -107,6 +108,7 @@ interface ExperimentDetail {
     caseValues?: Record<string, unknown> | null;
     benchmark?: {
       submissionSource?: string;
+      reliability?: Parameters<typeof ReliabilityEvidenceCard>[0]['reliability'] | null;
       adapterKey: string;
       displayName: string;
       presentation: BenchmarkPresentation | null;
@@ -956,6 +958,7 @@ export function ExperimentCaseDetail({
                                   })}
                                 </div>
                               )}
+                              {caseRow.benchmark?.reliability && <ReliabilityEvidenceCard reliability={caseRow.benchmark.reliability} />}
                               {user && (
                                 <BenchmarkArtifactActions
                                   user={user}
