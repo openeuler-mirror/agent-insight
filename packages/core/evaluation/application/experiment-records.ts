@@ -1,0 +1,34 @@
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+
+export interface ExperimentWrite {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly plan: FrozenExperimentPlan;
+  readonly requestDigest: string;
+  readonly key: string;
+}
+
+export interface ExperimentRecords {
+  create(context: WorkspaceContext, input: ExperimentWrite): Promise<Experiment>;
+  findCreate(context: WorkspaceContext, key: string): Promise<{ experiment: Experiment; requestDigest: string } | undefined>;
+  list(context: WorkspaceContext): Promise<Experiment[]>;
+  report(context: WorkspaceContext, id: string): Promise<ExperimentReport | undefined>;
+  start(context: WorkspaceContext, id: string, input: { runId: string; key: string }): Promise<{ id: string }>;
+  cancel(context: WorkspaceContext, id: string): Promise<ExperimentReport | undefined>;
+  claim(context: WorkspaceContext, leaseToken: string, leaseMs: number, runtime?: {
+    key: string;
+    version: string;
+  }): Promise<{
+    experiment: Experiment;
+    plan: FrozenExperimentPlan;
+    jobId: string;
+  } | undefined>;
+  renew(context: WorkspaceContext, jobId: string, leaseToken: string, leaseMs: number): Promise<boolean>;
+  finish(context: WorkspaceContext, jobId: string, leaseToken: string, result: {
+    results: CaseResult[];
+    errorId?: string;
+    errorCode?: string;
+  }): Promise<boolean>;
+}

@@ -68,3 +68,11 @@ tsc -p tsconfig.contracts.json
 - 评测集的创建与替换需要 `Idempotency-Key`，替换还需要用 `If-Match` 指定版本。运行 `node --test test/ST/dataset-multi-instance.test.mjs`，检查两个实例之间的重复创建、并发编辑、历史读取和项目隔离。评估器从扩展注册表加载，页面从评测 REST 读取实际清单。新评估器按 `key` 和 `version` 注册。 [评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation.openapi.json)
 - Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/access.openapi.json)
 - 设备命令按项目和设备保存。运行 `node --import tsx --test test/ST/device-command-delivery.test.mjs` 验证并发入队、租约到期重投、收件确认与结果重放。要验证 openGauss Lite，设置 `OBS_TEST_TRANSACTIONAL=opengauss` 和 `OBS_TEST_OPENGAUSS_ARCHIVE`。测试通过独立数据库连接调用命令服务。
+
+### 运行实验与评分
+
+在隔离测试库执行 `npm run observation:migrate`，启动平台后进入「实验」。创建实验时选定评测集版本和已注册的评估器。已有 Trace 评分需要为至少一个用例选择含输出的 Span。评分取 Span 的 `output`，或取 assistant、tool Span 的 `content`。启动后可在报告查看运行状态和每个用例的评分。
+
+执行后评分由服务端配置 `EVALUATION_OPENCODE_BINARY`、`EVALUATION_OPENCODE_CONFIG` 和 `EVALUATION_OPENCODE_MODEL` 启用。前两项使用绝对路径，模型使用 `提供方/模型`。配置文件使用 OpenCode v2 的 `providers` 格式，为所选模型登记 OpenAI 兼容端点和凭据。执行以用例输入作为提示，适配器在独立进程运行，每次执行禁用工具。使用相同配置部署能领取执行任务的平台实例。
+
+`node --test test/ST/experiment-multi-instance.test.mjs` 运行已有 Trace 评分的双实例验收。将 `EXPERIMENT_TEST_OPENCODE_BINARY` 指向实际 OpenCode v2 可执行文件，可在同一验收中运行执行后评分。测试为 CLI 启动本地确定性模型响应服务。现有实验的 REST 操作、输入、状态和结果见[评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation.openapi.json)。

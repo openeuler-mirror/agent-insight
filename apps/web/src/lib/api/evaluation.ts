@@ -48,6 +48,72 @@ export interface EvaluatorDescriptor {
   required: string[];
 }
 
+export interface EvaluatorRef {
+  key: string;
+  version: string;
+}
+
+export interface ExperimentEvidence {
+  caseId: string;
+  traceId: string;
+  revision: string;
+  spanId: string;
+}
+
+interface ExperimentPlanBase {
+  dataset: { id: string; revision: string; digest: string };
+  evaluators: EvaluatorRef[];
+}
+
+export type ExperimentPlan = ExperimentPlanBase & (
+  | { mode: 'score_only'; evidence: ExperimentEvidence[] }
+  | { mode: 'execute_then_score'; executionTarget: string }
+);
+
+export interface ExperimentDraft {
+  name: string;
+  plan: ExperimentPlan;
+}
+
+type JobState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface Experiment extends ExperimentDraft {
+  id: string;
+  createdAt: string;
+  state: 'draft' | JobState;
+}
+
+export interface ExperimentJob {
+  id: string;
+  state: JobState;
+  completedCases: number;
+  totalCases: number;
+  errorCode?: string;
+  errorId?: string;
+}
+
+interface ExperimentResultBase {
+  caseId: string;
+  evaluator: EvaluatorRef;
+  evidence?: Record<string, unknown>;
+}
+
+export type ExperimentResult = ExperimentResultBase & (
+  | { status: 'scored'; score: number; minimum: number; maximum: number }
+  | { status: 'unscored'; reason: string }
+);
+
+export interface ExperimentReport {
+  experiment: Experiment;
+  job?: ExperimentJob;
+  results: ExperimentResult[];
+}
+
+export interface ExecutionTarget {
+  key: string;
+  version: string;
+}
+
 export function createEvaluationClient(transport: typeof fetch = fetch) {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     let response;
@@ -72,7 +138,34 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
 
   const base = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/evaluation/datasets`;
   const item = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
+  const experiments = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/evaluation/experiments`;
+  const experiment = (projectId: string, id: string) => `${experiments(projectId)}/${encodeURIComponent(id)}`;
   return {
+    listExecutionTargets(projectId: string, signal?: AbortSignal) {
+      return request<{ items: ExecutionTarget[] }>(
+        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/execution-targets`, { signal },
+      );
+    },
+    listExperiments(projectId: string, signal?: AbortSignal) {
+      return request<{ items: Experiment[] }>(experiments(projectId), { signal });
+    },
+    createExperiment(projectId: string, draft: ExperimentDraft, key: string, signal?: AbortSignal) {
+      return request<Experiment>(experiments(projectId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body: JSON.stringify(draft), signal,
+      });
+    },
+    startExperiment(projectId: string, id: string, key: string, signal?: AbortSignal) {
+      return request<{ id: string }>(experiment(projectId, id) + '/runs', {
+        method: 'POST', headers: { 'Idempotency-Key': key }, signal,
+      });
+    },
+    getExperimentReport(projectId: string, id: string, signal?: AbortSignal) {
+      return request<ExperimentReport>(experiment(projectId, id) + '/report', { signal });
+    },
+    cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
+      return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
+    },
     listEvaluators(projectId: string, signal?: AbortSignal) {
       return request<{ items: EvaluatorDescriptor[] }>(
         `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators`, { signal },

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Activity, Database, Rocket, Ruler } from 'lucide-react';
+import { Activity, Database, FlaskConical, Rocket, Ruler } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const entries = [
@@ -7,6 +7,7 @@ const entries = [
   { href: '/trace', label: 'Trace', icon: Activity },
   { href: '/dataset', label: '评测集', icon: Database },
   { href: '/metrics', label: '评估器', icon: Ruler },
+  { href: '/experiments', label: '实验', icon: FlaskConical },
 ] as const;
 
 export function WorkspaceNavigation({ active, projectId }: {

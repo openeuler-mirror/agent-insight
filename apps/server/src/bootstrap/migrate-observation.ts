@@ -7,7 +7,7 @@ import { databaseConfig } from './config';
 async function migrate() {
   const config = databaseConfig();
   const root = resolve(__dirname, '../../../../packages/core/foundation/storage/schema');
-  const transactionalUpgrades = ['001-observation.sql', '002-evaluation-datasets.sql', '003-trace-evidence.sql'];
+  const transactionalUpgrades = ['001-observation.sql', '002-evaluation-datasets.sql', '003-trace-evidence.sql', '005-experiments.sql'];
   const ddl = await Promise.all(transactionalUpgrades.map(name =>
     readFile(resolve(root, 'transactional/opengauss/upgrades', name), 'utf8')));
   const pg = new Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 3000 });

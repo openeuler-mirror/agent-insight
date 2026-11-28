@@ -15,6 +15,7 @@ export class ApiRequestError extends Error {
 
 export interface TraceSummary {
   traceId: string;
+  revision: string;
   startedAt: string;
   spanCount: number;
   name: string;
@@ -32,6 +33,7 @@ export interface ObservationSpan {
 
 export interface TraceDetail {
   traceId: string;
+  revision: string;
   spans: ObservationSpan[];
 }
 

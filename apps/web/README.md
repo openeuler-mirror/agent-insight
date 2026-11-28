@@ -27,6 +27,8 @@ npm start
 
 Visit `/trace`, import a supported JSON fixture, and open the returned root Trace. A malformed file or forbidden operation must show the backend error code, `error_id` and `request_id`. No sample records or successful fallback responses are generated in the frontend. Cancelling navigation aborts the associated read request. The Trace list supports an API-provided next cursor.
 
+Visit `/experiments/new` and select a dataset version and evaluator. For Trace scoring, associate at least one case with an indexed output Span. If an execution target is configured, select it to run the dataset inputs and score the resulting outputs. After saving, start the experiment from its detail page and read the status and case scores there.
+
 ## Preserved frontend source
 
 `migration/src/` preserves the previous frontend's page, component, hook, provider and locale sources. Its page files are deliberately outside Next's `src/app` router and outside the active TypeScript build. Old API handlers and callback server routes are excluded. These sources still describe the previous API and have not all been adapted to new contracts; their presence is not a claim that their pages run.

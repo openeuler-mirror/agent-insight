@@ -1,0 +1,255 @@
+import { spawn } from 'node:child_process';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import type { AgentRuntimeProvider } from '../..';
+import type { ErrorCategory } from '../../../common/errors/error-code';
+import { ApplicationError } from '../../../common/errors/runtime';
+
+interface OpenCodeOptions {
+  readonly binary: string;
+  readonly configPath: string;
+  readonly model: string;
+}
+
+const maximumConfigBytes = 128 * 1024;
+const maximumPromptBytes = 24 * 1024;
+const maximumProcessBytes = 1024 * 1024;
+const defaultTimeoutMs = 120_000;
+const maximumTimeoutMs = 300_000;
+const denyAll = [{ action: '*', resource: '*', effect: 'deny' }];
+const denyIntegrations = [{ action: 'integration.use', resource: '*', effect: 'deny' }];
+
+function runtimeError(code: string, category: ErrorCategory, message: string, retryable = false) {
+  return new ApplicationError({ code, category, safeMessage: message, retryable });
+}
+
+const configurationError = () => runtimeError('AGENT_RUNTIME_CONFIG_INVALID', 'unavailable', 'OpenCode 运行时配置无效。');
+const processFailure = () => runtimeError('AGENT_RUNTIME_FAILED', 'upstream-failure', 'OpenCode 执行失败或没有返回完整答复。');
+const isolatedFailure = () => runtimeError('AGENT_RUNTIME_ISOLATION_UNAVAILABLE', 'unavailable', 'OpenCode 无法在隔离配置下运行。');
+const cancelled = () => runtimeError('AGENT_RUNTIME_CANCELLED', 'conflict', 'OpenCode 执行已停止。');
+const timedOut = () => runtimeError('AGENT_RUNTIME_TIMEOUT', 'unavailable', 'OpenCode 执行超时。', true);
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function parseConfig(path: string): unknown {
+  const descriptor = openSync(path, 'r');
+  try {
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile() || stat.size > maximumConfigBytes) throw configurationError();
+    const buffer = Buffer.alloc(maximumConfigBytes + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const size = readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (!size) break;
+      length += size;
+    }
+    if (length > maximumConfigBytes) throw configurationError();
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length))) as unknown;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function isolatedConfig(options: OpenCodeOptions) {
+  try {
+    const match = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.:/-]+)$/.exec(options.model);
+    if (!isAbsolute(options.binary) || !isAbsolute(options.configPath) || !match) throw configurationError();
+    const [, providerId, modelId] = match;
+    const data = parseConfig(options.configPath);
+    const provider = record(record(record(data)?.providers)?.[providerId]);
+    const configuredSettings = record(provider?.settings);
+    const model = record(record(provider?.models)?.[modelId]);
+    if (provider?.package !== '@opencode/ai/providers/openai-compatible' || !model ||
+        typeof configuredSettings?.baseURL !== 'string') throw configurationError();
+    const baseUrl = new URL(configuredSettings.baseURL);
+    if (!['https:', 'http:'].includes(baseUrl.protocol) || baseUrl.username || baseUrl.password) throw configurationError();
+    const apiKey = configuredSettings.apiKey;
+    if (apiKey !== undefined && (typeof apiKey !== 'string' || /[\r\n]/.test(apiKey))) throw configurationError();
+    return {
+      model: options.model,
+      providers: {
+        [providerId]: {
+          package: provider.package,
+          settings: { baseURL: configuredSettings.baseURL, apiKey },
+          models: { [modelId]: model },
+        },
+      },
+      permissions: denyAll,
+      agents: { build: { permissions: denyAll } },
+      policies: denyIntegrations,
+      plugins: [],
+      skills: [],
+      mcp: { servers: {} },
+    };
+  } catch {
+    throw configurationError();
+  }
+}
+
+interface ExecutionEnvironment {
+  readonly binary: string;
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly deadline: number;
+  readonly signal?: AbortSignal;
+}
+
+function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?: string): Promise<Buffer> {
+  const remaining = environment.deadline - Date.now();
+  if (environment.signal?.aborted) return Promise.reject(cancelled());
+  if (remaining <= 0) return Promise.reject(timedOut());
+  return new Promise((resolve, reject) => {
+    const child = spawn(environment.binary, args, {
+      cwd: environment.cwd,
+      env: environment.env,
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let failure: ApplicationError | undefined;
+    const terminate = (error: ApplicationError) => {
+      failure ??= error;
+      if (!child.pid) return;
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    };
+    const abort = () => terminate(cancelled());
+    const timer = setTimeout(() => terminate(timedOut()), remaining);
+    const count = (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > maximumProcessBytes) terminate(processFailure());
+    };
+    child.stdout.on('data', (chunk: Buffer) => {
+      count(chunk);
+      if (!failure) chunks.push(chunk);
+    });
+    child.stderr.on('data', count);
+    child.stdin.on('error', () => terminate(processFailure()));
+    child.on('error', () => terminate(processFailure()));
+    child.on('close', code => {
+      clearTimeout(timer);
+      environment.signal?.removeEventListener('abort', abort);
+      if (failure || code !== 0) reject(failure ?? processFailure());
+      else resolve(Buffer.concat(chunks));
+    });
+    environment.signal?.addEventListener('abort', abort, { once: true });
+    if (environment.signal?.aborted) abort();
+    else child.stdin.end(stdin);
+  });
+}
+
+function verifyConfig(output: Buffer, configPath: string, configDirectory: string) {
+  try {
+    const entries: unknown = JSON.parse(output.toString('utf8'));
+    if (!Array.isArray(entries) || !entries.length ||
+        !entries.some(entry => entry?.type === 'document' && entry?.path === configPath) ||
+        !entries.every(entry => (entry?.type === 'document' && entry?.path === configPath) ||
+          (entry?.type === 'directory' && entry?.path === configDirectory))) throw isolatedFailure();
+  } catch {
+    throw isolatedFailure();
+  }
+}
+
+function assistantText(output: Buffer): string {
+  try {
+    const textByMessage = new Map<string, string[]>();
+    let sawStep = false;
+    let completedMessage: string | undefined;
+    let completedTextMessage: string | undefined;
+    let sessionId: string | undefined;
+    for (const line of new TextDecoder('utf-8', { fatal: true }).decode(output).split('\n')) {
+      if (!line.trim()) continue;
+      const event = record(JSON.parse(line));
+      if (!event || typeof event.sessionID !== 'string' || !event.sessionID ||
+          (sessionId && event.sessionID !== sessionId) ||
+          event.type === 'error' || event.type === 'tool_use' || event.type === 'tool') throw processFailure();
+      sessionId = event.sessionID;
+      const part = record(event.part);
+      if (typeof part?.messageID !== 'string' || !part.messageID) throw processFailure();
+      if (event.type === 'text' && part.type === 'text' && typeof part.text === 'string') {
+        const previous = textByMessage.get(part.messageID) ?? [];
+        previous.push(part.text);
+        textByMessage.set(part.messageID, previous);
+        const time = record(part.time);
+        if (typeof time?.end === 'number' && Number.isFinite(time.end)) completedTextMessage = part.messageID;
+      }
+      if (event.type === 'step_start') {
+        sawStep = true;
+        completedMessage = undefined;
+      }
+      if (event.type === 'step_finish') {
+        sawStep = true;
+        completedMessage = part.reason === 'stop' ? part.messageID : undefined;
+      }
+    }
+    // OpenCode v2 can emit only the finalized text event on a completed run.
+    if (!sawStep) completedMessage = completedTextMessage;
+    const text = completedMessage ? textByMessage.get(completedMessage)?.join('') : undefined;
+    if (!text?.trim()) throw processFailure();
+    return text;
+  } catch {
+    throw processFailure();
+  }
+}
+
+export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimeProvider {
+  const config = isolatedConfig(options);
+  return {
+    key: 'opencode',
+    version: '1.0.0',
+    async run(context, input) {
+      const timeout = input.timeoutMs ?? defaultTimeoutMs;
+      if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
+          !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > maximumPromptBytes ||
+          !Number.isSafeInteger(timeout) || timeout < 1 || timeout > maximumTimeoutMs) {
+        throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
+      }
+      if (context.signal?.aborted) throw cancelled();
+      const deadline = Date.now() + timeout;
+      const temp = await mkdtemp(join(tmpdir(), 'insight-opencode-'));
+      try {
+        const root = await realpath(temp);
+        const cwd = join(root, 'work');
+        const configDirectory = join(root, 'config');
+        const temporary = join(root, 'tmp');
+        const configPath = join(configDirectory, 'opencode.json');
+        await Promise.all([cwd, configDirectory, temporary].map(directory => mkdir(directory, { mode: 0o700 })));
+        await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+        const environment: ExecutionEnvironment = {
+          binary: options.binary, cwd, deadline, signal: context.signal,
+          env: {
+            PATH: '/usr/bin:/bin',
+            HOME: root,
+            USERPROFILE: root,
+            PWD: cwd,
+            TMPDIR: temporary,
+            XDG_CONFIG_HOME: configDirectory,
+            XDG_DATA_HOME: join(root, 'data'),
+            XDG_STATE_HOME: join(root, 'state'),
+            XDG_CACHE_HOME: join(root, 'cache'),
+            OPENCODE_TEST_HOME: root,
+            OPENCODE_CONFIG: configPath,
+            OPENCODE_CONFIG_DIR: configDirectory,
+            OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
+            OPENCODE_CONFIG_PROJECT_DISABLE: 'true',
+            OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
+            OPENCODE_DISABLE_CLAUDE_CODE: 'true',
+            OPENCODE_DISABLE_MODELS_FETCH: 'true',
+            OPENCODE_DISABLE_AUTOUPDATE: 'true',
+          },
+        };
+        verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
+        const output = await runStandalone([
+          'run', '--standalone', '--format', 'json', '--model', options.model, '--agent', 'build', '--title', 'Evaluation case',
+        ], environment, input.prompt);
+        return { text: assistantText(output), artifacts: [] };
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    },
+  };
+}
