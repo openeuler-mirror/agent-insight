@@ -21,12 +21,12 @@ from urllib.parse import urlsplit
 if __package__:
     from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
-    from .reliability import requested_rules
+    from .reliability import CONFIDENCE_INSTRUCTION, catalog as reliability_catalog, requested_rules
     from .reliability.evidence import EVIDENCE_FILES, summarize
 else:
     from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
-    from reliability import requested_rules
+    from reliability import CONFIDENCE_INSTRUCTION, catalog as reliability_catalog, requested_rules
     from reliability.evidence import EVIDENCE_FILES, summarize
 
 RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
@@ -380,7 +380,8 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         args.extend(["--ak", f"native_agent={native_agent}"])
     if reliability is not None:
         timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec")
-        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
+        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}",
+                     "--extra-instruction", CONFIDENCE_INSTRUCTION])
         if timeout:
             args.extend(["--ak", f"agent_timeout_sec={timeout}"])
     if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
@@ -578,6 +579,12 @@ def receive(store, run_id, client_run):
                     raise ValueError("xiaoO 挂载回执与 Trial 不一致")
         rewards = trial_rewards(result)
         failure = verified_dependency_timeout(request, archive, rewards)
+        evidence = None
+        if "reliability" in request:
+            summary = archive / "reliability" / "summary.json"
+            if not summary.is_file() or summary.is_symlink():
+                raise ValueError("客户端不支持可靠性扰动，请升级：提交中缺少可靠性证据")
+            evidence = {key: value for key, value in read_json(summary).items() if key != "rules"}
         write_json(staged / "run.json", receipt)
         try:
             staged.rename(destination)
@@ -586,7 +593,8 @@ def receive(store, run_id, client_run):
                 raise
             if read_json(destination / "run.json") != receipt:
                 raise ValueError("A different submission was already received for this run")
-    return {**receipt, "failure": failure} if failure else {**receipt, "rewards": rewards}
+    reliability = {"reliabilityEvidence": evidence} if evidence is not None else {}
+    return {**receipt, "failure": failure, **reliability} if failure else {**receipt, "rewards": rewards, **reliability}
 
 
 def archive_tree(directory, limit):
@@ -726,6 +734,7 @@ def main():
     cli.add_argument("--store", type=Path, help="Private platform data directory")
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("xiaoo-model")
+    commands.add_parser("reliability-catalog")
     importer = commands.add_parser("import")
     importer.add_argument("source", type=Path)
     runner = commands.add_parser("dispatch")
@@ -766,11 +775,13 @@ def main():
     incoming.add_argument("bundle", type=Path)
     incoming.add_argument("run_id")
     args = cli.parse_args()
-    if args.command not in ("answer", "answer-bundle", "prepare-answer", "xiaoo-model") and not args.store:
+    if args.command not in ("answer", "answer-bundle", "prepare-answer", "xiaoo-model", "reliability-catalog") and not args.store:
         cli.error("--store is required for platform operations")
     store = args.store.resolve() if args.store else None
     if args.command == "xiaoo-model":
         outcome = {"model": xiaoo_model_config()[0]}
+    elif args.command == "reliability-catalog":
+        outcome = reliability_catalog()
     elif args.command == "import":
         outcome = import_dataset(args.source, store)
     elif args.command == "dispatch":

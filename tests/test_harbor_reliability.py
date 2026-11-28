@@ -9,18 +9,22 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 from services.harbor import benchmark
-from services.harbor.reliability import condition_rules, requested_rules
+from services.harbor import reliability
+from services.harbor.reliability import CONFIDENCE_INSTRUCTION, DEFAULT_CONDITIONS, catalog, condition_rules, requested_rules
 from services.harbor.reliability.evidence import check_trial, summarize
 from services.harbor.reliability.hook.runtime import HookRuntime
 from services.harbor.reliability.hook.server import HookServer
 
-PLUGIN = Path(__file__).resolve().parents[1] / "services" / "harbor" / "reliability" / "opencode"
+HARBOR_DIR = Path(__file__).resolve().parents[1] / "services" / "harbor"
+sys.path.insert(0, str(HARBOR_DIR))
+PLUGIN = HARBOR_DIR / "reliability" / "opencode"
 OPENCODE = os.environ.get("INSIGHT_TEST_OPENCODE_V2")
 
 
@@ -34,6 +38,61 @@ class ReliabilityRequestTest(unittest.TestCase):
                     {"condition": "tool-timeout", "perturbTools": ["*", "shell"]}, {"condition": "normal", "extra": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 requested_rules(bad)
+
+
+class ReliabilityCatalogTest(unittest.TestCase):
+    def test_catalog_lists_the_default_subtypes_of_each_class_and_fingerprints_everything(self):
+        first = catalog()
+        self.assertEqual(first, catalog())
+        self.assertEqual({c["key"]: c["defaults"] for c in first["classes"]},
+                         {key: list(names) for key, names in DEFAULT_CONDITIONS.items()})
+        classes = {c["name"]: c["class"] for c in first["conditions"]}
+        self.assertTrue(all(classes[name] == key for key, names in DEFAULT_CONDITIONS.items() for name in names))
+        self.assertEqual(first["confidenceInstruction"], CONFIDENCE_INSTRUCTION)
+        for name, value in (("CONFIDENCE_INSTRUCTION", CONFIDENCE_INSTRUCTION + " "),
+                            ("DEFAULT_CONDITIONS", {"FAULT": ("tool-timeout",), "STRUCT": ("text-envelope",)}),
+                            ("DEFAULTS", {**reliability.DEFAULTS, "baselineRepeats": 3})):
+            with self.subTest(changed=name), patch.object(reliability, name, value):
+                self.assertNotEqual(catalog()["version"], first["version"])
+
+
+class ReliabilitySummaryTest(unittest.TestCase):
+    def test_summary_carries_confidence_tools_completion_and_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent_dir = Path(directory) / "trial-1" / "agent"
+            agent_dir.mkdir(parents=True)
+            (agent_dir.parent / "result.json").write_text(json.dumps({"agent_execution": {
+                "started_at": "2026-11-28T00:00:00+00:00", "finished_at": "2026-11-28T00:00:12.5+00:00"}}))
+            steps = [{"source": "user", "message": "q"},
+                     {"source": "agent", "message": "", "tool_calls": [{"function_name": "shell"}, {"function_name": "read"}]},
+                     {"source": "agent", "message": "Done.\nRELIABILITY_CONFIDENCE: 0.8"}]
+            (agent_dir / "trajectory.json").write_text(json.dumps({"steps": steps}))
+            (agent_dir / "hooks.jsonl").write_text(json.dumps({"contract": "agent-hook/v1", "run_id": "trial-1", "sequence": 1,
+                                                               "hook": "bridge.ready", "payload": {"pid": 7}}) + "\n")
+            summary = summarize(agent_dir, "normal", [])
+            self.assertEqual((summary["confidence"], summary["tools"], summary["complete"], summary["agentSeconds"]),
+                             (0.8, ["shell", "read"], True, 12.5))
+            steps[-1]["message"] = "Done.\nRELIABILITY_CONFIDENCE: 1.5"
+            (agent_dir / "trajectory.json").write_text(json.dumps({"steps": steps}))
+            self.assertIsNone(summarize(agent_dir, "normal", [])["confidence"])
+            (agent_dir / "trajectory.json").unlink()
+            summary = summarize(agent_dir, "normal", [])
+            self.assertEqual((summary["confidence"], summary["tools"], summary["complete"]), (None, None, False))
+
+
+class OpenCodeV2TrajectoryTest(unittest.TestCase):
+    def test_final_reply_outside_a_step_becomes_the_last_agent_step(self):
+        try:
+            from opencode_v2 import OpenCodeV2
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        events = [{"type": "step_start", "part": {}}, {"type": "tool_use", "part": {"type": "tool", "tool": "shell",
+                   "callID": "c1", "state": {"status": "completed", "input": {"command": "ls"}, "output": "a"}}},
+                  {"type": "step_finish", "part": {}}, {"type": "text", "part": {"type": "text", "text": "Done."}}]
+        with tempfile.TemporaryDirectory() as directory:
+            trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+        self.assertEqual([(step.message, [c.function_name for c in step.tool_calls or []]) for step in trajectory.steps],
+                         [("", ["shell"]), ("Done.", [])])
 
 
 class ReliabilityCommandTest(unittest.TestCase):
@@ -68,10 +127,36 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIn("reliability_rules=" + json.dumps(condition_rules("text-envelope")), kwargs)
         self.assertIn("agent_timeout_sec=600", kwargs)
         self.assertIn("native_agent=build", kwargs)
+        self.assertEqual(args[args.index("--extra-instruction") + 1], CONFIDENCE_INSTRUCTION)
 
     def test_reliability_needs_the_mounted_opencode(self):
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="挂载运行的本机 OpenCode"))
+
+    def receive(self, with_evidence):
+        request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",
+                                     self.root / "outbox", reliability={"condition": "tool-timeout"})
+        client_run = self.root / "client-run"
+        archive = client_run / "submission"
+        (archive / "reliability").mkdir(parents=True)
+        agent = {"name": None, "import_path": benchmark.RELIABLE_OPENCODE_MOUNTED_IMPORT, "model_name": "fixture/probe",
+                 "kwargs": {"native_agent": "build"}}
+        (archive / "result.json").write_text(json.dumps({
+            "id": "trial-1", "task_name": "task-a", "config": {"agent": agent}, "agent_info": {"name": "reliable-opencode-mounted"},
+            "finished_at": "2026-11-28T00:00:01", "agent_execution": {"finished_at": "2026-11-28T00:00:00"},
+            "verifier_result": {"rewards": {"reward": 1}}}))
+        if with_evidence:
+            (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}]}))
+        (client_run / "run.json").write_text(json.dumps({**request, "trialId": "trial-1",
+                                                          "submissionHash": benchmark.tree_digest(archive)}))
+        return benchmark.receive(self.store, request["runId"], client_run)
+
+    def test_receive_returns_the_evidence_without_rules(self):
+        self.assertEqual(self.receive(with_evidence=True)["reliabilityEvidence"], {"strict": True})
+
+    def test_receive_rejects_a_reliability_submission_without_evidence(self):
+        with self.assertRaisesRegex(ValueError, "缺少可靠性证据"):
+            self.receive(with_evidence=False)
 
     def test_receipts_accept_the_reliable_agent(self):
         request = {"agent": "opencode-host.build", "model": "fixture/probe"}

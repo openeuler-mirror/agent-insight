@@ -30,6 +30,20 @@ class OpenCodeV2(OpenCode):
             raise RuntimeError(f"OpenCode v2 requires {OPENCODE_V2_VERSION} in the task sandbox")
         self._version = OPENCODE_V2_VERSION
 
+    def _convert_events_to_trajectory(self, events):
+        """Give the final reply its own turn: OpenCode v2 emits it outside step_start/step_finish,
+        and Harbor's OpenCode converter only keeps parts inside a step."""
+        framed, inside = [], False
+        for event in events:
+            kind = event.get("type")
+            if kind in ("text", "reasoning") and not inside:
+                framed += [{"type": "step_start", "timestamp": event.get("timestamp")}, event,
+                           {"type": "step_finish", "part": {}}]
+                continue
+            inside = kind == "step_start" or (inside and kind != "step_finish")
+            framed.append(event)
+        return super()._convert_events_to_trajectory(framed)
+
     def _sandbox_model_env(self, model, provider, model_id):
         host_config = os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG")
         if host_config:

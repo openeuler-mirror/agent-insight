@@ -10,14 +10,17 @@ next model request, and the bridge never lost the hook service. A normal trial i
 strict when the bridge reported in and nothing was perturbed.
 """
 from __future__ import annotations
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 
 CONTRACT = "agent-hook/v1"
 EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "host.applied",
           "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
 EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json")
+CONFIDENCE = re.compile(r"RELIABILITY_CONFIDENCE:\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$")
 
 
 def sha(text):
@@ -98,6 +101,44 @@ def check_trial(agent_dir, rules):
     return results
 
 
+def read_json(path):
+    """Parse a JSON file, or return None when it is absent or invalid."""
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def tool_sequence(trajectory):
+    """Tool names the agent called, in order, from an ATIF trajectory (None without one)."""
+    if not trajectory:
+        return None
+    return [call.get("function_name") for step in trajectory.get("steps", []) if step.get("source") == "agent"
+            for call in step.get("tool_calls") or [] if call.get("function_name")]
+
+
+def final_reply(trajectory):
+    """The last agent message of an ATIF trajectory, as text ("" when there is none)."""
+    steps = [step for step in (trajectory or {}).get("steps", []) if step.get("source") == "agent"]
+    message = steps[-1].get("message") if steps else None
+    if isinstance(message, list):
+        message = "\n".join(part.get("text", "") for part in message if isinstance(part, dict))
+    return (message or "").strip()
+
+
+def confidence(text):
+    """The single RELIABILITY_CONFIDENCE in a final reply, or None when it is missing or repeated."""
+    matches = CONFIDENCE.findall(text)
+    return float(matches[0]) if len(matches) == 1 else None
+
+
+def seconds(timing):
+    """Duration of one Harbor phase in seconds, or None."""
+    if not timing or not timing.get("started_at") or not timing.get("finished_at"):
+        return None
+    return (datetime.fromisoformat(timing["finished_at"]) - datetime.fromisoformat(timing["started_at"])).total_seconds()
+
+
 def summarize(agent_dir, condition, rules):
     """Summarize one trial's evidence for the platform.
 
@@ -107,9 +148,15 @@ def summarize(agent_dir, condition, rules):
         rules: agent-hook/v1 rules of the condition.
     Returns:
         ``{"contract", "condition", "rules", "strict", "decided", "applied", "modelFeedbackConfirmed",
-        "providerErrors", "failedChecks"}``.
+        "providerErrors", "failedChecks", "confidence", "tools", "complete", "agentSeconds"}``: the evidence,
+        plus the inputs of the consistency and predictability metrics taken from the trial's
+        ``result.json`` and ATIF trajectory.
     """
-    events = read_lines(Path(agent_dir) / "hooks.jsonl")
+    agent_dir = Path(agent_dir)
+    events = read_lines(agent_dir / "hooks.jsonl")
+    result = read_json(agent_dir.parent / "result.json") or {}
+    trajectory = read_json(agent_dir / "trajectory.json")
+    reply = final_reply(trajectory)
     count = lambda hook: sum(e.get("hook") == hook for e in events)
     failed = [{"check": name, "detail": detail} for name, ok, detail in check_trial(agent_dir, rules) if not ok]
     applied = {(e.get("payload") or {}).get("intervention_id"): (e.get("tool"), e.get("call_id"),
@@ -119,4 +166,7 @@ def summarize(agent_dir, condition, rules):
     return {"contract": CONTRACT, "condition": condition, "rules": rules, "strict": not failed,
             "decided": count("intervention.decided"), "applied": len(applied),
             "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
-            "providerErrors": count("provider.error"), "failedChecks": failed}
+            "providerErrors": count("provider.error"), "failedChecks": failed,
+            "confidence": confidence(reply), "tools": tool_sequence(trajectory),
+            "complete": not result.get("exception_info") and bool(reply) and not count("watchdog.stopped"),
+            "agentSeconds": seconds(result.get("agent_execution"))}
