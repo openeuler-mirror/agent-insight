@@ -45,7 +45,7 @@ import { createComparisonExperiment, autoPairGroups } from '@/lib/engine/experim
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { datasetCaseContentHash } from '@/lib/engine/experiment/dataset-case-snapshot';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
-import { createBenchmarkExperiment } from '@/lib/benchmark/experiment-service';
+import { createBenchmarkExperiment, type CreateBenchmarkExperimentInput } from '@/lib/benchmark/experiment-service';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
 import { getEvaluatorMeta } from '@/lib/evaluators/registry';
 import type { EvaluatorCard } from '@/lib/evaluators/custom-evaluator-model';
@@ -321,7 +321,7 @@ export async function POST(req: Request) {
               ? undefined
               : Number(body.agentTimeoutSeconds),
             executionConcurrency: body.executionConcurrency,
-            ...(body.reliability !== undefined ? { reliability: body.reliability as { classes: unknown } } : {}),
+            ...(body.reliability !== undefined ? { reliability: body.reliability as CreateBenchmarkExperimentInput['runConfig']['reliability'] } : {}),
           },
         });
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
@@ -384,7 +384,7 @@ export async function POST(req: Request) {
               ? undefined
               : Number(runConfig.maxParallelAgentCases),
             ...(runConfig.reliability !== undefined
-              ? { reliability: runConfig.reliability as { classes: unknown } }
+              ? { reliability: runConfig.reliability as CreateBenchmarkExperimentInput['runConfig']['reliability'] }
               : {}),
           },
           evaluatorIds: Array.isArray(body.evaluatorIds) ? body.evaluatorIds.map(String) : undefined,

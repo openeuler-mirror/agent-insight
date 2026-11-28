@@ -20,30 +20,31 @@ const catalog: ReliabilityCatalogView = {
     { key: 'FAULT', label: 'api 运行异常', defaults: ['tool-timeout', 'empty-result'] },
     { key: 'STRUCT', label: '工具输出篡改', defaults: ['text-envelope', 'line-numbers'] },
   ],
-  conditions: [{ name: 'tool-timeout', class: 'FAULT', summary: 'Tool call fails with a timeout' }],
+  conditions: [{ name: 'tool-timeout', class: 'FAULT' }],
   defaults: { baselineRepeats: 2, perturbedRepeats: 1 },
 }
 const picker = (selected: string[], extra: Partial<Parameters<typeof ReliabilityClassPicker>[0]> = {}) =>
   renderToStaticMarkup(React.createElement(ReliabilityClassPicker, {
-    catalog, error: '', selected, onChange: () => {}, caseCount: 5, agentSupported: true, ...extra,
+    catalog, error: '', selected, onChange: () => {}, selectedSubtypes: {}, onSubtypesChange: () => {}, ...extra,
   }))
 
-test('each task runs two normal slots plus one per default subtype of the selected classes', () => {
-  assert.equal(reliabilitySlotsPerCase(catalog, ['FAULT', 'STRUCT']), 6)
-  assert.equal(reliabilitySlotsPerCase(catalog, ['STRUCT']), 4)
+test('each task runs two normal slots plus one for each selected subtype', () => {
+  assert.equal(reliabilitySlotsPerCase(catalog, ['tool-timeout', 'empty-result', 'text-envelope', 'line-numbers']), 6)
+  assert.equal(reliabilitySlotsPerCase(catalog, ['tool-timeout']), 3)
 })
 
 test('the class picker starts with every class and keeps the last one selected', () => {
   const both = picker(['FAULT', 'STRUCT'])
   assert.equal((both.match(/checked=""/g) || []).length, 2)
   assert.doesNotMatch(both, /disabled=""/)
-  assert.doesNotMatch(both, /置信度|可预测性/)
-  assert.match(both, /已选 5 题 × 6 = 30 次运行/)
-  assert.match(both, /tool-timeout（Tool call fails with a timeout）/)
-  const one = picker(['FAULT'])
-  assert.match(one, /<input type="checkbox" disabled="" title="至少保留一类扰动" checked=""\/>/)
-  assert.match(one, /已选 5 题 × 4 = 20 次运行/)
-  assert.match(picker(['FAULT'], { agentSupported: false }), /只支持本机 OpenCode/)
+  assert.doesNotMatch(both, /置信度|可预测性|次运行|tool-timeout/)
+  assert.match(both, /让工具超时、报错或返回空白/)
+  assert.match(both, /给工具结果加行号或换一种排版/)
+  assert.match(both, /aria-label="工具出错小类"/)
+  assert.match(both, /aria-label="工具结果换格式小类"/)
+  const one = picker(['FAULT'], { selectedSubtypes: { FAULT: ['tool-timeout'] } })
+  assert.match(one, /disabled="" title="至少保留一类扰动" checked=""/)
+  assert.match(one, /小类 · 已选 1/)
   assert.match(picker([], { catalog: null }), /正在读取扰动类型/)
 })
 
@@ -53,7 +54,7 @@ test('the wizard offers reliability only for Harbor datasets and sends the selec
   assert.match(wizard, /reliabilityAvailable = isBenchmarkDataset && selectedDataset\?\.benchmark\?\.adapterKey === 'harbor'/)
   assert.match(wizard, /title=\{reliabilityAvailable \? undefined : '可靠性评测仅支持 Harbor Benchmark 数据集'\}/)
   assert.match(wizard, /target\.reportedByClient && \(!reliabilityMode \|\| target\.platform === 'opencode'\)/)
-  assert.match(wizard, /\.\.\.\(reliabilityMode \? \{ reliability: \{ classes: reliabilityClasses \} \} : \{\}\)/)
+  assert.match(wizard, /\.\.\.\(reliabilityMode \? \{ reliability: \{ classes: reliabilityClasses, conditions: selectedReliabilityConditions \} \} : \{\}\)/)
   assert.match(wizard, /\.\.\.\(reliabilityMode \? \{ reliability: true \} : \{\}\)/)
   assert.match(wizard, /!reliabilityMode \|\| \(Boolean\(reliabilityCatalog\) && reliabilityClasses\.length > 0\)/)
 })

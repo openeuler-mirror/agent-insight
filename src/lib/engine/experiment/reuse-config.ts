@@ -77,6 +77,7 @@ export async function cloneExperimentFromFrozenConfig(input: {
     const runConfig = parseObject(binding.runConfigJson)
     if (runConfig.submissionSource === 'imported') throw new Error('历史导入提交实验不支持复用配置')
     const selection = parseObject(binding.selectionJson)
+    const reliability = runConfig.reliability as { classes?: unknown; conditions?: Record<string, unknown> } | undefined
     const result = await createBenchmarkExperiment({
       frozenCustomEvaluators: await customEvaluatorsForReuse(input.user, evaluatorIds, snapshot),
       user: input.user,
@@ -98,10 +99,12 @@ export async function cloneExperimentFromFrozenConfig(input: {
         model: typeof runConfig.model === 'string' ? runConfig.model : undefined,
         agentTimeoutSeconds: Number(runConfig.timeoutSeconds) || undefined,
         executionConcurrency: Number(runConfig.executionConcurrency) || 1,
-        // 可靠性评测沿用原实验选中的扰动大类，按当前目录重新展开。
-        ...(runConfig.reliability && typeof runConfig.reliability === 'object'
-          ? { reliability: { classes: (runConfig.reliability as { classes?: unknown }).classes } }
-          : {}),
+        ...(reliability && typeof reliability === 'object' && {
+          reliability: {
+            classes: reliability.classes,
+            conditions: reliability.conditions ? Object.keys(reliability.conditions) : undefined,
+          },
+        }),
         maxParallelAgentCases: 1,
       },
     })

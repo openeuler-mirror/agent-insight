@@ -11,8 +11,10 @@ import { createIsolatedDatabase } from './helpers/isolated-database'
 
 const database = createIsolatedDatabase()
 const { prisma } = require('@/lib/storage/prisma')
+const { installBenchmarkDataset } = require('@/lib/benchmark/dataset-admin-service')
 const { importBenchmarkDataset } = require('@/lib/benchmark/dataset-service')
 const { createBenchmarkExperiment } = require('@/lib/benchmark/experiment-service')
+const { cloneExperimentFromFrozenConfig } = require('@/lib/engine/experiment/reuse-config')
 const { getBenchmarkExperimentResult } = require('@/lib/benchmark/experiment-result-service')
 const { persistTrialResult } = require('@/lib/benchmark/evaluation-scheduler')
 const { loadReliabilityCatalog, reliabilityRunRequest } = require('@/lib/benchmark/reliability-catalog')
@@ -84,6 +86,30 @@ test('one class gives four slots per task', async () => {
   assert.equal((await create(imported.id, { classes: ['FAULT'] })).caseCount, 20)
 })
 
+test('explicit subtypes become frozen dispatch slots and are reused when cloning', async () => {
+  const sourcePath = resolveAgentInsightDataPath('reliability-subtype-tasks')
+  for (const name of ['task-0', 'task-1']) {
+    const taskDir = path.join(sourcePath, name)
+    fs.mkdirSync(taskDir, { recursive: true })
+    fs.writeFileSync(path.join(taskDir, 'task.toml'), '[agent]\ntimeout_sec = 180\n[verifier]\ntimeout_sec = 30\n')
+    fs.writeFileSync(path.join(taskDir, 'instruction.md'), 'Fixture for ' + name)
+  }
+  const imported = await installBenchmarkDataset({ sourcePath })
+  const created = await create(imported.id, { classes: ['FAULT', 'STRUCT'], conditions: ['line-numbers', 'service-error'] })
+  assert.equal(created.caseCount, 8)
+  const binding = await prisma.benchmarkExperimentBinding.findUniqueOrThrow({ where: { experimentId: created.id } })
+  const frozen = JSON.parse(binding.runConfigJson).reliability
+  assert.deepEqual(frozen.conditions, { 'service-error': 'FAULT', 'line-numbers': 'STRUCT' })
+  const runs = await prisma.benchmarkCaseRun.findMany({
+    where: { experimentId: created.id }, orderBy: { ordinal: 'asc' }, include: { experimentCase: true },
+  })
+  assert.deepEqual(runs.slice(0, 4).map((run: typeof runs[number]) => run.experimentCase.reliabilityCondition),
+    ['normal', 'normal', 'service-error', 'line-numbers'])
+  const clone = await cloneExperimentFromFrozenConfig({ sourceExperimentId: created.id, user })
+  const clonedBinding = await prisma.benchmarkExperimentBinding.findUniqueOrThrow({ where: { experimentId: clone.id } })
+  assert.deepEqual(JSON.parse(clonedBinding.runConfigJson).reliability.conditions, frozen.conditions)
+})
+
 test('invalid reliability requests are rejected with their codes', async () => {
   const imported = await dataset(1)
   for (const [request, runConfig, code] of [
@@ -91,6 +117,11 @@ test('invalid reliability requests are rejected with their codes', async () => {
     [{ classes: ['FAULT', 'FAULT'] }, {}, 'RELIABILITY_CLASS_INVALID'],
     [{ classes: ['PROMPT'] }, {}, 'RELIABILITY_CLASS_INVALID'],
     [{ classes: ['FAULT'], baselineRepeats: 5 }, {}, 'RELIABILITY_CLASS_INVALID'],
+    [{ classes: ['FAULT'], conditions: [] }, {}, 'RELIABILITY_CONDITION_INVALID'],
+    [{ classes: ['FAULT'], conditions: ['line-numbers'] }, {}, 'RELIABILITY_CONDITION_INVALID'],
+    [{ classes: ['FAULT'], conditions: ['unknown'] }, {}, 'RELIABILITY_CONDITION_INVALID'],
+    [{ classes: ['FAULT'], conditions: ['tool-timeout', 'tool-timeout'] }, {}, 'RELIABILITY_CONDITION_INVALID'],
+    [{ classes: ['FAULT', 'STRUCT'], conditions: ['tool-timeout'] }, {}, 'RELIABILITY_CONDITION_INVALID'],
     [{ classes: ['FAULT'] }, { platform: 'codex', agent: 'codex' }, 'RELIABILITY_AGENT_UNSUPPORTED'],
   ] as const) {
     await assert.rejects(create(imported.id, request, runConfig), (error: { code?: string }) => error.code === code, JSON.stringify(request))

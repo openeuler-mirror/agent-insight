@@ -692,6 +692,8 @@ export function ExperimentWizard({
   // Harbor 可靠性评测：单组 Benchmark 实验 + 扰动大类；大类与默认小类来自客户端扰动目录。
   const [reliabilityMode, setReliabilityMode] = useState(false);
   const [reliabilityClasses, setReliabilityClasses] = useState<string[]>([]);
+  const [reliabilitySubtypes, setReliabilitySubtypes] = useState<Record<string, string[]>>({});
+  const selectedReliabilityConditions = reliabilityClasses.flatMap(key => reliabilitySubtypes[key] ?? []);
   const [reliabilityCatalog, setReliabilityCatalog] = useState<ReliabilityCatalogView | null>(null);
   const [reliabilityCatalogError, setReliabilityCatalogError] = useState('');
   const [groupAValue, setGroupAValue] = useState('');
@@ -795,6 +797,7 @@ export function ExperimentWizard({
       .then((catalog) => {
         if (cancelled) return;
         setReliabilityCatalog(catalog);
+        setReliabilitySubtypes(Object.fromEntries(catalog.classes.map(item => [item.key, item.defaults])));
         setReliabilityClasses((current) => (current.length ? current : catalog.classes.map((item) => item.key)));
       })
       .catch((error: unknown) => { if (!cancelled) setReliabilityCatalogError(error instanceof Error ? error.message : String(error)); });
@@ -1987,7 +1990,7 @@ export function ExperimentWizard({
           } : undefined,
           agentTimeoutSeconds,
           ...(executionConcurrencyRequired ? { executionConcurrency } : {}),
-          ...(reliabilityMode ? { reliability: { classes: reliabilityClasses } } : {}),
+          ...(reliabilityMode ? { reliability: { classes: reliabilityClasses, conditions: selectedReliabilityConditions } } : {}),
           ...(expType === 'llm' ? {
             type: 'llm',
             variableDimension: 'llm',
@@ -2545,8 +2548,8 @@ export function ExperimentWizard({
                   error={reliabilityCatalogError}
                   selected={reliabilityClasses}
                   onChange={setReliabilityClasses}
-                  caseCount={selectedGenerated.size}
-                  agentSupported={!selectedAgent || selectedAgent.targets.some(target => target.reportedByClient && target.platform === 'opencode')}
+                  selectedSubtypes={reliabilitySubtypes}
+                  onSubtypesChange={(key, subtypes) => setReliabilitySubtypes(current => ({ ...current, [key]: subtypes }))}
                 />
               )}
               {skillContext && skillPreset === 'skill-ab' && (
@@ -2772,7 +2775,7 @@ export function ExperimentWizard({
                 {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
                 {reliabilityMode && reliabilityCatalog && (
                   <span style={{ fontSize: 12, color: 'var(--foreground-secondary)' }}>
-                    可靠性评测：{selectedGenerated.size} 题 × {reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} = {selectedGenerated.size * reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} 次运行
+                    可靠性评测：{selectedGenerated.size} 题 × {reliabilitySlotsPerCase(reliabilityCatalog, selectedReliabilityConditions)} = {selectedGenerated.size * reliabilitySlotsPerCase(reliabilityCatalog, selectedReliabilityConditions)} 次运行
                   </span>
                 )}
                 <span style={{ fontSize: 11.5, color: isBenchmarkDataset ? BTN_GHOST.color : 'var(--foreground-muted)' }}>

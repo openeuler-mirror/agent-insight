@@ -59,8 +59,8 @@ export type CreateBenchmarkExperimentInput = {
     agentTimeoutSeconds?: number
     executionConcurrency?: number
     maxParallelAgentCases?: number
-    /** Harbor 可靠性评测：用户选中的扰动大类；省略即普通 Benchmark 实验。 */
-    reliability?: { classes: unknown }
+    /** Harbor 可靠性评测：用户选中的扰动大类和小类。省略即普通 Benchmark 实验。 */
+    reliability?: { classes: unknown; conditions?: unknown }
   }
   /** 测试注入：读取扰动目录。 */
   readReliabilityCatalog?: typeof loadReliabilityCatalog
@@ -193,13 +193,13 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   let slots: (ReliabilitySlot | null)[] = [null]
   if (input.runConfig.reliability !== undefined) {
     const request = input.runConfig.reliability
-    if (!request || typeof request !== 'object' || Array.isArray(request) || Object.keys(request).some(key => key !== 'classes')) {
-      throw new BenchmarkProtocolError('RELIABILITY_CLASS_INVALID', '可靠性评测只接受扰动大类选择', 400)
+    if (!request || typeof request !== 'object' || Array.isArray(request) || Object.keys(request).some(key => key !== 'classes' && key !== 'conditions')) {
+      throw new BenchmarkProtocolError('RELIABILITY_CLASS_INVALID', '可靠性评测只接受扰动大类和小类选择', 400)
     }
     if (!(platform === 'harbor' ? agent : harborAgentForTarget(platform, agent) ?? '').startsWith('opencode-host.')) {
       throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测当前只支持本机 OpenCode', 400)
     }
-    reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes)
+    reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes, request.conditions)
     slots = reliabilitySlots(reliability)
     // 平台上限掐断整个 trial；不足时 Agent 超时或评分未完成就会被作废，无法按“计入的错误”统计。
     const byVersion = new Map<string, string[]>()

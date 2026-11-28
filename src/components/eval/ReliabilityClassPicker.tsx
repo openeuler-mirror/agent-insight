@@ -2,29 +2,53 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
-// 新建实验第一步「可靠性评测」下的扰动大类选择：默认全选，至少保留一类；
-// 每类固定跑目录给出的默认小类，小类不可选。
+import { ChevronDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export type ReliabilityCatalogView = {
   version: string;
   classes: { key: string; label: string; defaults: string[] }[];
-  conditions: { name: string; class: string; summary: string }[];
+  conditions: { name: string; class: string }[];
   defaults: { baselineRepeats: number; perturbedRepeats: number };
 };
 
-/** 每道题的运行次数：正常重复 + 选中大类的默认小类 × 扰动重复。 */
-export function reliabilitySlotsPerCase(catalog: ReliabilityCatalogView, selected: string[]) {
-  const subtypes = catalog.classes.filter(item => selected.includes(item.key)).reduce((sum, item) => sum + item.defaults.length, 0);
-  return catalog.defaults.baselineRepeats + subtypes * catalog.defaults.perturbedRepeats;
+const CLASS_COPY: Partial<Record<string, { label: string; description: string }>> = {
+  FAULT: { label: '工具出错', description: '让工具超时、报错或返回空白，看 Agent 能不能继续完成任务。' },
+  STRUCT: { label: '工具结果换格式', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。' },
+};
+
+const SUBTYPE_LABELS: Partial<Record<string, string>> = {
+  authorization: '权限错误',
+  'connection-reset': '连接中断',
+  'empty-result': '返回空结果',
+  'internal-error': '内部错误',
+  'invalid-result': '返回无效结果',
+  'json-field-case': '更改字段大小写',
+  'json-nested': '增加数据嵌套',
+  'json-order': '调整字段顺序',
+  'json-space': '调整空格和缩进',
+  'line-numbers': '添加行号',
+  'page-frame': '添加网页外框',
+  'service-error': '服务错误',
+  'text-envelope': '给文本套一层格式',
+  'tool-timeout': '工具超时',
+  'truncated-result': '截短结果',
+  unavailable: '服务不可用',
+};
+
+/** 每道题的运行次数包括正常对照和每个已选小类的重复。 */
+export function reliabilitySlotsPerCase(catalog: ReliabilityCatalogView, selectedConditions: string[]) {
+  return catalog.defaults.baselineRepeats + selectedConditions.length * catalog.defaults.perturbedRepeats;
 }
 
-export function ReliabilityClassPicker({ catalog, error, selected, onChange, caseCount, agentSupported }: {
+export function ReliabilityClassPicker({ catalog, error, selected, onChange, selectedSubtypes, onSubtypesChange }: {
   catalog: ReliabilityCatalogView | null;
   error: string;
   selected: string[];
   onChange: (next: string[]) => void;
-  caseCount: number;
-  agentSupported: boolean;
+  selectedSubtypes: Record<string, string[]>;
+  onSubtypesChange: (key: string, next: string[]) => void;
 }) {
   const box: React.CSSProperties = {
     marginTop: 12, padding: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--background-secondary)',
@@ -32,42 +56,63 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, cas
   };
   if (error) return <div role="alert" style={{ ...box, color: 'var(--error)' }}>{error}</div>;
   if (!catalog) return <div role="status" style={box}>正在读取扰动类型…</div>;
-  const summaries = new Map(catalog.conditions.map(item => [item.name, item.summary]));
-  const perCase = reliabilitySlotsPerCase(catalog, selected);
+
   return (
     <div style={box} aria-label="扰动类型">
-      <div style={{ fontWeight: 700 }}>扰动类型（至少选一类）</div>
+      <div className="font-semibold">扰动类型（至少选一类）</div>
       {catalog.classes.map((item) => {
+        const copy = CLASS_COPY[item.key];
+        const label = copy?.label ?? item.label;
         const checked = selected.includes(item.key);
         const last = checked && selected.length === 1;
+        const subtypes = selectedSubtypes[item.key] ?? item.defaults;
+        const options = catalog.conditions.filter(condition => condition.class === item.key);
         return (
-          <label key={item.key} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: last ? 'not-allowed' : 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={checked}
-              disabled={last}
-              title={last ? '至少保留一类扰动' : undefined}
-              onChange={() => onChange(checked
-                ? selected.filter(key => key !== item.key)
-                : catalog.classes.map(entry => entry.key).filter(key => key === item.key || selected.includes(key)))}
-            />
-            <span>
-              <strong>{item.label} · {item.key}</strong>
-              <span style={{ display: 'block', color: 'var(--foreground-muted)' }}>
-                {item.defaults.map(name => `${name}（${summaries.get(name) || name}）`).join('、')}
+          <div key={item.key} className="flex flex-wrap items-start justify-between gap-2">
+            <label className="flex flex-1 items-start gap-2" style={{ cursor: last ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={checked}
+                disabled={last}
+                title={last ? '至少保留一类扰动' : undefined}
+                onChange={() => onChange(checked
+                  ? selected.filter(key => key !== item.key)
+                  : catalog.classes.map(entry => entry.key).filter(key => key === item.key || selected.includes(key)))}
+              />
+              <span>
+                <strong>{label}</strong>
+                {copy && <span className="block text-foreground-muted">{copy.description}</span>}
               </span>
-            </span>
-          </label>
+            </label>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm" disabled={!checked} aria-label={label + '小类'}>
+                  {checked ? '小类 · 已选 ' + subtypes.length : '小类'} <ChevronDown aria-hidden="true" className="size-3.5" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" aria-label={label + '小类'} className="max-h-64 w-52 overflow-auto p-2 text-sm">
+                {options.map(({ name }) => {
+                  const chosen = subtypes.includes(name);
+                  const only = chosen && subtypes.length === 1;
+                  return (
+                    <label key={name} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-background-secondary">
+                      <input
+                        type="checkbox"
+                        checked={chosen}
+                        disabled={only}
+                        title={only ? '至少保留一个小类' : undefined}
+                        onChange={() => onSubtypesChange(item.key, chosen ? subtypes.filter(value => value !== name) : [...subtypes, name])}
+                      />
+                      {SUBTYPE_LABELS[name] ?? name}
+                    </label>
+                  );
+                })}
+              </PopoverContent>
+            </Popover>
+          </div>
         );
       })}
-      <div style={{ color: 'var(--foreground-secondary)', lineHeight: 1.6 }}>
-        计算一致性、鲁棒性和总体可靠性。
-        每道题正常运行 {catalog.defaults.baselineRepeats} 次，每个扰动小类各 {catalog.defaults.perturbedRepeats} 次。
-        {caseCount > 0 ? ` 已选 ${caseCount} 题 × ${perCase} = ${caseCount * perCase} 次运行。` : ` 每题 ${perCase} 次运行。`}
-      </div>
-      {!agentSupported && (
-        <div role="alert" style={{ color: 'var(--warning, var(--error))' }}>可靠性评测当前只支持本机 OpenCode，请选择 OpenCode Agent。</div>
-      )}
     </div>
   );
 }

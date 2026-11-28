@@ -65,7 +65,7 @@ The submission adds `submission/reliability/` with `hooks.jsonl`, `reliability-h
 
 **Platform fields**
 
-- **Create**: `POST /api/experiments` accepts `reliability: { classes }`. The platform expands it into the frozen `runConfig.reliability`: `catalogVersion`, `classes`, `conditions` (subtype → class), repeats, and injection settings. Every task × condition × repeat is one ExperimentCase, recorded in `reliabilityCondition` and `reliabilityRepeat`.
+- **Create**: `POST /api/experiments` accepts `reliability: { classes, conditions? }`. The `conditions` array names the selected subtypes, with at least one for each selected class. Omit it to use the class defaults. The platform validates the choices against the catalog and writes the frozen `runConfig.reliability`: `catalogVersion`, `classes`, `conditions` (subtype → class), repeats, and injection settings. Every task × condition × repeat is one ExperimentCase, recorded in `reliabilityCondition` and `reliabilityRepeat`.
 - **Dispatch**: `agentConfig.reliability` carries the condition and `catalogVersion`.
 - **Environment check**: the execution context carries `experiment.reliability.catalogVersion`, and the client must match it.
 - **Receive**: evidence is stored in `BenchmarkCaseRun.reliabilityEvidenceJson`, and `summary.json` and `hooks.jsonl` are registered as `kind = reliability` evidence.

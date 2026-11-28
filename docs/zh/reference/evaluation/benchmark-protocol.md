@@ -75,7 +75,7 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 **平台字段**
 
-- **创建**：`POST /api/experiments` 的请求体带 `reliability: { classes }`。平台按扰动目录展开为冻结配置 `runConfig.reliability`，包含 `catalogVersion`、`classes`、`conditions`（小类 → 大类）、重复次数、干预参数。每个"题 × 条件 × 重复"对应一个 ExperimentCase，记录在 `reliabilityCondition` 和 `reliabilityRepeat` 两个字段中。
+- **创建**：`POST /api/experiments` 的请求体带 `reliability: { classes, conditions? }`。`conditions` 是所选小类名称的数组，每个所选大类至少包含一个小类。省略时使用大类的默认小类。平台按扰动目录校验后写入冻结配置 `runConfig.reliability`，包含 `catalogVersion`、`classes`、`conditions`（小类 → 大类）、重复次数、干预参数。每个"题 × 条件 × 重复"对应一个 ExperimentCase，记录在 `reliabilityCondition` 和 `reliabilityRepeat` 两个字段中。
 - **派题**：`agentConfig.reliability` 带上条件和 `catalogVersion`。
 - **环境检查**：执行上下文带 `experiment.reliability.catalogVersion`，客户端必须一致。
 - **接收**：证据写入 `BenchmarkCaseRun.reliabilityEvidenceJson`，`summary.json` 和 `hooks.jsonl` 登记为 `kind = reliability` 的评分证据。
