@@ -118,7 +118,7 @@ function assertDemoStepPayload(payload: Record<string, unknown>): void {
   if (!(DEMO_STEPS as readonly string[]).includes(String(payload.step || ''))) {
     throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo step 不合法', 400)
   }
-  if (payload.skillName !== undefined && payload.skillName !== 'patchCopilot') {
+  if (payload.skillName !== undefined && payload.skillName !== 'patchCodingAgent') {
     throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo skillName 不合法', 400)
   }
   if (payload.skillVersion !== undefined

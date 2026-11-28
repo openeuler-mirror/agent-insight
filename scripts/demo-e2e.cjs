@@ -14,7 +14,7 @@ const ROUND1_FIX = path.join(ROOT, 'test', 'e2e', 'fixtures', 'demo', 'round1', 
 const REFERENCE_FIX = path.join(EXAMPLE, 'fixtures', 'reference', 'src');
 
 function readSkillDir(version) {
-  const dir = path.join(EXAMPLE, 'skills', 'patchCopilot', version === 1 ? 'v1' : 'v2');
+  const dir = path.join(EXAMPLE, 'skills', 'patchCodingAgent', version === 1 ? 'v1' : 'v2');
   return [{ path: 'SKILL.md', content: fs.readFileSync(path.join(dir, 'SKILL.md')) }];
 }
 
@@ -38,7 +38,7 @@ async function main() {
     runAgent: async (_cfg, input) => {
       const step = input.runId === 'run_round1' ? 'round1' : 'round2';
       applyPatch(input.workspace, step === 'round1' ? ROUND1_FIX : REFERENCE_FIX);
-      assert.ok(fs.existsSync(path.join(input.workspace, '.opencode', 'skills', 'patchCopilot', 'SKILL.md')), 'Skill 文件应写入工作区');
+      assert.ok(fs.existsSync(path.join(input.workspace, '.opencode', 'skills', 'patchCodingAgent', 'SKILL.md')), 'Skill 文件应写入工作区');
       return { traceId: `ses_fake_${step}`, exitCode: 0 };
     },
   };
@@ -55,7 +55,7 @@ async function main() {
     const round1 = await runDemoStep({
       cfg,
       deps,
-      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCopilot', skillVersion: 1, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCodingAgent', skillVersion: 1, assetsVersion: 'coding-v1' },
     });
     assert.equal(round1.taskId, 'ses_fake_round1');
     assert.equal(round1.acceptance.symptomIds.length, 2, 'v1 后应剩 2 个业务症状');
@@ -64,7 +64,7 @@ async function main() {
     const round2 = await runDemoStep({
       cfg,
       deps,
-      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCopilot', skillVersion: 2, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCodingAgent', skillVersion: 2, assetsVersion: 'coding-v1' },
     });
     assert.equal(round2.acceptance.passed, true, 'v2 后验收应通过');
     assert.equal(round2.acceptance.failedCount, 0);
@@ -81,7 +81,7 @@ async function main() {
     const cached = await runDemoStep({
       cfg,
       deps: { ...deps, runAgent: async () => { throw new Error('不应重复执行 Agent'); } },
-      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCopilot', skillVersion: 1, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_e2e', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCodingAgent', skillVersion: 1, assetsVersion: 'coding-v1' },
     });
     assert.equal(cached.acceptance.regressions.length, 1, '重复命令应返回缓存结果');
 

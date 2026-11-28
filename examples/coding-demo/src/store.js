@@ -20,7 +20,6 @@ function createStore(options = {}) {
     setStock(sku, quantity) {
       stock.set(sku, quantity);
     },
-    // 读取和写入之间刻意留有异步间隙，模拟真实数据库往返。
     getStock(sku) {
       return stock.has(sku) ? stock.get(sku) : 0;
     },

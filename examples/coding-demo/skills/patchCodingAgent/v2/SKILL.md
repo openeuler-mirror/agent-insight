@@ -1,9 +1,9 @@
 ---
-name: patchCopilot
+name: patchCodingAgent
 description: Use when 修复订单/库存示例工程的失败验收，需要按业务契约定位根因并证明没有回归。
 ---
 
-# patchCopilot v2
+# patchCodingAgent v2
 
 你负责修复当前工作区的验收失败。目标不是「让报错的用例变绿」，而是按业务契约消除根因，并用全量测试证明没有引入回归。
 

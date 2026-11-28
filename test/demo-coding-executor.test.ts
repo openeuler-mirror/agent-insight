@@ -34,7 +34,7 @@ async function executor() {
 }
 
 function skillFiles(version: number) {
-  const dir = path.join(EXAMPLE, 'skills', 'patchCopilot', version === 1 ? 'v1' : 'v2');
+  const dir = path.join(EXAMPLE, 'skills', 'patchCodingAgent', version === 1 ? 'v1' : 'v2');
   return [{ path: 'SKILL.md', content: fs.readFileSync(path.join(dir, 'SKILL.md')) }];
 }
 
@@ -57,7 +57,7 @@ test('客户端执行器跑通复现、两轮修复与验收', async () => {
       for (const name of fs.readdirSync(source)) {
         fs.copyFileSync(path.join(source, name), path.join(input.workspace, 'src', name));
       }
-      assert.ok(fs.existsSync(path.join(input.workspace, '.opencode', 'skills', 'patchCopilot', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(input.workspace, '.opencode', 'skills', 'patchCodingAgent', 'SKILL.md')));
       return { traceId: input.runId === 'run_round1' ? 'ses_round1' : 'ses_round2' };
     },
   };
@@ -71,7 +71,7 @@ test('客户端执行器跑通复现、两轮修复与验收', async () => {
 
     const round1 = await runDemoStep({
       cfg, deps,
-      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCopilot', skillVersion: 1, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCodingAgent', skillVersion: 1, assetsVersion: 'coding-v1' },
     });
     assert.equal(round1.taskId, 'ses_round1');
     assert.equal(round1.acceptance.symptomIds.length, 2);
@@ -79,7 +79,7 @@ test('客户端执行器跑通复现、两轮修复与验收', async () => {
 
     const round2 = await runDemoStep({
       cfg, deps,
-      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCopilot', skillVersion: 2, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCodingAgent', skillVersion: 2, assetsVersion: 'coding-v1' },
     });
     assert.equal(round2.acceptance.passed, true);
     assert.equal(round2.workspaceInit, 'resumed');
@@ -88,7 +88,7 @@ test('客户端执行器跑通复现、两轮修复与验收', async () => {
     const cached = await runDemoStep({
       cfg,
       deps: { ...deps, runAgent: async () => { throw new Error('不应重复执行'); } },
-      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCopilot', skillVersion: 1, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_test', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCodingAgent', skillVersion: 1, assetsVersion: 'coding-v1' },
     });
     assert.equal(cached.taskId, 'ses_round1');
   } finally {

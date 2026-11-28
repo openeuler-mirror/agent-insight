@@ -33,9 +33,9 @@ changefreq: monthly
 |-|-|-|
 | `GET` | `/api/demo/coding/skills/:name/versions/:version/artifact` | 客户端拉取 Skill 文件；`Authorization: Bearer <deviceCredential>` + `x-agent-insight-client-id` |
 
-- 只允许 `patchCopilot`；
+- 只允许 `patchCodingAgent`；
 - 返回 `{ skillName, version, files: [{ path, content, sha256 }] }`；
-- 客户端必须校验 sha256，并把文件写入工作区 `.opencode/skills/patchCopilot/`。
+- 客户端必须校验 sha256，并把文件写入工作区 `.opencode/skills/patchCodingAgent/`。
 
 ## RUN_DEMO_STEP
 
@@ -47,7 +47,7 @@ changefreq: monthly
   "scenario": "coding",
   "step": "baseline",
   "runId": "run_xxx",
-  "skillName": "patchCopilot",
+  "skillName": "patchCodingAgent",
   "skillVersion": 1,
   "assetsVersion": "coding-v1"
 }
@@ -59,7 +59,7 @@ changefreq: monthly
 | `runId` | `^run_[A-Za-z0-9]+$` |
 | `scenario` | 固定 `coding` |
 | `step` | `baseline` / `round1` / `round2` / `verify` |
-| `skillName` | 可选，固定 `patchCopilot` |
+| `skillName` | 可选，固定 `patchCodingAgent` |
 | `skillVersion` | 可选，非负整数 |
 | `assetsVersion` | 可选，固定 `coding-v1` |
 

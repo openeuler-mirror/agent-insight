@@ -28,7 +28,13 @@ const { getAgentInsightHome } = require('./agent-insight-home.cjs');
 
 const DEMO_RUN_STEPS = ['baseline', 'round1', 'round2', 'verify'];
 const DEMO_SCENARIO = 'coding';
-const DEMO_SKILL_NAME = 'patchCopilot';
+const DEMO_SKILL_NAME = 'patchCodingAgent';
+
+// 第 1 轮模拟「快速交付」的 v1 Skill：给一个有限的修复窗口，超时后按当前工作区验收。
+function round1BudgetSeconds() {
+  const value = Number(process.env.DEMO_ROUND1_BUDGET_SECONDS || 25);
+  return Number.isFinite(value) && value > 0 ? value : 25;
+}
 const ASSETS_VERSION = 'coding-v1';
 const ACCEPTANCE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_SESSION_WORKSPACES = 3;
@@ -278,18 +284,14 @@ function installSkill(workspace, files) {
   }
 }
 
+// 提示词只交代任务边界，修复方法完全交给工作区里安装的 Skill —— 示例要评估的正是 Skill 的效果。
 function buildAgentPrompt(workspace, step) {
   return [
-    '你是 patchCopilot。请在当前工作区修复示例工程的验收失败。',
+    '你是当前工作区的 Coding Agent。工作区已安装本次要评估的 Skill，请严格按它的指引完成修复。',
     `工作区：${workspace}`,
     `本次运行：${step}`,
-    '步骤：',
-    '1. 先完整运行 node --test test/acceptance.test.js，记录失败断言与业务症状。',
-    '2. 阅读 README.md 的业务契约，列出与失败相关的假设。',
-    '3. 沿调用链定位根因，用 grep 检查同一规则的所有调用点。',
-    '4. 做最小修复，不要修改 test/ 下的验收断言，不要联网安装依赖。',
-    '5. 修复后完整运行 node --test test/acceptance.test.js，并补 1 条回归用例。',
-    '最后用一句话总结修改了哪些文件。',
+    '验收标准以工作区内的测试为准；不要修改验收测试，不要联网安装依赖。',
+    '完成后用一句话总结修改了哪些文件。',
   ].join('\n');
 }
 
@@ -316,6 +318,7 @@ async function defaultRunAgent(cfg, input, deps) {
       input: input.prompt,
       cwd: input.workspace,
       timeoutSeconds: input.timeoutSeconds,
+      ...(input.signal ? { signal: input.signal } : {}),
       correlation: { caseRunId: input.runId },
     }, async facts => {
       input.onTraceId?.(facts && facts.traceId);
@@ -396,19 +399,34 @@ async function runDemoStep(options) {
     timings.prepareMs = Date.now() - startedAt;
 
     let taskId = null;
+    let agentError = null;
     if (payload.step !== 'verify') {
       const files = await fetchSkillArtifact(cfg, payload, deps);
       installSkill(workspace, files);
       const agentStartedAt = Date.now();
-      const runResult = await defaultRunAgent(cfg, {
-        prompt: buildAgentPrompt(workspace, payload.step),
-        workspace,
-        runId: payload.runId,
-        timeoutSeconds: 15 * 60,
-        onTraceId: traceId => { if (traceId) taskId = traceId; },
-      }, deps);
+      const budgetController = payload.step === 'round1' ? new AbortController() : null;
+      const budgetTimer = budgetController
+        ? setTimeout(() => budgetController.abort(), round1BudgetSeconds() * 1000)
+        : null;
+      try {
+        const runResult = await defaultRunAgent(cfg, {
+          prompt: buildAgentPrompt(workspace, payload.step),
+          workspace,
+          runId: payload.runId,
+          timeoutSeconds: 15 * 60,
+          ...(budgetController ? { signal: budgetController.signal } : {}),
+          onTraceId: traceId => { if (traceId) taskId = traceId; },
+        }, deps);
+        taskId = (runResult && runResult.traceId) || taskId;
+      } catch (error) {
+        // 第一轮对应「快速交付」的 v1 Skill：预算用完就按当前工作区验收，
+        // 让示例记录真实遗留问题，而不是变成一条 harness 报错。
+        if (payload.step !== 'round1') throw error;
+        agentError = { code: error.code || 'AGENT_INTERRUPTED', message: error.message };
+      } finally {
+        if (budgetTimer) clearTimeout(budgetTimer);
+      }
       timings.agentMs = Date.now() - agentStartedAt;
-      taskId = (runResult && runResult.traceId) || taskId;
     }
 
     const acceptanceStartedAt = Date.now();
@@ -439,6 +457,7 @@ async function runDemoStep(options) {
       skillVersion: payload.step === 'verify' ? null : payload.skillVersion,
       acceptance,
       timings,
+      ...(agentError ? { agentInterrupted: agentError } : {}),
       ...(taskId ? {} : payload.step === 'verify' ? {} : { traceMissing: true }),
     };
     state.runs[payload.runId] = { status: 'completed', result, completedAt: new Date().toISOString() };

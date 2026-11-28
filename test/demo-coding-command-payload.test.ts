@@ -24,7 +24,7 @@ const valid = {
   scenario: 'coding',
   step: 'round1',
   runId: 'run_abc123',
-  skillName: 'patchCopilot',
+  skillName: 'patchCodingAgent',
   skillVersion: 1,
   assetsVersion: 'coding-v1',
 };

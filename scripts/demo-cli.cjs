@@ -92,7 +92,7 @@ async function run() {
     scenario: 'coding',
     step,
     runId,
-    skillName: 'patchCopilot',
+    skillName: 'patchCodingAgent',
     ...(step === 'baseline' || step === 'verify' ? {} : { skillVersion }),
     assetsVersion: 'coding-v1',
   };

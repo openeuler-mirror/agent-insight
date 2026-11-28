@@ -15,7 +15,7 @@
  */
 
 export const DEMO_SCENARIO = 'coding' as const;
-export const DEMO_SKILL_NAME = 'patchCopilot' as const;
+export const DEMO_SKILL_NAME = 'patchCodingAgent' as const;
 export const DEMO_ASSETS_VERSION = 'coding-v1' as const;
 
 export const DEMO_STEPS = [

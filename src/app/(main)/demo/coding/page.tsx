@@ -17,7 +17,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -236,6 +236,7 @@ export default function CodingDemoPage() {
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareToken, setCompareToken] = useState(0);
   const [reloadToken, setReloadToken] = useState(0);
+  const [viewStep, setViewStep] = useState<DemoStep | null>(null);
   const [fallback, setFallback] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [selectedClient, setSelectedClient] = useState('');
@@ -251,6 +252,11 @@ export default function CodingDemoPage() {
   const currentStep = session?.currentStep || 'access';
   const currentStatus = stepStatus(session, currentStep);
   const currentIndex = useMemo(() => STEPS.findIndex(item => item.key === currentStep), [currentStep]);
+  const viewedStep = viewStep && STEPS.some(item => item.key === viewStep) ? viewStep : currentStep;
+  const viewedIndex = STEPS.findIndex(item => item.key === viewedStep);
+  const viewedStatus = stepStatus(session, viewedStep);
+  const viewingCurrent = viewedStep === currentStep;
+  const canSkip = viewedStep === 'diagnose' || viewedStep === 'optimize';
   const usableClients = useMemo(
     () => (readiness?.clients || []).filter(client => client.status === 'online' && client.supportsDemo),
     [readiness],
@@ -337,6 +343,11 @@ export default function CodingDemoPage() {
       .catch(() => {});
   }, [session, currentStep]);
 
+  // 步骤推进后自动跟随当前步骤；用户点历史步骤查看时不打断。
+  useEffect(() => {
+    setViewStep(session?.currentStep || null);
+  }, [session?.id, session?.currentStep]);
+
   const post = useCallback(async (path: string, body: Record<string, unknown> = {}) => {
     setBusy(true);
     setError(null);
@@ -359,6 +370,21 @@ export default function CodingDemoPage() {
       setBusy(false);
     }
   }, [selectedClient, copy.error, refresh]);
+
+  // 接入与模型检查是环境探测，不需要用户单独点校验：进入步骤后自动执行并确认。
+  const autoChecked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!session) return;
+    if (currentStep !== 'access' && currentStep !== 'model') return;
+    const status = stepStatus(session, currentStep);
+    if (status === 'running' || status === 'failed') return;
+    const key = `${session.id}:${currentStep}:${status}`;
+    if (autoChecked.current.has(key)) return;
+    autoChecked.current.add(key);
+    const base = `/api/demo/coding/sessions/${session.id}/steps/${currentStep}`;
+    if (status === 'idle') void post(`${base}/run`);
+    else if (status === 'awaiting_confirmation') void post(`${base}/confirm`);
+  }, [session, currentStep, post]);
 
   const createSession = useCallback(async () => {
     setBusy(true);
@@ -386,11 +412,7 @@ export default function CodingDemoPage() {
 
   const diagnose = useCallback(async () => {
     if (!session) return;
-    const result = await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
-    // 还没有诊断报告时后端返回 manual + 诊断页地址，直接带过去，避免步骤停在「进行中」。
-    if (result?.mode === 'manual' && typeof result.href === 'string' && result.href) {
-      window.location.assign(result.href);
-    }
+    await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
   }, [session, post]);
 
   const confirmStep = useCallback(() => {
@@ -531,47 +553,65 @@ export default function CodingDemoPage() {
 
         {session && (
           <>
-            <nav className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-sm sm:grid-cols-9" aria-label={copy.title}>
-              {STEPS.map((item, index) => {
-                const status = stepStatus(session, item.key);
-                const active = item.key === currentStep;
-                return (
-                  <div
-                    key={item.key}
-                    className={cn(
-                      'flex items-center gap-2 border-b border-border px-3 py-3 text-xs last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0',
-                      active ? 'bg-primary-subtle' : index < currentIndex ? 'bg-background-secondary' : '',
-                    )}
-                  >
-                    <StatusIcon status={status} />
-                    <span className={cn('min-w-0', active ? 'font-semibold text-primary' : 'text-foreground-secondary')}>
-                      <span className="block truncate">{zh ? item.zh : item.en}</span>
-                      <span className="block truncate text-[10px] text-foreground-muted">{copy.status[status as keyof typeof copy.status] || status}</span>
-                    </span>
-                  </div>
-                );
-              })}
+            <nav className="overflow-x-auto rounded-xl border border-border bg-card px-2 py-3 shadow-sm" aria-label={copy.title}>
+              <ol className="flex min-w-max items-center">
+                {STEPS.map((item, index) => {
+                  const status = stepStatus(session, item.key);
+                  const isCurrent = item.key === currentStep;
+                  const viewable = index <= currentIndex;
+                  const active = item.key === viewedStep;
+                  return (
+                    <li key={item.key} className="flex items-center">
+                      {index > 0 && (
+                        <span className={cn('mx-1 h-px w-6 sm:w-10', index <= currentIndex ? 'bg-primary' : 'bg-border')} aria-hidden />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setViewStep(item.key)}
+                        disabled={!viewable}
+                        aria-current={isCurrent ? 'step' : undefined}
+                        className={cn(
+                          'flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors',
+                          active ? 'bg-primary-subtle' : '',
+                          viewable ? 'hover:bg-background-secondary' : 'cursor-default opacity-50',
+                        )}
+                      >
+                        <StatusIcon status={status} />
+                        <span className="min-w-0">
+                          <span className={cn('block whitespace-nowrap', active || isCurrent ? 'font-semibold text-primary' : 'text-foreground-secondary')}>
+                            {zh ? item.zh : item.en}
+                          </span>
+                          <span className="block whitespace-nowrap text-[10px] text-foreground-muted">
+                            {copy.status[status as keyof typeof copy.status] || status}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
             </nav>
 
             <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground-muted">
-                    {zh ? '步骤' : 'Step'} {currentIndex + 1}/{STEPS.length}
+                    {zh ? '步骤' : 'Step'} {viewedIndex + 1}/{STEPS.length}
+                    {!viewingCurrent && (zh ? ' · 查看记录' : ' · History')}
                   </div>
                   <h3 className="mt-1 text-lg font-semibold text-foreground">
-                    {zh ? STEPS[currentIndex]?.zh : STEPS[currentIndex]?.en}
+                    {zh ? STEPS[viewedIndex]?.zh : STEPS[viewedIndex]?.en}
                   </h3>
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background-secondary px-2.5 py-1 text-xs text-foreground-secondary">
-                  <StatusIcon status={currentStatus} />
-                  {copy.status[currentStatus as keyof typeof copy.status] || currentStatus}
+                  <StatusIcon status={viewedStatus} />
+                  {copy.status[viewedStatus as keyof typeof copy.status] || viewedStatus}
                 </span>
               </div>
 
               <div className="mt-4">
                 <StepBody
-                  step={currentStep}
+                  step={viewedStep}
                   session={session}
                   copy={copy}
                   zh={zh}
@@ -584,35 +624,81 @@ export default function CodingDemoPage() {
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-2">
-                {currentStatus === 'awaiting_confirmation' && (
-                  <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
-                    {copy.continue}
-                  </button>
-                )}
-                {['idle', 'failed', 'skipped'].includes(currentStatus) && currentStep !== 'optimize' && currentStep !== 'inspect' && currentStep !== 'compare' && (
-                  <button type="button" onClick={currentStep === 'diagnose' ? diagnose : runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                    {currentStep === 'access' || currentStep === 'model' ? copy.check : currentStep === 'diagnose' ? copy.diagnose : copy.run}
-                  </button>
-                )}
-                {currentStep === 'diagnose' && currentStatus === 'running' && (
-                  <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
-                    <RefreshCw className="size-4" />
-                    {copy.diagnose}
-                  </button>
-                )}
-                {['awaiting_confirmation', 'done'].includes(currentStatus) && currentStep !== 'inspect' && currentStep !== 'compare' && currentStep !== 'optimize' && (
-                  <button type="button" onClick={runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
-                    <RefreshCw className="size-4" />
-                    {copy.rerun}
-                  </button>
-                )}
-                {currentStatus !== 'running' && currentStep !== 'compare' && (
-                  <button type="button" onClick={skipStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground-secondary disabled:opacity-50">
-                    <SkipForward className="size-4" />
-                    {copy.skip}
-                  </button>
+                {!viewingCurrent ? (
+                  <>
+                    <span className="text-xs text-foreground-secondary">
+                      {zh ? '正在查看已完成的步骤' : 'Viewing a previous step'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setViewStep(currentStep)}
+                      className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground"
+                    >
+                      <ArrowRight className="size-4" />
+                      {zh ? '回到当前步骤' : 'Back to current step'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {(viewedStep === 'baseline' || viewedStep === 'round1' || viewedStep === 'round2') && (
+                      currentStatus === 'running' ? (
+                        <span className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
+                          <Loader2 className="size-4 animate-spin" />
+                          {zh ? '执行中…' : 'Running…'}
+                        </span>
+                      ) : currentStatus === 'awaiting_confirmation' ? (
+                        <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
+                          {copy.continue}
+                        </button>
+                      ) : (
+                        <button type="button" onClick={runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                          {currentStatus === 'failed' ? copy.retry : copy.run}
+                        </button>
+                      )
+                    )}
+
+                    {(viewedStep === 'inspect' || viewedStep === 'optimize') && currentStatus === 'awaiting_confirmation' && (
+                      <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                        {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
+                        {copy.continue}
+                      </button>
+                    )}
+
+                    {viewedStep === 'diagnose' && (
+                      currentStatus === 'awaiting_confirmation' ? (
+                        <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
+                          {copy.continue}
+                        </button>
+                      ) : currentStatus === 'running' ? (
+                        <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+                          <RefreshCw className="size-4" />
+                          {zh ? '检查诊断报告' : 'Check diagnosis report'}
+                        </button>
+                      ) : (
+                        <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                          {copy.diagnose}
+                        </button>
+                      )
+                    )}
+
+                    {(viewedStep === 'access' || viewedStep === 'model') && currentStatus === 'failed' && (
+                      <button type="button" onClick={runStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+                        <RefreshCw className="size-4" />
+                        {copy.check}
+                      </button>
+                    )}
+
+                    {canSkip && currentStatus !== 'running' && (
+                      <button type="button" onClick={skipStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground-secondary disabled:opacity-50">
+                        <SkipForward className="size-4" />
+                        {copy.skip}
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -718,32 +804,46 @@ function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; cop
 
 function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetryComparison, suggestions, suggestionReason }: StepBodyProps) {
   if (step === 'access') {
-    const run = latestRun(session, 'baseline');
+    const status = session.state.steps.access?.status;
     return (
-      <div className="space-y-2 text-sm text-foreground-secondary">
+      <div className="space-y-3 text-sm text-foreground-secondary">
         <p>
           {zh
-            ? '在目标机器完成客户端安装并确认首条 Trace。本步骤只做检测，不会产生新的 Trace。'
-            : 'Install the client on the target machine and confirm the first trace. This step only checks; it creates no trace.'}
+            ? '进入示例后自动检查客户端接入与首条 Trace，不需要单独操作。'
+            : 'Client connection and the first trace are checked automatically when the session starts.'}
         </p>
-        <Link href="/accessconfig/install" className="inline-flex items-center gap-1 text-primary">
-          {copy.install} <ArrowRight className="size-3.5" />
-        </Link>
-        {run && <AcceptanceBlock run={run} copy={copy} />}
+        {status === 'failed' ? (
+          <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">
+            <p>{session.state.steps.access?.errorMessage || (zh ? '尚未收到 Trace' : 'No trace received yet')}</p>
+            <Link href="/accessconfig/install" className="mt-2 inline-flex items-center gap-1 font-medium text-primary">
+              {copy.install} <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
+        ) : (
+          <p className="text-primary">{zh ? '已接入' : 'Connected'}</p>
+        )}
       </div>
     );
   }
   if (step === 'model') {
+    const status = session.state.steps.model?.status;
     return (
-      <div className="space-y-2 text-sm text-foreground-secondary">
+      <div className="space-y-3 text-sm text-foreground-secondary">
         <p>
           {zh
-            ? '诊断需要平台侧分析模型。这里只检测是否已注册模型，不代用户配置 OpenCode 执行模型。'
-            : 'Diagnosis needs a platform analysis model. This checks registration only; it does not configure the OpenCode model.'}
+            ? '自动检查平台分析模型是否已注册；缺失时在这里给出配置入口。'
+            : 'Checks whether the platform analysis model is registered and links to configuration when missing.'}
         </p>
-        <Link href="/modelconfig/registry" className="inline-flex items-center gap-1 text-primary">
-          {copy.modelRegistry} <ArrowRight className="size-3.5" />
-        </Link>
+        {status === 'failed' ? (
+          <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">
+            <p>{session.state.steps.model?.errorMessage || (zh ? '缺少分析模型配置' : 'No analysis model configured')}</p>
+            <Link href="/modelconfig/registry" className="mt-2 inline-flex items-center gap-1 font-medium text-primary">
+              {copy.modelRegistry} <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
+        ) : (
+          <p className="text-primary">{zh ? '模型已就绪' : 'Model ready'}</p>
+        )}
       </div>
     );
   }

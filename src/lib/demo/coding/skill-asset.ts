@@ -36,7 +36,7 @@ export function readDemoSkillSource(): string {
 }
 
 /**
- * 首次创建 demo session 时按需准备用户私有的 patchCopilot。
+ * 首次创建 demo session 时按需准备用户私有的 patchCodingAgent。
  * 已存在同名 Skill 时不覆盖用户内容，只在没有任何版本时补 v1。
  */
 export async function ensureDemoSkill(user: string): Promise<{ skillId: string; activeVersion: number; created: boolean }> {
@@ -109,7 +109,7 @@ export async function loadDemoSkillArtifact(user: string, name: string, version:
   files: DemoArtifactFile[];
 }> {
   if (name !== DEMO_SKILL_NAME) {
-    throw new ReliabilityError('DEMO_SKILL_NOT_FOUND', '示例只支持 patchCopilot', 404);
+    throw new ReliabilityError('DEMO_SKILL_NOT_FOUND', '示例只支持 patchCodingAgent', 404);
   }
   if (!Number.isInteger(version) || version < 0) {
     throw new ReliabilityError('DEMO_SKILL_VERSION_INVALID', 'Skill 版本不合法', 400);

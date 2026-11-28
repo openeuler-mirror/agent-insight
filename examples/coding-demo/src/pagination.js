@@ -12,7 +12,6 @@ function listOrdersSorted(store) {
 
 function paginate(items, page, pageSize = 20) {
   const start = (page - 1) * pageSize;
-  // 每页多取一条，导致相邻页重叠。
   return {
     page,
     pageSize,

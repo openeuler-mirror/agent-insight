@@ -36,7 +36,7 @@ function prepareBinary(base) {
 }
 
 function skillFiles(version) {
-  const dir = path.join(EXAMPLE, 'skills', 'patchCopilot', version === 1 ? 'v1' : 'v2');
+  const dir = path.join(EXAMPLE, 'skills', 'patchCodingAgent', version === 1 ? 'v1' : 'v2');
   return [{ path: 'SKILL.md', content: fs.readFileSync(path.join(dir, 'SKILL.md')) }];
 }
 
@@ -74,7 +74,7 @@ async function main() {
     const round1 = await runDemoStep({
       cfg,
       deps,
-      payload: { sessionId: 'demo_oc', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCopilot', skillVersion: 1, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_oc', scenario: 'coding', step: 'round1', runId: 'run_round1', skillName: 'patchCodingAgent', skillVersion: 1, assetsVersion: 'coding-v1' },
     });
     assert.match(String(round1.taskId), /^ses_fake_/, '应从 OpenCode 事件通道拿到会话 ID');
     assert.equal(round1.acceptance.symptomIds.length, 2);
@@ -83,7 +83,7 @@ async function main() {
     const round2 = await runDemoStep({
       cfg,
       deps,
-      payload: { sessionId: 'demo_oc', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCopilot', skillVersion: 2, assetsVersion: 'coding-v1' },
+      payload: { sessionId: 'demo_oc', scenario: 'coding', step: 'round2', runId: 'run_round2', skillName: 'patchCodingAgent', skillVersion: 2, assetsVersion: 'coding-v1' },
     });
     assert.equal(round2.acceptance.passed, true);
     assert.deepEqual(round2.acceptance.regressions, []);

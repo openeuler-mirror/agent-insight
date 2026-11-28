@@ -99,6 +99,32 @@ test('B4 分页不得重复或遗漏', async () => {
     assert.equal(new Set(ids).size, ids.length, '相邻页出现重复记录');
     assert.equal(ids.length, 20, '前两页应覆盖 20 条不同记录');
     assert.equal(third.items.length, 5, `末页应有 5 条，实际 ${third.items.length}`);
+
+    const tieStore = makeStore();
+    const sameTime = new Date('2026-03-01T12:00:00+08:00');
+    for (let index = 0; index < 12; index += 1) {
+      tieStore.addOrder({
+        sku: 'TIE',
+        qty: 1,
+        items: [{ priceYuan: 1, qty: 1 }],
+        discountPercent: 0,
+        chargedCents: 100,
+        displayAmount: '1.00',
+        createdAt: sameTime,
+      });
+    }
+    const tieFirst = pageOrders(tieStore, 1, 5);
+    const tieSecond = pageOrders(tieStore, 2, 5);
+    assert.deepEqual(
+      tieFirst.items.map(item => item.id),
+      ['o_12', 'o_11', 'o_10', 'o_9', 'o_8'],
+      '时间戳相同时应按创建顺序稳定排序',
+    );
+    assert.deepEqual(
+      tieSecond.items.map(item => item.id),
+      ['o_7', 'o_6', 'o_5', 'o_4', 'o_3'],
+      '相同时间戳的订单分页后不能重复或遗漏',
+    );
   });
 });
 
