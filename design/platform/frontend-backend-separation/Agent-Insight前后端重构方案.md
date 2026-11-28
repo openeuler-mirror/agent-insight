@@ -89,6 +89,7 @@ flowchart TB
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
 | `packages/core/foundation/` | 下设 device-commands、device-protocol、agent-runtime、storage 和 common。common 集中提供上下文、分页、产物引用、错误与日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。 |
+| [`example/`](../../../example/) | 面向用户和开发者的示例应用。每个应用单独放一个子目录，说明如何运行，以及在平台上能看到什么。 |
 | `deploy/`、`docs/`、`design/` | 部署文件、公开指南、仓内需求与设计。 |
 
 ### 2.3 新代码和测试放在哪里
@@ -261,6 +262,8 @@ agent-insight/
 │   │   └── datasets/               # registry.json 和各独立评测集
 │   └── diagnosis/
 │       └── analyzers/              # registry.json 和各诊断分析器
+├── example/                        # 面向用户和开发者的示例应用
+│   └── order-lookup/               # 运行订单查询，生成可在 Trace 页面导入的文件
 ├── deploy/                         # 平台部署入口，按构建和运行方式组织
 │   ├── images/
 │   │   ├── Dockerfile              # 从指定版本的发布包构建平台镜像，两种 CPU 架构共用

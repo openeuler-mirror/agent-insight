@@ -7,6 +7,7 @@
 | `apps/` | web 页面、server REST 接口层、设备侧 client |
 | `packages/core/` | 观测、评测、诊断、优化、项目鉴权和 foundation。首批参考接口在[观测服务](packages/core/observation/trace-service.ts)和[设备命令](packages/core/foundation/device-commands/device-command-service.ts)。 |
 | `extensions/` | 按所属模块和扩展类型登记实现 |
+| [example/](example/) | 可独立运行的示例应用，从一次订单查询体验 Trace 导入和工具调用查看。 |
 | `deploy/`、`scripts/` | 镜像、部署配置与开发脚本的目标位置 |
 | `test/UT/`、`test/ST/` | 模块单测与端到端场景 |
 | `design/`、`docs/` | 设计方案与开发指南 |
