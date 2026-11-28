@@ -91,6 +91,20 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
         self.assertEqual([(step.message, [c.function_name for c in step.tool_calls or []]) for step in trajectory.steps],
                          [("", ["shell"]), ("Done.", [])])
 
+    def test_a_final_step_left_open_by_an_exit_keeps_its_reply(self):
+        try:
+            from opencode_v2 import OpenCodeV2
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        reply = "The answer is 60.\nRELIABILITY_CONFIDENCE: 0.85"
+        events = [{"type": "step_start", "part": {}}, {"type": "tool_use", "part": {"type": "tool", "tool": "shell",
+                   "callID": "c1", "state": {"status": "completed", "input": {"command": "ls"}, "output": "a"}}},
+                  {"type": "step_finish", "part": {}}, {"type": "step_start", "part": {}},
+                  {"type": "text", "part": {"type": "text", "text": reply}}]
+        with tempfile.TemporaryDirectory() as directory:
+            trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+        self.assertEqual(trajectory.steps[-1].message, reply)
+
 
 class ReliabilityCommandTest(unittest.TestCase):
     def setUp(self):

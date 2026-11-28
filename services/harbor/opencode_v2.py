@@ -31,8 +31,13 @@ class OpenCodeV2(OpenCode):
         self._version = OPENCODE_V2_VERSION
 
     def _convert_events_to_trajectory(self, events):
-        """Give the final reply its own turn: OpenCode v2 emits it outside step_start/step_finish,
-        and Harbor's OpenCode converter only keeps parts inside a step."""
+        """Keep every reply in the trajectory, since Harbor's OpenCode converter only keeps parts
+        inside a closed step:
+
+        - OpenCode v2 may emit the final reply outside step_start/step_finish; it gets its own turn.
+        - When the process ends (for example a non-zero exit) after a step started but before it
+          finished, the last step is closed so its reply is not dropped.
+        """
         framed, inside = [], False
         for event in events:
             kind = event.get("type")
@@ -42,6 +47,8 @@ class OpenCodeV2(OpenCode):
                 continue
             inside = kind == "step_start" or (inside and kind != "step_finish")
             framed.append(event)
+        if inside:
+            framed.append({"type": "step_finish", "part": {}})
         return super()._convert_events_to_trajectory(framed)
 
     def _sandbox_model_env(self, model, provider, model_id):

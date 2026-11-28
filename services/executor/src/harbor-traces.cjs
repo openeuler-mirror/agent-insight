@@ -213,8 +213,12 @@ class HarborTraceDelivery {
           })
         }
         await fs.rename(pending, payload)
-      } catch {
-        if (!signal.aborted) await report('conversion_failed')
+      } catch (error) {
+        if (!signal.aborted) {
+          // 记录原因：首次转换要下载 harbor-atif2otel，超时或网络失败时否则无从排查。
+          this.logError?.(`Harbor Trace 转换失败 · ${runId}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500))
+          await report('conversion_failed')
+        }
         return
       }
     }
