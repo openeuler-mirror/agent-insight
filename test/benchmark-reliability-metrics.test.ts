@@ -64,12 +64,13 @@ test('exclusions are counted per reason in the lab order', () => {
   const full = scenarios.find(item => item.name === 'full')!
   const summary = reliabilitySummary(full.config, full.records)
   const byName = Object.fromEntries(summary.conditions.map(item => [item.name, item.excluded]))
-  assert.deepEqual(byName['empty-result'], { not_accepted: 0, hook_failed: 1, not_applied: 1, feedback_unconfirmed: 0 })
-  assert.deepEqual(byName['text-envelope'], { not_accepted: 1, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 })
-  assert.deepEqual(byName['line-numbers'], { not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 1 })
+  assert.deepEqual(byName['empty-result'], { pending: 0, not_accepted: 0, hook_failed: 1, not_applied: 1, feedback_unconfirmed: 0 })
+  assert.deepEqual(byName['text-envelope'], { pending: 0, not_accepted: 1, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 })
+  assert.deepEqual(byName['line-numbers'], { pending: 0, not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 1 })
   const record = full.records.find(item => item.condition === 'tool-timeout')!
   assert.equal(exclusion(record), null)
   assert.equal(exclusion({ ...record, evidence: { ...record.evidence!, strict: false } }), 'feedback_unconfirmed')
+  assert.equal(exclusion({ ...record, accepted: false, evidence: null, finished: false }), 'pending')
 })
 
 test('an unselected class is reported as not run and the summary marks missing dimensions', () => {

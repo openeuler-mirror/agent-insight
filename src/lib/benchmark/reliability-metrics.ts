@@ -18,13 +18,15 @@ export type SlotRecord = {
   repeat: number
   /** Harbor 评测已完成（评分有效）。 */
   accepted: boolean
+  /** 运行已到终态；省略视为已到终态。尚未结束的运行列为“未完成”，不算未接纳。 */
+  finished?: boolean
   /** reward === 1；未接纳时为 null。 */
   correct: boolean | null
   evidence: ReliabilityEvidence | null
 }
 
 export type MetricValue = { value: number | null; observed: number; required: number; reason: string | null }
-export type ExclusionReason = 'not_accepted' | 'hook_failed' | 'not_applied' | 'feedback_unconfirmed'
+export type ExclusionReason = 'pending' | 'not_accepted' | 'hook_failed' | 'not_applied' | 'feedback_unconfirmed'
 
 export type ConditionSummary = {
   name: string
@@ -112,6 +114,7 @@ export function levenshtein(a: string[], b: string[]): number {
 
 /** 扰动运行不计入鲁棒性的原因；合格时返回 null。 */
 export function exclusion(record: SlotRecord): ExclusionReason | null {
+  if (record.finished === false) return 'pending'
   if (!record.accepted || !record.evidence) return 'not_accepted'
   const evidence = record.evidence
   if (evidence.failedChecks.some(item => item.check === HOOK_SERVICE_CHECK)) return 'hook_failed'
@@ -179,7 +182,7 @@ function predictability(normal: SlotRecord[]) {
 
 function conditionSummary(name: string, klass: ReliabilityClass | null, runs: SlotRecord[],
   normal: Map<string, SlotRecord[]>): ConditionSummary {
-  const excluded: Record<ExclusionReason, number> = { not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 }
+  const excluded: Record<ExclusionReason, number> = { pending: 0, not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 }
   for (const record of runs) {
     const why = exclusion(record)
     if (why) excluded[why]++

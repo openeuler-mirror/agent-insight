@@ -9,7 +9,7 @@ import type { ConditionSummary, ExclusionReason, MetricValue, ReliabilitySummary
 export type ReliabilityFilter = { condition?: string; class?: string };
 
 const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
-  not_accepted: '未接纳', hook_failed: 'hook 失效', not_applied: '没有实际命中', feedback_unconfirmed: '模型未读到',
+  pending: '未完成', not_accepted: '未接纳', hook_failed: 'hook 失效', not_applied: '没有实际命中', feedback_unconfirmed: '模型未读到',
 };
 
 const METRIC_HELP: Record<string, string> = {

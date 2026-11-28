@@ -290,6 +290,7 @@ export async function getBenchmarkExperimentResult(input: {
             repeat: reliability.repeat,
             // 评分有效：Harbor 评测完成；正确：reward === 1（与 persistTrialResult 的 pass 判定一致）。
             accepted: run.status === 'evaluated' && evaluation?.status === 'completed',
+            finished: TERMINAL_CASE_STATUSES.has(run.status),
             correct: run.status === 'evaluated' && evaluation?.status === 'completed'
               ? (normalized?.nativeMetrics as Record<string, unknown> | undefined)?.reward === 1
               : null,
