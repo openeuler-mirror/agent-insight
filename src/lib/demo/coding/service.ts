@@ -17,6 +17,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { prisma } from '@/lib/storage/prisma';
+import { computeSkillSnapshotHash } from '@/lib/skill-workbench/domain';
 import { ReliabilityError, requireOwnedClient } from '@/lib/reliability/client-registry';
 import { createCommand, markSent } from '@/lib/reliability/command-bus';
 import { dispatchCommand } from '@/lib/reliability/control-dispatch';
@@ -145,6 +146,31 @@ export async function loadDemoSession(user: string, sessionId: string): Promise<
   return { row, state: parseState(row.stateJson), runs };
 }
 
+// 旧会话在引入工作台优化记录之前发布过版本：读取时补一次记录，保证跳转有数据。
+async function backfillOptimizationLink(user: string, row: any, state: DemoState): Promise<DemoState> {
+  const publishedVersion = state.optimizePublishedVersion;
+  if (!publishedVersion || state.skillWorkbenchSessionId) return state;
+  try {
+    const skill = await ensureDemoSkill(user);
+    const link = await ensureDemoOptimizationRecord({
+      user,
+      skillId: skill.skillId,
+      baseVersion: Math.max(1, state.initialSkillVersion ?? 1),
+      publishedVersion,
+      summary: '端到端 Coding 示例：按诊断建议自动发布的改进版本',
+    });
+    const next: DemoState = {
+      ...state,
+      skillWorkbenchSessionId: link.sessionId,
+      optimizationRecordId: link.recordId,
+    };
+    await saveState(row, next);
+    return next;
+  } catch {
+    return state;
+  }
+}
+
 export async function getDemoSessionView(user: string, sessionId: string): Promise<DemoSessionView> {
   const loaded = await loadDemoSession(user, sessionId);
   // Trace 入库可能晚于命令回执；读取会话时做一次惰性解析，顺便补示例标签。
@@ -156,7 +182,9 @@ export async function getDemoSessionView(user: string, sessionId: string): Promi
     await prisma.demoRun.update({ where: { id: run.id }, data: { executionId: execution.id } }).catch(() => {});
     await markDemoExecution(user, execution.id).catch(() => {});
   }
-  return toSessionView(loaded.row, loaded.runs);
+  const view = toSessionView(loaded.row, loaded.runs);
+  const state = await backfillOptimizationLink(user, loaded.row, view.state);
+  return state === view.state ? view : { ...view, state };
 }
 
 export async function getCurrentDemoSession(user: string): Promise<DemoSessionView | null> {
@@ -166,7 +194,9 @@ export async function getCurrentDemoSession(user: string): Promise<DemoSessionVi
   });
   if (!row) return null;
   const runs = await prisma.demoRun.findMany({ where: { sessionId: row.id, user }, orderBy: { startedAt: 'asc' } });
-  return toSessionView(row, runs);
+  const view = toSessionView(row, runs);
+  const state = await backfillOptimizationLink(user, row, view.state);
+  return state === view.state ? view : { ...view, state };
 }
 
 export async function createDemoSession(user: string, input: { clientId?: string | null } = {}): Promise<DemoSessionView> {
@@ -653,6 +683,90 @@ export async function getDemoSkillComparison(user: string, sessionId: string): P
   };
 }
 
+function parseSkillFiles(files: string | null, content: string | null): Record<string, string> {
+  if (files) {
+    try {
+      const parsed = JSON.parse(files);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const entries = Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
+        if (entries.length) return Object.fromEntries(entries);
+      }
+    } catch {
+      // 旧版本可能只有 content，解析失败时回退。
+    }
+  }
+  return content ? { 'SKILL.md': content } : {};
+}
+
+// 持续优化的「Skill 工作台」按工作区会话展示优化记录；示例发布版本时补一条
+// 已发布的优化记录，用户从示例跳转过去就能看到本次优化的前后内容。
+async function ensureDemoOptimizationRecord(input: {
+  user: string;
+  skillId: string;
+  baseVersion: number;
+  publishedVersion: number;
+  summary: string;
+}): Promise<{ sessionId: string; recordId: string }> {
+  const skillName = DEMO_SKILL_NAME;
+  const [before, after] = await Promise.all([
+    prisma.skillVersion.findUnique({ where: { skillId_version: { skillId: input.skillId, version: input.baseVersion } } }),
+    prisma.skillVersion.findUnique({ where: { skillId_version: { skillId: input.skillId, version: input.publishedVersion } } }),
+  ]);
+  const baseFiles = parseSkillFiles(before?.files ?? null, before?.content ?? null);
+  const candidateFiles = parseSkillFiles(after?.files ?? null, after?.content ?? null);
+
+  let session = await prisma.skillWorkbenchSession.findFirst({
+    where: { user: input.user, skillName, workVersion: input.baseVersion, source: 'management' },
+    orderBy: { updatedAt: 'desc' },
+  });
+  if (!session) {
+    session = await prisma.skillWorkbenchSession.create({
+      data: {
+        user: input.user,
+        title: 'Coding 示例 · patchCodingAgent 优化',
+        skillName,
+        workVersion: input.baseVersion,
+        source: 'management',
+        activeView: 'optimization',
+        stage: 'ready',
+        filesJson: JSON.stringify(baseFiles),
+      },
+    });
+  } else if (session.activeView !== 'optimization') {
+    await prisma.skillWorkbenchSession.update({ where: { id: session.id }, data: { activeView: 'optimization' } });
+  }
+
+  const existing = await prisma.skillOptimizationRecord.findFirst({
+    where: { user: input.user, skillName, baseVersion: input.baseVersion, publishedVersion: input.publishedVersion },
+  });
+  if (existing) return { sessionId: existing.sessionId, recordId: existing.id };
+
+  const record = await prisma.skillOptimizationRecord.create({
+    data: {
+      sessionId: session.id,
+      user: input.user,
+      skillName,
+      baseVersion: input.baseVersion,
+      candidateVersionLabel: `v${input.publishedVersion} 优化版本`,
+      candidateFilesJson: JSON.stringify(candidateFiles),
+      candidateContentHash: computeSkillSnapshotHash(candidateFiles),
+      summary: input.summary,
+      diffJson: JSON.stringify([{
+        path: 'SKILL.md',
+        before: baseFiles['SKILL.md'] ?? '',
+        after: candidateFiles['SKILL.md'] ?? '',
+        changeType: 'modified',
+      }]),
+      sourceKind: 'user',
+      status: 'published',
+      publishedVersion: input.publishedVersion,
+      publishedAt: new Date(),
+      completedAt: new Date(),
+    },
+  });
+  return { sessionId: record.sessionId, recordId: record.id };
+}
+
 // 优化 Skill 步骤不再要求用户去工作台手写：按诊断结论直接发布内置改进版本。
 // 用户已经手动发布过新版本时保留用户版本，只把结果标记为已优化。
 export async function publishDemoOptimization(
@@ -666,15 +780,29 @@ export async function publishDemoOptimization(
     throw demoError('DEMO_OPTIMIZE_NOT_READY', '请先完成诊断再优化 Skill', 409);
   }
   const skill = await ensureDemoSkill(user);
-  const initialVersion = state.initialSkillVersion ?? skill.activeVersion;
+  const initialVersion = Math.max(1, state.initialSkillVersion ?? skill.activeVersion ?? 1);
   const latest = await prisma.skillVersion.findFirst({
     where: { skillId: skill.skillId },
     orderBy: { version: 'desc' },
   });
+  const changeLog = '端到端 Coding 示例：按诊断建议自动发布的改进版本';
 
   const markPublished = async (version: number) => {
-    const nextState: DemoState = { ...state, optimizePublishedVersion: version };
+    const link = await ensureDemoOptimizationRecord({
+      user,
+      skillId: skill.skillId,
+      baseVersion: initialVersion,
+      publishedVersion: version,
+      summary: changeLog,
+    });
+    const nextState: DemoState = {
+      ...state,
+      optimizePublishedVersion: version,
+      skillWorkbenchSessionId: link.sessionId,
+      optimizationRecordId: link.recordId,
+    };
     await saveState(loaded.row, nextState);
+    return link;
   };
 
   if (latest && latest.version > initialVersion) {
@@ -682,16 +810,22 @@ export async function publishDemoOptimization(
     if (skill.activeVersion !== latest.version) {
       await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: latest.version } });
     }
-    if (state.optimizePublishedVersion !== latest.version) await markPublished(latest.version);
-    return { version: latest.version, previousVersion: latest.version - 1, published: false, skillName: DEMO_SKILL_NAME };
+    const link = await markPublished(latest.version);
+    return {
+      version: latest.version,
+      previousVersion: latest.version - 1,
+      published: false,
+      skillName: DEMO_SKILL_NAME,
+      ...link,
+    };
   }
 
   const result = await publishDemoSkillVersion(user, {
     content: readDemoSkillImprovedSource(),
-    changeLog: '端到端 Coding 示例：按诊断建议自动发布的改进版本',
+    changeLog,
   });
-  await markPublished(result.version);
-  return { ...result, published: true, skillName: DEMO_SKILL_NAME };
+  const link = await markPublished(result.version);
+  return { ...result, published: true, skillName: DEMO_SKILL_NAME, ...link };
 }
 
 export async function getDemoSuggestions(user: string, sessionId: string) {

@@ -46,7 +46,7 @@ import type {
   DemoStep,
   DemoFindingSuggestion,
 } from '@/lib/demo/coding/types';
-import { buildSkillDiff } from '@/lib/demo/coding/skill-diff';
+import { buildSkillDiff, buildSkillSplitDiff } from '@/lib/demo/coding/skill-diff';
 
 interface DemoPayload {
   session: DemoSessionView | null;
@@ -56,19 +56,47 @@ interface DemoPayload {
 const STEPS: Array<{ key: DemoStep; zh: string; en: string }> = [
   { key: 'access', zh: '接入', en: 'Connect' },
   { key: 'model', zh: '配置分析模型', en: 'Analysis model' },
-  { key: 'baseline', zh: '复现问题', en: 'Reproduce' },
   { key: 'round1', zh: '第 1 轮修复', en: 'Round 1' },
   { key: 'diagnose', zh: '诊断', en: 'Diagnose' },
-  { key: 'optimize', zh: '优化 Skill', en: 'Optimize skill' },
+  { key: 'optimize', zh: '优化', en: 'Optimize' },
   { key: 'round2', zh: '第 2 轮修复', en: 'Round 2' },
-  { key: 'compare', zh: '对比验收', en: 'Compare' },
+  { key: 'compare', zh: '总结', en: 'Summary' },
 ];
 
 const COPY = {
   zh: {
     title: '端到端 Coding 示例',
     kicker: '可真实运行',
-    description: '在你自己机器的订单/库存工程上复现问题、运行两轮 Agent 修复、查看 Trace、诊断，并在最后对比业务问题的变化。',
+    description: '在你自己机器的订单/库存工程上运行两轮 Agent 修复，观察 Trace、诊断与 Skill 优化，并在最后总结业务问题的变化。',
+    backgroundTitle: '项目背景',
+    backgroundSystemTitle: '示例系统',
+    backgroundSystemDesc: '一个订单/库存小服务，初始版本有 4 个已知缺陷：库存超卖、折扣金额、今日订单时区、分页重复。',
+    backgroundAgentTitle: '修复 Agent',
+    backgroundAgentDesc: '由 patchCodingAgent Skill 驱动的 Coding Agent 在本机工作区读代码、改代码并运行验收脚本。',
+    backgroundFlowTitle: '修复流程',
+    backgroundFlowDesc: '第 1 轮修复 → Trace 观测 → 智能诊断 → 优化 Skill → 第 2 轮修复 → 总结。',
+    bugsLabel: '已知缺陷',
+    bugs: ['并发下单库存超卖', '折扣价与实收金额不一致', '今日订单多算昨天记录', '分页出现重复记录'],
+    preparingBaseline: '正在准备示例基线…',
+    baselineFailed: '基线准备失败',
+    retryBaseline: '重新准备基线',
+    roundFixedTitle: '本轮修复情况',
+    fixed: '已修复',
+    notFixed: '未修复',
+    openSkillWorkbench: '在持续优化中查看优化记录',
+    skillWorkbenchHint: '优化记录已写入「持续优化 → Skill」工作台。',
+    summaryRecap: '过程回顾',
+    summaryTrace: 'Trace 观测',
+    summaryDiagnosis: '智能诊断',
+    summarySkill: 'Skill 优化',
+    summaryEffect: '效果',
+    summaryRound1: '第 1 轮',
+    summaryRound2: '第 2 轮',
+    openDiagnosis: '查看诊断',
+    noTrace: '暂无 Trace',
+    noDiagnosis: '暂无诊断',
+    findingsUnit: '项发现',
+    acceptanceSymptoms: '验收 / 业务症状',
     create: '创建示例会话',
     run: '运行本步',
     rerun: '重新运行本步',
@@ -153,7 +181,36 @@ const COPY = {
   en: {
     title: 'End-to-end coding demo',
     kicker: 'Runnable by design',
-    description: 'Reproduce bugs in a small Node project, run two agent repair rounds, inspect the trace, diagnose, and compare the business symptoms.',
+    description: 'Run two agent repair rounds on a small Node project, inspect the trace, diagnose, optimize the skill, and summarize the business impact.',
+    backgroundTitle: 'Background',
+    backgroundSystemTitle: 'Example system',
+    backgroundSystemDesc: 'A small order/inventory service whose initial version has four known bugs: oversold stock, discount amount, today-order timezone, and duplicated pagination.',
+    backgroundAgentTitle: 'Repair agent',
+    backgroundAgentDesc: 'A Coding Agent driven by the patchCodingAgent skill reads the code, edits it, and runs acceptance locally on your machine.',
+    backgroundFlowTitle: 'Repair flow',
+    backgroundFlowDesc: 'Round 1 → trace → diagnosis → skill optimization → round 2 → summary.',
+    bugsLabel: 'Known bugs',
+    bugs: ['Concurrent orders oversell stock', 'Discount differs from charged amount', 'Today orders include yesterday', 'Pagination repeats records'],
+    preparingBaseline: 'Preparing the demo baseline…',
+    baselineFailed: 'Baseline preparation failed',
+    retryBaseline: 'Prepare baseline again',
+    roundFixedTitle: 'Fixes in this round',
+    fixed: 'Fixed',
+    notFixed: 'Not fixed',
+    openSkillWorkbench: 'Open the optimization record under Continuous optimization',
+    skillWorkbenchHint: 'The optimization record is available in Continuous optimization → Skill.',
+    summaryRecap: 'Run recap',
+    summaryTrace: 'Trace',
+    summaryDiagnosis: 'Diagnosis',
+    summarySkill: 'Skill optimization',
+    summaryEffect: 'Impact',
+    summaryRound1: 'Round 1',
+    summaryRound2: 'Round 2',
+    openDiagnosis: 'Open diagnosis',
+    noTrace: 'No trace yet',
+    noDiagnosis: 'No diagnosis yet',
+    findingsUnit: 'findings',
+    acceptanceSymptoms: 'Acceptance / symptoms',
     create: 'Create demo session',
     run: 'Run step',
     rerun: 'Re-run step',
@@ -241,6 +298,11 @@ function stepStatus(session: DemoSessionView | null, step: DemoStep) {
   return session?.state.steps[step]?.status || 'idle';
 }
 
+// 基线用于对比，但不再作为独立步骤展示：执行到 baseline 时按第 1 轮修复页展示「准备中」。
+function visibleStep(step: DemoStep): DemoStep {
+  return step === 'baseline' ? 'round1' : step;
+}
+
 function latestRun(session: DemoSessionView | null, step: string) {
   if (!session) return null;
   const runs = session.runs.filter(run => run.step === step && run.status === 'succeeded');
@@ -303,12 +365,17 @@ export default function CodingDemoPage() {
 
   const session = data?.session || null;
   const readiness = data?.readiness || null;
-  const currentStep = session?.currentStep || 'access';
-  const currentStatus = stepStatus(session, currentStep);
+  const apiStep = session?.currentStep || 'access';
+  const currentStep = visibleStep(apiStep);
+  const baselineStatus = stepStatus(session, 'baseline');
+  const preparingBaseline = Boolean(session) && apiStep === 'baseline';
+  const currentStatus = preparingBaseline
+    ? (baselineStatus === 'failed' ? 'failed' : 'running')
+    : stepStatus(session, currentStep);
   const currentIndex = useMemo(() => STEPS.findIndex(item => item.key === currentStep), [currentStep]);
   const viewedStep = viewStep && STEPS.some(item => item.key === viewStep) ? viewStep : currentStep;
   const viewedIndex = STEPS.findIndex(item => item.key === viewedStep);
-  const viewedStatus = stepStatus(session, viewedStep);
+  const viewedStatus = viewedStep === currentStep ? currentStatus : stepStatus(session, viewedStep);
   const viewingCurrent = viewedStep === currentStep;
   const canSkip = viewedStep === 'optimize' && !session?.state.optimizePublishedVersion && !optimizeBusy;
   const usableClients = useMemo(
@@ -481,7 +548,7 @@ export default function CodingDemoPage() {
 
   // 步骤推进后自动跟随当前步骤；用户点历史步骤查看时不打断。
   useEffect(() => {
-    setViewStep(session?.currentStep || null);
+    setViewStep(session ? visibleStep(session.currentStep) : null);
   }, [session?.id, session?.currentStep]);
 
   const post = useCallback(async (path: string, body: Record<string, unknown> = {}) => {
@@ -507,20 +574,25 @@ export default function CodingDemoPage() {
     }
   }, [selectedClient, copy.error, refresh]);
 
-  // 接入与模型检查是环境探测，不需要用户单独点校验：进入步骤后自动执行并确认。
+  // 接入与模型检查是环境探测，基线只用于生成对比数据：进入后都自动执行并确认。
   const autoChecked = useRef(new Set<string>());
   useEffect(() => {
     if (!session) return;
-    if (currentStep !== 'access' && currentStep !== 'model') return;
-    const status = stepStatus(session, currentStep);
+    if (apiStep !== 'access' && apiStep !== 'model' && apiStep !== 'baseline') return;
+    const status = stepStatus(session, apiStep);
     if (status === 'running' || status === 'failed') return;
-    const key = `${session.id}:${currentStep}:${status}`;
+    const key = `${session.id}:${apiStep}:${status}`;
     if (autoChecked.current.has(key)) return;
     autoChecked.current.add(key);
-    const base = `/api/demo/coding/sessions/${session.id}/steps/${currentStep}`;
+    const base = `/api/demo/coding/sessions/${session.id}/steps/${apiStep}`;
     if (status === 'idle') void post(`${base}/run`);
     else if (status === 'awaiting_confirmation') void post(`${base}/confirm`);
-  }, [session, currentStep, post]);
+  }, [session, apiStep, post]);
+
+  const retryBaseline = useCallback(() => {
+    if (!session) return;
+    return post(`/api/demo/coding/sessions/${session.id}/steps/baseline/run`);
+  }, [session, post]);
 
   const createSession = useCallback(async () => {
     setBusy(true);
@@ -704,6 +776,32 @@ export default function CodingDemoPage() {
           )}
         </section>
 
+        <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
+          <h3 className="text-sm font-semibold text-foreground">{copy.backgroundTitle}</h3>
+          <div className="mt-3 grid gap-3 lg:grid-cols-3">
+            <div className="rounded-lg border border-border bg-background-secondary p-3">
+              <p className="text-xs font-semibold text-foreground">{copy.backgroundSystemTitle}</p>
+              <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundSystemDesc}</p>
+              <ul className="mt-2 space-y-1">
+                {copy.bugs.map((bug, index) => (
+                  <li key={bug} className="flex items-start gap-1.5 text-[11px] text-foreground-secondary">
+                    <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-error-subtle text-[9px] font-semibold text-error">{index + 1}</span>
+                    {bug}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="rounded-lg border border-border bg-background-secondary p-3">
+              <p className="text-xs font-semibold text-foreground">{copy.backgroundAgentTitle}</p>
+              <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundAgentDesc}</p>
+            </div>
+            <div className="rounded-lg border border-border bg-background-secondary p-3">
+              <p className="text-xs font-semibold text-foreground">{copy.backgroundFlowTitle}</p>
+              <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundFlowDesc}</p>
+            </div>
+          </div>
+        </section>
+
         {error && <div className="rounded-lg border border-error-border bg-error-subtle px-4 py-3 text-sm text-error">{error}</div>}
         {notice && <div className="rounded-lg border border-border bg-background-secondary px-4 py-3 text-sm text-foreground-secondary">{notice}</div>}
 
@@ -712,7 +810,7 @@ export default function CodingDemoPage() {
             <nav className="shrink-0 overflow-x-auto rounded-xl border border-border bg-card px-2 py-3 shadow-sm" aria-label={copy.title}>
               <ol className="flex min-w-max items-center">
                 {STEPS.map((item, index) => {
-                  const status = stepStatus(session, item.key);
+                  const status = item.key === currentStep ? currentStatus : stepStatus(session, item.key);
                   const isCurrent = item.key === currentStep;
                   const viewable = index <= currentIndex;
                   const active = item.key === viewedStep;
@@ -802,7 +900,21 @@ export default function CodingDemoPage() {
                   </>
                 ) : (
                   <>
-                    {(viewedStep === 'baseline' || viewedStep === 'round1' || viewedStep === 'round2') && (
+                    {viewedStep === 'round1' && preparingBaseline && (
+                      baselineStatus === 'failed' ? (
+                        <button type="button" onClick={retryBaseline} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                          {copy.retryBaseline}
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
+                          <Loader2 className="size-4 animate-spin" />
+                          {copy.preparingBaseline}
+                        </span>
+                      )
+                    )}
+
+                    {!preparingBaseline && (viewedStep === 'round1' || viewedStep === 'round2') && (
                       currentStatus === 'running' ? (
                         <span className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
                           <Loader2 className="size-4 animate-spin" />
@@ -941,6 +1053,46 @@ function skillVersions(skill: DemoSkillComparison) {
   return { initial, current, changed: Boolean(initial && current && initial.version !== current.version) };
 }
 
+function SkillSplitPane({
+  title, badge, lines, emptyText, tone, tall,
+}: {
+  title: string;
+  badge: string;
+  lines: Array<{ kind: 'context' | 'added' | 'removed'; text: string }>;
+  emptyText: string;
+  tone: 'before' | 'after';
+  tall?: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card">
+      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5 text-[11px]">
+        <span className="truncate font-medium text-foreground">{title}</span>
+        <span className={cn('shrink-0 rounded px-1.5 py-0.5', tone === 'before' ? 'bg-background-secondary text-foreground-muted' : 'bg-primary-subtle text-primary')}>
+          {badge}
+        </span>
+      </div>
+      <div className={cn('min-h-0 flex-1 overflow-auto p-2 font-mono text-[11px] leading-5', tall ? 'max-h-[60vh]' : 'max-h-56')}>
+        {lines.length ? lines.map((line, index) => (
+          <div
+            key={index}
+            className={cn(
+              'whitespace-pre-wrap break-all rounded px-1',
+              line.kind === 'removed' ? 'bg-error-subtle text-foreground-secondary'
+                : line.kind === 'added' ? 'bg-primary-subtle text-foreground'
+                  : 'text-foreground-secondary',
+            )}
+          >
+            <span className="mr-1.5 select-none text-foreground-muted">
+              {line.kind === 'removed' ? '-' : line.kind === 'added' ? '+' : ' '}
+            </span>
+            {line.text || ' '}
+          </div>
+        )) : <p className="p-2 text-foreground-secondary">{emptyText}</p>}
+      </div>
+    </div>
+  );
+}
+
 function SkillCompareCard({
   skill, skillError, copy, zh, onOpen,
 }: {
@@ -955,7 +1107,7 @@ function SkillCompareCard({
   }
   if (!skill) return null;
   const { initial, current, changed } = skillVersions(skill);
-  const diff = changed ? buildSkillDiff(initial?.content || '', current?.content || '') : { added: 0, removed: 0 };
+  const split = buildSkillSplitDiff(initial?.content || '', current?.content || '');
   return (
     <div className="rounded-lg border border-border bg-background-secondary p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -965,13 +1117,31 @@ function SkillCompareCard({
         </p>
         <span className="text-[11px] text-foreground-muted">
           {initial ? `v${initial.version}` : copy.missing} → {current ? `v${current.version}` : copy.missing}
-          {changed ? ` · +${diff.added} / -${diff.removed}` : ` · ${copy.skillUnchanged}`}
+          {changed ? ` · +${split.added} / -${split.removed}` : ` · ${copy.skillUnchanged}`}
         </span>
       </div>
       {changed ? (
-        <p className="mt-1 text-xs text-foreground-secondary">
-          {current?.changeLog || (zh ? '已生成优化版本' : 'Optimized version published')}
-        </p>
+        <>
+          <p className="mt-1 text-xs text-foreground-secondary">
+            {current?.changeLog || (zh ? '已生成优化版本' : 'Optimized version published')}
+          </p>
+          <div className="mt-2 grid gap-2 lg:grid-cols-2">
+            <SkillSplitPane
+              title={`${copy.skillInitial} · ${initial ? `v${initial.version}` : copy.missing}`}
+              badge="SKILL.md"
+              lines={split.before}
+              emptyText={copy.missing}
+              tone="before"
+            />
+            <SkillSplitPane
+              title={`${copy.skillCurrent} · ${current ? `v${current.version}` : copy.missing}`}
+              badge="SKILL.md"
+              lines={split.after}
+              emptyText={copy.missing}
+              tone="after"
+            />
+          </div>
+        </>
       ) : (
         <p className="mt-1 text-xs text-foreground-secondary">{copy.skillNotOptimized}</p>
       )}
@@ -1003,6 +1173,7 @@ function SkillDiffModal({
   }, [onClose]);
   const { initial, current } = skillVersions(skill);
   const diff = buildSkillDiff(initial?.content || '', current?.content || '');
+  const split = buildSkillSplitDiff(initial?.content || '', current?.content || '');
   return (
     <div
       role="dialog"
@@ -1033,26 +1204,30 @@ function SkillDiffModal({
             <X className="size-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-[11px] leading-5">
-          {diff.lines.length ? diff.lines.map((line, index) => (
-            <div
-              key={index}
-              className={cn(
-                'whitespace-pre-wrap break-all px-2',
-                line.kind === 'added' ? 'bg-primary-subtle text-foreground'
-                  : line.kind === 'removed' ? 'bg-error-subtle text-foreground-secondary'
-                    : 'text-foreground-secondary',
-              )}
-            >
-              <span className="mr-2 select-none text-foreground-muted">
-                {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
-              </span>
-              {line.text || ' '}
+        <div className="min-h-0 flex-1 overflow-auto bg-background p-3">
+          {diff.lines.length ? (
+            <div className="grid gap-3 lg:grid-cols-2">
+              <SkillSplitPane
+                title={`${copy.skillInitial} · ${initial ? `v${initial.version}` : copy.missing}`}
+                badge="SKILL.md"
+                lines={split.before}
+                emptyText={copy.missing}
+                tone="before"
+                tall
+              />
+              <SkillSplitPane
+                title={`${copy.skillCurrent} · ${current ? `v${current.version}` : copy.missing}`}
+                badge="SKILL.md"
+                lines={split.after}
+                emptyText={copy.missing}
+                tone="after"
+                tall
+              />
             </div>
-          )) : <p className="p-3 text-foreground-secondary">{copy.skillUnchanged}</p>}
+          ) : <p className="p-3 text-foreground-secondary">{copy.skillUnchanged}</p>}
         </div>
         <div className="border-t border-border px-4 py-2 text-[11px] text-foreground-muted">
-          {zh ? '新增行以绿色标记，删除行以红色标记。' : 'Added lines are green, removed lines are red.'}
+          {zh ? '左侧为优化前，右侧为优化后；删除行标红，新增行标绿。' : 'Before on the left, after on the right; removed lines are red, added lines green.'}
         </div>
       </div>
     </div>
@@ -1172,15 +1347,52 @@ function StepBody({
   }
   if (step === 'round1' || step === 'round2') {
     const run = latestRun(session, step);
-    const running = stepStatus(session, step) === 'running';
+    const preparing = step === 'round1' && session.currentStep === 'baseline';
+    const running = preparing || stepStatus(session, step) === 'running';
+    const baselineAcceptance = latestRun(session, 'baseline')?.acceptance;
+    const currentStatusById = new Map((run?.acceptance?.assertions || []).map(item => [item.id, item.status]));
+    const baselineSymptoms = (baselineAcceptance?.assertions || []).filter(item => item.status === 'failed');
     return (
       <div className="space-y-3">
         <p className="text-sm text-foreground-secondary">{copy.roundHint}</p>
         {running ? (
-          <RunningBlock copy={copy} />
+          <div className="rounded-lg border border-border bg-background-secondary p-3 text-xs text-foreground-secondary">
+            <p className="inline-flex items-center gap-2 text-sm text-foreground">
+              <Loader2 className="size-4 animate-spin text-primary" />
+              {preparing ? copy.preparingBaseline : copy.runningStep}
+            </p>
+            <p className="mt-1">{preparing ? (zh ? '基线只用于生成对比的初始数据，完成后会自动进入第 1 轮修复。' : 'The baseline only seeds the comparison and then round 1 starts automatically.') : copy.runningHint}</p>
+          </div>
         ) : (
           <>
             <AcceptanceBlock run={run} copy={copy} />
+            {step === 'round1' && run?.acceptance && baselineSymptoms.length > 0 && (
+              <div>
+                <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.roundFixedTitle}</p>
+                <ul className="grid gap-1.5 sm:grid-cols-2">
+                  {baselineSymptoms.map(item => {
+                    const fixed = currentStatusById.get(item.id) === 'passed';
+                    return (
+                      <li
+                        key={item.id}
+                        className={cn(
+                          'flex items-start gap-2 rounded-md border px-3 py-2 text-xs',
+                          fixed ? 'border-primary-border bg-primary-subtle text-foreground' : 'border-border bg-background-secondary text-foreground',
+                        )}
+                      >
+                        {fixed
+                          ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                          : <XCircle className="mt-0.5 size-3.5 shrink-0 text-error" />}
+                        <span className="min-w-0 flex-1">{item.symptom || item.id}</span>
+                        <span className={cn('shrink-0 font-medium', fixed ? 'text-primary' : 'text-error')}>
+                          {fixed ? copy.fixed : copy.notFixed}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             {run?.taskId ? (
               <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-sm text-primary">
                 {copy.openTrace} <ArrowRight className="size-3.5" />
@@ -1258,6 +1470,17 @@ function StepBody({
           </p>
         ) : null}
         <SkillCompareCard skill={skill} skillError={skillError} copy={copy} zh={zh} onOpen={onOpenSkill} />
+        {session.state.optimizePublishedVersion && session.state.skillWorkbenchSessionId && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background-secondary px-3 py-2 text-xs text-foreground-secondary">
+            <Link
+              href={`/skills?sessionId=${encodeURIComponent(session.state.skillWorkbenchSessionId)}`}
+              className="inline-flex items-center gap-1 font-medium text-primary"
+            >
+              {copy.openSkillWorkbench} <ArrowRight className="size-3.5" />
+            </Link>
+            <span>{copy.skillWorkbenchHint}</span>
+          </div>
+        )}
         {suggestions.length > 0 ? (
           <div>
             <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.suggestions}</p>
@@ -1275,8 +1498,85 @@ function StepBody({
     );
   }
   if (step === 'compare' && comparison) {
+    const baseline = comparison.columns.find(column => column.key === 'baseline') || null;
+    const v1 = comparison.columns.find(column => column.key === 'v1') || null;
+    const v2 = comparison.columns.find(column => column.key === 'v2') || null;
+    const round1 = latestRun(session, 'round1');
+    const round2 = latestRun(session, 'round2');
+    const diagnosisRunId = session.state.diagnosisRunId;
+    const workbenchId = session.state.skillWorkbenchSessionId;
+    const initialSkill = skill?.versions.find(item => item.version === skill.initialVersion) || null;
+    const currentSkill = skill?.versions.find(item => item.version === skill.currentVersion) || initialSkill;
+    const skillDiff = initialSkill && currentSkill ? buildSkillDiff(initialSkill.content, currentSkill.content) : null;
+    const passLabel = (column: typeof baseline) => !column || column.acceptance.passed === null
+      ? copy.missing
+      : column.acceptance.passed ? copy.passed : copy.failedAcceptance;
+    const symptomCount = (column: typeof baseline) => column ? column.acceptance.symptomIds.length : copy.missing;
     return (
       <div className="space-y-4">
+        <div className="grid gap-2 lg:grid-cols-3">
+          <div className="rounded-lg border border-border bg-background-secondary p-3">
+            <p className="text-xs font-semibold text-foreground">{copy.summaryTrace}</p>
+            <div className="mt-1.5 flex flex-col gap-1 text-[11px]">
+              {round1?.taskId ? (
+                <Link href={`/trace?taskId=${encodeURIComponent(round1.taskId)}`} className="truncate text-primary">
+                  {copy.summaryRound1} · {round1.taskId.slice(0, 14)}…
+                </Link>
+              ) : <span className="text-foreground-muted">{copy.noTrace}</span>}
+              {round2?.taskId && (
+                <Link href={`/trace?taskId=${encodeURIComponent(round2.taskId)}`} className="truncate text-primary">
+                  {copy.summaryRound2} · {round2.taskId.slice(0, 14)}…
+                </Link>
+              )}
+            </div>
+          </div>
+          <div className="rounded-lg border border-border bg-background-secondary p-3">
+            <p className="text-xs font-semibold text-foreground">{copy.summaryDiagnosis}</p>
+            {diagnosisRunId ? (
+              <Link href={`/fault?runId=${encodeURIComponent(diagnosisRunId)}`} className="mt-1.5 inline-flex flex-wrap items-center gap-1 text-[11px] text-primary">
+                {copy.openDiagnosis}
+                <span className="text-foreground-muted">· {v1?.findings.total ?? copy.missing} {copy.findingsUnit}</span>
+                <ArrowRight className="size-3" />
+              </Link>
+            ) : <p className="mt-1.5 text-[11px] text-foreground-muted">{copy.noDiagnosis}</p>}
+          </div>
+          <div className="rounded-lg border border-border bg-background-secondary p-3">
+            <p className="text-xs font-semibold text-foreground">{copy.summarySkill}</p>
+            {skill ? (
+              <p className="mt-1.5 text-[11px] text-foreground-secondary">
+                v{skill.initialVersion ?? '—'} → v{skill.currentVersion ?? '—'}
+                {skillDiff ? ` · +${skillDiff.added} / -${skillDiff.removed}` : ''}
+              </p>
+            ) : <p className="mt-1.5 text-[11px] text-foreground-muted">{copy.missing}</p>}
+            {workbenchId && (
+              <Link href={`/skills?sessionId=${encodeURIComponent(workbenchId)}`} className="mt-1 inline-flex items-center gap-1 text-[11px] text-primary">
+                {copy.openSkillWorkbench} <ArrowRight className="size-3" />
+              </Link>
+            )}
+          </div>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg border border-border px-3 py-2">
+            <p className="text-[11px] text-foreground-muted">{copy.symptoms}</p>
+            <p className="mt-0.5 text-sm font-semibold text-foreground">
+              {symptomCount(baseline)} → {symptomCount(v1)} → {symptomCount(v2)}
+            </p>
+          </div>
+            <div className="rounded-lg border border-border px-3 py-2">
+            <p className="text-[11px] text-foreground-muted">{copy.acceptance}</p>
+            <p className="mt-0.5 text-sm font-semibold text-foreground">
+              {passLabel(baseline)} → {passLabel(v1)} → {passLabel(v2)}
+            </p>
+          </div>
+          <div className="rounded-lg border border-border px-3 py-2">
+            <p className="text-[11px] text-foreground-muted">{copy.invalid}</p>
+            <p className="mt-0.5 text-sm font-semibold text-foreground">
+              {v1 ? `${formatNumber(v1.usage.invalidTokens, copy.missing)} / ${formatCost(v1.usage.invalidCost, copy.missing)}` : copy.missing}
+            </p>
+          </div>
+        </div>
+
         <SkillCompareCard skill={skill} skillError={skillError} copy={copy} zh={zh} onOpen={onOpenSkill} />
         <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] border-collapse text-sm">
@@ -1290,19 +1590,16 @@ function StepBody({
           </thead>
           <tbody className="text-foreground">
             <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.symptoms}</td>
+              <td className="py-2 pr-3 text-foreground-secondary">{copy.acceptanceSymptoms}</td>
               {comparison.columns.map(column => (
                 <td key={column.key} className="py-2 pr-3">
-                  {column.acceptance.symptomIds.length}
-                  {column.acceptance.regressions.length > 0 ? ` (+${column.acceptance.regressions.length} ${copy.regressions})` : ''}
-                </td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.acceptance}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">
-                  {column.acceptance.passed === null ? copy.missing : column.acceptance.passed ? copy.passed : copy.failedAcceptance}
+                  <span className={column.acceptance.passed === null ? '' : column.acceptance.passed ? 'text-primary' : 'text-error'}>
+                    {column.acceptance.passed === null ? copy.missing : column.acceptance.passed ? copy.passed : copy.failedAcceptance}
+                  </span>
+                  <span className="ml-1 text-xs text-foreground-muted">
+                    · {column.acceptance.symptomIds.length} {copy.symptoms}
+                    {column.acceptance.regressions.length > 0 ? ` (+${column.acceptance.regressions.length} ${copy.regressions})` : ''}
+                  </span>
                 </td>
               ))}
             </tr>

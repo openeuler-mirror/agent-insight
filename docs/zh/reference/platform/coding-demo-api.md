@@ -23,12 +23,12 @@ changefreq: monthly
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/retry` | 失败重试，语义同 run |
 | `POST` | `/api/demo/coding/sessions/:id/diagnose` | 点击后自动启动 AgentDebug 智能诊断；已有报告直接复用并冻结为 DiagnosisRun，否则返回 `mode: "generating"` |
 | `GET` | `/api/demo/coding/sessions/:id/diagnose` | 诊断进度轮询；报告就绪即冻结并推进步骤，任务中断则把步骤标为失败 |
-| `GET` | `/api/demo/coding/sessions/:id/skills` | 返回初始版本与当前激活版本的 Skill 内容，供优化与对比步骤展示前后差异 |
-| `POST` | `/api/demo/coding/sessions/:id/optimize` | 按诊断结论自动发布改进版本并切换激活版本；已存在更新版本时不重复发布 |
+| `GET` | `/api/demo/coding/sessions/:id/skills` | 返回初始版本与当前激活版本的 Skill 内容，供优化与总结步骤展示左右分栏差异 |
+| `POST` | `/api/demo/coding/sessions/:id/optimize` | 按诊断结论自动发布改进版本并切换激活版本，同时写入持续优化工作台的优化记录；已存在更新版本时不重复发布 |
 
 诊断返回 `mode`：`generating`（后台生成中）、`frozen` / `reused`（已冻结或复用）、`empty`（完成但没有可采纳建议，仍推进步骤）、`failed`（任务中断，可重新诊断）、`idle`（当前没有进行中的诊断）。
 
-`skills` 返回 `{ skillName, initialVersion, currentVersion, optimized, publishedVersion, versions[] }`，每个版本包含 `version`、`label`、`content`（`SKILL.md`）与 `changeLog`。优化接口返回 `{ version, previousVersion, published, skillName, skill, session }`；已经存在比初始版本更新的版本时 `published` 为 `false`，保留用户自己的版本。
+`skills` 返回 `{ skillName, initialVersion, currentVersion, optimized, publishedVersion, versions[] }`，每个版本包含 `version`、`label`、`content`（`SKILL.md`）与 `changeLog`。优化接口返回 `{ version, previousVersion, published, skillName, skill, session, sessionId, recordId }`；已经存在比初始版本更新的版本时 `published` 为 `false`，保留用户自己的版本。`sessionId` / `recordId` 指向持续优化工作台里本次优化的工作区会话与优化记录，前端用 `/skills?sessionId=…` 直接打开该记录。
 | `GET` | `/api/demo/coding/sessions/:id/suggestions` | 从诊断报告提取 Skill 建议 |
 | `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比；可用 `baselineRunId` / `round1RunId` / `round2RunId` 指定 |
 | `POST` | `/api/demo/coding/sessions/:id/reset` | 重置；`deleteTraces` + `confirm` 控制删除 |
@@ -94,7 +94,8 @@ model DemoRun {
 }
 ```
 
-- `stateJson` 保存八步状态机（`idle/running/awaiting_confirmation/done/failed/skipped`）；
+- `stateJson` 保存八步状态机（`idle/running/awaiting_confirmation/done/failed/skipped`），其中 `baseline` 由页面自动运行、不单独展示；
+- 优化发布同时写入 `SkillWorkbenchSession` 与 `SkillOptimizationRecord`（`status=published`、`publishedVersion`），使持续优化能展示本次优化记录；
 - `DemoRun` 是证据：`taskId` 为 OpenCode 会话 ID，`executionId` 为入库后的 root Execution；
 - 两表均为新增，启动时自动同步，不涉及历史数据回填。
 
@@ -105,7 +106,7 @@ model DemoRun {
 | `DEMO_SESSION_NOT_FOUND` | 会话不存在或不属于当前用户 |
 | `DEMO_STEP_OUT_OF_ORDER` | 越级运行/确认 |
 | `DEMO_STEP_NOT_AWAITING` | 步骤未完成就确认 |
-| `DEMO_STEP_NOT_SKIPPABLE` | 该步骤不允许跳过（只有优化 Skill 可以跳过） |
+| `DEMO_STEP_NOT_SKIPPABLE` | 该步骤不允许跳过（只有优化步骤可以跳过） |
 | `DEMO_CLIENT_REQUIRED` / `DEMO_CLIENT_NOT_FOUND` | 需要显式选择客户端 |
 | `DEMO_CLIENT_OFFLINE` / `DEMO_CLIENT_UNSUPPORTED` | 客户端不可用，可回退命令 |
 | `DEMO_OPENCODE_UNAVAILABLE` | 未检测到可用 OpenCode |

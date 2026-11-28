@@ -55,6 +55,8 @@ export interface DemoState {
   optimizedSkillVersion?: number;
   optimizePublishedVersion?: number;
   diagnosisRunId?: string;
+  skillWorkbenchSessionId?: string;
+  optimizationRecordId?: string;
 }
 
 export interface DemoAcceptanceAssertion {

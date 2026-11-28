@@ -233,6 +233,8 @@ export function parseState(raw: string | null | undefined): DemoState {
       ...(Number.isInteger(parsed.optimizedSkillVersion) ? { optimizedSkillVersion: parsed.optimizedSkillVersion } : {}),
       ...(Number.isInteger(parsed.optimizePublishedVersion) ? { optimizePublishedVersion: parsed.optimizePublishedVersion } : {}),
       ...(typeof parsed.diagnosisRunId === 'string' ? { diagnosisRunId: parsed.diagnosisRunId } : {}),
+      ...(typeof parsed.skillWorkbenchSessionId === 'string' ? { skillWorkbenchSessionId: parsed.skillWorkbenchSessionId } : {}),
+      ...(typeof parsed.optimizationRecordId === 'string' ? { optimizationRecordId: parsed.optimizationRecordId } : {}),
     };
   } catch {
     throw new DemoStateError('DEMO_STATE_CORRUPT', '示例进度已损坏，请重置后重试', 500);

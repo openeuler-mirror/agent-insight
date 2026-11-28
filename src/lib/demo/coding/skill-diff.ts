@@ -34,6 +34,35 @@ function splitLines(value: string): string[] {
   return text ? text.split('\n') : [];
 }
 
+export interface SkillSplitDiffResult {
+  before: SkillDiffLine[];
+  after: SkillDiffLine[];
+  added: number;
+  removed: number;
+}
+
+// 左右分栏：删除行只出现在左侧，新增行只出现在右侧，上下文两边都显示。
+export function buildSkillSplitDiff(before: string, after: string): SkillSplitDiffResult {
+  const left: SkillDiffLine[] = [];
+  const right: SkillDiffLine[] = [];
+  let added = 0;
+  let removed = 0;
+  for (const part of diffLines(before, after)) {
+    const count = part.count ?? splitLines(part.value).length;
+    if (part.added) added += count;
+    if (part.removed) removed += count;
+    for (const text of splitLines(part.value)) {
+      if (part.added) right.push({ kind: 'added', text });
+      else if (part.removed) left.push({ kind: 'removed', text });
+      else {
+        left.push({ kind: 'context', text });
+        right.push({ kind: 'context', text });
+      }
+    }
+  }
+  return { before: left, after: right, added, removed };
+}
+
 export function buildSkillDiff(before: string, after: string): SkillDiffResult {
   const lines: SkillDiffLine[] = [];
   let added = 0;
