@@ -72,6 +72,7 @@ function classifyFailure(kind, reason) {
   if (reason === 'Enterprise session creation timed out') return ['ENTERPRISE_SESSION_TIMEOUT', '等待企业 Gateway 创建会话超时']
   if (reason === 'Enterprise session connection failed') return ['ENTERPRISE_CONNECTION_FAILED', '无法连接企业 Gateway']
   if (reason === 'Enterprise Agent or model unavailable') return ['ENTERPRISE_AGENT_UNAVAILABLE', '所选企业 Agent 或模型不可用，请刷新客户端授权信息']
+  if (reason === 'Enterprise Benchmark Rail is not enabled') return ['AGENT_BINDING_FAILED', '企业 Agent 未启用支持沙箱预检的 Rail，请检查当前执行节点的插件版本']
   if (reason === 'Enterprise Harbor Rail did not confirm preflight' || reason === 'Enterprise Harbor binding verification failed before dispatch') return ['AGENT_BINDING_FAILED', '企业 Agent 派题前未能验证本题沙箱绑定']
   if (/^挂载的 OpenCode 版本或 Agent 与派题不一致|^xiaoO Agent 与(?:本次|客户端)派题不一致/.test(reason)) return ['AGENT_VERSION_MISMATCH', '客户端 Agent 与派题配置不一致，请刷新后重试']
 

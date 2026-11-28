@@ -10,7 +10,7 @@ from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.runner import Runner
 from openjiuwen.harness.rails.base import DeepAgentRail
 
-from .bridge import FAILURE, PROBE_COMPLETE, TOOLS, post, private_json, session_marker
+from .bridge import FAILURE, TOOLS, post, private_json, session_marker
 
 
 def settings():
@@ -38,10 +38,7 @@ class HarborTool(Tool):
         for attempt in range(2):
             try:
                 result = await asyncio.to_thread(post, self.config["url"], self.config["railToken"], "invoke", body, 58)
-                output = ToolOutput.model_validate(result)
-                if result.get("probe") and output.success:
-                    output.data = {**output.data, "_harbor_probe_complete": True}
-                return output
+                return ToolOutput.model_validate(result)
             except (OSError, HTTPException, ValueError):
                 if attempt == 0:
                     await asyncio.sleep(0.15)
@@ -54,7 +51,8 @@ class HarborTool(Tool):
         return self.original.render_for_llm(output)
 
 
-class InsightHarborRail(DeepAgentRail):
+class InsightHarborPreflightRail(DeepAgentRail):
+    """Insight Benchmark sandbox binding with model-free preflight."""
     priority = -1000
 
     def init(self, agent):
@@ -65,8 +63,19 @@ class InsightHarborRail(DeepAgentRail):
         return ctx.session is not None and session_marker(Path(self.config["state"]), ctx.session.get_session_id()).is_file()
 
     async def before_model_call(self, ctx):
-        if self.is_evaluation(ctx) and isinstance(ctx.inputs.tools, list):
-            ctx.inputs.tools = [tool for tool in ctx.inputs.tools if tool.name in TOOLS]
+        if not self.is_evaluation(ctx):
+            return
+        session = ctx.session.get_session_id()
+        try:
+            status = await asyncio.to_thread(post, self.config["url"], self.config["railToken"],
+                                             "preflight", {"session": session}, 27)
+            if status.get("verified") is True:
+                if isinstance(ctx.inputs.tools, list):
+                    ctx.inputs.tools = [tool for tool in ctx.inputs.tools if tool.name in TOOLS]
+                return
+        except (OSError, HTTPException, ValueError):
+            pass
+        ctx.request_force_finish({"output": FAILURE, "error": FAILURE})
 
     async def before_tool_call(self, ctx):
         if not self.is_evaluation(ctx):
@@ -91,11 +100,7 @@ class InsightHarborRail(DeepAgentRail):
         self.tools[id(manager), name] = (manager, wrapped)
 
     async def after_tool_call(self, ctx):
-        result = ctx.inputs.tool_result
-        data = getattr(result, "data", None)
-        if isinstance(data, dict) and data.get("_harbor_probe_complete"):
-            ctx.request_force_finish({"output": PROBE_COMPLETE})
-        elif getattr(result, "error", None) == FAILURE:
+        if getattr(ctx.inputs.tool_result, "error", None) == FAILURE:
             ctx.request_force_finish({"output": FAILURE, "error": FAILURE})
 
     def uninit(self, agent):

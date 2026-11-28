@@ -35,6 +35,8 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 ### 本机 xiaoO
 
+执行客户端将配置文件旁的 `llm_secrets.json` 只读挂载到本题沙箱配置旁，由 xiaoO CLI 自行鉴权。同一沙箱内的工具可以读取这份凭据库。仅通过环境变量配置模型凭据时，客户端按配置向本题进程传入对应的模型凭据。作答成功后，Case 提交物中的 `xiaoo-response.json` 保留 CLI 最终返回的原生回复事件。
+
 Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。准备阶段解析客户端安装路径和版本、核对模型选择。对于架构匹配的本地 Linux Docker，客户端将本机程序和本次任务的配置只读挂载到沙箱。在 macOS 或跨架构场景，挂载需要同版本且具备校验信息的 Linux 构建。目前随客户端登记的官方 RPM 是 0.3.0，其他版本可以在匹配的 Linux 执行机上直接使用本机程序。沙箱运行前会检查挂载程序的版本和 SHA-256。
 
 配置取自 `XIAOO_CONFIG` 或客户端 xiaoO 的默认配置文件。客户端整理用户 Hook、MCP 配置和可解析的本地资源，合并 Insight Trace Collector，在沙箱内启动 xiaoO，并通过 `--prompt` 传入完整题目。MCP 的解释器和外部依赖需要在任务环境中可用。每次作答使用独立的会话目录，文件和命令在任务工作区执行。平台在验收归档时核对 Agent、版本和二进制来源。
@@ -92,13 +94,13 @@ sequenceDiagram
 
 ### JiuwenSwarm 企业版 Harbor Agent
 
-`jiuwenswarm-enterprise` 使用客户端配置中已授权的企业 Agent，新建独立 WebSocket 会话，并通过桥接租约将该会话绑定到一次 Harbor Trial。派题前，同一会话请求读取本题沙箱内的随机校验文件，客户端以 Harbor 实际读回的值作为放行条件。预检目前会产生一轮对话。
+`jiuwenswarm-enterprise` 使用客户端配置中已授权的企业 Agent，新建独立 WebSocket 会话，并通过桥接租约将该会话绑定到一次 Harbor Trial。客户端先检查会话所在执行节点是否启用了新版 Rail，再把题目作为首条聊天消息发送。首轮模型调用前，Rail 通过工具桥向客户端发起绑定校验。客户端核对本题沙箱读回的随机值并删除校验文件，Rail 收到确认后放行模型。
 
 评测会话只向模型展示企业 Agent 已启用且可桥接的工具。支持同名 `read_file`、`write_file`、`edit_file`、前台 `bash`、`grep` 和 `glob`。搜索在本题沙箱内执行，Trace 保留原工具名。搜索需要 Python 3；内容搜索优先使用 ripgrep，缺少时使用 GNU grep，此时类型过滤和跨行搜索不可用。文件工具处理 UTF-8 文本，`edit_file` 需要任务镜像包含 `python3`。工具请求只交给当前 Trial 的 Harbor 环境。评测会话使用其他工具时结束本轮。普通会话继续由企业版原生工具执行。断桥时，Rail 结束评测会话，客户端将本次作答标为执行失败。
 
 工具调用使用企业运行时的调用编号。客户端在回传结果前将其写入本次 Trial 的 SQLite 执行记录。收到同一编号的重放请求时返回原结果。若执行已开始但记录中没有最终结果，则结束本轮，避免二次写入。[企业版部署配置](../../how-to/evaluation/benchmarks/deploy-services.md#配置-jiuwenswarm-企业版-harbor-agent)
 
-企业版 AgentServer 加载 Insight 的 JiuwenSwarm 观测扩展后，原生 Span 通过 OTLP 进入链路跟踪列表。Harbor 执行端回传企业会话 ID 和正式作答请求 ID。平台使用现有会话索引定位候选 Trace，再匹配同一用户、同一请求的已完成根 Span。派题前的预检也会生成 Trace，单题详情关联正式作答的 Trace。
+企业版 AgentServer 加载 Insight 的 JiuwenSwarm 观测扩展后，原生 Span 通过 OTLP 进入链路跟踪列表。Harbor 执行端回传企业会话 ID 和正式作答请求 ID。平台使用现有会话索引定位候选 Trace，再匹配同一用户、同一请求的已完成根 Span。单题详情关联正式作答 Trace。预检通过工具桥完成，不生成聊天轮次。
 
 ### 指标显示定义
 

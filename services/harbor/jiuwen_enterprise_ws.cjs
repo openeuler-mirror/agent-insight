@@ -67,6 +67,10 @@ async function main(agentId, model) {
     })
     session = created?.session_id
     if (!session) throw Error('Enterprise session ID missing')
+    const listing = await rpc('extensions.list', { session_id: session })
+    const hasRail = Array.isArray(listing?.extensions) && listing.extensions.some(extension =>
+      extension?.enabled === true && extension.class_name === 'InsightHarborPreflightRail')
+    if (!hasRail) throw Object.assign(Error('Enterprise Benchmark Rail is not enabled'), { sessionFailure: 'rail_unavailable' })
     emit({ session })
     for await (const line of commands) {
       const request = JSON.parse(line)

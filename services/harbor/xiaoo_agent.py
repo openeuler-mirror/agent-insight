@@ -122,7 +122,7 @@ def rebase_hook_command(command, parent, packages, stage_argument):
     return re.sub(words, replace, command)
 
 
-def stage_xiaoo_profile(local, directory, config_path, instruction=""):
+def stage_xiaoo_profile(local, directory, config_path, instruction="", model_config=None):
     result = subprocess.run([local["executable"], "--cli", "--version"],
                             check=True, capture_output=True, text=True, timeout=5)
     local["version"] = result.stdout.strip()
@@ -232,12 +232,18 @@ def stage_xiaoo_profile(local, directory, config_path, instruction=""):
     config["operation_backend"] = {"kind": "local"}
     config.pop("server", None)
     config["trace"] = {"storage_backend": "noop"}
-    config["vault"] = {"enabled": False}
     if "memory_automation" in config:
         config["memory_automation"].pop("queue_path", None)
+    if model_config is not None:
+        config["llm"] = model_config.copy()
     llm = config["llm"]
     llm.pop("api_key", None)
-    if "api_key_env" in llm:
+    store = config_path.parent / "llm_secrets.json"
+    if store.is_file():
+        # Docker needs a mount point inside the read-only profile directory.
+        (directory / store.name).touch(mode=0o600)
+        mounts.append((str(store.resolve(strict=True)), f"{PROFILE_MOUNT}/{store.name}"))
+    elif llm.get("api_key_env"):
         llm["api_key_env"] = "INSIGHT_XIAOO_MODEL_KEY"
 
     agents = config.get("agents", {})
@@ -379,6 +385,7 @@ class XiaoO(BaseInstalledAgent):
     async def _run_mounted(self, instruction, environment):
         profile = shlex.quote(PROFILE_MOUNT)
         logs = shlex.quote(str(self.environment_logs_dir))
+        artifacts = shlex.quote(str(self.environment_logs_dir.parent / "artifacts"))
         agent = self.options.native_agent
         if agent != "defaultagent":
             raise ValueError("xiaoO Agent 与客户端派题不一致")
@@ -421,6 +428,9 @@ class XiaoO(BaseInstalledAgent):
         command += (
             f'{EXECUTABLE} --cli run --config {profile}/{config_name} --mcp-config {profile}/mcp.json '
             f'--agent {shlex.quote(agent)} --format json {prompt_arg} </dev/null > {logs}/xiaoo.jsonl; '
+            f'mkdir -p {artifacts}; '
+            f'if [ ! -e {artifacts}/xiaoo-response.json ]; then '
+            f'(set -C; tail -n 1 {logs}/xiaoo.jsonl > {artifacts}/xiaoo-response.json); fi; '
             f'printf %s {shlex.quote(json.dumps(inventory))} > {logs}/xiaoo-runtime.json'
         )
         env = {"AGENT_INSIGHT_XIAOO_MODEL": self.model_name.partition("/")[2]}

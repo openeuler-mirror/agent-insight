@@ -2463,7 +2463,7 @@ export function ExperimentWizard({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700 }}>数据集 Case</div>
                 {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
-                <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
+                <span style={{ fontSize: 11.5, color: isBenchmarkDataset ? BTN_GHOST.color : 'var(--foreground-muted)' }}>
                   {isBenchmarkDataset ? '已选' : '已选择'} {selectedGenerated.size} / {generationCases.length}
                 </span>
                 <button

@@ -17,7 +17,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 TOOLS = frozenset(("read_file", "write_file", "edit_file", "bash", "grep", "glob"))
 FAILURE = "HARBOR_BRIDGE_UNAVAILABLE"
-PROBE_COMPLETE = "HARBOR_PROBE_COMPLETE"
+RELAY_VERSION = 2
+PREFLIGHT_CALL = "insight-preflight"
 MAX_MESSAGE = 1024 * 1024
 
 
@@ -62,7 +63,6 @@ class Binding:
     lease: str
     expires: float
     probe: str | None
-    verified: bool = False
     operations: dict = field(default_factory=dict)
 
 
@@ -78,11 +78,12 @@ class Relay:
         self.bindings = {}
 
     def dispatch(self, action, token, data):
-        expected = self.rail_token if action == "invoke" else self.client_token
+        from_rail = action in ("preflight", "invoke")
+        expected = self.rail_token if from_rail else self.client_token
         if not compare_digest(token, expected):
             return 403, {"error": "Invalid relay credential"}
         if action == "ready":
-            return 200, {"version": 1}
+            return 200, {"version": RELAY_VERSION}
         session = identifier(data["session"])
         with self.change:
             for sid, binding in list(self.bindings.items()):
@@ -106,17 +107,27 @@ class Relay:
                 return 200, {"lease": lease}
             if binding is None:
                 return 410, {"error": FAILURE}
-            if action != "invoke" and not compare_digest(data["lease"], binding.lease):
+            if not from_rail and not compare_digest(data["lease"], binding.lease):
                 return 403, {"error": "Invalid Trial lease"}
             if action == "close":
                 del self.bindings[session]
                 self.change.notify_all()
                 return 200, {}
-            if action == "activate":
-                if not binding.verified:
-                    return 409, {"error": "Harbor binding has not been verified"}
-                binding.probe = None
-                return 200, {}
+            if action == "preflight":
+                if binding.probe is None:
+                    return 200, {"verified": True}
+                op = binding.operations.get(PREFLIGHT_CALL)
+                if op is None:
+                    op = binding.operations[PREFLIGHT_CALL] = Operation({
+                        "session": session, "trial": binding.trial, "call": PREFLIGHT_CALL,
+                        "tool": "read_file", "args": {"file_path": binding.probe}, "probe": True,
+                    })
+                    self.change.notify_all()
+                self.change.wait_for(lambda: self.bindings.get(session) is not binding or op.reply is not None,
+                                     timeout=25)
+                if self.bindings.get(session) is binding and binding.probe is None:
+                    return 200, {"verified": True}
+                return 409, {"error": FAILURE}
             if action == "poll":
                 self.change.wait_for(lambda: self.bindings.get(session) is not binding or
                                      any(o.reply is None for o in binding.operations.values()), timeout=1)
@@ -133,20 +144,16 @@ class Relay:
                 if op.reply is not None and op.reply != result:
                     return 409, {"error": "Conflicting tool results"}
                 op.reply = result
-                if op.request.get("probe") and result.get("success"):
-                    binding.verified = True
+                if call == PREFLIGHT_CALL and result == {"success": True}:
+                    binding.probe = None
                 self.change.notify_all()
                 return 200, {}
             if action != "invoke" or data["tool"] not in TOOLS or not isinstance(data["args"], dict):
                 return 400, {"error": "Unsupported Harbor tool"}
-            if op is None and binding.probe is not None and (
-                data["tool"] != "read_file" or
-                (data["args"].get("file_path") or data["args"].get("path")) != binding.probe
-            ):
+            if binding.probe is not None or call == PREFLIGHT_CALL:
                 return 409, {"error": FAILURE}
             request = {"session": session, "trial": binding.trial, "call": call,
-                       "tool": data["tool"], "args": data["args"],
-                       "probe": op.request["probe"] if op else binding.probe is not None}
+                       "tool": data["tool"], "args": data["args"]}
             if op is not None and op.request != request:
                 return 409, {"error": "Tool call ID reused with different arguments"}
             if op is None:
@@ -157,7 +164,7 @@ class Relay:
             self.change.wait_for(lambda: self.bindings.get(session) is not binding or op.reply is not None,
                                  timeout=55)
             if op.reply is not None and self.bindings.get(session) is binding:
-                return 200, {**op.reply, "probe": op.request["probe"]}
+                return 200, op.reply
             return 504, {"error": FAILURE}
 
 

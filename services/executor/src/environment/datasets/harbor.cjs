@@ -64,7 +64,7 @@ async function checkEnvironment(context, services) {
       return unavailable('所选 Agent 的 Benchmark 执行适配无法加载，请检查客户端组件版本。')
     }
     if (agent === 'jiuwenswarm-enterprise') {
-      const script = 'import sys; from enterprise_rail.bridge import post; from enterprise_rail.client_config import configuration; c=configuration(); assert (not sys.argv[1] or c["agentId"] == sys.argv[1]) and post(c["url"], c["clientToken"], "ready", {}, 3).get("version") == 1'
+      const script = 'import sys; from enterprise_rail.bridge import RELAY_VERSION, post; from enterprise_rail.client_config import configuration; c=configuration(); assert (not sys.argv[1] or c["agentId"] == sys.argv[1]) and post(c["url"], c["clientToken"], "ready", {}, 3).get("version") == RELAY_VERSION'
       try {
         await run(runtime.python, ['-c', script, legacy ? '' : context.agent], { timeout: 4500, env })
       } catch {

@@ -449,6 +449,7 @@ class HarborBenchmarkTest(unittest.TestCase):
             connection = benchmark.xiaoo_host_model_env(model)
             self.assertEqual(connection["INSIGHT_HARBOR_MODEL_BASE_URL"], "https://xiaoo.example/v1")
             self.assertEqual(connection["INSIGHT_HARBOR_MODEL_API_KEY"], "fixture-key")
+            self.assertEqual(benchmark.xiaoo_host_model_env(model, mounted_store=True)["INSIGHT_HARBOR_MODEL_API_KEY"], "")
             with self.assertRaisesRegex(ValueError, "已变更"):
                 benchmark.xiaoo_host_model_env("openai-compatible/other-model")
 
@@ -557,7 +558,9 @@ class HarborBenchmarkTest(unittest.TestCase):
         (commands / "broken.md").symlink_to(package / "absent.md")
         (home / ".xiaoo/example").symlink_to(package)
         config = self.root / "config.toml"
-        config.write_text('[llm]\nmodel="fixture"\n[hooker]\nplugins=["~/.xiaoo/example/plugin.json"]\n'
+        store = config.with_name("llm_secrets.json")
+        store.write_bytes(b"test vault")
+        config.write_text('[llm]\nmodel="fixture"\napi_key_env="XIAOO_FIXTURE_KEY"\n[vault]\nuse_sdf=false\n[hooker]\nplugins=["~/.xiaoo/example/plugin.json"]\n'
                           'disabled=["disabled"]\n[[agents.list]]\nid="main"\nworkspace="/on-host"\n')
         local = {"executable": "/fixture/xiaoo", "agent": "defaultagent"}
         profile = self.root / "profile"
@@ -570,6 +573,12 @@ class HarborBenchmarkTest(unittest.TestCase):
                 xiaoo_agent.stage_command("/broken input", profile)
         inventory = json.loads((profile / "inventory.json").read_text())
         mounted = dict(local["hook_mounts"])
+        self.assertEqual(mounted[str(store.resolve())], f"{xiaoo_agent.PROFILE_MOUNT}/llm_secrets.json")
+        self.assertEqual((profile / store.name).read_bytes(), b"")
+        for staged in ("config.toml", "config-trace.toml"):
+            staged_config = tomllib.loads((profile / staged).read_text())
+            self.assertEqual(staged_config["llm"]["api_key_env"], "XIAOO_FIXTURE_KEY")
+            self.assertEqual(staged_config["vault"], {"use_sdf": False})
         self.assertNotIn(str(package / ".env"), mounted)
         self.assertIn(str(package / "shared.py"), mounted)
         self.assertEqual(inventory["homeLinks"]["example"], str(Path(mounted[str(hook)]).parent))
@@ -626,10 +635,22 @@ class HarborBenchmarkTest(unittest.TestCase):
                     asyncio.run(agent.run(instruction, environment, None))
                     self.assertEqual((logs / "xiaoo.jsonl").read_text(encoding="utf-8"), instruction)
                     if source:
+                        self.assertTrue((logs.parent / "artifacts/xiaoo-response.json").is_file())
                         (profile / "inventory.json").write_text('{"command":"doc"}')
                         (profile / "command-body.txt").write_text("Template $HOME")
                         asyncio.run(agent.run("/DOC 你好 '$HOME'", environment, None))
                         self.assertEqual((logs / "xiaoo.jsonl").read_text(), "Template $HOME\n\n你好 '$HOME'")
+
+                        events = [
+                            {"type": "session_start", "data": {"session_id": "fixture"}},
+                            {"type": "response", "data": {"raw_reply": "Fixed the empty name check."}},
+                        ]
+                        executable.write_text("#!/bin/sh\ncat <<'EVENTS'\n" +
+                                              "\n".join(json.dumps(event) for event in events) + "\nEVENTS\n")
+                        response = logs.parent / "artifacts/xiaoo-response.json"
+                        response.unlink()
+                        asyncio.run(agent.run("/doc verify", environment, None))
+                        self.assertEqual(json.loads(response.read_text()), events[-1])
 
     def test_opencode_profile_stages_local_extensions_without_sharing_trial_state(self):
         sources = self.root / "configuration"

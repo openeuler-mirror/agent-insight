@@ -51,13 +51,23 @@ docker info
 
 ## 配置 JiuwenSwarm 企业版 Harbor Agent
 
-企业部署管理员在运行已授权 Agent 的 JiuwenSwarm 实例中，通过官方 Rail 扩展入口导入并启用 `services/harbor/enterprise_rail`。保留目录中的 `__init__.py`、`rail.py` 和 `bridge.py`。需要在实际执行会话的 Worker 上安装扩展。
+普通用户沿用安装页的客户端 curl 命令。Rail 和工具桥由企业部署管理员统一维护。升级客户端、工具桥和 Rail 时，选择没有进行中评测的时段，完毕后再派题。重启工具桥会结束活动绑定。
 
-1. 为这套部署准备一个私有状态目录和两个不同的随机凭据 `clientToken`、`railToken`。用权限为 `0600` 的 JSON 配置文件保存两个凭据，交给 `python3 -m enterprise_rail.bridge --state <状态目录> --credentials <凭据文件>`。从 Harbor 脚本目录启动，或将该目录加入 `PYTHONPATH`。默认监听本机 `18934` 端口。异机客户端通过私有 HTTPS 入口访问，部署时将请求转发到同一桥接服务。
-2. Rail 通过 `INSIGHT_HARBOR_RAIL_CONFIG` 读取权限为 `0600` 的 JSON。默认路径为 `~/.jiuwenswarm/insight-harbor-rail.json`。设置 `state` 为桥接服务的状态目录，`url` 为 Rail 到桥接服务的地址，`railToken` 为对应凭据。运行同一 Agent 的 Worker 需要能读取该目录下的会话标记。桥接服务停止期间保留状态目录，防止已登记的评测会话被当成普通会话。
-3. Insight 客户端沿用 `jiuwen-enterprise.json` 配置企业登录。另在客户端目录放置权限为 `0600` 的 `harbor-enterprise.json`，或通过 `AGENT_INSIGHT_HARBOR_ENTERPRISE_CONFIG` 指定路径。填写桥接 `url`、`clientToken`、经企业授权发现取得的 `agentId`。用 `node scripts/jiuwen-enterprise-ws.cjs` 可查看本机账号发现的 Agent 和模型。配置中的 Agent 由这一客户端固定使用。
-4. 刷新客户端能力，选择账号已授权且与工具桥配置一致的企业 Agent，再从它的模型列表中选择模型。环境准备会校验所选 Agent 与工具桥的绑定。任务预检通过后，客户端才发送题面。
+**已有部署升级**。在能管理企业版集群和宿主机 systemd 的 Linux 机器上，从新版 Agent Insight 仓库执行以下命令。参数是企业版部署目录。
 
-部署时将桥接凭据发给受信任的执行客户端。凭据文件和桥接状态目录由部署进程管理，终止单次 Trial 后保留会话标记，待对应企业会话彻底清除后再清理标记。部署包含多个 Worker 时先验证每个 Worker 的 Rail 加载和标记读取。
+```bash
+python3 scripts/install-jiuwen-enterprise.py /path/to/jiuwenswarm-enterprise
+```
+
+**首次安装**。准备好企业登录配置 `insight/client/jiuwen-enterprise.json`、已授权的 Agent ID，以及从 Worker 可达并转发到工具桥的私网入口。首次运行时另外指定这两个值。脚本会创建工具桥服务、独立凭据、Rail 配置和该 Agent 的执行客户端绑定。已部署的环境直接复用这些文件。
+
+```bash
+python3 scripts/install-jiuwen-enterprise.py /path/to/jiuwenswarm-enterprise \
+  --agent-id "$AGENT_ID" --rail-url "$RAIL_URL"
+```
+
+命令适用于 systemd、Python 3.10+、Node.js 和 kubectl 已就绪的部署。默认使用部署目录的 `kubeconfig`、命名空间 `jiuwen`，以及宿主机与 AgentServer 共同挂载的 `data/jiuwenswarm-pvc`（Worker 内为 `/home/app/.jiuwenswarm`）。布局不同时可用 `--kubeconfig`、`--namespace`、`--shared-dir`、`--account` 指定位置。运行脚本的账号须有 systemd 管理权限，Worker 身份须能读取生成的私有配置与会话标记。工具桥默认监听 `127.0.0.1:18934`。异机执行客户端使用已有私有 HTTPS 入口；管理员将对应的 `harbor-enterprise.json` 私密配置分发到受信执行客户端。
+
+看到 `Ready: bridge v2, Rail enabled` 表示工具桥协议、Gateway 扩展启用状态和各就绪 Worker 的插件文件、共享目录及桥接认证均已检查。可以重复执行原命令；相同版本跳过服务重启和插件导入。命令创建临时管理会话检查扩展，不发送模型请求。
 
 在实际运行企业 Agent 的 AgentServer 环境执行 Insight 安装页生成的 JiuwenSwarm curl 命令，并在 AgentServer 启动后确认其能向 Insight 的 OTLP 入口发送 Span。链路跟踪列表展示原生 Trace。实验单题详情通过作答请求关联同一条 Trace。

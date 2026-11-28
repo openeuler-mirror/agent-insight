@@ -184,8 +184,8 @@ def xiaoo_config_path():
     return Path(os.environ.get("XIAOO_CONFIG") or config_home / "xiaoo" / "config.toml").expanduser()
 
 
-def xiaoo_model_config():
-    path = xiaoo_config_path()
+def xiaoo_model_config(path=None):
+    path = path or xiaoo_config_path()
     try:
         with path.open("rb") as stream:
             config = tomllib.load(stream).get("llm", {})
@@ -193,6 +193,10 @@ def xiaoo_model_config():
         raise ValueError("无法读取客户端的 xiaoO 模型配置，请检查 config.toml") from None
     if not isinstance(config, dict):
         raise ValueError("客户端 xiaoO 配置的 [llm] 无效")
+    if config.get("profiles"):
+        config = config["profiles"].get(config.get("active_profile"))
+        if not isinstance(config, dict) or config.get("enabled") is False:
+            raise ValueError("客户端 xiaoO 配置的 active_profile 无效")
     provider, model = (config.get(field) for field in ("provider", "model"))
     if not isinstance(provider, str) or not isinstance(model, str):
         raise ValueError("请在客户端 xiaoO 配置的 [llm] 中指定 provider 和 model")
@@ -202,15 +206,15 @@ def xiaoo_model_config():
     return f"{provider}/{model}", config
 
 
-def xiaoo_host_model_env(model):
+def xiaoo_host_model_env(model, *, mounted_store=False):
     configured, config = xiaoo_model_config()
     if model != configured:
         raise ValueError("客户端的 xiaoO 模型已变更，请刷新后重新选择")
     key_name = config.get("api_key_env")
     if key_name is not None and (not isinstance(key_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_name)):
         raise ValueError("xiaoO [llm].api_key_env 必须是环境变量名")
-    key = os.environ.get(key_name, "") if key_name else ""
-    if key_name and not key.strip():
+    key = os.environ.get(key_name, "") if key_name and not mounted_store else ""
+    if key_name and not mounted_store and not key.strip():
         raise ValueError("执行客户端进程缺少 xiaoO [llm].api_key_env 指定的密钥")
     base_url = config.get("api_base") or ""
     if base_url:
@@ -646,10 +650,12 @@ def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None, xia
         from xiaoo_agent import stage_xiaoo_profile
         local = read_json(xiaoo_config)
         prepared_profile = work / "xiaoo-profile"
-        if xiaoo_model_config()[0] != request["model"]:
+        config_path = xiaoo_config_path()
+        configured, llm = xiaoo_model_config(config_path)
+        if configured != request["model"]:
             raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
         instruction = (task / "instruction.md").read_text(encoding="utf-8")
-        stage_xiaoo_profile(local, prepared_profile, xiaoo_config_path(), instruction)
+        stage_xiaoo_profile(local, prepared_profile, config_path, instruction, llm)
         args = mounted_xiaoo_arguments(cache, task, local, prepared_profile, **platform_options)
     else:
         args = harness_arguments(cache, task, request["agent"], **platform_options)
@@ -666,7 +672,8 @@ def answer_bundle(bundle, work, run_id, prepared=False, use_host_xiaoo_model=Fal
     receipt = answer(
         source, work / "client", os.environ.get("HARBOR_MODEL_API_KEY_NAME"),
         os.environ.get("HARBOR_MODEL_BASE_URL"), harness_args,
-        xiaoo_host_model_env(request["model"]) if use_host_xiaoo_model and request["agent"] == XIAOO_AGENT else None,
+        xiaoo_host_model_env(request["model"], mounted_store=prepared and (work / "xiaoo-profile/llm_secrets.json").is_file())
+        if use_host_xiaoo_model and request["agent"] == XIAOO_AGENT else None,
         mounted=prepared and (work / "opencode-profile").is_dir(),
         prepared=read_json(work / "mirrors.json") if prepared and (work / "mirrors.json").is_file() else None,
         harbor_cli=harbor_cli,

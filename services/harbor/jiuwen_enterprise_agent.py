@@ -8,13 +8,14 @@ from pathlib import Path
 from secrets import token_hex
 import shlex
 import sqlite3
+from time import monotonic
 from uuid import UUID
 from urllib.error import HTTPError
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.options import AgentOptions
 
-from enterprise_rail.bridge import FAILURE, PROBE_COMPLETE, TOOLS, post
+from enterprise_rail.bridge import FAILURE, RELAY_VERSION, TOOLS, post
 from enterprise_rail.client_config import configuration
 
 AGENT = "jiuwenswarm-enterprise"
@@ -161,7 +162,7 @@ class JiuwenEnterprise(BaseAgent):
         if expected_agent and self.config["agentId"] != expected_agent:
             raise ValueError("所选企业 Agent 与 Benchmark 工具桥的绑定不一致")
         ready = await self.request("ready", {})
-        if ready.get("version") != 1:
+        if ready.get("version") != RELAY_VERSION:
             raise ValueError("Enterprise Harbor relay version is incompatible")
 
     async def request(self, action, data, retry=False):
@@ -205,36 +206,43 @@ class JiuwenEnterprise(BaseAgent):
                 raise RuntimeError("Enterprise Agent connection closed")
             return json.loads(line)
 
-        async def do_round(content, probe=False):
+        async def do_round():
             nonlocal verified
-            await send({"content": content})
+            await send({"content": instruction})
             final = asyncio.create_task(receive())
-
-            async def execute(request):
-                nonlocal verified
-                if probe and (request["tool"] != "read_file" or
-                              (request["args"].get("file_path") or request["args"].get("path")) != probe_path):
-                    return error(FAILURE)
-                result = await sandbox_tool(environment, request)
-                if probe:
-                    verified = result.get("data", {}).get("content") == challenge
-                return result
-
+            deadline = monotonic() + 25
             try:
                 while not final.done():
+                    if not verified and monotonic() >= deadline:
+                        raise RuntimeError("Enterprise Harbor Rail did not confirm preflight")
                     operation = (await self.request("poll", binding, retry=True))["operation"]
                     if operation is None:
                         continue
                     if operation["session"] != binding["session"] or operation["trial"] != trial:
                         raise RuntimeError("Enterprise Harbor session does not match this Trial")
-                    reply = await journal.run(operation, execute)
+                    if operation.get("probe"):
+                        if (operation["tool"] != "read_file" or operation["args"] != {"file_path": probe_path}):
+                            raise RuntimeError("Enterprise Harbor binding verification failed before dispatch")
+                        result = await sandbox_tool(environment, operation)
+                        if result.get("success") is not True or result.get("data", {}).get("content") != challenge:
+                            raise RuntimeError("Enterprise Harbor binding verification failed before dispatch")
+                        cleanup = await environment.exec(f'unlink {probe_path}', timeout_sec=8)
+                        if cleanup.return_code:
+                            raise RuntimeError("Could not remove Harbor binding verification file")
+                        reply = {"success": True}
+                    else:
+                        if not verified:
+                            raise RuntimeError("Enterprise Harbor binding verification failed before dispatch")
+                        reply = await journal.run(operation, lambda op: sandbox_tool(environment, op))
                     await self.request("complete", {**binding, "call": operation["call"], "result": reply}, retry=True)
+                    if operation.get("probe"):
+                        verified = True
                 output = await final
+                if not verified:
+                    raise RuntimeError("Enterprise Harbor Rail did not confirm preflight")
                 final_text = output.get("final", "")
                 if final_text.strip() in (FAILURE, "HARBOR_TOOL_UNAVAILABLE"):
                     raise RuntimeError(final_text.strip())
-                if probe and final_text.strip() != PROBE_COMPLETE:
-                    raise RuntimeError("Enterprise Harbor Rail did not confirm preflight")
                 if output.get("failed") or not final_text:
                     raise RuntimeError("Enterprise Agent round failed")
                 return final_text, output.get("requestId")
@@ -251,6 +259,7 @@ class JiuwenEnterprise(BaseAgent):
                     "timeout": "Enterprise session creation timed out",
                     "connection": "Enterprise session connection failed",
                     "agent_unavailable": "Enterprise Agent or model unavailable",
+                    "rail_unavailable": "Enterprise Benchmark Rail is not enabled",
                 }
                 raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
             lease = (await self.request("bind", {"session": session, "trial": trial, "probe": probe_path}))["lease"]
@@ -258,14 +267,7 @@ class JiuwenEnterprise(BaseAgent):
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)
             if probe.return_code:
                 raise RuntimeError("Could not prepare Harbor binding verification")
-            await asyncio.wait_for(do_round(f"Read {probe_path} with read_file and return its content.", probe=True), timeout=35)
-            if not verified:
-                raise RuntimeError("Enterprise Harbor binding verification failed before dispatch")
-            cleanup = await environment.exec(f'unlink {probe_path}', timeout_sec=8)
-            if cleanup.return_code:
-                raise RuntimeError("Could not remove Harbor binding verification file")
-            await self.request("activate", binding)
-            final, request_id = await do_round(instruction)
+            final, request_id = await do_round()
             reference = {"sessionId": session, "trialId": trial}
             if request_id:
                 try:

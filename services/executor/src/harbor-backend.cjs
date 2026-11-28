@@ -122,7 +122,7 @@ class HarborExecutionBackend {
         command: openCode.command, commandAgent: openCode.commandAgent,
       }
       const args = [this.script, 'answer-bundle', path.join(work, 'task.zip'), work, handle.runId, '--prepared', '--harbor-cli', runtime.cli]
-      if (this.resolveHostModel && input.agent === 'xiaoo') args.push('--use-host-xiaoo-model')
+      if (input.agent === 'xiaoo') args.push('--use-host-xiaoo-model')
       await this.runProcess(runtime.python, args, {
         signal: context.signal, killProcessGroup: true, maxOutputBytes: 65536,
         env: {
