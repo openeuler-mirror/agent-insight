@@ -85,6 +85,8 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
 
+转换进程优先使用客户端 PATH 中的 uv，并在用户的 `~/.local/bin` 中继续查找。
+
 OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮次列出该步发起的工具调用；仅调用工具的轮次会显示工具名称。Agent 根节点单独展示。
 
 上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。链路入库后，可在 Case 的「执行进度 → 客户端作答与评分」查看 Trace ID 并打开本次作答的主链路。列表、详情和复制按钮使用去掉内部前缀的运行 ID。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。已入库并关联到 Case 的旧 OpenCode 链路仍可查看。旧格式的上传和关联入口已下线。

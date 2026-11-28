@@ -4,6 +4,7 @@ const fs = require('node:fs/promises')
 const { existsSync } = require('node:fs')
 const { createHash } = require('node:crypto')
 const path = require('node:path')
+const os = require('node:os')
 
 const RETRY_INTERVAL_MS = 15_000
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000
@@ -205,7 +206,11 @@ class HarborTraceDelivery {
             'run', '--no-project', '--python', '>=3.12', '--with', 'harbor-atif2otel==0.1.1',
             'python', '-I', this.script, redacted, pending, traceId,
             ...(existsSync(timing) ? [timing] : []),
-          ], options)
+          ], {
+            ...options,
+            // Service launchers can omit uv's per-user installation directory.
+            env: { ...process.env, PATH: [process.env.PATH, path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(path.delimiter) },
+          })
         }
         await fs.rename(pending, payload)
       } catch {

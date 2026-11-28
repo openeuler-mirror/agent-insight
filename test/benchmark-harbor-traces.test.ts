@@ -94,8 +94,9 @@ test('Harbor Trace delivery resumes upload and acknowledgment across retries', a
         updates.push(progress)
       },
     },
-    runProcess: async (command: string, args: string[]) => {
+    runProcess: async (command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
       conversions++
+      assert.equal(options.env.PATH, [process.env.PATH, path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(path.delimiter))
       assert.equal(command, 'uv')
       assert.equal(args.at(-2), traceId)
       assert.deepEqual(JSON.parse(await fs.readFile(args.at(-1)!, 'utf8')), timing)
