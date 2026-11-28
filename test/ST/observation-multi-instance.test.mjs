@@ -1,0 +1,470 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, openSync } from 'node:fs';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createServer as createSocketServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const repo = fileURLToPath(new URL('../../', import.meta.url));
+const basePath = '/v1/projects/acceptance/observation';
+const token = 'observation-' + randomUUID();
+const leaseMs = 1800;
+const transactionEngine = process.env.OBS_TEST_TRANSACTIONAL ?? 'opengauss';
+const gaussPackageUrl = 'https://download.opengauss.org/archive_test/6.0.5/6.0.5B001-4k/arm/openGauss-Lite-6.0.5-openEuler20.03-aarch64.tar.gz';
+const gaussPackageSha256 = '089fbd9b6b42e464a4a160a5c25aefe4c960b39e6a5cbdb9d4ebbc776e662e66';
+
+async function listen(server) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return server.address().port;
+}
+
+async function unboundPort() {
+  const server = createSocketServer();
+  const port = await listen(server);
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function eventually(label, check, timeout = 25_000) {
+  const expires = Date.now() + timeout;
+  let last;
+  while (Date.now() < expires) {
+    try {
+      const result = await check();
+      if (result) return result;
+    } catch (error) {
+      last = error;
+    }
+    await delay(120);
+  }
+  throw new Error(label + ' did not become true', { cause: last });
+}
+
+async function bodyOf(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function json(response, status) {
+  const body = await response.json();
+  assert.equal(response.status, status, JSON.stringify(body));
+  return body;
+}
+
+function errorContract(body) {
+  assert.equal(typeof body.message, 'string');
+  assert.equal(typeof body.retryable, 'boolean');
+  for (const key of ['code', 'error_id', 'request_id']) {
+    assert.match(body[key], /^\S+$/);
+  }
+  assert.ok(!('stack' in body) && !('cause' in body));
+}
+
+function request(base, path, { body, key, origin } = {}) {
+  const headers = new Headers({ authorization: 'Bearer ' + token });
+  if (body) headers.set('content-type', 'application/json');
+  if (key) headers.set('idempotency-key', key);
+  if (origin) headers.set('x-observation-source', origin);
+  return fetch(base + basePath + path, {
+    method: body ? 'POST' : 'GET', body, headers, signal: AbortSignal.timeout(12_000),
+  });
+}
+
+function span(traceId, spanId, parentSpanId) {
+  const startNs = BigInt(Date.now()) * 1_000_000n;
+  return {
+    traceId, spanId, parentSpanId, name: 'acceptance span ' + spanId,
+    kind: 1, startTimeUnixNano: String(startNs), endTimeUnixNano: String(startNs + 1000n),
+  };
+}
+
+function packet(spans) {
+  return Buffer.from(JSON.stringify({
+    resourceSpans: [{
+      resource: { attributes: [{ key: 'service.name', value: { stringValue: 'acceptance' } }] },
+      scopeSpans: [{ scope: { name: 'acceptance' }, spans }],
+    }],
+  }));
+}
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function accept(base, key, body) {
+  const receipt = await json(await request(base, '/traces', { body, key }), 202);
+  assert.match(receipt.receiptId, /^\S+$/);
+  assert.equal(receipt.sha256.replace(/^sha256:/, ''), sha256(body));
+  return receipt;
+}
+
+async function receiptAt(base, id) {
+  return json(await request(base, '/trace-batches/' + id), 200);
+}
+
+async function waitIndexed(base, receipt) {
+  return eventually('receipt ' + receipt.receiptId + ' indexed', async () => {
+    const current = await receiptAt(base, receipt.receiptId);
+    assert.notEqual(current.state, 'failed');
+    return current.state === 'indexed' && current;
+  });
+}
+
+async function assertRaw(base, receipt, bytes) {
+  const response = await request(base, '/trace-batches/' + receipt.receiptId + '/raw');
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+}
+
+async function startProxy(t, handler) {
+  const server = createServer(async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (error) {
+      res.destroy(error);
+    }
+  });
+  const port = await listen(server);
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  return 'http://127.0.0.1:' + port;
+}
+
+async function gaussArchive(dir) {
+  const override = process.env.OBS_TEST_OPENGAUSS_ARCHIVE;
+  const path = override ? resolve(override) : join(dir, 'opengauss-lite.tgz');
+  if (!override) {
+    execFileSync('curl', ['-fLsS', '--retry', '2', '--max-time', '160', gaussPackageUrl, '-o', path],
+      { timeout: 180_000 });
+  }
+  assert.equal(sha256(await readFile(path)), gaussPackageSha256, 'installed package checksum');
+  return path;
+}
+
+function dockerProject(fixtureEnv) {
+  const name = 'observation-st-' + randomUUID().slice(0, 12);
+  return (...args) => execFileSync('docker', [
+    'compose', '--project-name', name, '-f', 'deploy/compose/observation-acceptance.yaml',
+    ...(transactionEngine === 'postgresql' ? ['--profile', 'postgresql'] : []), ...args,
+  ], { cwd: repo, env: { ...process.env, ...fixtureEnv }, encoding: 'utf8', timeout: 210_000 });
+}
+
+async function launch(t, id, env, logDir, extra = {}) {
+  const port = await unboundPort();
+  const path = join(logDir, id + '.log');
+  const file = openSync(path, 'a', 0o600);
+  const processEnv = { ...process.env, ...env, ...extra, OBS_INSTANCE_ID: id, OBS_PORT: String(port) };
+  let child;
+  try {
+    child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
+      cwd: repo, env: processEnv, detached: true, stdio: ['ignore', file, file],
+    });
+  } finally {
+    closeSync(file);
+  }
+  const signal = signalName => {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, signalName);
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  };
+  t.after(() => signal('SIGKILL'));
+  const base = 'http://127.0.0.1:' + port;
+  await eventually('API ' + id + ' health', async () => {
+    if (child.exitCode !== null) throw new Error(await readFile(path, 'utf8'));
+    return (await fetch(base + '/health', { signal: AbortSignal.timeout(1000) })).ok;
+  });
+  return { base, path, signal };
+}
+
+function assertErrorLog(log, error, instanceId) {
+  assert.ok(!log.includes(token), 'bearer token is absent from logs');
+  const line = log.split('\n').find(entry => entry.includes(error.error_id));
+  assert.ok(line, 'error_id locates a log line');
+  assert.ok(line.includes(error.code), 'log contains the matching error code');
+  assert.ok(line.includes(error.request_id), 'log contains the matching request_id');
+  assert.ok(line.includes(instanceId), 'log contains the handling instance');
+}
+
+test('Trace ingest and recovery across two API instances and real ' + transactionEngine + ' and ClickHouse',
+  { timeout: 450_000 }, async t => {
+    assert.ok(['opengauss', 'postgresql'].includes(transactionEngine));
+    const dir = await mkdtemp(join(tmpdir(), 'agent-insight-observation-st-'));
+    t.diagnostic('Evidence: ' + dir);
+    const [transactionPort, analyticalPort] = await Promise.all([unboundPort(), unboundPort()]);
+    const fixtureEnv = {
+      OBS_TEST_TRANSACTION_PORT: String(transactionPort),
+      OBS_TEST_ANALYTICAL_PORT: String(analyticalPort),
+    };
+    if (transactionEngine === 'opengauss') fixtureEnv.OBS_TEST_OPENGAUSS_ARCHIVE = await gaussArchive(dir);
+    const compose = dockerProject(fixtureEnv);
+    t.after(() => compose('down', '-v', '--timeout', '3'));
+    compose('up', '-d', '--wait', '--wait-timeout', '135', transactionEngine, 'clickhouse');
+    const clickHouse = 'http://127.0.0.1:' + analyticalPort;
+    const env = {
+      OBS_DATABASE_URL: transactionEngine === 'opengauss'
+        ? 'postgres://obs_test:AcceptanceOnly9-@127.0.0.1:' + transactionPort + '/observation'
+        : 'postgres://omm@127.0.0.1:' + transactionPort + '/postgres',
+      OBS_CLICKHOUSE_URL: clickHouse,
+      OBS_CLICKHOUSE_DATABASE: 'default',
+      OBS_CLICKHOUSE_USER: '',
+      OBS_CLICKHOUSE_PASSWORD: '',
+      OBS_ARTIFACT_DIRECTORY: join(dir, 'artifacts'),
+      OBS_TOKEN: token,
+      OBS_PROJECT_ID: 'acceptance',
+      OBS_LEASE_MS: String(leaseMs),
+      OBS_LOG_DIRECTORY: '',
+      OBS_LOG_LEVEL: 'warn',
+      OBS_HOST: '127.0.0.1',
+    };
+    execFileSync('npm', ['run', 'observation:migrate'], {
+      cwd: repo, env: { ...process.env, ...env }, timeout: 40_000,
+    });
+    const apiA = await launch(t, 'instance-a', env, dir);
+    const apiB = await launch(t, 'instance-b', env, dir);
+
+    await t.test('lost response, exact retry, split spans, and file bytes through either API', async () => {
+      let upstreamReceipt;
+      const lostResponse = await startProxy(t, async (req, res) => {
+        const body = await bodyOf(req);
+        const upstream = await fetch(apiA.base + req.url, { method: 'POST', headers: req.headers, body });
+        upstreamReceipt = await json(upstream, 202);
+        res.destroy();
+      });
+      const id = '1'.repeat(32);
+      const root = span(id, 'a'.repeat(16));
+      const child = span(id, 'b'.repeat(16), root.spanId);
+      const rootBytes = packet([root]);
+      await assert.rejects(request(lostResponse, '/traces', { body: rootBytes, key: 'split-root' }));
+      assert.ok(upstreamReceipt, 'A returned a durable receipt before response was dropped');
+      const retried = await accept(apiB.base, 'split-root', rootBytes);
+      assert.equal(retried.receiptId, upstreamReceipt.receiptId);
+      const collision = await json(await request(apiB.base, '/traces', { body: packet([child]), key: 'split-root' }), 409);
+      errorContract(collision);
+      const childReceipt = await accept(apiB.base, 'split-child', packet([child]));
+      await waitIndexed(apiA.base, retried);
+      await waitIndexed(apiB.base, childReceipt);
+      await assertRaw(apiB.base, retried, rootBytes);
+      const first = await json(await request(apiA.base, '/traces/' + id), 200);
+      assert.deepEqual(await json(await request(apiB.base, '/traces/' + id), 200), first);
+      assert.deepEqual(first.spans.map(s => [s.spanId, s.parentSpanId || null]).sort(), [
+        [root.spanId, null], [child.spanId, root.spanId],
+      ]);
+      const denied = await fetch(apiB.base + basePath.replace('acceptance', 'other') + '/traces/' + id,
+        { headers: { authorization: 'Bearer ' + token } });
+      assert.ok([403, 404].includes(denied.status));
+      errorContract(await denied.json());
+      const deniedRaw = await fetch(apiB.base + basePath.replace('acceptance', 'other') +
+        '/trace-batches/' + retried.receiptId + '/raw', { headers: { authorization: 'Bearer ' + token } });
+      assert.ok([403, 404].includes(deniedRaw.status));
+      errorContract(await deniedRaw.json());
+    });
+
+    await t.test('safe error response joins protected log by error and request IDs', async () => {
+      const privateText = 'fixture-raw-prompt-' + randomUUID();
+      const raw = Buffer.from('{"raw":"' + privateText);
+      const error = await json(await request(apiA.base, '/traces/imports', { body: raw }), 400);
+      errorContract(error);
+      const log = await eventually('request error logged', async () => {
+        const contents = await readFile(apiA.path, 'utf8');
+        return contents.includes(error.error_id) && contents;
+      });
+      assertErrorLog(log, error, 'instance-a');
+      assert.ok(!log.includes(privateText), 'raw request is absent from logs');
+      assert.ok(!log.includes('Trace batch accepted'), 'default warn mode omits info records');
+    });
+
+    await t.test('Trace bundle imports on A and can be read on B', async () => {
+      const timestamp = new Date().toISOString();
+      const rootExecutionId = 'acceptance-file-root';
+      const raw = Buffer.from(JSON.stringify({
+        format: 'agent-insight.trace-bundle', version: 1, rootExecutionId,
+        executions: [
+          { execution: { id: rootExecutionId, timestamp, query: 'acceptance file root' }, session: null },
+          { execution: { id: 'acceptance-file-child', parentExecutionId: rootExecutionId, timestamp }, session: null },
+        ],
+      }));
+      const imported = await json(await request(apiA.base, '/traces/imports', { body: raw }), 201);
+      assert.equal(imported.executionCount, 2);
+      assert.equal(imported.subagentCount, 1);
+      const detail = await json(await request(apiB.base, '/traces/' + imported.rootExecutionId), 200);
+      assert.equal(detail.spans.length, 2);
+      const root = detail.spans.find(item => !item.parentSpanId);
+      assert.ok(root);
+      const child = detail.spans.find(item => item.parentSpanId === root.spanId);
+      assert.ok(child);
+      const listed = await json(await request(apiB.base, '/traces'), 200);
+      assert.ok(listed.items.some(item => item.traceId === imported.rootExecutionId));
+    });
+
+    await t.test('failure on the second statement rolls back the first receipt write', async () => {
+      const db = new pg.Client({ connectionString: env.OBS_DATABASE_URL, connectionTimeoutMillis: 2500 });
+      await db.connect();
+      const id = '5'.repeat(32);
+      const bytes = packet([span(id, 'd'.repeat(16))]);
+      try {
+        await db.query(
+          "ALTER TABLE observation_trace_batches ADD CONSTRAINT test_reject_trace CHECK (trace_id <> '" + id + "')",
+        );
+        try {
+          const rejected = await json(await request(apiA.base, '/traces', { body: bytes, key: 'atomic-rollback' }), 503);
+          errorContract(rejected);
+          const queryResult = await db.query('SELECT COUNT(*) AS count FROM observation_batches WHERE receipt_key = $1',
+            ['atomic-rollback']);
+          assert.equal(Number(queryResult.rows[0].count), 0);
+        } finally {
+          await db.query('ALTER TABLE observation_trace_batches DROP CONSTRAINT test_reject_trace');
+        }
+        const receipt = await accept(apiB.base, 'atomic-rollback', bytes);
+        await waitIndexed(apiB.base, receipt);
+      } finally {
+        await db.end();
+      }
+    });
+
+    await t.test('a held row lock does not block acceptance of another receipt', async () => {
+      const { Client } = await import('pg');
+      const originalId = '6'.repeat(32);
+      const original = await accept(apiA.base, 'hold-one-receipt', packet([span(originalId, 'a'.repeat(16))]));
+      await waitIndexed(apiA.base, original);
+      const db = new Client({ connectionString: env.OBS_DATABASE_URL });
+      await db.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query('SELECT receipt_id FROM observation_batches WHERE receipt_id=$1 FOR UPDATE', [original.receiptId]);
+        const anotherId = '7'.repeat(32);
+        const another = await accept(apiB.base, 'independent-receipt', packet([span(anotherId, 'b'.repeat(16))]));
+        await waitIndexed(apiB.base, another);
+      } finally {
+        await db.query('ROLLBACK').finally(() => db.end());
+      }
+    });
+
+    await t.test('ClickHouse unavailable, durable acceptance, and takeover after killing A', async () => {
+      apiB.signal('SIGSTOP');
+      compose('stop', '-t', '2', 'clickhouse');
+      const id = '2'.repeat(32);
+      const bytes = packet([span(id, 'a'.repeat(16))]);
+      const receipt = await accept(apiA.base, 'analytics-outage', bytes);
+      assert.equal((await receiptAt(apiA.base, receipt.receiptId)).state, 'accepted');
+      await assertRaw(apiA.base, receipt, bytes);
+      const pending = await json(await request(apiA.base, '/traces/' + id), 409);
+      assert.equal(pending.code, 'TRACE_INDEXING');
+      const erroredReceipt = await eventually('worker recorded retryable ClickHouse error', async () => {
+        const stored = await receiptAt(apiA.base, receipt.receiptId);
+        assert.equal(stored.state, 'accepted');
+        return stored.errorId && stored;
+      });
+      const logLine = (await readFile(apiA.path, 'utf8')).split('\n').find(line => line.includes(erroredReceipt.errorId));
+      assert.ok(logLine?.includes('TRACE_ANALYTICAL_UNAVAILABLE') && logLine.includes(receipt.receiptId));
+      apiA.signal('SIGKILL');
+      compose('up', '-d', '--wait', '--wait-timeout', '40', 'clickhouse');
+      apiB.signal('SIGCONT');
+      await waitIndexed(apiB.base, receipt);
+      await assertRaw(apiB.base, receipt, bytes);
+      const detail = await json(await request(apiB.base, '/traces/' + id), 200);
+      assert.equal(detail.spans.length, 1);
+    });
+
+    await t.test('old worker cannot publish after a newer worker takes its expired lease', async () => {
+      let finishInsert;
+      const firstInsertHeld = new Promise(resolve => { finishInsert = resolve; });
+      let acknowledge;
+      const release = new Promise(resolve => { acknowledge = resolve; });
+      let held = false;
+      const delayedAnalytics = await startProxy(t, async (req, res) => {
+        const body = await bodyOf(req);
+        const target = new URL(req.url, clickHouse);
+        const headers = new Headers(req.headers);
+        headers.delete('host');
+        const query = target.searchParams.get('query') || body.toString('utf8', 0, 250);
+        const upstream = await fetch(target, {
+          method: req.method, headers,
+          body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
+        });
+        const original = Buffer.from(await upstream.arrayBuffer());
+        if (!held && upstream.ok && /^\s*INSERT\b/i.test(query)) {
+          held = true;
+          finishInsert();
+          await release;
+        }
+        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'text/plain' });
+        res.end(original);
+      });
+      apiB.signal('SIGSTOP');
+      const delayed = await launch(t, 'stalled-a', env, dir, { OBS_CLICKHOUSE_URL: delayedAnalytics });
+      try {
+        const id = '3'.repeat(32);
+        const root = span(id, '1'.padStart(16, '0'));
+        const children = Array.from({ length: 1000 }, (_, index) =>
+          span(id, (index + 2).toString(16).padStart(16, '0'), root.spanId));
+        const receipt = await accept(delayed.base, 'stale-fence', packet([root, ...children]));
+        await Promise.race([firstInsertHeld, delay(12_000, undefined, { ref: false }).then(() => {
+          assert.fail('first ClickHouse insert did not reach the real engine');
+        })]);
+        assert.equal((await receiptAt(delayed.base, receipt.receiptId)).state, 'accepted');
+        assert.equal((await request(delayed.base, '/traces/' + id)).status, 409);
+        delayed.signal('SIGSTOP');
+        await delay(leaseMs * 2);
+        apiB.signal('SIGCONT');
+        await waitIndexed(apiB.base, receipt);
+        acknowledge();
+        delayed.signal('SIGCONT');
+        await eventually('old lease rejected', async () => (await readFile(delayed.path, 'utf8')).includes('TRACE_STALE_LEASE'));
+        const detail = await json(await request(apiB.base, '/traces/' + id), 200);
+        assert.equal(new Set(detail.spans.map(s => s.spanId)).size, 1001);
+        assert.equal(detail.spans.length, 1001);
+      } finally {
+        acknowledge();
+        delayed.signal('SIGCONT');
+        apiB.signal('SIGCONT');
+      }
+    });
+
+    await t.test('transaction outage refuses acknowledgement and the same submission succeeds after restart', async () => {
+      const { Client } = await import('pg');
+      const blocker = new Client({ connectionString: env.OBS_DATABASE_URL });
+      const monitor = new Client({ connectionString: env.OBS_DATABASE_URL });
+      blocker.on('error', () => {});
+      monitor.on('error', () => {});
+      await Promise.all([blocker.connect(), monitor.connect()]);
+      const id = '4'.repeat(32);
+      const bytes = packet([span(id, 'd'.repeat(16))]);
+      let failed;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('LOCK TABLE observation_batches IN ACCESS EXCLUSIVE MODE');
+        const inFlight = request(apiB.base, '/traces', { body: bytes, key: 'tx-outage' });
+        void inFlight.catch(() => {});
+        await eventually('accept is active on the database connection when the engine stops', async () => {
+          const active = await monitor.query("SELECT count(*) AS count FROM pg_stat_activity WHERE state='active' AND query LIKE 'INSERT INTO observation_batches%'");
+          return Number(active.rows[0].count) > 0;
+        }, 6_000);
+        compose('stop', '-t', '2', transactionEngine);
+        failed = await json(await inFlight, 503);
+      } finally {
+        await Promise.all([blocker.end(), monitor.end()]);
+      }
+      errorContract(failed);
+      assert.equal(failed.retryable, true);
+      compose('up', '-d', '--wait', '--wait-timeout', '45', transactionEngine);
+      const receipt = await eventually('transaction engine available to B', () => accept(apiB.base, 'tx-outage', bytes));
+      await waitIndexed(apiB.base, receipt);
+      await assertRaw(apiB.base, receipt, bytes);
+    });
+  });

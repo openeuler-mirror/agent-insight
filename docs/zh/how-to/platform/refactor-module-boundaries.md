@@ -51,3 +51,13 @@
 ```sh
 tsc -p tsconfig.contracts.json
 ```
+
+### 运行首轮观测验收
+
+根目录执行 `npm ci` 后，使用 `npm run check:types` 和 `npm test` 检查服务与基础能力。前端有独立的安装、构建和启动步骤，见[前端说明](../../../../apps/web/README.md)。
+
+`node --test test/ST/observation-multi-instance.test.mjs` 会通过 Docker Compose 启动隔离的 openGauss Lite（ARM64）和 ClickHouse、建立验证表，并启动两个平台进程。测试中断的是本次创建的实例与数据库。成功后可在输出的临时目录核对每个实例的日志。离线验收可用 `OBS_TEST_OPENGAUSS_ARCHIVE` 指定与测试校验值一致的 Lite 包。设置 `OBS_TEST_TRANSACTIONAL=postgresql` 可额外运行 PostgreSQL 版本。
+
+独立启动时，先配置 `OBS_DATABASE_URL`、`OBS_CLICKHOUSE_URL` 和可选的 `OBS_CLICKHOUSE_DATABASE`，再通过 `npm run observation:migrate` 初始化首轮观测表。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，分别设置 `OBS_PORT`、`OBS_INSTANCE_ID`。两边的 `OBS_PROJECT_ID`、`OBS_TOKEN` 保持一致。用 `npm run observation:start` 启动。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
+
+已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation.openapi.json)。

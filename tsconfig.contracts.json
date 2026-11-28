@@ -4,12 +4,13 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022", "DOM"],
-    "types": [],
+    "types": ["node"],
     "strict": true,
     "noEmit": true
   },
   "include": [
     "packages/core/**/*.ts",
+    "apps/server/src/**/*.ts",
     "design/platform/frontend-backend-separation/*.d.ts",
     "test/UT/**/*.types.ts"
   ]

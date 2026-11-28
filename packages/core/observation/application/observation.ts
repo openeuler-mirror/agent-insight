@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { ErrorReporter } from '../../foundation/common/errors/app-error';
+import type { ErrorCategory } from '../../foundation/common/errors/error-code';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
+import type { Logger } from '../../foundation/common/logging/logger';
+import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
+import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
+import type { ObservationService, ObservationSpan } from '../trace-service';
+import type { BatchRow, ObservationOperations } from './storage-operations';
+import { parseOtlp, parseTraceImport } from './trace-input';
+
+export function observationError(code: string, category: ErrorCategory, safeMessage: string, retryable = false, cause?: unknown) {
+  return new ApplicationError({ code, category, safeMessage, retryable }, { cause });
+}
+
+async function untilStored<T>(action: () => Promise<T>, code = 'TRACE_STORAGE_UNAVAILABLE'): Promise<T> {
+  try {
+    return await action();
+  } catch (cause) {
+    if (cause instanceof ApplicationError) throw cause;
+    throw observationError(code, 'unavailable', '观测存储暂时不可用。请稍后重试。', true, cause);
+  }
+}
+
+function hash(bytes: Uint8Array) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function decode(raw: Uint8Array, format: BatchRow['source'], digest: string) {
+  try {
+    const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+    return format === 'otlp' ? { spans: parseOtlp(payload), summary: undefined } : parseTraceImport(payload, digest);
+  } catch (cause) {
+    throw format === 'bundle'
+      ? observationError('TRACE_INVALID_FORMAT', 'invalid-input', 'Trace 文件格式错误。请选择有效的 Trace 导出文件。', false, cause)
+      : observationError('TRACE_INVALID_OTLP', 'invalid-input', 'OTLP 数据格式错误。', false, cause);
+  }
+}
+
+function publicReceipt(row: BatchRow) {
+  return { receiptId: row.receipt_id, state: row.state, sha256: row.content_digest, errorId: row.error_id ?? undefined };
+}
+
+function summarize(traceId: string, spans: readonly ObservationSpan[], revision: string) {
+  const first = spans.reduce<ObservationSpan | undefined>((earliest, span) =>
+    !earliest || BigInt(span.startTimeUnixNano) < BigInt(earliest.startTimeUnixNano) ? span : earliest, undefined);
+  const timestamp = new Date(Number(BigInt(first?.startTimeUnixNano ?? 0) / 1000000n)).toISOString();
+  const root = spans.find(span => !span.parentSpanId) ?? first;
+  return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
+    name: root?.name ?? traceId, status: 'success' as const, rootSpanId: root?.spanId };
+}
+
+export function createObservation(
+  transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
+  artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
+): ObservationService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
+  async function readArtifact(context: WorkspaceContext, row: BatchRow) {
+    const ref = JSON.parse(row.artifact_ref) as ArtifactRef;
+    const body = await untilStored(async () => {
+      const stream = await artifacts.read(context, ref);
+      const chunks = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      return Buffer.concat(chunks);
+    }, 'TRACE_ARTIFACT_UNAVAILABLE');
+    if (hash(body) !== row.content_digest) {
+      throw observationError('TRACE_ARTIFACT_DAMAGED', 'internal', 'Trace 原始数据校验失败。');
+    }
+    return body;
+  }
+
+  async function accept(context: WorkspaceContext, bytes: Uint8Array, source: BatchRow['source'], key?: string) {
+    const digest = hash(bytes);
+    const decoded = decode(bytes, source, digest);
+    async function* content() { yield bytes; }
+    const raw = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
+    const row = await untilStored(() => transactional.transaction('observation.accept', context, {
+      receiptId: randomUUID(), source, key: key ?? digest, raw, traceIds: [...new Set(decoded.spans.map(span => span.traceId))],
+    }));
+    logger.log('info', 'Trace batch accepted', { requestId: context.requestId, instanceId, module: 'observation', jobId: row.receipt_id });
+    return { receipt: publicReceipt(row), summary: decoded.summary };
+  }
+
+  async function getReceipt(context: WorkspaceContext, id: string) {
+    const row = await untilStored(() => transactional.read('observation.receipt', context, { id }));
+    if (!row) throw observationError('TRACE_RECEIPT_NOT_FOUND', 'not-found', '未找到该上报回执。');
+    return row;
+  }
+
+  async function getDetail(context: WorkspaceContext, traceId: string) {
+    const batches = await untilStored(() => transactional.read('observation.trace-batches', context, { traceId }));
+    if (!batches.length) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
+    const receiptIds = batches.filter(batch => batch.state === 'indexed').map(batch => batch.receipt_id);
+    if (!receiptIds.length) {
+      if (batches.every(batch => batch.state === 'failed')) {
+        throw observationError('TRACE_INDEX_FAILED', 'internal', 'Trace 索引未完成。');
+      }
+      throw observationError('TRACE_INDEXING', 'conflict', 'Trace 已受理，正在建立索引。', true);
+    }
+    const spans = await untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE');
+    const summary = summarize(traceId, spans, receiptIds.at(-1)!);
+    return { ...summary, trace: summary, spans, interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
+  }
+
+  async function list(context: WorkspaceContext, after: string, limit: number) {
+    const batches = await untilStored(() => transactional.read('observation.list', context, { after, limit: limit + 1 }));
+    const groups = new Map<string, string[]>();
+    for (const row of batches) {
+      const ids = groups.get(row.trace_id) ?? [];
+      ids.push(row.receipt_id);
+      groups.set(row.trace_id, ids);
+    }
+    const traceIds = [...groups.keys()].slice(0, limit);
+    const receiptIds = [...new Set(traceIds.flatMap(id => groups.get(id)!))];
+    const spans = await untilStored(() => analytical.query('observation.read-spans', context, { traceIds, receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE');
+    const byTrace = new Map<string, ObservationSpan[]>();
+    for (const span of spans) {
+      const group = byTrace.get(span.traceId) ?? [];
+      group.push(span);
+      byTrace.set(span.traceId, group);
+    }
+    return { items: traceIds.map(id => summarize(id, byTrace.get(id) ?? [], groups.get(id)!.at(-1)!)),
+      nextCursor: groups.size > limit ? traceIds.at(-1) : undefined };
+  }
+
+  async function workOnce(context: WorkspaceContext) {
+    const token = randomUUID();
+    const batch = await transactional.transaction('observation.claim', context, { token, leaseMs });
+    if (!batch) return false;
+    const fields = { requestId: context.requestId, module: 'observation', instanceId, jobId: batch.receipt_id };
+    const identity = { id: batch.receipt_id, token };
+    const renew = () => transactional.transaction('observation.renew', context, { ...identity, leaseMs });
+    let leaseLost = false;
+    let renewal: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      if (renewal || leaseLost) return;
+      renewal = renew().then(active => { leaseLost = !active; }, () => { leaseLost = true; })
+        .finally(() => { renewal = undefined; });
+    }, Math.floor(leaseMs / 3));
+    let result: { errorId?: string; retryMs?: number } = {};
+    try {
+      const raw = await readArtifact(context, batch);
+      const decoded = decode(raw, batch.source, batch.content_digest);
+      await untilStored(() => analytical.append('observation.project-spans', context, {
+        spans: decoded.spans, receiptId: batch.receipt_id, sequenceId: batch.sequence_id,
+      }), 'TRACE_ANALYTICAL_UNAVAILABLE');
+    } catch (error) {
+      const { response } = errors.capture(error, fields);
+      result = { errorId: response.error_id, retryMs: response.retryable ? Math.min(30_000, 500 * 2 ** Math.min(batch.attempts, 6)) : undefined };
+    } finally {
+      clearInterval(timer);
+      await renewal;
+    }
+    const finished = !leaseLost && await transactional.transaction('observation.finish', context, { ...identity, ...result });
+    if (!finished) {
+      logger.log('warn', 'Trace batch completion discarded after lease expiry', { ...fields, code: 'TRACE_STALE_LEASE' });
+    }
+    return true;
+  }
+
+  return {
+    async acceptOtlp(context, content, key) {
+      return (await accept(context, content, 'otlp', key)).receipt;
+    },
+    async importTrace(context, content) {
+      const result = await accept(context, content, 'bundle');
+      const deadline = Date.now() + 6_000;
+      while (Date.now() < deadline) {
+        const receipt = await getReceipt(context, result.receipt.receiptId);
+        if (receipt.state === 'indexed') return result.summary!;
+        if (receipt.state === 'failed') throw observationError('TRACE_INDEX_FAILED', 'internal', 'Trace 索引未完成。');
+        await delay(100, undefined, { signal: context.signal });
+      }
+      throw observationError('TRACE_IMPORT_PENDING', 'unavailable', '文件已保存，索引尚未完成。可以用同一文件重试。', true);
+    },
+    listTraces(context, { cursor, limit }) { return list(context, cursor, limit); },
+    getTraceDetail: getDetail,
+    workOnce,
+    async getReceipt(context, id) { return publicReceipt(await getReceipt(context, id)); },
+    async getRaw(context, id) { return readArtifact(context, await getReceipt(context, id)); },
+  };
+}

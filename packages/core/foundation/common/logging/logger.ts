@@ -1,5 +1,3 @@
-import type { LogValue } from './redaction';
-
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogFields {
@@ -13,5 +11,6 @@ export interface LogFields {
 }
 
 export interface Logger {
-  log(level: LogLevel, message: string, fields: LogFields, details?: Readonly<Record<string, LogValue>>): void;
+  /** Use a fixed event message and pass dynamic data through the redactor. */
+  log(level: LogLevel, message: string, fields: LogFields, details?: unknown): void;
 }

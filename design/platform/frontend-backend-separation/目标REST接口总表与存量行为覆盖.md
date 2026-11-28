@@ -45,6 +45,8 @@
 
 <details><summary>1 · 观测：采集器怎样上报 Trace？</summary>
 
+首轮实际实现及参数以[观测 REST 契约](../../../apps/server/rest-interfaces/observation.openapi.json)为准。本期接收未压缩 OTLP JSON，回执和索引进度分开查询。
+
 **采集器上报 · 新版接口**
 
 **POST** `/v1/projects/{projectId}/observation/traces`
@@ -538,7 +540,7 @@ flowchart LR
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/session` | `GET /api/observe/session` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/fault/page.tsx#L637) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/session/route.ts#L167) | 迁移路径，保留业务行为 |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/task-stats` | `GET /api/observe/task-stats` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/task-stats/route.ts#L22) | 迁移路径，保留业务行为 |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/traces/export` | `GET /api/observe/traces/export` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/traces/export/route.ts#L27) | 迁移路径，保留业务行为 |
-| 页面/平台 · 观测 | `POST /v1/projects/{projectId}/observation/traces/import` | `POST /api/observe/traces/import` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L951) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/traces/import/route.ts#L25) | 迁移路径，保留业务行为 |
+| 页面/平台 · 观测 | `POST /v1/projects/{projectId}/observation/traces/imports` | `POST /api/observe/traces/import` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L951) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/traces/import/route.ts#L25) | 迁移路径，保留业务行为 |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/version-analysis/compare` | `GET /api/observe/version-analysis/compare` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/version-analysis/page.tsx#L366) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/version-analysis/compare/route.ts#L31) | 迁移路径，保留业务行为 |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/version-analysis/tags/{tagId}/traces` | `GET /api/observe/version-analysis/tags/[tagId]/traces` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/version-analysis/page.tsx#L408) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/version-analysis/tags/%5BtagId%5D/traces/route.ts#L33) | 迁移路径，保留业务行为 |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/tags` | `GET /api/tags` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L606) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/tags/route.ts#L31) | 迁移路径，保留业务行为 |

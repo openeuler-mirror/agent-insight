@@ -1,4 +1,4 @@
-import type { CallContext } from '../foundation/common/context/call-context';
+import type { CallContext, WorkspaceContext } from '../foundation/common/context/call-context';
 import type { ArtifactRef } from '../foundation/common/shared-interfaces/artifact-ref';
 import type { Page, PageRequest } from '../foundation/common/shared-interfaces/pagination';
 
@@ -83,6 +83,32 @@ export interface TraceImportResult {
 export interface TraceTransferService {
   importTrace(context: CallContext, content: Uint8Array): Promise<TraceImportResult>;
   exportTrace(context: CallContext, traceId: string): Promise<Uint8Array>;
+}
+
+export interface TraceBatchReceipt {
+  readonly receiptId: string;
+  readonly state: 'accepted' | 'indexed' | 'failed';
+  readonly sha256: string;
+  readonly errorId?: string;
+}
+
+export interface ObservationTraceSummary extends TraceSummary {
+  readonly traceId: string;
+  readonly startedAt: string;
+  readonly name: string;
+}
+
+export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDetail {
+  readonly spans: readonly ObservationSpan[];
+}
+
+export interface ObservationService {
+  acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string): Promise<TraceBatchReceipt>;
+  getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
+  getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
+  importTrace(context: WorkspaceContext, content: Uint8Array): Promise<TraceImportResult>;
+  getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
+  listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }
 
 export interface TraceTagService {

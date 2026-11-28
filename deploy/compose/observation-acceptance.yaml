@@ -1,0 +1,50 @@
+services:
+  opengauss:
+    image: swr.cn-south-1.myhuaweicloud.com/opengauss/arm/opengauss:5.0.1
+    platform: linux/arm64
+    entrypoint: ["/bin/bash", "/acceptance/opengauss.sh"]
+    ports:
+      - "127.0.0.1:${OBS_TEST_TRANSACTION_PORT:-}:5432"
+    volumes:
+      - ./opengauss-acceptance.sh:/acceptance/opengauss.sh:ro
+      - ${OBS_TEST_OPENGAUSS_ARCHIVE:-/dev/null}:/acceptance/opengauss-lite.tgz:ro
+      - gauss-data:/gauss-data
+    shm_size: 512m
+    healthcheck:
+      test: [CMD-SHELL, 'exec gosu omm env LD_LIBRARY_PATH=/acceptance-gauss/lib:/acceptance-gauss/dependency /acceptance-gauss/bin/gsql -p 5432 -d observation -tAc "SELECT 1"']
+      interval: 2s
+      timeout: 4s
+      retries: 45
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    ports:
+      - "127.0.0.1:${OBS_TEST_ANALYTICAL_PORT:-}:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: [CMD, wget, --spider, -q, "http://127.0.0.1:8123/ping"]
+      interval: 2s
+      timeout: 4s
+      retries: 45
+  postgresql:
+    profiles: ["postgresql"]
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: omm
+    ports:
+      - "127.0.0.1:${OBS_TEST_TRANSACTION_PORT:-}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, omm, -d, postgres]
+      interval: 2s
+      timeout: 4s
+      retries: 45
+
+volumes:
+  gauss-data:
+  clickhouse-data:
+  postgres-data:
