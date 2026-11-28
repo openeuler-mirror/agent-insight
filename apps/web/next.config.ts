@@ -1,0 +1,12 @@
+import path from 'node:path';
+import type { NextConfig } from 'next';
+
+const apiUrl = process.env.AGENT_INSIGHT_API_URL ?? 'http://127.0.0.1:4310';
+const config: NextConfig = {
+  poweredByHeader: false,
+  turbopack: { root: path.resolve(__dirname, '../..') },
+  async rewrites() {
+    return [{ source: '/v1/:path*', destination: `${apiUrl.replace(/\/$/, '')}/v1/:path*` }];
+  },
+};
+export default config;
