@@ -19,10 +19,10 @@ import uuid
 from urllib.parse import urlsplit
 
 if __package__:
-    from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, read_only_mount
+    from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
 else:
-    from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, read_only_mount
+    from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
 
 
@@ -179,9 +179,13 @@ def checked_answer_request(request_dir):
     return request, public
 
 
-def xiaoo_model_config():
+def xiaoo_config_path():
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    path = Path(os.environ.get("XIAOO_CONFIG") or config_home / "xiaoo" / "config.toml").expanduser()
+    return Path(os.environ.get("XIAOO_CONFIG") or config_home / "xiaoo" / "config.toml").expanduser()
+
+
+def xiaoo_model_config():
+    path = xiaoo_config_path()
     try:
         with path.open("rb") as stream:
             config = tomllib.load(stream).get("llm", {})
@@ -418,6 +422,15 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
             "plugins": report["plugins"],
             "mcp": report["mcp"],
         }
+    if agent == "jiuwenswarm":
+        kwargs = result["config"]["agent"]["kwargs"]
+        receipt["harness"] = {"agent": "main_agent", "version": result["agent_info"]["version"],
+                              "runtimeSource": kwargs["runtime_source"]}
+    if agent == XIAOO_AGENT and any(arg.startswith("binary_source=") for arg in harness_args):
+        inventory = trial / "agent/xiaoo-runtime.json"
+        if not inventory.is_file() or inventory.is_symlink() or inventory.stat().st_size > 32 * 1024:
+            raise ValueError("xiaoO 挂载运行记录缺失")
+        receipt["harness"] = read_json(inventory)
     write_json(run / "run.json", receipt)
     return receipt
 
@@ -435,6 +448,20 @@ def matches_agent(result, request):
             (name == OPENCODE_MOUNTED_IMPORT and not import_path)
             or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
         )
+    if dispatched_agent == "jiuwenswarm":
+        kwargs = config.get("kwargs", {})
+        if "runtime_source" in kwargs and (kwargs["runtime_source"] not in {"linux-cache", "client-installation"}
+                or kwargs.get("version") != (result.get("agent_info") or {}).get("version")):
+            return False
+    if dispatched_agent == XIAOO_AGENT:
+        kwargs = config.get("kwargs", {})
+        if kwargs.get("binary_source") and (
+            kwargs["binary_source"] not in ("client-installation", "linux-release")
+            or kwargs.get("native_agent") != "defaultagent"
+            or not re.fullmatch(r"[0-9a-f]{64}", str(kwargs.get("binary_sha256")))
+            or (result.get("agent_info") or {}).get("version") != kwargs.get("version")
+        ):
+            return False
     custom_import = CUSTOM_AGENTS.get(dispatched_agent)
     if not custom_import:
         return name == request["agent"] and not import_path
@@ -503,6 +530,14 @@ def receive(store, run_id, client_run):
                 or not matches_agent(result, request)
                 or not (result.get("agent_execution") or {}).get("finished_at")):
             raise ValueError("Unexpected source trial, agent or artifact configuration")
+        if request["agent"] == XIAOO_AGENT:
+            kwargs = result["config"]["agent"].get("kwargs", {})
+            if kwargs.get("binary_source"):
+                details = receipt.get("harness", {})
+                expected = {"version": kwargs.get("version"), "agent": kwargs.get("native_agent"),
+                            "binarySource": kwargs["binary_source"], "binarySha256": kwargs.get("binary_sha256")}
+                if not isinstance(details, dict) or any(details.get(key) != value for key, value in expected.items()):
+                    raise ValueError("xiaoO 挂载回执与 Trial 不一致")
         rewards = trial_rewards(result)
         failure = verified_dependency_timeout(request, archive, rewards)
         write_json(staged / "run.json", receipt)
@@ -589,7 +624,7 @@ def stage_answer_bundle(bundle, work, run_id):
     return source
 
 
-def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None):
+def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None, xiaoo_config=None):
     source = stage_answer_bundle(bundle, work, run_id)
     request, task = checked_answer_request(source)
     if request["agent"].startswith("opencode-host.") and not opencode_config:
@@ -605,6 +640,16 @@ def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None):
         instruction = (task / "instruction.md").read_text(encoding="utf-8")
         stage_opencode_profile(local, prepared_profile, instruction)
         args = mounted_opencode_arguments(cache, task, local, prepared_profile, **platform_options)
+    elif xiaoo_config:
+        if request["agent"] != XIAOO_AGENT:
+            raise ValueError("xiaoO 挂载配置与派题不一致")
+        from xiaoo_agent import stage_xiaoo_profile
+        local = read_json(xiaoo_config)
+        prepared_profile = work / "xiaoo-profile"
+        if xiaoo_model_config()[0] != request["model"]:
+            raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
+        stage_xiaoo_profile(local, prepared_profile, xiaoo_config_path())
+        args = mounted_xiaoo_arguments(cache, task, local, prepared_profile, **platform_options)
     else:
         args = harness_arguments(cache, task, request["agent"], **platform_options)
     write_json(work / "harness.json", args)
@@ -668,6 +713,7 @@ def main():
         command.add_argument("run_id")
     prepare_bundle.add_argument("--harness-cache", required=True, type=Path)
     prepare_bundle.add_argument("--opencode-config", type=Path)
+    prepare_bundle.add_argument("--xiaoo-config", type=Path)
     client_bundle.add_argument("--prepared", action="store_true")
     client_bundle.add_argument("--use-host-xiaoo-model", action="store_true")
     incoming = commands.add_parser("receive-bundle")
@@ -686,7 +732,7 @@ def main():
     elif args.command == "dispatch-bundle":
         outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key)
     elif args.command == "prepare-answer":
-        prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config)
+        prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config, args.xiaoo_config)
         return
     elif args.command == "answer-bundle":
         outcome = answer_bundle(args.bundle, args.work, args.run_id, args.prepared, args.use_host_xiaoo_model)

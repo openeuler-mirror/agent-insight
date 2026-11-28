@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -90,10 +91,13 @@ def run(instruction, trace_path):
         receiver = Thread(target=server.serve_forever, daemon=True)
         receiver.start()
         try:
+            profile = Path("/opt/insight-jiuwen-profile")
+            shutil.copytree(profile, data_dir, dirs_exist_ok=True)
             env = {
                 **os.environ,
                 "JIUWENSWARM_DATA_DIR": data_dir,
-                "EXTENSION_DIRS": str(Path(__file__).parent / "extensions"),
+                "EXTENSION_DIRS": ";".join(map(str, [Path(__file__).parent / "extensions",
+                    Path(data_dir) / "extensions", *sorted(Path(data_dir).glob("extra-extensions-*"))])),
                 "OTEL_ENABLED": "true",
                 "AGENT_INSIGHT_OTLP_PROTOCOL": "http",
                 "AGENT_INSIGHT_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
@@ -106,6 +110,37 @@ def run(instruction, trace_path):
                 [sys.executable, "-c", "from jiuwenswarm.common.utils import init_user_workspace; init_user_workspace(overwrite=False)"],
                 env=env, check=True, stdout=subprocess.DEVNULL,
             )
+            import yaml
+
+            settings = profile / "settings.json"
+            path = Path(data_dir) / "config/config.yaml"
+            config = yaml.safe_load(path.read_text()) or {}
+            if settings.is_file():
+                config.update(json.loads(settings.read_text()))
+            config.setdefault("extensions", {})["extension_dirs"] = env["EXTENSION_DIRS"]
+            config.setdefault("models", {})["defaults"] = [{
+                "model_id": "mdl_default_primary",
+                "model_client_config": {
+                    "model_name": env["MODEL_NAME"],
+                    "api_base": env["API_BASE"],
+                    "api_key": "${API_KEY}",
+                    "client_provider": env["MODEL_PROVIDER"],
+                    "endpoint_profile": env["ENDPOINT_PROFILE"],
+                },
+                "model_config_obj": {},
+            }]
+            path.write_text(yaml.safe_dump(config, allow_unicode=True))
+
+            servers = config.get("mcp", {}).get("servers", [])
+            selected_mcp = {server["name"] for server in servers if isinstance(server, dict)
+                            and isinstance(server.get("name"), str) and server.get("enabled", True)}
+            state = Path(data_dir) / "agent/workspace/mcp/state.json"
+            if state.is_file():
+                for name, record in json.loads(state.read_text()).get("mcp", {}).items():
+                    if record.get("state") == "connected" and record.get("enabled", True):
+                        selected_mcp.add(name)
+                    else:
+                        selected_mcp.discard(name)
             with (Path(data_dir) / "config" / ".env").open("a") as config:
                 config.write("\n")
                 for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE"):
@@ -114,8 +149,8 @@ def run(instruction, trace_path):
             request = {
                 "schema_version": "0.1", "request_id": request_id, "type": "run",
                 "mode": "agent.code.normal", "input": instruction, "model": env["MODEL_NAME"],
+                "mcp": sorted(selected_mcp),
                 "workspace": {"cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace]},
-                "skills": [], "mcp": [],
             }
             result = subprocess.run(["jiuwenswarm-process", "--run-json", "-"], input=json.dumps(request),
                                     text=True, stdout=subprocess.PIPE, env=env)

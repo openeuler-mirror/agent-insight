@@ -46,8 +46,7 @@ docker info
 ## 在任务沙箱运行 JiuwenSwarm
 
 1. 启动个人版 JiuwenSwarm Gateway，更新 Insight 执行客户端，在 Harbor Benchmark 实验中选择 `jiuwenswarm` 和待测模型。客户端从个人版 Gateway 的 `models.list` 读取可用的 OpenAI 兼容或 Anthropic 模型。默认是本机 `ws://127.0.0.1:19000/ws`，可用 `AGENT_INSIGHT_JIUWEN_WS_URL` 指定本机 WS 或远程 WSS 地址。候选须提供唯一模型名、沙箱可访问的地址和可用的 API Key。登录赠送模型及 `exec:` 凭据引用需要在个人版中配置独立的 API Key 模型后才能用于 Harbor 作答。
-2. 使用兼容的本地 Linux Docker 沙箱时，客户端在准备阶段构建并缓存固定的 Linux Python、`workswarm==0.2.9` 和锁定依赖。Harbor 将运行时只读挂载到题目沙箱。同一架构、运行时版本和构建定义的不同题目共享此缓存。首次准备需要 Docker BuildKit，并能访问软件包索引及构建镜像来源。沙箱需兼容 Ubuntu 22.04 的 glibc 基线。宿主机与题目镜像的架构不同时，设置 `DOCKER_DEFAULT_PLATFORM` 指明作答架构。
-   - 当前不适用客户端缓存的执行环境可使用已安装 `workswarm==0.2.9` 的镜像，或者由适配器通过沙箱内 Python 3.11–3.14 在线安装。
+2. 确保执行客户端的 PATH 能找到个人版 `jiuwenswarm-process`；使用本机容器部署时可通过 `AGENT_INSIGHT_JIUWEN_CONTAINER` 指定对应容器。个人版数据目录使用 `JIUWENSWARM_DATA_DIR` 或默认的 `~/.jiuwenswarm`。客户端读取实际安装的 `workswarm` 版本，在题目镜像中探测 Linux 虚拟环境。探测通过后只读挂载；需要兼容构建时，执行机用本地缓存提供相同版本的 Linux 运行时。首次构建需要 Docker BuildKit；固定配方以外的版本还需要 uv 和可访问的包索引。可用 `DOCKER_DEFAULT_PLATFORM` 指明目标架构。
 3. JiuwenSwarm 在题目工作区用原生工具作答。随客户端打包的观测扩展将原生 Trace 写入本次执行日志，客户端完成上传后，可从单题执行记录查看。单题重跑会生成新的作答和链路。
 
 ## 配置 JiuwenSwarm 企业版 Harbor Agent

@@ -1,4 +1,5 @@
 """Boundary checks for the Harbor Benchmark command-line protocol."""
+import asyncio
 import io
 import base64
 from contextlib import redirect_stderr
@@ -7,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 import tarfile
@@ -284,9 +286,8 @@ class HarborBenchmarkTest(unittest.TestCase):
         for task, image in ((self.task, "first:latest"), (second, "second:latest")):
             (task / "task.toml").write_text(f'[environment]\ndocker_image = "{image}"\n')
 
-        def build(directory, architecture, definitions):
-            self.assertEqual(architecture, "amd64")
-            self.assertEqual([p.name for p in definitions], list(harness_cache.JIUWEN_RUNTIME_FILES))
+        def build(directory, architecture, definitions, version):
+            self.assertEqual((architecture, version), ("amd64", "0.2.9"))
             runtime = directory / "runtime"
             entrypoint = runtime / "venv/bin/jiuwenswarm-process"
             entrypoint.parent.mkdir(parents=True)
@@ -294,17 +295,39 @@ class HarborBenchmarkTest(unittest.TestCase):
             return runtime
 
         with (
-            patch.object(harness_cache, "docker_platform", return_value="linux/amd64"),
             patch.object(harness_cache, "build_jiuwen_runtime", side_effect=build) as prepare,
+            patch.object(harness_cache, "jiuwen_installation", return_value=("0.2.9", self.root, "3.12", None, [])),
+            patch.dict(os.environ, {"JIUWENSWARM_DATA_DIR": str(self.root)}),
         ):
-            first_args = harness_cache.harness_arguments(cache, self.task, "jiuwenswarm")
-            second_args = harness_cache.harness_arguments(cache, second, "jiuwenswarm")
+            for task in (self.task, second):
+                args = harness_cache.mounted_jiuwen_arguments(cache, task, self.root / (task.name + "-profile"), "linux/amd64")
+                runtime, profile = json.loads(args[1])
+                self.assertTrue(runtime["read_only"] and profile["read_only"])
+                self.assertEqual(runtime["target"], harness_cache.JIUWEN_RUNTIME)
+                self.assertIn("runtime_source=linux-cache", args)
             prepare.assert_called_once()
-        self.assertEqual(first_args, second_args)
-        mount, = json.loads(first_args[1])
-        self.assertTrue(mount["read_only"])
-        self.assertEqual(mount["target"], harness_cache.JIUWEN_RUNTIME)
-        self.assertEqual(first_args[2:], ["--ak", "version=0.2.9", "--ak", "cached_runtime=true"])
+
+    def test_jiuwen_compatible_client_uses_its_own_version_without_cache(self):
+        prefix = self.root / "client venv"
+        prefix.mkdir()
+        (prefix / "pyvenv.cfg").touch()
+        (self.task / "task.toml").write_text('[environment]\ndocker_image="image:test"')
+        with (
+            patch.object(harness_cache, "jiuwen_installation", return_value=("0.3.1", prefix, "3.12", None, ["python", "-c"])),
+            patch.object(harness_cache, "matching_linux_executable", return_value=True),
+            patch.object(harness_cache.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(["/opt/python"]))),
+
+            patch.object(harness_cache, "docker_output", return_value=json.dumps(["0.3.1", str(prefix), "3.12"])),
+            patch.dict(os.environ, {"JIUWENSWARM_DATA_DIR": str(self.root)}),
+            patch.object(harness_cache, "cached_jiuwen_runtime") as cache,
+        ):
+            args = harness_cache.mounted_jiuwen_arguments(None, self.task, self.root / "profile", "linux/amd64")
+        cache.assert_not_called()
+        self.assertIn("version=0.3.1", args)
+        self.assertIn("runtime_source=client-installation", args)
+        mounts = json.loads(args[1])
+        self.assertEqual(mounts[0], harness_cache.read_only_mount(prefix, str(prefix)))
+        self.assertEqual(mounts[1], harness_cache.read_only_mount("/opt/python", "/opt/python"))
 
     def test_runtime_archive_relocates_only_links_inside_the_mount(self):
         link = tarfile.TarInfo("runtime/venv/bin/python")
@@ -476,6 +499,83 @@ class HarborBenchmarkTest(unittest.TestCase):
             args = harness_cache.mounted_opencode_arguments(self.root, self.task, local, profile)
             lookup.assert_called_once_with(self.root.resolve(), "opencode-v2", "arm64", "2.3.1")
             self.assertIn("binary_source=linux-release", args)
+
+    def test_mounted_xiaoo_uses_the_client_binary_or_the_same_verified_release(self):
+        executable = self.root / "xiaoo"
+        executable.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (62).to_bytes(2, "little"))
+        executable.chmod(0o755)
+        profile = self.root / "profile"
+        profile.mkdir()
+        local = {"version": "0.1.0", "agent": "defaultagent", "executable": str(executable)}
+        with (
+            patch.object(harness_cache.platform, "system", return_value="Linux") as host,
+            patch.object(harness_cache, "cached_binary", return_value=executable) as lookup,
+        ):
+            args = harness_cache.mounted_xiaoo_arguments(self.root, self.task, local, profile,
+                                                        image_platform="linux/amd64")
+            lookup.assert_not_called()
+            self.assertEqual(json.loads(args[1])[0]["source"], str(executable.resolve()))
+            self.assertTrue(all(mount["read_only"] for mount in json.loads(args[1])))
+            self.assertIn("version=0.1.0", args)
+            self.assertIn("native_agent=defaultagent", args)
+            self.assertIn("binary_source=client-installation", args)
+            host.return_value = "Darwin"
+            with self.assertRaisesRegex(ValueError, "0.1.0 Linux/amd64"):
+                harness_cache.mounted_xiaoo_arguments(self.root, self.task, local, profile,
+                                                     image_platform="linux/amd64")
+            lookup.assert_not_called()
+            local["version"] = "0.3.0"
+            args = harness_cache.mounted_xiaoo_arguments(self.root, self.task, local, profile,
+                                                        image_platform="linux/amd64")
+            lookup.assert_called_once_with(self.root.resolve(), "xiaoo", "amd64")
+            self.assertIn("version=0.3.0", args)
+            self.assertIn("binary_source=linux-release", args)
+
+    def test_xiaoo_receives_the_benchmark_instruction_as_a_single_prompt_argument(self):
+        with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
+            import xiaoo_agent
+
+        executable = self.root / "xiaoo"
+        executable.write_text(
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '    case "$arg" in --prompt=*) printf "%s" "${arg#--prompt=}"; exit 0;; esac\n'
+            "done\nexit 64\n"
+        )
+        executable.chmod(0o755)
+        profile = self.root / "mounted profile"
+        profile.mkdir()
+        (profile / "inventory.json").write_text("{}")
+        environment = SimpleNamespace(task_env_config=SimpleNamespace(workdir=str(self.task)))
+        instruction = '--题目\n保留 "引号"、\'单引号\'、$HOME 和 `printf expanded`。\n\n'
+
+        async def exec_as_agent(environment, *, command, env=None, cwd=None):
+            result = subprocess.run(
+                ["/bin/sh", "-c", command], cwd=cwd, env={**os.environ, **(env or {})},
+                capture_output=True, text=True,
+            )
+            return SimpleNamespace(return_code=result.returncode, stdout=result.stdout)
+
+        with (
+            patch.object(xiaoo_agent, "EXECUTABLE", str(executable)),
+            patch.object(xiaoo_agent, "PROFILE_MOUNT", str(profile)),
+            patch.dict(os.environ, {
+                "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}",
+                "INSIGHT_HARBOR_MODEL_CONFIG": "{}",
+            }),
+        ):
+            for source in (None, "client-installation"):
+                with self.subTest(binary_source=source):
+                    logs = self.root / str(source)
+                    logs.mkdir()
+                    agent = xiaoo_agent.XiaoO(
+                        logs_dir=logs, environment_logs_dir=logs, model_name="openai-compatible/test",
+                        native_agent="defaultagent", binary_source=source, version="0.1.0",
+                    )
+                    agent._collector_ready = False
+                    agent.exec_as_agent = exec_as_agent
+                    asyncio.run(agent.run(instruction, environment, None))
+                    self.assertEqual((logs / "xiaoo.jsonl").read_text(encoding="utf-8"), instruction)
 
     def test_opencode_profile_stages_local_extensions_without_sharing_trial_state(self):
         sources = self.root / "configuration"

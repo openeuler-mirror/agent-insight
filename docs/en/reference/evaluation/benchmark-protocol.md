@@ -31,9 +31,13 @@ When a task starts with a locally configured command such as `/aet-doc 你好`, 
 
 During environment preparation, the client copies Markdown command links that resolve within the same OpenCode configuration directory into the sandbox under their original command names. It logs broken links and links outside that directory. If the task invokes such a command and no usable definition is available, preparation reports the command name and the reason.
 
-For compatible single-container tasks on local Linux Docker, the Insight client caches Claude Code 2.1.296, OpenCode 2.2.0, and xiaoO 0.3.0 by sandbox architecture (amd64 or arm64). The first run verifies the npm package or official xiaoO RPM. xiaoO extraction requires `bsdtar` on the client. Subsequent runs mount the binary read-only and pin its version. The bundled adapters include `opencode-v2` and `xiaoo`. Environments without local mounts must provide the corresponding pinned binary in the task image. The existing `opencode` selection still uses Harbor's built-in adapter. The manual `answer` command accepts `--harness-cache <directory>` to enable caching. The platform validates the bundled adapter identity on receipt.
+For compatible single-container tasks on local Linux Docker, the client caches Claude Code 2.1.296 and OpenCode 2.2.0 by sandbox architecture (amd64 or arm64). It verifies each downloaded npm package and mounts the executable read-only. Environments without local mounts must provide the corresponding pinned binary in the task image. The existing `opencode` selection uses Harbor’s built-in adapter. The manual `answer` command accepts `--harness-cache <directory>` to enable caching.
 
+### Client xiaoO
 
+Benchmark uses the xiaoO Agent reported by the selected client, currently `defaultagent`. During preparation, the client resolves the local executable and version and checks the selected model. With matching local Linux Docker architecture, it mounts the executable and per-run configuration read-only. A macOS client or a different sandbox architecture requires a verified Linux build of the same version. The client currently has checksum metadata for the official 0.3.0 RPMs. The sandbox checks the version and SHA-256 of the mounted executable before running it.
+
+The client reads `XIAOO_CONFIG` or the default xiaoO configuration and stages user hooks, MCP settings, and referenced local assets. It adds the Insight Trace Collector and starts xiaoO inside the task sandbox with a separate session directory, passing the full task instruction through `--prompt`. MCP interpreters and other dependencies must be available in the task environment. The platform checks the Agent, version, and binary source when it accepts the result.
 
 ### Harbor Benchmark traces
 
@@ -45,7 +49,7 @@ The ATIF and xiaoO OTLP paths use `harbor:<runId>` as both its session key and t
 
 ### JiuwenSwarm in the task sandbox
 
-Harbor runs `jiuwenswarm-process --run-json` in the task workspace. Each answer uses a fresh session and JiuwenSwarm's native tools. On compatible local Docker executors, the client caches a complete Linux Python runtime by architecture, `workswarm` version, and build definition digest. Harbor mounts it read-only at a fixed path shared by compatible tasks. The task sandbox needs to support the Ubuntu 22.04 glibc baseline. Execution environments outside the client cache path may provide `workswarm==0.2.9` in the image or install it in a Python 3.11–3.14 virtual environment. The adapter supports single-agent tasks.
+The personal client discovers the installed `workswarm` version and probes its Linux virtual environment against the task image. A compatible environment is mounted read-only. Otherwise the executor reuses or builds a local Linux runtime for the selected version and architecture. Each session starts `jiuwenswarm-process` in the task workspace with a private writable copy of the client profile. Skills, extensions and MCP settings come from this profile. The model connection is supplied at execution time.
 
 The observability extension exports native spans to a sandbox-local receiver, which saves `jiuwen-trace.otlp.json` in the execution logs. The Insight client redacts the payload, uploads it to the existing authenticated OTLP endpoint, and retries temporary failures. The Run links to the native trace ID confirmed by Insight.
 

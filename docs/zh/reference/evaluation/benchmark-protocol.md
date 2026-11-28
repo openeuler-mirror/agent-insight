@@ -27,11 +27,17 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 ### 客户端 harness 缓存
 
-客户端解包并核验 Task 后，在准备阶段按 harness、版本和沙箱架构查找缓存。目前提供 Claude Code 2.1.296、OpenCode 2.2.0 和 xiaoO 0.3.0，支持本地单容器 Linux Docker 的 amd64 和 arm64。缓存未命中时，同版本同架构的请求共享一次下载。npm 安装包按固定的 SHA-512 校验，xiaoO 官方 RPM 按固定的 SHA-256 校验。Harbor 通过本次作答的 `--mounts` 参数只读挂载程序，并以 `--ak version=...` 固定运行版本。该挂载只供本次 Trial 使用。
+客户端解包并核验 Task 后，在准备阶段按 harness、版本和沙箱架构查找缓存。目前提供 Claude Code 2.1.296和 OpenCode 2.2.0，支持本地单容器 Linux Docker 的 amd64 和 arm64。缓存未命中时，同版本同架构的请求共享一次下载。npm 安装包按固定的 SHA-512 校验。Harbor 通过本次作答的 `--mounts` 参数只读挂载程序，并以 `--ak version=...` 固定运行版本。该挂载只供本次 Trial 使用。
 
-远程 Docker、自带 Compose 或无法确定架构的任务沿用原镜像。使用固定版本的 `opencode-v2` 或 `xiaoo` 适配时，该镜像须预装对应版本。Harbor 的内置 `opencode` 适配可供手动执行和历史配置使用。通过目录手动执行 `answer` 时，可传入 `--harness-cache <目录>` 启用相同的缓存。
+远程 Docker、自带 Compose 或无法确定架构的任务沿用原镜像。使用固定版本的 `opencode-v2` 适配时，该镜像须预装对应版本。Harbor 的内置 `opencode` 适配可供手动执行和历史配置使用。通过目录手动执行 `answer` 时，可传入 `--harness-cache <目录>` 启用相同的缓存。
 
-`opencode-v2` 和 `xiaoo` 均使用随客户端发布的 Harbor 自定义 Agent。`opencode-v2` 以 `--standalone` 启动。`xiaoo` 在沙箱内以 `--cli --json` 作答，使用 Harbor 提供的模型连接参数，文件和命令操作在 Task 工作区完成。回收作答时，平台核对派发中的 Agent、模型和适配器标识。
+客户端提供自定义 Agent 适配 `opencode-v2`，以 `--standalone` 启动。平台在接收 Trial 时核对派发的 Agent、模型和适配器。
+
+### 本机 xiaoO
+
+Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。准备阶段解析客户端安装路径和版本、核对模型选择。对于架构匹配的本地 Linux Docker，客户端将本机程序和本次任务的配置只读挂载到沙箱。在 macOS 或跨架构场景，挂载需要同版本且具备校验信息的 Linux 构建。目前随客户端登记的官方 RPM 是 0.3.0，其他版本可以在匹配的 Linux 执行机上直接使用本机程序。沙箱运行前会检查挂载程序的版本和 SHA-256。
+
+配置取自 `XIAOO_CONFIG` 或客户端 xiaoO 的默认配置文件。客户端整理用户 Hook、MCP 配置和可解析的本地资源，合并 Insight Trace Collector，在沙箱内启动 xiaoO，并通过 `--prompt` 传入完整题目。MCP 的解释器和外部依赖需要在任务环境中可用。每次作答使用独立的会话目录，文件和命令在任务工作区执行。平台在验收归档时核对 Agent、版本和二进制来源。
 
 ### 本机 OpenCode
 
@@ -59,7 +65,7 @@ OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮�
 
 ### JiuwenSwarm 沙箱执行与原生链路
 
-在兼容的本地 Docker 执行端，客户端按目标 Linux 架构、`workswarm` 版本和构建定义摘要缓存 Python 运行时。Harbor 从客户端缓存只读挂载运行时，适配器校验并从固定路径启动。同一兼容范围的题目可共用缓存，每次作答仍使用独立会话、配置、工作区和 Trace。
+客户端从个人版安装读取 `workswarm` 版本，在任务镜像中探测 Linux 虚拟环境。兼容时只读挂载；需要兼容构建时，按版本、架构和构建定义复用执行机本地缓存。每题从配置快照初始化独立可写的数据目录，使用客户端 Skills、扩展和 MCP 配置，执行时注入所选模型连接。
 
 Harbor 在题目沙箱内启动 `jiuwenswarm-process --run-json`。每次作答初始化独立会话，将题目的工作区绑定为当前项目，使用 JiuwenSwarm 原生文件与命令工具。当前适配支持单 Agent，任务额外指定的 Skill 和 MCP 暂未接入。[运行环境准备](../../how-to/evaluation/benchmarks/deploy-services.md#在任务沙箱运行-jiuwenswarm)
 

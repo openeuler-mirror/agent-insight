@@ -48,6 +48,16 @@ class HarborExecutionBackend {
       this.openCodeConnections.set(handle, connection)
       args.push('--opencode-config', descriptor)
     }
+    if (task.agentConfig?.agent === 'xiaoo') {
+      const { stdout } = await this.runProcess('which', ['xiaoo'], {
+        signal: context.signal, timeoutMs: 5000, maxOutputBytes: 4096, errorCode: 'HARBOR_PREPARE_FAILED',
+      })
+      const executable = stdout.trim()
+      if (!path.isAbsolute(executable)) throw new Error('无法定位客户端已安装的 xiaoO 程序')
+      const descriptor = path.join(work, 'xiaoo-client.json')
+      await fs.writeFile(descriptor, JSON.stringify({ executable, agent: 'defaultagent' }), { mode: 0o600, flag: 'wx' })
+      args.push('--xiaoo-config', descriptor)
+    }
     const runtime = benchmarkRuntime()
     try {
       const prepared = await this.runProcess(runtime.python, args, {

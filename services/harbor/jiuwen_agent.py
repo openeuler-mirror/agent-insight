@@ -10,17 +10,16 @@ from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_templat
 from harbor.agents.options import InstalledAgentOptions
 from harbor.models.model_api_format import ModelApiFormat
 
-from harness_cache import JIUWEN_AGENT, JIUWEN_RUNTIME, JIUWEN_VERSION
+from harness_cache import JIUWEN_AGENT
 
 ADAPTER_DIR = "/installed-agent/jiuwenswarm"
-VENV = f"{ADAPTER_DIR}/venv"
-CACHED_VENV = f"{JIUWEN_RUNTIME}/venv"
 VERSION_CHECK = "from importlib.metadata import version; print(version('workswarm'))"
 EXTENSION_FILES = ("extension.py", "extension.yaml")
 
 
 class JiuwenOptions(InstalledAgentOptions):
-    cached_runtime: bool = False
+    runtime_venv: str
+    runtime_source: str
 
 
 class JiuwenSwarm(BaseInstalledAgent):
@@ -41,30 +40,15 @@ class JiuwenSwarm(BaseInstalledAgent):
         return JIUWEN_AGENT
 
     def get_version_command(self):
-        if self.options.cached_runtime:
-            check = "import faiss, numpy; " + VERSION_CHECK
-            return (f"test -x {CACHED_VENV}/bin/jiuwenswarm-process && "
-                    f"PYTHONDONTWRITEBYTECODE=1 {CACHED_VENV}/bin/python -c {shlex.quote(check)}")
-        return (f'if [ -x {VENV}/bin/python ]; then export PATH="{VENV}/bin:$PATH"; fi; '
-                f'python3 -c {shlex.quote(VERSION_CHECK)}')
+        bin_dir = shlex.quote(f"{self.options.runtime_venv}/bin")
+        check = shlex.quote("import faiss, numpy, jiuwenswarm; " + VERSION_CHECK)
+        return f"test -x {bin_dir}/jiuwenswarm-process && PYTHONDONTWRITEBYTECODE=1 {bin_dir}/python -c {check}"
 
     async def install(self, environment):
-        if await self._detect_version(environment) == JIUWEN_VERSION:
-            return
-        if self.options.cached_runtime:
-            raise RuntimeError(f"无法在此任务沙箱加载已挂载的 openJiuwen {JIUWEN_VERSION} 运行时，请检查 Linux 架构和 glibc 兼容性")
-        installed = await self.exec_as_root(
-            environment,
-            command=(f"python3 -c 'import sys; sys.exit(not (3, 11) <= sys.version_info[:2] < (3, 15))' && "
-                     f"python3 -m venv {VENV} && {VENV}/bin/python -m pip install "
-                     f"--disable-pip-version-check workswarm=={JIUWEN_VERSION}"),
-        )
-        if installed.return_code != 0:
-            raise RuntimeError(f"JiuwenSwarm {JIUWEN_VERSION} requires Python 3.11–3.14 with venv and access to the package index, or a preinstalled sandbox runtime")
+        if not self.options.version or await self._detect_version(environment) != self.options.version:
+            raise RuntimeError(f"题目沙箱无法运行客户端 JiuwenSwarm {self.options.version}，请检查挂载、解释器和原生依赖")
 
     async def configure(self, environment):
-        if await self._detect_version(environment) != JIUWEN_VERSION:
-            raise RuntimeError(f"JiuwenSwarm {JIUWEN_VERSION} is unavailable in the task sandbox")
         if self.skills_dir or self.mcp_servers:
             raise ValueError("This JiuwenSwarm adapter does not provision task-supplied skills or MCP servers")
         adjacent = Path(__file__).resolve().parent / "jiuwen_extension"
@@ -104,12 +88,9 @@ class JiuwenSwarm(BaseInstalledAgent):
             environment, content=json.dumps(instruction), remote_path=config_path, filename="request.json",
         )
         trace_file = shlex.quote(str(self.environment_logs_dir / "jiuwen-trace.otlp.json"))
-        if self.options.cached_runtime:
-            python = f'export PATH="{CACHED_VENV}/bin:$PATH"; exec {CACHED_VENV}/bin/python'
-        else:
-            python = f'if [ -x {VENV}/bin/python ]; then export PATH="{VENV}/bin:$PATH"; fi; exec python3'
+        bin_dir = shlex.quote(f"{self.options.runtime_venv}/bin")
         command = (
-            'export PYTHONDONTWRITEBYTECODE=1; '
-            f'{python} {ADAPTER_DIR}/run.py {config_path} {trace_file}'
+            f'export PYTHONDONTWRITEBYTECODE=1 PATH={bin_dir}:"$PATH"; '
+            f'exec {bin_dir}/python {ADAPTER_DIR}/run.py {config_path} {trace_file}'
         )
         await self.exec_as_agent(environment, command=command, env=env, cwd=environment.task_env_config.workdir)

@@ -10,6 +10,8 @@ The **Agent** column shows `jiuwenswarm` for JiuwenSwarm root traces that report
 
 Opening traces from an Agent overview card selects that Agent and its matching scope: main Agents use root-only scope, while subagents use subagent-only scope.
 
+For xiaoO Benchmark runs, open the trace from the Case and select the first LLM node to read the recorded task instruction under **Input → Current input**.
+
 New accounts no longer receive built-in example traces, and startup removes examples injected by older versions. If any remain, an administrator's all-user list shows at most three, preferring the administrator's own records. Other users' real traces remain visible. Selecting a specific user or opening a trace directly still shows that user's complete records.
 
 ## Batch importing traces

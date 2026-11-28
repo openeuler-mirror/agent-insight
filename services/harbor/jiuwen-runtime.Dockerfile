@@ -9,8 +9,9 @@ RUN uv python install 3.11.14 \
     && uv venv --python 3.11.14 --managed-python /opt/insight-jiuwen-runtime/venv \
     && uv pip sync --python /opt/insight-jiuwen-runtime/venv/bin/python \
         --require-hashes /tmp/jiuwen-runtime.lock
+ARG WORKSWARM_VERSION
 RUN --network=none /opt/insight-jiuwen-runtime/venv/bin/python -c \
-    "from importlib.metadata import version; import faiss, jiuwenswarm, numpy; assert version('workswarm') == '0.2.9'"
+    "from importlib.metadata import version; import faiss, jiuwenswarm, numpy; assert version('workswarm') == '${WORKSWARM_VERSION}'"
 # The headless runner uses the task's terminfo. The bundled aliases collide on macOS.
 RUN rm -rf /opt/insight-jiuwen-runtime/python/*/share/terminfo
 
