@@ -77,7 +77,7 @@ function installRuntime() {
   fs.mkdirSync(path.join(executorDest, 'vendor'), { recursive: true })
   fs.copyFileSync(path.join(PACKAGE_ROOT, 'scripts', 'agent-trace-collectors', 'shared', 'trace-transport.cjs'), path.join(executorDest, 'vendor', 'trace-transport.cjs'))
   fs.mkdirSync(path.join(executorDest, 'harbor'), { recursive: true })
-  for (const file of ['benchmark.py', 'atif_trace.py', 'harness_cache.py', 'opencode_v2.py', 'opencode_profile.py', 'opencode_host.py', 'opencode_host_bridge.ts', 'jiuwen-runtime.Dockerfile', 'jiuwen-runtime.lock', 'jiuwen_agent.py', 'jiuwen_enterprise_agent.py', 'jiuwen_enterprise_ws.cjs', 'jiuwen_sandbox.py', 'xiaoo_agent.py']) {
+  for (const file of ['benchmark.py', 'atif_trace.py', 'harness_cache.py', 'opencode_v2.py', 'opencode_profile.py', 'jiuwen-runtime.Dockerfile', 'jiuwen-runtime.lock', 'jiuwen_agent.py', 'jiuwen_enterprise_agent.py', 'jiuwen_enterprise_ws.cjs', 'jiuwen_sandbox.py', 'xiaoo_agent.py']) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor', file), path.join(executorDest, 'harbor', file))
   }
   const rawMirror = path.join(executorDest, 'harbor', 'swe_raw')

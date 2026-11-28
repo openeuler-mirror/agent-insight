@@ -27,7 +27,7 @@ import { withOpenCodePluginDependencies, writeOpenCodePluginDependencies } from 
 test.beforeEach(t => { withOpenCodePluginDependencies(t as TestContext); });
 
 const require = createRequire(import.meta.url);
-const { loadOpenCodeConnectionConfig: load, checkOpenCodeModelConfig: checkModel, checkOpenCodeModelConfigAsync: checkModelAsync, parseJsonc } = require('../scripts/opencode-connection-config.cjs');
+const { loadOpenCodeConnectionConfig: load, checkOpenCodeModelConfig: checkModel, checkOpenCodeModelConfigAsync: checkModelAsync, resolveHarborHostOpenCode, parseJsonc } = require('../scripts/opencode-connection-config.cjs');
 const { prepareSkillExperimentWorkspace: prepare } = require('../scripts/skill-experiment-workspace.cjs');
 const selection = { agent: 'build', model: 'test/model', trigger: true };
 const raw = (key: string) => ({ provider: { test: { npm: '@ai-sdk/openai-compatible', options: { apiKey: key, baseURL: 'https://example.test/v1' } } } });
@@ -80,6 +80,27 @@ process.exit(Number(process.env.FIXTURE_EXIT || 0));
     run: (sel = selection) => load(executable, sel, options),
     check: (sel = selection) => checkModel(executable, sel, options) };
 }
+
+test('挂载模式允许以原生权限选择禁止编辑的 plan Agent', async t => {
+  const f = fixture(t);
+  const permissions = [{ action: 'edit', effect: 'deny' }];
+  const agent = { mode: 'primary', system: 'Plan the task', permissions };
+  const responses = {
+    'agent.list': { data: [{ id: 'plan', ...agent }] },
+    'model.list': { data: [{ providerID: 'test', id: 'model', enabled: true, package: '@opencode/ai/providers/openai-compatible',
+      settings: { apiKey: 'test-key' } }] },
+    'config.get': { data: [{ type: 'document', path: f.configFile, info: { agents: { plan: agent } } }] },
+  };
+  f.write(f.changeFile, `const replies = ${JSON.stringify(responses)};
+const result = replies[process.argv.at(-1)];
+if (!result) process.exit(1);
+console.log(JSON.stringify(result));
+process.exit(0);`);
+  const connection = await resolveHarborHostOpenCode(f.executable, '2.2.0', 'opencode-host.plan', 'test/model', f.options);
+  assert.equal(connection.hostOpenCode.agent, 'plan');
+  assert.equal(connection.hostOpenCode.definition.system, agent.system);
+  assert.deepEqual(connection.hostOpenCode.profile.settings.agents.plan.permissions, permissions);
+});
 
 test('v2 共用同步与异步预检，执行前不会回退 v1 配置解析且保留错误分类', async t => {
   const f = fixture(t, { data: [{ providerID: 'test', id: 'model', enabled: true }] });

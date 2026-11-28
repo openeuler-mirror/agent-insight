@@ -105,6 +105,50 @@ class HarborBenchmarkTest(unittest.TestCase):
 
             self.assertEqual(benchmark.receive(self.store, request["runId"], client)["rewards"], {"reward": 0})
 
+    def test_verified_zero_distinguishes_dependency_timeout_from_scored_failure(self):
+        version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
+        key = "swe-bench/swe-bench-verified"
+        log = (
+            "============================== 60 passed in 0.18s ==============================\n"
+            "error: Failed to unzip wheel: pyarrow-26.0.1-cp311-cp311-manylinux_2_28_x86_64.whl\n"
+            "  Caused by: an upstream reader returned an error\n"
+            "  Caused by: operation timed out\n"
+        )
+        for case, dataset, output, report, failed in (
+            ("timeout", key, log, None, True),
+            ("unresolved", key, "SWEBench results starts here\nFAILED\nSWEBench results ends here\n",
+             {"task-a": {"resolved": False}}, False),
+            ("completed", key, log, {"task-a": {"resolved": False}}, False),
+            ("other-dataset", "swe-bench/swe-bench-lite", log, None, False),
+        ):
+            with self.subTest(case=case):
+                request = benchmark.dispatch(self.store, version, "task-a", "opencode", "model",
+                                             self.root / "outbox", run_id=case, benchmark_key=dataset)
+                client = self.root / case
+                submission = client / "submission"
+                verifier = submission / "verifier"
+                verifier.mkdir(parents=True)
+                (verifier / "test-stdout.txt").write_text(output)
+                if report is not None:
+                    benchmark.write_json(verifier / "report.json", report)
+                trial = {"id": "trial-a", "task_name": "task-a", "finished_at": "finished",
+                         "verifier_result": {"rewards": {"reward": 0}},
+                         "agent_execution": {"finished_at": "finished"},
+                         "config": {"agent": {"name": "opencode", "model_name": "model"}}}
+                benchmark.write_json(submission / "result.json", trial)
+                receipt = {**request, "trialId": trial["id"], "submissionHash": benchmark.tree_digest(submission)}
+                benchmark.write_json(client / "run.json", receipt)
+                result = benchmark.receive(self.store, case, client)
+                self.assertEqual(benchmark.receive(self.store, case, client), result)
+                if failed:
+                    self.assertNotIn("rewards", result)
+                    self.assertEqual(result["failure"]["code"], "VERIFIER_DEPENDENCY_TIMEOUT")
+                    self.assertIn("pyarrow-26.0.1", result["failure"]["message"])
+                else:
+                    self.assertNotIn("failure", result)
+                    self.assertEqual(result["rewards"], {"reward": 0})
+                self.assertTrue((self.store / "runs" / case / "received/submission/verifier/test-stdout.txt").is_file())
+
     def test_task_identifiers_reject_traversal_and_extra_segments(self):
         for name in ("../task", "org/../task", "org/..", "/task", "org//task", "org/task/extra", "org/", "org\\task"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Invalid Task"):
@@ -507,14 +551,31 @@ class HarborBenchmarkTest(unittest.TestCase):
                 self.assertIn("ext:missing.md", warnings.getvalue())
                 self.assertIn("outside.md", warnings.getvalue())
 
-    def test_mounted_opencode_receipts_pin_agent_and_accept_previous_execution_mode(self):
+    def test_mounted_opencode_receipts_pin_agent_and_adapter(self):
         request = {"agent": "opencode-host.build", "model": "fixture/probe"}
-        for name, adapter in [("opencode-host", "opencode_host:OpenCodeHost"),
-                              ("opencode-mounted", harness_cache.OPENCODE_MOUNTED_IMPORT)]:
-            agent = {"name": None, "import_path": adapter, "model_name": request["model"], "kwargs": {"native_agent": "build"}}
-            result = {"config": {"agent": agent}, "agent_info": {"name": name}}
-            self.assertTrue(benchmark.matches_agent(result, request))
-            self.assertFalse(benchmark.matches_agent(result, {**request, "agent": "opencode-host.plan"}))
+        agent = {"name": None, "import_path": harness_cache.OPENCODE_MOUNTED_IMPORT,
+                 "model_name": request["model"], "kwargs": {"native_agent": "build"}}
+        result = {"config": {"agent": agent}, "agent_info": {"name": "opencode-mounted"}}
+        self.assertTrue(benchmark.matches_agent(result, request))
+        self.assertFalse(benchmark.matches_agent(result, {**request, "agent": "opencode-host.plan"}))
+        result["agent_info"]["name"] = "opencode-host"
+        self.assertFalse(benchmark.matches_agent(result, request))
+
+    def test_client_opencode_requires_a_prepared_mount(self):
+        version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
+        run = "missing-profile"
+        agent = "opencode-host.build"
+        bundle = benchmark.dispatch_bundle(self.store, version, "task-a", agent, "fixture/model", run)
+        archive = self.root / "task.zip"
+        archive.write_bytes(base64.b64decode(bundle["bundle"]))
+        for mode in ("direct", "prepare"):
+            (self.root / mode).mkdir()
+        with patch.object(benchmark.subprocess, "run") as execute:
+            with self.assertRaisesRegex(ValueError, "需要先准备沙箱挂载配置"):
+                benchmark.answer_bundle(archive, self.root / "direct", run)
+            execute.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "需要先准备沙箱挂载配置"):
+            benchmark.prepare_answer_bundle(archive, self.root / "prepare", run, self.root / "cache")
 
     def test_local_docker_platform_prefers_explicit_platform_over_daemon_architecture(self):
         with patch.dict(os.environ, {"DOCKER_HOST": "unix:///tmp/docker.sock", "DOCKER_DEFAULT_PLATFORM": "linux/amd64"}, clear=True):

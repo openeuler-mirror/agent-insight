@@ -9,8 +9,7 @@ from harbor.agents.installed.opencode import OpenCode, OpenCodeOptions
 from harbor.models.model_api_format import ModelApiFormat
 
 from harness_cache import OPENCODE_V2_AGENT, OPENCODE_V2_VERSION
-from opencode_host import resolve_command_prompt
-from opencode_profile import PROFILE_MOUNT
+from opencode_profile import PROFILE_MOUNT, resolve_command_prompt
 
 
 class OpenCodeV2(OpenCode):

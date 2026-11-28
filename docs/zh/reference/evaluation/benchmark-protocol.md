@@ -9,7 +9,7 @@ changefreq: "monthly"
 
 平台保存完整 Harbor Task 快照，从 `task.toml` 的 `[task].name` 或任务目录名建立 Case 索引。实验按版本派发完整 Task，包括原始环境、指令和 Verifier。客户端核对摘要，使用所选 harness 和模型执行一次 `harbor run`，由 Task 定义决定作答与评分是否共享沙箱。当前派发通道支持压缩后不超过 640 KiB、解压后不超过 8 MiB 的单题包。
 
-客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。0 是有效分数，单题 `reward` 在 0 至 1 时按百分制显示。
+客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。单题 `reward` 在 0 至 1 时按百分制显示。对于 SWE-bench Verified，评分日志确认依赖下载超时且未生成评分报告时，Case 显示「评分失败」和原因，保留日志并排除出均分。正常完成评分且判定未通过的结果计 0 分。 Case 列表按普通实验的口径展示综合、结果和轨迹得分。Benchmark 评估器归入结果类，已选的普通评估器使用本次作答的 Trace 按各自类别计分。补充评估可等待仍在上传的 Trace，直到入库或超过等待时限。
 
 派题记录可以携带 Hub 来源，或本地 Verified 题集核对后的 `benchmarkKey`。执行客户端读取 `executor.yaml` 的公共下载源和对应题集的镜像规则。容器内 Verifier 通过 Harbor `--ve` 接收公共下载源设置。SWE-bench Verified 可以在准备阶段复用 SWR 镜像，并通过只读挂载加载 Verifier 的 GitCode Raw 下载规则。两条路径都保留原 Task 快照和摘要。
 
@@ -35,11 +35,11 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 ### 本机 OpenCode
 
-向导沿用客户端发现并上报的 Agent 和模型，例如 OpenCode 的 `build`。选定 Benchmark、主机、模型和题目后，环境准备才检查 Docker、运行时和所选 Agent 能否用于该执行环境。实验保存客户端的原始 Agent 和模型标识。派发时，平台为 OpenCode 选择内部的 `opencode-host.<Agent ID>` 适配，客户端运行前重新解析本机程序、Agent 定义与模型连接。
+向导沿用客户端发现并上报的 Agent 和模型，例如 OpenCode 的 `build` 和 `plan`。Agent 在沙箱内沿用自身权限，评估器按题目要求评分。选定 Benchmark、主机、模型和题目后，环境准备才检查 Docker、运行时和所选 Agent 能否用于该执行环境。实验保存客户端的原始 Agent 和模型标识。派发时，平台为 OpenCode 选择内部的 `opencode-host.<Agent ID>` 派题标识。客户端重新解析本机程序、Agent 定义与模型连接，并在准备阶段检查沙箱挂载配置。
 
 每个 Harbor Trial 在题目沙箱中以 `--standalone` 启动 OpenCode。客户端优先挂载兼容的本机程序，否则获取并缓存相同版本和架构的 Linux 发行包。沙箱内校验实际版本，并为每题分配独立的会话和可写状态目录。
 
-客户端从 OpenCode 的已解析配置准备只读副本，包括 Agent、命令、权限、Skill、插件和本地 MCP。沙箱原生运行这些工具。MCP 工作目录为本题，插件和 MCP 程序可以直接读写本题文件并启动命令。发送作答请求前，客户端在沙箱内确认所选 Agent 已注册、配置的本地插件已加载且启用的 MCP 已连接，也会检查 OpenCode 报告的其他插件加载失败。检查失败时结束本次作答并报告组件名称。作答日志记录实际工具清单，客户端将 Harbor 生成的 ATIF 转成 OTLP 并关联到该 Run。
+客户端从 OpenCode 的已解析配置准备只读副本，包括 Agent、命令、权限、Skill、插件和本地 MCP。引用 `@opencode-ai/plugin` 的本地插件复用客户端已安装的包及其 SDK 依赖。插件入口仍须兼容所选 OpenCode 版本。沙箱原生运行这些工具。MCP 工作目录为本题，插件和 MCP 程序可以直接读写本题文件并启动命令。发送作答请求前，客户端在沙箱内确认所选 Agent 已注册、配置的本地插件已加载且启用的 MCP 已连接，也会检查 OpenCode 报告的其他插件加载失败。检查失败时结束本次作答并报告组件名称。作答日志记录实际工具清单，客户端将 Harbor 生成的 ATIF 转成 OTLP 并关联到该 Run。
 
 题目以本机已配置的 `/命令名 参数` 开头时，客户端读取 Markdown 或 JSON 命令定义，展开纯文本模板，并按命令指定的主 Agent 作答。命令可用 `$ARGUMENTS` 接收参数。模板中的 Shell 展开、位置参数、后台子会话或切换模型会在作答前报错。
 
@@ -51,7 +51,7 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮次列出该步发起的工具调用；仅调用工具的轮次会显示工具名称。Agent 根节点单独展示。
 
-上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。链路入库后，可在 Case 的「执行进度 → 客户端作答与评分」查看 Trace ID 并打开本次作答的主链路。列表、详情和复制按钮使用去掉内部前缀的运行 ID。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。
+上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。链路入库后，可在 Case 的「执行进度 → 客户端作答与评分」查看 Trace ID 并打开本次作答的主链路。列表、详情和复制按钮使用去掉内部前缀的运行 ID。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。已入库并关联到 Case 的旧 OpenCode 链路仍可查看。旧格式的上传和关联入口已下线。
 
 经 Harbor OTLP 上传的 Trace 使用原始 harness 上报的 `gen_ai.agent.name`、`agent.name` 或 `witty.agent.name`。主 Trace 使用根 Agent 的名称，调用记录优先使用自身或父级 Span 中的名称；未提供名称时显示 `unknown`。Harbor 仍作为框架来源，`opencode-v2` 等接入标识不参与替代原始 Agent 名称，普通实验的名称解析保持原有行为。
 

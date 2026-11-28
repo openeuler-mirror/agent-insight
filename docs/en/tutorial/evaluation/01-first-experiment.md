@@ -19,6 +19,8 @@ The administrator prepares the Harbor Task directory and any dataset-wide TOML s
 
 For a first Benchmark run, open **Evaluation → Experiments (评估与实验 → 实验)**, create an experiment, select a Benchmark dataset and one Case, choose **Generate Trace (生成 Trace)**, select an online compatible Agent executor, confirm the automatically selected evaluator, and start. The experiment wizard, Case details, and **Evaluators → Preset evaluators** all show the evaluator by dataset name, for example **SWE-bench Verified Evaluator**. SWE-bench on ARM64 is suitable for workflow checks. Use the official Linux x86_64 image environment for formal results.
 
+A new Benchmark experiment starts with no Cases selected. Select Cases in the dataset list or use **Select all (全选)**. The selected count and **Clear selection (清空选择)** appear next to the list title. Select at least one Case to continue.
+
 If the client is marked **Needs preparation (待准备)**, choose the model and Cases, then click **Next**. The wizard shows the initial download and installation, then continues after verifying the environment.
 
 ## Step 1: Create an ordinary experiment

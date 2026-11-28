@@ -24,24 +24,30 @@ export function cancelHarborEvaluation(id: string) {
   return !controller
 }
 
-async function persistTrialResult(id: string, rewards: Record<string, number>, error?: string) {
+type EvaluationFailure = { code: string; message: string }
+type TrialGrade = { rewards: Record<string, number> } | { failure: EvaluationFailure }
+
+async function persistTrialResult(id: string, grade: TrialGrade) {
+  const failure = 'failure' in grade ? grade.failure : undefined
+  const error = failure?.message || null
+  const rewards = 'rewards' in grade ? grade.rewards : {}
   const value = rewards.reward
   const score = typeof value === 'number' && value >= 0 && value <= 1 ? value * 100 : null
   const verdict = value === 1 ? 'pass' : value === 0 ? 'fail' : null
   const summary = error || JSON.stringify(rewards)
-  const status = error ? 'failed' : 'done'
+  const status = failure ? 'failed' : 'done'
   const primaryMetric = typeof value === 'number' ? { key: 'reward', aggregation: 'mean', value } : null
   const normalized = { status, score, verdict, summary, primaryMetric, nativeMetrics: rewards, evidence: {}, points: [] }
   const evaluation = await prisma.benchmarkEvaluation.findUniqueOrThrow({ where: { id }, include: { caseRun: true } })
   const evidence: Prisma.BenchmarkEvaluationArtifactCreateManyInput[] = []
-  if (!error) {
+  if (!failure || failure.code === 'VERIFIER_DEPENDENCY_TIMEOUT') {
     const root = path.join('harbor', 'runs', evaluation.caseRunId, 'received', 'submission', 'verifier')
     const entries = await fs.readdir(resolveAgentInsightDataPath(root), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
       throw error
     })
     for (const entry of entries) {
-      if (!entry.isFile()) continue
+      if (!entry.isFile() || (failure && entry.name !== 'test-stdout.txt')) continue
       const file = path.join(root, entry.name)
       const bytes = await fs.readFile(resolveAgentInsightDataPath(file))
       evidence.push({ id: randomUUID(), evaluationId: id, name: entry.name, kind: 'verifier', storagePath: file,
@@ -51,17 +57,17 @@ async function persistTrialResult(id: string, rewards: Record<string, number>, e
   }
   await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const claimed = await tx.benchmarkEvaluation.updateMany({ where: { id, status: 'running_evaluator' }, data: {
-      status: error ? 'failed' : 'completed', finishedAt: new Date(), rawResultJson: JSON.stringify(rewards),
+      status: failure ? 'failed' : 'completed', finishedAt: new Date(), rawResultJson: JSON.stringify(failure ? { failure } : rewards),
       normalizedResultJson: JSON.stringify(normalized), continuationStatus: 'pending',
-      failureCode: error ? 'HARBOR_RESULT_INVALID' : null, failureMessage: error || null,
+      failureCode: failure?.code || null, failureMessage: error,
     } })
     if (!claimed.count) return
     if (evidence.length) await tx.benchmarkEvaluationArtifact.createMany({ data: evidence })
     const { experimentId, experimentCaseId: caseId } = evaluation.caseRun
     await tx.benchmarkCaseRun.update({ where: { id: evaluation.caseRunId }, data: {
-      status: error ? 'evaluation_failed' : 'evaluated', failureMessage: error || null, finishedAt: new Date(),
+      status: failure ? 'evaluation_failed' : 'evaluated', failureCode: failure?.code || null, failureMessage: error, finishedAt: new Date(),
     } })
-    const result = { status, score, verdict, summary, errorMessage: error || null, humanScore: null, humanReason: null, humanBy: null, humanAt: null }
+    const result = { status, score, verdict, summary, errorMessage: error, humanScore: null, humanReason: null, humanBy: null, humanAt: null }
     await tx.experimentEvalResult.upsert({
       where: { caseId_evaluatorId: { caseId, evaluatorId: 'benchmark:harbor' } },
       create: { experimentId, caseId, evaluatorId: 'benchmark:harbor', ...result, attempts: 1 },
@@ -109,10 +115,10 @@ export async function dispatchBenchmarkEvaluation(id: string) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(evaluation.timeoutSeconds * 1000)])
     const grade = await harborCommand(['receive-bundle', file, evaluation.caseRunId], signal)
     if (grade.runId !== evaluation.caseRunId) throw new Error('客户端结果与派发 Run 不一致')
-    await persistTrialResult(id, grade.rewards)
+    await persistTrialResult(id, grade.failure ? { failure: grade.failure } : { rewards: grade.rewards })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    await persistTrialResult(id, {}, message.slice(-4000))
+    await persistTrialResult(id, { failure: { code: 'HARBOR_RESULT_INVALID', message: message.slice(-4000) } })
   } finally {
     running.delete(id)
   }
@@ -130,7 +136,7 @@ export async function reapStaleBenchmarkEvaluations() {
   let count = 0
   for (const item of records) {
     if (running.has(item.id) || !item.startedAt || Date.now() - item.startedAt.getTime() <= (item.timeoutSeconds + 60) * 1000) continue
-    await persistTrialResult(item.id, {}, '接收客户端 Trial 结果中断或超时，可重新运行本题')
+    await persistTrialResult(item.id, { failure: { code: 'HARBOR_RESULT_INVALID', message: '接收客户端 Trial 结果中断或超时，可重新运行本题' } })
     count++
   }
   return count

@@ -128,8 +128,6 @@ def completed_result(trial):
     result = read_json(trial / "result.json")
     if result.get("exception_info") or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
-        if problem.get("exception_message") == "INSIGHT_HARBOR_BRIDGE_DISCONNECTED":
-            raise ValueError("本机 OpenCode 与 Harbor 沙箱的桥接已断开，本题会话已停止")
         message = problem.get("exception_message") or ""
         if message.startswith(("OpenCode 挂载检查失败：", "挂载的 OpenCode 无法在题目沙箱运行",
                                "所选企业 Agent 与 Benchmark 工具桥的绑定不一致")):
@@ -330,12 +328,12 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     run_id = request["runId"]
     name = request["taskId"]
     run = client_dir / run_id
-    run.mkdir(parents=True, mode=0o700)
     agent = identifier(request["agent"])
     native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
-    agent_spec = CUSTOM_AGENTS.get(agent, agent)
-    if native_agent:
-        agent_spec = OPENCODE_MOUNTED_IMPORT if mounted else "opencode_host:OpenCodeHost"
+    if native_agent and not mounted:
+        raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
+    run.mkdir(parents=True, mode=0o700)
+    agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
     args = ["harbor", "run", "-p", str(public.resolve()), "-a", agent_spec,
             "-m", request["model"], "--jobs-dir", str(run), "--job-name", "job"]
     if prepared is None:
@@ -433,10 +431,10 @@ def matches_agent(result, request):
     if dispatched_agent.startswith("opencode-host."):
         native_agent = dispatched_agent.removeprefix("opencode-host.")
         identity = (result.get("agent_info") or {}).get("name")
-        custom = {"opencode-host": "opencode_host:OpenCodeHost", "opencode-mounted": OPENCODE_MOUNTED_IMPORT}.get(identity)
-        return bool(custom and config.get("kwargs", {}).get("native_agent") == native_agent and (
-            (name == custom and not import_path) or (import_path == custom and name in (None, identity))
-        ))
+        return identity == "opencode-mounted" and config.get("kwargs", {}).get("native_agent") == native_agent and (
+            (name == OPENCODE_MOUNTED_IMPORT and not import_path)
+            or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
+        )
     custom_import = CUSTOM_AGENTS.get(dispatched_agent)
     if not custom_import:
         return name == request["agent"] and not import_path
@@ -454,6 +452,34 @@ def trial_rewards(result):
     ):
         raise ValueError("Harbor Trial did not return numeric verifier rewards")
     return rewards
+
+
+def verified_dependency_timeout(request, archive, rewards):
+    identity = request.get("benchmarkKey") or request.get("hub") or ""
+    if identity.split("@", 1)[0] != "swe-bench/swe-bench-verified" or rewards.get("reward") != 0:
+        return None
+    verifier = archive / "verifier"
+    log = verifier / "test-stdout.txt"
+    if (verifier / "report.json").is_file() or not log.is_file():
+        return None
+
+    with log.open("rb") as stream:
+        stream.seek(max(0, log.stat().st_size - 16 * 1024))
+        tail = stream.read().decode("utf-8", errors="replace")
+    # The Verified script writes zero for any nonzero exit of uv run parser.py.
+    dependency_error = re.search(
+        r"^\s*(?:error:|×|[├╰]─▶)\s*Failed to (?:download|fetch|unzip|install)\s+([^\r\n]+)"
+        r"(?:\r?\n[^\r\n]*){0,12}\s*\Z",
+        tail, re.MULTILINE | re.IGNORECASE,
+    )
+    if not dependency_error or not re.search(
+        r"\b(?:timed out|(?:request|operation|connection) timeout|deadline (?:has )?elapsed)\b",
+        dependency_error[0], re.IGNORECASE,
+    ):
+        return None
+    package = re.match(r"(?:wheel:\s*)?`?([A-Za-z0-9_.-]+(?:==[A-Za-z0-9_.+!-]+)?)(?:`|\s|$)", dependency_error[1])
+    detail = f"（{package[1][:160]}）" if package else ""
+    return {"code": "VERIFIER_DEPENDENCY_TIMEOUT", "message": f"评分依赖下载超时{detail}，评分解析未完成。"}
 
 
 def receive(store, run_id, client_run):
@@ -478,6 +504,7 @@ def receive(store, run_id, client_run):
                 or not (result.get("agent_execution") or {}).get("finished_at")):
             raise ValueError("Unexpected source trial, agent or artifact configuration")
         rewards = trial_rewards(result)
+        failure = verified_dependency_timeout(request, archive, rewards)
         write_json(staged / "run.json", receipt)
         try:
             staged.rename(destination)
@@ -486,7 +513,7 @@ def receive(store, run_id, client_run):
                 raise
             if read_json(destination / "run.json") != receipt:
                 raise ValueError("A different submission was already received for this run")
-    return {**receipt, "rewards": rewards}
+    return {**receipt, "failure": failure} if failure else {**receipt, "rewards": rewards}
 
 
 def archive_tree(directory, limit):
@@ -565,6 +592,8 @@ def stage_answer_bundle(bundle, work, run_id):
 def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None):
     source = stage_answer_bundle(bundle, work, run_id)
     request, task = checked_answer_request(source)
+    if request["agent"].startswith("opencode-host.") and not opencode_config:
+        raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     settings = mirror_settings(request)
     image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"))
     platform_options = {"image_platform": image_platform} if image_platform else {}

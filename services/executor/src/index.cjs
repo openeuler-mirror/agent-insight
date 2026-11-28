@@ -24,6 +24,7 @@ const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { LocalRetention, SWEEP_INTERVAL } = require('./retention.cjs')
 const { loadProjectConfig } = require('./project-config.cjs')
+const { isHostOpenCodeAgent } = require('./environment/protocol.cjs')
 const { HarborExecutionBackend } = require('./harbor-backend.cjs')
 
 const DELIVERY_RETRY_STAGES = new Set(['complete_pending', 'upload_pending'])
@@ -170,7 +171,7 @@ function validateTaskEnvelope(task, runId) {
   if (task.workspace?.provider !== 'harbor' || task.benchmark.key !== 'harbor'
     || task.agentConfig?.platform !== 'harbor'
     || !(['claude-code', 'opencode', 'opencode-v2', 'codex', 'xiaoo', 'jiuwenswarm', 'jiuwenswarm-enterprise'].includes(task.agentConfig.agent)
-      || /^opencode-host\.[A-Za-z0-9_.-]{1,114}$/.test(task.agentConfig.agent))
+      || isHostOpenCodeAgent(task.agentConfig.agent))
     || (task.agentConfig.nativeAgent !== undefined && (task.agentConfig.agent !== 'jiuwenswarm-enterprise'
       || typeof task.agentConfig.nativeAgent !== 'string' || !/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(task.agentConfig.nativeAgent)))
     || !task.agentConfig.model || task.execution || task.agentConfig.agentOptions
@@ -706,7 +707,6 @@ function createBenchmarkExecutor(options) {
   const runner = options.runner || new BenchmarkExecutionRunner({
     backend: options.backend || new HarborExecutionBackend(baseDir, runProcess, {
       callback, getApiKey: options.getHarborTraceApiKey, insightBaseUrl: options.insightBaseUrl,
-      agentInsightHome: options.agentInsightHome, clientId: options.clientId, deviceCredential: options.deviceCredential,
       fetchImpl: options.fetchImpl, logError: options.logError, resolveHostModel: options.resolveHostModel,
     }),
     insightBaseUrl: options.insightBaseUrl,

@@ -12,12 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM --platform=$BUILDPLATFORM golang:1.26.2-bookworm AS opencode-tools
-WORKDIR /src
-COPY scripts/build-opencode-tools.sh scripts/
-COPY services/harbor/opencode-tools services/harbor/opencode-tools/
-RUN bash scripts/build-opencode-tools.sh
-
 FROM node:20-bookworm-slim AS builder
 
 ENV NEXT_TELEMETRY_DISABLED=1 \
@@ -39,7 +33,6 @@ COPY .env.example ./
 RUN npm install --no-audit --no-fund
 
 COPY . .
-COPY --from=opencode-tools /src/services/harbor/opencode-tools/bin/ /src/services/harbor/opencode-tools/bin/
 
 RUN npm run build \
     && npm pack --pack-destination /tmp

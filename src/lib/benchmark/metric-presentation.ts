@@ -4,7 +4,7 @@ import { benchmarkPresentationText } from './presentation'
 import { VERDICT_LABELS, type EvalVerdict } from '@/lib/evaluators/eval-output'
 
 const BENCHMARK_EVALUATION_STATUS_LABELS: Record<string, string> = {
-  done: '已评测', pending: '待评测', running: '评测中…', failed: '评测失败', skipped: '已跳过', cancelled: '已取消',
+  done: '已评测', pending: '待评测', running: '评测中…', failed: '评分失败', skipped: '已跳过', cancelled: '已取消',
 }
 
 export function benchmarkEvaluatorOutcome(row: { status: string; verdict: EvalVerdict | null; score: number | null }) {

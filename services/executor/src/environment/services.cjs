@@ -26,7 +26,6 @@ const { readSetup, COMPATIBLE_REVISION } = require('../xgovernor/setup.cjs')
 const { collectorEnvironment, traceApiKey } = require('../xgovernor/credentials.cjs')
 const { command } = require('../xgovernor/dependency-manager.cjs')
 const { artifactIdentity } = require('../xgovernor/artifact-identity.cjs')
-const { installOpenCodeTools } = require('./opencode-tools.cjs')
 const installedConnectionConfig = path.resolve(__dirname, '../../opencode-connection-config.cjs')
 const { checkOpenCodeModelConfig, resolveHarborHostOpenCode } = require(fs.existsSync(installedConnectionConfig)
   ? installedConnectionConfig : path.resolve(__dirname, '../../../../scripts/opencode-connection-config.cjs'))
@@ -76,7 +75,7 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
 
   async function checkHarborOpenCode(agent, model, version) {
     try {
-      await resolveHarborHostOpenCode(which('opencode'), version, agent, model, { env: nativeEnv, signal, mounted: true })
+      await resolveHarborHostOpenCode(which('opencode'), version, agent, model, { env: nativeEnv, signal })
       return []
     } catch (cause) {
       signal?.throwIfAborted()
@@ -264,7 +263,6 @@ function createServices({ cfg, client, signal, env = process.env, command: runCo
     client.clearEnvironmentProbeCache()
   }
   return { signal, checkAgent, checkHarborOpenCode, executionBinding, checkSandbox, prepareSandbox, checkFaultInjection, prepareFaultInjection,
-    prepareOpenCodeTools: () => installOpenCodeTools(cfg, signal),
     capabilityUpdate: () => ({ capabilities, ...(fiInventory ? { fiInventory } : {}) }) }
 }
 module.exports = { createServices, piSdkModule }

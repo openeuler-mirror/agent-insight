@@ -23,6 +23,7 @@ import type {
 import { canonicalJson, fingerprintJson } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { parseMetricDefinitions, type MetricDefinitions } from './metric-presentation'
+import { withoutBenchmarkImportTag } from './presentation'
 import { prisma } from '@/lib/storage/prisma'
 
 
@@ -42,8 +43,20 @@ function newDatasetCaseId(): string {
 export function buildBenchmarkDatasetFields(): JsonValue {
   return [
     { id: 'input', key: 'input', path: 'input', label: '输入', type: 'text', displayType: 'text', system: true },
-    { id: 'externalCaseId', key: 'externalCaseId', path: 'externalCaseId', label: 'Harbor Task', type: 'text', displayType: 'code', system: true },
+    { id: 'externalCaseId', key: 'externalCaseId', path: 'externalCaseId', label: '任务标识', type: 'text', displayType: 'code', system: true },
   ]
+}
+
+function retainedDatasetTags(tagsJson: string): string {
+  try {
+    const tags: unknown = JSON.parse(tagsJson)
+    if (Array.isArray(tags)) {
+      return JSON.stringify(withoutBenchmarkImportTag(tags.filter((tag): tag is string => typeof tag === 'string')))
+    }
+  } catch {
+    // Invalid stored tags have no usable labels.
+  }
+  return '[]'
 }
 
 export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput): Promise<{
@@ -153,6 +166,9 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
 
   const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     if (existing) {
+      const { tagsJson } = await tx.agentEvalDataset.findUniqueOrThrow({
+        where: { id: existing.agentEvalDatasetId }, select: { tagsJson: true },
+      })
       await tx.benchmarkDatasetCase.deleteMany({ where: { datasetId: existing.id } })
       await tx.agentEvalDataset.update({
         where: { id: existing.agentEvalDatasetId },
@@ -160,7 +176,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
           description: input.description || '',
           casesJson: publicCasesJson,
           fieldsJson,
-          tagsJson: JSON.stringify(['Harbor']),
+          tagsJson: retainedDatasetTags(tagsJson),
           caseCount: rows.length,
           referenceCasesJson,
           datasetKind: 'benchmark',
@@ -190,7 +206,6 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
         description: input.description || '',
         casesJson: publicCasesJson,
         fieldsJson,
-        tagsJson: JSON.stringify(['Harbor']),
         caseCount: rows.length,
         referenceCasesJson,
         datasetKind: 'benchmark',

@@ -55,6 +55,33 @@ async function waitForExecution(user: string, traceId: string) {
   return null
 }
 
+async function waitForSupplementalTrace(
+  user: string,
+  run: { id: string; runFactsJson: string | null; finishedAt: Date | null },
+) {
+  const deadline = (run.finishedAt?.getTime() ?? Date.now()) + 120_000
+  let snapshot: { id: string; runFactsJson: string | null } | null = run
+  while (snapshot) {
+    await reconcileJiuwenRunTraces(user, [snapshot])
+    const facts = parsedObject(snapshot.runFactsJson)
+    const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+    const execution = traceId ? await findExecution(user, traceId) : null
+    const uploadPending = facts.harborTraceStatus === 'queued' || facts.harborTraceStatus === 'accepted'
+    const awaitingTrace = uploadPending || (!facts.harborTraceStatus && Boolean(traceId || facts.jiuwenSessionId))
+    if (execution || !awaitingTrace || Date.now() >= deadline) return { traceId, execution }
+
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1_000)
+      timer.unref?.()
+    })
+    snapshot = await prisma.benchmarkCaseRun.findFirst({
+      where: { id: run.id, experimentCase: { deletedAt: null }, experiment: { deletedAt: null, status: { not: 'cancelled' } } },
+      select: { id: true, runFactsJson: true },
+    })
+  }
+  return { traceId: '', execution: null }
+}
+
 export async function settleBenchmarkExperimentStatus(experimentId: string): Promise<void> {
   const binding = await prisma.benchmarkExperimentBinding.findUnique({
     where: { experimentId },
@@ -146,15 +173,29 @@ export async function finalizeBenchmarkCase(input: {
   if (!run) return true
   if (await prisma.benchmarkCaseRun.count({ where: { retryOfRunId: run.id } })) return true
 
-  await reconcileJiuwenRunTraces(run.experiment.user, [run])
-  const facts = parsedObject(run.runFactsJson)
-  const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
-  let execution: { id: string; taskId: string | null; finalResult: string | null } | null = null
-  if (traceId) {
-    execution = run.status === 'execution_failed'
-      ? await findExecution(run.experiment.user, traceId)
-      : await waitForExecution(run.experiment.user, traceId)
+  let evaluatorIds: string[] = []
+  try {
+    const parsed = JSON.parse(run.experiment.evaluatorIdsJson || '[]')
+    if (Array.isArray(parsed)) evaluatorIds = parsed.map(String).filter((id) => !id.startsWith('benchmark:'))
+  } catch {
+    evaluatorIds = []
   }
+
+  let traceId: string
+  let execution: Awaited<ReturnType<typeof findExecution>>
+  if (input.runSupplementalEvaluators && evaluatorIds.length) {
+    ({ traceId, execution } = await waitForSupplementalTrace(run.experiment.user, run))
+  } else {
+    await reconcileJiuwenRunTraces(run.experiment.user, [run])
+    const facts = parsedObject(run.runFactsJson)
+    traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+    execution = traceId
+      ? run.status === 'execution_failed'
+        ? await findExecution(run.experiment.user, traceId)
+        : await waitForExecution(run.experiment.user, traceId)
+      : null
+  }
+  if (await prisma.benchmarkCaseRun.count({ where: { retryOfRunId: run.id } })) return true
 
   if (execution) {
     if (!(await shouldContinue())) return false
@@ -176,14 +217,6 @@ export async function finalizeBenchmarkCase(input: {
       where: { id: run.experimentCaseId, benchmarkRuns: { none: { retryOfRunId: run.id } } },
       data: { taskId: traceId },
     })
-  }
-
-  let evaluatorIds: string[] = []
-  try {
-    const parsed = JSON.parse(run.experiment.evaluatorIdsJson || '[]')
-    if (Array.isArray(parsed)) evaluatorIds = parsed.map(String).filter((id) => !id.startsWith('benchmark:'))
-  } catch {
-    evaluatorIds = []
   }
 
   if (input.runSupplementalEvaluators && evaluatorIds.length) {
@@ -218,6 +251,8 @@ export async function finalizeBenchmarkCase(input: {
         where: {
           experimentId: run.experimentId,
           caseId: run.experimentCaseId,
+          case: { deletedAt: null, benchmarkRuns: { none: { retryOfRunId: run.id } } },
+          experiment: { deletedAt: null, status: { not: 'cancelled' } },
           evaluatorId: { in: evaluatorIds },
           status: { in: ['pending', 'running'] },
         },

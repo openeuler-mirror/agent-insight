@@ -50,10 +50,14 @@ test('Benchmark Trace generation follows public Manifest columns and search path
   assert.match(wizard, /aria-label=\{benchmarkPresentation\?\.caseTable\.searchPlaceholder/);
   assert.match(wizard, /replace\(\/\[\^a-z0-9\]\+\/g, ''\)/);
   assert.match(wizard, /filteredGenerationCases\.map/);
-  assert.match(wizard, /已选 Case（\{selectedGeneratedCases\.length\}）/);
-  assert.match(wizard, /maxHeight: 140, overflow: 'auto'/);
-  assert.match(wizard, /aria-label=\{`取消选择/);
-  assert.match(wizard, /checked\s+onChange=\{\(\) => \{/);
+  assert.doesNotMatch(wizard, /已选 Case（/);
+  assert.match(wizard, /setSelectedGenerated\(new Map\(\)\);\s+setBenchmarkInstanceSearch/);
+  assert.match(wizard, /if \(detail\.datasetKind !== 'benchmark'\) \{\s+const generatedCases = generationCasesFromDataset\(detail\);\s+setSelectedGenerated/);
+  assert.match(wizard, /数据集 Case<\/div>\s+\{!isBenchmarkDataset && <span style=\{\{ flex: 1 \}\} \/>\}/);
+  assert.match(wizard, /\{isBenchmarkDataset \? '已选' : '已选择'\} \{selectedGenerated\.size\} \/ \{generationCases\.length\}/);
+  assert.match(wizard, />\s*全选\s*<\/button>/);
+  assert.match(wizard, /\{isBenchmarkDataset \? '清空选择' : '取消全选'\}/);
+  assert.match(wizard, /aria-label=\{`选择 \$\{caseLabel\}`\}\s+checked=\{checked\}/);
   assert.match(wizard, /next\.delete\(item\.executionId\)/);
   assert.doesNotMatch(wizard, />操作<\/th>/);
   assert.match(wizard, /selectedDataset\.benchmark\.evaluatorKey/);

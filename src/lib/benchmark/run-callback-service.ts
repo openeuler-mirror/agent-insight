@@ -80,22 +80,15 @@ const harborTraceStatuses = new Set<HarborTraceStatus>([
 ])
 
 async function bindRunTrace(runId: string, incoming: Record<string, unknown>) {
+  if (traceIdFromFacts(incoming)?.startsWith('ses_ih_')) {
+    throw new BenchmarkProtocolError('TRACE_ID_INVALID', '旧版 OpenCode 链路标识已停止接收', 400)
+  }
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const initial = await tx.benchmarkCaseRun.findUniqueOrThrow({ where: { id: runId } })
     await tx.experimentCase.updateMany({ where: { id: initial.experimentCaseId }, data: { id: initial.experimentCaseId } })
     const run = await tx.benchmarkCaseRun.findUniqueOrThrow({ where: { id: runId } })
     const previous = run.runFactsJson ? JSON.parse(run.runFactsJson) : {}
     const facts = mergeTraceFacts(previous, incoming, (code, message) => new BenchmarkProtocolError(code, message, 409))
-    const nativeSessionId = `ses_ih_${runId.slice(5)}`
-    const reservedOpenCode = typeof incoming.traceId === 'string' && incoming.traceId.startsWith('ses_ih_')
-    if (reservedOpenCode) {
-      const task = JSON.parse(run.taskEnvelopeJson || '{}') as Partial<AgentTaskEnvelope>
-      if (incoming.traceId !== nativeSessionId || !/^erun_[0-9a-f]{32}$/.test(runId)
-        || task.agentConfig?.platform !== 'harbor' || !task.agentConfig.agent?.startsWith('opencode-host.')
-        || (incoming.harborTraceStatus === 'accepted' && previous.traceId !== nativeSessionId)) {
-        throw new BenchmarkProtocolError('TRACE_ID_INVALID', 'OpenCode 会话与本次 Harbor Run 不匹配', 400)
-      }
-    }
     if (incoming.harborTraceStatus !== undefined && !harborTraceStatuses.has(incoming.harborTraceStatus as HarborTraceStatus)) {
       throw new BenchmarkProtocolError('TRACE_STATUS_INVALID', 'Harbor Trace 状态不合法', 400)
     }
@@ -104,7 +97,7 @@ async function bindRunTrace(runId: string, incoming: Record<string, unknown>) {
       const isJiuwen = task.agentConfig?.platform === 'harbor' && task.agentConfig.agent === 'jiuwenswarm'
       const acceptedId = isJiuwen
         ? typeof incoming.traceId === 'string' && /^jiuwen-[0-9a-f]{32}$/.test(incoming.traceId)
-        : reservedOpenCode || incoming.traceId === `harbor:${runId}`
+        : incoming.traceId === `harbor:${runId}`
       if (incoming.harborTraceStatus === 'accepted' ? !acceptedId : incoming.traceId !== undefined) {
         throw new BenchmarkProtocolError('TRACE_ID_INVALID', 'Harbor Trace ID 与本次运行或上报状态不匹配', 400)
       }

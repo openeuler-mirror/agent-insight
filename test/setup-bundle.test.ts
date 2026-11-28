@@ -16,7 +16,6 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,7 +25,6 @@ import { createIsolatedDatabase } from './helpers/isolated-database'
 
 const database = createIsolatedDatabase()
 const { GET } = require('@/app/api/ingest/setup/bundle/route') as typeof import('@/app/api/ingest/setup/bundle/route')
-const { createInstallToken, registerClient } = require('@/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { prisma } = require('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 test.after(async () => { await prisma.$disconnect(); database.dispose() })
 
@@ -83,8 +81,6 @@ const clientFiles = [
   'scripts/jiuwen_extension/extension.yaml',
   'services/harbor/opencode_v2.py',
   'services/harbor/opencode_profile.py',
-  'services/harbor/opencode_host.py',
-  'services/harbor/opencode_host_bridge.ts',
   'services/harbor/xiaoo_agent.py',
   ...['manifest.js', 'hooks.json', 'hooker_main.py', 'otel_trace.py', 'otel_spans.py', 'otlp_http.py', 'session_ids.py']
     .map(file => `scripts/xiaoo-trace-collector/${file}`),
@@ -99,7 +95,6 @@ const clientFiles = [
   'services/executor/src/environment/task-runner.cjs',
   'services/executor/src/environment/services.cjs',
   'services/executor/src/environment/benchmark-runtime.cjs',
-  'services/executor/src/environment/opencode-tools.cjs',
   'services/executor/src/environment/datasets/reliability.cjs',
   'services/executor/src/xgovernor/dependency-manager.cjs',
   'services/executor/src/xgovernor/installation.cjs',
@@ -207,8 +202,7 @@ test('upgraded executor loads Harbor from an existing ES-module runtime director
   })
   assert.equal(installed.status, 0, installed.stderr)
   assert.deepEqual(JSON.parse(fs.readFileSync(legacyManifest, 'utf8')), { type: 'module' })
-  for (const name of ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']) {
-    const file = path.join('opencode-tools', 'bin', name)
+  for (const file of ['opencode_host.py', 'opencode_host_bridge.ts', 'opencode-tools']) {
     const installedFile = path.join(home, 'client/runtime/executor/harbor', file)
     assert.equal(fs.existsSync(path.join(source, 'services/harbor', file)), false)
     assert.equal(fs.existsSync(installedFile), false)
@@ -234,6 +228,7 @@ test('upgraded executor loads Harbor from an existing ES-module runtime director
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'atif_trace.py')), true)
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'jiuwen_agent.py')), true)
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'opencode_v2.py')), true)
+    assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'opencode_profile.py')), true)
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'xiaoo_agent.py')), true)
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'xiaoo-trace-collector', 'hooker_main.py')), true)
     assert.equal(require('node:fs').existsSync(path.join(dir, 'harbor', 'xiaoo-trace-collector', 'hooks.json')), true)
@@ -310,86 +305,6 @@ if (args[0] === 'venv') {
   assert.equal(result.stdout, '')
 })
 
-test('OpenCode tool preparation downloads only allowed files using the device credential and reuses verified cache', { skip: process.platform === 'win32' }, async t => {
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-opencode-tools-'))
-  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }))
-  usePackageRoot(t, temporary)
-  const previous = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
-  process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME = path.join(temporary, 'client-runtime')
-  const previousPath = process.env.PATH
-  const commands = path.join(temporary, 'commands')
-  fs.mkdirSync(commands)
-  for (const [name, script] of Object.entries({
-    docker: 'exit 0',
-    python3: 'exit 0',
-    harbor: `if [ "$1" = agents ]; then echo '["codex"]'; fi`,
-    opencode: 'echo 2.2.0',
-  })) fs.writeFileSync(path.join(commands, name), `#!/bin/sh\n${script}\n`, { mode: 0o700 })
-  process.env.PATH = commands
-  t.after(() => {
-    if (previous === undefined) delete process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
-    else process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME = previous
-    if (previousPath === undefined) delete process.env.PATH
-    else process.env.PATH = previousPath
-  })
-  const artifacts = path.join(temporary, 'services/harbor/opencode-tools/bin')
-  fs.mkdirSync(artifacts, { recursive: true })
-  const files = ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']
-  for (const file of files) fs.writeFileSync(path.join(artifacts, file), `built ${file}`)
-  const { installToken } = await createInstallToken({ user: 'setup-opencode-tools-test' })
-  const client = await registerClient({ installToken, hostname: 'opencode-tools-client' })
-  const route = 'http://localhost/insight/api/ingest/setup/bundle?name=opencode-tools'
-  const headers = { authorization: `Bearer ${client.deviceCredential}`, 'x-agent-insight-client-id': client.clientId }
-  assert.equal((await GET(new Request(`${route}&file=linux-amd64`))).status, 401)
-  assert.equal((await GET(new Request(`${route}&file=linux-amd64`, { headers: { ...headers, 'x-agent-insight-client-id': 'mismatch' } }))).status, 403)
-  assert.equal((await GET(new Request(`${route}&file=..%2Fsecret`, { headers }))).status, 400)
-  const sample = await GET(new Request(`${route}&file=linux-amd64`, { headers }))
-  assert.equal(sample.headers.get('x-artifact-sha256'), createHash('sha256').update('built linux-amd64').digest('hex'))
-
-  const fetchOriginal = globalThis.fetch
-  let corrupt = true
-  const requested: string[] = []
-  globalThis.fetch = async (input, options) => {
-    const request = new Request(input, options)
-    assert.ok(request.url.startsWith(route))
-    assert.equal(request.redirect, 'error')
-    const file = new URL(request.url).searchParams.get('file')!
-    requested.push(file)
-    const response = await GET(request)
-    return corrupt && file === 'linux-arm64'
-      ? new Response('bad', { status: response.status, headers: response.headers }) : response
-  }
-  t.after(() => { globalThis.fetch = fetchOriginal })
-  const { readyOpenCodeTools } = require('../services/executor/src/environment/opencode-tools.cjs')
-  const { prepareEnvironment } = require('../services/executor/src/environment/registry.cjs')
-  const { createServices } = require('../services/executor/src/environment/services.cjs')
-  const cfg = { insightBaseUrl: 'http://localhost/insight/', clientId: client.clientId, deviceCredential: client.deviceCredential }
-  const services = createServices({ cfg })
-  const targetServices = { ...services, checkHarborOpenCode: async (agent: string) => {
-    assert.equal(agent, 'opencode-host.build')
-    return []
-  } }
-  const prepare = (platform: string, agent: string, report = async (_progress: { state: string; durationHint?: string }) => {}) =>
-    prepareEnvironment({ dataset: { adapterKey: 'harbor' }, platform, agent }, targetServices, report)
-  assert.equal((await prepare('codex', 'codex')).state, 'ready')
-  assert.deepEqual(requested, [])
-  const progress: string[] = []
-  assert.equal((await prepare('opencode', 'build', async update => { progress.push(update.state) })).state, 'ready')
-  assert.deepEqual(progress, ['checking'])
-  assert.deepEqual(requested, [])
-  await assert.rejects(services.prepareOpenCodeTools(), { code: 'ENVIRONMENT_OPENCODE_TOOLS_DOWNLOAD_FAILED' })
-  assert.equal(await readyOpenCodeTools(), null)
-  corrupt = false
-  requested.length = 0
-  await services.prepareOpenCodeTools()
-  const cache = await readyOpenCodeTools()
-  assert.ok(cache)
-  assert.deepEqual(requested, files)
-  assert.equal(fs.readFileSync(path.join(cache, 'linux-arm64'), 'utf8'), 'built linux-arm64')
-  await services.prepareOpenCodeTools()
-  assert.deepEqual(requested, files)
-})
-
 test('an existing RAS installer alone cannot produce a successful RAS bundle', async (t) => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-bundle-ras-'))
   t.after(() => fs.rmSync(temporary, { recursive: true, force: true }))
@@ -406,7 +321,7 @@ test('an existing RAS installer alone cannot produce a successful RAS bundle', a
 
 test('bundle whitelist and authentication still apply with a configured package root', async (t) => {
   usePackageRoot(t, repositoryRoot)
-  for (const name of ['../scripts', '__proto__', 'constructor']) {
+  for (const name of ['../scripts', '__proto__', 'constructor', 'opencode-tools']) {
     const response = await GET(new Request(`http://localhost/api/ingest/setup/bundle?name=${name}`))
     assert.equal(response.status, 400)
   }

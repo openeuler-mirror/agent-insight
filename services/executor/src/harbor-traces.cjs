@@ -79,15 +79,11 @@ function jiuwenTraceId(payload) {
 }
 
 class HarborTraceDelivery {
-  constructor({ baseDir, script, callback, getApiKey, insightBaseUrl, runProcess, fetchImpl = fetch, logError, agentInsightHome, clientId, deviceCredential }) {
+  constructor({ baseDir, script, callback, getApiKey, insightBaseUrl, runProcess, fetchImpl = fetch, logError }) {
     this.root = path.join(baseDir, 'harbor-traces')
     this.script = script
     this.callback = callback
     this.getApiKey = getApiKey || (() => null)
-    this.insightBaseUrl = insightBaseUrl.replace(/\/$/, '')
-    this.agentInsightHome = agentInsightHome
-    this.clientId = clientId
-    this.deviceCredential = deviceCredential
     this.endpoint = `${insightBaseUrl.replace(/\/$/, '')}/api/ingest/otel/v1/traces`
     this.runProcess = runProcess
     this.fetch = fetchImpl
@@ -95,74 +91,6 @@ class HarborTraceDelivery {
     this.controller = new AbortController()
     this.timer = setInterval(() => this.kick(), RETRY_INTERVAL_MS)
     this.timer.unref?.()
-  }
-
-  async prepareOpenCode(runId, collector) {
-    if (!this.agentInsightHome || !/^erun_[0-9a-f]{32}$/.test(runId)) return null
-    const uploader = path.join(this.agentInsightHome, 'opencode_uploader_client.js')
-    const registered = await fs.readFile(path.join(this.agentInsightHome, 'client/config.json'), 'utf8')
-      .then(JSON.parse).catch(() => null)
-    if (!existsSync(uploader) || !registered?.deviceCredential || registered.deviceCredential !== this.deviceCredential
-      || registered.clientId !== this.clientId
-      || typeof registered.insightBaseUrl !== 'string'
-      || registered.insightBaseUrl.replace(/\/$/, '') !== this.insightBaseUrl) return null
-
-    const directory = path.join(this.root, runId)
-    const sessionId = `ses_ih_${runId.slice(5)}`
-    const spool = path.join(directory, 'spool')
-    const env = {
-      AGENT_INSIGHT_HOME: this.agentInsightHome,
-      AGENT_INSIGHT_HOST: this.insightBaseUrl,
-      AGENT_INSIGHT_API_KEY: '',
-      AGENT_INSIGHT_OPENCODE_UPLOADER: uploader,
-      AGENT_INSIGHT_OPENCODE_SPOOL_DIR: spool,
-      AGENT_INSIGHT_OPENCODE_CHECKPOINT: path.join(directory, 'checkpoint.json'),
-      AGENT_INSIGHT_OPENCODE_OTEL_ENABLE: 'true',
-      AGENT_INSIGHT_UPLOADER_RECHECK_ONLY: '1',
-      AGENT_INSIGHT_UPLOADER_FORCE_SESSION: sessionId,
-    }
-    await fs.mkdir(spool, { recursive: true, mode: 0o700 })
-    const marker = path.join(directory, 'opencode.json')
-    await fs.writeFile(marker + '.pending', JSON.stringify({ sessionId, env }), { mode: 0o600 })
-    await fs.rename(marker + '.pending', marker)
-    return { collector, sessionId, env }
-  }
-
-  async deliverOpenCode(runId, directory, marker) {
-    const { sessionId, env } = JSON.parse(await fs.readFile(marker, 'utf8'))
-    const stat = await fs.stat(marker)
-    const report = async (harborTraceStatus, traceId) => {
-      try {
-        await this.callback.progress({ runId }, 'agent_running', {
-          harborTraceStatus, ...(traceId ? { traceId } : {}),
-        })
-      } catch (error) {
-        if (error.status !== 404 && error.code !== 'EXPERIMENT_CANCELLED') throw error
-      }
-    }
-    if (Date.now() - stat.mtimeMs > MAX_AGE_MS) {
-      await report('upload_failed')
-      await fs.rm(directory, { recursive: true, force: true })
-      return
-    }
-    const checkpoint = async () => {
-      const value = await fs.readFile(env.AGENT_INSIGHT_OPENCODE_CHECKPOINT, 'utf8').then(JSON.parse).catch(() => null)
-      // The installed uploader checkpoints the CLI-completed bit only after a successful response.
-      const signature = value?.[sessionId]
-      return typeof signature === 'string' && signature.split('|')[4] === '1'
-    }
-    if (!(await checkpoint())) {
-      await this.runProcess(process.execPath, [env.AGENT_INSIGHT_OPENCODE_UPLOADER], {
-        signal: this.controller.signal, timeoutMs: 30000, killProcessGroup: true, maxOutputBytes: 4096,
-        env: { ...process.env, ...env, AGENT_INSIGHT_UPLOADER_SPOOL_FILE: '',
-          AGENT_INSIGHT_UPLOADER_FORCE: '1', AGENT_INSIGHT_UPLOADER_NO_MAIN: '0' },
-      })
-    }
-    if (await checkpoint()) {
-      await report('accepted', sessionId)
-      // Detached collector uploads use the same checkpoint even after the CLI exits.
-      await fs.rename(marker, path.join(directory, 'opencode.accepted'))
-    }
   }
 
   async enqueue(runId, trajectoryFile, format = 'atif') {
@@ -227,15 +155,6 @@ class HarborTraceDelivery {
 
   async deliver(runId) {
     const directory = path.join(this.root, runId)
-    const opencode = path.join(directory, 'opencode.json')
-    if (existsSync(opencode)) return this.deliverOpenCode(runId, directory, opencode)
-    const acceptedOpenCode = path.join(directory, 'opencode.accepted')
-    if (existsSync(acceptedOpenCode)) {
-      if (Date.now() - (await fs.stat(acceptedOpenCode)).mtimeMs > MAX_AGE_MS) {
-        await fs.rm(directory, { recursive: true, force: true })
-      }
-      return
-    }
     let traceId = `harbor:${runId}`
     const xiaoo = path.join(directory, 'xiaoo-trace.otlp.json')
     const jiuwen = path.join(directory, 'jiuwen-trace.otlp.json')

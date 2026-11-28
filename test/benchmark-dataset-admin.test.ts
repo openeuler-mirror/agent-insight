@@ -94,6 +94,17 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   })
   assert.equal(publicDataset.casesJson.includes('private verifier'), false)
   assert.equal(JSON.parse(publicDataset.casesJson)[0].input, 'do work')
+  assert.deepEqual(JSON.parse(publicDataset.tagsJson), [])
+  const publicFields = JSON.parse(publicDataset.fieldsJson) as Array<{ key: string; label: string }>
+  assert.equal(publicFields.find(field => field.key === 'externalCaseId')?.label, '任务标识')
+  await prismaModule.prisma.agentEvalDataset.update({
+    where: { id: publicDataset.id },
+    data: {
+      tagsJson: JSON.stringify(['Harbor', 'fixture-tag']),
+      fieldsJson: JSON.stringify(publicFields.map(field => field.key === 'externalCaseId'
+        ? { ...field, label: 'Harbor Task' } : field)),
+    },
+  })
 
   await prismaModule.prisma.agentEvalDataset.create({
     data: {
@@ -105,7 +116,9 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   })
 
   const visible = await storage.readAgentDatasetSummaries('user-a')
-  assert.equal(visible.some((item) => item.id === dataset?.agentEvalDatasetId), true)
+  const visibleDataset = visible.find((item) => item.id === publicDataset.id)
+  assert.deepEqual(visibleDataset?.tags, ['fixture-tag'])
+  assert.equal(visibleDataset?.fields.find(field => field.key === 'externalCaseId')?.label, '任务标识')
   assert.equal(visible.some((item) => item.id === 'system-private-fixture'), false)
   const visibleToSecondUser = await storage.readAgentDatasetSummaries('user-b')
   assert.equal(visibleToSecondUser.some((item) => item.id === dataset?.agentEvalDatasetId), true)
@@ -116,6 +129,13 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   const duplicate = await admin.installBenchmarkDataset({ sourcePath })
   assert.equal(duplicate.reused, true)
   assert.equal(duplicate.id, imported.id)
+  fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'revised work')
+  const overwritten = await admin.installBenchmarkDataset({ sourcePath })
+  assert.equal(overwritten.id, imported.id)
+  assert.equal(overwritten.reused, false)
+  const overwrittenDataset = await prismaModule.prisma.agentEvalDataset.findUniqueOrThrow({ where: { id: publicDataset.id } })
+  assert.deepEqual(JSON.parse(overwrittenDataset.tagsJson), ['fixture-tag'])
+  fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'do work')
   assert.equal((await admin.removeSystemBenchmarkDataset(imported.id)).action, 'deleted')
   const referenced = await admin.installBenchmarkDataset({ sourcePath })
   await prismaModule.prisma.$executeRawUnsafe(

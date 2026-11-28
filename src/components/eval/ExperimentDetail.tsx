@@ -20,7 +20,6 @@ import { DeleteExperimentButton, PendingExperimentCancellations, isCompletedExpe
 // 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 评估器分解（单色条 + N/M 计入）
 // → Case 明细表 → 实验级评论。
 // 聚合口径统一走 src/lib/engine/experiment/detail-agg.ts（有分才入均分，分 = humanScore ?? score）。
-import { presentHarborMetrics, type MetricDefinitions } from '@/lib/benchmark/metric-presentation';
 import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -425,7 +424,7 @@ export function ExperimentDetail({
       ...c,
       scores: caseScore(
         detail.results.filter((r) => r.caseId === c.id),
-        lookup.categoryOf,
+        id => detail.scope === 'benchmark' && id.startsWith('benchmark:') ? 'res' : lookup.categoryOf(id),
         detail.evaluatorIds,
       ),
     }));
@@ -738,7 +737,6 @@ export function ExperimentDetail({
                         <th style={{ ...STICKY_TH, width: 240 }}>任务标识</th>
                         <th style={STICKY_TH}>任务指令</th>
                         <th style={{ ...STICKY_TH, width: 220 }}>执行进度</th>
-                        <th style={{ ...STICKY_TH, width: 160 }}>评分结果</th>
                       </> : <>
                       {detail.scope === 'benchmark'
                         ? benchmarkCaseColumns.map((column) => (
@@ -757,10 +755,10 @@ export function ExperimentDetail({
                       {detail.scope === 'benchmark' && (
                         <th style={STICKY_TH}>{benchmarkMetricPresentation?.label || '主指标'}</th>
                       )}
+                      </>}
                       <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
                       <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
                       <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
-                      </>}
                       <th style={{ ...STICKY_TH, width: 128, textAlign: 'center', right: 0, zIndex: 2, boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)' }}>操作</th>
                     </tr>
                   </thead>
@@ -777,17 +775,6 @@ export function ExperimentDetail({
                             {c.benchmark
                               ? <BenchmarkExecutionProgress benchmark={c.benchmark} caseTitle={c.benchmark.externalCaseId || c.input} refreshFailed={refreshFailed} />
                               : <span className="text-foreground-muted">进度暂不可用</span>}
-                          </td>
-                          <td style={TD}>
-                            {presentHarborMetrics(c.benchmark?.nativeMetrics,
-                              (c.benchmark?.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions,
-                              c.benchmark?.primaryMetric,
-                            ).map(metric => (
-                              <div key={metric.key} className="break-words" title={`原始指标 ${metric.key} = ${metric.raw}`}>
-                                {metric.label} · {metric.text}
-                              </div>
-                            ))}
-                            {!c.benchmark?.primaryMetric && !Object.keys(c.benchmark?.nativeMetrics || {}).length && <span className="text-foreground-muted">—</span>}
                           </td>
                         </> : <>
                         {detail.scope === 'benchmark'
@@ -873,6 +860,7 @@ export function ExperimentDetail({
                             )}
                           </td>
                         )}
+                        </>}
                         <td style={{ ...TD, fontWeight: 700 }}>
                           {fmtScore(c.scores.overall)}
                           {c.scores.adjusted > 0 && (
@@ -886,7 +874,6 @@ export function ExperimentDetail({
                         </td>
                         <td style={TD}>{fmtScore(c.scores.res)}</td>
                         <td style={TD}>{fmtScore(c.scores.traj)}</td>
-                        </>}
                         <td style={{
                           ...TD, width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
                           background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',

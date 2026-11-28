@@ -28,7 +28,7 @@ const client = (ready: boolean, seen: Date = new Date()) => ({
         runExperimentCase: { version: 2, returnsTraceId: true } },
       { id: 'harbor', agents: ['opencode-host.build', 'opencode-v2'] },
     ],
-    components: { 'harbor/v1': { ready }, 'opencode-tools/v1': { ready } },
+    components: { 'harbor/v1': { ready } },
   }),
 } as ReliabilityClient)
 

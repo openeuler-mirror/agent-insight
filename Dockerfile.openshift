@@ -14,12 +14,6 @@
 
 ARG UBI_NODE_IMAGE=registry.access.redhat.com/ubi9/nodejs-22@sha256:18efae02a19cdfbda303ff98d096cfcc2e123f300aff146e7dab1e75b9116dec
 
-FROM --platform=$BUILDPLATFORM golang:1.26.2-bookworm AS opencode-tools
-WORKDIR /src
-COPY scripts/build-opencode-tools.sh scripts/
-COPY services/harbor/opencode-tools services/harbor/opencode-tools/
-RUN bash scripts/build-opencode-tools.sh
-
 FROM ${UBI_NODE_IMAGE} AS ubi-base
 USER 0
 
@@ -43,7 +37,6 @@ RUN --mount=type=cache,id=agent-insight-ubi9-npm,target=/opt/app-root/src/.npm \
     npm ci --no-audit --no-fund
 
 COPY . .
-COPY --from=opencode-tools /src/services/harbor/opencode-tools/bin/ /src/services/harbor/opencode-tools/bin/
 RUN NODE_ENV=production npm run build \
     && NODE_ENV=production npm pack --pack-destination /tmp
 

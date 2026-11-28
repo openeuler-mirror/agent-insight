@@ -13,7 +13,49 @@ LEGACY_INSIGHT = re.compile(r"Witty-Skill-Insight|agent-insight-ras", re.IGNOREC
 INTERPRETERS = {"node", "bun", "python", "python3", "deno", "sh", "bash"}
 COMMAND_DIRECTORIES = ("commands", "command")
 COMMAND_PROMPT = re.compile(r"^/([A-Za-z][A-Za-z0-9_:-]{0,79})(?:\s|$)")
+PLUGIN_SDK = "@opencode-ai/plugin"
+PLUGIN_SDK_PACKAGES = {PLUGIN_SDK, "@opencode-ai/sdk", "zod"}
+PLUGIN_SOURCE_EXTENSIONS = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
 IGNORED_ASSETS = shutil.ignore_patterns(".git", ".env", ".env.*", ".npmrc", ".ssh")
+
+
+def resolve_command_prompt(local, instruction, model):
+    name = local["agent"]
+    definition = local["definition"]
+    command = local.get("command")
+    if not command:
+        return instruction, name, definition
+
+    match = re.fullmatch(r"/([A-Za-z][A-Za-z0-9_:-]{0,79})(?:\s+([\s\S]*))?", instruction.strip())
+    if not match or match[1] != command["name"]:
+        raise ValueError("OpenCode command does not match the dispatched instruction")
+    label = f"/{command['name']}"
+    settings = command.get("definition")
+    if "markdown" in command:
+        import yaml
+
+        header = re.match(r"^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", command["markdown"])
+        try:
+            settings = (yaml.safe_load(header[1]) or {}) if header else {}
+        except yaml.YAMLError:
+            raise ValueError(f"OpenCode command {label} metadata is invalid") from None
+        if isinstance(settings, dict):
+            settings["template"] = command["markdown"][header.end() if header else 0:].strip()
+    if not isinstance(settings, dict) or not isinstance(settings.get("template"), str):
+        raise ValueError(f"OpenCode command {label} needs a text template")
+    template = settings["template"].strip()
+    if not template or re.search(r"!`|\$[1-9]|@\{", template) or settings.get("subagent") or settings.get("subtask"):
+        raise ValueError(f"OpenCode command {label} uses unsupported expansion or background execution")
+    if settings.get("model") not in (None, model):
+        raise ValueError(f"OpenCode command {label} selects a different model from the experiment")
+    if settings.get("agent") not in (None, name):
+        target = local.get("commandAgent")
+        if not target or target["id"] != settings["agent"]:
+            raise ValueError(f"OpenCode command {label} requires an unavailable Agent")
+        name, definition = target["id"], target["definition"]
+    arguments = match[2] or ""
+    prompt = template.replace("$ARGUMENTS", arguments) if "$ARGUMENTS" in template else "\n\n".join(filter(None, (template, arguments)))
+    return prompt, name, definition
 
 
 def copy_asset(source, target):
@@ -33,6 +75,52 @@ def copy_asset(source, target):
         shutil.copy2(root, target)
     else:
         raise ValueError(f"OpenCode 扩展不是常规文件或目录：{source.name}")
+
+
+def uses_legacy_plugin_sdk(plugin):
+    if plugin.is_file():
+        return plugin.suffix in PLUGIN_SOURCE_EXTENSIONS and PLUGIN_SDK in plugin.read_text(errors="replace")
+    for directory, subdirs, files in os.walk(plugin):
+        subdirs[:] = [name for name in subdirs if name != "node_modules"]
+        for name in files:
+            source = Path(directory, name)
+            if source.suffix in PLUGIN_SOURCE_EXTENSIONS and PLUGIN_SDK in source.read_text(errors="replace"):
+                return True
+    return False
+
+
+def stage_plugin_sdk(source, staged, target, config_roots):
+    own_modules = staged / "node_modules"
+    if (target / PLUGIN_SDK).is_dir() or (own_modules / PLUGIN_SDK).is_dir() or not uses_legacy_plugin_sdk(staged):
+        return
+
+    root = source.resolve(strict=True)
+    ancestors = [root, *root.parents] if root.is_dir() else root.parents
+    candidates = dict.fromkeys(path / "node_modules" for path in (*ancestors, *reversed(config_roots)))
+    for modules in candidates:
+        if not (modules / PLUGIN_SDK).is_dir():
+            continue
+        try:
+            packages = {}
+            pending = [PLUGIN_SDK]
+            while pending:
+                name = pending.pop()
+                if name in packages:
+                    continue
+                package = modules / name
+                manifest = json.loads((package / "package.json").read_text(encoding="utf-8"))
+                dependencies = manifest.get("dependencies", {})
+                if (manifest.get("name") != name or not isinstance(dependencies, dict)
+                        or dependencies.keys() - PLUGIN_SDK_PACKAGES):
+                    raise ValueError("unsupported package manifest")
+                packages[name] = package
+                pending.extend(dependencies)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        for name, package in packages.items():
+            copy_asset(package, target / name)
+        return
+    raise ValueError(f"OpenCode 插件 {source.name} 缺少已安装的 {PLUGIN_SDK} 或其依赖")
 
 
 def copy_commands(source, target, config_root, skipped):
@@ -84,8 +172,9 @@ def stage_opencode_profile(local, directory, instruction=""):
     config_dir.mkdir(parents=True)
     assets = {}
     skipped_commands = {}
+    config_roots = [Path(source).resolve() for source in profile["directories"]]
 
-    def stage_path(value, origin):
+    def stage_path(value, origin, *, plugin=False):
         if value.startswith("file:"):
             uri = urlsplit(value)
             if uri.netloc not in ("", "localhost"):
@@ -98,12 +187,14 @@ def stage_opencode_profile(local, directory, instruction=""):
             if path.is_relative_to(staged):
                 return f"{mount}/{path.relative_to(staged)}"
         item = Path("assets") / str(len(assets)) / path.name
-        copy_asset(path, directory / item)
+        staged = directory / item
+        copy_asset(path, staged)
+        if plugin:
+            stage_plugin_sdk(path, staged, staged.parent / "node_modules", config_roots)
         assets[path] = f"{PROFILE_MOUNT}/{item}"
         return assets[path]
 
-    for source_dir in profile["directories"]:
-        config_root = Path(source_dir).resolve()
+    for config_root in config_roots:
         for name in PROFILE_DIRS:
             source = config_root / name
             if not source.is_dir():
@@ -113,7 +204,9 @@ def stage_opencode_profile(local, directory, instruction=""):
             elif name in ("plugins", "plugin"):
                 for item in sorted(source.iterdir()):
                     if not item.name.startswith(".") and not LEGACY_INSIGHT.search(item.name):
-                        copy_asset(item, config_dir / name / item.name)
+                        staged = config_dir / name / item.name
+                        copy_asset(item, staged)
+                        stage_plugin_sdk(item, staged, config_dir / "node_modules", config_roots)
             else:
                 copy_asset(source, config_dir / name)
 
@@ -130,7 +223,7 @@ def stage_opencode_profile(local, directory, instruction=""):
         spec = plugin if isinstance(plugin, str) else plugin["package"]
         if spec.startswith(("/", "~/", "file:")):
             try:
-                spec = stage_path(spec, Path(profile["cwd"]))
+                spec = stage_path(spec, Path(profile["cwd"]), plugin=True)
             except (OSError, ValueError) as exc:
                 raise ValueError(f"无法准备 OpenCode 插件 {Path(spec).name}：{exc}") from None
         elif not spec.startswith("-") and not re.search(r"@\d+\.\d+\.\d+(?:-[\w.-]+)?$|#[a-fA-F0-9]{40}$", spec):

@@ -15,15 +15,12 @@
  */
 
 import { spawn } from 'child_process'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
 import { NextResponse } from 'next/server'
 
 import { resolveUser } from '@/lib/auth/auth'
-import { reliabilityErrorResponse } from '@/lib/reliability/api-error'
-import { authenticateDevice } from '@/lib/reliability/client-registry'
 import { runtimePackageRoot } from '@/lib/runtime/package-root'
 
 export const dynamic = 'force-dynamic'
@@ -84,8 +81,6 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/jiuwen_extension/extension.yaml',
     'services/harbor/opencode_v2.py',
     'services/harbor/opencode_profile.py',
-    'services/harbor/opencode_host.py',
-    'services/harbor/opencode_host_bridge.ts',
     'services/harbor/xiaoo_agent.py',
     ...['manifest.js', 'hooks.json', 'hooker_main.py', 'otel_trace.py', 'otel_spans.py', 'otlp_http.py', 'session_ids.py']
       .map(file => `scripts/xiaoo-trace-collector/${file}`),
@@ -112,33 +107,9 @@ const TAR_EXCLUDES = [
   '--exclude=.venv',
 ]
 
-const openCodeToolFiles = ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']
-
-async function downloadOpenCodeTool(req: Request, file: string) {
-  try { await authenticateDevice(req) } catch (error) {
-    return reliabilityErrorResponse(error, 'setup/bundle')
-  }
-  if (!openCodeToolFiles.includes(file)) return NextResponse.json({ error: 'unknown_artifact' }, { status: 400 })
-  const artifact = await fs.promises.readFile(path.join(runtimePackageRoot(), 'services/harbor/opencode-tools/bin', file))
-    .catch(error => {
-      if (error.code === 'ENOENT') return null
-      throw error
-    })
-  if (!artifact?.length) return NextResponse.json({ error: 'bundle_unavailable' }, { status: 503 })
-  return new NextResponse(new Uint8Array(artifact), {
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': String(artifact.length),
-      'X-Artifact-SHA256': createHash('sha256').update(artifact).digest('hex'),
-      'Cache-Control': 'no-store',
-    },
-  })
-}
-
 export async function GET(req: Request) {
   const query = new URL(req.url).searchParams
   const name = query.get('name') || ''
-  if (name === 'opencode-tools') return downloadOpenCodeTool(req, query.get('file') || '')
   const { username, apiKey } = await resolveUser(req)
   if (apiKey && !username) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })

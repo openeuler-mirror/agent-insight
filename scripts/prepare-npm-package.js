@@ -16,7 +16,6 @@
  */
 
 
-const { execFileSync } = require('node:child_process')
 const fs = require('fs')
 const path = require('path')
 
@@ -52,17 +51,9 @@ function copyBenchmarkExecutionRuntime(packageRoot, standaloneDir) {
     fs.mkdirSync(path.dirname(destination), { recursive: true })
     fs.cpSync(source, destination, { recursive: true })
   }
-  for (const name of ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']) {
-    const file = path.join('services/harbor/opencode-tools/bin', name)
-    const source = path.join(packageRoot, file)
-    if (!fs.existsSync(source)) continue
-    const target = path.join(standaloneDir, file)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.copyFileSync(source, target)
-  }
   const collectorFiles = require('./xiaoo-trace-collector/manifest.js').RUNTIME_FILES
   const collectorPaths = ['manifest.js', 'hooks.json', ...collectorFiles].map(file => `scripts/xiaoo-trace-collector/${file}`)
-  for (const file of ['scripts/xgovernor.cjs', 'scripts/reliability-client.cjs', 'scripts/jiuwen-enterprise-ws.cjs', 'scripts/ws-client.cjs', 'scripts/jiuwen-experiment-runtime.cjs', 'scripts/install-ras-client.js', 'scripts/agent-insight-home.cjs', 'scripts/lib/fi-python-runtime.cjs', 'scripts/agent-trace-collectors/shared/trace-transport.cjs', 'services/harbor/benchmark.py', 'services/harbor/swe_raw/sitecustomize.py', 'services/harbor/atif_trace.py', 'services/harbor/harness_cache.py', 'services/harbor/opencode_v2.py', 'services/harbor/opencode_profile.py', 'services/harbor/opencode_host.py', 'services/harbor/opencode_host_bridge.ts', 'services/harbor/jiuwen-runtime.Dockerfile', 'services/harbor/jiuwen-runtime.lock', 'services/harbor/jiuwen_agent.py', 'services/harbor/jiuwen_enterprise_agent.py', 'services/harbor/jiuwen_enterprise_ws.cjs', 'services/harbor/enterprise_rail/__init__.py', 'services/harbor/enterprise_rail/rail.py', 'services/harbor/enterprise_rail/bridge.py', 'services/harbor/enterprise_rail/client_config.py', 'services/harbor/jiuwen_sandbox.py', 'scripts/jiuwen_extension/extension.py', 'scripts/jiuwen_extension/extension.yaml', 'services/harbor/xiaoo_agent.py', ...collectorPaths]) {
+  for (const file of ['scripts/xgovernor.cjs', 'scripts/reliability-client.cjs', 'scripts/jiuwen-enterprise-ws.cjs', 'scripts/ws-client.cjs', 'scripts/jiuwen-experiment-runtime.cjs', 'scripts/install-ras-client.js', 'scripts/agent-insight-home.cjs', 'scripts/lib/fi-python-runtime.cjs', 'scripts/agent-trace-collectors/shared/trace-transport.cjs', 'services/harbor/benchmark.py', 'services/harbor/swe_raw/sitecustomize.py', 'services/harbor/atif_trace.py', 'services/harbor/harness_cache.py', 'services/harbor/opencode_v2.py', 'services/harbor/opencode_profile.py', 'services/harbor/jiuwen-runtime.Dockerfile', 'services/harbor/jiuwen-runtime.lock', 'services/harbor/jiuwen_agent.py', 'services/harbor/jiuwen_enterprise_agent.py', 'services/harbor/jiuwen_enterprise_ws.cjs', 'services/harbor/enterprise_rail/__init__.py', 'services/harbor/enterprise_rail/rail.py', 'services/harbor/enterprise_rail/bridge.py', 'services/harbor/enterprise_rail/client_config.py', 'services/harbor/jiuwen_sandbox.py', 'scripts/jiuwen_extension/extension.py', 'scripts/jiuwen_extension/extension.yaml', 'services/harbor/xiaoo_agent.py', ...collectorPaths]) {
     const source = path.join(packageRoot, file)
     if (!fs.existsSync(source)) continue
     const destination = path.join(standaloneDir, file)
@@ -265,12 +256,6 @@ function ensureStandalonePackage(packageRoot = process.cwd()) {
   const scriptsDir = path.join(packageRoot, 'scripts')
   const standaloneScriptsDir = path.join(standaloneDir, 'scripts')
   copyDirIfMissing(scriptsDir, standaloneScriptsDir, 'Scripts')
-  const tools = path.join(packageRoot, 'services', 'harbor', 'opencode-tools', 'bin')
-  const ready = ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']
-    .every(file => fs.existsSync(path.join(tools, file)))
-  if (!ready) {
-    execFileSync('bash', ['scripts/build-opencode-tools.sh'], { cwd: packageRoot, stdio: 'inherit' })
-  }
   copyBenchmarkExecutionRuntime(packageRoot, standaloneDir)
   fs.mkdirSync(path.join(standaloneDir, 'config', 'benchmark'), { recursive: true })
   for (const filename of ['platform.yaml', 'evaluator.yaml', 'executor.yaml']) {

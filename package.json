@@ -41,9 +41,7 @@
     "scripts/jiuwen_extension/extension.py",
     "scripts/jiuwen_extension/extension.yaml",
     "services/harbor/opencode_v2.py",
-    "services/harbor/opencode_host.py",
-    "services/harbor/opencode_host_bridge.ts",
-    "services/harbor/opencode-tools/bin",
+    "services/harbor/opencode_profile.py",
 
     "services/harbor/xiaoo_agent.py",
     "benchmarks/",

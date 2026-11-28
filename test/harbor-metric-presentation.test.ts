@@ -12,7 +12,7 @@ test('Benchmark evaluator presents its own verdict and counts a valid zero but s
   const errored = { ...notPassed, status: 'failed' } as const
   assert.deepEqual(benchmarkEvaluatorOutcome(passed), { label: '通过', verdict: 'pass', score: 100 })
   assert.deepEqual(benchmarkEvaluatorOutcome(notPassed), { label: '未通过', verdict: 'fail', score: 0 })
-  assert.deepEqual(benchmarkEvaluatorOutcome(errored), { label: '评测失败', verdict: null, score: null })
+  assert.deepEqual(benchmarkEvaluatorOutcome(errored), { label: '评分失败', verdict: null, score: null })
   assert.deepEqual(benchmarkEvaluatorOutcome({ status: 'done', verdict: null, score: 85 }), {
     label: '已评测', verdict: null, score: 85,
   })

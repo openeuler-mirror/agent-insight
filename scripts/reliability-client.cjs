@@ -2685,7 +2685,7 @@ async function main() {
         const executable = which('opencode')
         const runtime = probeExperimentRuntime('opencode', executable)
         if (!executable || !runtime.ready || runtime.major !== 2) throw new Error('本机 OpenCode v2 运行时不可用')
-        return resolveHarborHostOpenCode(executable, runtime.version, agent, model, { signal, instruction, mounted: true })
+        return resolveHarborHostOpenCode(executable, runtime.version, agent, model, { signal, instruction })
       }
       if (agent === 'opencode-v2') return resolveHarborOpenCodeV2Model(which('opencode') || 'opencode', model, { signal })
       if (agent === 'jiuwenswarm') return resolveHarborJiuwenModel(model, signal)

@@ -55,6 +55,9 @@ export async function POST(request: Request) {
     const headers = request.headers;
     const apiKey = headers.get('x-witty-api-key');
     const isOpenCodeTrace = String(data.framework || '').toLowerCase() === 'opencode';
+    if (isOpenCodeTrace && typeof data.task_id === 'string' && data.task_id.trim().startsWith('ses_ih_')) {
+        return NextResponse.json({ error: 'Legacy OpenCode Trace upload has been retired' }, { status: 410 });
+    }
     const authorization = headers.get('authorization') || '';
     const deviceAuthRequested = isOpenCodeTrace && Boolean(
       headers.get('x-agent-insight-client-id') || /^Bearer\s+dc_/i.test(authorization.trim()),
@@ -224,29 +227,6 @@ export async function POST(request: Request) {
       data.hostIp = clientMetadata.hostIp ?? undefined;
       data.hostName = clientMetadata.hostName ?? undefined;
       data.observedIp = clientMetadata.observedIp ?? undefined;
-    }
-
-    if (isOpenCodeTrace && typeof data.task_id === 'string' && /^ses_ih_[0-9a-f]{32}$/.test(data.task_id)) {
-        const runId = `erun_${data.task_id.slice('ses_ih_'.length)}`;
-        const run = deviceIdentity && await prisma.benchmarkCaseRun.findUnique({
-            where: { id: runId },
-            select: {
-                clientId: true, runFactsJson: true, taskEnvelopeJson: true,
-                experiment: { select: { user: true, deletedAt: true } },
-            },
-        });
-        const frozen = JSON.parse(run?.taskEnvelopeJson || '{}').agentConfig;
-        const facts = JSON.parse(run?.runFactsJson || '{}');
-        if (!deviceIdentity || !run || run.clientId !== deviceIdentity.clientId || run.experiment.user !== deviceIdentity.user
-            || run.experiment.deletedAt || facts.traceId !== data.task_id
-            || frozen?.platform !== 'harbor' || typeof frozen.agent !== 'string'
-            || !frozen.agent.startsWith('opencode-host.')) {
-            return NextResponse.json({ error: 'OpenCode Trace is not bound to this Harbor Run' }, { status: 403 });
-        }
-        data.framework = 'opencode';
-        const agent = frozen.agent.slice('opencode-host.'.length);
-        data.agent = agent;
-        data.agentName = agent;
     }
 
     if (data.framework === 'opencode' && data.task_id && isDeletedOpencodeSessionId(data.task_id)) {

@@ -760,7 +760,7 @@ export function ExperimentCaseDetail({
                     : caseRow.benchmark?.failure?.code?.replace(/^HARBOR_.*$/i, 'EXECUTION_FAILED')
                   : undefined}
                 label={benchmarkEvaluationFailure
-                  ? benchmarkSubmissionInvalid ? '提交物无效' : 'Benchmark 评测失败'
+                  ? benchmarkSubmissionInvalid ? '提交物无效' : '评分失败'
                   : undefined}
                 message={isBenchmark ? benchmarkProgress?.failureMessage : caseRow.traceError || '未收到详细失败原因'}
               />

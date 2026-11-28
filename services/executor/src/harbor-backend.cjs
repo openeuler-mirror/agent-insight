@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto')
 const { existsSync } = require('node:fs')
 const { HarborTraceDelivery } = require('./harbor-traces.cjs')
 const { benchmarkRuntime } = require('./environment/datasets/harbor.cjs')
-const { isHostOpenCodeAgent } = require('./environment/opencode-tools.cjs')
+const { isHostOpenCodeAgent } = require('./environment/protocol.cjs')
 
 class HarborExecutionBackend {
   constructor(baseDir, runProcess, options) {
@@ -17,7 +17,7 @@ class HarborExecutionBackend {
     this.openCodeConnections = new WeakMap()
     this.openCodeDiscovery = Promise.resolve()
     this.script = [path.join(__dirname, 'harbor', 'benchmark.py'), path.join(__dirname, '../../harbor/benchmark.py')].find(existsSync)
-    if ((options?.getApiKey || options?.agentInsightHome) && this.script) {
+    if (options?.getApiKey && this.script) {
       this.traces = new HarborTraceDelivery({
         ...options, baseDir, runProcess, script: path.join(path.dirname(this.script), 'atif_trace.py'),
       })

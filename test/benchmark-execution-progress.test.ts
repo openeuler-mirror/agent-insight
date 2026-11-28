@@ -123,6 +123,7 @@ test('评测准备、结果处理、无效提交和基础设施失败正确定�
   input.evaluationStatus = 'normalization_failed'
   let result = benchmarkExecutionProgress(input, now)
   assert.equal(result.steps[6].state, 'failed')
+  assert.equal(result.label, '评分失败')
   assert.equal(result.failureMessage, '评测失败原因')
   input.progressDetails!.evaluation!.failureMessage = 'Harbor verifier failed to finish'
   assert.equal(benchmarkExecutionProgress(input, now).failureMessage, '评测未完成，可重新运行本题。')

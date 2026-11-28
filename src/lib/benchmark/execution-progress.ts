@@ -134,7 +134,7 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
   }
   if (completed) { index = 6; label = '已完成' }
   if (cancelled) label = '已取消'
-  if (failed) label = submissionInvalid ? '提交物无效' : '处理失败'
+  if (failed) label = submissionInvalid ? '提交物无效' : inEvaluation ? '评分失败' : '处理失败'
   const known = terminal || inEvaluation || ['pending', 'preparing', 'dispatching', 'dispatch_unknown', 'running_agent', 'collecting', 'uploading', 'cleaning'].includes(input.runStatus)
   if (!known) label = '进度暂不可用'
   const active = !terminal && known

@@ -9,13 +9,25 @@ changefreq: "monthly"
 
 使用 `bash scripts/start.sh` 启动平台时，默认按 `config/benchmark/platform.yaml` 中的配置从 Harbor Hub 导入 SWE-bench Verified。首次导入需要平台主机安装 Harbor CLI 并能访问 Hub。后续启动会复用已导入的快照。如果 `platform.local.yaml` 定义了 `benchmarks.datasets`，它会覆盖默认题集列表。
 
+如果平台已有同名且可用的本地导入题集，可在 `config/benchmark/platform.local.yaml` 中指定该题集已登记的快照目录。启动脚本会核对数据库中的同名题集及快照，再跳过导入。
+
+```yaml
+benchmarks:
+  datasets:
+    - name: SWE-bench Verified
+      source: ~/.agent-insight/data/harbor/datasets/<已登记的快照版本>
+      autoImport: true
+```
+
+在数据集列表使用题集名称查找，进入详情后可按「任务标识」查看各题。
+
 客户端需要能获取任务的基础镜像和原包评分脚本使用的依赖。也可以手动导入一个上游 Task 目录用于单题验证。
 
 ```sh
 npx tsx scripts/benchmark/install-dataset.ts --source /path/to/pallets__flask-5014 --name SWE-bench
 ```
 
-在向导选择数据集、在线客户端、Agent 和模型。每题在所选客户端完成一次作答和评分，平台从该 Trial 展示结果。单题重跑会重新调用 Agent。
+在向导选择数据集、在线客户端、Agent 和模型。每题在所选客户端完成一次作答和评分，平台从该 Trial 展示结果。单题重跑会重新调用 Agent。评分依赖下载超时时，可在 Case 详情查看「评分失败」及失败原因，均分只计入成功产出分数的结果。
 
 ## SWE-bench Verified 下载源
 

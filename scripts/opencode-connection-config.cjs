@@ -394,10 +394,8 @@ async function resolveHarborOpenCodeV2Model(executable, selected, options = {}) 
 async function readHarborHostOpenCodeAgents(executable, options) {
   const { data } = await readHarborOpenCodeV2(executable, ['api', 'agent.list'], options)
   if (!Array.isArray(data)) throw configError('OpenCode v2 Agent 目录格式无效')
-  const workspaceActions = new Set(['edit', 'write', 'patch', 'shell', 'bash'])
   return data.filter(agent => /^[A-Za-z0-9_.-]{1,114}$/.test(agent?.id || '') && !agent.disabled
-    && ['primary', 'all'].includes(agent.mode)
-    && !agent.permissions?.some(rule => rule.effect === 'deny' && workspaceActions.has(rule.action)))
+    && ['primary', 'all'].includes(agent.mode))
 }
 
 function harborOpenCodeAgentDefinition(agent) {
@@ -432,7 +430,7 @@ function mountedOpenCodeConfiguration(configuration, cwd) {
   return { settings, plugins: [...plugins.values()], directories, mcpOrigins, cwd }
 }
 
-function harborOpenCodeCommand(configuration, name, mounted) {
+function harborOpenCodeCommand(configuration, name) {
   if (Object.hasOwn(configuration.config.commands || {}, name)) {
     const definition = configuration.config.commands[name]
     if (!record(definition)) throw configError(`命令 /${name} 的配置格式无效`)
@@ -442,17 +440,15 @@ function harborOpenCodeCommand(configuration, name, mounted) {
   for (const directory of [...configuration.directories].reverse()) {
     for (const subdir of ['commands', 'command']) {
       let file = path.join(directory, subdir, `${name}.md`)
-      if (mounted) {
-        try {
-          file = fs.realpathSync(file)
-          const relative = path.relative(fs.realpathSync(directory), file)
-          if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)
-            || relative.split(path.sep).some(part => /^(?:\.git|\.env(?:\..*)?|\.npmrc|\.ssh)$/.test(part))
-            || path.extname(file) !== '.md' || !fs.statSync(file).isFile()) continue
-        } catch (error) {
-          if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) continue
-          throw configError(`无法读取命令 /${name} 的文件`)
-        }
+      try {
+        file = fs.realpathSync(file)
+        const relative = path.relative(fs.realpathSync(directory), file)
+        if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)
+          || relative.split(path.sep).some(part => /^(?:\.git|\.env(?:\..*)?|\.npmrc|\.ssh)$/.test(part))
+          || path.extname(file) !== '.md' || !fs.statSync(file).isFile()) continue
+      } catch (error) {
+        if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) continue
+        throw configError(`无法读取命令 /${name} 的文件`)
       }
       const markdown = readText(file, [])
       if (markdown !== null) return { name, markdown }
@@ -469,11 +465,8 @@ async function resolveHarborHostOpenCode(executable, version, agent, model, opti
   const definition = harborOpenCodeAgentDefinition(selection)
   const connection = await resolveHarborOpenCodeV2Model(executable, model, options)
   const slash = /^\/([A-Za-z][A-Za-z0-9_:-]{0,79})(?:\s|$)/.exec(options.instruction?.trimStart() || '')
-  let configuration
-  if (options.mounted) configuration = readOpenCodeV2Config(executable, options)
-  else try { configuration = readOpenCodeV2Config(executable, options) } catch {}
-  const collector = configuration && findOpenCodeV2Collector(configuration.plugins)
-  const command = slash && configuration && harborOpenCodeCommand(configuration, slash[1], options.mounted)
+  const configuration = readOpenCodeV2Config(executable, options)
+  const command = slash && harborOpenCodeCommand(configuration, slash[1])
   if (command && Buffer.byteLength(JSON.stringify(command)) > 32768) throw configError(`命令 /${command.name} 超过 32 KiB`)
   const header = command?.markdown?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
   const commandAgent = command?.definition?.agent
@@ -481,8 +474,8 @@ async function resolveHarborHostOpenCode(executable, version, agent, model, opti
   const target = agents.find(entry => entry.id === commandAgent)
   options.signal?.throwIfAborted()
   return { ...connection, hostOpenCode: {
-    executable, version, agent: native, definition, collector,
-    ...(options.mounted && { profile: mountedOpenCodeConfiguration(configuration, contextFor(options).cwd) }),
+    executable, version, agent: native, definition,
+    profile: mountedOpenCodeConfiguration(configuration, contextFor(options).cwd),
     ...(command && { command }),
     ...(target && { commandAgent: { id: target.id, definition: harborOpenCodeAgentDefinition(target) } }),
   } }
@@ -511,15 +504,6 @@ function readOpenCodeV2Config(executable, options) {
     if (fs.existsSync(collector)) plugins.push(collector)
   }
   return { config, directories, plugins: [...new Set(plugins)], documents }
-}
-
-function findOpenCodeV2Collector(plugins) {
-  return plugins.map(plugin => {
-    try {
-      const file = plugin.startsWith('file://') ? require('node:url').fileURLToPath(plugin) : plugin
-      return path.isAbsolute(file) && path.basename(file) === 'Witty-Skill-Insight.ts' && fs.statSync(file).isFile() ? file : null
-    } catch { return null }
-  }).find(Boolean)
 }
 
 function loadOpenCodeV2ConnectionConfig(executable, selection, options = {}) {
