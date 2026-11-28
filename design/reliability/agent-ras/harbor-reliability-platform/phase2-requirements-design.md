@@ -114,7 +114,7 @@ model BenchmarkCaseRun {
 
 ### 5.1 单次运行上限
 
-平台的单次运行上限（`runConfig.timeoutSeconds`）由客户端执行器作用于整个 `harbor run`，涵盖准备、作答和评分。上限不足时，Agent 尚未超时或评分尚未完成就被掐断，这次运行只能列为"未接纳"，无法按"计入的错误"统计。因此创建可靠性评测时，平台通过 `benchmark.py task-budgets` 读取所选题目的作答预算和评分预算（评分预算缺省时取 Harbor 默认的 600 秒），要求上限 ≥ 最大的"作答预算 + 评分预算" + 120 秒，否则返回 `RELIABILITY_TIMEOUT_TOO_SHORT`，并给出所需秒数。Benchmark 实验在向导中的上限放宽到 86400 秒，与平台和执行器一致；字段在 Benchmark 下改名为"单次运行上限"。
+平台的单次运行上限（`runConfig.timeoutSeconds`）由客户端执行器作用于整个 `harbor run`，涵盖准备、作答和评分。上限不足时，Agent 尚未超时或评分尚未完成就被掐断，这次运行只能列为"未接纳"，无法按"计入的错误"统计。因此创建可靠性评测时，平台通过 `benchmark.py task-budgets` 读取所选题目的作答预算和评分预算（评分预算缺省时取 Harbor 默认的 600 秒），要求上限 ≥ 最大的"作答预算 + 评分预算" + 120 秒，否则返回 `RELIABILITY_TIMEOUT_TOO_SHORT`，并给出所需秒数。Benchmark 实验的上限暂定 7200 秒（2 小时），向导、环境检查和平台创建接口共用同一常量 `MAX_BENCHMARK_RUN_TIMEOUT_SECONDS`；字段在 Benchmark 下改名为"单次运行上限"。
 
 ## 6. 派题
 

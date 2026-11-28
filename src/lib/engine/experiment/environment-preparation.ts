@@ -25,6 +25,7 @@ import { digest } from '../../../../packages/benchmark-protocol/execution.cjs'
 import { ACTION, PROTOCOL, TIMEOUT_MS, contextDigest, preparationMessage, validateContext, type EnvironmentTask, type EnvironmentContext } from '../../../../packages/benchmark-protocol/environment.cjs'
 import { resolveReuseEnvironment } from './reuse-environment'
 import { loadReliabilityCatalog } from '@/lib/benchmark/reliability-catalog'
+import { MAX_BENCHMARK_RUN_TIMEOUT_SECONDS } from './constants'
 
 const requestSchema = z.object({
   requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/),
@@ -36,7 +37,7 @@ const requestSchema = z.object({
   agentOptions: z.record(z.string(), z.unknown()).optional(),
   caseIds: z.array(z.string().min(1).max(65536)).max(500),
   mode: z.enum(['generate', 'skill-ab', 'trigger']),
-  timeoutSeconds: z.number().int().min(30).max(86_400),
+  timeoutSeconds: z.number().int().min(30).max(MAX_BENCHMARK_RUN_TIMEOUT_SECONDS),
   concurrency: z.number().int().min(1).max(1024),
   /** Harbor 可靠性评测：要求客户端的扰动组件与平台目录版本一致。 */
   reliability: z.boolean().optional(),

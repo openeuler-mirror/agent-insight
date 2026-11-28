@@ -17,6 +17,7 @@
 import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/evaluator-skill-service'
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency'
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity'
+import { MAX_BENCHMARK_RUN_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 
@@ -169,8 +170,8 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     input.caseSelection,
   )
   const timeoutSeconds = input.runConfig.agentTimeoutSeconds ?? 1800
-  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86_400) {
-    throw new BenchmarkProtocolError('AGENT_TIMEOUT_INVALID', 'Agent 超时时间必须在 1～86400 秒之间', 400)
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_BENCHMARK_RUN_TIMEOUT_SECONDS) {
+    throw new BenchmarkProtocolError('AGENT_TIMEOUT_INVALID', `单次运行上限必须在 1～${MAX_BENCHMARK_RUN_TIMEOUT_SECONDS} 秒之间`, 400)
   }
 
   const client = await prisma.reliabilityClient.findFirst({ where: { clientId, user } })
