@@ -25,9 +25,16 @@ export function cancelHarborEvaluation(id: string) {
 }
 
 type EvaluationFailure = { code: string; message: string }
-type TrialGrade = { rewards: Record<string, number> } | { failure: EvaluationFailure }
+/** 接收结果：分数或失败；可靠性评测另带客户端回传的证据摘要。 */
+type TrialGrade = ({ rewards: Record<string, number> } | { failure: EvaluationFailure }) & { reliabilityEvidence?: unknown }
 
-async function persistTrialResult(id: string, grade: TrialGrade) {
+// 接收后登记为评测证据的提交物目录：Verifier 输出，以及可靠性评测的证据（hooks.jsonl、summary.json）。
+const EVIDENCE_FOLDERS = [
+  { folder: 'verifier', kind: 'verifier', files: null },
+  { folder: 'reliability', kind: 'reliability', files: new Set(['summary.json', 'hooks.jsonl']) },
+] as const
+
+export async function persistTrialResult(id: string, grade: TrialGrade) {
   const failure = 'failure' in grade ? grade.failure : undefined
   const error = failure?.message || null
   const rewards = 'rewards' in grade ? grade.rewards : {}
@@ -41,18 +48,24 @@ async function persistTrialResult(id: string, grade: TrialGrade) {
   const evaluation = await prisma.benchmarkEvaluation.findUniqueOrThrow({ where: { id }, include: { caseRun: true } })
   const evidence: Prisma.BenchmarkEvaluationArtifactCreateManyInput[] = []
   if (!failure || failure.code === 'VERIFIER_DEPENDENCY_TIMEOUT') {
-    const root = path.join('harbor', 'runs', evaluation.caseRunId, 'received', 'submission', 'verifier')
-    const entries = await fs.readdir(resolveAgentInsightDataPath(root), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    })
-    for (const entry of entries) {
-      if (!entry.isFile() || (failure && entry.name !== 'test-stdout.txt')) continue
-      const file = path.join(root, entry.name)
-      const bytes = await fs.readFile(resolveAgentInsightDataPath(file))
-      evidence.push({ id: randomUUID(), evaluationId: id, name: entry.name, kind: 'verifier', storagePath: file,
-        sizeBytes: bytes.length, sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
-        mediaType: entry.name.endsWith('.json') ? 'application/json' : 'text/plain' })
+    for (const { folder, kind, files } of EVIDENCE_FOLDERS) {
+      // 评分失败时只保留 Verifier 的标准输出；可靠性证据只随有效评分登记。
+      if (failure && kind !== 'verifier') continue
+      const root = path.join('harbor', 'runs', evaluation.caseRunId, 'received', 'submission', folder)
+      const entries = await fs.readdir(resolveAgentInsightDataPath(root), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+      for (const entry of entries) {
+        if (!entry.isFile() || (files && !files.has(entry.name)) || (failure && entry.name !== 'test-stdout.txt')) continue
+        const file = path.join(root, entry.name)
+        const bytes = await fs.readFile(resolveAgentInsightDataPath(file))
+        // 同名文件在两个目录都出现时，可靠性证据加前缀，保证 (evaluationId, name) 唯一。
+        const name = kind === 'verifier' ? entry.name : `reliability-${entry.name}`
+        evidence.push({ id: randomUUID(), evaluationId: id, name, kind, storagePath: file,
+          sizeBytes: bytes.length, sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+          mediaType: entry.name.endsWith('.json') ? 'application/json' : entry.name.endsWith('.jsonl') ? 'application/x-ndjson' : 'text/plain' })
+      }
     }
   }
   await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -66,6 +79,7 @@ async function persistTrialResult(id: string, grade: TrialGrade) {
     const { experimentId, experimentCaseId: caseId } = evaluation.caseRun
     await tx.benchmarkCaseRun.update({ where: { id: evaluation.caseRunId }, data: {
       status: failure ? 'evaluation_failed' : 'evaluated', failureCode: failure?.code || null, failureMessage: error, finishedAt: new Date(),
+      ...(grade.reliabilityEvidence !== undefined ? { reliabilityEvidenceJson: JSON.stringify(grade.reliabilityEvidence) } : {}),
     } })
     const result = { status, score, verdict, summary, errorMessage: error, humanScore: null, humanReason: null, humanBy: null, humanAt: null }
     await tx.experimentEvalResult.upsert({
@@ -115,7 +129,8 @@ export async function dispatchBenchmarkEvaluation(id: string) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(evaluation.timeoutSeconds * 1000)])
     const grade = await harborCommand(['receive-bundle', file, evaluation.caseRunId], signal)
     if (grade.runId !== evaluation.caseRunId) throw new Error('客户端结果与派发 Run 不一致')
-    await persistTrialResult(id, grade.failure ? { failure: grade.failure } : { rewards: grade.rewards })
+    const reliability = grade.reliabilityEvidence !== undefined ? { reliabilityEvidence: grade.reliabilityEvidence } : {}
+    await persistTrialResult(id, grade.failure ? { failure: grade.failure, ...reliability } : { rewards: grade.rewards, ...reliability })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     await persistTrialResult(id, { failure: { code: 'HARBOR_RESULT_INVALID', message: message.slice(-4000) } })

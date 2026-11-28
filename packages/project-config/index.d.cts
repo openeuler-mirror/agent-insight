@@ -23,6 +23,7 @@ export type PlatformConfig = {
   benchmarks: {
     datasets: unknown[]
     scheduling: SchedulingConfig
+    reliability: { maxSlots: number }
   }
 }
 export type EvaluatorConfig = {

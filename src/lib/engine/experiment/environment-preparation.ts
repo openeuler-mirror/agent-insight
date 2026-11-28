@@ -24,6 +24,7 @@ import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
 import { digest } from '../../../../packages/benchmark-protocol/execution.cjs'
 import { ACTION, PROTOCOL, TIMEOUT_MS, contextDigest, preparationMessage, validateContext, type EnvironmentTask, type EnvironmentContext } from '../../../../packages/benchmark-protocol/environment.cjs'
 import { resolveReuseEnvironment } from './reuse-environment'
+import { loadReliabilityCatalog } from '@/lib/benchmark/reliability-catalog'
 
 const requestSchema = z.object({
   requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/),
@@ -37,6 +38,8 @@ const requestSchema = z.object({
   mode: z.enum(['generate', 'skill-ab', 'trigger']),
   timeoutSeconds: z.number().int().min(30).max(3600),
   concurrency: z.number().int().min(1).max(1024),
+  /** Harbor 可靠性评测：要求客户端的扰动组件与平台目录版本一致。 */
+  reliability: z.boolean().optional(),
 }).strict()
 
 type Store = typeof prisma
@@ -107,10 +110,13 @@ export async function createEnvironmentPreparation(user: string, body: unknown, 
       faultTypes: [...new Set(input.caseIds.flatMap(id => { const fault = catalog.get(id)?.values?.fault_injection_type; return typeof fault === 'string' && fault ? [fault] : [] }))],
     }
   }
+  if (input.reliability && dataset.adapterKey !== 'harbor') throw new ReliabilityError('RELIABILITY_DATASET_UNSUPPORTED', '可靠性评测仅支持 Harbor Benchmark 数据集', 400)
+  const reliability = input.reliability ? { catalogVersion: (await loadReliabilityCatalog()).version } : undefined
   let context: EnvironmentContext
   try {
     context = validateContext({ protocol: PROTOCOL, clientId: client.clientId, dataset, platform: input.platform, agent: input.agent, model: input.model,
-      ...(input.agentOptions ? { agentOptions: input.agentOptions } : {}), experiment: { mode: input.mode, timeoutSeconds: input.timeoutSeconds, concurrency: input.concurrency } })
+      ...(input.agentOptions ? { agentOptions: input.agentOptions } : {}),
+      experiment: { mode: input.mode, timeoutSeconds: input.timeoutSeconds, concurrency: input.concurrency, ...(reliability ? { reliability } : {}) } })
   } catch { throw new ReliabilityError('ENVIRONMENT_CONTEXT_INVALID', '执行配置不合法或选择范围过大，请调整后再次点击“下一步”。', 400) }
   const hash = contextDigest(context)
   await store.reliabilityCommand.updateMany({ where: { user, action: ACTION, status: 'SENT', sentAt: { lt: new Date(Date.now() - ackTimeoutMs()) } },

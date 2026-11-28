@@ -49,7 +49,8 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
       : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
     return { datasetId: dataset.id, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
       agent: String(config.agent || source.agentName), model: String(config.model || ''), agentOptions: readSavedOptions(config.agentOptions),
-      caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1 }
+      caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1,
+      ...(config.reliability ? { reliability: true } : {}) }
   }
   const skillExecution = source.scope === 'skill-workbench' && Boolean(snapshot.grayscaleTaskId)
   const generates = snapshot.traceSource === 'generate' || source.cases.some((item: { traceGenerationCommandId: string | null }) => Boolean(item.traceGenerationCommandId))

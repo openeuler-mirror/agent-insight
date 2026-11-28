@@ -321,6 +321,7 @@ export async function POST(req: Request) {
               ? undefined
               : Number(body.agentTimeoutSeconds),
             executionConcurrency: body.executionConcurrency,
+            ...(body.reliability !== undefined ? { reliability: body.reliability as { classes: unknown } } : {}),
           },
         });
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
@@ -382,6 +383,9 @@ export async function POST(req: Request) {
             maxParallelAgentCases: runConfig.maxParallelAgentCases == null
               ? undefined
               : Number(runConfig.maxParallelAgentCases),
+            ...(runConfig.reliability !== undefined
+              ? { reliability: runConfig.reliability as { classes: unknown } }
+              : {}),
           },
           evaluatorIds: Array.isArray(body.evaluatorIds) ? body.evaluatorIds.map(String) : undefined,
           evaluatorConfigs: body.evaluatorConfigs,

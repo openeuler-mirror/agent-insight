@@ -24,7 +24,9 @@ import type {
   NormalizedBenchmarkResult,
 } from '../../../packages/benchmark-protocol/src/evaluator-contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
+import type { FrozenReliabilityConfig, ReliabilityEvidence } from '../../../packages/benchmark-protocol/src/contracts'
 import { resolveAgentInsightDataPath } from '@/lib/env'
+import { reliabilitySummary, type SlotRecord } from './reliability-metrics'
 import { prisma } from '@/lib/storage/prisma'
 import type { ExtendedPrismaClient } from '@/lib/storage/prisma-client'
 
@@ -101,6 +103,10 @@ export async function getBenchmarkExperimentResult(input: {
   pageSize: number
   status?: string
   verdict?: string
+  /** 可靠性评测：按条件（'normal' 或小类名）筛选运行。 */
+  condition?: string
+  /** 可靠性评测：按扰动大类筛选运行。 */
+  reliabilityClass?: string
 }) {
   if (input.status && !CASE_STATUS_FILTERS.has(input.status)) {
     throw new BenchmarkProtocolError('CASE_STATUS_FILTER_INVALID', 'Case 状态筛选值不合法', 400)
@@ -114,13 +120,19 @@ export async function getBenchmarkExperimentResult(input: {
       id: true,
       status: true,
       evaluatorIdsJson: true,
-      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true, dataset: { select: { name: true } } } },
+      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true, runConfigJson: true, dataset: { select: { name: true } } } },
     },
   })
   if (!experiment?.benchmarkBinding) {
     throw new BenchmarkProtocolError('BENCHMARK_EXPERIMENT_NOT_FOUND', 'Benchmark 实验不存在', 404)
   }
   const evaluatorId = parseJson<string[]>(experiment.evaluatorIdsJson, []).find(id => id.startsWith('benchmark:')) || 'benchmark:harbor'
+  const frozen = parseJson<{ reliability?: FrozenReliabilityConfig }>(experiment.benchmarkBinding.runConfigJson, {}).reliability ?? null
+  if ((input.condition || input.reliabilityClass) && (!frozen
+    || (input.condition && input.condition !== 'normal' && !(input.condition in frozen.conditions))
+    || (input.reliabilityClass && !frozen.classes.includes(input.reliabilityClass as FrozenReliabilityConfig['classes'][number])))) {
+    throw new BenchmarkProtocolError('CASE_CONDITION_FILTER_INVALID', '条件或扰动大类筛选值不属于该实验', 400)
+  }
   const evaluatorKey = evaluatorId.slice('benchmark:'.length)
   const runs = await benchmarkPrisma.benchmarkCaseRun.findMany({
     where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
@@ -134,6 +146,8 @@ export async function getBenchmarkExperimentResult(input: {
       submissionSource: true,
       failureCode: true,
       failureMessage: true,
+      datasetCaseId: true,
+      reliabilityEvidenceJson: true,
       datasetCase: { select: { externalCaseId: true } },
       artifacts: {
         orderBy: { createdAt: 'asc' },
@@ -148,6 +162,8 @@ export async function getBenchmarkExperimentResult(input: {
       experimentCase: {
         select: {
           id: true,
+          reliabilityCondition: true,
+          reliabilityRepeat: true,
           results: {
             where: { evaluatorId },
             take: 1,
@@ -216,8 +232,18 @@ export async function getBenchmarkExperimentResult(input: {
       verdict: result?.verdict,
     })
     const runFacts = parseJson<Record<string, unknown>>(run.runFactsJson, {})
+    const condition = run.experimentCase.reliabilityCondition
+    const reliability = frozen && condition
+      ? {
+          condition,
+          class: condition === 'normal' ? null : frozen.conditions[condition] ?? null,
+          repeat: run.experimentCase.reliabilityRepeat ?? 1,
+          evidence: parseJson<ReliabilityEvidence | null>(run.reliabilityEvidenceJson, null),
+        }
+      : null
     return {
       caseId: run.experimentCase.id,
+      reliability,
       externalCaseId: run.datasetCase?.externalCaseId || null,
       runStatus: run.status,
       outcome,
@@ -257,6 +283,19 @@ export async function getBenchmarkExperimentResult(input: {
         ? { code: run.failureCode, message: run.failureMessage }
         : null,
       _primaryMetric: primaryMetricFrom(evaluation?.normalizedResultJson || null),
+      _slot: reliability && run.datasetCaseId
+        ? {
+            datasetCaseId: run.datasetCaseId,
+            condition: reliability.condition,
+            repeat: reliability.repeat,
+            // 评分有效：Harbor 评测完成；正确：reward === 1（与 persistTrialResult 的 pass 判定一致）。
+            accepted: run.status === 'evaluated' && evaluation?.status === 'completed',
+            correct: run.status === 'evaluated' && evaluation?.status === 'completed'
+              ? (normalized?.nativeMetrics as Record<string, unknown> | undefined)?.reward === 1
+              : null,
+            evidence: reliability.evidence,
+          } satisfies SlotRecord
+        : null,
     }
   })
 
@@ -303,13 +342,16 @@ export async function getBenchmarkExperimentResult(input: {
   const filtered = rows.filter((row) => (
     (!input.status || row.runStatus === input.status)
     && (!input.verdict || row.outcome === input.verdict)
+    && (!input.condition || row.reliability?.condition === input.condition)
+    && (!input.reliabilityClass || row.reliability?.class === input.reliabilityClass)
   ))
   const page = Math.min(input.page, Math.max(1, Math.ceil(filtered.length / input.pageSize)))
   const start = (page - 1) * input.pageSize
   const cases = filtered.slice(start, start + input.pageSize).map((row) => {
     const publicRow = { ...row }
     Reflect.deleteProperty(publicRow, '_primaryMetric')
-    return publicRow as Omit<typeof row, '_primaryMetric'>
+    Reflect.deleteProperty(publicRow, '_slot')
+    return publicRow as Omit<typeof row, '_primaryMetric' | '_slot'>
   })
   return {
     experimentId: experiment.id,
@@ -334,6 +376,9 @@ export async function getBenchmarkExperimentResult(input: {
         count: scored.length,
       },
     },
+    reliability: frozen
+      ? reliabilitySummary(frozen, rows.map(row => row._slot).filter((slot): slot is SlotRecord => slot !== null))
+      : null,
     cases,
     pagination: {
       page,

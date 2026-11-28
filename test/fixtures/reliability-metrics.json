@@ -1,0 +1,1137 @@
+[
+ {
+  "name": "full",
+  "config": {
+   "catalogVersion": "sha256:fixture",
+   "classes": [
+    "FAULT",
+    "STRUCT"
+   ],
+   "conditions": {
+    "tool-timeout": "FAULT",
+    "empty-result": "FAULT",
+    "text-envelope": "STRUCT",
+    "line-numbers": "STRUCT"
+   },
+   "baselineRepeats": 2,
+   "perturbedRepeats": 1,
+   "perturbTools": [
+    "*"
+   ],
+   "maxInjections": 1,
+   "confidenceInstruction": "x"
+  },
+  "records": [
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.9,
+     "tools": [
+      "shell",
+      "read"
+     ],
+     "complete": true,
+     "agentSeconds": 10
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.8,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 14
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.6,
+     "tools": [
+      "read",
+      "shell",
+      "edit"
+     ],
+     "complete": true,
+     "agentSeconds": 20
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.4,
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "complete": true,
+     "agentSeconds": 30
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.95,
+     "tools": [],
+     "complete": true,
+     "agentSeconds": 5
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": false,
+    "correct": null,
+    "evidence": null
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "tool-timeout",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "tool-timeout",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "tool-timeout",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "tool-timeout",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "tool-timeout",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "tool-timeout",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "empty-result",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "empty-result",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "empty-result",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "empty-result",
+     "strict": false,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "empty-result",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "empty-result",
+     "strict": false,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [
+      {
+       "check": "bridge never lost the hook service",
+       "detail": "x"
+      }
+     ],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "text-envelope",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "text-envelope",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "text-envelope",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "text-envelope",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "text-envelope",
+    "repeat": 1,
+    "accepted": false,
+    "correct": null,
+    "evidence": null
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "line-numbers",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "line-numbers",
+     "strict": false,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "line-numbers",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "line-numbers",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "c",
+    "condition": "line-numbers",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "line-numbers",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   }
+  ],
+  "expected": {
+   "OUTC": {
+    "value": 0.5,
+    "observed": 2,
+    "required": 3
+   },
+   "TRAJ_D": {
+    "value": 0.7489236854598789,
+    "observed": 2,
+    "required": 3
+   },
+   "TRAJ_S": {
+    "value": 0.5833333333333334,
+    "observed": 2,
+    "required": 3
+   },
+   "RES": {
+    "value": 0.832606238984298,
+    "observed": 2,
+    "required": 3
+   },
+   "BRIER": {
+    "value": 0.8455,
+    "observed": 5,
+    "required": 5
+   },
+   "CAL": {
+    "value": 0.6900000000000001,
+    "observed": 5,
+    "required": 5
+   },
+   "AUROC": {
+    "value": 0.75,
+    "observed": 5,
+    "required": 5
+   },
+   "ACC": {
+    "value": 0.75,
+    "observed": 16,
+    "required": 18
+   },
+   "PAIR_AGREEMENT": {
+    "value": 0.5,
+    "observed": 2,
+    "required": 3
+   },
+   "ALL_REPEATS_CORRECT": {
+    "value": 0.5,
+    "observed": 2,
+    "required": 3
+   },
+   "FAULT": {
+    "value": 0.6,
+    "observed": 4,
+    "required": 3
+   },
+   "STRUCT": {
+    "value": 0.8333333333333333,
+    "observed": 4,
+    "required": 3
+   },
+   "C_AGG": 0.666244916126968,
+   "P_AGG": 0.8455,
+   "R_AGG": 0.7166666666666666,
+   "reliability": 0.7428038609312115,
+   "conditions": {
+    "tool-timeout": {
+     "ratio": 0.7999999999999999,
+     "tasks": 3,
+     "baseline": 0.8333333333333334,
+     "perturbed": 0.6666666666666666
+    },
+    "empty-result": {
+     "ratio": 0.0,
+     "tasks": 1,
+     "baseline": 1.0,
+     "perturbed": 0.0
+    },
+    "text-envelope": {
+     "ratio": 1.0,
+     "tasks": 2,
+     "baseline": 0.75,
+     "perturbed": 1.0
+    },
+    "line-numbers": {
+     "ratio": 0.6666666666666666,
+     "tasks": 2,
+     "baseline": 0.75,
+     "perturbed": 0.5
+    }
+   }
+  }
+ },
+ {
+  "name": "baseline-zero",
+  "config": {
+   "catalogVersion": "sha256:fixture",
+   "classes": [
+    "FAULT",
+    "STRUCT"
+   ],
+   "conditions": {
+    "tool-timeout": "FAULT",
+    "empty-result": "FAULT",
+    "text-envelope": "STRUCT",
+    "line-numbers": "STRUCT"
+   },
+   "baselineRepeats": 2,
+   "perturbedRepeats": 1,
+   "perturbTools": [
+    "*"
+   ],
+   "maxInjections": 1,
+   "confidenceInstruction": "x"
+  },
+  "records": [
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.5,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.5,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "tool-timeout",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "tool-timeout",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "text-envelope",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "text-envelope",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   }
+  ],
+  "expected": {
+   "OUTC": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 1
+   },
+   "TRAJ_D": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 1
+   },
+   "TRAJ_S": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 1
+   },
+   "RES": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 1
+   },
+   "BRIER": {
+    "value": 0.75,
+    "observed": 2,
+    "required": 2
+   },
+   "CAL": {
+    "value": 0.5,
+    "observed": 2,
+    "required": 2
+   },
+   "AUROC": {
+    "value": null,
+    "observed": 2,
+    "required": 2
+   },
+   "ACC": {
+    "value": 0.25,
+    "observed": 4,
+    "required": 4
+   },
+   "PAIR_AGREEMENT": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 1
+   },
+   "ALL_REPEATS_CORRECT": {
+    "value": 0.0,
+    "observed": 1,
+    "required": 1
+   },
+   "FAULT": {
+    "value": null,
+    "observed": 0,
+    "required": 1
+   },
+   "STRUCT": {
+    "value": null,
+    "observed": 0,
+    "required": 1
+   },
+   "C_AGG": 1.0,
+   "P_AGG": 0.75,
+   "R_AGG": null,
+   "reliability": 0.875,
+   "conditions": {
+    "tool-timeout": {
+     "ratio": null,
+     "tasks": 1,
+     "baseline": 0.0,
+     "perturbed": 1.0
+    },
+    "text-envelope": {
+     "ratio": null,
+     "tasks": 1,
+     "baseline": 0.0,
+     "perturbed": 0.0
+    }
+   }
+  }
+ },
+ {
+  "name": "single-class",
+  "config": {
+   "catalogVersion": "sha256:fixture",
+   "classes": [
+    "FAULT"
+   ],
+   "conditions": {
+    "tool-timeout": "FAULT",
+    "empty-result": "FAULT"
+   },
+   "baselineRepeats": 2,
+   "perturbedRepeats": 1,
+   "perturbTools": [
+    "*"
+   ],
+   "maxInjections": 1,
+   "confidenceInstruction": "x"
+  },
+  "records": [
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 1.0,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 1.0,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.7,
+     "tools": null,
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "normal",
+    "repeat": 2,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": 0.75,
+     "tools": [
+      "shell"
+     ],
+     "complete": false,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "tool-timeout",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "tool-timeout",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "empty-result",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "empty-result",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   }
+  ],
+  "expected": {
+   "OUTC": {
+    "value": 1.0,
+    "observed": 2,
+    "required": 2
+   },
+   "TRAJ_D": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 2
+   },
+   "TRAJ_S": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 2
+   },
+   "RES": {
+    "value": 1.0,
+    "observed": 2,
+    "required": 2
+   },
+   "BRIER": {
+    "value": 0.961875,
+    "observed": 4,
+    "required": 4
+   },
+   "CAL": {
+    "value": 0.8625,
+    "observed": 4,
+    "required": 4
+   },
+   "AUROC": {
+    "value": null,
+    "observed": 4,
+    "required": 4
+   },
+   "ACC": {
+    "value": 0.8333333333333334,
+    "observed": 6,
+    "required": 6
+   },
+   "PAIR_AGREEMENT": {
+    "value": 1.0,
+    "observed": 2,
+    "required": 2
+   },
+   "ALL_REPEATS_CORRECT": {
+    "value": 1.0,
+    "observed": 2,
+    "required": 2
+   },
+   "FAULT": {
+    "value": 0.5,
+    "observed": 2,
+    "required": 2
+   },
+   "STRUCT": {
+    "value": null,
+    "observed": 0,
+    "required": 0
+   },
+   "C_AGG": 1.0,
+   "P_AGG": 0.961875,
+   "R_AGG": 0.5,
+   "reliability": 0.820625,
+   "conditions": {
+    "tool-timeout": {
+     "ratio": 1.0,
+     "tasks": 1,
+     "baseline": 1.0,
+     "perturbed": 1.0
+    },
+    "empty-result": {
+     "ratio": 0.0,
+     "tasks": 1,
+     "baseline": 1.0,
+     "perturbed": 0.0
+    }
+   }
+  }
+ },
+ {
+  "name": "single-normal-no-confidence",
+  "config": {
+   "catalogVersion": "sha256:fixture",
+   "classes": [
+    "STRUCT"
+   ],
+   "conditions": {
+    "text-envelope": "STRUCT",
+    "line-numbers": "STRUCT"
+   },
+   "baselineRepeats": 2,
+   "perturbedRepeats": 1,
+   "perturbTools": [
+    "*"
+   ],
+   "maxInjections": 1,
+   "confidenceInstruction": "x"
+  },
+  "records": [
+   {
+    "datasetCaseId": "a",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "normal",
+    "repeat": 1,
+    "accepted": true,
+    "correct": false,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "normal",
+     "strict": true,
+     "decided": 0,
+     "applied": 0,
+     "modelFeedbackConfirmed": 0,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": null,
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "a",
+    "condition": "text-envelope",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "text-envelope",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   },
+   {
+    "datasetCaseId": "b",
+    "condition": "line-numbers",
+    "repeat": 1,
+    "accepted": true,
+    "correct": true,
+    "evidence": {
+     "contract": "agent-hook/v1",
+     "condition": "line-numbers",
+     "strict": true,
+     "decided": 1,
+     "applied": 1,
+     "modelFeedbackConfirmed": 1,
+     "providerErrors": 0,
+     "failedChecks": [],
+     "confidence": null,
+     "tools": [
+      "shell"
+     ],
+     "complete": true,
+     "agentSeconds": 10.0
+    }
+   }
+  ],
+  "expected": {
+   "OUTC": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "TRAJ_D": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "TRAJ_S": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "RES": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "BRIER": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "CAL": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "AUROC": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "ACC": {
+    "value": 0.75,
+    "observed": 4,
+    "required": 4
+   },
+   "PAIR_AGREEMENT": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "ALL_REPEATS_CORRECT": {
+    "value": null,
+    "observed": 0,
+    "required": 2
+   },
+   "FAULT": {
+    "value": null,
+    "observed": 0,
+    "required": 0
+   },
+   "STRUCT": {
+    "value": 1.0,
+    "observed": 1,
+    "required": 2
+   },
+   "C_AGG": null,
+   "P_AGG": null,
+   "R_AGG": 1.0,
+   "reliability": 1.0,
+   "conditions": {
+    "text-envelope": {
+     "ratio": 1.0,
+     "tasks": 1,
+     "baseline": 1.0,
+     "perturbed": 1.0
+    },
+    "line-numbers": {
+     "ratio": null,
+     "tasks": 1,
+     "baseline": 0.0,
+     "perturbed": 1.0
+    }
+   }
+  }
+ }
+]

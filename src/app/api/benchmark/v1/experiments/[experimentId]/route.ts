@@ -52,6 +52,8 @@ export async function GET(
       pageSize,
       status: url.searchParams.get('status') || undefined,
       verdict: url.searchParams.get('verdict') || undefined,
+      condition: url.searchParams.get('condition') || undefined,
+      reliabilityClass: url.searchParams.get('class') || undefined,
     }))
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/experiments/detail')

@@ -1348,6 +1348,10 @@ model ExperimentCase {
   traceGenerationCommandId String?
   /// 客户端执行失败、Trace 为空或等待超时；成功绑定 Trace 后清空。
   traceGenerationError     String?
+  /// Harbor 可靠性评测的运行条件：'normal' 或扰动小类名（如 'tool-timeout'）；null = 非可靠性用例
+  reliabilityCondition     String?
+  /// 同一数据集用例、同一条件下的第几次重复（从 1 开始）；非可靠性用例为 null
+  reliabilityRepeat        Int?
   createdAt                DateTime         @default(now())
 
   results       ExperimentEvalResult[]
@@ -1360,6 +1364,7 @@ model ExperimentCase {
   @@index([faultInjectionType])
   @@index([traceGenerationCommandId])
   @@index([groupId])
+  @@index([experimentId, reliabilityCondition])
 }
 
 model BenchmarkDataset {
@@ -1447,6 +1452,8 @@ model BenchmarkCaseRun {
   completionDigest       String?
   failureCode            String?
   failureMessage         String?
+  /// Harbor 可靠性评测：客户端回传的证据与指标输入（receive 的 reliabilityEvidence）；非可靠性 Run 为 null
+  reliabilityEvidenceJson String?
   retryOfRunId           String?
   lastProgressAt         DateTime?
   startedAt              DateTime?

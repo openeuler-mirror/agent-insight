@@ -93,12 +93,52 @@ export type BenchmarkPresentation = {
   artifacts?: readonly BenchmarkArtifactPresentation[]
 }
 
+/** Robustness class of a reliability perturbation, as the client catalog declares it. */
+export type ReliabilityClass = 'FAULT' | 'STRUCT'
+
+/** Reliability configuration frozen when a Harbor reliability evaluation is created. */
+export type FrozenReliabilityConfig = {
+  catalogVersion: string
+  classes: ReliabilityClass[]
+  /** Expanded subtypes and the class each belongs to. */
+  conditions: Record<string, ReliabilityClass>
+  baselineRepeats: number
+  perturbedRepeats: number
+  perturbTools: string[]
+  maxInjections: number
+  confidenceInstruction: string
+}
+
+/** What one reliability run asks the client for (``benchmark.py --reliability``). */
+export type ReliabilityRunRequest = {
+  condition: string
+  perturbTools: string[]
+  maxInjections: number
+}
+
+/** Evidence and metric inputs the client returns for one reliability run. */
+export type ReliabilityEvidence = {
+  contract: string
+  condition: string
+  strict: boolean
+  decided: number
+  applied: number
+  modelFeedbackConfirmed: number
+  providerErrors: number
+  failedChecks: { check: string; detail: string }[]
+  confidence: number | null
+  tools: string[] | null
+  complete: boolean
+  agentSeconds: number | null
+}
+
 export type BenchmarkRunConfig = {
   executionConcurrency?: number
   platform: string
   agent: string
   model?: string
   timeoutSeconds: number
+  reliability?: FrozenReliabilityConfig
 }
 
 export type BenchmarkRunContext = {
@@ -127,7 +167,10 @@ export type AgentTaskEnvelope = {
   submission: {
     requiredArtifacts: BenchmarkArtifactContract[]
   }
-  agentConfig: BenchmarkRunConfig & { nativeAgent?: string }
+  agentConfig: Omit<BenchmarkRunConfig, 'reliability'> & {
+    nativeAgent?: string
+    reliability?: ReliabilityRunRequest & { catalogVersion: string }
+  }
 }
 
 function normalizeJson(value: JsonValue): JsonValue {

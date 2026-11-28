@@ -31,6 +31,7 @@ import {
 } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { harborAgentForTarget } from '../../../packages/benchmark-protocol/environment.cjs'
+import { reliabilityRunRequest } from './reliability-catalog'
 import { prisma } from '@/lib/storage/prisma'
 
 import { assertBenchmarkExecutionTarget } from './execution-targets'
@@ -94,6 +95,7 @@ export async function prepareNextBenchmarkCaseRun(input: {
       where: { id: candidate.id },
       include: {
         datasetCase: true,
+        experimentCase: { select: { reliabilityCondition: true } },
         experiment: { include: { benchmarkBinding: true } },
       },
     })
@@ -129,12 +131,17 @@ export async function prepareNextBenchmarkCaseRun(input: {
     assertBenchmarkExecutionTarget(client, runConfig)
     const agent = runConfig.platform === 'harbor' ? runConfig.agent : harborAgentForTarget(runConfig.platform, runConfig.agent)
     if (!agent) throw new BenchmarkProtocolError('EXECUTION_TARGET_UNAVAILABLE', '所选 Agent 尚未接入 Benchmark 执行环境', 409)
+    // 可靠性评测：条件来自用例，扰动参数来自创建时冻结的配置。
+    const { reliability: frozen, ...plainRunConfig } = runConfig
+    const reliability = reliabilityRunRequest(frozen, run.experimentCase.reliabilityCondition)
     const agentConfig = {
-      ...runConfig, platform: 'harbor', agent,
+      ...plainRunConfig, platform: 'harbor', agent,
       ...(agent === 'jiuwenswarm-enterprise' && runConfig.platform !== 'harbor' ? { nativeAgent: runConfig.agent } : {}),
+      ...(reliability && frozen ? { reliability: { ...reliability, catalogVersion: frozen.catalogVersion } } : {}),
     }
     const { bundle, opencodeCommand } = await harborCommand(['dispatch-bundle', '--dataset-version', reference.datasetVersion,
-      ...await datasetMirrorArgs(dataset), '--task', reference.taskId, '--agent', agent, '--model', runConfig.model!, '--run-id', run.id])
+      ...await datasetMirrorArgs(dataset), '--task', reference.taskId, '--agent', agent, '--model', runConfig.model!, '--run-id', run.id,
+      ...(reliability ? ['--reliability', JSON.stringify(reliability)] : [])])
     const task: AgentTaskEnvelope = {
       schemaVersion: 'agent-task/v1', benchmark: { key: 'harbor' },
       context: { runId: run.id, experimentId: run.experimentId, caseId: run.experimentCaseId },

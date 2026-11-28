@@ -52,6 +52,9 @@ const schemas = {
         maxPendingEvaluationsPerUser: integer(128),
         maxEvaluationConcurrencyPerUser: leaf(null, (value) => value === null || positiveInteger(value)),
       },
+      reliability: {
+        maxSlots: integer(2000),
+      },
     },
   },
   evaluator: {

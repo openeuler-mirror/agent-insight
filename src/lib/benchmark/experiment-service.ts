@@ -24,8 +24,11 @@ import type { JsonValue } from '../../../packages/benchmark-protocol/src/contrac
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { prisma } from '@/lib/storage/prisma'
 
+import { harborAgentForTarget } from '../../../packages/benchmark-protocol/environment.cjs'
 import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
+import { platformBenchmarkConfig } from './project-config'
+import { freezeReliabilityConfig, loadReliabilityCatalog, reliabilitySlots, type ReliabilitySlot } from './reliability-catalog'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
 
@@ -53,7 +56,11 @@ export type CreateBenchmarkExperimentInput = {
     agentTimeoutSeconds?: number
     executionConcurrency?: number
     maxParallelAgentCases?: number
+    /** Harbor 可靠性评测：用户选中的扰动大类；省略即普通 Benchmark 实验。 */
+    reliability?: { classes: unknown }
   }
+  /** 测试注入：读取扰动目录。 */
+  readReliabilityCatalog?: typeof loadReliabilityCatalog
 }
 
 function newRunId(): string {
@@ -175,29 +182,47 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     throw new BenchmarkProtocolError('CLIENT_UPGRADE_REQUIRED', '执行并发大于 1 需要升级客户端', 400)
   }
 
+  let reliability: ReturnType<typeof freezeReliabilityConfig> | undefined
+  let slots: (ReliabilitySlot | null)[] = [null]
+  if (input.runConfig.reliability !== undefined) {
+    const request = input.runConfig.reliability
+    if (!request || typeof request !== 'object' || Array.isArray(request) || Object.keys(request).some(key => key !== 'classes')) {
+      throw new BenchmarkProtocolError('RELIABILITY_CLASS_INVALID', '可靠性评测只接受扰动大类选择', 400)
+    }
+    if (!(platform === 'harbor' ? agent : harborAgentForTarget(platform, agent) ?? '').startsWith('opencode-host.')) {
+      throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测当前只支持本机 OpenCode', 400)
+    }
+    reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes)
+    slots = reliabilitySlots(reliability)
+    const maxSlots = platformBenchmarkConfig().reliability.maxSlots
+    if (cases.length * slots.length > maxSlots) {
+      throw new BenchmarkProtocolError('RELIABILITY_SLOTS_EXCEEDED',
+        `可靠性评测将生成 ${cases.length * slots.length} 次运行，超过上限 ${maxSlots}，请减少题目`, 400)
+    }
+  }
+
   const runConfig = {
     platform,
     agent,
     ...(input.runConfig.model?.trim() ? { model: input.runConfig.model.trim() } : {}),
     timeoutSeconds,
     executionConcurrency,
+    ...(reliability ? { reliability } : {}),
   }
   const evaluatorIds = Array.from(new Set([
     'benchmark:harbor',
     ...(input.evaluatorIds || []).map(String).filter(Boolean),
   ]))
-  const preparedCases = cases.map((datasetCase, ordinal) => {
+  // 普通实验每题一个槽位；可靠性评测每题按冻结配置展开为“条件 × 重复”多个槽位，同题相邻。
+  const preparedCases = cases.flatMap(datasetCase => {
     const publicPayload = parsePublicPayload(datasetCase.publicPayloadJson)
-    const runId = newRunId()
-    const experimentCaseId = newExperimentCaseId()
-    return {
-      datasetCase,
-      ordinal,
-      publicPayload,
-      experimentCaseId,
-      runId,
-    }
-  })
+    return slots.map(slot => ({ datasetCase, publicPayload, slot }))
+  }).map((row, ordinal) => ({
+    ...row,
+    ordinal,
+    experimentCaseId: newExperimentCaseId(),
+    runId: newRunId(),
+  }))
 
   const customEvaluatorSnapshots = input.frozenCustomEvaluators ?? await freezeCustomEvaluators(user, evaluatorIds)
   let evaluatorConfigsJson: string
@@ -231,7 +256,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
           clientId,
           evaluatorIds,
           traceSource: 'generate',
-          caseIds: preparedCases.map((row) => row.datasetCase.id),
+          caseIds: [...new Set(preparedCases.map((row) => row.datasetCase.id))],
           runConfig,
         }),
         benchmarkBinding: {
@@ -254,6 +279,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
           || (typeof row.publicPayload.input === 'string' ? row.publicPayload.input : JSON.stringify(row.publicPayload)),
         datasetInput: JSON.stringify(row.publicPayload),
         caseValuesJson: JSON.stringify(row.publicPayload),
+        ...(row.slot ? { reliabilityCondition: row.slot.condition, reliabilityRepeat: row.slot.repeat } : {}),
       })),
     })
     await tx.benchmarkCaseRun.createMany({

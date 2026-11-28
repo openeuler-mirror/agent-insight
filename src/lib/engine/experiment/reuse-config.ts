@@ -98,6 +98,10 @@ export async function cloneExperimentFromFrozenConfig(input: {
         model: typeof runConfig.model === 'string' ? runConfig.model : undefined,
         agentTimeoutSeconds: Number(runConfig.timeoutSeconds) || undefined,
         executionConcurrency: Number(runConfig.executionConcurrency) || 1,
+        // 可靠性评测沿用原实验选中的扰动大类，按当前目录重新展开。
+        ...(runConfig.reliability && typeof runConfig.reliability === 'object'
+          ? { reliability: { classes: (runConfig.reliability as { classes?: unknown }).classes } }
+          : {}),
         maxParallelAgentCases: 1,
       },
     })
