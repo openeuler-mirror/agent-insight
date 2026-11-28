@@ -2539,7 +2539,7 @@ export function ExperimentWizard({
                   selected={reliabilityClasses}
                   onChange={setReliabilityClasses}
                   caseCount={selectedGenerated.size}
-                  agentSupported={(selectedAgent?.targets || []).some(target => target.reportedByClient && target.platform === 'opencode')}
+                  agentSupported={!selectedAgent || selectedAgent.targets.some(target => target.reportedByClient && target.platform === 'opencode')}
                 />
               )}
               {skillContext && skillPreset === 'skill-ab' && (
