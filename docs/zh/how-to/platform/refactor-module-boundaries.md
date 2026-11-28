@@ -61,3 +61,10 @@ tsc -p tsconfig.contracts.json
 独立启动时，先配置 `OBS_DATABASE_URL`、`OBS_CLICKHOUSE_URL` 和可选的 `OBS_CLICKHOUSE_DATABASE`，再通过 `npm run observation:migrate` 初始化首轮观测表。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，分别设置 `OBS_PORT`、`OBS_INSTANCE_ID`。两边的 `OBS_PROJECT_ID`、`OBS_TOKEN` 保持一致。用 `npm run observation:start` 启动。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
 
 已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation.openapi.json)。
+
+### 验证迁入的页面和接口
+
+- Trace 详情可导出当前已索引的 Span。评测和诊断通过版本、幂等键和 `TraceEvidenceService.freeze()` 保存不可变证据。跨实例测试覆盖后续 Span 写入后重放原有引用、拒绝过期版本和拒绝复用冲突的幂等键。运行 `OBS_TEST_TRANSACTIONAL=postgresql node --test test/ST/observation-multi-instance.test.mjs`。
+- 评测集的创建与替换需要 `Idempotency-Key`，替换还需要用 `If-Match` 指定版本。运行 `node --test test/ST/dataset-multi-instance.test.mjs`，检查两个实例之间的重复创建、并发编辑、历史读取和项目隔离。评估器从扩展注册表加载，页面从评测 REST 读取实际清单。新评估器按 `key` 和 `version` 注册。 [评测 REST 契约](../../../../apps/server/rest-interfaces/evaluation.openapi.json)
+- Web 会话通过项目身份接口校验凭据。部署当前按配置启用项目凭据适配器。 [项目身份 REST 契约](../../../../apps/server/rest-interfaces/access.openapi.json)
+- 设备命令按项目和设备保存。运行 `node --import tsx --test test/ST/device-command-delivery.test.mjs` 验证并发入队、租约到期重投、收件确认与结果重放。要验证 openGauss Lite，设置 `OBS_TEST_TRANSACTIONAL=opengauss` 和 `OBS_TEST_OPENGAUSS_ARCHIVE`。测试通过独立数据库连接调用命令服务。

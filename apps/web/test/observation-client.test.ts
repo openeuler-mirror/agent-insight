@@ -50,3 +50,17 @@ test('shows stable diagnostics when the API or network sends no error envelope',
   const gateway = createObservationClient(async () => new Response('Bad Gateway', { status: 502 }));
   await assert.rejects(gateway.list('acceptance'), /WEB_API_RESPONSE_ERROR/);
 });
+
+test('downloads export bytes with same-origin credentials and preserves export error codes', async () => {
+  const data = '{ "format":"agent-insight.trace-bundle" }';
+  const client = createObservationClient(async (path, init) => {
+    assert.equal(path, '/v1/projects/project%20one/observation/traces/trace%2F1/export');
+    assert.equal(init?.credentials, 'same-origin');
+    return new Response(data, { headers: { 'content-type': 'application/json' } });
+  });
+  assert.equal(await (await client.exportTrace('project one', 'trace/1')).text(), data);
+  const envelope = { code: 'TRACE_EXPORT_UNAVAILABLE', error_id: 'error', request_id: 'request', message: '无法导出', retryable: true };
+  const unavailable = createObservationClient(async () => Response.json(envelope, { status: 503 }));
+  await assert.rejects(unavailable.exportTrace('project', 'trace'), (error: unknown) =>
+    error instanceof ApiRequestError && error.details.code === envelope.code);
+});

@@ -1,0 +1,69 @@
+import type { WorkspaceContext } from '../foundation/common/context/call-context';
+
+export type ManualDatasetKind = 'ideal_output' | 'trajectory';
+export type DatasetFieldType = 'text' | 'number' | 'boolean' | 'json';
+export type DatasetValue = string | number | boolean | null | DatasetValue[] | { [key: string]: DatasetValue };
+
+export interface DatasetField {
+  key: string;
+  label: string;
+  type: DatasetFieldType;
+}
+
+export interface DatasetCase {
+  id: string;
+  input: string;
+  expectedOutput: string;
+  evaluationFocus: string;
+  tags: string[];
+  trajectory: string;
+  values: Record<string, DatasetValue>;
+}
+
+export interface DatasetDocument {
+  name: string;
+  description: string;
+  targetAgent: string;
+  targetSkill: string;
+  tags: string[];
+  datasetKind: ManualDatasetKind;
+  fields: DatasetField[];
+  cases: DatasetCase[];
+}
+
+export interface DatasetDraft {
+  name: string;
+  description?: string;
+  targetAgent?: string;
+  targetSkill?: string;
+  tags?: readonly string[];
+  datasetKind?: ManualDatasetKind;
+  fields?: readonly DatasetField[];
+  cases?: readonly (Partial<DatasetCase> & Pick<DatasetCase, 'input'>)[];
+}
+
+export interface DatasetSummary extends Omit<DatasetDocument, 'fields' | 'cases'> {
+  id: string;
+  revision: string;
+  digest: string;
+  caseCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DatasetVersion extends DatasetSummary {
+  fields: DatasetField[];
+  cases: DatasetCase[];
+}
+
+export interface DatasetPage {
+  items: readonly DatasetSummary[];
+  nextCursor?: string;
+}
+
+export interface DatasetService {
+  list(context: WorkspaceContext, input: { limit: number; cursor?: string }): Promise<DatasetPage>;
+  get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion>;
+  create(context: WorkspaceContext, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
+  replace(context: WorkspaceContext, id: string, expectedRevision: string, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
+}

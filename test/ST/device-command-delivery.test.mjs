@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const require = createRequire(import.meta.url);
+const { createDeviceCommandRecords } = require('../../packages/core/foundation/device-commands/adapters/command-records.ts');
+const { createDeviceCommands } = require('../../packages/core/foundation/device-commands/application/commands.ts');
+const { createPostgresWireRunner } = require('../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts');
+
+const repo = fileURLToPath(new URL('../../', import.meta.url));
+const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
+const project = 'device-command-st-' + randomUUID().slice(0, 12);
+const archive = process.env.OBS_TEST_OPENGAUSS_ARCHIVE;
+const leaseMs = 1000;
+
+function compose(...args) {
+  return execFileSync('docker', [
+    'compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args,
+  ], {
+    cwd: repo, encoding: 'utf8', timeout: 100_000,
+    env: {
+      ...process.env,
+      OBS_TEST_TRANSACTION_PORT: '',
+      OBS_TEST_OPENGAUSS_ARCHIVE: archive ? resolve(archive) : '/dev/null',
+    },
+  });
+}
+
+function errorCode(code) {
+  return error => error.definition?.code === code;
+}
+
+function deliveryClient(runner) {
+  return createDeviceCommands(createDeviceCommandRecords(runner), async (context, clientId, operation) => {
+    if (operation === 'deliver' && context.principalId !== clientId) throw new Error('Unverified device identity');
+  }, leaseMs);
+}
+
+test('device command lifecycle across two services and real ' + engine, { timeout: 140_000 }, async t => {
+  assert.ok(['postgresql', 'opengauss'].includes(engine));
+  if (engine === 'opengauss') assert.ok(archive, 'Set OBS_TEST_OPENGAUSS_ARCHIVE to the openGauss Lite fixture');
+
+  t.after(() => { compose('down', '--volumes', '--timeout', '3'); });
+  compose('up', '--detach', '--wait', '--wait-timeout', '85', engine);
+  const address = compose('port', engine, '5432').trim();
+  assert.match(address, /^127\.0\.0\.1:\d+$/);
+  const url = engine === 'postgresql'
+    ? 'postgresql://omm@' + address + '/postgres'
+    : 'postgresql://obs_test:AcceptanceOnly9-@' + address + '/observation';
+  const database = new pg.Client({ connectionString: url });
+  await database.connect();
+  try {
+    const info = await database.query('select version()');
+    t.diagnostic(info.rows[0].version);
+    const ddl = await readFile(new URL(
+      '../../packages/core/foundation/storage/schema/transactional/opengauss/upgrades/004-device-commands.sql', import.meta.url), 'utf8');
+    await database.query(ddl);
+  } finally {
+    await database.end();
+  }
+
+  const firstRunner = createPostgresWireRunner(url);
+  const secondRunner = createPostgresWireRunner(url);
+  try {
+    const first = deliveryClient(firstRunner);
+    const second = deliveryClient(secondRunner);
+    const context = { projectId: 'alpha', principalId: 'device-A', requestId: 'smoke' };
+    const peerProject = { ...context, projectId: 'beta' };
+    const message = {
+      messageId: 'message-1', type: 'ras.status', version: '1', correlationId: 'check',
+      payload: { projectId: 'alpha', id: 'result-ref', revision: '1', digest: 'sha256:' + '1'.repeat(64), sizeBytes: 0 },
+    };
+    const ack = { messageId: message.messageId, receivedDigest: message.payload.digest };
+    const outcome = { messageId: message.messageId, outcome: 'processed', result: message.payload };
+
+    await t.test('scopes concurrent enqueue and replays an unchanged request', async () => {
+      const replies = await Promise.all([
+        first.enqueue(context, 'device-A', message, 'idem'),
+        second.enqueue(context, 'device-A', message, 'idem'),
+      ]);
+      assert.deepEqual(replies, [{ id: message.messageId }, { id: message.messageId }]);
+      await assert.rejects(second.enqueue(context, 'device-A', { ...message, version: '2' }, 'idem'),
+        errorCode('DEVICE_COMMAND_ENQUEUE_CONFLICT'));
+      await assert.rejects(second.enqueue(context, 'device-A', message, 'different-key'),
+        errorCode('DEVICE_COMMAND_ENQUEUE_CONFLICT'));
+      await assert.rejects(second.getReceipt(context, 'device-B', message.messageId), errorCode('DEVICE_COMMAND_NOT_FOUND'));
+      await assert.rejects(second.getReceipt(peerProject, 'device-A', message.messageId), errorCode('DEVICE_COMMAND_NOT_FOUND'));
+      await assert.rejects(second.claimNext(context, 'device-B'), /Unverified device identity/);
+    });
+
+    await t.test('claims once, redelivers after lease expiration, and binds acknowledgment to the digest', async () => {
+      await assert.rejects(first.acknowledge(context, 'device-A', message.messageId, ack), errorCode('DEVICE_COMMAND_NOT_DELIVERED'));
+      const claims = (await Promise.all([first.claimNext(context, 'device-A'), second.claimNext(context, 'device-A')])).filter(Boolean);
+      assert.deepEqual(claims, [{ ...message, attempt: 1 }]);
+      await delay(leaseMs + 100);
+      assert.deepEqual(await second.claimNext(context, 'device-A'), { ...message, attempt: 2 });
+      await assert.rejects(second.complete(context, 'device-A', message.messageId, outcome), errorCode('DEVICE_COMMAND_NOT_RECEIVED'));
+      await assert.rejects(second.acknowledge(context, 'device-A', message.messageId, { ...ack, receivedDigest: 'different' }),
+        errorCode('DEVICE_COMMAND_ACK_CONFLICT'));
+      assert.equal((await first.acknowledge(context, 'device-A', message.messageId, ack)).state, 'received');
+      assert.equal(await second.claimNext(context, 'device-A'), null);
+    });
+
+    await t.test('persists a terminal result and rejects a different retry', async () => {
+      assert.equal((await second.complete(context, 'device-A', message.messageId, outcome)).state, 'processed');
+      assert.equal((await first.complete(context, 'device-A', message.messageId, outcome)).state, 'processed');
+      await assert.rejects(first.complete(context, 'device-A', message.messageId, {
+        ...outcome, result: { ...message.payload, revision: '2' },
+      }), errorCode('DEVICE_COMMAND_RESULT_CONFLICT'));
+      assert.equal((await first.getReceipt(context, 'device-A', message.messageId)).state, 'processed');
+    });
+  } finally {
+    await Promise.all([firstRunner.close(), secondRunner.close()]);
+  }
+});

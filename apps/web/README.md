@@ -1,6 +1,6 @@
 # Agent Insight Web
 
-The independent Next.js frontend owns its dependencies and does not import or build files from `legacy/`. Its current running slice is observation: connect a constrained session, import a Trace JSON file, list traces, and inspect Span IDs, parent relationships, timestamps and attributes. Other product capabilities are awaiting migration; they are not presented as working routes.
+The independent Next.js frontend owns its dependencies. Quickstart links to project login, Trace, and datasets. Trace supports importing and exporting JSON and inspecting Span relationships, timestamps, and attributes. Datasets support listing, creating, and editing manual ideal-output and trajectory cases, with readback of past revisions. The evaluator page lists registered evaluators and their required inputs.
 
 ## Run
 
@@ -12,7 +12,7 @@ npm ci
 AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 OBS_PROJECT_ID=acceptance npm run dev
 ```
 
-Open `http://127.0.0.1:4311/login`. Paste the deployment's constrained project token. The Next server verifies it against the configured project's Trace list and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The token stays out of browser local storage and URLs. Production HTTPS sessions also set Secure. This local session exchange does not replace production IAM. Do not expose this local frontend publicly without the deployment's normal transport and identity controls.
+Open `http://127.0.0.1:4311/quickstart`. Connect using the configured project token. The Next server verifies it with the project identity endpoint and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The cookie also uses Secure over HTTPS. This setup uses a deployment token for the configured project.
 
 The project comes from server-side `OBS_PROJECT_ID`, defaulting to `acceptance`. It grants no permission itself: the API validates the session and project on every operation. `AGENT_INSIGHT_API_URL` is server-only, defaults to `http://127.0.0.1:4310`, and supplies the destination of the same-origin `/v1/*` rewrite.
 

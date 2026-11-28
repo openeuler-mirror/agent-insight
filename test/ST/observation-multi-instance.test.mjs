@@ -238,6 +238,50 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     const apiA = await launch(t, 'instance-a', env, dir);
     const apiB = await launch(t, 'instance-b', env, dir);
 
+    await t.test('the same credential binds identity to the authorized project on both instances', async () => {
+      const headers = { authorization: 'Bearer ' + token };
+      const identity = '/v1/projects/acceptance/access/identity';
+      const expected = { projectId: 'acceptance', workspaceId: 'acceptance', principalId: 'observation-api' };
+      assert.deepEqual(await json(await fetch(apiA.base + identity, { headers }), 200), expected);
+      assert.deepEqual(await json(await fetch(apiB.base + identity, { headers }), 200), expected);
+      const missing = await json(await fetch(apiB.base + identity), 401);
+      assert.equal(missing.code, 'AUTH_REQUIRED');
+      const refused = await json(await fetch(apiB.base + '/v1/projects/other/access/identity', { headers }), 403);
+      assert.equal(refused.code, 'PROJECT_FORBIDDEN');
+      errorContract(refused);
+    });
+
+    await t.test('Trace evidence captures the selected revision and replays the original reference after a later update', async () => {
+      const trace = 'b5c00000000000000000000000000001';
+      const root = 'b5c0000000000001';
+      const first = await accept(apiA.base, 'snapshot-root', packet([span(trace, root)]));
+      await waitIndexed(apiA.base, first);
+      const initial = await json(await request(apiA.base, '/traces/' + trace), 200);
+      const path = '/traces/' + trace + '/snapshots';
+      const take = (base, key, revision) => request(base, path, { key, body: JSON.stringify({ revision }) });
+      const [evidence, concurrent] = await Promise.all([
+        take(apiA.base, 'evidence-1', initial.revision).then(response => json(response, 201)),
+        take(apiB.base, 'evidence-1', initial.revision).then(response => json(response, 201)),
+      ]);
+      assert.deepEqual(evidence, concurrent);
+      assert.equal(evidence.traceId, trace);
+      assert.equal(evidence.revision, initial.revision);
+      assert.match(evidence.artifact.digest, /^sha256:[0-9a-f]{64}$/);
+      const initialExport = await request(apiA.base, '/traces/' + trace + '/export');
+      assert.equal(initialExport.status, 200);
+      assert.equal(evidence.artifact.digest, 'sha256:' + sha256(Buffer.from(await initialExport.arrayBuffer())));
+
+      const child = await accept(apiA.base, 'snapshot-child', packet([span(trace, 'b5c0000000000002', root)]));
+      await waitIndexed(apiB.base, child);
+      const updated = await json(await request(apiB.base, '/traces/' + trace), 200);
+      assert.notEqual(updated.revision, initial.revision);
+      assert.deepEqual(await json(await take(apiB.base, 'evidence-1', initial.revision), 201), evidence);
+      const stale = await json(await take(apiB.base, 'evidence-2', initial.revision), 409);
+      assert.equal(stale.code, 'TRACE_REVISION_CHANGED');
+      const changed = await json(await take(apiB.base, 'evidence-1', updated.revision), 409);
+      assert.equal(changed.code, 'TRACE_SNAPSHOT_CONFLICT');
+    });
+
     await t.test('lost response, exact retry, split spans, and file bytes through either API', async () => {
       let upstreamReceipt;
       const lostResponse = await startProxy(t, async (req, res) => {
@@ -310,6 +354,39 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       assert.ok(child);
       const listed = await json(await request(apiB.base, '/traces'), 200);
       assert.ok(listed.items.some(item => item.traceId === imported.rootExecutionId));
+    });
+
+    await t.test('exports an indexed Trace and restores its exact Span snapshot through another instance', async () => {
+      const traceId = 'e'.repeat(32);
+      const root = span(traceId, 'e'.repeat(16));
+      const tool = {
+        ...span(traceId, 'f'.repeat(16), root.spanId),
+        attributes: [{ key: 'tokens', value: { intValue: '9007199254740993' } }],
+      };
+      const receipt = await accept(apiA.base, 'export-roundtrip', packet([root, tool]));
+      await waitIndexed(apiB.base, receipt);
+      const detail = await json(await request(apiA.base, '/traces/' + traceId), 200);
+      const exportPath = '/traces/' + traceId + '/export';
+      const response = await request(apiB.base, exportPath);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-disposition'), 'attachment; filename="trace-' + traceId + '.json"');
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const bundle = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(JSON.parse(bundle), { format: 'agent-insight.trace-bundle', version: 2, traceId, spans: detail.spans });
+      assert.deepEqual(Buffer.from(await (await request(apiA.base, exportPath)).arrayBuffer()), bundle);
+
+      const restored = await json(await request(apiA.base, '/traces/imports', { body: bundle }), 201);
+      assert.notEqual(restored.rootExecutionId, traceId);
+      assert.equal(restored.spanCount, 2);
+      assert.deepEqual(await json(await request(apiB.base, '/traces/imports', { body: bundle }), 201), restored);
+      const copied = await json(await request(apiB.base, '/traces/' + restored.rootExecutionId), 200);
+      assert.deepEqual(copied.spans, detail.spans.map(value => ({ ...value, traceId: restored.rootExecutionId })));
+
+      const wrongProject = await fetch(apiB.base + basePath.replace('acceptance', 'other') + exportPath,
+        { headers: { authorization: 'Bearer ' + token } });
+      assert.ok([403, 404].includes(wrongProject.status));
+      errorContract(await wrongProject.json());
+      errorContract(await json(await request(apiB.base, '/traces/' + 'f'.repeat(32) + '/export'), 404));
     });
 
     await t.test('failure on the second statement rolls back the first receipt write', async () => {

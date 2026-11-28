@@ -7,10 +7,17 @@ import { createLogger } from '../../../../packages/core/foundation/common/loggin
 import { createClickHouseHttp } from '../../../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
 import { createFilesystemArtifactStore } from '../../../../packages/core/foundation/storage/adapters/artifacts/filesystem';
 import { createPostgresWireRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
+import { createDatasetTransactions } from '../../../../packages/core/evaluation/adapters/dataset-transactions';
+import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
+import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import { createObservationProjection } from '../../../../packages/core/observation/adapters/clickhouse-projection';
 import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
 import { createObservation } from '../../../../packages/core/observation/application/observation';
-import { createObservationController, json } from '../controllers/observation';
+import { createBootstrapAccess } from '../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
+import { createObservationController } from '../controllers/observation';
+import { createAccessController } from '../controllers/access';
+import { createEvaluationController } from '../controllers/evaluation';
+import { createProjectAccess, json } from '../http/project-request';
 import { databaseConfig, loggingConfig, positiveInt, required } from './config';
 
 const config = databaseConfig();
@@ -27,20 +34,37 @@ const runner = createPostgresWireRunner<WorkspaceContext>(config.databaseUrl);
 const projector = createClickHouseHttp(config.clickhouseUrl, config.clickhouseDatabase, config.clickhouseCredentials);
 const service = createObservation(createObservationTransactions(runner, projectId), createObservationProjection(projector),
   createFilesystemArtifactStore(required('OBS_ARTIFACT_DIRECTORY')), reporter, logger, instanceId, leaseMs);
-const controller = createObservationController(service, {
-  projectId, token, principalId: 'observation-api',
+const access = createBootstrapAccess({ projectId, token, principalId: 'observation-api' });
+const authorize = createProjectAccess(access);
+const accessController = createAccessController(access, authorize);
+const evaluationController = createEvaluationController(createDatasetService(createDatasetTransactions(runner, projectId)), {
+  authorize,
+  evaluators: createBuiltinEvaluatorRegistry(),
+  maxBodyBytes: positiveInt('EVALUATION_MAX_BODY_BYTES', 4 * 1024 ** 2, 1024, 64 * 1024 ** 2),
+});
+const observationController = createObservationController(service, {
+  authorize,
   maxBodyBytes: positiveInt('OBS_MAX_BODY_BYTES', 32 * 1024 ** 2, 1024, 128 * 1024 ** 2),
 });
 const server = createServer((req, res) => {
   const requestId = randomUUID();
+  let module = 'observation';
   res.setHeader('X-Request-Id', requestId);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://platform');
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { status: 'ok', instanceId });
-    await controller(req, res, url, requestId);
+    if (/^\/v1\/projects\/[^/]+\/access\//.test(url.pathname)) {
+      module = 'project-auth';
+      if (await accessController(req, res, url, requestId)) return;
+    }
+    if (/^\/v1\/projects\/[^/]+\/evaluation\//.test(url.pathname)) {
+      module = 'evaluation';
+      return evaluationController(req, res, url, requestId);
+    }
+    await observationController(req, res, url, requestId);
   })().catch(error => {
-    const { category, response } = reporter.capture(error, { requestId, module: 'observation', instanceId });
+    const { category, response } = reporter.capture(error, { requestId, module, instanceId });
     if (!res.headersSent && !res.destroyed) json(res, httpStatusForError(category), response);
     else res.destroy();
   });

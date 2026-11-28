@@ -7,8 +7,9 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ObservationService, ObservationSpan } from '../trace-service';
+import type { ObservationService, ObservationSpan, TraceEvidence } from '../trace-service';
 import type { BatchRow, ObservationOperations } from './storage-operations';
+import { serializeTraceBundle } from './trace-bundle';
 import { parseOtlp, parseTraceImport } from './trace-input';
 
 export function observationError(code: string, category: ErrorCategory, safeMessage: string, retryable = false, cause?: unknown) {
@@ -50,6 +51,17 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const root = spans.find(span => !span.parentSpanId) ?? first;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
     name: root?.name ?? traceId, status: 'success' as const, rootSpanId: root?.spanId };
+}
+
+function traceRevision(receiptIds: readonly string[]) {
+  return hash(Buffer.from(JSON.stringify(receiptIds)));
+}
+
+function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: string) {
+  if (evidence.traceId !== traceId || evidence.revision !== revision) {
+    throw observationError('TRACE_SNAPSHOT_CONFLICT', 'conflict', '该操作编号已用于保存另一份 Trace 快照。');
+  }
+  return evidence;
 }
 
 export function createObservation(
@@ -99,7 +111,7 @@ export function createObservation(
       throw observationError('TRACE_INDEXING', 'conflict', 'Trace 已受理，正在建立索引。', true);
     }
     const spans = await untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE');
-    const summary = summarize(traceId, spans, receiptIds.at(-1)!);
+    const summary = summarize(traceId, spans, traceRevision(receiptIds));
     return { ...summary, trace: summary, spans, interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
   }
 
@@ -120,7 +132,7 @@ export function createObservation(
       group.push(span);
       byTrace.set(span.traceId, group);
     }
-    return { items: traceIds.map(id => summarize(id, byTrace.get(id) ?? [], groups.get(id)!.at(-1)!)),
+    return { items: traceIds.map(id => summarize(id, byTrace.get(id) ?? [], traceRevision(groups.get(id)!))),
       nextCursor: groups.size > limit ? traceIds.at(-1) : undefined };
   }
 
@@ -159,6 +171,27 @@ export function createObservation(
     return true;
   }
 
+  async function freeze(context: WorkspaceContext, traceId: string, { revision }: { revision: string }, key: string) {
+    if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{64}$/.test(revision) || !/^[!-~]{1,512}$/.test(key)) {
+      throw observationError('TRACE_INVALID_SNAPSHOT', 'invalid-input', '请提供有效的 Trace、版本和操作编号。');
+    }
+    const previous = await untilStored(() => transactional.read('observation.snapshot-get', context, { key }));
+    if (previous) return checkSnapshot(previous, traceId, revision);
+    const detail = await getDetail(context, traceId);
+    if (detail.revision !== revision) {
+      throw observationError('TRACE_REVISION_CHANGED', 'conflict', 'Trace 已更新，请刷新后再保存快照。');
+    }
+    if (!detail.spans.length) {
+      throw observationError('TRACE_ANALYTICAL_UNAVAILABLE', 'unavailable', '暂时无法读取已索引的 Span。', true);
+    }
+    async function* content() { yield serializeTraceBundle(traceId, detail.spans); }
+    const artifact = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
+    const evidence = await untilStored(() => transactional.transaction('observation.snapshot-save', context, {
+      key, evidence: { traceId, revision, artifact },
+    }));
+    return checkSnapshot(evidence, traceId, revision);
+  }
+
   return {
     async acceptOtlp(context, content, key) {
       return (await accept(context, content, 'otlp', key)).receipt;
@@ -174,7 +207,15 @@ export function createObservation(
       }
       throw observationError('TRACE_IMPORT_PENDING', 'unavailable', '文件已保存，索引尚未完成。可以用同一文件重试。', true);
     },
+    async exportTrace(context, traceId) {
+      const detail = await getDetail(context, traceId);
+      if (!detail.spans.length) {
+        throw observationError('TRACE_EXPORT_UNAVAILABLE', 'unavailable', 'Trace 明细暂时不可用，请稍后再导出。', true);
+      }
+      return serializeTraceBundle(traceId, detail.spans);
+    },
     listTraces(context, { cursor, limit }) { return list(context, cursor, limit); },
+    freeze,
     getTraceDetail: getDetail,
     workOnce,
     async getReceipt(context, id) { return publicReceipt(await getReceipt(context, id)); },

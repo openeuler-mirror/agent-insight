@@ -36,7 +36,7 @@ export async function exchangeSession(request: Request, options: SessionOptions)
   } catch { return failure('INVALID_INPUT', '请提供有效的访问凭据', 422); }
   if (typeof token !== 'string' || !token.length || token.length > 4096 || !/^[\x21-\x7e]+$/.test(token) || /[;,]/.test(token)) return failure('INVALID_INPUT', '访问凭据格式无效', 422);
   try {
-    const response = await (options.transport ?? fetch)(`${options.apiUrl.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(options.projectId)}/observation/traces`, {
+    const response = await (options.transport ?? fetch)(`${options.apiUrl.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(options.projectId)}/access/identity`, {
       headers: { authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(10000), redirect: 'error',
     });
     if (!response.ok) {

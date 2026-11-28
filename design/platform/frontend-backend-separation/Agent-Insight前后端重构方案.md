@@ -781,3 +781,20 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 文件导入和上报沿用同一受理与索引流程。首轮使用隔离验证数据库，存储迁移与现网数据搬迁在数据库专项中演进。验收的存储命名和业务字段可以参照本轮 REST 契约及迁移。
 
 首轮 PostgreSQL 验收在真实 PostgreSQL 和 ClickHouse 上运行。验收脚本从 `schema/transactional/opengauss/upgrades/001-observation.sql` 读取两库都能执行的 SQL，在选定的事务库建立 `observation_batches`（批次回执和租约）和 `observation_trace_batches`（Trace 与批次的关联）。ClickHouse 保存 Span。该验收覆盖观测链路，PostgreSQL 专属建表和升级脚本仍待迁入。
+
+### 6.7 按功能迁移页面和后端
+
+从 `apps/web/migration/src/app/` 上的实际页面操作出发，对照[新版 REST 总表](目标REST接口总表与存量行为覆盖.md)，逐项核对旧实现和实际数据来源。迁入一项功能时，在 `packages/core/<模块>/` 定义服务和实现，由 `apps/server/` 提供 REST，再接入 `apps/web/src/app/`。通过鉴权、真实数据读写、失败和重试验证后，把对应入口加入导航。数据验收使用隔离库。历史数据迁移由数据库专项负责。
+
+| 模块 | 本轮已接入或抽出的能力 | 后续迁入顺序 | 到哪个结果算迁完 |
+| --- | --- | --- | --- |
+| E0 观测 | Trace 页面支持导入、列表、详情与导出。评测和诊断可通过 Trace 版本与操作编号保存不可变证据引用。 | 补稳定分页，再接 Agent 概览、协作关系、推理基础设施、质量和任务观测。 | 页面能按实际筛选读取和导出数据。实验与诊断使用同一版本证据。跨实例读回保持一致。 |
+| E1 评测 | `DatasetService` 支持普通评测集列表、详情、新建、更新和按版本读取。评估器页面通过 `GET /v1/projects/{projectId}/evaluation/evaluators` 查询已注册的 ROUGE、完全匹配和实体 F1。 | 先补专用评测集、生成、模型评估器与自定义评估器，再迁实验、Benchmark、调度、结果和报告。 | 跑通已有 Trace 评分与执行后评分。中断后能恢复，取消后拒绝迟到结果。 |
+| E2 诊断 | `InfrastructureDiagnosisService` 可分析 vLLM 采样窗口。 | 将真实采样接入该服务，再迁基于 Trace 的诊断提交、进度、报告和会话。 | 从页面提交诊断能定位输入版本，重启后能查到任务或报告。 |
+| E3 优化 | `VerificationService` 可汇总候选版本复测结果。 | 接入 E1 的实验复测结果，迁候选生成、工作台、验证、版本和发布。 | 候选版本可以复测，结果能查到固定的用例和版本。仅在发布后切换生效版本。 |
+| E4 设备命令 | 实现设备命令入队、租约领取、收件确认和结果登记的核心能力。 | 接入设备身份、注册、心跳和通信端，再迁入安装、设备状态及 RAS 配置页面。 | 并发领取只产生一个有效执行方。设备重连后可按投递编号恢复，重复回传得到一致结果。 |
+| E5 项目与鉴权 | `AccessService` 支持通过配置的项目凭据建立当前项目身份，登录入口调用身份接口。 | 接入 IAM、凭据管理和项目成员授权，再迁账号、组织和对应设置页面。 | 登录回调可由其他实例处理，撤销凭据和跨项目权限能正确生效。 |
+
+平台模型、搜索、渠道、Webhook 等设置按各自使用方迁入。实验、诊断和优化的自动执行路径在相应凭据、运行时和数据接口接通后验收。
+
+已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。

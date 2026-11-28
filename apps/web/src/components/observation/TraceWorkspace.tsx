@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, ChevronRight, FileJson, LogIn, Moon, RefreshCw, Sun, Upload, X } from 'lucide-react';
+import { Activity, ArrowLeft, ChevronRight, Download, FileJson, LogIn, Moon, RefreshCw, Sun, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
+import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
 import { ApiRequestError, createObservationClient, errorMessage, type TraceDetail, type TraceSummary } from '@/lib/api/observation';
 import { useTheme } from '@/lib/client/theme-context';
 
@@ -31,9 +32,12 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
   const [file, setFile] = useState<File>();
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string>();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const listRequest = useRef<AbortController | undefined>(undefined);
   const importRequest = useRef<AbortController | undefined>(undefined);
+  const exportRequest = useRef<AbortController | undefined>(undefined);
 
   const load = useCallback(async (cursor?: string) => {
     listRequest.current?.abort();
@@ -58,6 +62,7 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
 
   useEffect(() => {
     setDetail(undefined); setDetailError(undefined);
+    setExporting(false); setExportError(undefined);
     if (!initialTraceId) { setDetailLoading(false); return; }
     const controller = new AbortController();
     setDetailLoading(true);
@@ -66,7 +71,7 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
     }).catch(failure => {
       if (!controller.signal.aborted) setDetailError(errorMessage(failure));
     }).finally(() => { if (!controller.signal.aborted) setDetailLoading(false); });
-    return () => controller.abort();
+    return () => { controller.abort(); exportRequest.current?.abort(); };
   }, [projectId, initialTraceId]);
 
   async function importFile() {
@@ -77,7 +82,9 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
       const result = await api.importTrace(projectId, await file.arrayBuffer(), controller.signal);
       if (controller.signal.aborted) return;
       setImportOpen(false); setFile(undefined);
-      setNotice(`导入完成：${result.executionCount} 条执行记录，${result.subagentCount} 个子 Agent。`);
+      setNotice(result.spanCount === undefined
+        ? `导入完成：${result.executionCount} 条执行记录，${result.subagentCount} 个子 Agent。`
+        : `导入完成：${result.spanCount} 个 Span。`);
       await load();
       router.push(`/trace/${encodeURIComponent(result.rootExecutionId)}`);
     } catch (failure) {
@@ -85,16 +92,29 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
     } finally { if (!controller.signal.aborted) setImporting(false); }
   }
 
-  return <div className="flex min-h-screen bg-background text-foreground">
-    <aside className="hidden w-56 shrink-0 flex-col border-r border-border bg-background-secondary md:flex" aria-label="主导航">
-      <Link href="/trace" className="flex h-16 items-center gap-3 border-b border-border px-5 font-semibold"><Activity size={22} />Agent Insight</Link>
-      <div className="px-4 pt-6 text-xs text-foreground-muted">观测</div>
-      <Link href="/trace" aria-current="page" className="mx-3 mt-2 flex items-center gap-3 rounded-md bg-primary-subtle px-3 py-2 text-sm font-medium text-primary"><Activity size={17} />Trace</Link>
-      <div className="mt-auto space-y-3 border-t border-border p-4 text-xs text-foreground-muted">
-        <p>当前项目</p><p className="break-all font-mono text-foreground">{projectId}</p>
-        <p>Trace 导入与运行记录</p>
-      </div>
-    </aside>
+  async function exportDetail(traceId: string) {
+    const controller = exportRequest.current = new AbortController();
+    setExporting(true); setExportError(undefined);
+    try {
+      const content = await api.exportTrace(projectId, traceId, controller.signal);
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(content);
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = `trace-${traceId}.json`;
+      document.body.append(download);
+      download.click();
+      download.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      if (!controller.signal.aborted) setExportError(errorMessage(failure));
+    } finally {
+      if (!controller.signal.aborted) setExporting(false);
+    }
+  }
+
+  return <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
+    <WorkspaceNavigation active="/trace" projectId={projectId} />
     <main className="flex min-w-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
         <div className="flex items-center gap-2 text-sm"><span className="text-foreground-muted">观测</span><ChevronRight size={14} /><span>Trace</span></div>
@@ -124,7 +144,16 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
             {nextCursor && <div className="border-t border-border p-3"><Button variant="outline" className="w-full" disabled={loading} onClick={() => void load(nextCursor)}>{loading ? '正在加载…' : '加载更多'}</Button></div>}
           </section>
           <section aria-label="Trace 详情" className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center gap-3 border-b border-border px-4 py-3"><h2 className="text-sm font-medium">Trace 详情</h2>{initialTraceId && <Link className="ml-auto inline-flex items-center gap-1 text-xs text-foreground-muted hover:text-primary" href="/trace"><ArrowLeft size={13} />取消选择</Link>}</div>
+            <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+              <h2 className="text-sm font-medium">Trace 详情</h2>
+              <div className="ml-auto flex items-center gap-3">
+                {detail && detail.traceId === initialTraceId && <Button variant="outline" size="sm" disabled={exporting} onClick={() => void exportDetail(detail.traceId)}>
+                  <Download />{exporting ? '正在导出…' : '导出 Trace'}
+                </Button>}
+                {initialTraceId && <Link className="inline-flex items-center gap-1 text-xs text-foreground-muted hover:text-primary" href="/trace"><ArrowLeft size={13} />取消选择</Link>}
+              </div>
+            </div>
+            {exportError && <p role="alert" className="break-words px-4 pb-2 pt-3 text-sm text-error">{exportError}</p>}
             {detailLoading ? <p role="status" className="p-8 text-sm text-foreground-muted">正在加载详情…</p> : detailError ? <p role="alert" className="break-words p-5 text-sm text-error">{detailError}</p> : detail ? <>
               <div className="border-b border-border p-4"><code className="break-all text-xs">{detail.traceId}</code><p className="mt-2 text-xs text-foreground-muted">{detail.spans.length} Spans · 纳秒时间保持原始精度</p></div>
               <div className="divide-y divide-border">{detail.spans.map(span => <details key={span.spanId} className="group px-4 py-3" open={detail.spans.length === 1}>

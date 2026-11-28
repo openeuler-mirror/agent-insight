@@ -1,0 +1,41 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Agent Insight 项目身份 API", "version": "1.0.0" },
+  "paths": {
+    "/v1/projects/{projectId}/access/identity": {
+      "get": {
+        "operationId": "getProjectIdentity",
+        "parameters": [
+          { "name": "projectId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "security": [{ "projectBearer": [] }, { "projectSession": [] }],
+        "responses": {
+          "200": {
+            "description": "凭据对应的项目、工作区与调用身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["projectId", "workspaceId", "principalId"],
+                  "properties": {
+                    "projectId": { "type": "string" },
+                    "workspaceId": { "type": "string" },
+                    "principalId": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "凭据缺失或无效" },
+          "403": { "description": "项目未授权或会话来源不允许" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": { "type": "http", "scheme": "bearer" },
+      "projectSession": { "type": "apiKey", "in": "cookie", "name": "obs_session" }
+    }
+  }
+}

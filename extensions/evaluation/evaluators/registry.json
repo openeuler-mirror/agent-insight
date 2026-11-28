@@ -1,1 +1,5 @@
-[]
+[
+  { "key": "preset-text-rouge", "version": "1.0.0", "required": ["output", "reference"], "entry": "rouge" },
+  { "key": "preset-text-exact-match", "version": "1.0.0", "required": ["output", "reference"], "entry": "exact-match" },
+  { "key": "preset-text-entity-f1", "version": "1.0.0", "required": ["output", "reference"], "entry": "entity-f1" }
+]

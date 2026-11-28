@@ -1,65 +1,24 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { observationError } from '../../../../packages/core/observation/application/observation';
 import type { ObservationService } from '../../../../packages/core/observation/trace-service';
+import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
-type Options = { projectId: string; token: string; principalId: string; maxBodyBytes: number };
+type Options = { authorize: ProjectRequest; maxBodyBytes: number };
 
-export function json(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-function secretDigest(token: string) {
-  return createHash('sha256').update(token).digest();
-}
-
-function tokenOf(req: IncomingMessage) {
-  if (req.headers.authorization !== undefined) return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1];
-  const session = req.headers.cookie?.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith('obs_session='))?.slice(12);
-  try {
-    return session ? decodeURIComponent(session) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function payload(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
-  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') ||
-    (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) {
-    throw observationError('TRACE_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。');
-  }
-  const tooLarge = () => observationError('TRACE_PAYLOAD_TOO_LARGE', 'payload-too-large', '上传数据超过大小限制。');
-  if (Number(req.headers['content-length']) > maxBytes) throw tooLarge();
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > maxBytes) throw tooLarge();
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
+const payload = (req: IncomingMessage, maxBytes: number) => readJsonPayload(req, maxBytes, {
+  unsupportedMedia: () => observationError('TRACE_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。'),
+  tooLarge: () => observationError('TRACE_PAYLOAD_TOO_LARGE', 'payload-too-large', '上传数据超过大小限制。'),
+});
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hexTrace = /^[0-9a-f]{32}$/;
 
 export function createObservationController(app: ObservationService, config: Options) {
-  const expected = secretDigest(config.token);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/observation\/(.+)$/.exec(url.pathname);
     if (!match) throw observationError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     const [, projectId, route] = match;
-    const token = tokenOf(req);
-    if (!token || !timingSafeEqual(secretDigest(token), expected)) {
-      throw observationError('AUTH_REQUIRED', 'unauthenticated', '访问凭据无效，请重新连接项目。');
-    }
-    if (projectId !== config.projectId) throw observationError('PROJECT_FORBIDDEN', 'forbidden', '没有该项目的访问权限。');
-    // Cross-site writes must use an explicit Bearer header. Cookies are SameSite=Strict.
-    if (!req.headers.authorization && req.headers['sec-fetch-site'] === 'cross-site') {
-      throw observationError('PROJECT_FORBIDDEN', 'forbidden', '禁止跨站访问。');
-    }
-    const context = { projectId, workspaceId: projectId, principalId: config.principalId, requestId };
+    const context = await config.authorize(req, projectId, requestId);
     if (req.method === 'POST' && route === 'traces') {
       const key = req.headers['idempotency-key'];
       if (key !== undefined && (typeof key !== 'string' || !/^[!-~]{1,512}$/.test(key))) {
@@ -70,6 +29,21 @@ export function createObservationController(app: ObservationService, config: Opt
     if (req.method === 'POST' && route === 'traces/imports') {
       return json(res, 201, await app.importTrace(context, await payload(req, config.maxBodyBytes)));
     }
+    const snapshot = req.method === 'POST' && /^traces\/([0-9a-f]{32})\/snapshots$/.exec(route);
+    if (snapshot) {
+      const key = req.headers['idempotency-key'];
+      const invalid = () => observationError('TRACE_INVALID_SNAPSHOT', 'invalid-input', '请提供有效的 Trace、版本和操作编号。');
+      if (typeof key !== 'string') throw invalid();
+      const body = await payload(req, 1024);
+      let input: unknown;
+      try {
+        input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+      } catch {
+        throw invalid();
+      }
+      if (!input || typeof input !== 'object' || !('revision' in input) || typeof input.revision !== 'string') throw invalid();
+      return json(res, 201, await app.freeze(context, snapshot[1], { revision: input.revision }, key));
+    }
     if (req.method === 'GET' && route === 'traces') {
       const cursor = url.searchParams.get('cursor') ?? '';
       const limit = Number(url.searchParams.get('limit') ?? '50');
@@ -79,9 +53,24 @@ export function createObservationController(app: ObservationService, config: Opt
       return json(res, 200, await app.listTraces(context, { cursor, limit }));
     }
     if (req.method === 'GET') {
-      const [type, id, suffix, extra] = route.split('/');
-      if (type === 'traces' && id && hexTrace.test(id) && !suffix && !extra) {
-        return json(res, 200, await app.getTraceDetail(context, id));
+      const parts = route.split('/');
+      const [type, id, suffix, extra] = parts;
+      if (type === 'traces' && id && hexTrace.test(id)) {
+        if (!suffix && !extra) return json(res, 200, await app.getTraceDetail(context, id));
+        if (parts.length === 3 && suffix === 'export') {
+          const bundle = await app.exportTrace(context, id);
+          if (bundle.byteLength > config.maxBodyBytes) {
+            throw observationError('TRACE_EXPORT_TOO_LARGE', 'payload-too-large', 'Trace 文件超过导入大小限制，无法打包导出。');
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="trace-${id}.json"`,
+            'Content-Length': bundle.byteLength,
+            'Cache-Control': 'no-store',
+          });
+          res.end(bundle);
+          return;
+        }
       }
       if (type === 'trace-batches' && id && uuid.test(id) && !extra) {
         if (suffix === 'raw') {

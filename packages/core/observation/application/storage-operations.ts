@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../trace-service';
+import type { ObservationSpan, TraceEvidence } from '../trace-service';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { StorageOperation } from '../../foundation/storage';
 
@@ -39,4 +39,6 @@ export interface ObservationOperations {
   'observation.receipt': Read<{ id: string }, BatchRow | undefined>;
   'observation.trace-batches': Read<{ traceId: string }, { receipt_id: string; state: BatchRow['state'] }[]>;
   'observation.list': Read<{ after: string; limit: number }, { trace_id: string; receipt_id: string }[]>;
+  'observation.snapshot-get': Read<{ key: string }, TraceEvidence | undefined>;
+  'observation.snapshot-save': Write<{ key: string; evidence: TraceEvidence }, TraceEvidence>;
 }

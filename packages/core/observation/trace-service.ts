@@ -18,6 +18,10 @@ export interface TraceEvidence {
   readonly artifact: ArtifactRef;
 }
 
+export interface TraceEvidenceService {
+  freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string }, key: string): Promise<TraceEvidence>;
+}
+
 export type TraceStatus = 'running' | 'success' | 'failed' | 'timed_out';
 
 export interface TraceFilter {
@@ -73,16 +77,26 @@ export interface TraceService {
   freeze(context: CallContext, traceId: string, input: { readonly revision: string }, key: string): Promise<TraceEvidence>;
 }
 
-export interface TraceImportResult {
+interface LegacyTraceImportResult {
   readonly rootExecutionId: string;
   readonly executionCount: number;
   readonly subagentCount: number;
+  readonly spanCount?: never;
 }
+
+interface SpanTraceImportResult {
+  readonly rootExecutionId: string;
+  readonly spanCount: number;
+  readonly executionCount?: never;
+  readonly subagentCount?: never;
+}
+
+export type TraceImportResult = LegacyTraceImportResult | SpanTraceImportResult;
 
 /** 文件导入与采集器上报分别受理。输入为导出文件的原始 JSON 字节。 */
 export interface TraceTransferService {
-  importTrace(context: CallContext, content: Uint8Array): Promise<TraceImportResult>;
-  exportTrace(context: CallContext, traceId: string): Promise<Uint8Array>;
+  importTrace(context: WorkspaceContext, content: Uint8Array): Promise<TraceImportResult>;
+  exportTrace(context: WorkspaceContext, traceId: string): Promise<Uint8Array>;
 }
 
 export interface TraceBatchReceipt {
@@ -102,11 +116,10 @@ export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDe
   readonly spans: readonly ObservationSpan[];
 }
 
-export interface ObservationService {
+export interface ObservationService extends TraceTransferService, TraceEvidenceService {
   acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string): Promise<TraceBatchReceipt>;
   getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
-  importTrace(context: WorkspaceContext, content: Uint8Array): Promise<TraceImportResult>;
   getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
   listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }

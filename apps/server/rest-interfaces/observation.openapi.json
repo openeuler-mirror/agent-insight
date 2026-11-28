@@ -282,25 +282,48 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "rootExecutionId": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{32}$"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "rootExecutionId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "executionCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "subagentCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "rootExecutionId",
+                        "executionCount",
+                        "subagentCount"
+                      ],
+                      "additionalProperties": false
                     },
-                    "executionCount": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "subagentCount": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "rootExecutionId",
+                        "spanCount"
+                      ],
+                      "properties": {
+                        "rootExecutionId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{32}$"
+                        },
+                        "spanCount": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
                     }
-                  },
-                  "required": [
-                    "rootExecutionId",
-                    "executionCount",
-                    "subagentCount"
                   ]
                 }
               }
@@ -382,36 +405,43 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "format",
-                  "version",
-                  "rootExecutionId",
-                  "executions"
-                ],
-                "properties": {
-                  "format": {
-                    "type": "string",
-                    "enum": [
-                      "agent-insight.trace-bundle"
-                    ]
-                  },
-                  "version": {
-                    "type": "integer",
-                    "enum": [
-                      1
-                    ]
-                  },
-                  "rootExecutionId": {
-                    "type": "string"
-                  },
-                  "executions": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "format",
+                      "version",
+                      "rootExecutionId",
+                      "executions"
+                    ],
+                    "properties": {
+                      "format": {
+                        "type": "string",
+                        "enum": [
+                          "agent-insight.trace-bundle"
+                        ]
+                      },
+                      "version": {
+                        "type": "integer",
+                        "enum": [
+                          1
+                        ]
+                      },
+                      "rootExecutionId": {
+                        "type": "string"
+                      },
+                      "executions": {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        }
+                      }
                     }
+                  },
+                  {
+                    "$ref": "#/components/schemas/SpanTraceBundle"
                   }
-                }
+                ]
               }
             }
           }
@@ -530,6 +560,211 @@
           },
           "default": {
             "description": "其他错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/traces/{traceId}/export": {
+      "get": {
+        "operationId": "Observation_exportTrace",
+        "summary": "下载当前已索引的 Trace Span 快照",
+        "description": "导出的 v2 文件可以通过 Trace 导入接口创建副本，保留 Span ID、父子关系、纳秒时间和属性。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "可重新导入的 Trace 文件",
+            "headers": {
+              "Content-Disposition": {
+                "description": "附件及下载文件名",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpanTraceBundle"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "导出文件超过本服务允许导入的大小",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "其他错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/traces/{traceId}/snapshots": {
+      "post": {
+        "operationId": "TraceService_freeze",
+        "summary": "保存指定 Trace 版本的不可变证据",
+        "description": "同一项目、调用身份和操作编号可重复请求原有快照。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已保存的证据引用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceEvidence"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Trace 版本已改变，或该操作编号用于其他快照",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
             "content": {
               "application/json": {
                 "schema": {
@@ -862,6 +1097,86 @@
           "spanCount",
           "status"
         ]
+      },
+      "SpanTraceBundle": {
+        "type": "object",
+        "required": [
+          "format",
+          "version",
+          "traceId",
+          "spans"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "agent-insight.trace-bundle"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "spans": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Span"
+            }
+          }
+        }
+      },
+      "TraceEvidence": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "revision",
+          "artifact"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "artifact": {
+            "type": "object",
+            "required": [
+              "projectId",
+              "id",
+              "revision",
+              "digest",
+              "sizeBytes"
+            ],
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
       }
     },
     "securitySchemes": {

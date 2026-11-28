@@ -19,7 +19,7 @@ test('verifies constrained project access and sets private same-origin session c
     return new Response('{"items":[]}');
   } });
   assert.equal(response.status, 200);
-  assert.equal(target, 'http://127.0.0.1:4310/v1/projects/acceptance/observation/traces');
+  assert.equal(target, 'http://127.0.0.1:4310/v1/projects/acceptance/access/identity');
   assert.equal(auth, 'Bearer onboarding-token-private');
   const cookie = response.headers.get('set-cookie')!;
   assert.match(cookie, /^obs_session=onboarding-token-private;/);

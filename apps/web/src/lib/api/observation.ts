@@ -35,14 +35,12 @@ export interface TraceDetail {
   spans: ObservationSpan[];
 }
 
-export interface TraceImportResult {
-  rootExecutionId: string;
-  executionCount: number;
-  subagentCount: number;
-}
+export type TraceImportResult =
+  | { rootExecutionId: string; executionCount: number; subagentCount: number; spanCount?: never }
+  | { rootExecutionId: string; spanCount: number; executionCount?: never; subagentCount?: never };
 
 export function createObservationClient(transport: typeof fetch = fetch) {
-  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function responseFor(path: string, init: RequestInit): Promise<Response> {
     let response: Response;
     try {
       response = await transport(path, { ...init, credentials: 'same-origin', cache: 'no-store' });
@@ -57,6 +55,11 @@ export function createObservationClient(transport: typeof fetch = fetch) {
       }
       throw new Error(`服务请求失败（HTTP ${response.status}）。 · WEB_API_RESPONSE_ERROR`);
     }
+    return response;
+  }
+
+  async function request<T>(path: string, init: RequestInit): Promise<T> {
+    const response = await responseFor(path, init);
     return response.json().catch(() => {
       throw new Error('服务返回的数据无法读取。 · WEB_API_RESPONSE_ERROR');
     }) as Promise<T>;
@@ -71,6 +74,18 @@ export function createObservationClient(transport: typeof fetch = fetch) {
     },
     importTrace(projectId: string, content: string | ArrayBuffer, signal?: AbortSignal) {
       return request<TraceImportResult>(`${base(projectId)}/imports`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: content, signal });
+    },
+    async exportTrace(projectId: string, traceId: string, signal?: AbortSignal) {
+      const response = await responseFor(`${base(projectId)}/${encodeURIComponent(traceId)}/export`, { signal });
+      if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+        throw new Error('服务返回了无效的 Trace 下载格式。 · WEB_API_RESPONSE_ERROR');
+      }
+      try {
+        return await response.blob();
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        throw new Error('Trace 下载未完成，请重试。 · WEB_API_RESPONSE_ERROR');
+      }
     },
   };
 }

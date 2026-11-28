@@ -5,6 +5,7 @@ import { defineStatement as statement } from '../../foundation/storage/adapters/
 import type { OperationArgs, OperationResult } from '../../foundation/storage/storage-interfaces/operations';
 import type { TransactionHandlers, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog } from '../application/storage-operations';
+import type { TraceEvidence } from '../trace-service';
 
 type QueryInput<K extends keyof Catalog> = Catalog[K]['input'] & { projectId: string };
 
@@ -57,6 +58,17 @@ const finish = statement<'write', QueryInput<'observation.finish'>, never>(
     input.errorId ?? null,input.retryMs ?? 0,
   ],
 );
+type SnapshotScope = { projectId: string; principalId: string; key: string };
+const findSnapshot = statement<'read', SnapshotScope, { evidence: string }>(
+  'read', 'observation.find-snapshot', `SELECT evidence FROM observation_trace_snapshots
+    WHERE project_id=$1 AND principal_id=$2 AND operation_key=$3`,
+  input => [input.projectId, input.principalId, input.key],
+);
+const saveSnapshot = statement<'write', SnapshotScope & { evidence: TraceEvidence }, never>(
+  'write', 'observation.save-snapshot', `INSERT INTO observation_trace_snapshots
+    (project_id, principal_id, operation_key, evidence) VALUES ($1,$2,$3,$4)`,
+  input => [input.projectId, input.principalId, input.key, JSON.stringify(input.evidence)],
+);
 
 const guards = [{ resource: 'observation_batches', keyFields: ['project_id', 'receipt_id'], strategy: 'conditional-write' }] as const;
 const handlers: TransactionHandlers<Catalog> = {
@@ -77,6 +89,13 @@ const handlers: TransactionHandlers<Catalog> = {
   'observation.finish': { guards, async run(context, session, input) {
     return (await session.execute(finish, { ...input, projectId: context.projectId })).affectedRows === 1;
   } },
+  'observation.snapshot-save': {
+    guards: [{ resource: 'observation_trace_snapshots', keyFields: ['project_id', 'principal_id', 'operation_key'], strategy: 'unique-key' }],
+    async run(context, session, input) {
+      await session.execute(saveSnapshot, { ...input, projectId: context.projectId, principalId: context.principalId });
+      return input.evidence;
+    },
+  },
 };
 
 export function createObservationTransactions(runner: TransactionRunner<WorkspaceContext>, projectId: string): TransactionalStore<Catalog> {
@@ -86,10 +105,18 @@ export function createObservationTransactions(runner: TransactionRunner<Workspac
     });
   }
 
+  async function snapshot(context: WorkspaceContext, key: string) {
+    return runner.read(context, async session => {
+      const [row] = await session.query(findSnapshot, { projectId, principalId: context.principalId, key });
+      return row ? JSON.parse(row.evidence) as TraceEvidence : undefined;
+    });
+  }
+
   return {
     async read<A extends OperationArgs<Catalog, 'snapshot'>>(...args: A) {
       const [operation, context, input] = args;
       authorize(context);
+      if (operation === 'observation.snapshot-get') return snapshot(context, input.key) as Promise<OperationResult<Catalog,A>>;
       return runner.read(context, async session => {
         switch (operation) {
           case 'observation.receipt': return (await session.query(receipt, { ...input, projectId })).at(0);
@@ -107,9 +134,16 @@ export function createObservationTransactions(runner: TransactionRunner<Workspac
           case 'observation.claim': return handlers[operation].run(context,session,input);
           case 'observation.renew': return handlers[operation].run(context,session,input);
           case 'observation.finish': return handlers[operation].run(context,session,input);
+          case 'observation.snapshot-save': return handlers[operation].run(context,session,input);
         }
       }).catch(async (error: unknown) => {
-        if (operation !== 'observation.accept' || (error as { code?: string }).code !== '23505') throw error;
+        if ((error as { code?: string }).code !== '23505') throw error;
+        if (operation === 'observation.snapshot-save') {
+          const previous = await snapshot(context, input.key);
+          if (!previous) throw error;
+          return previous;
+        }
+        if (operation !== 'observation.accept') throw error;
         const previous = await runner.read(context, async session =>
           (await session.query(findKey, { ...input, projectId, principalId: context.principalId }))[0]);
         if (!previous) throw error;

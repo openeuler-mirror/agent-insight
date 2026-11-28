@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ObservationSpan, ObservationValue, TraceImportResult } from '../trace-service';
+import { normalizedTraceBundleVersion, traceBundleFormat } from './trace-bundle';
 
 type RecordValue = Record<string, unknown>;
 
@@ -50,18 +51,22 @@ function anyValue(input: unknown, depth: number): ObservationValue {
   return null;
 }
 
+function parseSpan(span: RecordValue, name: string, spanAttributes: Readonly<Record<string, ObservationValue>>): ObservationSpan {
+  const start = nanos(span.startTimeUnixNano);
+  const end = span.endTimeUnixNano === undefined ? undefined : nanos(span.endTimeUnixNano);
+  if (end && BigInt(end) < BigInt(start)) throw new TypeError('Invalid span time range');
+  const spanId = hexId(span.spanId, 8);
+  const parentSpanId = span.parentSpanId === undefined ? undefined : hexId(span.parentSpanId, 8);
+  if (parentSpanId === spanId) throw new TypeError('A span cannot parent itself');
+  return { traceId: hexId(span.traceId, 16), spanId, parentSpanId, name,
+    startTimeUnixNano: start, endTimeUnixNano: end, attributes: spanAttributes };
+}
+
 export function parseOtlp(input: unknown): ObservationSpan[] {
   const spans = list(object(input).resourceSpans).flatMap(resource =>
     list(object(resource).scopeSpans ?? []).flatMap(scope => list(object(scope).spans ?? []).map(raw => {
       const span = object(raw);
-      const start = nanos(span.startTimeUnixNano);
-      const end = span.endTimeUnixNano === undefined ? undefined : nanos(span.endTimeUnixNano);
-      if (end && BigInt(end) < BigInt(start)) throw new TypeError('Invalid span time range');
-      const spanId = hexId(span.spanId, 8);
-      const parentSpanId = span.parentSpanId ? hexId(span.parentSpanId, 8) : undefined;
-      if (parentSpanId === spanId) throw new TypeError('A span cannot parent itself');
-      return { traceId: hexId(span.traceId, 16), spanId, parentSpanId, name: string(span.name),
-        startTimeUnixNano: start, endTimeUnixNano: end, attributes: attributes(span.attributes) };
+      return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, string(span.name), attributes(span.attributes));
     })));
   if (!spans.length) throw new TypeError('Packet contains no spans');
   const uniqueSpans = new Map<string, ObservationSpan>();
@@ -78,9 +83,40 @@ function idFor(seed: string, key: string, digits: number): string {
   return createHash('sha256').update(JSON.stringify([seed, key])).digest('hex').slice(0, digits);
 }
 
+function normalizedValue(input: unknown, depth: number): ObservationValue {
+  if (depth > 32) throw new TypeError('Attribute nesting too deep');
+  if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
+  if (typeof input === 'number' && Number.isFinite(input)) return input;
+  if (Array.isArray(input)) return input.map(item => normalizedValue(item, depth + 1));
+  return normalizedAttributes(input, depth);
+}
+
+function normalizedAttributes(input: unknown, depth = 0): Record<string, ObservationValue> {
+  return Object.fromEntries(Object.entries(object(input)).map(([key, value]) => [key, normalizedValue(value, depth + 1)]));
+}
+
+function parseNormalizedBundle(bundle: RecordValue, seed: string) {
+  const sourceId = hexId(bundle.traceId, 16);
+  const traceId = idFor(seed, sourceId, 32);
+  const spanIds = new Set<string>();
+  const spans = list(bundle.spans).map(value => {
+    const raw = object(value);
+    if (typeof raw.name !== 'string') throw new TypeError('Expected a span name');
+    const span = parseSpan(raw, raw.name, normalizedAttributes(raw.attributes));
+    if (span.traceId !== sourceId) throw new TypeError('Bundle spans must belong to the same trace');
+    if (spanIds.has(span.spanId)) throw new TypeError('Bundle span IDs must be unique');
+    spanIds.add(span.spanId);
+    return { ...span, traceId };
+  });
+  if (!spans.length) throw new TypeError('Bundle contains no spans');
+  return { spans, summary: { rootExecutionId: traceId, spanCount: spans.length } };
+}
+
 export function parseTraceImport(input: unknown, seed: string): { spans: ObservationSpan[]; summary: TraceImportResult } {
   const value = object(input);
-  if (value.format !== 'agent-insight.trace-bundle' || value.version !== 1) throw new TypeError('Invalid Trace bundle version');
+  if (value.format !== traceBundleFormat) throw new TypeError('Invalid Trace bundle format');
+  if (value.version === normalizedTraceBundleVersion) return parseNormalizedBundle(value, seed);
+  if (value.version !== 1) throw new TypeError('Invalid Trace bundle version');
   const root = string(value.rootExecutionId);
   const nodes = list(value.executions).map(raw => {
     const node = object(raw);
