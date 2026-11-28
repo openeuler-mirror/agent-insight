@@ -30,11 +30,6 @@ const DEMO_RUN_STEPS = ['baseline', 'round1', 'round2', 'verify'];
 const DEMO_SCENARIO = 'coding';
 const DEMO_SKILL_NAME = 'patchCodingAgent';
 
-// 第 1 轮模拟「快速交付」的 v1 Skill：给一个有限的修复窗口，超时后按当前工作区验收。
-function round1BudgetSeconds() {
-  const value = Number(process.env.DEMO_ROUND1_BUDGET_SECONDS || 25);
-  return Number.isFinite(value) && value > 0 ? value : 25;
-}
 const ASSETS_VERSION = 'coding-v1';
 const ACCEPTANCE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_SESSION_WORKSPACES = 3;
@@ -399,33 +394,18 @@ async function runDemoStep(options) {
     timings.prepareMs = Date.now() - startedAt;
 
     let taskId = null;
-    let agentError = null;
     if (payload.step !== 'verify') {
       const files = await fetchSkillArtifact(cfg, payload, deps);
       installSkill(workspace, files);
       const agentStartedAt = Date.now();
-      const budgetController = payload.step === 'round1' ? new AbortController() : null;
-      const budgetTimer = budgetController
-        ? setTimeout(() => budgetController.abort(), round1BudgetSeconds() * 1000)
-        : null;
-      try {
-        const runResult = await defaultRunAgent(cfg, {
-          prompt: buildAgentPrompt(workspace, payload.step),
-          workspace,
-          runId: payload.runId,
-          timeoutSeconds: 15 * 60,
-          ...(budgetController ? { signal: budgetController.signal } : {}),
-          onTraceId: traceId => { if (traceId) taskId = traceId; },
-        }, deps);
-        taskId = (runResult && runResult.traceId) || taskId;
-      } catch (error) {
-        // 第一轮对应「快速交付」的 v1 Skill：预算用完就按当前工作区验收，
-        // 让示例记录真实遗留问题，而不是变成一条 harness 报错。
-        if (payload.step !== 'round1') throw error;
-        agentError = { code: error.code || 'AGENT_INTERRUPTED', message: error.message };
-      } finally {
-        if (budgetTimer) clearTimeout(budgetTimer);
-      }
+      const runResult = await defaultRunAgent(cfg, {
+        prompt: buildAgentPrompt(workspace, payload.step),
+        workspace,
+        runId: payload.runId,
+        timeoutSeconds: 15 * 60,
+        onTraceId: traceId => { if (traceId) taskId = traceId; },
+      }, deps);
+      taskId = (runResult && runResult.traceId) || taskId;
       timings.agentMs = Date.now() - agentStartedAt;
     }
 
@@ -457,7 +437,6 @@ async function runDemoStep(options) {
       skillVersion: payload.step === 'verify' ? null : payload.skillVersion,
       acceptance,
       timings,
-      ...(agentError ? { agentInterrupted: agentError } : {}),
       ...(taskId ? {} : payload.step === 'verify' ? {} : { traceMissing: true }),
     };
     state.runs[payload.runId] = { status: 'completed', result, completedAt: new Date().toISOString() };

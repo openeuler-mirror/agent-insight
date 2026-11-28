@@ -23,16 +23,75 @@ import { getSkillVersionStorageDir } from '@/lib/env';
 import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { DEMO_SKILL_NAME } from './types';
 
-const SKILL_ASSET_CANDIDATES = [
-  path.join(process.cwd(), 'examples', 'coding-demo', 'skills', DEMO_SKILL_NAME, 'v1', 'SKILL.md'),
-  path.join(process.cwd(), '..', 'examples', 'coding-demo', 'skills', DEMO_SKILL_NAME, 'v1', 'SKILL.md'),
-];
+const SKILL_SEED_CHANGE_LOG = '端到端 Coding 示例初始版本';
 
-export function readDemoSkillSource(): string {
-  for (const candidate of SKILL_ASSET_CANDIDATES) {
+function skillAssetCandidates(version: 'v1' | 'v2'): string[] {
+  return [
+    path.join(process.cwd(), 'examples', 'coding-demo', 'skills', DEMO_SKILL_NAME, version, 'SKILL.md'),
+    path.join(process.cwd(), '..', 'examples', 'coding-demo', 'skills', DEMO_SKILL_NAME, version, 'SKILL.md'),
+  ];
+}
+
+function readSkillAsset(version: 'v1' | 'v2'): string {
+  for (const candidate of skillAssetCandidates(version)) {
     if (fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf8');
   }
   throw new ReliabilityError('DEMO_SKILL_ASSET_MISSING', '示例 Skill 资产不存在，请检查安装包是否完整', 500);
+}
+
+export function readDemoSkillSource(): string {
+  return readSkillAsset('v1');
+}
+
+export function readDemoSkillImprovedSource(): string {
+  return readSkillAsset('v2');
+}
+
+function writeVersionFiles(skillId: string, version: number, content: string): void {
+  const storage = getSkillVersionStorageDir(skillId, version);
+  fs.mkdirSync(storage, { recursive: true });
+  fs.writeFileSync(path.join(storage, 'SKILL.md'), content, 'utf8');
+}
+
+// 示例 Skill 的 v1 属于演示基线：资产升级后要覆盖曾被旧版本写入的同一版本，
+// 否则老会话会继续用有缺陷的旧文本跑出不可控结果。用户自己发布的新版本不动。
+async function refreshSeedVersion(skillId: string, latest: { version: number; content: string | null; changeLog: string | null; files: string | null } | null): Promise<number | null> {
+  if (!latest || latest.version !== 1 || latest.changeLog !== SKILL_SEED_CHANGE_LOG) return null;
+  const bundled = readDemoSkillSource();
+  const stored = latest.content || '';
+  if (stored === bundled) return null;
+  writeVersionFiles(skillId, 1, bundled);
+  await prisma.skillVersion.update({
+    where: { skillId_version: { skillId, version: 1 } },
+    data: { content: bundled, files: JSON.stringify(['SKILL.md']) },
+  });
+  return 1;
+}
+
+export async function publishDemoSkillVersion(
+  user: string,
+  input: { content: string; changeLog: string },
+): Promise<{ skillId: string; version: number; previousVersion: number }> {
+  const skill = await ensureDemoSkill(user);
+  const latest = await prisma.skillVersion.findFirst({
+    where: { skillId: skill.skillId },
+    orderBy: { version: 'desc' },
+  });
+  const previousVersion = latest?.version ?? skill.activeVersion;
+  const version = previousVersion + 1;
+  writeVersionFiles(skill.skillId, version, input.content);
+  await prisma.skillVersion.create({
+    data: {
+      skillId: skill.skillId,
+      version,
+      content: input.content,
+      assetPath: `data/storage/skills/${skill.skillId}/v${version}`,
+      files: JSON.stringify(['SKILL.md']),
+      changeLog: input.changeLog,
+    },
+  });
+  await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: version } });
+  return { skillId: skill.skillId, version, previousVersion };
 }
 
 /**
@@ -47,13 +106,12 @@ export async function ensureDemoSkill(user: string): Promise<{ skillId: string; 
       orderBy: { version: 'desc' },
     });
     if (latest) {
+      await refreshSeedVersion(existing.id, latest);
       return { skillId: existing.id, activeVersion: existing.activeVersion ?? latest.version, created: false };
     }
     const version = 1;
-    const storage = getSkillVersionStorageDir(existing.id, version);
-    fs.mkdirSync(storage, { recursive: true });
     const content = readDemoSkillSource();
-    fs.writeFileSync(path.join(storage, 'SKILL.md'), content, 'utf8');
+    writeVersionFiles(existing.id, version, content);
     await prisma.skillVersion.create({
       data: {
         skillId: existing.id,
@@ -61,7 +119,7 @@ export async function ensureDemoSkill(user: string): Promise<{ skillId: string; 
         content,
         assetPath: `data/storage/skills/${existing.id}/v${version}`,
         files: JSON.stringify(['SKILL.md']),
-        changeLog: '端到端 Coding 示例初始版本',
+        changeLog: SKILL_SEED_CHANGE_LOG,
       },
     });
     await prisma.skill.update({ where: { id: existing.id }, data: { activeVersion: version } });
@@ -79,10 +137,8 @@ export async function ensureDemoSkill(user: string): Promise<{ skillId: string; 
     },
   });
   const version = 1;
-  const storage = getSkillVersionStorageDir(skill.id, version);
-  fs.mkdirSync(storage, { recursive: true });
   const content = readDemoSkillSource();
-  fs.writeFileSync(path.join(storage, 'SKILL.md'), content, 'utf8');
+  writeVersionFiles(skill.id, version, content);
   await prisma.skillVersion.create({
     data: {
       skillId: skill.id,
@@ -90,7 +146,7 @@ export async function ensureDemoSkill(user: string): Promise<{ skillId: string; 
       content,
       assetPath: `data/storage/skills/${skill.id}/v${version}`,
       files: JSON.stringify(['SKILL.md']),
-      changeLog: '端到端 Coding 示例初始版本',
+      changeLog: SKILL_SEED_CHANGE_LOG,
     },
   });
   await prisma.skill.update({ where: { id: skill.id }, data: { activeVersion: version } });

@@ -231,6 +231,7 @@ export function parseState(raw: string | null | undefined): DemoState {
       steps,
       ...(Number.isInteger(parsed.initialSkillVersion) ? { initialSkillVersion: parsed.initialSkillVersion } : {}),
       ...(Number.isInteger(parsed.optimizedSkillVersion) ? { optimizedSkillVersion: parsed.optimizedSkillVersion } : {}),
+      ...(Number.isInteger(parsed.optimizePublishedVersion) ? { optimizePublishedVersion: parsed.optimizePublishedVersion } : {}),
       ...(typeof parsed.diagnosisRunId === 'string' ? { diagnosisRunId: parsed.diagnosisRunId } : {}),
     };
   } catch {

@@ -23,8 +23,12 @@ changefreq: monthly
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/retry` | 失败重试，语义同 run |
 | `POST` | `/api/demo/coding/sessions/:id/diagnose` | 点击后自动启动 AgentDebug 智能诊断；已有报告直接复用并冻结为 DiagnosisRun，否则返回 `mode: "generating"` |
 | `GET` | `/api/demo/coding/sessions/:id/diagnose` | 诊断进度轮询；报告就绪即冻结并推进步骤，任务中断则把步骤标为失败 |
+| `GET` | `/api/demo/coding/sessions/:id/skills` | 返回初始版本与当前激活版本的 Skill 内容，供优化与对比步骤展示前后差异 |
+| `POST` | `/api/demo/coding/sessions/:id/optimize` | 按诊断结论自动发布改进版本并切换激活版本；已存在更新版本时不重复发布 |
 
 诊断返回 `mode`：`generating`（后台生成中）、`frozen` / `reused`（已冻结或复用）、`empty`（完成但没有可采纳建议，仍推进步骤）、`failed`（任务中断，可重新诊断）、`idle`（当前没有进行中的诊断）。
+
+`skills` 返回 `{ skillName, initialVersion, currentVersion, optimized, publishedVersion, versions[] }`，每个版本包含 `version`、`label`、`content`（`SKILL.md`）与 `changeLog`。优化接口返回 `{ version, previousVersion, published, skillName, skill, session }`；已经存在比初始版本更新的版本时 `published` 为 `false`，保留用户自己的版本。
 | `GET` | `/api/demo/coding/sessions/:id/suggestions` | 从诊断报告提取 Skill 建议 |
 | `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比；可用 `baselineRunId` / `round1RunId` / `round2RunId` 指定 |
 | `POST` | `/api/demo/coding/sessions/:id/reset` | 重置；`deleteTraces` + `confirm` 控制删除 |

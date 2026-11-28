@@ -20,7 +20,11 @@ import { prisma } from '@/lib/storage/prisma';
 import { ReliabilityError, requireOwnedClient } from '@/lib/reliability/client-registry';
 import { createCommand, markSent } from '@/lib/reliability/command-bus';
 import { dispatchCommand } from '@/lib/reliability/control-dispatch';
-import { ensureDemoSkill } from './skill-asset';
+import {
+  ensureDemoSkill,
+  publishDemoSkillVersion,
+  readDemoSkillImprovedSource,
+} from './skill-asset';
 import { buildComparison, type ComparisonExecution, type ComparisonRun } from './comparison';
 import { extractSuggestions } from './suggestions';
 import {
@@ -43,6 +47,8 @@ import {
   type DemoRunStep,
   type DemoRunView,
   type DemoSessionView,
+  type DemoSkillComparison,
+  type DemoSkillVersionView,
   type DemoState,
   type DemoStep,
 } from './types';
@@ -167,7 +173,13 @@ export async function createDemoSession(user: string, input: { clientId?: string
   const clientId = input.clientId ? String(input.clientId).trim() : null;
   if (clientId) await requireOwnedClient(user, clientId);
   const skill = await ensureDemoSkill(user);
-  const state: DemoState = { ...createInitialState(), initialSkillVersion: skill.activeVersion };
+  // 示例的初始版本固定为内置 v1：上一轮优化过的版本不能成为新会话的起点。
+  const seed = await prisma.skillVersion.findFirst({ where: { skillId: skill.skillId, version: 1 }, select: { version: true } });
+  const initialSkillVersion = seed?.version ?? skill.activeVersion;
+  if (initialSkillVersion !== skill.activeVersion) {
+    await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: initialSkillVersion } }).catch(() => {});
+  }
+  const state: DemoState = { ...createInitialState(), initialSkillVersion };
   const row = await prisma.demoSession.create({
     data: {
       id: demoId('demo'),
@@ -607,6 +619,79 @@ export async function compareDemoSession(
     comparisonRun(user, v2),
   ]);
   return buildComparison({ baseline: baselineRun, v1: v1Run, v2: v2Run });
+}
+
+function toSkillVersionView(row: any, initialVersion: number | null): DemoSkillVersionView {
+  const content = row.content || '';
+  return {
+    version: row.version,
+    label: row.version === initialVersion ? `v${row.version} · 初始版本` : `v${row.version} · 优化版本`,
+    content,
+    files: [{ path: 'SKILL.md', content }],
+    changeLog: row.changeLog || null,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt || null,
+  };
+}
+
+export async function getDemoSkillComparison(user: string, sessionId: string): Promise<DemoSkillComparison> {
+  const loaded = await loadDemoSession(user, sessionId);
+  const state = loaded.state;
+  const skill = await ensureDemoSkill(user);
+  const initialVersion = state.initialSkillVersion ?? null;
+  const currentVersion = skill.activeVersion ?? null;
+  const wanted = [...new Set([initialVersion, currentVersion].filter(value => Number.isInteger(value) && (value as number) > 0))] as number[];
+  const rows = wanted.length
+    ? await prisma.skillVersion.findMany({ where: { skillId: skill.skillId, version: { in: wanted } }, orderBy: { version: 'asc' } })
+    : [];
+  return {
+    skillName: DEMO_SKILL_NAME,
+    initialVersion,
+    currentVersion,
+    optimized: initialVersion !== null && currentVersion !== null && currentVersion > initialVersion,
+    publishedVersion: state.optimizePublishedVersion ?? null,
+    versions: rows.map((row: any) => toSkillVersionView(row, initialVersion)),
+  };
+}
+
+// 优化 Skill 步骤不再要求用户去工作台手写：按诊断结论直接发布内置改进版本。
+// 用户已经手动发布过新版本时保留用户版本，只把结果标记为已优化。
+export async function publishDemoOptimization(
+  user: string,
+  sessionId: string,
+): Promise<{ version: number; previousVersion: number; published: boolean; skillName: string }> {
+  const loaded = await loadDemoSession(user, sessionId);
+  const state = loaded.state;
+  const stepStatus = state.steps.optimize?.status;
+  if (stepStatus !== 'awaiting_confirmation' && stepStatus !== 'done') {
+    throw demoError('DEMO_OPTIMIZE_NOT_READY', '请先完成诊断再优化 Skill', 409);
+  }
+  const skill = await ensureDemoSkill(user);
+  const initialVersion = state.initialSkillVersion ?? skill.activeVersion;
+  const latest = await prisma.skillVersion.findFirst({
+    where: { skillId: skill.skillId },
+    orderBy: { version: 'desc' },
+  });
+
+  const markPublished = async (version: number) => {
+    const nextState: DemoState = { ...state, optimizePublishedVersion: version };
+    await saveState(loaded.row, nextState);
+  };
+
+  if (latest && latest.version > initialVersion) {
+    // 新会话的初始版本会被重置为 v1；这里重新激活已有的优化版本，避免重复生成。
+    if (skill.activeVersion !== latest.version) {
+      await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: latest.version } });
+    }
+    if (state.optimizePublishedVersion !== latest.version) await markPublished(latest.version);
+    return { version: latest.version, previousVersion: latest.version - 1, published: false, skillName: DEMO_SKILL_NAME };
+  }
+
+  const result = await publishDemoSkillVersion(user, {
+    content: readDemoSkillImprovedSource(),
+    changeLog: '端到端 Coding 示例：按诊断建议自动发布的改进版本',
+  });
+  await markPublished(result.version);
+  return { ...result, published: true, skillName: DEMO_SKILL_NAME };
 }
 
 export async function getDemoSuggestions(user: string, sessionId: string) {

@@ -53,6 +53,7 @@ export interface DemoState {
   steps: Partial<Record<DemoStep, DemoStepState>>;
   initialSkillVersion?: number;
   optimizedSkillVersion?: number;
+  optimizePublishedVersion?: number;
   diagnosisRunId?: string;
 }
 
@@ -138,6 +139,29 @@ export interface DemoComparisonColumn {
 export interface DemoComparison {
   columns: DemoComparisonColumn[];
   invalidConsumptionRule: string;
+}
+
+export interface DemoSkillFileView {
+  path: string;
+  content: string;
+}
+
+export interface DemoSkillVersionView {
+  version: number;
+  label: string;
+  content: string;
+  files: DemoSkillFileView[];
+  changeLog: string | null;
+  createdAt: string | null;
+}
+
+export interface DemoSkillComparison {
+  skillName: string;
+  initialVersion: number | null;
+  currentVersion: number | null;
+  optimized: boolean;
+  publishedVersion: number | null;
+  versions: DemoSkillVersionView[];
 }
 
 export interface DemoFindingSuggestion {

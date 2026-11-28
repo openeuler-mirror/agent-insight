@@ -22,11 +22,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Circle,
+  Diff,
   Loader2,
   Play,
   RefreshCw,
   SkipForward,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 
@@ -40,9 +42,11 @@ import type {
   DemoComparison,
   DemoReadiness,
   DemoSessionView,
+  DemoSkillComparison,
   DemoStep,
   DemoFindingSuggestion,
 } from '@/lib/demo/coding/types';
+import { buildSkillDiff } from '@/lib/demo/coding/skill-diff';
 
 interface DemoPayload {
   session: DemoSessionView | null;
@@ -74,7 +78,6 @@ const COPY = {
     diagnose: '开始诊断',
     openTrace: '查看 Trace',
     openFault: '打开诊断页',
-    openWorkbench: '去 Skill 工作台',
     reset: '重置示例',
     resetDelete: '同时删除本次示例 Trace',
     resetConfirm: '输入 DELETE DEMO TRACES 确认删除',
@@ -118,7 +121,21 @@ const COPY = {
     missing: '—',
     suggestions: '来自诊断的优化建议',
     noSuggestions: '本次诊断没有产生可采纳的 Skill 建议。',
-    currentVersion: '当前 Skill 版本',
+    optimizeAutoHint: '进入本步会自动把诊断结论应用到 Skill 并发布新版本，不需要再去工作台手动编辑。',
+    optimizeRunning: '正在自动下发优化版本…',
+    optimizePublished: '已自动下发优化版本',
+    optimizeAlready: '当前已是优化版本',
+    optimizeFailed: '优化版本下发失败',
+    optimizeRetry: '重新下发',
+    skillCompare: 'Skill 前后对比',
+    skillInitial: '初始版本',
+    skillCurrent: '当前版本',
+    skillNotOptimized: '当前仍是初始版本，尚未产生优化版本。',
+    skillUnchanged: '无变化',
+    viewSkillDiff: '查看完整对比',
+    close: '关闭',
+    diffAdded: '新增',
+    diffRemoved: '删除',
     resetDone: '已重置；下次进入会创建新会话。',
     deleteHint: '默认保留 Trace；勾选删除只清理本次会话关联的数据。',
     loading: '加载中…',
@@ -146,7 +163,6 @@ const COPY = {
     diagnose: 'Start diagnosis',
     openTrace: 'Open trace',
     openFault: 'Open diagnosis',
-    openWorkbench: 'Open Skill Workbench',
     reset: 'Reset demo',
     resetDelete: 'Also delete this demo trace set',
     resetConfirm: 'Type DELETE DEMO TRACES to confirm',
@@ -190,7 +206,21 @@ const COPY = {
     missing: '—',
     suggestions: 'Suggestions from diagnosis',
     noSuggestions: 'This diagnosis produced no actionable skill suggestions.',
-    currentVersion: 'Current skill version',
+    optimizeAutoHint: 'Entering this step automatically applies the diagnosis and publishes a new skill version — no manual workbench editing.',
+    optimizeRunning: 'Publishing the optimized version…',
+    optimizePublished: 'Optimized version published',
+    optimizeAlready: 'Already optimized',
+    optimizeFailed: 'Failed to publish the optimized version',
+    optimizeRetry: 'Publish again',
+    skillCompare: 'Skill before / after',
+    skillInitial: 'Initial version',
+    skillCurrent: 'Current version',
+    skillNotOptimized: 'Still the initial version; no optimized version yet.',
+    skillUnchanged: 'No change',
+    viewSkillDiff: 'View full comparison',
+    close: 'Close',
+    diffAdded: 'added',
+    diffRemoved: 'removed',
     resetDone: 'Reset complete. A new session is created next time.',
     deleteHint: 'Traces are kept by default; deleting only removes data related to this session.',
     loading: 'Loading…',
@@ -262,6 +292,11 @@ export default function CodingDemoPage() {
   const [comparison, setComparison] = useState<DemoComparison | null>(null);
   const [suggestions, setSuggestions] = useState<DemoFindingSuggestion[]>([]);
   const [suggestionReason, setSuggestionReason] = useState<string | null>(null);
+  const [skillComparison, setSkillComparison] = useState<DemoSkillComparison | null>(null);
+  const [skillError, setSkillError] = useState<string | null>(null);
+  const [skillOpen, setSkillOpen] = useState(false);
+  const [optimizeBusy, setOptimizeBusy] = useState(false);
+  const [optimizeError, setOptimizeError] = useState<string | null>(null);
   const [deleteTraces, setDeleteTraces] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
@@ -275,7 +310,7 @@ export default function CodingDemoPage() {
   const viewedIndex = STEPS.findIndex(item => item.key === viewedStep);
   const viewedStatus = stepStatus(session, viewedStep);
   const viewingCurrent = viewedStep === currentStep;
-  const canSkip = viewedStep === 'optimize';
+  const canSkip = viewedStep === 'optimize' && !session?.state.optimizePublishedVersion && !optimizeBusy;
   const usableClients = useMemo(
     () => (readiness?.clients || []).filter(client => client.status === 'online' && client.supportsDemo),
     [readiness],
@@ -351,6 +386,66 @@ export default function CodingDemoPage() {
     const timer = setInterval(() => { void poll(); }, 4000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [activeSessionId, diagnosing, copy.diagnosisFailed, copy.diagnosisEmpty]);
+
+  // Skill 前后对比：版本号变化时重新拉取，优化步骤与对比步骤共用。
+  const skillKey = session
+    ? `${session.id}|${session.state.initialSkillVersion ?? ''}|${session.state.optimizePublishedVersion ?? ''}`
+    : '';
+  useEffect(() => {
+    if (!activeSessionId || !skillKey) return;
+    let cancelled = false;
+    apiFetch(`/api/demo/coding/sessions/${activeSessionId}/skills`, { cache: 'no-store' })
+      .then(async response => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+        return payload;
+      })
+      .then(payload => {
+        if (cancelled) return;
+        if (payload?.skill) {
+          setSkillComparison(payload.skill);
+          setSkillError(null);
+        }
+      })
+      .catch(err => {
+        if (!cancelled) setSkillError(err instanceof Error ? err.message : copy.error);
+      });
+    return () => { cancelled = true; };
+  }, [activeSessionId, skillKey, copy.error]);
+
+  // 优化 Skill 不再让用户去工作台：进入步骤后自动发布改进版本。
+  const optimizeAutoStarted = useRef(new Set<string>());
+  const publishOptimization = useCallback(async () => {
+    if (!activeSessionId) return;
+    setOptimizeBusy(true);
+    setOptimizeError(null);
+    try {
+      const response = await apiFetch(`/api/demo/coding/sessions/${activeSessionId}/optimize`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(payload?.error?.message || copy.error);
+      if (payload?.skill) setSkillComparison(payload.skill);
+      if (payload?.session) setData(prev => (prev ? { ...prev, session: payload.session } : prev));
+      setNotice(payload?.published
+        ? `${copy.optimizePublished}: ${payload.skillName} v${payload.version}`
+        : `${copy.optimizeAlready}: v${payload.version}`);
+    } catch (err) {
+      setOptimizeError(err instanceof Error ? err.message : copy.error);
+    } finally {
+      setOptimizeBusy(false);
+    }
+  }, [activeSessionId, copy.error, copy.optimizePublished, copy.optimizeAlready]);
+  const publishedVersion = session?.state.optimizePublishedVersion;
+  useEffect(() => {
+    if (!activeSessionId || currentStep !== 'optimize' || currentStatus !== 'awaiting_confirmation') return;
+    if (publishedVersion) return;
+    if (optimizeAutoStarted.current.has(activeSessionId)) return;
+    optimizeAutoStarted.current.add(activeSessionId);
+    void publishOptimization();
+  }, [activeSessionId, currentStep, currentStatus, publishedVersion, publishOptimization]);
 
   useEffect(() => {
     if (!session || currentStep !== 'compare') return;
@@ -681,6 +776,12 @@ export default function CodingDemoPage() {
                   onRetryComparison={() => setCompareToken(value => value + 1)}
                   suggestions={suggestions}
                   suggestionReason={suggestionReason}
+                  skill={skillComparison}
+                  skillError={skillError}
+                  optimizeBusy={optimizeBusy}
+                  optimizeError={optimizeError}
+                  onRetryOptimize={publishOptimization}
+                  onOpenSkill={() => setSkillOpen(true)}
                 />
               </div>
 
@@ -721,8 +822,8 @@ export default function CodingDemoPage() {
                     )}
 
                     {viewedStep === 'optimize' && currentStatus === 'awaiting_confirmation' && (
-                      <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
-                        {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
+                      <button type="button" onClick={confirmStep} disabled={busy || optimizeBusy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                        {busy || optimizeBusy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
                         {copy.continue}
                       </button>
                     )}
@@ -799,6 +900,9 @@ export default function CodingDemoPage() {
           </>
         )}
       </PageContainer>
+      {skillOpen && skillComparison && (
+        <SkillDiffModal skill={skillComparison} copy={copy} zh={zh} onClose={() => setSkillOpen(false)} />
+      )}
     </>
   );
 }
@@ -813,6 +917,12 @@ interface StepBodyProps {
   onRetryComparison: () => void;
   suggestions: DemoFindingSuggestion[];
   suggestionReason: string | null;
+  skill: DemoSkillComparison | null;
+  skillError: string | null;
+  optimizeBusy: boolean;
+  optimizeError: string | null;
+  onRetryOptimize: () => void;
+  onOpenSkill: () => void;
 }
 
 function formatNumber(value: number | null | undefined, missing: string): string {
@@ -823,6 +933,130 @@ function formatNumber(value: number | null | undefined, missing: string): string
 function formatCost(value: number | null | undefined, missing: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return missing;
   return `$${value.toFixed(4)}`;
+}
+
+function skillVersions(skill: DemoSkillComparison) {
+  const initial = skill.versions.find(item => item.version === skill.initialVersion) || skill.versions[0] || null;
+  const current = skill.versions.find(item => item.version === skill.currentVersion) || initial;
+  return { initial, current, changed: Boolean(initial && current && initial.version !== current.version) };
+}
+
+function SkillCompareCard({
+  skill, skillError, copy, zh, onOpen,
+}: {
+  skill: DemoSkillComparison | null;
+  skillError: string | null;
+  copy: typeof COPY.zh;
+  zh: boolean;
+  onOpen: () => void;
+}) {
+  if (skillError) {
+    return <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">{skillError}</div>;
+  }
+  if (!skill) return null;
+  const { initial, current, changed } = skillVersions(skill);
+  const diff = changed ? buildSkillDiff(initial?.content || '', current?.content || '') : { added: 0, removed: 0 };
+  return (
+    <div className="rounded-lg border border-border bg-background-secondary p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <Diff className="size-3.5 text-primary" />
+          {copy.skillCompare} · {skill.skillName}
+        </p>
+        <span className="text-[11px] text-foreground-muted">
+          {initial ? `v${initial.version}` : copy.missing} → {current ? `v${current.version}` : copy.missing}
+          {changed ? ` · +${diff.added} / -${diff.removed}` : ` · ${copy.skillUnchanged}`}
+        </span>
+      </div>
+      {changed ? (
+        <p className="mt-1 text-xs text-foreground-secondary">
+          {current?.changeLog || (zh ? '已生成优化版本' : 'Optimized version published')}
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-foreground-secondary">{copy.skillNotOptimized}</p>
+      )}
+      <button
+        type="button"
+        onClick={onOpen}
+        disabled={!changed}
+        className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground disabled:opacity-50"
+      >
+        <Diff className="size-3.5" />
+        {copy.viewSkillDiff}
+      </button>
+    </div>
+  );
+}
+
+function SkillDiffModal({
+  skill, copy, zh, onClose,
+}: {
+  skill: DemoSkillComparison;
+  copy: typeof COPY.zh;
+  zh: boolean;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const { initial, current } = skillVersions(skill);
+  const diff = buildSkillDiff(initial?.content || '', current?.content || '');
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+        onClick={event => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground">{copy.skillCompare} · {skill.skillName}</p>
+            <p className="mt-0.5 text-xs text-foreground-secondary">
+              {initial ? `v${initial.version} · ${copy.skillInitial}` : copy.missing}
+              {' → '}
+              {current ? `v${current.version} · ${copy.skillCurrent}` : copy.missing}
+              {` · +${diff.added} / -${diff.removed}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={copy.close}
+            className="shrink-0 rounded-md border border-border p-1.5 text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-[11px] leading-5">
+          {diff.lines.length ? diff.lines.map((line, index) => (
+            <div
+              key={index}
+              className={cn(
+                'whitespace-pre-wrap break-all px-2',
+                line.kind === 'added' ? 'bg-primary-subtle text-foreground'
+                  : line.kind === 'removed' ? 'bg-error-subtle text-foreground-secondary'
+                    : 'text-foreground-secondary',
+              )}
+            >
+              <span className="mr-2 select-none text-foreground-muted">
+                {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
+              </span>
+              {line.text || ' '}
+            </div>
+          )) : <p className="p-3 text-foreground-secondary">{copy.skillUnchanged}</p>}
+        </div>
+        <div className="border-t border-border px-4 py-2 text-[11px] text-foreground-muted">
+          {zh ? '新增行以绿色标记，删除行以红色标记。' : 'Added lines are green, removed lines are red.'}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function RunningBlock({ copy }: { copy: typeof COPY.zh }) {
@@ -875,7 +1109,10 @@ function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; cop
   );
 }
 
-function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetryComparison, suggestions, suggestionReason }: StepBodyProps) {
+function StepBody({
+  step, session, copy, zh, comparison, comparisonError, onRetryComparison,
+  suggestions, suggestionReason, skill, skillError, optimizeBusy, optimizeError, onRetryOptimize, onOpenSkill,
+}: StepBodyProps) {
   if (step === 'access') {
     const status = session.state.steps.access?.status;
     return (
@@ -993,11 +1230,34 @@ function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetr
   if (step === 'optimize') {
     return (
       <div className="space-y-3 text-sm text-foreground-secondary">
-        <p>
-          {zh
-            ? '把诊断建议带入 Skill 工作台，编辑并发布新版本；发布后回到这里点「继续」，下一步会拉取当前版本。'
-            : 'Take the suggestions into Skill Workbench, edit and publish a new version, then return and continue.'}
-        </p>
+        <p>{copy.optimizeAutoHint}</p>
+        {optimizeBusy ? (
+          <div className="rounded-lg border border-border bg-background-secondary p-3 text-xs">
+            <p className="inline-flex items-center gap-2 text-foreground">
+              <Loader2 className="size-3.5 animate-spin text-primary" />
+              {copy.optimizeRunning}
+            </p>
+          </div>
+        ) : optimizeError ? (
+          <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">
+            <p className="font-medium">{copy.optimizeFailed}</p>
+            <p className="mt-1 break-words">{optimizeError}</p>
+            <button
+              type="button"
+              onClick={onRetryOptimize}
+              className="mt-2 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground"
+            >
+              <RefreshCw className="size-3.5" />
+              {copy.optimizeRetry}
+            </button>
+          </div>
+        ) : session.state.optimizePublishedVersion ? (
+          <p className="inline-flex items-center gap-1.5 text-primary">
+            <CheckCircle2 className="size-3.5" />
+            {copy.optimizePublished}: v{session.state.optimizePublishedVersion}
+          </p>
+        ) : null}
+        <SkillCompareCard skill={skill} skillError={skillError} copy={copy} zh={zh} onOpen={onOpenSkill} />
         {suggestions.length > 0 ? (
           <div>
             <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.suggestions}</p>
@@ -1011,18 +1271,14 @@ function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetr
             </ul>
           </div>
         ) : <p>{suggestionReason || copy.noSuggestions}</p>}
-        <Link href="/skill-workbench" className="inline-flex items-center gap-1 text-primary">
-          {copy.openWorkbench} <ArrowRight className="size-3.5" />
-        </Link>
-        <p className="text-xs">
-          {copy.currentVersion}: {session.state.optimizedSkillVersion ?? session.state.initialSkillVersion ?? copy.missing}
-        </p>
       </div>
     );
   }
   if (step === 'compare' && comparison) {
     return (
-      <div className="overflow-x-auto">
+      <div className="space-y-4">
+        <SkillCompareCard skill={skill} skillError={skillError} copy={copy} zh={zh} onOpen={onOpenSkill} />
+        <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs text-foreground-secondary">
@@ -1095,6 +1351,7 @@ function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetr
           </tbody>
         </table>
         <p className="mt-3 text-xs text-foreground-secondary">{comparison.invalidConsumptionRule}</p>
+        </div>
       </div>
     );
   }
