@@ -33,4 +33,4 @@ benchmarkKey = "swe-bench/swe-bench-verified"
 
 ## 准备链路上传
 
-更新 Insight 客户端，并配置实验所属用户的 `AGENT_INSIGHT_API_KEY`。xiaoO 的任务沙箱需要 Python 3.10 或以上才能运行随客户端下发的 Insight Collector。Collector 在作答结束时将 OTLP JSON 写入 Harbor 日志目录，客户端取回后上传。没有可用的 Python 时，该次作答仍可评分，单题会提示缺少链路。对于输出 ATIF 的 harness，客户端使用 `uv` 和 Python 3.12 或以上做转换，离线执行机需要提前缓存转换依赖。入库后可从单题详情打开链路。 [链路上传协议](../../../reference/evaluation/benchmark-protocol.md#harbor-benchmark-链路跟踪)
+更新 Insight 客户端，并配置实验所属用户的 `AGENT_INSIGHT_API_KEY`。xiaoO 的任务沙箱需要 Python 3.10 或以上才能运行随客户端下发的 Insight Collector。Collector 在作答结束时将 OTLP JSON 写入 Harbor 日志目录，客户端取回后上传。没有可用的 Python 时，该次作答仍可评分，单题会提示缺少链路。对于输出 ATIF 的 harness，客户端使用 `uv` 和 Python 3.12 或以上做转换，离线执行机需要提前缓存转换依赖。入库后，可在实验页点击该题的「执行进度」，在「客户端作答与评分」下查看 Trace ID 并打开主 Agent 链路。单题详情也可以打开同一次作答。 [链路上传协议](../../../reference/evaluation/benchmark-protocol.md#harbor-benchmark-链路跟踪)

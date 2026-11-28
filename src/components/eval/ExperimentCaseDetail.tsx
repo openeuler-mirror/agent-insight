@@ -15,6 +15,7 @@
  */
 
 'use client';
+import { traceDetailHref } from '@/lib/trace-reference';
 import { useSearchParams } from 'next/navigation';
 import { casePagination, experimentDetailHref } from '@/lib/engine/experiment/case-navigation';
 import { emptyCaseEvaluationMessage } from './DeleteExperimentButton';
@@ -278,7 +279,7 @@ function PointEvidence({ point, taskId, evaluatorId }: { point: PointRow; taskId
           相关步骤：{point.anchors.map((a) => (
             <a
               key={a}
-              href={taskId ? `/trace?taskId=${encodeURIComponent(taskId)}` : undefined}
+              href={taskId ? traceDetailHref(taskId) : undefined}
               style={{
                 fontFamily: 'var(--font-mono, monospace)', fontSize: 10.5,
                 background: 'var(--background-secondary)', border: '1px solid var(--border)',
@@ -739,7 +740,7 @@ export function ExperimentCaseDetail({
               )}
               {caseRow.taskId && (!caseRow.benchmark?.harborTraceStatus || caseRow.executionId) ? (
                 <Link
-                  href={`/trace?taskId=${encodeURIComponent(caseRow.taskId)}`}
+                  href={traceDetailHref(caseRow.taskId, caseRow.benchmark ? caseRow.executionId : null)}
                   style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
                 >
                   查看执行链路 →

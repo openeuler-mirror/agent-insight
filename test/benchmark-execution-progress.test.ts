@@ -164,3 +164,21 @@ test('Benchmark 终态不会退回执行，新的评测轮次可以进入重评'
   const reevaluation = { ...current, revision: 2100, evaluationAttemptNo: 2, evaluationStatus: 'running_evaluator' }
   assert.equal(acceptBenchmarkProgress(current, reevaluation), reevaluation)
 })
+
+test('已完成的作答步骤展示本次主链路，导入提交物跳过作答入口', () => {
+  const completed = fixture({ runStatus: 'evaluated', evaluationStatus: 'completed' })
+  const traceSteps = (input: BenchmarkProgressInput) => benchmarkExecutionProgress(input, now).steps.filter(step => step.showsAgentTrace)
+  assert.deepEqual(traceSteps(completed).map(step => step.title), ['客户端作答与评分'])
+  assert.deepEqual(traceSteps({ ...completed, submissionSource: 'imported' }), [])
+})
+
+test('Benchmark 链路对外使用运行 ID，独立执行记录仍精确定位', async () => {
+  const { publicTraceId, traceDetailHref } = await import('@/lib/trace-reference')
+  const runId = 'erun_c04deb654ce94f2c8212099adee72415'
+  const internal = `harbor:${runId}`
+  assert.equal(publicTraceId(internal), runId)
+  assert.equal(traceDetailHref(internal, internal), `/trace?benchmarkRunId=${runId}`)
+  assert.equal(traceDetailHref(internal, 'another-execution'), '/trace?executionId=another-execution')
+  assert.equal(traceDetailHref(runId), `/trace?taskId=${runId}`)
+  assert.equal(publicTraceId('third-party:session'), 'third-party:session')
+})

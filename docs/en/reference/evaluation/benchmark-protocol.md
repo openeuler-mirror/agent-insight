@@ -41,7 +41,7 @@ For runs that use ATIF delivery, the Insight client redacts the Harbor `agent/tr
 
 OpenCode v2 uses the original user input as the task text. Trace details list each tool call under the model turn that issued it. Tool-only turns show the tool names. The Agent root is displayed separately.
 
-The ATIF and xiaoO OTLP paths use `harbor:<runId>` as both its session key and the seed for stable trace and span IDs. The client stores pending data locally and retries transient delivery errors. After acceptance it reports the association through the existing execution progress endpoint. The case links to the trace after ingestion. Missing trace files, missing credentials and conversion failures have their own trace status. Rerunning a case creates a new answer and trace.
+The ATIF and xiaoO OTLP paths use `harbor:<runId>` as both its session key and the seed for stable trace and span IDs. The client stores pending data locally and retries transient delivery errors. After acceptance it reports the association through the existing execution progress endpoint. After ingestion, the client answer and scoring step in Case execution progress shows the Trace ID and opens the trace for that attempt. The list, detail view and copy action show the run ID without its internal prefix. Missing trace files, missing credentials and conversion failures have their own trace status. Rerunning a case creates a new answer and trace.
 
 ### JiuwenSwarm in the task sandbox
 

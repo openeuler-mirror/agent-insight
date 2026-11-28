@@ -19,6 +19,7 @@
 // 新建实验 —— 四步向导（单组形态）：
 // ① 实验设计 → ② 关联 Trace（圈选 case）→ ③ 预期答案（可选标注）→ ④ 评估器（硬门控）
 // 对照仓库根目录「评测实验-高保真.html」的单组流程。
+import { publicTraceId } from '@/lib/trace-reference';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
@@ -3108,7 +3109,7 @@ export function ExperimentWizard({
                           <input type="checkbox" readOnly checked={selected.has(t.id)} style={{ cursor: 'pointer' }} />
                         </td>
                         <td style={{ ...td, fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 11, whiteSpace: 'nowrap' }}>
-                          {truncate(t.taskId || t.id, 18)}
+                          {truncate(publicTraceId(t.taskId || t.id), 18)}
                         </td>
                         <td style={{ ...td, maxWidth: 320, color: 'var(--foreground)' }}>{truncate(t.query, 60)}</td>
                         <td style={{ ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>

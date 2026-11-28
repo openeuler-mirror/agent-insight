@@ -30,3 +30,24 @@ export function mergeTraceFacts(
   if (current && next && current !== next) throw fail('TRACE_ID_CONFLICT', '本次执行已绑定其他主链路，拒绝覆盖')
   return { ...previous, ...incoming, ...((current || next) ? { traceId: current || next } : {}) }
 }
+
+export function publicTraceId(id: string): string {
+  return id.replace(/^harbor:(erun_[a-f0-9]{32})$/, '$1')
+}
+
+export function traceTarget(taskId: string | null, executionId?: string | null) {
+  const id = executionId || taskId
+  if (id && publicTraceId(id) !== id) {
+    return { taskId: null, executionId: null, benchmarkRunId: publicTraceId(id) }
+  }
+  const visibleTask = taskId && publicTraceId(taskId) === taskId ? taskId : null
+  return { taskId: visibleTask, executionId: executionId || null, benchmarkRunId: null }
+}
+
+export function traceDetailHref(taskId: string, executionId?: string | null): string {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(traceTarget(taskId, executionId))) {
+    if (value) query.set(key, value)
+  }
+  return `/trace?${query}`
+}

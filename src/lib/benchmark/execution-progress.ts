@@ -153,7 +153,7 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
     if (stepIndex === index && !completed) state = failed ? 'failed' : cancelled ? 'cancelled' : active ? 'running' : 'pending'
     if (stepIndex > index && (failed || cancelled)) state = 'unreached'
     if (input.submissionSource === 'imported' && stepIndex < 4) state = 'skipped'
-    return { title, state, detail: stepIndex === index && active ? label : null }
+    return { title, state, showsAgentTrace: stepIndex === EXECUTION_STAGE.agent_running && state !== 'skipped' && state !== 'unreached', detail: stepIndex === index && active ? label : null }
   })
   const failureStage = submissionInvalid ? 'submission' : inEvaluation ? 'evaluation' : 'execution'
   return {

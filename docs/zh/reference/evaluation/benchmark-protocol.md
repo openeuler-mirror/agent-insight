@@ -51,7 +51,7 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮次列出该步发起的工具调用；仅调用工具的轮次会显示工具名称。Agent 根节点单独展示。
 
-上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。Case 在链路入库后可打开对应记录。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。
+上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。链路入库后，可在 Case 的「执行进度 → 客户端作答与评分」查看 Trace ID 并打开本次作答的主链路。列表、详情和复制按钮使用去掉内部前缀的运行 ID。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。
 
 经 Harbor OTLP 上传的 Trace 使用原始 harness 上报的 `gen_ai.agent.name`、`agent.name` 或 `witty.agent.name`。主 Trace 使用根 Agent 的名称，调用记录优先使用自身或父级 Span 中的名称；未提供名称时显示 `unknown`。Harbor 仍作为框架来源，`opencode-v2` 等接入标识不参与替代原始 Agent 名称，普通实验的名称解析保持原有行为。
 
