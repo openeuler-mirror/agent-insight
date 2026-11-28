@@ -378,7 +378,7 @@ export async function getBenchmarkExperimentResult(input: {
       },
     },
     reliability: frozen
-      ? reliabilitySummary(frozen, rows.map(row => row._slot).filter((slot): slot is SlotRecord => slot !== null))
+      ? reliabilitySummary(frozen, rows.flatMap((row): SlotRecord[] => (row._slot ? [row._slot] : [])))
       : null,
     cases,
     pagination: {

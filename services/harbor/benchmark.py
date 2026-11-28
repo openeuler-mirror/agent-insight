@@ -130,9 +130,43 @@ def task_path(store, version, name):
     return (root / task_directory(name)).resolve(strict=True)
 
 
-def completed_result(trial):
+VERIFIER_DEFAULT_TIMEOUT_SEC = 600.0  # Harbor's VerifierConfig default
+
+
+def task_budgets(store, version, names):
+    """The agent and verifier budgets each task declares, in seconds.
+
+    The agent budget is None when the task sets none (Harbor then does not time the agent);
+    the verifier budget falls back to Harbor's default.
+    """
+    budgets = {}
+    for name in names:
+        config = tomllib.loads((task_path(store, version, name) / "task.toml").read_text())
+        agent = config.get("agent", {}).get("timeout_sec")
+        verifier = config.get("verifier", {}).get("timeout_sec", VERIFIER_DEFAULT_TIMEOUT_SEC)
+        budgets[name] = {"agent": float(agent) if agent is not None else None, "verifier": float(verifier)}
+    return budgets
+
+
+def graded_failure(result):
+    """Whether a trial's exception still left a valid reward, by Harbor's own error policy.
+
+    Harbor grades and keeps the reward after errors such as ``AgentTimeoutError`` or
+    ``NonZeroAgentExitCodeError`` (``policy.has_valid_reward``); result.json carries that policy.
+    """
+    problem = result.get("exception_info") or {}
+    return bool(problem) and (problem.get("policy") or {}).get("has_valid_reward") is True
+
+
+def completed_result(trial, accept_graded_failures=False):
+    """Return a finished trial's result, rejecting exceptions unless they are graded failures and accepted.
+
+    Reliability runs accept graded failures: an agent that timed out or crashed but was graded
+    counts as a wrong answer instead of being dropped from the evaluation.
+    """
     result = read_json(trial / "result.json")
-    if result.get("exception_info") or not result.get("finished_at"):
+    accepted = accept_graded_failures and graded_failure(result)
+    if (result.get("exception_info") and not accepted) or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
         message = problem.get("exception_message") or ""
         if message.startswith(("OpenCode 挂载检查失败：", "挂载的 OpenCode 无法在题目沙箱运行",
@@ -414,7 +448,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     if len(trials) != 1:
         raise ValueError(f"{run_id}: expected one completed trial")
     trial = trials[0].parent
-    result = completed_result(trial)
+    result = completed_result(trial, accept_graded_failures=reliability is not None)
     if result["task_name"] != name or not (result.get("agent_execution") or {}).get("finished_at"):
         raise ValueError(f"{run_id}: missing completed agent execution for {name}")
     if agent == JIUWEN_ENTERPRISE_AGENT:
@@ -561,7 +595,7 @@ def receive(store, run_id, client_run):
         shutil.copytree(client_run / "submission", archive, symlinks=True)
         if tree_digest(archive) != receipt["submissionHash"]:
             raise ValueError("Submission checksum mismatch")
-        result = completed_result(archive)
+        result = completed_result(archive, accept_graded_failures="reliability" in request)
         allowed = {"result.json", "artifacts", "verifier", "trajectory.json"} | ({"reliability"} if "reliability" in request else set())
         if {p.name for p in archive.iterdir()} - allowed:
             raise ValueError("Unexpected source trial file")
@@ -735,6 +769,9 @@ def main():
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("xiaoo-model")
     commands.add_parser("reliability-catalog")
+    budgets = commands.add_parser("task-budgets")
+    budgets.add_argument("--dataset-version", required=True)
+    budgets.add_argument("--task", action="append", required=True)
     importer = commands.add_parser("import")
     importer.add_argument("source", type=Path)
     runner = commands.add_parser("dispatch")
@@ -782,6 +819,8 @@ def main():
         outcome = {"model": xiaoo_model_config()[0]}
     elif args.command == "reliability-catalog":
         outcome = reliability_catalog()
+    elif args.command == "task-budgets":
+        outcome = task_budgets(store, args.dataset_version, args.task)
     elif args.command == "import":
         outcome = import_dataset(args.source, store)
     elif args.command == "dispatch":

@@ -133,7 +133,7 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="挂载运行的本机 OpenCode"))
 
-    def receive(self, with_evidence):
+    def receive(self, with_evidence, exception=None, reward=1):
         request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",
                                      self.root / "outbox", reliability={"condition": "tool-timeout"})
         client_run = self.root / "client-run"
@@ -144,7 +144,7 @@ class ReliabilityCommandTest(unittest.TestCase):
         (archive / "result.json").write_text(json.dumps({
             "id": "trial-1", "task_name": "task-a", "config": {"agent": agent}, "agent_info": {"name": "reliable-opencode-mounted"},
             "finished_at": "2026-11-28T00:00:01", "agent_execution": {"finished_at": "2026-11-28T00:00:00"},
-            "verifier_result": {"rewards": {"reward": 1}}}))
+            "verifier_result": {"rewards": {"reward": reward}}, **({"exception_info": exception} if exception else {})}))
         if with_evidence:
             (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}]}))
         (client_run / "run.json").write_text(json.dumps({**request, "trialId": "trial-1",
@@ -153,6 +153,26 @@ class ReliabilityCommandTest(unittest.TestCase):
 
     def test_receive_returns_the_evidence_without_rules(self):
         self.assertEqual(self.receive(with_evidence=True)["reliabilityEvidence"], {"strict": True})
+
+    def test_graded_agent_timeout_is_received_as_a_scored_run(self):
+        timeout = {"exception_type": "AgentTimeoutError", "exception_message": "Agent execution timed out",
+                   "policy": {"should_retry": False, "should_grade": True, "has_valid_reward": True}}
+        self.assertEqual(self.receive(with_evidence=True, exception=timeout, reward=0)["rewards"], {"reward": 0})
+
+    def test_failures_without_a_valid_reward_are_still_rejected(self):
+        setup = {"exception_type": "AgentSetupTimeoutError", "exception_message": "setup timed out",
+                 "policy": {"should_retry": True, "should_grade": False, "has_valid_reward": False}}
+        with self.assertRaisesRegex(ValueError, "Harbor trial incomplete: AgentSetupTimeoutError"):
+            self.receive(with_evidence=True, exception=setup)
+
+    def test_graded_failures_are_only_accepted_for_reliability_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trial = Path(directory)
+            (trial / "result.json").write_text(json.dumps({"finished_at": "x", "exception_info": {
+                "exception_type": "AgentTimeoutError", "policy": {"has_valid_reward": True}}}))
+            self.assertEqual(benchmark.completed_result(trial, accept_graded_failures=True)["finished_at"], "x")
+            with self.assertRaisesRegex(ValueError, "AgentTimeoutError"):
+                benchmark.completed_result(trial)
 
     def test_receive_rejects_a_reliability_submission_without_evidence(self):
         with self.assertRaisesRegex(ValueError, "缺少可靠性证据"):
