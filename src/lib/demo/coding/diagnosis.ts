@@ -15,16 +15,27 @@
  */
 
 import { prisma } from '@/lib/storage/prisma';
+import { DiagnosisError } from '@/lib/diagnosis/contracts';
 import { freezeTraceReport } from '@/lib/diagnosis/service';
-import { parseReportPayload } from '@/lib/engine/agent-debug/report-store';
-import { loadDemoSession, markDemoDiagnosis, demoError } from './service';
+import { findAgentDebugReport, parseReportPayload } from '@/lib/engine/agent-debug/report-store';
+import {
+  AGENT_DEBUG_STOPPED_MESSAGE,
+  isAgentDebugJobActive,
+  startAgentDebugDiagnosis,
+} from '@/lib/engine/agent-debug/start';
+import type { AgentDebugReportPayload } from '@/lib/engine/agent-debug/types';
+import { completeDemoStep, failDemoStep, loadDemoSession, markDemoDiagnosis, demoError } from './service';
+
+export type DemoDiagnosisMode = 'frozen' | 'reused' | 'generating' | 'failed' | 'empty' | 'idle';
+
+const NO_ACTIONABLE_MESSAGE = '诊断已完成，但本次 Trace 没有可用于优化 Skill 的发现；示例会继续下一步。';
 
 export interface DemoDiagnosisResult {
-  mode: 'frozen' | 'manual' | 'reused';
-  diagnosisRunId?: string;
+  mode: DemoDiagnosisMode;
   executionId: string;
-  href?: string;
+  diagnosisRunId?: string;
   findings?: number;
+  message?: string;
 }
 
 async function resolveRound1Execution(user: string, sessionId: string) {
@@ -49,47 +60,73 @@ async function resolveRound1Execution(user: string, sessionId: string) {
   return { run, executionId };
 }
 
-export async function runDemoDiagnosis(
+async function completeWithoutFindings(user: string, sessionId: string, executionId: string): Promise<DemoDiagnosisResult> {
+  await completeDemoStep(user, sessionId, 'diagnose');
+  return { mode: 'empty', executionId, message: NO_ACTIONABLE_MESSAGE };
+}
+
+async function freezeReport(
   user: string,
   sessionId: string,
-  input: { reuse?: boolean } = {},
+  executionId: string,
+  report: AgentDebugReportPayload,
 ): Promise<DemoDiagnosisResult> {
-  const { executionId } = await resolveRound1Execution(user, sessionId);
-  const reportRow = await prisma.agentDebugReport.findUnique({ where: { executionId } });
-  const report = reportRow && reportRow.status === 'done' ? parseReportPayload(reportRow as any) : null;
-  if (!report?.generatedAt) {
-    return {
-      mode: 'manual',
-      executionId,
-      href: `/fault?taskId=${encodeURIComponent(executionId)}`,
-    };
-  }
-
+  if (!report.generatedAt) throw demoError('DEMO_DIAGNOSIS_INVALID', '诊断报告缺少生成时间', 409);
   const existing = await prisma.diagnosisRun.findFirst({
     where: { user, executionId, status: 'done' },
     orderBy: { createdAt: 'desc' },
     select: { id: true, reportJson: true },
   });
-  if (existing && (input.reuse ?? true)) {
+  if (existing) {
     await markDemoDiagnosis(user, sessionId, existing.id);
     return { mode: 'reused', executionId, diagnosisRunId: existing.id, findings: countFindings(existing.reportJson) };
   }
-
+  if (!report.findings?.length) return completeWithoutFindings(user, sessionId, executionId);
   try {
     const frozen = await freezeTraceReport(user, executionId, report.generatedAt);
     await markDemoDiagnosis(user, sessionId, frozen.runId);
     const row = await prisma.diagnosisRun.findUnique({ where: { id: frozen.runId }, select: { reportJson: true } });
     return { mode: 'frozen', executionId, diagnosisRunId: frozen.runId, findings: countFindings(row?.reportJson) };
   } catch (error) {
-    const value = error as { code?: string; message?: string; status?: number };
-    throw demoError(value.code || 'DEMO_DIAGNOSIS_FAILED', value.message || '诊断报告冻结失败', value.status || 409);
+    // 报告可读但缺少可绑定的 Skill 调用时，诊断本身仍算完成，示例继续走到优化步骤。
+    if (error instanceof DiagnosisError && error.message.includes('没有可用于优化')) {
+      return completeWithoutFindings(user, sessionId, executionId);
+    }
+    throw error;
   }
 }
 
-export async function demoDiagnosisHref(user: string, sessionId: string): Promise<{ executionId: string; href: string; ready: boolean }> {
+// 点击「开始诊断」即触发平台智能诊断；已有报告直接复用，没有报告则马上启动后台生成。
+export async function startDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
   const { executionId } = await resolveRound1Execution(user, sessionId);
-  const row = await prisma.agentDebugReport.findUnique({ where: { executionId }, select: { status: true } });
-  return { executionId, href: `/fault?taskId=${encodeURIComponent(executionId)}`, ready: row?.status === 'done' };
+  const started = await startAgentDebugDiagnosis({ executionId, user });
+  if (started.state === 'not-found') {
+    throw demoError('DEMO_TRACE_NOT_FOUND', '未找到第 1 轮 Trace 对应的执行记录', 409);
+  }
+  if (started.state === 'running' || started.state === 'started') {
+    return { mode: 'generating', executionId };
+  }
+  return freezeReport(user, sessionId, executionId, started.report);
+}
+
+// 诊断在后台生成，页面轮询这里：报告就绪即冻结，任务中断则把步骤标为失败。
+export async function pollDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
+  const loaded = await loadDemoSession(user, sessionId);
+  if (loaded.state.steps.diagnose?.status !== 'running') {
+    return { mode: 'idle', executionId: '' };
+  }
+  const { executionId } = await resolveRound1Execution(user, sessionId);
+  const row = await findAgentDebugReport(executionId);
+  const report = row?.status === 'done' ? parseReportPayload(row) : null;
+  if (report?.generatedAt) {
+    return freezeReport(user, sessionId, executionId, report);
+  }
+  if (row?.status === 'failed' || (row?.status === 'running' && !isAgentDebugJobActive(row))) {
+    const message = row?.errorMessage || AGENT_DEBUG_STOPPED_MESSAGE;
+    await failDemoStep(user, sessionId, 'diagnose', 'DEMO_DIAGNOSIS_FAILED', message);
+    return { mode: 'failed', executionId, message };
+  }
+  return { mode: 'generating', executionId };
 }
 
 function countFindings(reportJson: string | null | undefined): number {

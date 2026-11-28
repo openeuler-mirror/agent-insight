@@ -54,7 +54,6 @@ const STEPS: Array<{ key: DemoStep; zh: string; en: string }> = [
   { key: 'model', zh: '配置分析模型', en: 'Analysis model' },
   { key: 'baseline', zh: '复现问题', en: 'Reproduce' },
   { key: 'round1', zh: '第 1 轮修复', en: 'Round 1' },
-  { key: 'inspect', zh: '查看执行', en: 'Inspect' },
   { key: 'diagnose', zh: '诊断', en: 'Diagnose' },
   { key: 'optimize', zh: '优化 Skill', en: 'Optimize skill' },
   { key: 'round2', zh: '第 2 轮修复', en: 'Round 2' },
@@ -94,6 +93,15 @@ const COPY = {
     },
     baselineHint: '示例程序本来就有问题，这一步的失败是预期的。',
     roundHint: '本轮是 Agent 尝试修复；验收未通过说明还没修好，可以重跑。',
+    runningStep: '正在执行…',
+    runningHint: 'Agent 执行期间看不到中间过程，完成后这里会自动更新验收结果。',
+    tracePending: 'Trace 在执行结束后入库，完成后即可直接打开。',
+    diagnoseHint: '点击后会立即启动平台智能诊断（AgentDebug），通常需要几分钟（取决于 Trace 规模），页面会自动刷新，不需要再去诊断页手动操作。',
+    diagnosing: '正在生成诊断报告…',
+    diagnosingHint: 'AgentDebug 正在分析第 1 轮 Trace，页面每几秒自动刷新，完成后会冻结为本次诊断结论。',
+    diagnosisFailed: '诊断未能完成',
+    diagnoseRetry: '重新诊断',
+    diagnosisEmpty: '诊断已完成，但本次 Trace 没有可用于优化 Skill 的发现；示例会继续下一步。',
     harness: '示例运行出错',
     symptoms: '业务症状',
     acceptance: '验收',
@@ -156,6 +164,15 @@ const COPY = {
     },
     baselineHint: 'The example is broken on purpose; failure here is expected.',
     roundHint: 'This is the agent attempt. A failed acceptance means it is not fixed yet; re-run is allowed.',
+    runningStep: 'Running…',
+    runningHint: 'The agent run has no live view; acceptance results appear here when it finishes.',
+    tracePending: 'The trace is ingested after the run ends and can be opened right away.',
+    diagnoseHint: 'Clicking starts the platform diagnosis (AgentDebug) immediately. It usually takes a few minutes depending on trace size, and this page refreshes automatically — no manual step on the diagnosis page.',
+    diagnosing: 'Generating the diagnosis report…',
+    diagnosingHint: 'AgentDebug is analysing the round 1 trace. This page refreshes every few seconds and freezes the result when done.',
+    diagnosisFailed: 'The diagnosis could not finish',
+    diagnoseRetry: 'Diagnose again',
+    diagnosisEmpty: 'The diagnosis finished but found nothing to optimize in this trace; the demo continues to the next step.',
     harness: 'Demo harness error',
     symptoms: 'Business symptoms',
     acceptance: 'Acceptance',
@@ -256,7 +273,7 @@ export default function CodingDemoPage() {
   const viewedIndex = STEPS.findIndex(item => item.key === viewedStep);
   const viewedStatus = stepStatus(session, viewedStep);
   const viewingCurrent = viewedStep === currentStep;
-  const canSkip = viewedStep === 'diagnose' || viewedStep === 'optimize';
+  const canSkip = viewedStep === 'optimize';
   const usableClients = useMemo(
     () => (readiness?.clients || []).filter(client => client.status === 'online' && client.supportsDemo),
     [readiness],
@@ -310,6 +327,28 @@ export default function CodingDemoPage() {
     }, 3000);
     return () => clearInterval(timer);
   }, [session, currentStatus, refresh]);
+
+  // 诊断在后台生成：页面轮询该接口，报告就绪后服务端自动冻结并推进步骤。
+  const diagnosing = currentStep === 'diagnose' && currentStatus === 'running';
+  const activeSessionId = session?.id || null;
+  useEffect(() => {
+    if (!activeSessionId || !diagnosing) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const response = await apiFetch(`/api/demo/coding/sessions/${activeSessionId}/diagnose`, { cache: 'no-store' });
+        const payload = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (payload?.session) setData(prev => (prev ? { ...prev, session: payload.session } : prev));
+        if (payload?.mode === 'failed') setError(payload.message || copy.diagnosisFailed);
+        if (payload?.mode === 'empty') setNotice(payload.message || copy.diagnosisEmpty);
+      } catch {
+        // 单次轮询失败不改变状态，下一轮继续。
+      }
+    };
+    const timer = setInterval(() => { void poll(); }, 4000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [activeSessionId, diagnosing, copy.diagnosisFailed, copy.diagnosisEmpty]);
 
   useEffect(() => {
     if (!session || currentStep !== 'compare') return;
@@ -412,8 +451,9 @@ export default function CodingDemoPage() {
 
   const diagnose = useCallback(async () => {
     if (!session) return;
-    await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
-  }, [session, post]);
+    const result = await post(`/api/demo/coding/sessions/${session.id}/diagnose`);
+    if (result?.mode === 'empty') setNotice(result.message || copy.diagnosisEmpty);
+  }, [session, post, copy.diagnosisEmpty]);
 
   const confirmStep = useCallback(() => {
     if (!session) return;
@@ -553,7 +593,7 @@ export default function CodingDemoPage() {
 
         {session && (
           <>
-            <nav className="overflow-x-auto rounded-xl border border-border bg-card px-2 py-3 shadow-sm" aria-label={copy.title}>
+            <nav className="shrink-0 overflow-x-auto rounded-xl border border-border bg-card px-2 py-3 shadow-sm" aria-label={copy.title}>
               <ol className="flex min-w-max items-center">
                 {STEPS.map((item, index) => {
                   const status = stepStatus(session, item.key);
@@ -659,7 +699,7 @@ export default function CodingDemoPage() {
                       )
                     )}
 
-                    {(viewedStep === 'inspect' || viewedStep === 'optimize') && currentStatus === 'awaiting_confirmation' && (
+                    {viewedStep === 'optimize' && currentStatus === 'awaiting_confirmation' && (
                       <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
                         {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
                         {copy.continue}
@@ -673,14 +713,14 @@ export default function CodingDemoPage() {
                           {copy.continue}
                         </button>
                       ) : currentStatus === 'running' ? (
-                        <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
-                          <RefreshCw className="size-4" />
-                          {zh ? '检查诊断报告' : 'Check diagnosis report'}
-                        </button>
+                        <span className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
+                          <Loader2 className="size-4 animate-spin" />
+                          {copy.diagnosing}
+                        </span>
                       ) : (
                         <button type="button" onClick={diagnose} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
                           {busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                          {copy.diagnose}
+                          {currentStatus === 'failed' ? copy.diagnoseRetry : copy.diagnose}
                         </button>
                       )
                     )}
@@ -762,6 +802,18 @@ function formatNumber(value: number | null | undefined, missing: string): string
 function formatCost(value: number | null | undefined, missing: string): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return missing;
   return `$${value.toFixed(4)}`;
+}
+
+function RunningBlock({ copy }: { copy: typeof COPY.zh }) {
+  return (
+    <div className="rounded-lg border border-border bg-background-secondary p-3 text-xs text-foreground-secondary">
+      <p className="inline-flex items-center gap-2 text-sm text-foreground">
+        <Loader2 className="size-4 animate-spin text-primary" />
+        {copy.runningStep}
+      </p>
+      <p className="mt-1">{copy.runningHint}</p>
+    </div>
+  );
 }
 
 function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; copy: typeof COPY.zh }) {
@@ -848,56 +900,71 @@ function StepBody({ step, session, copy, zh, comparison, comparisonError, onRetr
     );
   }
   if (step === 'baseline') {
+    const running = stepStatus(session, 'baseline') === 'running';
     return (
       <div className="space-y-3">
         <p className="text-sm text-foreground-secondary">{copy.baselineHint}</p>
-        <AcceptanceBlock run={latestRun(session, 'baseline')} copy={copy} />
+        {running ? (
+          <RunningBlock copy={copy} />
+        ) : (
+          <AcceptanceBlock run={latestRun(session, 'baseline')} copy={copy} />
+        )}
       </div>
     );
   }
   if (step === 'round1' || step === 'round2') {
     const run = latestRun(session, step);
+    const running = stepStatus(session, step) === 'running';
     return (
       <div className="space-y-3">
         <p className="text-sm text-foreground-secondary">{copy.roundHint}</p>
-        <AcceptanceBlock run={run} copy={copy} />
-        {run?.taskId && (
-          <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-sm text-primary">
-            {copy.openTrace} <ArrowRight className="size-3.5" />
-          </Link>
+        {running ? (
+          <RunningBlock copy={copy} />
+        ) : (
+          <>
+            <AcceptanceBlock run={run} copy={copy} />
+            {run?.taskId ? (
+              <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-sm text-primary">
+                {copy.openTrace} <ArrowRight className="size-3.5" />
+              </Link>
+            ) : run ? (
+              <p className="text-xs text-foreground-secondary">{copy.tracePending}</p>
+            ) : null}
+          </>
         )}
-      </div>
-    );
-  }
-  if (step === 'inspect') {
-    const run = latestRun(session, 'round1');
-    return (
-      <div className="space-y-3 text-sm text-foreground-secondary">
-        <p>{zh ? '在这里确认第 1 轮执行产生的 Trace；子 Agent 属于同一条 Trace，不单独计数。' : 'Inspect the trace from round 1. Sub-agents belong to the same trace and are not counted separately.'}</p>
-        {run?.taskId ? (
-          <Link href={`/trace?taskId=${encodeURIComponent(run.taskId)}`} className="inline-flex items-center gap-1 text-primary">
-            {copy.openTrace} <ArrowRight className="size-3.5" />
-          </Link>
-        ) : <p>{copy.notRun}</p>}
       </div>
     );
   }
   if (step === 'diagnose') {
     const run = latestRun(session, 'round1');
+    const status = stepStatus(session, 'diagnose');
     return (
       <div className="space-y-3 text-sm text-foreground-secondary">
-        <p>
-          {zh
-            ? '诊断会读取第 1 轮 Trace；如果还没有诊断报告，会先打开诊断页，完成后回到这里再点一次。'
-            : 'Diagnosis reads the round 1 trace. If no report exists yet, open the diagnosis page, then return and click again.'}
-        </p>
+        <p>{copy.diagnoseHint}</p>
+        {status === 'running' ? (
+          <div className="rounded-lg border border-border bg-background-secondary p-3 text-xs">
+            <p className="inline-flex items-center gap-2 text-foreground">
+              <Loader2 className="size-3.5 animate-spin text-primary" />
+              {copy.diagnosing}
+            </p>
+            <p className="mt-1">{copy.diagnosingHint}</p>
+          </div>
+        ) : status === 'failed' ? (
+          <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">
+            <p className="font-medium">{copy.diagnosisFailed}</p>
+            <p className="mt-1 break-words">{session.state.steps.diagnose?.errorMessage}</p>
+          </div>
+        ) : null}
+        {status === 'awaiting_confirmation' && !session.state.diagnosisRunId && (
+          <p className="text-xs">{copy.diagnosisEmpty}</p>
+        )}
+        {session.state.diagnosisRunId && (
+          <p className="text-xs">{zh ? '已冻结诊断报告' : 'Diagnosis report frozen'}: {session.state.diagnosisRunId}</p>
+        )}
         {run?.executionId && (
           <Link href={`/fault?taskId=${encodeURIComponent(run.executionId)}`} className="inline-flex items-center gap-1 text-primary">
             {copy.openFault} <ArrowRight className="size-3.5" />
           </Link>
-        )}
-        {session.state.diagnosisRunId && (
-          <p className="text-xs">{zh ? '已冻结诊断报告' : 'Diagnosis report frozen'}: {session.state.diagnosisRunId}</p>
         )}
       </div>
     );

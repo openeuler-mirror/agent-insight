@@ -471,6 +471,24 @@ export async function beginDemoStep(user: string, sessionId: string, step: DemoS
   await applyEvent(loaded.row, loaded.state, step, { type: 'run' });
 }
 
+export async function completeDemoStep(user: string, sessionId: string, step: DemoStep): Promise<void> {
+  const loaded = await loadDemoSession(user, sessionId);
+  if (loaded.state.steps[step]?.status !== 'running') return;
+  await applyEvent(loaded.row, loaded.state, step, { type: 'complete' });
+}
+
+export async function failDemoStep(
+  user: string,
+  sessionId: string,
+  step: DemoStep,
+  code: string,
+  message: string,
+): Promise<void> {
+  const loaded = await loadDemoSession(user, sessionId);
+  if (loaded.state.steps[step]?.status !== 'running') return;
+  await applyEvent(loaded.row, loaded.state, step, { type: 'fail', errorCode: code, errorMessage: message });
+}
+
 export async function markDemoDiagnosis(user: string, sessionId: string, diagnosisRunId: string): Promise<DemoSessionView> {
   const loaded = await loadDemoSession(user, sessionId);
   const status = loaded.state.steps.diagnose?.status;
@@ -601,6 +619,14 @@ export async function getDemoSuggestions(user: string, sessionId: string) {
       select: { id: true, reportJson: true },
     })
     : null;
-  if (!diagnosis) return { findings: [], reason: '第 6 步尚未生成诊断报告' };
+  if (!diagnosis) {
+    const report = round1?.executionId
+      ? await prisma.agentDebugReport.findUnique({ where: { executionId: round1.executionId }, select: { status: true } })
+      : null;
+    return {
+      findings: [],
+      reason: report?.status === 'done' ? '诊断已完成，但本次 Trace 没有可采纳的 Skill 建议' : '诊断步骤尚未生成报告',
+    };
+  }
   return { ...extractSuggestions(diagnosis.reportJson), diagnosisRunId: diagnosis.id };
 }

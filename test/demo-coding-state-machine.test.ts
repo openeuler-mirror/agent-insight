@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 
 import {
   createInitialState,
+  parseState,
   transition,
   stepStatus,
   DemoStateError,
@@ -57,17 +58,27 @@ test('未完成时确认会被拒绝', () => {
   );
 });
 
-test('展示型步骤进入即待确认', () => {
+test('第 1 轮确认后直接进入诊断，不再有单独的查看执行步骤', () => {
   let state = createInitialState();
   for (const step of ['access', 'model', 'baseline', 'round1'] as const) {
     state = transition(state, step, { type: 'run' }).state;
     state = transition(state, step, { type: 'complete' }).state;
     state = transition(state, step, { type: 'confirm' }).state;
   }
-  assert.equal(state.currentStep, 'inspect');
-  assert.equal(stepStatus(state, 'inspect').status, 'awaiting_confirmation');
-  state = transition(state, 'inspect', { type: 'confirm' }).state;
   assert.equal(state.currentStep, 'diagnose');
+});
+
+test('诊断不能跳过，只有优化 Skill 可以跳过', () => {
+  let state = createInitialState();
+  for (const step of ['access', 'model', 'baseline', 'round1'] as const) {
+    state = transition(state, step, { type: 'run' }).state;
+    state = transition(state, step, { type: 'complete' }).state;
+    state = transition(state, step, { type: 'confirm' }).state;
+  }
+  assert.throws(
+    () => transition(state, 'diagnose', { type: 'skip', reason: 'test' }),
+    (error: unknown) => error instanceof DemoStateError && error.code === 'DEMO_STEP_NOT_SKIPPABLE',
+  );
 });
 
 test('重跑已完成步骤会让下游失效但保留跳过标记', () => {
@@ -77,19 +88,21 @@ test('重跑已完成步骤会让下游失效但保留跳过标记', () => {
     state = transition(state, step, { type: 'complete' }).state;
     state = transition(state, step, { type: 'confirm' }).state;
   }
-  state = transition(state, 'inspect', { type: 'confirm' }).state;
-  state = transition(state, 'diagnose', { type: 'skip', reason: 'test' }).state;
+  state = transition(state, 'diagnose', { type: 'run' }).state;
+  state = transition(state, 'diagnose', { type: 'diagnosis', diagnosisRunId: 'diag_1' }).state;
+  state = transition(state, 'diagnose', { type: 'confirm' }).state;
+  state = transition(state, 'optimize', { type: 'skip', reason: 'test' }).state;
   const rerun = transition(state, 'round1', { type: 'run' }).state;
   assert.equal(rerun.currentStep, 'round1');
   assert.equal(stepStatus(rerun, 'round1').status, 'running');
-  assert.equal(stepStatus(rerun, 'diagnose').status, 'skipped');
-  assert.equal(stepStatus(rerun, 'inspect').status, 'idle');
-  assert.equal(rerun.steps.inspect?.invalidatedBy, 'round1');
+  assert.equal(stepStatus(rerun, 'optimize').status, 'skipped');
+  assert.equal(stepStatus(rerun, 'diagnose').status, 'idle');
+  assert.equal(rerun.steps.diagnose?.invalidatedBy, 'round1');
 });
 
 test('确认 compare 后会话完成', () => {
   let state = createInitialState();
-  const steps = ['access', 'model', 'baseline', 'round1', 'inspect', 'diagnose', 'optimize', 'round2'] as const;
+  const steps = ['access', 'model', 'baseline', 'round1', 'diagnose', 'optimize', 'round2'] as const;
   for (const step of steps) {
     state = transition(state, step, { type: 'run' }).state;
     state = transition(state, step, { type: 'complete' }).state;
@@ -103,7 +116,7 @@ test('确认 compare 后会话完成', () => {
 
 test('诊断事件记录 runId 并进入待确认', () => {
   let state = createInitialState();
-  for (const step of ['access', 'model', 'baseline', 'round1', 'inspect'] as const) {
+  for (const step of ['access', 'model', 'baseline', 'round1'] as const) {
     state = transition(state, step, { type: 'run' }).state;
     state = transition(state, step, { type: 'complete' }).state;
     state = transition(state, step, { type: 'confirm' }).state;
@@ -112,4 +125,18 @@ test('诊断事件记录 runId 并进入待确认', () => {
   state = transition(state, 'diagnose', { type: 'diagnosis', diagnosisRunId: 'diag_1' }).state;
   assert.equal(stepStatus(state, 'diagnose').status, 'awaiting_confirmation');
   assert.equal(state.steps.diagnose?.runId, 'diag_1');
+});
+
+test('旧会话里的「查看执行」进度被迁移到第 1 轮或诊断', () => {
+  const stored = JSON.stringify({
+    schemaVersion: 1,
+    currentStep: 'inspect',
+    steps: {
+      round1: { status: 'done' },
+      inspect: { status: 'awaiting_confirmation' },
+    },
+  });
+  const state = parseState(stored);
+  assert.equal(state.currentStep, 'diagnose');
+  assert.equal(state.steps.inspect, undefined);
 });

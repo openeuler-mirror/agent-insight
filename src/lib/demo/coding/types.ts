@@ -23,7 +23,6 @@ export const DEMO_STEPS = [
   'model',
   'baseline',
   'round1',
-  'inspect',
   'diagnose',
   'optimize',
   'round2',

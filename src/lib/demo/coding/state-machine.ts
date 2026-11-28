@@ -42,8 +42,10 @@ export interface DemoTransitionResult {
 }
 
 // optimize 需要用户在工作台完成编辑，进入即视为「已完成待确认」，确认时读取当前激活版本。
-const DISPLAY_STEPS: readonly DemoStep[] = ['inspect', 'optimize', 'compare'];
+const DISPLAY_STEPS: readonly DemoStep[] = ['optimize', 'compare'];
 const DETECTION_STEPS: readonly DemoStep[] = ['access', 'model'];
+// 诊断是示例的核心闭环，必须真实跑一次；只有优化 Skill 允许跳过。
+const SKIPPABLE_STEPS: readonly DemoStep[] = ['optimize'];
 
 export function createInitialState(): DemoState {
   return { schemaVersion: 1, currentStep: 'access', steps: {} };
@@ -68,6 +70,10 @@ export function isDetectionStep(step: DemoStep): boolean {
 
 export function isDisplayStep(step: DemoStep): boolean {
   return DISPLAY_STEPS.includes(step);
+}
+
+export function isSkippableStep(step: DemoStep): boolean {
+  return SKIPPABLE_STEPS.includes(step);
 }
 
 function clone(state: DemoState): DemoState {
@@ -181,6 +187,9 @@ export function transition(state: DemoState, step: DemoStep, event: DemoEvent): 
     if (step !== next.currentStep) {
       throw new DemoStateError('DEMO_STEP_OUT_OF_ORDER', '只能跳过当前步骤');
     }
+    if (!isSkippableStep(step)) {
+      throw new DemoStateError('DEMO_STEP_NOT_SKIPPABLE', '该步骤不支持跳过');
+    }
     if (current.status === 'running') {
       throw new DemoStateError('DEMO_RUN_IN_PROGRESS', '步骤正在执行，不能跳过');
     }
@@ -201,13 +210,25 @@ export function parseState(raw: string | null | undefined): DemoState {
   if (!raw) return createInitialState();
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schemaVersion !== 1 || typeof parsed.currentStep !== 'string' || !DEMO_STEPS.includes(parsed.currentStep)) {
+    if (
+      !parsed
+      || parsed.schemaVersion !== 1
+      || typeof parsed.currentStep !== 'string'
+      || (parsed.currentStep !== 'inspect' && !DEMO_STEPS.includes(parsed.currentStep))
+    ) {
       throw new Error('invalid shape');
     }
+    const steps = parsed.steps && typeof parsed.steps === 'object' ? { ...parsed.steps } : {};
+    // 旧会话里「查看执行」已并入第 1 轮修复：丢弃该步骤并把进度落到第 1 轮或诊断。
+    const currentIsInspect = parsed.currentStep === 'inspect';
+    if (steps.inspect) delete steps.inspect;
+    const currentStep: DemoStep = currentIsInspect
+      ? (steps.round1?.status === 'done' ? 'diagnose' : 'round1')
+      : parsed.currentStep as DemoStep;
     return {
       schemaVersion: 1,
-      currentStep: parsed.currentStep,
-      steps: parsed.steps && typeof parsed.steps === 'object' ? parsed.steps : {},
+      currentStep,
+      steps,
       ...(Number.isInteger(parsed.initialSkillVersion) ? { initialSkillVersion: parsed.initialSkillVersion } : {}),
       ...(Number.isInteger(parsed.optimizedSkillVersion) ? { optimizedSkillVersion: parsed.optimizedSkillVersion } : {}),
       ...(typeof parsed.diagnosisRunId === 'string' ? { diagnosisRunId: parsed.diagnosisRunId } : {}),
