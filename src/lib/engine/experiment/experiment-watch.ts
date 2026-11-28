@@ -19,6 +19,7 @@ import { prisma } from '@/lib/storage/prisma';
 import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { getTraceLifecycle } from '@/lib/observe/trace-lifecycle';
 import { addEvalExperimentCase, evaluateEvalExperimentCase } from './run-experiment';
+import { JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from './agent-identity';
 
 interface WatchExperiment {
   id: string;
@@ -62,11 +63,14 @@ export function createExperimentWatcher(options: {
     userOwnershipWhere: Prisma.ExecutionWhereInput,
   ) {
     const cursor = cursors.get(experiment.id) ?? '';
+    const jiuwenDefault = experiment.agentName === JIUWEN_AGENT_NAME
+      ? Prisma.sql`OR (e."framework" = ${JIUWEN_AGENT_NAME} AND e."agentName" = ${JIUWEN_DEFAULT_AGENT_NAME})`
+      : Prisma.empty;
     // 每轮分页后回到起点，不能用时间水位线，否则会漏掉晚到或稍后才完成的 Trace。
     const traces: WatchTrace[] = await prisma.$queryRaw(Prisma.sql`
       SELECT e."id", e."taskId", e."framework", e."failures", s."endTime"
       FROM "Execution" e JOIN "Session" s ON s."taskId" = e."taskId"
-      WHERE e."user" = ${experiment.user} AND e."agentName" = ${experiment.agentName}
+      WHERE e."user" = ${experiment.user} AND (e."agentName" = ${experiment.agentName} ${jiuwenDefault})
         AND e."isSubagent" = false
         AND s."startTime" > ${experiment.watchEnabledAt} AND s."endTime" IS NOT NULL
         AND e."id" > ${cursor}

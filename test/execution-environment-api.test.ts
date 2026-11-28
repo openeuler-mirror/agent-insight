@@ -71,6 +71,28 @@ test('retries share one task, active same-context tasks are reused, changed cont
   await assert.rejects(() => createEnvironmentPreparation(user, { ...input, model: 'other/model' }, store, dispatch), /配置已变化/)
 })
 
+test('Benchmark download progress is shown only while the execution components are being installed', async () => {
+  const input = await fixture('benchmark')
+  await store.reliabilityClient.update({ where: { clientId: input.clientId }, data: {
+    capabilitiesJson: JSON.stringify({ actions: [ACTION], platforms: [{ id: 'harbor', agents: ['codex'] }] }),
+  } })
+  await store.benchmarkDataset.create({ data: {
+    user, agentEvalDatasetId: input.datasetId, adapterKey: 'harbor', name: 'Import fixture', status: 'ready', contentHash: 'fixture',
+  } })
+  const task = await createEnvironmentPreparation(user, { ...input, platform: 'harbor', agent: 'codex' }, store, dispatch)
+  assert.equal(task.state, 'checking')
+  assert.doesNotMatch(task.message, /下载安装|下载并安装/)
+  await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: 'RUNNING', result: {
+    state: 'preparing', durationHint: 'first_install_minutes',
+  } })
+  const preparing = await getEnvironmentPreparation(user, task.taskId, store)
+  assert.equal(preparing.state, 'preparing')
+  assert.match(preparing.message, /下载并安装 Benchmark 执行组件/)
+  assert.doesNotMatch(preparing.message, /harbor/i)
+  await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: 'SUCCEEDED', result: { state: 'ready' } })
+  assert.equal((await getEnvironmentPreparation(user, task.taskId, store)).message, '')
+})
+
 test('completed manual-action result is not ready and a new click rechecks after user configuration', async () => {
   const input = await fixture()
   const first = await createEnvironmentPreparation(user, input, store, dispatch)

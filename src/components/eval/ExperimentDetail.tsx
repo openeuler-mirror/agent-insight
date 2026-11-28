@@ -18,8 +18,10 @@
 import { DeleteExperimentButton, PendingExperimentCancellations, isCompletedExperimentCase } from './DeleteExperimentButton';
 
 // 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 评估器分解（单色条 + N/M 计入）
-// → Case 明细表（Benchmark 列由 Presentation 声明；综合/结果/轨迹得分 + sticky 操作列：详情 / 统一重试）→ 实验级评论。
+// → Case 明细表 → 实验级评论。
 // 聚合口径统一走 src/lib/engine/experiment/detail-agg.ts（有分才入均分，分 = humanScore ?? score）。
+import { presentHarborMetrics, type MetricDefinitions } from '@/lib/benchmark/metric-presentation';
+import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useExperimentCasePagination } from '@/lib/client/use-experiment-case-pagination';
@@ -33,7 +35,7 @@ import { CaseExecutionProgress } from '@/components/eval/CaseExecutionProgress';
 import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
-import { benchmarkExecutionProgress, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
+import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
 import { ExperimentBaselineTrend } from '@/components/eval/ExperimentBaselineTrend';
 import { ExperimentRenameButton } from '@/components/eval/ExperimentRenameButton';
@@ -70,6 +72,7 @@ interface ExperimentDetail {
   agentName: string;
   status: string;
   scope?: string;
+  benchmarkAdapterKey?: string;
   executionConcurrency?: number | null;
   executionAgentOptions?: AgentOptions | null;
   executionParameterDefinition?: RuntimeDefinition | null;
@@ -99,6 +102,7 @@ interface ExperimentDetail {
     executionProgress?: CaseProgress | null;
     benchmark?: {
       runId?: string; runAttemptNo?: number; generation?: number; revision?: number; evaluationAttemptNo?: number; traceId?: string | null; traceTaskId?: string | null; executionId?: string | null;
+      harborTraceStatus?: BenchmarkProgressInput['harborTraceStatus'];
       submissionSource?: string;
       adapterKey: string;
       displayName: string;
@@ -107,6 +111,7 @@ interface ExperimentDetail {
       presentation: BenchmarkPresentation | null;
       reference: { description: string };
       primaryMetric: { key: string; value: boolean | number | null } | null;
+      nativeMetrics?: Record<string, unknown>;
       submissions: Array<{
         artifactId: string;
         name: string;
@@ -343,7 +348,9 @@ export function ExperimentDetail({
       && !detail.watchMode
       && !refreshFailed
       && !detail.cases.some(item => item.executionProgress && ['running', 'waiting', 'retry_wait'].includes(item.executionProgress.status))
-      && !detail.cases.some((item) => item.benchmark && benchmarkExecutionProgress(item.benchmark, Date.now()).active)
+      && !detail.cases.some((item) => item.benchmark && (
+        benchmarkExecutionProgress(item.benchmark, Date.now()).active || isHarborTracePending(item.benchmark)
+      ))
     )) return;
     let cancelled = false;
     let timer = 0;
@@ -438,7 +445,9 @@ export function ExperimentDetail({
   const hasItemProgress = Boolean(detail?.executionProgress && detail?.evaluationProgress);
   const totalPages = Math.max(1, Math.ceil(caseTotal / casePageSize));
   const pagedRows = caseRows;
+  const benchmark = detail?.cases.find((item) => item.benchmark)?.benchmark;
   const benchmarkPresentation = detail?.cases.find((item) => item.benchmark?.presentation)?.benchmark?.presentation;
+  const isHarbor = detail?.scope === 'benchmark' && (detail.benchmarkAdapterKey === 'harbor' || detail.cases.some(item => item.benchmark?.adapterKey === 'harbor'));
   const benchmarkCaseColumns = benchmarkPresentation?.caseTable.columns || DEFAULT_BENCHMARK_CASE_COLUMNS;
   const benchmarkMetricPresentation = benchmarkPresentation?.result?.primaryMetric;
   const executionTimeoutSeconds = Number(detail?.reusableConfig?.executionTarget?.timeoutSeconds);
@@ -634,7 +643,8 @@ export function ExperimentDetail({
                     const isBenchmarkEvaluator = detail.scope === 'benchmark'
                       && row.evaluatorId.startsWith('benchmark:');
                     const evaluatorName = isBenchmarkEvaluator
-                      ? benchmarkPresentation?.evaluator?.displayName || row.evaluatorId
+                      ? (!isHarbor && benchmarkPresentation?.evaluator?.displayName)
+                        || benchmarkEvaluatorDisplayName(benchmark?.displayName)
                       : lookup.nameOf(row.evaluatorId);
                     return (
                     <div key={row.evaluatorId} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -651,7 +661,7 @@ export function ExperimentDetail({
                         </div>
                         <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)', marginTop: 2 }}>
                           {isBenchmarkEvaluator
-                            ? `预置 · Benchmark 评测 · ${benchmarkPresentation?.evaluator?.runMode || row.evaluatorId}`
+                            ? '预置 · Benchmark 评测'
                             : lookup.tagsOf(row.evaluatorId).join(' · ') || row.evaluatorId}
                         </div>
                         {configSummary && (
@@ -721,9 +731,15 @@ export function ExperimentDetail({
                 <p role="status" className="border-t border-border px-4 py-2 text-sm text-foreground-secondary">该 Case 已删除或不在当前实验中，已返回有效分页。</p>
               )}
               <div className="overflow-x-auto">
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: detail.scope === 'benchmark' ? 1280 : 1100 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: isHarbor ? 960 : detail.scope === 'benchmark' ? 1280 : 1100 }}>
                   <thead>
                     <tr>
+                      {isHarbor ? <>
+                        <th style={{ ...STICKY_TH, width: 240 }}>任务标识</th>
+                        <th style={STICKY_TH}>任务指令</th>
+                        <th style={{ ...STICKY_TH, width: 220 }}>执行进度</th>
+                        <th style={{ ...STICKY_TH, width: 160 }}>评分结果</th>
+                      </> : <>
                       {detail.scope === 'benchmark'
                         ? benchmarkCaseColumns.map((column) => (
                             <th
@@ -744,6 +760,7 @@ export function ExperimentDetail({
                       <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
                       <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
                       <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
+                      </>}
                       <th style={{ ...STICKY_TH, width: 128, textAlign: 'center', right: 0, zIndex: 2, boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)' }}>操作</th>
                     </tr>
                   </thead>
@@ -751,6 +768,28 @@ export function ExperimentDetail({
                     {pagedRows.map((c) => (
                       <tr key={c.id} id={caseRowId(c.id)} style={{ scrollMarginBlock: 80,
                         background: focusVisible && highlightedCaseId === c.id ? 'var(--background-secondary)' : undefined }}>
+                        {isHarbor ? <>
+                          <td style={{ ...TD, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono, monospace)' }}>
+                            {c.benchmark?.externalCaseId || '—'}
+                          </td>
+                          <td style={{ ...TD, maxWidth: 320 }} title={c.input}>{truncate(c.input, 100)}</td>
+                          <td style={TD}>
+                            {c.benchmark
+                              ? <BenchmarkExecutionProgress benchmark={c.benchmark} caseTitle={c.benchmark.externalCaseId || c.input} refreshFailed={refreshFailed} />
+                              : <span className="text-foreground-muted">进度暂不可用</span>}
+                          </td>
+                          <td style={TD}>
+                            {presentHarborMetrics(c.benchmark?.nativeMetrics,
+                              (c.benchmark?.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions,
+                              c.benchmark?.primaryMetric,
+                            ).map(metric => (
+                              <div key={metric.key} className="break-words" title={`原始指标 ${metric.key} = ${metric.raw}`}>
+                                {metric.label} · {metric.text}
+                              </div>
+                            ))}
+                            {!c.benchmark?.primaryMetric && !Object.keys(c.benchmark?.nativeMetrics || {}).length && <span className="text-foreground-muted">—</span>}
+                          </td>
+                        </> : <>
                         {detail.scope === 'benchmark'
                           ? benchmarkCaseColumns.map((column) => {
                               const value = benchmarkPresentationText(benchmarkPresentationValue({
@@ -847,6 +886,7 @@ export function ExperimentDetail({
                         </td>
                         <td style={TD}>{fmtScore(c.scores.res)}</td>
                         <td style={TD}>{fmtScore(c.scores.traj)}</td>
+                        </>}
                         <td style={{
                           ...TD, width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
                           background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',
@@ -893,7 +933,7 @@ export function ExperimentDetail({
                     {pagedRows.length === 0 && (
                       <tr>
                         <td
-                          colSpan={detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
+                          colSpan={isHarbor ? 5 : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
                           style={{ ...TD, textAlign: 'center', color: 'var(--foreground-muted)' }}
                         >
                           无有效 Case，暂无评测结果

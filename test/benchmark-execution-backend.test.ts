@@ -25,7 +25,6 @@ import { parseCapabilities } from '../src/lib/reliability/client-registry'
 import { listTraceGenerationPlatforms } from '../src/lib/engine/experiment/execution-targets'
 import { normalizeOtlpTraces } from '../src/lib/ingest/otel/normalize'
 import { aggregateOtelTraceEvents } from '../src/lib/ingest/otel/aggregate'
-import { assertJsonSchema } from '../packages/benchmark-protocol/src/json-schema'
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
 
@@ -75,36 +74,7 @@ test('execution profiles reject unknown fields and freeze driver/model changes w
   assert.throws(() => normalizeExecutionConfig({ profiles: { other: { shell: 'ignored' } } }), /未知字段/)
   assert.throws(() => validateProfile({ ...original, resources: { ...original.resources, cpu: 99999 } }), /范围/)
   assert.throws(() => validateExecution({ profile: original, environment: { kind: 'oci-image', image: 'https://user:secret@registry', arch: 'amd64', workspaceRoot: '/testbed' } }), /不合法/)
-  const schema = JSON.parse(fs.readFileSync(path.resolve('packages/benchmark-protocol/schemas/agent-task.schema.json'), 'utf8'))
-  assert.doesNotThrow(() => assertJsonSchema(request().task, schema, 'TEST', 'task'))
-  const malformed = request().task
-  malformed.execution.profile.resources.memoryMiB = 0
-  assert.throws(() => assertJsonSchema(malformed, schema, 'TEST', 'task'), /memoryMiB/)
-})
 
-test('Benchmark sandbox readiness is independent from the native CLI readiness and model catalog', () => {
-  const p = profile()
-  const cap = {
-    actions: ['RUN_BENCHMARK_CASE', 'RUN_EXPERIMENT_CASE'],
-    platforms: [{ id: 'pi-agent', agents: ['pi-agent'], models: ['native/unavailable'], runExperimentCase: { version: 2, returnsTraceId: true }, runBenchmarkCase: { version: 1, returnsTraceId: true } }],
-    components: { 'execution-backend/v1': { ready: true }, 'agent-runtime/pi-agent/v1': { ready: false } },
-    executionProfiles: [{ profile: p, benchmarks: ['swe-bench'], ready: true }],
-  }
-  const row = { clientId: 'client', name: 'host', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(), unboundAt: null, capabilitiesJson: JSON.stringify(cap) }
-  const manifest = { adapterKey: 'swe-bench', requiredCapabilities: [] }
-  const [target] = inspectBenchmarkExecutionTargets(row as never, manifest as never)
-  assert.equal(target.ready, true)
-  assert.deepEqual(target.agents, ['pi-agent'])
-  assert.deepEqual(target.models, ['provider/model'])
-  assert.equal(listTraceGenerationPlatforms(parseCapabilities(row.capabilitiesJson)).length, 1)
-  const automatic = configuration().profiles['xgovernor-local-docker']
-  automatic.models = {}
-  cap.executionProfiles[0].profile = describeProfile('xgovernor-local-docker', automatic)
-  assert.deepEqual(inspectBenchmarkExecutionTargets({ ...row, capabilitiesJson: JSON.stringify(cap) } as never, manifest as never)[0].models, ['native/unavailable'])
-  cap.executionProfiles[0].ready = false
-  assert.equal(inspectBenchmarkExecutionTargets({ ...row, capabilitiesJson: JSON.stringify(cap) } as never, manifest as never)[0].ready, false)
-  delete (cap as any).executionProfiles
-  assert.equal(inspectBenchmarkExecutionTargets({ ...row, capabilitiesJson: JSON.stringify(cap) } as never, manifest as never)[0].ready, false)
 })
 
 test('unconfigured or unsupported host advertises a reason instead of silently enabling native execution', () => {
@@ -129,9 +99,8 @@ async function runnerFixture(overrides: Record<string, unknown> = {}) {
     async recover() { calls.push('recover'); return { status: 'succeeded' } },
     ...overrides,
   }
-  const registry = new ExecutionBackendRegistry([['test-backend', backend]])
   const callback = { async progress() {}, async uploadArtifact() { return { artifactId: 'artifact-1' } }, async complete(_request: unknown, body: unknown) { sent.push(body) } }
-  const runner = new BenchmarkExecutionRunner({ store, executionBackends: registry, callback })
+  const runner = new BenchmarkExecutionRunner({ store, backend, callback })
   return { root, store, calls, sent, runner, task, backend, callback }
 }
 function digestBytes(bytes: Buffer) { return `sha256:${require('node:crypto').createHash('sha256').update(bytes).digest('hex')}` }
@@ -197,88 +166,6 @@ test('Artifact upload retry uses durable bytes after the sandbox has been closed
   } finally { fs.rmSync(f.root, { recursive: true, force: true }) }
 })
 
-test('xGovernor adapter prepares and collects through session APIs and checks actual container isolation', async () => {
-  const { XGovernorExecutionBackend } = require('../services/executor/src/xgovernor/backend.cjs')
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xgov-protocol-'))
-  const config = configuration()
-  const frozen = profile()
-  const imageId = `sha256:${'b'.repeat(64)}`
-  const body = request().task
-  body.benchmark.key = 'swe-bench'
-  body.task.benchmarkPayload = { instanceId: 'example__project-1' }
-  body.execution.environment.image = 'swebench/sweb.eval.x86_64.example_1776_project-1:latest'
-  body.execution.profile = frozen
-  let handle: any
-  let child: any
-  let environment: any
-  let starts = 0
-  const commands: string[][] = []
-  let alive = false
-  const prior = process.env.MODEL_KEY
-  process.env.MODEL_KEY = 'fixture-secret'
-  const backend = new XGovernorExecutionBackend({
-    config, baseDir: root, atomicWriteJson, GitPatchCollector,
-    probe: () => ({ profiles: [{ profile: frozen, ready: true }] }),
-    spawnImpl(_file: string, _args: string[], options: any) {
-      environment = options.env
-      child = new EventEmitter()
-      starts++
-      Object.assign(child, { exitCode: starts === 1 ? 1 : null, signalCode: null })
-      if (starts === 1) fs.writeSync(options.stdio[1], 'Address already in use (os error 98)\n')
-      queueMicrotask(() => child.emit('spawn'))
-      return child
-    },
-    async processRunner(_file: string, args: string[]) {
-      const command = args.slice(2)
-      if (command[0] === 'info') return { stdout: 'x86_64' }
-      if (command[0] === 'image') return { stdout: command.includes('--format') ? `[]|${imageId}` : JSON.stringify([{ Id: imageId, Architecture: 'amd64', Os: 'linux', RepoDigests: [] }]) }
-      if (command[0] === 'ps') return { stdout: alive ? 'container-1' : '' }
-      if (command[0] === 'inspect') return { stdout: JSON.stringify([{ Id: 'container-1', Image: imageId, Mounts: [], Config: { User: '10001:10001', WorkingDir: '/testbed' }, HostConfig: { NetworkMode: 'none', Privileged: false, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges:true'], Memory: 4096 * 1024 ** 2, NanoCpus: 2e9, PidsLimit: 512 } }]) }
-      throw new Error(`unexpected Docker request ${command}`)
-    },
-    async fetchImpl(url: string, options: any) {
-      const payload = options.body ? JSON.parse(options.body) : null
-      let result: any = {}
-      if (url.endsWith('/sessions/open')) {
-        alive = true
-        assert.equal(payload.ext.runtime_pi.backend_id, 'docker')
-        assert.equal(payload.llm.api_key_env, 'AGENT_INSIGHT_CASE_MODEL_KEY')
-        assert.equal(JSON.stringify(payload).includes('fixture-secret'), false)
-        result = { runtime_id: payload.runtime_id, isolation: { boundary: 'container', network: 'isolated' } }
-      } else if (url.endsWith('/sessions/exec')) {
-        commands.push(payload.command)
-        result = { exit_code: 0, stdout: payload.command[1] === 'rev-parse' ? 'a'.repeat(40) : payload.command[1] === 'remote' ? 'https://github.com/example/project.git' : payload.command[1] === 'diff' ? 'diff' : '', stderr: '', timed_out: false }
-      } else if (url.endsWith('/sessions/close')) { alive = false; child.exitCode = 0 }
-      return Response.json(result)
-    },
-  })
-  try {
-    const context = { runId: body.context.runId, async persist(next: unknown) { handle = next } }
-    assert.equal((await backend.recover({}, context)).status, 'succeeded')
-    handle = await backend.prepare(body, context)
-    assert.equal(starts, 2)
-    assert.equal(environment.AGENT_INSIGHT_CASE_MODEL_KEY, 'fixture-secret')
-    assert.equal(environment.MODEL_KEY, undefined)
-    assert.equal(JSON.stringify(handle).includes('fixture-secret'), false)
-    assert.equal(environment.XGOVERNOR_DOCKER_IMAGE, imageId)
-    assert.equal(handle.opaque.imageId, imageId)
-    assert.deepEqual(handle.opaque.executionConfig, config.profiles['xgovernor-local-docker'])
-    assert.equal(environment.XGOVERNOR_DEFAULT_WORKSPACE_ROOT, '/testbed')
-    assert.equal((fs.statSync(path.join(handle.opaque.directory, 'admin.auth')).mode & 0o777), 0o600)
-    const artifact = await backend.collect(handle, body.submission.requiredArtifacts[0], context)
-    assert.equal(artifact.bytes.toString(), 'diff')
-    assert.ok(commands.some(args => args[1] === 'diff' && args.includes('--binary')))
-    assert.equal((await backend.close(handle)).status, 'succeeded')
-    backend.reservations.set('other-profile-run', { cpu: os.availableParallelism(), memoryMiB: 1 })
-    assert.throws(() => backend.validate(body), (e: any) => e.code === 'SERVICE_BUSY')
-    backend.reservations.delete('other-profile-run')
-    await assert.rejects(backend.close({ ...handle, opaque: { ...handle.opaque, directory: '/somebody-else' } }), /ownership/)
-  } finally {
-    if (prior === undefined) delete process.env.MODEL_KEY; else process.env.MODEL_KEY = prior
-    fs.rmSync(root, { recursive: true, force: true })
-  }
-})
-
 test('xGovernor accepts the empty 202 cancellation response without replaying the request', async () => {
   let calls = 0
   const client = new XGovernorClient('http://127.0.0.1:1', 'secret', async () => {
@@ -287,38 +174,6 @@ test('xGovernor accepts the empty 202 cancellation response without replaying th
   })
   assert.equal(await client.request('/sessions/cancel', { runtime_id: 'runtime-1' }), null)
   assert.equal(calls, 1)
-})
-
-test('an in-flight Case retains its original runtime and model mapping after dependency activation', async t => {
-  const { XGovernorExecutionBackend } = require('../services/executor/src/xgovernor/backend.cjs')
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xgov-version-binding-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  const original = configuration().profiles['xgovernor-local-docker']
-  original.runtimes['pi-agent'].traceExporter = '/previous-release/trace-exporter'
-  const active = configuration()
-  active.profiles['xgovernor-local-docker'].models['provider/model'].model = 'new-model'
-  active.profiles['xgovernor-local-docker'].runtimes = {}
-  let exportCalls = 0
-  const backend = new XGovernorExecutionBackend({
-    config: active, baseDir: root, atomicWriteJson,
-    async fetchImpl() { return new Response(null, { status: 500 }) },
-    async processRunner(file: string, _args: string[], options: any) {
-      exportCalls++
-      assert.equal(file, '/previous-release/trace-exporter')
-      assert.equal(JSON.parse(options.input).model, 'model')
-      throw new Error('fixture stops after verifying the frozen trace mapping')
-    },
-  })
-  const directory = path.join(root, 'xgovernor-runs', 'run_bound')
-  fs.mkdirSync(directory)
-  fs.writeFileSync(path.join(directory, 'admin.auth'), 'fixture')
-  const handle = { backendKey: 'xgovernor', runId: 'run_bound', opaque: {
-    directory, profileKey: 'xgovernor-local-docker', executionConfig: original, runtimeId: 'old-runtime', modelId: 'provider/model', adminPort: 1,
-  } }
-  await assert.rejects(backend.runAgent(handle, { platform: 'pi-agent', input: 'fix it' }, { async persist() {} }), /HTTP 500/)
-  assert.equal(exportCalls, 1)
-  const persisted = JSON.parse(fs.readFileSync(path.join(directory, 'lease.json'), 'utf8'))
-  assert.equal(persisted.executionConfig.models['provider/model'].model, 'model')
 })
 
 test('partial prepare failure is cleaned through the persisted handle and cancellation survives restart', async () => {

@@ -234,6 +234,45 @@ function displayFieldText(row: DatasetCase, field: DatasetField): string {
   }, field.path), { format: field.format });
 }
 
+function HarborTaskTable({ cases, highlightedId }: { cases: DatasetCase[]; highlightedId: string }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  return (
+    <div className={styles.tableScroll}>
+      <table className={`${styles.dataTable} ${styles.harborTable}`}>
+        <thead>
+          <tr><th scope="col">任务标识</th><th scope="col">任务指令</th></tr>
+        </thead>
+        <tbody>
+          {cases.length === 0 && <tr><td colSpan={2}>暂无任务</td></tr>}
+          {cases.map(row => {
+            const expanded = expandedId === row.id;
+            const taskId = fieldText(row, 'externalCaseId');
+            const instructionId = `instruction-${row.id}`;
+            return (
+              <tr key={row.id} id={`case-${row.id}`} data-case-row={row.id}
+                data-highlighted={highlightedId === row.id}
+                onClick={() => setExpandedId(expanded ? null : row.id)}>
+                <td>
+                  <button type="button" className={styles.taskToggle}
+                    aria-expanded={expanded} aria-controls={instructionId}
+                    aria-label={`${expanded ? '收起' : '展开'} ${taskId} 的任务指令`}>
+                    {taskId}
+                  </button>
+                </td>
+                <td>
+                  <div id={instructionId} className={expanded ? styles.fullInstruction : styles.cellText}>
+                    {expanded ? row.input : shorten(row.input, 160)}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function DatasetItemsPage() {
   const params = useParams();
   const router = useRouter();
@@ -734,6 +773,7 @@ export default function DatasetItemsPage() {
   const isTraj = dataset.datasetKind === 'trajectory';
   const isReliability = dataset.datasetKind === 'reliability';
   const isBenchmark = dataset.datasetKind === 'benchmark';
+  const isHarbor = isBenchmark && dataset.benchmark?.adapterKey === 'harbor';
   const selectedTab = isReliability ? activeTab : 'items';
   const catalogDraftKey = evaluatorCatalogFieldKeyFromLabel(fieldDraft.label);
 
@@ -877,7 +917,9 @@ export default function DatasetItemsPage() {
             </div>}
           </div>
 
-          {selectedTab === 'items' ? <div className={styles.tableScroll}>
+          {isHarbor ? (
+            <HarborTaskTable key={dataset.id} cases={dataset.cases} highlightedId={highlightActive ? highlightCaseId : ''} />
+          ) : selectedTab === 'items' ? <div className={styles.tableScroll}>
             <table className={`${styles.dataTable} ${styles.itemsTable}`}>
               <thead>
                 <tr>

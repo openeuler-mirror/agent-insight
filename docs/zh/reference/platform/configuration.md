@@ -5,7 +5,7 @@ keywords: ["Agent Insight", "运行配置", "环境变量", "数据库"]
 changefreq: "monthly"
 ---
 
-本页集中说明平台运行目录、端口、数据库与常用配置入口。各独立客户端和 Evaluator 是不同进程，平台的 `.env` 不会自动应用到它们。完整候选项以所安装版本随附的 `.env.example` 为准；不要把历史文档中的变量直接复制到当前部署。
+本页集中说明平台运行目录、端口、数据库与常用配置入口。各客户端进程分别读取自己的配置。完整候选项以所安装版本随附的 `.env.example` 为准；不要把历史文档中的变量直接复制到当前部署。
 
 ## 配置文件与优先级
 
@@ -28,7 +28,7 @@ changefreq: "monthly"
 | `AGENT_INSIGHT_CONFIG_DIR` | Benchmark 配置目录；空值使用安装目录的 `config/benchmark/` | 指定时使用绝对路径；不是平台运行根，也不替代运行根 `.env` |
 | `NEXT_PUBLIC_URL_PREFIX` | 前端 URL 前缀 | 修改后须重新构建。源码启动使用构建产物中的前缀探测页面是否就绪。 |
 
-旧 `AGENT_INSIGHT_DATA_DIR` 已移除，应改名为 `AGENT_INSIGHT_HOME` 并保留原根路径。旧通用 `PORT` 已移除，按进程改用平台或 Evaluator 专用端口变量。
+旧 `AGENT_INSIGHT_DATA_DIR` 已移除，应改名为 `AGENT_INSIGHT_HOME` 并保留原根路径。平台端口使用 `AGENT_INSIGHT_PORT`。
 
 ## 模型与客户端
 
@@ -51,14 +51,11 @@ changefreq: "monthly"
 
 | 配置 | 范围 | 生效方式 |
 | --- | --- | --- |
-| `AGENT_INSIGHT_EVALUATOR_PORT` | Evaluator 端口或部署脚本的宿主机映射端口，默认 `3001` | 独立服务配置；Docker 的容器内监听端口需按对应部署文件核对，不能直接等同宿主机端口 |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL` | 平台连接独立 Evaluator 的基础地址，默认空 | 平台启动兜底配置；本机示例 `http://127.0.0.1:3001` |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP` | 是否允许非回环 HTTP，默认 `true` | 依赖部署网络隔离；设为 `false` 时非回环地址要求 HTTPS |
-| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | 旧版本地执行器回调地址覆盖，默认空 | 默认从请求地址推导；不要用于替代独立 Evaluator 地址 |
-| `data/config/benchmark-evaluator.env` | 平台运行根下的上述三项评测连接配置 | 可在运行后热更新，无需重启平台 |
+| `evaluator.yaml` / `evaluator.local.yaml` | 平台处理客户端回传的 Harbor Trial 结果 | `maxConcurrency` 默认 1，限制平台同时校验并入库的结果数。每用户上限可通过 `platform.local.yaml` 的 `benchmarks.scheduling.maxEvaluationConcurrencyPerUser` 设置 |
+| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | 客户端执行回传所用的平台地址覆盖 | 为空时从实验请求地址推导 |
 | `platform.yaml` / `platform.local.yaml` | Benchmark 配置目录中的默认业务配置与本机覆盖 | 数据来源、自动导入等以此配置为准，详见 Benchmark 部署指南 |
 
-SWE-bench 和 ZSoft 的自动导入可分别通过对应 `dataset.autoImport` 配置关闭。旧数据来源环境变量不应替代当前 YAML 配置。服务启动、依赖与联通检查见[Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)。
+`platform.yaml` 默认启用 SWE-bench Verified 自动导入。`bash scripts/start.sh` 会导入 `benchmarks.datasets` 中设置 `autoImport: true` 的 Harbor 题集。`platform.local.yaml` 中的 `benchmarks.datasets` 会替换整个默认列表。若本机覆盖文件只包含旧的 SWE-bench 配置，可移除该覆盖段以使用默认值。`hub` 指定 Harbor Hub 题集，可附加 `@ref` 固定版本。也可用 `source` 指向本地任务目录。Hub 来源需要平台主机安装 Harbor CLI，首次下载后重启直接使用已导入的快照。显示名称 `name` 按需填写。相对路径以当前 Benchmark 配置目录为基准。[SWE-bench 部署指南](../../how-to/evaluation/benchmarks/deploy-swe-bench.md) · [Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)
 
 ## 运维入口
 
@@ -69,3 +66,5 @@ SWE-bench 和 ZSoft 的自动导入可分别通过对应 `dataset.autoImport` �
 本页未穷举所有采集器、性能与诊断参数；应使用对应功能指南以及当前安装版本的配置模板，不要把未列出解释为已废弃。
 
 [English](../../../en/reference/platform/configuration.md)
+
+升级前，如本机的 `platform.local.yaml` 或 `evaluator.local.yaml` 配置了 `benchmarks.zsoft-l1`，请移除该配置段。ZSoft 旧接入已下线。

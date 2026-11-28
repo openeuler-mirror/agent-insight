@@ -13,7 +13,7 @@ function harness({step=2,traceMode='generate',isBenchmarkDataset=false,environme
  const ticks:Array<()=>void>=[],focus=new Set<()=>void>();let reads=0,cleared=0;
  const window={setInterval:(cb:()=>void,ms:number)=>{assert.equal(ms,10000);ticks.push(cb);return 1;},clearInterval:()=>{cleared++;},addEventListener:(event:string,cb:()=>void)=>{assert.equal(event,'focus');focus.add(cb);},removeEventListener:(_event:string,cb:()=>void)=>{focus.delete(cb);}};
  const refreshAgents=async()=>{reads++;return [];};
- const run=new Function('window','user','environmentBusy','step','isBenchmarkDataset','traceMode','refreshAgents',`${compiled}\nreturn effect;`)(window,user,environmentBusy,step,isBenchmarkDataset,traceMode,refreshAgents);
+ const run=new Function('window','user','environmentBusy','step','benchmarkCheckKey','traceMode','refreshAgents',`${compiled}\nreturn effect;`)(window,user,environmentBusy,step,isBenchmarkDataset ? 'benchmark-agent' : '',traceMode,refreshAgents);
  const cleanup=run();return {ticks,focus,cleanup,state:()=>({reads,cleared})};
 }
 for(const isBenchmarkDataset of [false,true])test(`生成 Trace 第 2 步持续刷新真实能力（Benchmark=${isBenchmarkDataset}）`,()=>{
@@ -68,4 +68,16 @@ test('未登录或刷新失败时不覆盖现有目标',async()=>{
  assert.deepEqual(await anonymous.refreshAgents(),[]);assert.equal(anonymous.state.reads,0);
  const failed=refreshHarness({fetchImpl:async()=>({ok:false,json:async()=>({})})});
  await assert.rejects(failed.refreshAgents(),/Agent 列表刷新失败/);assert.equal(failed.state.agents,null);
+});
+
+test('重新检查成功后，较早的请求失败不会覆盖新结果', async () => {
+ const pending: Array<(response: AgentListResponse) => void> = [];
+ const h = refreshHarness({ fetchImpl: () => new Promise(resolve => pending.push(resolve)) });
+ const first = h.refreshAgents();
+ const second = h.refreshAgents();
+ pending[1]({ ok: true, json: async () => ({ agents: [{ name: 'current' }] }) });
+ await second;
+ pending[0]({ ok: false, json: async () => ({}) });
+ await assert.rejects(first);
+ assert.deepEqual(h.state.agents, [{ name: 'current' }]);
 });

@@ -1,0 +1,673 @@
+"""Import original Harbor Tasks, run client Trials and receive their results."""
+import argparse
+import base64
+import io
+import zipfile
+import hashlib
+import json
+import os
+import math
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+import uuid
+from urllib.parse import urlsplit
+
+if __package__:
+    from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, read_only_mount
+    from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+else:
+    from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, read_only_mount
+    from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, value):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, allow_nan=False)
+
+
+def identifier(value):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
+        raise ValueError("Invalid identifier")
+    return value
+
+
+def task_identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?:/[A-Za-z0-9][A-Za-z0-9_.-]{0,127})?", value
+    ):
+        raise ValueError("Invalid Task identifier")
+    return value
+
+
+def task_directory(value):
+    name = task_identifier(value)
+    return "_" + hashlib.sha256(name.encode()).hexdigest() if "/" in name else name
+
+
+def tree_digest(root):
+    entries = []
+    for path in sorted(root.rglob("*")):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"Unsupported file in Harbor package: {path.name}")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        entries.append([path.relative_to(root).as_posix(), bool(mode & 0o111), digest])
+    return hashlib.sha256(json.dumps(entries, separators=(",", ":")).encode()).hexdigest()
+
+
+def import_dataset(source, store):
+    source = source.resolve(strict=True)
+    if store.is_relative_to(source):
+        raise ValueError("Platform storage must be outside the source directory")
+    if (source / "dataset.toml").is_file():
+        raise ValueError("This import accepts a directory of single-step Tasks; dataset.toml selection and metrics are unsupported")
+    packages = store / "datasets"
+    packages.mkdir(parents=True, exist_ok=True)
+    candidates = [source] if (source / "task.toml").is_file() else sorted(
+        p for p in source.iterdir() if (p / "task.toml").is_file()
+    )
+    if not candidates:
+        raise ValueError("No Harbor tasks found")
+    cases = []
+    with tempfile.TemporaryDirectory(dir=packages) as staging:
+        snapshot = Path(staging) / "tasks"
+        for task in candidates:
+            if task.is_symlink() or (task / "task.toml").is_symlink():
+                raise ValueError("Linked task directory")
+            config = tomllib.loads((task / "task.toml").read_text())
+            name = task_identifier(config.get("task", {}).get("name", task.name))
+            directory = task_directory(name)
+            target = snapshot / directory
+            if target.exists():
+                raise ValueError(f"Duplicate Task identifier in dataset: {name}")
+            shutil.copytree(task, target, symlinks=True)
+            # Hash the copy and reject links before publishing or exposing its contents.
+            tree_digest(target)
+            instruction = (target / "instruction.md").read_text()
+            if not instruction.strip():
+                raise ValueError(f"{name}: empty Harbor task instruction")
+            metrics = config.get("metadata", {}).get("insight", {}).get("metrics")
+            cases.append({"taskId": name, "input": instruction,
+                          **({"metricDefinitions": metrics} if metrics is not None else {})})
+        version = tree_digest(snapshot)
+        destination = packages / version
+        try:
+            snapshot.rename(destination)
+        except OSError:
+            if not destination.is_dir() or tree_digest(destination) != version:
+                raise
+    cases.sort(key=lambda case: case["taskId"])
+    return {"datasetVersion": version, "sourceSha256": version, "caseCount": len(cases), "cases": cases}
+
+
+def task_path(store, version, name):
+    if not re.fullmatch("[0-9a-f]{64}", version):
+        raise ValueError("Invalid dataset version")
+    root = store / "datasets" / version
+    if tree_digest(root) != version:
+        raise ValueError("Dataset contents differ from imported version")
+    return (root / task_directory(name)).resolve(strict=True)
+
+
+def completed_result(trial):
+    result = read_json(trial / "result.json")
+    if result.get("exception_info") or not result.get("finished_at"):
+        problem = result.get("exception_info") or {}
+        if problem.get("exception_message") == "INSIGHT_HARBOR_BRIDGE_DISCONNECTED":
+            raise ValueError("本机 OpenCode 与 Harbor 沙箱的桥接已断开，本题会话已停止")
+        message = problem.get("exception_message") or ""
+        if message.startswith(("OpenCode 挂载检查失败：", "挂载的 OpenCode 无法在题目沙箱运行",
+                               "所选企业 Agent 与 Benchmark 工具桥的绑定不一致")):
+            raise ValueError(message[:512])
+        raise ValueError(f"Harbor trial incomplete: {problem.get('exception_type', trial.name)}")
+    return result
+
+
+def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None):
+    task = task_path(store, version, name)
+    run_id = identifier(run_id) if run_id else str(uuid.uuid4())
+    request = {"runId": run_id, "datasetVersion": version, "taskId": name,
+               "agent": identifier(agent), "model": model}
+    if hub:
+        request["hub"] = hub
+    public = outbox / run_id / task_directory(name)
+    shutil.copytree(task, public)
+    request["publicHash"] = tree_digest(public)
+    run = store / "runs" / run_id
+    run.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=run.parent) as staging:
+        candidate = Path(staging) / "run"
+        candidate.mkdir(mode=0o700)
+        write_json(candidate / "request.json", request)
+        try:
+            candidate.rename(run)
+        except OSError:
+            if not run.is_dir():
+                raise
+            existing = read_json(run / "request.json")
+            if hub and "hub" not in existing:
+                request.pop("hub")  # A retry must reproduce the previously issued bundle.
+            if existing != request:
+                raise ValueError("Run is already assigned to a different task or configuration")
+    write_json(public.parent / "request.json", request)
+    return request
+
+
+def checked_answer_request(request_dir):
+    request = read_json(request_dir / "request.json")
+    identifier(request["runId"])
+    name = task_identifier(request["taskId"])
+    public = request_dir / task_directory(name)
+    if tree_digest(public) != request["publicHash"]:
+        raise ValueError("Task checksum does not match dispatch")
+    return request, public
+
+
+def xiaoo_model_config():
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    path = Path(os.environ.get("XIAOO_CONFIG") or config_home / "xiaoo" / "config.toml").expanduser()
+    try:
+        with path.open("rb") as stream:
+            config = tomllib.load(stream).get("llm", {})
+    except (OSError, ValueError):
+        raise ValueError("无法读取客户端的 xiaoO 模型配置，请检查 config.toml") from None
+    if not isinstance(config, dict):
+        raise ValueError("客户端 xiaoO 配置的 [llm] 无效")
+    provider, model = (config.get(field) for field in ("provider", "model"))
+    if not isinstance(provider, str) or not isinstance(model, str):
+        raise ValueError("请在客户端 xiaoO 配置的 [llm] 中指定 provider 和 model")
+    provider, model = provider.strip(), model.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", provider) or not re.fullmatch(r"\S+", model):
+        raise ValueError("请在客户端 xiaoO 配置的 [llm] 中指定 provider 和 model")
+    return f"{provider}/{model}", config
+
+
+def xiaoo_host_model_env(model):
+    configured, config = xiaoo_model_config()
+    if model != configured:
+        raise ValueError("客户端的 xiaoO 模型已变更，请刷新后重新选择")
+    key_name = config.get("api_key_env")
+    if key_name is not None and (not isinstance(key_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_name)):
+        raise ValueError("xiaoO [llm].api_key_env 必须是环境变量名")
+    key = os.environ.get(key_name, "") if key_name else ""
+    if key_name and not key.strip():
+        raise ValueError("执行客户端进程缺少 xiaoO [llm].api_key_env 指定的密钥")
+    base_url = config.get("api_base") or ""
+    if base_url:
+        endpoint = urlsplit(base_url) if isinstance(base_url, str) else None
+        if not endpoint or endpoint.scheme not in ("http", "https") or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.fragment:
+            raise ValueError("xiaoO [llm].api_base 必须为有效的 HTTP(S) 地址")
+    return {
+        "INSIGHT_HARBOR_MODEL_CONFIG": json.dumps({"agent": XIAOO_AGENT, "model": model}),
+        "INSIGHT_HARBOR_MODEL_BASE_URL": base_url,
+        "INSIGHT_HARBOR_MODEL_API_KEY": key,
+    }
+
+
+def legacy_index_environment():
+    home = Path(os.environ.get("AGENT_INSIGHT_HOME", "~/.agent-insight")).expanduser()
+    config_path = home / "client" / "harbor-verifier.json"
+    try:
+        config = read_json(config_path)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(config, dict):
+        raise ValueError("Harbor Verifier configuration must be a JSON object")
+    if "pypiIndexUrl" not in config:
+        return {}
+    index = config["pypiIndexUrl"]
+    if not isinstance(index, str) or any(c.isspace() for c in index):
+        raise ValueError("pypiIndexUrl must be an HTTP(S) package index URL without credentials")
+    url = urlsplit(index)
+    if url.scheme not in ("http", "https") or not url.hostname or "@" in url.netloc or url.query or url.fragment:
+        raise ValueError("pypiIndexUrl must be an HTTP(S) package index URL without credentials")
+    return {"PIP_INDEX_URL": index, "UV_DEFAULT_INDEX": index}
+
+
+def mirror_settings(hub):
+    loader = Path(__file__).resolve().parents[2] / "packages/project-config/benchmark-mirrors.cjs"
+    settings = json.loads(subprocess.check_output(["node", str(loader), hub or ""], text=True))
+    if settings["legacyIndex"]:
+        settings["env"].update(legacy_index_environment())
+    return settings
+
+
+SWE_IMAGE = re.compile(r"swebench/sweb\.eval\.x86_64\.([a-z0-9_.-]+_1776_[a-z0-9_.-]+):latest")
+
+
+def prepare_swe_base(task, repositories):
+    if not repositories:
+        return None
+    directory = task / "environment"
+    configured = os.environ.get("DOCKER_DEFAULT_PLATFORM")
+    if configured and configured != "linux/amd64":
+        return None
+    context = os.environ.get("DOCKER_CONTEXT")
+    endpoint = (os.environ.get("DOCKER_HOST") if not context else None) or docker_output(
+        "context", "inspect", "--format", "{{.Endpoints.docker.Host}}",
+    )
+    if not endpoint.startswith("unix://") or any(directory.glob("*compose*.y*ml")):
+        return None
+
+    config = tomllib.loads((task / "task.toml").read_text()).get("environment", {})
+    if config.get("os", "linux") != "linux":
+        return None
+    sources = [config["docker_image"]] if config.get("docker_image") else []
+    dockerfile = directory / "Dockerfile"
+    if not sources and dockerfile.is_file():
+        declarations = re.findall(r"^\s*FROM[ \t]+([^\r\n]+)", dockerfile.read_text(), re.MULTILINE | re.IGNORECASE)
+        if len(declarations) == 1:
+            sources = declarations[0].split()[:1]
+    if not sources or not (match := SWE_IMAGE.fullmatch(sources[0])):
+        return None
+
+    source = match[0]
+    instance = match[1].replace("_1776_", "__", 1)
+    inspect = ("image", "inspect", "--format", "{{.Os}}/{{.Architecture}} {{.Id}}")
+    target = "linux/amd64"
+    cached = docker_output(*inspect, source)
+    if cached.startswith(f"{target} "):
+        print(f"[Harbor image] local {source} {cached}", file=sys.stderr)
+        return target
+    for repository in repositories:
+        candidate = f"{repository}:{instance}"
+        if not docker_output("pull", f"--platform={target}", "--", candidate, timeout=55):
+            continue
+        metadata = docker_output(*inspect, candidate).split()
+        if len(metadata) == 2 and metadata[0] == target:
+            try:
+                subprocess.run(["docker", "tag", metadata[1], source], check=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            print(f"[Harbor image] {candidate} -> {source} {metadata[1]}", file=sys.stderr)
+            return target
+    print(f"[Harbor image] upstream {source}", file=sys.stderr)
+    return target
+
+
+def trial_mirror_arguments(settings, task, harness_args):
+    env = settings["env"].copy()
+    dataset = settings["dataset"]
+    args = list(harness_args)
+    if template := dataset.get("githubRawTemplate"):
+        target = "/opt/insight-swe-raw"
+        mount = read_only_mount(Path(__file__).resolve().parent / "swe_raw", target)
+        if "--mounts" in args:
+            idx = args.index("--mounts") + 1
+            args[idx] = json.dumps([*json.loads(args[idx]), mount])
+        else:
+            args.extend(["--mounts", json.dumps([mount])])
+        verifier = tomllib.loads((task / "task.toml").read_text()).get("verifier", {})
+        original = verifier.get("env", {}).get("PYTHONPATH")
+        env.update(INSIGHT_SWE_RAW_TEMPLATE=template, PYTHONPATH=f"{target}:{original}" if original else target)
+    for key, value in env.items():
+        args.extend(["--ve", f"{key}={value}"])
+    return args
+
+
+def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_args=(), model_env=None,
+           mounted=False, prepared=None):
+    request, public = checked_answer_request(request_dir)
+    run_id = request["runId"]
+    name = request["taskId"]
+    run = client_dir / run_id
+    run.mkdir(parents=True, mode=0o700)
+    agent = identifier(request["agent"])
+    native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
+    agent_spec = CUSTOM_AGENTS.get(agent, agent)
+    if native_agent:
+        agent_spec = OPENCODE_MOUNTED_IMPORT if mounted else "opencode_host:OpenCodeHost"
+    args = ["harbor", "run", "-p", str(public.resolve()), "-a", agent_spec,
+            "-m", request["model"], "--jobs-dir", str(run), "--job-name", "job"]
+    if prepared is None:
+        settings = mirror_settings(request.get("hub"))
+        image_platform = prepare_swe_base(public, settings["dataset"].get("dockerImageRepositories"))
+    else:
+        settings, image_platform = prepared
+    model_env = model_env or os.environ
+    if config := model_env.get("INSIGHT_HARBOR_MODEL_CONFIG"):
+        selection = json.loads(config)
+        if selection["agent"] != agent or selection["model"] != request["model"]:
+            raise ValueError("Host connection does not match dispatched Agent and model")
+        args.append("--skip-model-parsing-and-provider-mapping")
+        base_url = model_env.get("INSIGHT_HARBOR_MODEL_BASE_URL")
+        api_key_name = "INSIGHT_HARBOR_MODEL_API_KEY" if model_env.get("INSIGHT_HARBOR_MODEL_API_KEY") else None
+        if api_format := selection.get("apiFormat"):
+            args.extend(["--api-format", api_format])
+    if native_agent:
+        if not model_env.get("INSIGHT_HARBOR_OPENCODE") or not config:
+            raise ValueError("Local OpenCode runtime and model configuration are required")
+        args.extend(["--ak", f"native_agent={native_agent}"])
+    if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
+        args.extend(["--api-key-name", api_key_name])
+    if base_url and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
+        args.extend(["--base-url", base_url])
+    args.extend(trial_mirror_arguments(settings, public, harness_args))
+    env = None
+    if native_agent or agent in CUSTOM_AGENTS:
+        python_path = os.environ.get("PYTHONPATH")
+        module_path = str(Path(__file__).resolve().parent)
+        env = {**os.environ, **model_env, "PYTHONPATH": os.pathsep.join(filter(None, (module_path, python_path)))}
+    if image_platform:
+        env = {**(env or os.environ), "DOCKER_DEFAULT_PLATFORM": image_platform}
+    execution = subprocess.run(args, env=env)
+    trials = list((run / "job").glob("*/result.json"))
+    trace_name = {XIAOO_AGENT: "xiaoo-trace.otlp.json", "jiuwenswarm": "jiuwen-trace.otlp.json"}.get(agent)
+    if trace_name and len(trials) == 1:
+        native_trace = trials[0].parent / "agent" / trace_name
+        try:
+            if native_trace.is_file() and not native_trace.is_symlink() and native_trace.stat().st_size <= 32 * 1024 * 1024:
+                shutil.copy2(native_trace, run / trace_name)
+        except OSError as exc:
+            print(f"Could not collect {agent} Trace: {exc}", file=sys.stderr)
+    if settings["dataset"].get("githubRawTemplate") and any(
+        marker.is_file() for trial in trials for marker in (trial.parent / "verifier").glob("insight-raw-failure-*")
+    ):
+        raise ValueError("SWE-bench Verifier 无法从镜像和上游下载依赖，详见 Verifier 日志")
+    execution.check_returncode()
+    if len(trials) != 1:
+        raise ValueError(f"{run_id}: expected one completed trial")
+    trial = trials[0].parent
+    result = completed_result(trial)
+    if result["task_name"] != name or not (result.get("agent_execution") or {}).get("finished_at"):
+        raise ValueError(f"{run_id}: missing completed agent execution for {name}")
+    if agent == JIUWEN_ENTERPRISE_AGENT:
+        reference = trial / "agent" / "enterprise-session.json"
+        try:
+            if reference.is_file() and not reference.is_symlink() and reference.stat().st_size <= 1024:
+                shutil.copyfile(reference, run / reference.name)
+        except OSError:
+            print("Could not collect enterprise Trace reference", file=sys.stderr)
+    archive = run / "submission"
+    archive.mkdir()
+    trial_rewards(result)
+    for folder in ("artifacts", "verifier"):
+        if (trial / folder).is_dir():
+            shutil.copytree(trial / folder, archive / folder, symlinks=True)
+    shutil.copy2(trial / "result.json", archive / "result.json")
+    trajectory = trial / "agent/trajectory.json"
+    if trajectory.is_file() and not trajectory.is_symlink():
+        shutil.copy2(trajectory, archive / "trajectory.json")
+    receipt = {**request, "trialId": result["id"], "submissionHash": tree_digest(archive)}
+    if mounted:
+        inventory = trial / "agent/opencode-runtime.json"
+        if not inventory.is_file() or inventory.is_symlink() or inventory.stat().st_size > 64 * 1024:
+            raise ValueError("OpenCode 挂载检查失败：工具清单缺失或超过大小限制")
+        report = read_json(inventory)
+        receipt["harness"] = {
+            "version": result["agent_info"]["version"],
+            "binarySource": result["config"]["agent"]["kwargs"]["binary_source"],
+            "tools": report["tools"],
+            "plugins": report["plugins"],
+            "mcp": report["mcp"],
+        }
+    write_json(run / "run.json", receipt)
+    return receipt
+
+
+def matches_agent(result, request):
+    config = result["config"]["agent"]
+    if config["model_name"] != request["model"]:
+        return False
+    name, import_path = config.get("name"), config.get("import_path")
+    dispatched_agent = request["agent"]
+    if dispatched_agent.startswith("opencode-host."):
+        native_agent = dispatched_agent.removeprefix("opencode-host.")
+        identity = (result.get("agent_info") or {}).get("name")
+        custom = {"opencode-host": "opencode_host:OpenCodeHost", "opencode-mounted": OPENCODE_MOUNTED_IMPORT}.get(identity)
+        return bool(custom and config.get("kwargs", {}).get("native_agent") == native_agent and (
+            (name == custom and not import_path) or (import_path == custom and name in (None, identity))
+        ))
+    custom_import = CUSTOM_AGENTS.get(dispatched_agent)
+    if not custom_import:
+        return name == request["agent"] and not import_path
+    # Harbor can record a custom class in either field, depending on the CLI version.
+    known_adapter = (name == custom_import and not import_path) or (
+        import_path == custom_import and name in (None, dispatched_agent)
+    )
+    return known_adapter and (result.get("agent_info") or {}).get("name") == dispatched_agent
+
+
+def trial_rewards(result):
+    rewards = (result.get("verifier_result") or {}).get("rewards")
+    if not isinstance(rewards, dict) or not rewards or not all(
+        type(value) in (int, float) and math.isfinite(value) for value in rewards.values()
+    ):
+        raise ValueError("Harbor Trial did not return numeric verifier rewards")
+    return rewards
+
+
+def receive(store, run_id, client_run):
+    run = store / "runs" / identifier(run_id)
+    request = read_json(run / "request.json")
+    receipt = read_json(client_run / "run.json")
+    if any(receipt.get(k) != v for k, v in request.items()):
+        raise ValueError("Client receipt does not match dispatch")
+    destination = run / "received"
+    with tempfile.TemporaryDirectory(dir=run) as tmp:
+        staged = Path(tmp) / "received"
+        staged.mkdir()
+        archive = staged / "submission"
+        shutil.copytree(client_run / "submission", archive, symlinks=True)
+        if tree_digest(archive) != receipt["submissionHash"]:
+            raise ValueError("Submission checksum mismatch")
+        result = completed_result(archive)
+        if {p.name for p in archive.iterdir()} - {"result.json", "artifacts", "verifier", "trajectory.json"}:
+            raise ValueError("Unexpected source trial file")
+        if (result["id"] != receipt["trialId"] or result["task_name"] != request["taskId"]
+                or not matches_agent(result, request)
+                or not (result.get("agent_execution") or {}).get("finished_at")):
+            raise ValueError("Unexpected source trial, agent or artifact configuration")
+        rewards = trial_rewards(result)
+        write_json(staged / "run.json", receipt)
+        try:
+            staged.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise
+            if read_json(destination / "run.json") != receipt:
+                raise ValueError("A different submission was already received for this run")
+    return {**receipt, "rewards": rewards}
+
+
+def archive_tree(directory, limit):
+    buffer = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(directory.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("Linked archive member")
+            if path.is_dir():
+                member = zipfile.ZipInfo(path.relative_to(directory).as_posix() + "/")
+                member.external_attr = (path.stat().st_mode & 0o777) << 16
+                archive.writestr(member, b"")
+            elif path.is_file():
+                total += path.stat().st_size
+                if total > limit:
+                    raise ValueError("Harbor transfer exceeds size limit")
+                member = zipfile.ZipInfo(path.relative_to(directory).as_posix())
+                member.compress_type = zipfile.ZIP_DEFLATED
+                member.external_attr = (path.stat().st_mode & 0o777) << 16
+                with path.open("rb") as source, archive.open(member, "w") as destination:
+                    shutil.copyfileobj(source, destination)
+    return buffer.getvalue()
+
+
+def restore_archive(payload, directory, limit, *, preserve_modes=False):
+    if len(payload) > limit:
+        raise ValueError("Harbor transfer exceeds size limit")
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 10000 or sum(item.file_size for item in entries) > limit:
+            raise ValueError("Harbor transfer exceeds extraction limit")
+        directories = []
+        for entry in entries:
+            member = Path(entry.filename)
+            if member.is_absolute() or ".." in member.parts or not member.parts:
+                raise ValueError("Invalid archive path")
+            path = directory / member
+            mode = (entry.external_attr >> 16) & 0o777
+            if entry.is_dir():
+                if preserve_modes:
+                    directories.append((path, mode))
+                path.mkdir(parents=True, exist_ok=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as src, path.open("xb") as dest:
+                shutil.copyfileobj(src, dest)
+            path.chmod(mode if preserve_modes else (0o700 if mode & 0o111 else 0o600))
+        for path, mode in reversed(directories):
+            path.chmod(mode)
+
+
+def dispatch_bundle(store, version, task, agent, model, run_id, hub=None):
+    with tempfile.TemporaryDirectory() as staging:
+        outbox = Path(staging)
+        dispatch(store, version, task, agent, model, outbox, run_id, hub)
+        data = archive_tree(outbox / run_id, 8 * 1024 * 1024)
+        if len(data) > 640 * 1024:
+            raise ValueError("Task exceeds the client command size limit")
+        result = {"bundle": base64.b64encode(data).decode("ascii")}
+        if agent.startswith("opencode-host."):
+            instruction = (outbox / run_id / task_directory(task) / "instruction.md").read_text(encoding="utf-8")
+            if command := COMMAND_PROMPT.match(instruction.lstrip()):
+                result["opencodeCommand"] = f"/{command[1]}"
+        return result
+
+
+def stage_answer_bundle(bundle, work, run_id):
+    source = work / "request"
+    restore_archive(bundle.read_bytes(), source, 8 * 1024 * 1024, preserve_modes=True)
+    if read_json(source / "request.json")["runId"] != run_id:
+        raise ValueError("Unexpected dispatched Run")
+    return source
+
+
+def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None):
+    source = stage_answer_bundle(bundle, work, run_id)
+    request, task = checked_answer_request(source)
+    settings = mirror_settings(request.get("hub"))
+    image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"))
+    platform_options = {"image_platform": image_platform} if image_platform else {}
+    if opencode_config:
+        local = read_json(opencode_config)
+        if request["agent"] != f'opencode-host.{local["agent"]}':
+            raise ValueError("挂载的 OpenCode Agent 与派题不一致")
+        prepared_profile = work / "opencode-profile"
+        instruction = (task / "instruction.md").read_text(encoding="utf-8")
+        stage_opencode_profile(local, prepared_profile, instruction)
+        args = mounted_opencode_arguments(cache, task, local, prepared_profile, **platform_options)
+    else:
+        args = harness_arguments(cache, task, request["agent"], **platform_options)
+    write_json(work / "harness.json", args)
+    write_json(work / "mirrors.json", [settings, image_platform])
+
+
+def answer_bundle(bundle, work, run_id, prepared=False, use_host_xiaoo_model=False):
+    source = work / "request" if prepared else stage_answer_bundle(bundle, work, run_id)
+    request = read_json(source / "request.json")
+    if request["runId"] != run_id:
+        raise ValueError("Unexpected dispatched Run")
+    harness_args = read_json(work / "harness.json") if prepared else []
+    receipt = answer(
+        source, work / "client", os.environ.get("HARBOR_MODEL_API_KEY_NAME"),
+        os.environ.get("HARBOR_MODEL_BASE_URL"), harness_args,
+        xiaoo_host_model_env(request["model"]) if use_host_xiaoo_model and request["agent"] == XIAOO_AGENT else None,
+        mounted=prepared and (work / "opencode-profile").is_dir(),
+        prepared=read_json(work / "mirrors.json") if prepared and (work / "mirrors.json").is_file() else None,
+    )
+    run = work / "client" / run_id
+    with tempfile.TemporaryDirectory(dir=work) as staging:
+        transfer = Path(staging)
+        shutil.copyfile(run / "run.json", transfer / "run.json")
+        shutil.copytree(run / "submission", transfer / "submission", symlinks=True)
+        (work / "answer.zip").write_bytes(archive_tree(transfer, 32 * 1024 * 1024))
+    return receipt
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--store", type=Path, help="Private platform data directory")
+    commands = cli.add_subparsers(dest="command", required=True)
+    commands.add_parser("xiaoo-model")
+    importer = commands.add_parser("import")
+    importer.add_argument("source", type=Path)
+    runner = commands.add_parser("dispatch")
+    runner.add_argument("--outbox", required=True, type=Path)
+    for key in ("dataset-version", "task", "agent", "model"):
+        runner.add_argument("--" + key, required=True)
+    client = commands.add_parser("answer")
+    client.add_argument("request_dir", type=Path)
+    client.add_argument("--client-dir", required=True, type=Path)
+    client.add_argument("--api-key-name")
+    client.add_argument("--base-url")
+    client.add_argument("--harness-cache", type=Path)
+    receiver = commands.add_parser("receive")
+    receiver.add_argument("run_id")
+    receiver.add_argument("client_run", type=Path)
+    bundle = commands.add_parser("dispatch-bundle")
+    for key in ("dataset-version", "task", "agent", "model", "run-id"):
+        bundle.add_argument("--" + key, required=True)
+    runner.add_argument("--hub")
+    bundle.add_argument("--hub")
+    prepare_bundle = commands.add_parser("prepare-answer")
+    client_bundle = commands.add_parser("answer-bundle")
+    for command in (prepare_bundle, client_bundle):
+        command.add_argument("bundle", type=Path)
+        command.add_argument("work", type=Path)
+        command.add_argument("run_id")
+    prepare_bundle.add_argument("--harness-cache", required=True, type=Path)
+    prepare_bundle.add_argument("--opencode-config", type=Path)
+    client_bundle.add_argument("--prepared", action="store_true")
+    client_bundle.add_argument("--use-host-xiaoo-model", action="store_true")
+    incoming = commands.add_parser("receive-bundle")
+    incoming.add_argument("bundle", type=Path)
+    incoming.add_argument("run_id")
+    args = cli.parse_args()
+    if args.command not in ("answer", "answer-bundle", "prepare-answer", "xiaoo-model") and not args.store:
+        cli.error("--store is required for platform operations")
+    store = args.store.resolve() if args.store else None
+    if args.command == "xiaoo-model":
+        outcome = {"model": xiaoo_model_config()[0]}
+    elif args.command == "import":
+        outcome = import_dataset(args.source, store)
+    elif args.command == "dispatch":
+        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub)
+    elif args.command == "dispatch-bundle":
+        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub)
+    elif args.command == "prepare-answer":
+        prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config)
+        return
+    elif args.command == "answer-bundle":
+        outcome = answer_bundle(args.bundle, args.work, args.run_id, args.prepared, args.use_host_xiaoo_model)
+    elif args.command == "receive-bundle":
+        with tempfile.TemporaryDirectory() as staging:
+            restore_archive(args.bundle.read_bytes(), Path(staging), 32 * 1024 * 1024)
+            outcome = receive(store, args.run_id, Path(staging))
+    elif args.command == "answer":
+        request, task = checked_answer_request(args.request_dir)
+        settings = mirror_settings(request.get("hub"))
+        image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"))
+        harness_args = harness_arguments(args.harness_cache, task, request["agent"], image_platform=image_platform)
+        outcome = answer(args.request_dir, args.client_dir.resolve(), args.api_key_name, args.base_url, harness_args,
+                         prepared=(settings, image_platform))
+    elif args.command == "receive":
+        outcome = receive(store, args.run_id, args.client_run)
+    print(json.dumps(outcome, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

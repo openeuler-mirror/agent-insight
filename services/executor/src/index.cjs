@@ -22,25 +22,13 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
-const { GitSourceWorkspace } = require('./git-source-workspace.cjs')
-const { ExecutionBackendRegistry, LocalExecutionBackend } = require('./execution-backend.cjs')
-const { validateExecution, bindingFor, executionCapabilities } = require('./execution-config.cjs')
 const { LocalRetention, SWEEP_INTERVAL } = require('./retention.cjs')
 const { loadProjectConfig } = require('./project-config.cjs')
-const { createGitSourcePolicies } = require('./source-policy-registry.cjs')
-const { PublicBundleWorkspaceProvider, SingleFileCollector, validatePublicBundleSpec } = require('./public-bundle.cjs')
-const { ZsoftTasksWorkspaceProvider, validateZsoftTasksSpec } = require('./zsoft-tasks.cjs')
-const runtimeOptions = require('./runtime-options.cjs')
+const { HarborExecutionBackend } = require('./harbor-backend.cjs')
 
 const DELIVERY_RETRY_STAGES = new Set(['complete_pending', 'upload_pending'])
 const DELIVERY_RETRY_BASE_MS = 5_000
 const DELIVERY_RETRY_MAX_MS = 5 * 60_000
-const GIT_FETCH_ATTEMPTS = 3
-const GIT_FETCH_TIMEOUT_MS = 2 * 60_000
-const GIT_FETCH_RETRY_BASE_MS = 1_000
-const GIT_FETCH_RETRY_JITTER_MS = 250
-const TRANSIENT_GIT_FETCH_ERROR = /(?:could not resolve host|failed to connect|couldn['’]?t connect|connection (?:timed out|reset|closed|refused)|operation timed out|failure when receiving data from the peer|recv failure|send failure|remote end hung up unexpectedly|unexpected disconnect|early eof|partial file|http\/2 (?:stream|protocol_error)|rpc failed;\s*curl\s+(?:6|7|18|28|35|52|55|56|92)\b|the requested url returned error:\s*(?:408|429|500|502|503|504)\b|tls connection was non-properly terminated|network is unreachable|temporary failure)/i
-
 class BenchmarkExecutorError extends Error {
   constructor(code, message, status = 422, retryable = false) {
     super(message)
@@ -179,37 +167,21 @@ function validateTaskEnvelope(task, runId) {
   if (!task.benchmark?.key || !task.task?.instruction || !task.task?.benchmarkPayload) {
     throw new BenchmarkExecutorError('TASK_SCHEMA_INVALID', '任务缺少 Benchmark 公开输入')
   }
-  if (task.workspace?.provider === 'zsoft-tasks') {
-    validateZsoftTasksSpec(task.workspace)
-  } else if (task.workspace?.provider === 'public-bundle') {
-    validatePublicBundleSpec(task.workspace)
-  } else if (task.workspace?.provider === 'git') {
-  if (!/^[0-9a-f]{40}$/i.test(String(task.workspace?.revision || ''))) {
-    throw new BenchmarkExecutorError('TASK_WORKSPACE_INVALID', 'Git 工作区契约不合法')
-  }
-  let repository
-  try {
-    repository = new URL(task.workspace.repository)
-  } catch {
-    throw new BenchmarkExecutorError('TASK_REPOSITORY_INVALID', '仓库地址不合法')
-  }
-  if (
-    repository.protocol !== 'https:'
-    || repository.hostname !== 'github.com'
-    || repository.username
-    || repository.password
-    || repository.search
-    || repository.hash
-  ) {
-    throw new BenchmarkExecutorError('TASK_REPOSITORY_INVALID', '仓库必须是 GitHub HTTPS 地址')
-  }
-  } else {
-    throw new BenchmarkExecutorError('TASK_WORKSPACE_INVALID', '工作区类型不受支持')
+  if (task.workspace?.provider !== 'harbor' || task.benchmark.key !== 'harbor'
+    || task.agentConfig?.platform !== 'harbor'
+    || !(['claude-code', 'opencode', 'opencode-v2', 'codex', 'xiaoo', 'jiuwenswarm', 'jiuwenswarm-enterprise'].includes(task.agentConfig.agent)
+      || /^opencode-host\.[A-Za-z0-9_.-]{1,114}$/.test(task.agentConfig.agent))
+    || (task.agentConfig.nativeAgent !== undefined && (task.agentConfig.agent !== 'jiuwenswarm-enterprise'
+      || typeof task.agentConfig.nativeAgent !== 'string' || !/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(task.agentConfig.nativeAgent)))
+    || !task.agentConfig.model || task.execution || task.agentConfig.agentOptions
+    || typeof task.workspace.bundle !== 'string' || !task.workspace.bundle.length
+    || task.workspace.bundle.length > 900000) {
+    throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', 'Harbor Task 配置无效')
   }
   if (
     task.policy?.workspaceWrite !== 'allow'
     || task.policy?.hiddenDataAccess !== 'deny'
-    || !['client-default', ...(task.execution ? ['deny'] : [])].includes(task.policy?.network)
+    || task.policy?.network !== 'client-default'
   ) {
     throw new BenchmarkExecutorError('POLICY_UNSUPPORTED', '当前执行器只支持 client-default 网络策略')
   }
@@ -224,9 +196,6 @@ function validateTaskEnvelope(task, runId) {
   ) {
     throw new BenchmarkExecutorError('TASK_SCHEMA_INVALID', '提交物或 Agent 配置不合法')
   }
-  let agentOptions
-  try { ({ agentOptions } = runtimeOptions.runtimeInvocationOptions(task.agentConfig.platform, task.agentConfig.agent, task.agentConfig.agentOptions)) }
-  catch (error) { throw new BenchmarkExecutorError(error.code || 'AGENT_OPTIONS_INVALID', error.message) }
   const artifactNames = new Set()
   for (const artifact of task.submission.requiredArtifacts) {
     if (
@@ -241,87 +210,7 @@ function validateTaskEnvelope(task, runId) {
     }
     artifactNames.add(artifact.name)
   }
-  if (task.execution) validateExecution(task.execution)
-  scanForbidden(task, agentOptions?.version === 2)
-}
-
-class CapabilityRegistry {
-  constructor(kind, entries = []) {
-    this.kind = kind
-    this.capabilities = new Map()
-    for (const [key, capability] of entries) this.register(key, capability)
-  }
-
-  register(key, capability) {
-    if (!/^[a-z0-9][a-z0-9._/-]{0,127}$/.test(String(key || ''))) {
-      throw new TypeError(`${this.kind} capability key is invalid`)
-    }
-    if (this.capabilities.has(key)) throw new TypeError(`duplicate ${this.kind} capability: ${key}`)
-    this.capabilities.set(key, capability)
-    return this
-  }
-
-  replace(entries = []) {
-    const capabilities = new Map()
-    for (const [key, capability] of entries) {
-      if (!/^[a-z0-9][a-z0-9._/-]{0,127}$/.test(String(key || ''))) {
-        throw new TypeError(`${this.kind} capability key is invalid`)
-      }
-      if (capabilities.has(key)) throw new TypeError(`duplicate ${this.kind} capability: ${key}`)
-      capabilities.set(key, capability)
-    }
-    this.capabilities = capabilities
-    return this
-  }
-
-  get(key) {
-    const capability = this.capabilities.get(key)
-    if (!capability) {
-      throw new BenchmarkExecutorError('EXECUTOR_CAPABILITY_MISSING', `执行器未注册 ${this.kind} 能力：${key}`)
-    }
-    return capability
-  }
-
-  keys() {
-    return [...this.capabilities.keys()]
-  }
-}
-
-class WorkspaceProviderRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('workspace', entries) }
-}
-
-class AgentRuntimeRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('agent-runtime', entries) }
-}
-
-class ArtifactCollectorRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('artifact-collector', entries) }
-}
-
-function buildExecutionPlan(task, registries) {
-  return {
-    workspace: task.workspace,
-    backend: registries.executionBackends?.get(task.execution?.profile.backendKey || 'local'),
-    workspaceProvider: task.execution ? null : registries.workspaceProviders.get(task.workspace.provider),
-    policy: task.policy,
-    agentRuntime: task.execution ? null : registries.agentRuntimes.get(task.agentConfig.platform),
-    agent: {
-      ...task.agentConfig,
-      input: task.task.instruction,
-      benchmarkKey: task.benchmark.key,
-      benchmarkPayload: task.task.benchmarkPayload,
-      workspace: task.workspace,
-      correlation: {
-        experimentId: task.context.experimentId,
-        caseRunId: task.context.runId,
-      },
-    },
-    artifacts: task.submission.requiredArtifacts.map((contract) => ({
-      contract,
-      collector: task.execution ? null : registries.collectors.get(contract.collector),
-    })),
-  }
+  scanForbidden(task, false)
 }
 
 async function atomicWriteJson(filePath, value) {
@@ -521,177 +410,6 @@ function runProcess(command, args, options = {}) {
   })
 }
 
-function isTransientGitFetchError(error) {
-  if (error?.timedOut === true || error?.code === 'PROCESS_TIMEOUT') return true
-  return TRANSIENT_GIT_FETCH_ERROR.test(
-    `${error?.stderr || ''}\n${error?.message || error || ''}`,
-  )
-}
-
-function wait(delayMs) {
-  return new Promise((resolve) => setTimeout(resolve, delayMs))
-}
-
-class GitWorkspaceProvider {
-  constructor(rootDir, processRunner = runProcess, options = {}) {
-    this.rootDir = rootDir
-    this.processRunner = processRunner
-    this.sourcePolicies = options.sourcePolicies || new Map()
-    this.sourceWorkspace = new GitSourceWorkspace({ run: processRunner, ErrorType: BenchmarkExecutorError, log: options.log })
-    const fetchAttempts = Number(options.fetchAttempts ?? GIT_FETCH_ATTEMPTS)
-    const fetchTimeoutMs = Number(options.fetchTimeoutMs ?? GIT_FETCH_TIMEOUT_MS)
-    const retryBaseMs = Number(options.retryBaseMs ?? GIT_FETCH_RETRY_BASE_MS)
-    const retryJitterMs = Number(options.retryJitterMs ?? GIT_FETCH_RETRY_JITTER_MS)
-    this.fetchAttempts = Number.isInteger(fetchAttempts)
-      ? Math.min(10, Math.max(1, fetchAttempts))
-      : GIT_FETCH_ATTEMPTS
-    this.fetchTimeoutMs = Number.isFinite(fetchTimeoutMs)
-      ? Math.max(1_000, fetchTimeoutMs)
-      : GIT_FETCH_TIMEOUT_MS
-    this.retryBaseMs = Number.isFinite(retryBaseMs) ? Math.max(0, retryBaseMs) : GIT_FETCH_RETRY_BASE_MS
-    this.retryJitterMs = Number.isFinite(retryJitterMs)
-      ? Math.max(0, retryJitterMs)
-      : GIT_FETCH_RETRY_JITTER_MS
-    this.random = options.random || Math.random
-    this.sleep = options.sleep || wait
-  }
-
-  async initializeWorkspace(workspace, repository) {
-    await fsp.rm(workspace, { recursive: true, force: true })
-    await fsp.mkdir(workspace, { recursive: true, mode: 0o700 })
-    await this.processRunner('git', ['init', '--quiet'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-    await this.processRunner('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-    await this.processRunner('git', ['remote', 'add', 'origin', repository], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-  }
-
-  async fetchRevision(workspace, spec) {
-    const failures = []
-    for (let attempt = 1; attempt <= this.fetchAttempts; attempt += 1) {
-      await this.initializeWorkspace(workspace, spec.repository)
-      const args = attempt === this.fetchAttempts && attempt > 1
-        ? ['-c', 'http.version=HTTP/1.1', 'fetch', '--quiet', '--depth=1', 'origin', spec.revision]
-        : ['fetch', '--quiet', '--depth=1', 'origin', spec.revision]
-      try {
-        await this.processRunner('git', args, {
-          cwd: workspace,
-          env: {
-            ...process.env,
-            GIT_TERMINAL_PROMPT: '0',
-            LANG: 'C',
-            LC_ALL: 'C',
-          },
-          errorCode: 'WORKSPACE_PREPARE_FAILED',
-          timeoutErrorCode: 'PROCESS_TIMEOUT',
-          timeoutMs: this.fetchTimeoutMs,
-          killProcessGroup: true,
-        })
-        return
-      } catch (error) {
-        const transient = isTransientGitFetchError(error)
-        failures.push(`第 ${attempt} 次: ${String(error?.message || error).slice(-600)}`)
-        if (!transient) throw error
-        if (attempt >= this.fetchAttempts) {
-          throw new BenchmarkExecutorError(
-            'WORKSPACE_PREPARE_FAILED',
-            `Git fetch 瞬时网络错误，${attempt} 次尝试均失败：${failures.join('；')}`,
-            503,
-            true,
-          )
-        }
-        const backoff = this.retryBaseMs * (2 ** (attempt - 1))
-        const jitter = Math.floor(this.random() * this.retryJitterMs)
-        await this.sleep(backoff + jitter)
-      }
-    }
-  }
-
-  async prepare(spec, context) {
-    const workspace = path.join(this.rootDir, context.runId)
-    const policy = this.sourcePolicies.get(context.benchmarkKey)
-    try {
-      if (policy) {
-        await this.sourceWorkspace.prepare(this, spec, workspace, policy.resolve(spec), context.signal)
-      } else {
-        await this.fetchRevision(workspace, spec)
-      }
-      context.signal?.throwIfAborted()
-      await this.processRunner('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], {
-        cwd: workspace, signal: context.signal, errorCode: 'WORKSPACE_PREPARE_FAILED',
-      })
-      const head = await this.processRunner('git', ['rev-parse', 'HEAD'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-      if (head.stdout.trim().toLowerCase() !== spec.revision.toLowerCase()) {
-        throw new BenchmarkExecutorError('WORKSPACE_REVISION_MISMATCH', 'Git HEAD 与 baseCommit 不一致')
-      }
-      return { path: workspace, baseCommit: spec.revision }
-    } catch (error) {
-      await fsp.rm(workspace, { recursive: true, force: true })
-      throw error
-    }
-  }
-}
-
-class LocalPolicyEnforcer {
-  async apply(spec) {
-    if (spec.network !== 'client-default') {
-      throw new BenchmarkExecutorError('POLICY_UNSUPPORTED', '本地执行器尚未提供网络沙箱')
-    }
-    return { network: 'client-default' }
-  }
-
-  async release() {}
-}
-
-class GitPatchCollector {
-  constructor(processRunner = runProcess) {
-    this.processRunner = processRunner
-  }
-
-  async collect(contract, context) {
-    const reservedArtifact = `:(top,exclude,literal)${contract.name}`
-    await this.processRunner(
-      'git',
-      ['add', '-A', '--', '.', reservedArtifact],
-      { cwd: context.workspace.path, errorCode: 'ARTIFACT_COLLECT_FAILED' },
-    )
-    const diff = await this.processRunner(
-      'git',
-      [
-        'diff', '--no-ext-diff', '--no-textconv', '--cached', '--binary', '--full-index', context.workspace.baseCommit,
-        '--', '.', reservedArtifact,
-      ],
-      { cwd: context.workspace.path, errorCode: 'ARTIFACT_COLLECT_FAILED' },
-    )
-    const bytes = Buffer.from(diff.stdout, 'utf8')
-    if (!bytes.length) {
-      throw new BenchmarkExecutorError('AGENT_NO_OUTPUT', `Agent 正常结束，但未生成必需的 ${contract.name}`)
-    }
-    if (bytes.length > contract.maxBytes) {
-      throw new BenchmarkExecutorError('ARTIFACT_SIZE_INVALID', `${contract.name} 超过大小上限`)
-    }
-    for (const line of diff.stdout.split(/\r?\n/)) {
-      const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line)
-      if (match && [match[1], match[2]].some((item) => path.isAbsolute(item) || item.split('/').includes('..'))) {
-        throw new BenchmarkExecutorError('ARTIFACT_PATH_INVALID', `${contract.name} 包含越界路径`)
-      }
-    }
-    return {
-      name: contract.name,
-      mediaType: contract.mediaType,
-      bytes,
-      sha256: sha256(bytes),
-    }
-  }
-}
-
-class WorkspaceCleanupManager {
-  async cleanup(context) {
-    if (context.workspace?.path) {
-      await fsp.rm(context.workspace.path, { recursive: true, force: true })
-    }
-    return { status: 'succeeded', finishedAt: new Date().toISOString() }
-  }
-}
-
 class AgentInsightCallbackClient {
   constructor(options) {
     this.fetch = options.fetchImpl || fetch
@@ -779,7 +497,6 @@ class AgentInsightCallbackClient {
 class BenchmarkExecutionRunner {
   constructor(options) {
     Object.assign(this, options)
-    this.executionBackends = options.executionBackends || new ExecutionBackendRegistry([['local', new LocalExecutionBackend(options)]])
   }
 
   async progress(request, stage, message, seconds) {
@@ -793,7 +510,7 @@ class BenchmarkExecutionRunner {
 
   async cleanup(backend, handle, request, recovery = false) {
     try {
-      const context = { runId: request.runId, signal: AbortSignal.timeout((request.task.execution?.profile.timeouts.cleanupSeconds || 120) * 1000) }
+      const context = { runId: request.runId, signal: AbortSignal.timeout(120_000) }
       const result = recovery ? await backend.recover({ ...(await this.store.state(request.runId)), task: request.task }, context) : await backend.close(handle, context)
       return result || { status: 'failed', message: '执行后端未确认清理结果' }
     } catch (cause) { return { status: 'failed', message: cause.message || String(cause) } }
@@ -801,7 +518,7 @@ class BenchmarkExecutionRunner {
 
   async execute(request, signal) {
     const task = request.task
-    const backend = this.executionBackends.get(task.execution?.profile.backendKey || 'local')
+    const backend = this.backend
     let handle = null
     let runFacts = null
     let cleanup = null
@@ -813,14 +530,19 @@ class BenchmarkExecutionRunner {
     const context = {
       runId: request.runId, signal, insightBaseUrl: this.insightBaseUrl,
       persist: async (next) => { handle = next; await this.store.writeState(request.runId, { executionHandle: next }) },
-      onTraceId: async ({ traceId }) => {
+      onTraceId: async ({ traceId, requireAcknowledgement = false }) => {
         if (typeof traceId !== 'string' || !traceId.trim()) return
         const latest = this.currentProgress?.get(request.runId)
-        if (!latest) return
+        if (!latest) {
+          if (requireAcknowledgement) throw new BenchmarkExecutorError('TRACE_BINDING_UNAVAILABLE', '本次运行缺少 Trace 关联上下文')
+          return
+        }
         if (latest.progress.traceId && latest.progress.traceId !== traceId) throw new BenchmarkExecutorError('TRACE_ID_CONFLICT', '本次执行已绑定其他主链路')
         latest.progress = { ...latest.progress, traceId }
         await this.store.writeState(request.runId, { stage: latest.stage, progress: latest.progress })
-        await this.callback.progress(request, latest.stage, latest.progress).catch(() => {})
+        const report = this.callback.progress(request, latest.stage, latest.progress)
+        if (requireAcknowledgement) await report
+        else await report.catch(() => {})
       },
       heartbeat: async () => {
         const latest = this.currentProgress?.get(request.runId)
@@ -831,9 +553,8 @@ class BenchmarkExecutionRunner {
     timer.unref?.()
     const timedSignal = seconds => signal ? AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)]) : AbortSignal.timeout(seconds * 1000)
     try {
-      const prepareSeconds = task.execution?.profile.timeouts.prepareSeconds
-      await this.progress(request, 'preparing', task.execution ? '正在准备容器执行环境' : task.workspace.provider === 'git' ? '正在准备 Git 工作区' : '正在准备任务工作区', prepareSeconds)
-      stageSignal = prepareSeconds ? timedSignal(prepareSeconds) : signal
+      await this.progress(request, 'preparing', '正在准备 Harbor Task 和 harness')
+      stageSignal = signal
       context.signal = stageSignal
       handle = await backend.prepare(task, context)
       const agentSeconds = Math.min(task.agentConfig.timeoutSeconds, request.timeoutSeconds)
@@ -872,7 +593,7 @@ class BenchmarkExecutionRunner {
         uploadedArtifacts.push({ artifactId: uploaded.artifactId, name: artifact.name, sha256: artifact.sha256 })
         await this.store.writeState(request.runId, { uploadedArtifacts })
       }
-      await this.progress(request, 'cleaning', '正在清理执行环境', task.execution?.profile.timeouts.cleanupSeconds || 120)
+      await this.progress(request, 'cleaning', '正在清理执行环境', 120)
       cleanup = await this.cleanup(backend, handle, request)
       completion = { kind: 'execution', status: 'succeeded', artifacts: uploadedArtifacts, runFacts, cleanup }
       if (cleanup.status !== 'succeeded') {
@@ -920,7 +641,7 @@ class BenchmarkExecutionRunner {
     const cancelled = Boolean(await this.store.cancellation?.(request.runId))
     if (state.stage === 'accepted' && !cancelled) return this.execute(request)
     if (cancelled || ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning', 'cleanup_pending', 'cancelling'].includes(state.stage)) {
-      const backend = this.executionBackends.get(state.executionHandle?.backendKey || request.task.execution?.profile.backendKey || 'local')
+      const backend = this.backend
       const cleanup = state.cleanup?.status === 'succeeded' ? state.cleanup : await this.cleanup(backend, state.executionHandle, request, true)
       if (cleanup.status !== 'succeeded') { await this.store.writeState(request.runId, { stage: 'cleanup_pending', cleanup }); return }
       if (cancelled) { await this.store.writeState(request.runId, { stage: 'terminal', terminalStatus: 'cancelled', cleanup }); return }
@@ -981,73 +702,18 @@ function createBenchmarkExecutor(options) {
   }
   const baseDir = options.baseDir || path.join(os.homedir(), '.agent-insight', 'client')
   const store = options.store || new FileRunStore(path.join(baseDir, 'benchmark-runs'))
-  const workspaceProvider = options.workspaceProvider
-    || new GitWorkspaceProvider(path.join(baseDir, 'workspaces', 'benchmark'), runProcess, {
-      sourcePolicies: options.sourcePolicies ?? createGitSourcePolicies({
-        home: options.agentInsightHome || path.dirname(baseDir),
-      }),
-      log: options.log || (() => {}),
-    })
-  const workspaceProviders = options.workspaceProviders
-    || new WorkspaceProviderRegistry([
-      ['git', workspaceProvider],
-      ['zsoft-tasks', new ZsoftTasksWorkspaceProvider(path.join(baseDir, 'workspaces', 'zsoft-tasks'), options.mctsConfig)],
-      ['public-bundle', new PublicBundleWorkspaceProvider(path.join(baseDir, 'workspaces', 'public-bundle'),
-        options.publicBundleDir || process.env.AGENT_INSIGHT_PUBLIC_BUNDLES_DIR
-          || path.join(options.agentInsightHome || path.dirname(baseDir), 'benchmark-assets', 'public-bundles'))],
-    ])
-  const configuredAgentPlatforms = options.agentPlatforms === undefined
-    ? ['opencode']
-    : Array.isArray(options.agentPlatforms) ? options.agentPlatforms : []
-  const agentPlatforms = [
-    ...new Set(configuredAgentPlatforms.map((platform) => String(platform || '').trim()).filter(Boolean)),
-  ]
-  const managesAgentRuntimes = !options.agentRuntimes
-  const agentRuntimes = options.agentRuntimes || new AgentRuntimeRegistry()
-  const runtimeCapability = { run: options.runAgent }
-  const setAgentPlatforms = (platforms) => {
-    if (!managesAgentRuntimes) {
-      throw new Error('agent runtime registry is managed externally')
-    }
-    const normalized = [
-      ...new Set((Array.isArray(platforms) ? platforms : [])
-        .map((platform) => String(platform || '').trim())
-        .filter(Boolean)),
-    ]
-    agentRuntimes.replace(normalized.map((platform) => [platform, runtimeCapability]))
-    return normalized
-  }
-  if (managesAgentRuntimes) setAgentPlatforms(agentPlatforms)
-  const collectors = options.collectors instanceof ArtifactCollectorRegistry
-    ? options.collectors
-    : new ArtifactCollectorRegistry(options.collectors || [
-      ['git-patch/v1', new GitPatchCollector()], ['single-file/v1', new SingleFileCollector()],
-    ])
   const callback = options.callback || new AgentInsightCallbackClient(options)
-  const policyEnforcer = options.policyEnforcer || new LocalPolicyEnforcer()
-  const cleanupManager = options.cleanupManager || new WorkspaceCleanupManager()
-  const executionConfig = options.executionConfig || executionCapabilities().config
-  const executionBackends = options.executionBackends || (() => {
-    const backendEntries = [['local', new LocalExecutionBackend({ workspaceProviders, agentRuntimes, collectors, policyEnforcer, cleanupManager, executionConfig, ...(!options.executionConfig ? { configProvider: () => executionCapabilities().config } : {}) })]]
-    if (Object.values(executionConfig.profiles).some(profile => (profile.backend || 'xgovernor') === 'xgovernor')) {
-      backendEntries.push(['xgovernor', new (require('./xgovernor/backend.cjs').XGovernorExecutionBackend)({ config: executionConfig, ...(!options.executionConfig ? { configProvider: () => executionCapabilities().config } : {}), baseDir, insightBaseUrl: options.insightBaseUrl, processRunner: runProcess, atomicWriteJson, GitPatchCollector })])
-    }
-    return new ExecutionBackendRegistry(backendEntries)
-  })()
   const runner = options.runner || new BenchmarkExecutionRunner({
-    executionBackends, insightBaseUrl: options.insightBaseUrl,
+    backend: options.backend || new HarborExecutionBackend(baseDir, runProcess, {
+      callback, getApiKey: options.getHarborTraceApiKey, insightBaseUrl: options.insightBaseUrl,
+      agentInsightHome: options.agentInsightHome, clientId: options.clientId, deviceCredential: options.deviceCredential,
+      fetchImpl: options.fetchImpl, logError: options.logError, resolveHostModel: options.resolveHostModel,
+    }),
+    insightBaseUrl: options.insightBaseUrl,
     store,
-    workspaceProviders,
-    agentRuntimes,
-    policyEnforcer,
-    collectors,
-    cleanupManager,
     callback,
     logError: options.logError,
   })
-  if (typeof options.runAgent !== 'function' && !options.runner) {
-    throw new Error('runAgent is required')
-  }
   const credentialHash = deviceCredentialHash(options.deviceCredential)
   const activeRunIds = new Set()
   const cancellationControllers = new Map()
@@ -1175,6 +841,9 @@ function createBenchmarkExecutor(options) {
     if (dispatchDigest(request) !== digest) {
       throw new BenchmarkExecutorError('REQUEST_DIGEST_MISMATCH', '任务摘要不匹配', 403)
     }
+    if (request.task?.benchmark?.key !== 'harbor' || request.task?.workspace?.provider !== 'harbor') {
+      throw new BenchmarkExecutorError('HARBOR_TASK_REQUIRED', '仅接受 Harbor Task')
+    }
     validateTaskEnvelope(request.task, runId)
     assertCallbackUrl(
       request.callbackBaseUrl,
@@ -1182,10 +851,6 @@ function createBenchmarkExecutor(options) {
       runId,
       allowAlternateCallbackOrigin,
     )
-    const plan = buildExecutionPlan(request.task, { workspaceProviders, agentRuntimes, collectors, executionBackends })
-    if (request.task.execution) plan.backend.validate?.(request.task)
-    const binding = bindingFor(executionConfig.bindings, request.task.benchmark.key, request.task.agentConfig.platform)
-    if (binding && !request.task.execution && !options.runner && !options.allowLegacyExecution) throw new BenchmarkExecutorError('EXECUTION_PROFILE_REQUIRED', '该执行目标需要冻结的沙箱 Profile；请重新创建实验')
     return { runId, digest }
   }
 
@@ -1248,11 +913,7 @@ function createBenchmarkExecutor(options) {
           status: 'healthy',
           busy: activeRunIds.size > 0,
           concurrentExecution: true,
-          capabilities: options.capabilities || [
-            ...workspaceProviders.keys().map((key) => `${key}-workspace/v1`),
-            ...agentRuntimes.keys().map((key) => `agent-runtime/${key}/v1`),
-            ...collectors.keys(),
-          ],
+          capabilities: ['harbor/v1'],
         })
         return
       }
@@ -1324,8 +985,6 @@ function createBenchmarkExecutor(options) {
     runner,
     get activeRunId() { return activeRunIds.values().next().value || null },
     get activeRunIds() { return [...activeRunIds] },
-    get agentPlatforms() { return agentRuntimes.keys() },
-    setAgentPlatforms,
     async cancel(runId) {
       const prior = await store.state(runId)
       await store.cancel(runId)
@@ -1356,6 +1015,7 @@ function createBenchmarkExecutor(options) {
     async close() {
       closed = true
       clearInterval(retentionTimer)
+      await runner.backend?.traces?.close()
       await retention.pending
       if (recoveryTimer) clearTimeout(recoveryTimer)
       recoveryTimer = null
@@ -1369,21 +1029,11 @@ function createBenchmarkExecutor(options) {
 }
 
 module.exports = {
-  AgentRuntimeRegistry,
   AgentInsightCallbackClient,
-  ArtifactCollectorRegistry,
   BenchmarkExecutionRunner,
-  ExecutionBackendRegistry,
-  LocalExecutionBackend,
   atomicWriteJson,
   BenchmarkExecutorError,
   FileRunStore,
-  GitPatchCollector,
-  GitWorkspaceProvider,
-  LocalPolicyEnforcer,
-  WorkspaceProviderRegistry,
-  WorkspaceCleanupManager,
-  buildExecutionPlan,
   canonicalJson,
   createBenchmarkExecutor,
   deviceCredentialHash,

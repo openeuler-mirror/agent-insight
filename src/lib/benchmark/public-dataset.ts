@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
+import type { BenchmarkDataset } from '@prisma/client'
 import { prisma } from '@/lib/storage/prisma'
 import type { BenchmarkPresentation } from '../../../packages/benchmark-protocol/src/contracts'
 
-import { getBenchmarkAdapter } from './adapter-registry'
 import {
   benchmarkDatasetOwners,
   SYSTEM_BENCHMARK_DATASET_OWNER,
@@ -43,47 +43,16 @@ export async function publicBenchmarkDatasetMeta(
   if (!datasetIds.length) return new Map()
   const rows = await prisma.benchmarkDataset.findMany({
     where: { user: { in: benchmarkDatasetOwners(user) }, agentEvalDatasetId: { in: datasetIds } },
-    select: { agentEvalDatasetId: true, user: true, adapterKey: true, status: true, sourceJson: true },
+    select: { agentEvalDatasetId: true, user: true, adapterKey: true, status: true, name: true },
   })
-  return new Map(rows.map((row: {
-    agentEvalDatasetId: string
-    user: string
-    adapterKey: string
-    status: string
-    sourceJson: string
-  }) => {
-    let profileKey: string | undefined
-    try {
-      const source = JSON.parse(row.sourceJson) as { profileKey?: unknown }
-      if (typeof source.profileKey === 'string' && source.profileKey) profileKey = source.profileKey
-    } catch {
-      profileKey = undefined
-    }
-    let displayName = row.adapterKey
-    let evaluatorKey = ''
-    let presentation: BenchmarkPresentation | undefined
-    let status = row.status
-    try {
-      const manifest = getBenchmarkAdapter(row.adapterKey).manifest
-      displayName = manifest.displayName
-      evaluatorKey = manifest.evaluation.evaluatorKey
-      presentation = manifest.presentation
-    } catch {
-      status = 'adapter_missing'
-    }
-    return [row.agentEvalDatasetId, {
-      readOnly: true as const,
-      shared: row.user === SYSTEM_BENCHMARK_DATASET_OWNER,
-      benchmark: {
-        adapterKey: row.adapterKey,
-        evaluatorKey,
-        displayName,
-        status,
-        ...(profileKey ? { profileKey } : {}),
-        ...(presentation ? { presentation } : {}),
-      },
-    }]
-  }))
+  return new Map(rows.map((row: Pick<BenchmarkDataset, 'agentEvalDatasetId' | 'user' | 'adapterKey' | 'status' | 'name'>) => [row.agentEvalDatasetId, {
+    readOnly: true as const, shared: row.user === SYSTEM_BENCHMARK_DATASET_OWNER,
+    benchmark: {
+      adapterKey: row.adapterKey, displayName: row.name,
+      evaluatorKey: row.adapterKey === 'harbor' ? 'harbor' : '',
+      status: row.adapterKey === 'harbor' ? row.status : 'adapter_missing',
+    },
+  }]))
 }
 
 export async function isReadOnlyBenchmarkDataset(user: string, datasetId: string): Promise<boolean> {

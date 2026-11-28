@@ -20,7 +20,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, ChevronRight, Circle, CircleAlert, ExternalLink, LoaderCircle, Minus } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { benchmarkExecutionProgress, progressDuration, type BenchmarkProgressInput, type ProgressStepState } from '@/lib/benchmark/execution-progress';
+import { benchmarkExecutionProgress, harborTraceStatusLabel, progressDuration, type BenchmarkProgressInput, type ProgressStepState } from '@/lib/benchmark/execution-progress';
 
 const STATE_LABEL: Record<ProgressStepState, string> = {
   done: '已完成', running: '进行中', pending: '待开始', failed: '失败', cancelled: '已取消', skipped: '无需执行', unreached: '未执行',
@@ -85,7 +85,7 @@ export function BenchmarkExecutionProgress({ benchmark, caseTitle, refreshFailed
                     aria-label="查看主 Agent 链路（新标签页打开）"
                   >
                     查看主 Agent 链路<ExternalLink aria-hidden="true" className="size-3" />
-                  </Link> : <p className="mt-1 text-xs text-foreground-muted">{benchmark.traceId ? '主 Agent 链路上传中' : '等待本次主 Agent 链路关联'}</p>
+                  </Link> : <p className="mt-1 text-xs text-foreground-muted">{(benchmark.harborTraceStatus && harborTraceStatusLabel[benchmark.harborTraceStatus]) || (benchmark.traceId ? '主 Agent 链路上传中' : '等待本次主 Agent 链路关联')}</p>
                 )}
                 {step.detail && <p className="mt-1 text-xs text-foreground-secondary">{step.detail}</p>}
                 {step.state === 'running' && progress.stageElapsed !== null && <p className="mt-1 text-xs text-foreground-muted">当前阶段已用时 {progressDuration(progress.stageElapsed)}</p>}

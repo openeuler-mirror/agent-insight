@@ -44,16 +44,14 @@ import { parseStoredEvaluatorExecutionConfig } from '@/lib/evaluators/evaluator-
 import { getComparisonDetail } from '@/lib/engine/experiment/comparison-runner';
 import { withoutExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { getExperimentBaselineTrend } from '@/lib/engine/experiment/baseline-trend';
-import { getBenchmarkAdapter } from '@/lib/benchmark/adapter-registry';
 import { deriveBenchmarkTraceStatus } from '@/lib/benchmark/detail-status';
-import { findBenchmarkExecution } from '@/lib/benchmark/trace-reference';
+import { findBenchmarkExecution, reconcileJiuwenRunTraces } from '@/lib/benchmark/trace-reference';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import {
   summarizeExistingTraceItemProgress,
   summarizeWorkbenchItemProgress,
   workbenchCompletionStatus,
 } from '@/lib/skill-workbench/item-progress';
-import type { BenchmarkManifest } from '../../../../../packages/benchmark-protocol/src/contracts';
 
 import { loadSkillExecutionProgress } from '@/lib/skill-workbench/execution-progress-service';
 import { loadCaseExecutionProgress } from '@/lib/engine/experiment/execution-progress-service';
@@ -140,7 +138,7 @@ export async function GET(
         evaluatorConfigsJson: true, createdAt: true,
         scope: true, skillName: true, skillVersion: true, preset: true,
         skillContextJson: true, configSnapshotJson: true, sourceExperimentId: true,
-        benchmarkBinding: { select: { adapterKey: true } },
+        benchmarkBinding: { select: { adapterKey: true, dataset: { select: { name: true } } } },
       },
     });
     if (!experiment) {
@@ -158,10 +156,6 @@ export async function GET(
     );
     const evaluatorExecution = parseStoredEvaluatorExecutionConfig(experiment.evaluatorConfigsJson);
     const benchmarkAdapterKey = experiment.benchmarkBinding?.adapterKey || '';
-    let benchmarkManifest: BenchmarkManifest | null = null;
-    if (benchmarkAdapterKey) {
-      try { benchmarkManifest = getBenchmarkAdapter(benchmarkAdapterKey).manifest; } catch { benchmarkManifest = null; }
-    }
     const configSnapshot = parseJsonValue(experiment.configSnapshotJson) as Record<string, unknown> | null;
     const executionConfig = asRecord(configSnapshot?.runConfig) || asRecord(configSnapshot?.executionTarget);
     let executionAgentOptions = null;
@@ -295,6 +289,7 @@ export async function GET(
         if (retried.has(run.id)) continue;
         if (!benchmarkRunByCase.has(run.experimentCaseId)) benchmarkRunByCase.set(run.experimentCaseId, run);
       }
+      await reconcileJiuwenRunTraces(experiment.user, runs);
       const traceIds = [...benchmarkRunByCase.values()].map(run => asRecord(parseJsonValue(run.runFactsJson))?.traceId).filter((value): value is string => typeof value === 'string' && Boolean(value));
       if (traceIds.length) {
         const roots = await prisma.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: { in: traceIds } }, select: { id: true, taskId: true } });
@@ -716,6 +711,7 @@ export async function GET(
       evaluatorExecutionResolved: evaluatorExecution?.resolved ?? null,
       createdAt: experiment.createdAt,
       scope: experiment.scope,
+      benchmarkAdapterKey,
       skillName: experiment.skillName,
       skillVersion: experiment.skillVersion,
       preset: experiment.preset,
@@ -776,7 +772,8 @@ export async function GET(
           legacyFi.faultInjectionType ||
           null;
         const benchmarkRun = benchmarkRunByCase.get(c.id);
-        const benchmarkTraceId = asRecord(parseJsonValue(benchmarkRun?.runFactsJson || null))?.traceId;
+        const benchmarkRunFacts = asRecord(parseJsonValue(benchmarkRun?.runFactsJson || null));
+        const benchmarkTraceId = benchmarkRunFacts?.traceId;
         const reportedTraceId = typeof benchmarkTraceId === 'string' ? benchmarkTraceId : null;
         const benchmarkRoots = reportedTraceId ? benchmarkExecutionsByTrace.get(reportedTraceId) || [] : [];
         const benchmarkRoot = benchmarkRoots.length === 1 ? benchmarkRoots[0] : null;
@@ -795,6 +792,7 @@ export async function GET(
         const benchmarkNormalized = benchmarkRun?.evaluations[0]?.normalizedResultJson
           ? parseJsonValue(benchmarkRun.evaluations[0].normalizedResultJson) as {
               primaryMetric?: { key?: unknown; value?: unknown };
+              nativeMetrics?: Record<string, unknown>;
             } | null
           : null;
         const benchmarkPrimaryMetric = benchmarkNormalized?.primaryMetric;
@@ -861,12 +859,14 @@ export async function GET(
               revision: Math.max(benchmarkRun.updatedAt.getTime(), benchmarkEvaluation?.updatedAt.getTime() || 0),
               evaluationAttemptNo: benchmarkEvaluation?.attemptNo || 0,
               traceId: reportedTraceId,
+              harborTraceStatus: benchmarkRunFacts?.harborTraceStatus || (benchmarkRunFacts?.jiuwenSessionId && !benchmarkRoot ? 'awaiting_jiuwen' : null),
               traceTaskId: currentTraceId,
               executionId: benchmarkRoot?.id || null,
               submissionSource: benchmarkRun.submissionSource,
               adapterKey: benchmarkAdapterKey,
-              displayName: benchmarkManifest?.displayName || benchmarkAdapterKey,
-              presentation: benchmarkManifest?.presentation || null,
+              displayName: experiment.benchmarkBinding?.dataset.name || 'Benchmark',
+              presentation: null,
+              nativeMetrics: benchmarkNormalized?.nativeMetrics || {},
               primaryMetric: benchmarkPrimaryMetric && typeof benchmarkPrimaryMetric.key === 'string'
                 && (typeof benchmarkPrimaryMetric.value === 'boolean'
                   || typeof benchmarkPrimaryMetric.value === 'number'
@@ -876,9 +876,8 @@ export async function GET(
               externalCaseId: benchmarkRun.datasetCase?.externalCaseId || '',
               publicPayload: benchmarkPayload,
               reference: {
-                kind: 'private-case',
-                description: benchmarkManifest?.presentation?.referencePanel?.description
-                  || '隐藏评测数据仅供评测服务判定，不会发送给 Agent',
+                kind: 'harbor-task',
+                description: '客户端在本次 Trial 中运行原任务包的 Verifier。',
               },
               submissions: submissions.map((submission) => ({
                 artifactId: submission.id,

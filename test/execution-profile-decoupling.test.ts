@@ -112,25 +112,3 @@ test('local backend validates frozen binding and policy and executes through exi
   assert.throws(() => backend.validate({ ...task, policy: { network: 'deny' } }), /不能兑现/)
   assert.throws(() => backend.validate({ ...task, execution: { profile, environment: { kind: 'oci-image', image: 'fixture:v1', arch: 'amd64', workspaceRoot: '/app' } } }), /不能兑现/)
 })
-
-test('reported bindings override only legacy fallback and never silently downgrade a missing bound Profile', () => {
-  const cap = capability()
-  const common = { platforms: [{ id: 'pi-agent', agents: ['pi-agent'], models: ['provider/model'], runBenchmarkCase: { returnsTraceId: true } }], actions: ['RUN_BENCHMARK_CASE'], components: { 'execution-backend/v1': { ready: true } }, executionProfiles: cap.profiles, executionBindings: cap.config.bindings }
-  assert.equal(inspectBenchmarkExecutionTargets(row(common), manifest)[0].ready, true)
-  const missing = { ...common, executionProfiles: [] }
-  assert.equal(inspectBenchmarkExecutionTargets(row(missing), manifest)[0].ready, false)
-  assert.match(inspectBenchmarkExecutionTargets(row(missing), manifest)[0].unavailableReasons.join(' '), /执行 Profile/)
-  const duplicated = { ...common, executionProfiles: [...cap.profiles, ...cap.profiles] }
-  assert.equal(inspectBenchmarkExecutionTargets(row(duplicated), manifest)[0].ready, false)
-  assert.match(inspectBenchmarkExecutionTargets(row(duplicated), manifest)[0].unavailableReasons.join(' '), /多个执行 Profile/)
-  const parsed = parseCapabilities(JSON.stringify(common))
-  assert.deepEqual(parsed.executionBindings, cap.config.bindings)
-  assert.deepEqual(mergeCapabilities(parsed, { platforms: [] }).executionBindings, parsed.executionBindings)
-})
-
-test('platform registration considers all Profile readiness instead of the first unrelated failure', () => {
-  const { benchmarkAgentPlatformsFromCapabilities } = require('../scripts/reliability-client.cjs')
-  const cap = capability().profiles[0]
-  const platforms = [{ id: 'pi-agent', runBenchmarkCase: { returnsTraceId: true } }]
-  assert.deepEqual(benchmarkAgentPlatformsFromCapabilities({ platforms, executionProfiles: [{ ...cap, ready: false, targetReadiness: { 'pi-agent': { ready: false } } }, cap] }), ['pi-agent'])
-})

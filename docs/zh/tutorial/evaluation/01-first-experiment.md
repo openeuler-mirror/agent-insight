@@ -25,7 +25,7 @@ changefreq: monthly
 
 - Benchmark 数据集可以选择；
 - 目标 Agent 执行客户端在线；
-- 官方 Benchmark 评估器已自动选中。
+- 向导自动选中按所选 Benchmark 题集命名的评估器。在 **评估器 → 预置评估器** 和 Case 明细中可看到相同名称。
 
 ### SWE-bench Case 仓库源码来源
 
@@ -40,6 +40,8 @@ changefreq: monthly
 3. Trace 来源选择 **生成 Trace**；
 4. 选择在线且支持该 Benchmark 的 Agent 执行端；
 5. 确认官方评估器已自动绑定，然后开始实验。
+
+若向导显示客户端「待准备」，在配置作答后点击「下一步」。首次下载和安装执行组件时，实验页面会显示进度，环境就绪后自动继续。
 
 首次建议只选择一个 Case。SWE-bench 的 ARM64 环境适合验证流程，正式成绩以 Linux x86_64 官方镜像为准。
 

@@ -25,7 +25,7 @@ import { jiuwenServiceName } from '@/lib/ingest/otel/jiuwen/aggregate';
 import { ingestJiuwenOtlp } from '@/lib/ingest/otel/jiuwen/ingest';
 import { partitionCodeAgentOtlpPayload } from '@/lib/ingest/codeagent-otel/detect';
 import { isolateQwenCodeOtelEvent, isQwenCodeOtelEvent } from '@/lib/ingest/otel/adapters/qwencode';
-import { db } from '@/lib/storage/prisma';
+import { db, prisma } from '@/lib/storage/prisma';
 import { NextResponse } from 'next/server';
 
 type LangfuseCredentials = {
@@ -173,6 +173,20 @@ export async function POST(req: Request) {
     const events = normalizeOtlpTraces(body, { receivedAt, authenticatedUser })
       .map(isolateQwenCodeOtelEvent);
     diagnostic.mapped(events);
+    const harborRunIds = [...new Set(events
+      .filter(event => event.sessionId.startsWith('harbor:'))
+      .map(event => event.sessionId.slice('harbor:'.length)))];
+    if (harborRunIds.length) {
+      if (!apiKey || !authenticatedUser) {
+        return respond({ error: 'Missing x-witty-api-key' }, 401, { reason: 'missing-api-key' });
+      }
+      const ownedRuns = await prisma.benchmarkCaseRun.count({
+        where: { id: { in: harborRunIds }, adapterKey: 'harbor', experiment: { user: authenticatedUser, deletedAt: null } },
+      });
+      if (ownedRuns !== harborRunIds.length) {
+        return respond({ error: 'Harbor trace run does not belong to the API key owner' }, 403, { reason: 'harbor-run-owner-mismatch' });
+      }
+    }
     const rejectedQwenEvents = hasInvalidApiKey
       ? events.filter(isQwenCodeOtelEvent)
       : [];

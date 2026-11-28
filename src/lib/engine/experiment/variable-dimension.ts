@@ -18,6 +18,7 @@
 // LLM 为首实现；framework/skill 为接口级 stub（无 UI，证明可扩展）。
 // 新增维度仅实现 VariableDimension 接口；配对/UI 调接口不调具体类型（NFR-003/AC-020）。
 import { prisma } from '@/lib/storage/prisma';
+import { experimentTraceAgentWhere } from './agent-identity';
 
 export type ExperimentType = 'single' | 'llm' | 'framework' | 'skill';
 
@@ -82,7 +83,7 @@ export const LLM_DIMENSION: VariableDimension = {
   ],
   async queryCandidateTraces(agent, model): Promise<TraceCandidate[]> {
     const rows = await prisma.execution.findMany({
-      where: { agentName: agent, model },
+      where: { ...experimentTraceAgentWhere(agent), model },
       select: {
         id: true,
         taskId: true,
@@ -103,7 +104,7 @@ export const LLM_DIMENSION: VariableDimension = {
       taskId: r.taskId,
       query: r.query,
       model: r.model,
-      agentName: r.agentName,
+      agentName: agent,
       skill: r.skill,
       skillVersion: r.skillVersion,
       timestamp: r.timestamp,

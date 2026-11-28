@@ -15,18 +15,15 @@
  */
 
 import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/evaluator-skill-service'
-import { resolveAgentOptions } from '../../../packages/agent-runtime/index.cjs'
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency'
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 
 import type { JsonValue } from '../../../packages/benchmark-protocol/src/contracts'
-import { normalizeBenchmarkAgentOptions } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { prisma } from '@/lib/storage/prisma'
 
-import { benchmarkEvaluatorId, getBenchmarkAdapter } from './adapter-registry'
 import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
@@ -52,7 +49,6 @@ export type CreateBenchmarkExperimentInput = {
     platform: string
     agent: string
     model?: string
-    executionProfileDigest?: string
     agentOptions?: unknown
     agentTimeoutSeconds?: number
     executionConcurrency?: number
@@ -115,7 +111,9 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   const clientId = input.clientId.trim()
   const platform = input.runConfig.platform.trim()
   const agent = input.runConfig.agent.trim()
-  let agentOptions = normalizeBenchmarkAgentOptions(input.runConfig.agentOptions)
+  if (input.runConfig.agentOptions != null) {
+    throw new BenchmarkProtocolError('AGENT_OPTIONS_UNSUPPORTED', '当前 Harbor 执行端仅接收 Agent 和模型，请移除旧 Runtime 参数', 400)
+  }
   if (!user || !name || !datasetId || !clientId || !platform || !agent) {
     throw new BenchmarkProtocolError(
       'BENCHMARK_EXPERIMENT_INVALID',
@@ -136,10 +134,8 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   if (!dataset || dataset.status !== 'ready') {
     throw new BenchmarkProtocolError('BENCHMARK_DATASET_NOT_FOUND', 'Benchmark 数据集不存在或未就绪', 404)
   }
-  const adapter = getBenchmarkAdapter(dataset.adapterKey)
-  if (adapter.manifest.supportsAgentExecution === false) {
-    throw new BenchmarkProtocolError('BENCHMARK_AGENT_EXECUTION_UNSUPPORTED', '该 Benchmark 不支持 Agent 执行', 409)
-  }
+  if (dataset.adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '请重新导入 Harbor 数据集', 409)
+  if (!input.runConfig.model?.trim()) throw new BenchmarkProtocolError('MODEL_REQUIRED', '请选择客户端上报的运行模型', 400)
   const catalogInputs = new Map<string, string>()
   try {
     const catalogCases = JSON.parse(dataset.agentEvalDataset.casesJson) as Array<{
@@ -159,7 +155,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     dataset.cases as BenchmarkDatasetCaseSnapshot[],
     input.caseSelection,
   )
-  const timeoutSeconds = input.runConfig.agentTimeoutSeconds ?? adapter.manifest.defaultTimeoutSeconds
+  const timeoutSeconds = input.runConfig.agentTimeoutSeconds ?? 1800
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86_400) {
     throw new BenchmarkProtocolError('AGENT_TIMEOUT_INVALID', 'Agent 超时时间必须在 1～86400 秒之间', 400)
   }
@@ -168,37 +164,31 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   if (!client || client.unboundAt) {
     throw new BenchmarkProtocolError('EXECUTOR_NOT_FOUND', '执行客户端不存在', 404)
   }
-  const target = assertBenchmarkExecutionTarget(client, adapter.manifest, { platform, agent, agentOptions })
-  if (input.runConfig.executionProfileDigest !== undefined && input.runConfig.executionProfileDigest !== target.executionProfile?.definitionDigest) {
-    throw new BenchmarkProtocolError('EXECUTION_PROFILE_CHANGED', '执行环境已变化，请刷新后重新确认', 409)
+  const executionTarget = assertBenchmarkExecutionTarget(client, { platform, agent })
+  const modelCatalog = executionTarget.agentCatalog?.find(entry => entry.id === agent)
+  const models = modelCatalog?.models ?? (platform === 'harbor' ? null : executionTarget.models)
+  if (models && !models.includes(input.runConfig.model.trim())) {
+    throw new BenchmarkProtocolError('MODEL_UNAVAILABLE', '所选模型未出现在客户端上报的模型列表中，请刷新后重新选择', 409)
   }
-  const resolved = resolveAgentOptions(target.parameterDefinitions, platform, agent, agentOptions)
-  agentOptions = resolved.agentOptions
   if (executionConcurrency > 1 && JSON.parse(client.capabilitiesJson || '{}').components?.['concurrent-execution/v1']?.ready !== true) {
     throw new BenchmarkProtocolError('CLIENT_UPGRADE_REQUIRED', '执行并发大于 1 需要升级客户端', 400)
   }
 
   const runConfig = {
-    ...(target.executionProfile ? { executionProfile: target.executionProfile, executionArch: ['arm64', 'aarch64'].includes(client.arch || '') ? 'arm64' as const : 'amd64' as const } : {}),
     platform,
     agent,
-    ...(agentOptions ? { agentOptions, agentParameterDefinition: resolved.definition } : {}),
     ...(input.runConfig.model?.trim() ? { model: input.runConfig.model.trim() } : {}),
     timeoutSeconds,
     executionConcurrency,
   }
   const evaluatorIds = Array.from(new Set([
-    benchmarkEvaluatorId(dataset.adapterKey),
+    'benchmark:harbor',
     ...(input.evaluatorIds || []).map(String).filter(Boolean),
   ]))
   const preparedCases = cases.map((datasetCase, ordinal) => {
     const publicPayload = parsePublicPayload(datasetCase.publicPayloadJson)
     const runId = newRunId()
     const experimentCaseId = newExperimentCaseId()
-    adapter.buildAgentTask({
-      publicPayload, runConfig,
-      context: { runId, experimentId: 'preflight', caseId: experimentCaseId },
-    })
     return {
       datasetCase,
       ordinal,
@@ -234,7 +224,8 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
           agentEvalDatasetId: input.agentEvalDatasetId || dataset.agentEvalDatasetId,
           datasetContentHash: dataset.contentHash,
           adapterKey: dataset.adapterKey,
-          evaluatorKey: adapter.manifest.evaluation.evaluatorKey,
+          evaluatorKey: 'harbor',
+          primaryMetric: { key: 'reward', label: 'Reward', aggregation: 'mean' },
           clientId,
           evaluatorIds,
           traceSource: 'generate',

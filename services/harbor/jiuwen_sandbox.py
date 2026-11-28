@@ -1,0 +1,140 @@
+"""Run one Process CLI session and collect native OTLP from sandbox loopback."""
+import gzip
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+from uuid import uuid4
+
+from google.protobuf.json_format import MessageToDict
+from google.protobuf.message import DecodeError
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+
+MAX_TRACE_BYTES = 16 * 1024 * 1024
+SESSION_ATTRIBUTE = "openjiuwen.execution.subject.session_id"
+
+
+class TraceReceiver(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.path != "/v1/traces" or not 0 < length <= MAX_TRACE_BYTES:
+                self.send_error(400)
+                return
+            data = self.rfile.read(length)
+            if self.headers.get("Content-Encoding") == "gzip":
+                with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                    data = stream.read(MAX_TRACE_BYTES + 1)
+            if self.server.trace_bytes + len(data) > MAX_TRACE_BYTES:
+                self.send_error(413)
+                return
+            self.server.request_body.MergeFrom(ExportTraceServiceRequest.FromString(data))
+            self.server.trace_bytes += len(data)
+        except (ValueError, OSError, EOFError, DecodeError):
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-protobuf")
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+def save_trace(message, session, path):
+    root_ids = {
+        span.trace_id for resource in message.resource_spans for scope in resource.scope_spans for span in scope.spans
+        if not span.parent_span_id and any(
+            a.key == SESSION_ATTRIBUTE and a.value.string_value == session for a in span.attributes
+        )
+    }
+    if len(root_ids) != 1:
+        return
+    root_id, = root_ids
+    for resource in message.resource_spans:
+        for scope in resource.scope_spans:
+            for index in range(len(scope.spans) - 1, -1, -1):
+                if scope.spans[index].trace_id != root_id:
+                    del scope.spans[index]
+    data = MessageToDict(message)
+    # Protobuf's generic JSON formatter uses base64 for bytes; OTLP/JSON IDs use hex.
+    for resource, encoded_resource in zip(message.resource_spans, data.get("resourceSpans", [])):
+        for scope, encoded_scope in zip(resource.scope_spans, encoded_resource.get("scopeSpans", [])):
+            for span, encoded in zip(scope.spans, encoded_scope.get("spans", [])):
+                encoded["traceId"] = span.trace_id.hex()
+                encoded["spanId"] = span.span_id.hex()
+                if span.parent_span_id:
+                    encoded["parentSpanId"] = span.parent_span_id.hex()
+                for link, encoded_link in zip(span.links, encoded.get("links", [])):
+                    encoded_link.update(traceId=link.trace_id.hex(), spanId=link.span_id.hex())
+    payload = json.dumps(data, ensure_ascii=False).encode()
+    if len(payload) <= MAX_TRACE_BYTES:
+        pending = path.with_suffix(".tmp")
+        pending.write_bytes(payload)
+        pending.replace(path)
+
+
+def run(instruction, trace_path):
+    workspace = str(Path.cwd())
+    with TemporaryDirectory(prefix="jiuwen-harbor-") as data_dir, HTTPServer(("127.0.0.1", 0), TraceReceiver) as server:
+        server.request_body = ExportTraceServiceRequest()
+        server.trace_bytes = 0
+        receiver = Thread(target=server.serve_forever, daemon=True)
+        receiver.start()
+        try:
+            env = {
+                **os.environ,
+                "JIUWENSWARM_DATA_DIR": data_dir,
+                "EXTENSION_DIRS": str(Path(__file__).parent / "extensions"),
+                "OTEL_ENABLED": "true",
+                "AGENT_INSIGHT_OTLP_PROTOCOL": "http",
+                "AGENT_INSIGHT_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}/v1/traces",
+                "HF_HUB_OFFLINE": "1",
+                "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+            }
+            for key in ("AGENT_INSIGHT_API_KEY", "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"):
+                env.pop(key, None)
+            subprocess.run(
+                [sys.executable, "-c", "from jiuwenswarm.common.utils import init_user_workspace; init_user_workspace(overwrite=False)"],
+                env=env, check=True, stdout=subprocess.DEVNULL,
+            )
+            with (Path(data_dir) / "config" / ".env").open("a") as config:
+                config.write("\n")
+                for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE"):
+                    config.write(f"{key}={json.dumps(env[key], ensure_ascii=False)}\n")
+            request_id = str(uuid4())
+            request = {
+                "schema_version": "0.1", "request_id": request_id, "type": "run",
+                "mode": "agent.code.normal", "input": instruction, "model": env["MODEL_NAME"],
+                "workspace": {"cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace]},
+                "skills": [], "mcp": [],
+            }
+            result = subprocess.run(["jiuwenswarm-process", "--run-json", "-"], input=json.dumps(request),
+                                    text=True, stdout=subprocess.PIPE, env=env)
+        finally:
+            server.shutdown()
+            receiver.join()
+        records = (json.loads(line) for line in result.stdout.splitlines() if line.strip())
+        terminal = next((record for record in records if record.get("type") == "result"), {})
+        if terminal.get("request_id") == request_id and terminal.get("session_id"):
+            try:
+                save_trace(server.request_body, terminal["session_id"], trace_path)
+            except (ValueError, OSError) as exc:
+                print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
+        if result.returncode or terminal.get("status") != "completed":
+            error = terminal.get("error") or {}
+            print(error.get("code", "JIUWEN_EXECUTION_FAILED"), error.get("message", "")[:240], file=sys.stderr)
+            return result.returncode or 1
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])))

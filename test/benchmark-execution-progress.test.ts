@@ -33,7 +33,7 @@ function fixture(overrides: Partial<BenchmarkProgressInput> = {}): BenchmarkProg
 
 test('执行中展示已到达阶段、可靠耗时和最近上报，不拆分 Agent 阶段', () => {
   const result = benchmarkExecutionProgress(fixture(), now)
-  assert.equal(result.label, 'Agent 执行中')
+  assert.equal(result.label, '客户端作答与评分中')
   assert.deepEqual(result.steps.map(s => s.state), ['done', 'done', 'running', 'pending', 'pending', 'pending', 'pending'])
   assert.equal(result.elapsed, 200_000)
   assert.equal(result.stageElapsed, 150_000)
@@ -124,10 +124,13 @@ test('评测准备、结果处理、无效提交和基础设施失败正确定�
   let result = benchmarkExecutionProgress(input, now)
   assert.equal(result.steps[6].state, 'failed')
   assert.equal(result.failureMessage, '评测失败原因')
+  input.progressDetails!.evaluation!.failureMessage = 'Harbor verifier failed to finish'
+  assert.equal(benchmarkExecutionProgress(input, now).failureMessage, '评测未完成，可重新运行本题。')
   input.evaluationStatus = 'submission_invalid'
   result = benchmarkExecutionProgress(input, now)
   assert.equal(result.active, false)
   assert.equal(result.label, '提交物无效')
+  assert.equal(result.failureMessage, '提交物无效，无法评分。')
 })
 
 test('评测完成表示流程完成，无论业务得分；未知状态和旧数据不编造进度', () => {

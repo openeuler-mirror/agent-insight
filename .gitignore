@@ -144,3 +144,6 @@ agent_fault_injection/*.egg-info/
 
 # Generated standalone Trace dataset Worker
 generated/trace-datasets/
+
+# Cross-compiled OpenCode sandbox tools
+/services/harbor/opencode-tools/bin/

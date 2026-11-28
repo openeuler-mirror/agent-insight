@@ -107,6 +107,7 @@ test('experiment detail projects current execution and latest evaluation progres
   assert.equal(response.status, 200)
   const detail = await response.json()
   const benchmark = detail.cases[0].benchmark
+  assert.equal(benchmark.displayName, 'fixture')
   assert.equal(benchmark.progressStage, 'cleaning')
   assert.equal(benchmark.progressDetails.execution.lastProgressAt, reportedAt.toISOString())
   assert.equal(benchmark.progressDetails.execution.stageStartedAt, reportedAt.toISOString())

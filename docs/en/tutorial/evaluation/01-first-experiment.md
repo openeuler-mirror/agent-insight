@@ -13,11 +13,13 @@ There are two initial paths: score an existing Trace with one evaluator, or sele
 - An installed Agent client that has reported at least one Trace.
 - Access to the chosen Agent and Trace from the current account.
 
-Container Benchmarks such as SWE-bench additionally require an administrator to deploy the independent Evaluator and install the dataset. See [Benchmark service deployment, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-services.md). Users should confirm the dataset is selectable, the execution client is online, and its official evaluator is selected automatically.
+For a Benchmark such as SWE-bench, an administrator imports the dataset and prepares Docker on the execution host. Confirm the dataset is selectable and the execution client is online. [Benchmark deployment guide](../../../zh/how-to/evaluation/benchmarks/deploy-services.md)
 
-The execution-machine administrator controls SWE-bench Case repository sources. Ordinary users need not configure them; local caches or alternative Git services are covered by the [SWE-bench deployment guide, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md#配置-case-源码来源).
+The administrator prepares the Harbor Task directory and any dataset-wide TOML settings. [SWE-bench import and run guide](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
 
-For a first Benchmark run, open **Evaluation → Experiments (评估与实验 → 实验)**, create an experiment, select a Benchmark dataset and one Case, choose **Generate Trace (生成 Trace)**, select an online compatible Agent executor, confirm the bound evaluator, and start. Begin with one Case. SWE-bench on ARM64 is suitable for workflow checks; formal results use the official Linux x86_64 image environment.
+For a first Benchmark run, open **Evaluation → Experiments (评估与实验 → 实验)**, create an experiment, select a Benchmark dataset and one Case, choose **Generate Trace (生成 Trace)**, select an online compatible Agent executor, confirm the automatically selected evaluator, and start. The experiment wizard, Case details, and **Evaluators → Preset evaluators** all show the evaluator by dataset name, for example **SWE-bench Verified Evaluator**. SWE-bench on ARM64 is suitable for workflow checks. Use the official Linux x86_64 image environment for formal results.
+
+If the client is marked **Needs preparation (待准备)**, choose the model and Cases, then click **Next**. The wizard shows the initial download and installation, then continues after verifying the environment.
 
 ## Step 1: Create an ordinary experiment
 
@@ -49,6 +51,8 @@ Choose **Start experiment (开始实验)**. After acceptance, the UI opens the e
 ## Step 5: Read experiment details
 
 The page refreshes during execution. Check the experiment reaches completion or failure, Case/evaluator counts match expectations, aggregate scores appear where applicable, and evaluated/failed counts make sense. Open **Details (详情)** on a Case for its result.
+
+Benchmark Case details show **Result evaluation** and **Trajectory evaluation**. The dataset evaluator shows its own verdict and score under **Result evaluation**. A binary verdict gives 100 points for a pass and 0 for a non-pass. Failed evaluations have no score.
 
 ## Step 6: Verify evidence
 

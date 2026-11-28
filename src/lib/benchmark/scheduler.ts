@@ -25,12 +25,11 @@ import {
 import { dispatchCommand } from '@/lib/reliability/control-dispatch'
 import { prisma } from '@/lib/storage/prisma'
 
-import { defaultEvaluatorRuntimeConfigProvider } from './evaluator-runtime-config'
-import { prepareBenchmarkEvaluation, waitForBenchmarkReevaluationsForTest } from './evaluation-preparation-service'
+import { executorCallbackBaseUrl } from './executor-callback'
+import { prepareBenchmarkEvaluation } from './evaluation-preparation-service'
 import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
 import { waitForBenchmarkEvaluationContinuationsForTest } from './evaluation-continuation-service'
 import { prepareNextBenchmarkCaseRun } from './orchestrator'
-import { retireImagePreparationWindows, refreshBenchmarkImagePreparation, waitForBenchmarkImagePreparation } from './image-preparation'
 
 type BenchmarkCommandOutcome = {
   commandId: string
@@ -76,13 +75,11 @@ export function stopBenchmarkBackgroundWorkForTest(): Promise<void> {
   dispatchTimers.clear()
   stoppingBackgroundWork = (async () => {
     await benchmarkRunWatchdogSweep
-    await waitForBenchmarkReevaluationsForTest()
     // A rejected dispatch can start the next Case before its own promise settles.
     do {
       while (dispatchWork.size) await Promise.allSettled([...dispatchWork])
       await waitForBenchmarkEvaluationContinuationsForTest()
     } while (dispatchWork.size)
-    await waitForBenchmarkImagePreparation()
   })().finally(() => { stoppingBackgroundWork = null })
   return stoppingBackgroundWork
 }
@@ -141,13 +138,11 @@ export async function reapStaleBenchmarkRuns(options: {
     const lastActivityAt = run.lastProgressAt || run.startedAt || run.updatedAt
     const detail = parseJsonRecord(JSON.stringify(progress.progress || {}))
     const deadline = Date.parse(String(detail.stageDeadlineAt || ''))
-    const request = parseJsonRecord(run.dispatch?.requestJson)
-    const hasEnvironment = Boolean((request.task as { execution?: unknown } | undefined)?.execution)
-    const expired = hasEnvironment && Number.isFinite(deadline) && now.getTime() > deadline + graceMs
+    const expired = Number.isFinite(deadline) && now.getTime() > deadline + graceMs
     if (!expired && lastActivityAt > staleBefore) continue
 
     const message = expired ? '执行阶段超过冻结的绝对期限，平台已结束任务' : isPreparing
-      ? 'Git 工作区准备超过 420 秒未完成，平台已自动结束任务'
+      ? 'Harbor Task 准备超过 420 秒未完成，平台已自动结束任务'
       : run.status === 'running_agent'
         ? `Agent 执行超过 ${timeoutSeconds} 秒且宽限期内未上报进度，平台已自动结束任务`
         : 'Agent 执行结束后的处理阶段超过 300 秒未上报进度，平台已自动结束任务'
@@ -189,13 +184,8 @@ export function startBenchmarkRunWatchdog(
         return count
       })
       .then(async (count) => {
-        await refreshBenchmarkImagePreparation().catch((error) => console.warn('[benchmark/image-pool]', error))
         await resumeBenchmarkDispatchesAtStartup()
 
-        await retireImagePreparationWindows(async (experimentId) => {
-          const experiment = await prisma.experiment.findUnique({ where: { id: experimentId }, select: { status: true } })
-          return experiment?.status === 'running'
-        })
         return count
       })
       .catch((error) => {
@@ -216,12 +206,11 @@ async function dispatchThroughClientControl(input: {
   request: Record<string, unknown>
 }): Promise<BenchmarkCommandOutcome> {
   const timeoutSeconds = Math.max(1, Number(input.request.timeoutSeconds) || 600)
-  const profile = (input.request.task as { execution?: { profile?: { timeouts?: { prepareSeconds?: number; cleanupSeconds?: number } } } } | undefined)?.execution?.profile
   const frame = await createCommand({
     user: input.user,
     clientId: input.clientId,
     action: 'RUN_BENCHMARK_CASE',
-    ttlMs: (timeoutSeconds + (profile?.timeouts?.prepareSeconds || 0) + (profile?.timeouts?.cleanupSeconds || 0) + 90) * 1_000,
+    ttlMs: (timeoutSeconds + BENCHMARK_PREPARING_STALE_MS / 1000 + 120 + 90) * 1_000,
     payload: { request: input.request },
   })
   const dispatched = await dispatchCommand(input.clientId, frame)
@@ -574,7 +563,7 @@ export async function resumeBenchmarkDispatchesAtStartup(limit = 20): Promise<nu
     take: Math.min(100, Math.max(1, limit)),
   })
   let resumed = 0
-  const executorCallbackBaseUrl = defaultEvaluatorRuntimeConfigProvider.snapshot().executorCallbackBaseUrl
+  const callbackBaseUrl = executorCallbackBaseUrl()
   for (const binding of bindings) {
     try {
       const { settleBenchmarkExperimentStatus } = await import('./experiment-lifecycle')
@@ -582,7 +571,7 @@ export async function resumeBenchmarkDispatchesAtStartup(limit = 20): Promise<nu
       const experiment = await prisma.experiment.findUnique({ where: { id: binding.experimentId }, select: { user: true } })
       if (!experiment || !binding.callbackOrigin) continue
       const result = await startBenchmarkExperiment({ experimentId: binding.experimentId, user: experiment.user,
-        publicCallbackOrigin: binding.callbackOrigin, executorCallbackOrigin: executorCallbackBaseUrl || binding.callbackOrigin,
+        publicCallbackOrigin: binding.callbackOrigin, executorCallbackOrigin: callbackBaseUrl || binding.callbackOrigin,
         resumeOnly: true })
       if (result?.runId) resumed++
       void result?.completion?.catch((error) => console.error('[benchmark/scheduler] recovery failed', error))

@@ -15,8 +15,10 @@
  */
 
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency'
+import { harborCommand } from './harbor-command'
 import { platformBenchmarkConfig } from './project-config'
 import type {
+  AgentTaskEnvelope,
   BenchmarkRunConfig,
   JsonValue,
 } from '../../../packages/benchmark-protocol/src/contracts'
@@ -25,13 +27,11 @@ import {
   benchmarkDispatchDigest,
   canonicalJson,
   fingerprintJson,
-  normalizeBenchmarkAgentOptions,
 } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
+import { harborAgentForTarget } from '../../../packages/benchmark-protocol/environment.cjs'
 import { prisma } from '@/lib/storage/prisma'
 
-import { getBenchmarkAdapter } from './adapter-registry'
-import { refreshBenchmarkImagePreparation } from './image-preparation'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
 
 const ACTIVE_RUN_STATUSES = [
@@ -113,39 +113,36 @@ export async function prepareNextBenchmarkCaseRun(input: {
     if (fingerprintJson(rawCase) !== datasetCase.sourceFingerprint) {
       throw new BenchmarkProtocolError('BENCHMARK_RAW_CASE_CHANGED', 'Case 原始快照指纹不一致')
     }
-    const adapter = getBenchmarkAdapter(run.adapterKey)
-    const split = adapter.validateAndSplitCase(rawCase)
-    if (
-      split.publicFingerprint !== datasetCase.publicFingerprint
-      || split.privateFingerprint !== datasetCase.privateFingerprint
-    ) {
-      throw new BenchmarkProtocolError('BENCHMARK_CASE_SPLIT_CHANGED', 'Case 拆分结果与导入时不一致')
-    }
-
     const runConfig = parseJson<BenchmarkRunConfig>(
       binding.runConfigJson,
       'BENCHMARK_RUN_CONFIG_INVALID',
     )
-    const agentOptions = normalizeBenchmarkAgentOptions(runConfig.agentOptions)
-    if (agentOptions || runConfig.executionProfile) {
-      const client = await prisma.reliabilityClient.findFirst({ where: {
-        clientId: run.clientId, user: run.experiment.user, unboundAt: null,
-      } })
-      if (!client) throw new BenchmarkProtocolError('EXECUTOR_NOT_FOUND', '执行客户端不存在', 404)
-      const target = assertBenchmarkExecutionTarget(client, adapter.manifest, { ...runConfig, agentOptions })
-      if (target.executionProfile?.definitionDigest !== runConfig.executionProfile?.definitionDigest) {
-        throw new BenchmarkProtocolError('EXECUTION_PROFILE_CHANGED', '执行环境已变化，请重新创建实验')
-      }
+    if (run.adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '仅支持派发 Harbor Task')
+    const reference = JSON.parse(datasetCase.publicPayloadJson)
+    const source = JSON.parse(dataset.sourceJson)
+    if (reference.taskId !== datasetCase.externalCaseId || reference.datasetVersion !== source.datasetVersion) {
+      throw new BenchmarkProtocolError('HARBOR_REFERENCE_INVALID', 'Case 与数据集的 Task 引用不一致')
     }
-    const task = adapter.buildAgentTask({
-      publicPayload: split.publicPayload,
-      runConfig,
-      context: {
-        runId: run.id,
-        experimentId: run.experimentId,
-        caseId: run.experimentCaseId,
-      },
-    })
+    const client = await prisma.reliabilityClient.findFirst({ where: { clientId: run.clientId, user: run.experiment.user, unboundAt: null } })
+    if (!client) throw new BenchmarkProtocolError('EXECUTOR_NOT_FOUND', '执行客户端不存在', 404)
+    assertBenchmarkExecutionTarget(client, runConfig)
+    const agent = runConfig.platform === 'harbor' ? runConfig.agent : harborAgentForTarget(runConfig.platform, runConfig.agent)
+    if (!agent) throw new BenchmarkProtocolError('EXECUTION_TARGET_UNAVAILABLE', '所选 Agent 尚未接入 Benchmark 执行环境', 409)
+    const agentConfig = {
+      ...runConfig, platform: 'harbor', agent,
+      ...(agent === 'jiuwenswarm-enterprise' && runConfig.platform !== 'harbor' ? { nativeAgent: runConfig.agent } : {}),
+    }
+    const { bundle, opencodeCommand } = await harborCommand(['dispatch-bundle', '--dataset-version', reference.datasetVersion,
+      ...(source.hub ? ['--hub', source.hub] : []), '--task', reference.taskId, '--agent', agent, '--model', runConfig.model!, '--run-id', run.id])
+    const task: AgentTaskEnvelope = {
+      schemaVersion: 'agent-task/v1', benchmark: { key: 'harbor' },
+      context: { runId: run.id, experimentId: run.experimentId, caseId: run.experimentCaseId },
+      task: { instruction: opencodeCommand || reference.taskId, benchmarkPayload: reference },
+      workspace: { provider: 'harbor', bundle },
+      policy: { workspaceWrite: 'allow', hiddenDataAccess: 'deny', network: 'client-default' },
+      submission: { requiredArtifacts: [{ name: 'answer.zip', collector: 'harbor', mediaType: 'application/zip', maxBytes: 32 * 1024 * 1024 }] },
+      agentConfig,
+    }
     const callbackBaseUrl = new URL(
       `${input.callbackOrigin.replace(/\/$/, '')}/api/benchmark/v1/runs/${encodeURIComponent(run.id)}`,
     ).toString()
@@ -168,8 +165,7 @@ export async function prepareNextBenchmarkCaseRun(input: {
         where: { id: run.id, status: 'preparing' },
         data: {
           status: 'dispatching',
-          publicPayloadJson: canonicalJson(split.publicPayload),
-          privatePayloadJson: canonicalJson(split.privatePayload),
+          publicPayloadJson: datasetCase.publicPayloadJson,
           taskEnvelopeJson: canonicalJson(task as unknown as JsonValue),
           taskDigest: digest,
         },
@@ -185,7 +181,6 @@ export async function prepareNextBenchmarkCaseRun(input: {
         },
       })
     })
-    void refreshBenchmarkImagePreparation().catch((error) => console.warn('[benchmark/image-pool] preparation skipped', error))
     return { runId: run.id }
   } catch (error) {
     const protocolError = error instanceof BenchmarkProtocolError

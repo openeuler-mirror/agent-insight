@@ -28,6 +28,8 @@ process.env.AGENT_INSIGHT_JIUWEN_SPOOL_DIR = TMP_SPOOL;
 import {
     appendJiuwenSpans,
     readJiuwenSessionIndex,
+    jiuwenTraceIdForRequest,
+    singleJiuwenTraceId,
     readJiuwenSpansForKeys,
     pruneJiuwenSpool,
     getJiuwenSpoolDir,
@@ -45,6 +47,42 @@ function span(over: Partial<JiuwenSpan> & { spanId: string }): JiuwenSpan {
         ...over,
     };
 }
+
+test('Harbor resolves a process session only when its single native trace is unambiguous', () => {
+    const session = 'process_cli_attempt_a';
+    const traceId = 'ad'.repeat(16);
+    const attrs = { 'agentteam.session.id': session };
+    assert.equal(singleJiuwenTraceId(readJiuwenSessionIndex(), session), null);
+    appendJiuwenSpans([span({ spanId: 'process1', traceId, attrs })]);
+    assert.equal(singleJiuwenTraceId(readJiuwenSessionIndex(), session), 'jiuwen-' + traceId);
+    appendJiuwenSpans([span({ spanId: 'process2', traceId: 'be'.repeat(16), attrs })]);
+    assert.equal(singleJiuwenTraceId(readJiuwenSessionIndex(), session), null);
+});
+
+test('Harbor enterprise matches the formal request only after its root has completed', () => {
+    const session = 'web_harbor_enterprise';
+    const otherSession = 'web_other_enterprise';
+    const preflight = 'ab'.repeat(16);
+    const answer = 'ef'.repeat(16);
+    const unrelated = 'ae'.repeat(16);
+    const root = (sessionId: string, requestId: string, complete: boolean) => ({
+        'gen_ai.conversation.id': sessionId,
+        'openjiuwen.trace.root': true,
+        'openjiuwen.trace.complete': complete,
+        'openjiuwen.execution.subject.kind': 'main_agent',
+        'openjiuwen.request.id': requestId,
+    });
+    appendJiuwenSpans([
+        span({ spanId: 'harbor-probe', traceId: preflight, attrs: root(session, 'probe', true) }),
+        span({ spanId: 'harbor-other', traceId: unrelated, attrs: root(otherSession, 'answer', true) }),
+        span({ spanId: 'harbor-answer', traceId: answer, attrs: root(session, 'answer', false) }),
+    ]);
+    assert.equal(jiuwenTraceIdForRequest(readJiuwenSessionIndex(), session, 'answer'), null);
+    appendJiuwenSpans([span({ spanId: 'harbor-answer', traceId: answer, attrs: root(session, 'answer', true) })]);
+    assert.equal(jiuwenTraceIdForRequest(readJiuwenSessionIndex(), session, 'answer'), 'jiuwen-' + answer);
+    appendJiuwenSpans([span({ spanId: 'harbor-ambiguous', traceId: 'ac'.repeat(16), attrs: root(session, 'answer', true) })]);
+    assert.equal(jiuwenTraceIdForRequest(readJiuwenSessionIndex(), session, 'answer'), null);
+});
 
 // 单 agent 隔离：两条 trace 复用硬编码 session（acp_cli_session）且无 team/task 标记，
 // 不应被缝合到一起——各自独立成桶/独立聚合组。

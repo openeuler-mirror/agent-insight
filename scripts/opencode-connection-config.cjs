@@ -17,15 +17,16 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { spawnSync, spawn } = require('node:child_process')
+const { spawnSync, spawn, execFile } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const { isDeepStrictEqual } = require('node:util')
+const { isDeepStrictEqual, promisify } = require('node:util')
 
 const LIMIT = 8 * 1024 * 1024
 const SECRET = /(?:api.?key|secret|password|token$|authorization$|cookie$|credential|private.?key)/i
 const URL_FIELD = /(?:url|endpoint|proxy)$/i
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const enabled = value => value === '1' || value === 'true'
+const execFileAsync = promisify(execFile)
 
 function configError(reason) {
   return Object.assign(new Error(`OpenCode 客户端连接配置不可用：${reason}；未请求模型，不会回退其他凭据或模型`), { code: 'MODEL_UNAVAILABLE' })
@@ -325,16 +326,179 @@ function readOpenCodeV2Api(executable, operation, options = {}, params = []) {
   }
 }
 
-function loadOpenCodeV2ConnectionConfig(executable, selection, options = {}) {
+async function readHarborOpenCodeV2(executable, args, options) {
+  const context = contextFor(options)
+  try {
+    const { stdout } = await execFileAsync(executable, ['--standalone', ...args], {
+      cwd: context.cwd, signal: options.signal, timeout: 15000, maxBuffer: LIMIT,
+      env: { ...context.env, PWD: context.cwd, OPENCODE_DISABLE_MODELS_FETCH: 'true' },
+    })
+    return JSON.parse(stdout)
+  } catch {
+    options.signal?.throwIfAborted()
+    throw configError('无法读取 OpenCode v2 的模型或认证配置')
+  }
+}
+
+const harborModelId = model => `${model.providerID}/${model.id}`
+
+async function harborOpenCodeV2Models(executable, options) {
+  const { data } = await readHarborOpenCodeV2(executable, ['api', 'model.list'], options)
+  if (!Array.isArray(data)) throw configError('OpenCode v2 模型目录格式无效')
+  return data.filter(model => model?.enabled === true
+    && typeof model.providerID === 'string' && /^[a-zA-Z0-9_.-]+$/.test(model.providerID)
+    && typeof model.id === 'string' && /^\S+$/.test(model.id)
+    && typeof model.package === 'string' && model.package.startsWith('@opencode/ai/providers/'))
+}
+
+async function resolveHarborOpenCodeV2Model(executable, selected, options = {}) {
+  const model = (await harborOpenCodeV2Models(executable, options)).find(row => harborModelId(row) === selected)
+  if (!model) throw configError('所选模型已禁用、已删除或使用沙箱不支持的 Provider，请重新选择')
+  const settings = { ...model.settings }
+  if (hasMasked({ settings, headers: model.headers })) throw configError('所选模型的连接配置包含脱敏占位符')
+
+  let apiKey = settings.apiKey
+  delete settings.apiKey
+  if (apiKey == null) {
+    const { data } = await readHarborOpenCodeV2(executable, ['api', 'provider.list'], options)
+    if (!Array.isArray(data)) throw configError('OpenCode v2 Provider 目录格式无效')
+    const integrationId = data.find(provider => provider.id === model.providerID)?.integrationID
+    if (integrationId) {
+      const credentials = await readHarborOpenCodeV2(executable, ['auth', 'export', integrationId], options)
+      if (!Array.isArray(credentials)) throw configError('OpenCode v2 认证配置格式无效')
+      const active = credentials.find(item => item.integrationID === integrationId && item.active)
+      if (active && active.value?.type !== 'key') throw configError('所选 Provider 的登录凭据无法传入沙箱，请配置 API Key')
+      apiKey = active?.value?.key
+    }
+  }
+  if (apiKey != null && (typeof apiKey !== 'string' || !apiKey.trim() || apiKey === '***')) {
+    throw configError('所选 Provider 的 API Key 无效')
+  }
+  const baseURL = settings.baseURL
+  delete settings.baseURL
+  if (baseURL != null) {
+    let endpoint
+    try { endpoint = new URL(baseURL) } catch {}
+    if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.hash) {
+      throw configError('所选模型的 baseURL 必须为有效的 HTTP(S) 地址')
+    }
+  }
+  const modelConfig = Object.fromEntries(['name', 'limit', 'capabilities', 'compatibility', 'headers']
+    .filter(key => model[key] !== undefined).map(key => [key, model[key]]))
+  return {
+    baseURL, apiKey,
+    provider: { package: model.package, settings, models: { [model.id]: modelConfig } },
+  }
+}
+
+async function readHarborHostOpenCodeAgents(executable, options) {
+  const { data } = await readHarborOpenCodeV2(executable, ['api', 'agent.list'], options)
+  if (!Array.isArray(data)) throw configError('OpenCode v2 Agent 目录格式无效')
+  const workspaceActions = new Set(['edit', 'write', 'patch', 'shell', 'bash'])
+  return data.filter(agent => /^[A-Za-z0-9_.-]{1,114}$/.test(agent?.id || '') && !agent.disabled
+    && ['primary', 'all'].includes(agent.mode)
+    && !agent.permissions?.some(rule => rule.effect === 'deny' && workspaceActions.has(rule.action)))
+}
+
+function harborOpenCodeAgentDefinition(agent) {
+  return Object.fromEntries(['system', 'description', 'mode', 'request', 'color', 'steps']
+    .filter(key => agent[key] !== undefined).map(key => [key, agent[key]]))
+}
+
+function mountedOpenCodeConfiguration(configuration, cwd) {
+  const { config, directories, documents } = configuration
+  const fields = ['agents', 'commands', 'permissions', 'instructions', 'skills', 'references', 'mcp']
+  const settings = Object.fromEntries(fields.filter(key => Object.hasOwn(config, key)).map(key => [key, config[key]]))
+  const plugins = new Map()
+  const mcpOrigins = Object.create(null)
+  for (const key of ['skills', 'instructions']) {
+    const sources = documents.flatMap(({ info }) => Array.isArray(info[key]) ? info[key] : [])
+    if (sources.length) settings[key] = [...new Set(sources)]
+  }
+  for (const { path: file, info } of documents) {
+    for (const plugin of info.plugins || []) {
+      const spec = typeof plugin === 'string' ? plugin : plugin?.package
+      if (typeof spec !== 'string') throw configError('OpenCode 插件配置缺少 package')
+      if (/(?:Witty-Skill-Insight|agent-insight-ras)/i.test(spec)) continue
+      const origin = file ? path.dirname(file) : cwd
+      const resolved = spec.startsWith('.') ? path.resolve(origin, spec) : spec
+      plugins.set(resolved, typeof plugin === 'string' ? resolved : { ...plugin, package: resolved })
+    }
+    for (const name of Object.keys(info.mcp?.servers || {})) {
+      mcpOrigins[name] = file ? path.dirname(file) : cwd
+    }
+  }
+  if (hasMasked(settings) || hasMasked([...plugins.values()])) throw configError('插件或 MCP 配置包含脱敏凭据，请使用明确的环境变量引用')
+  return { settings, plugins: [...plugins.values()], directories, mcpOrigins, cwd }
+}
+
+function harborOpenCodeCommand(configuration, name, mounted) {
+  if (Object.hasOwn(configuration.config.commands || {}, name)) {
+    const definition = configuration.config.commands[name]
+    if (!record(definition)) throw configError(`命令 /${name} 的配置格式无效`)
+    return { name, definition: Object.fromEntries(['template', 'agent', 'model', 'subagent', 'subtask']
+      .filter(key => Object.hasOwn(definition, key)).map(key => [key, definition[key]])) }
+  }
+  for (const directory of [...configuration.directories].reverse()) {
+    for (const subdir of ['commands', 'command']) {
+      let file = path.join(directory, subdir, `${name}.md`)
+      if (mounted) {
+        try {
+          file = fs.realpathSync(file)
+          const relative = path.relative(fs.realpathSync(directory), file)
+          if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)
+            || relative.split(path.sep).some(part => /^(?:\.git|\.env(?:\..*)?|\.npmrc|\.ssh)$/.test(part))
+            || path.extname(file) !== '.md' || !fs.statSync(file).isFile()) continue
+        } catch (error) {
+          if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) continue
+          throw configError(`无法读取命令 /${name} 的文件`)
+        }
+      }
+      const markdown = readText(file, [])
+      if (markdown !== null) return { name, markdown }
+    }
+  }
+  return null
+}
+
+async function resolveHarborHostOpenCode(executable, version, agent, model, options = {}) {
+  const native = agent.slice('opencode-host.'.length)
+  const agents = await readHarborHostOpenCodeAgents(executable, options)
+  const selection = agents.find(entry => entry.id === native && !entry.hidden)
+  if (!selection) throw configError('所选本机 OpenCode Agent 不可用，请重新发现客户端 Agent')
+  const definition = harborOpenCodeAgentDefinition(selection)
+  const connection = await resolveHarborOpenCodeV2Model(executable, model, options)
+  const slash = /^\/([A-Za-z][A-Za-z0-9_:-]{0,79})(?:\s|$)/.exec(options.instruction?.trimStart() || '')
+  let configuration
+  if (options.mounted) configuration = readOpenCodeV2Config(executable, options)
+  else try { configuration = readOpenCodeV2Config(executable, options) } catch {}
+  const collector = configuration && findOpenCodeV2Collector(configuration.plugins)
+  const command = slash && configuration && harborOpenCodeCommand(configuration, slash[1], options.mounted)
+  if (command && Buffer.byteLength(JSON.stringify(command)) > 32768) throw configError(`命令 /${command.name} 超过 32 KiB`)
+  const header = command?.markdown?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
+  const commandAgent = command?.definition?.agent
+    ?? header?.match(/^agent:[ \t]*(['"]?)([A-Za-z0-9_.-]+)\1[ \t]*(?:#.*)?$/m)?.[2]
+  const target = agents.find(entry => entry.id === commandAgent)
+  options.signal?.throwIfAborted()
+  return { ...connection, hostOpenCode: {
+    executable, version, agent: native, definition, collector,
+    ...(options.mounted && { profile: mountedOpenCodeConfiguration(configuration, contextFor(options).cwd) }),
+    ...(command && { command }),
+    ...(target && { commandAgent: { id: target.id, definition: harborOpenCodeAgentDefinition(target) } }),
+  } }
+}
+
+function readOpenCodeV2Config(executable, options) {
   const entries = readOpenCodeV2Api(executable, 'config.get', options)
   if (!Array.isArray(entries) || entries.some(entry => !record(entry) || !['document', 'directory'].includes(entry.type))) {
     throw configError('OpenCode v2 配置来源格式无效')
   }
   let config = {}
-  const directories = [], plugins = []
+  const directories = [], plugins = [], documents = []
   for (const entry of entries) {
     if (entry.type === 'directory') { if (typeof entry.path === 'string') directories.push(entry.path); continue }
     if (!record(entry.info)) throw configError('OpenCode v2 配置文档无效')
+    documents.push(entry)
     config = merge(config, entry.info)
     for (const plugin of entry.info.plugins || []) {
       if (typeof plugin === 'string' && /(?:Witty-Skill-Insight|agent-insight)/i.test(plugin) && !/agent-insight-ras/i.test(plugin)) {
@@ -346,6 +510,20 @@ function loadOpenCodeV2ConnectionConfig(executable, selection, options = {}) {
     const collector = path.join(directory, 'plugins', 'Witty-Skill-Insight.ts')
     if (fs.existsSync(collector)) plugins.push(collector)
   }
+  return { config, directories, plugins: [...new Set(plugins)], documents }
+}
+
+function findOpenCodeV2Collector(plugins) {
+  return plugins.map(plugin => {
+    try {
+      const file = plugin.startsWith('file://') ? require('node:url').fileURLToPath(plugin) : plugin
+      return path.isAbsolute(file) && path.basename(file) === 'Witty-Skill-Insight.ts' && fs.statSync(file).isFile() ? file : null
+    } catch { return null }
+  }).find(Boolean)
+}
+
+function loadOpenCodeV2ConnectionConfig(executable, selection, options = {}) {
+  const { config, plugins } = readOpenCodeV2Config(executable, options)
   const agents = readOpenCodeV2Api(executable, 'agent.list', options)
   const nativeAgent = Array.isArray(agents) ? agents.find(agent => agent.id === selection.agent) : null
   const agent = nativeAgent || config.agents?.[selection.agent]
@@ -361,7 +539,7 @@ function loadOpenCodeV2ConnectionConfig(executable, selection, options = {}) {
     .filter(key => agent?.[key] !== undefined).map(key => [key, agent[key]]))
   const connections = { providers: config.providers || {}, mcp: selection.trigger ? {} : config.mcp || {} }
   if (hasMasked(connections)) throw configError('OpenCode v2 连接配置包含脱敏占位符，无法创建隔离环境')
-  return { ...connections, model, agents: { [selection.agent]: agentConfig }, plugins: [...new Set(plugins)] }
+  return { ...connections, model, agents: { [selection.agent]: agentConfig }, plugins }
 }
 
 function loadOpenCodeConnectionConfig(executable, selection, options = {}) {
@@ -524,7 +702,7 @@ function checkOpenCodeModelConfigAsync(executable, selection, { cwd, env, signal
   })
 }
 
-module.exports = { readOpenCodeV2Api, loadOpenCodeV2ConnectionConfig, loadOpenCodeConnectionConfig, assertNoMaskedConnections, readOpenCodeConfig, checkOpenCodeV2Model, checkOpenCodeModelConfig, checkOpenCodeModelConfigAsync, parseJsonc }
+module.exports = { resolveHarborHostOpenCode, readOpenCodeV2Api, resolveHarborOpenCodeV2Model, loadOpenCodeV2ConnectionConfig, loadOpenCodeConnectionConfig, assertNoMaskedConnections, readOpenCodeConfig, checkOpenCodeV2Model, checkOpenCodeModelConfig, checkOpenCodeModelConfigAsync, parseJsonc }
 
 if (require.main === module && process.argv[2] === '--check-model') {
   let input = ''

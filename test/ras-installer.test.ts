@@ -147,10 +147,9 @@ test("RAS check validates the installed xiaoO Trace collector and plugin mount",
   fs.mkdirSync(sourceRoot, { recursive: true })
   fs.mkdirSync(installedRoot, { recursive: true })
   fs.mkdirSync(path.join(configHome, "xiaoo"), { recursive: true })
-  fs.copyFileSync(
-    path.join(process.cwd(), "scripts", "xiaoo-trace-collector", "manifest.js"),
-    path.join(sourceRoot, "manifest.js"),
-  )
+  for (const name of ["manifest.js", "hooks.json"]) {
+    fs.copyFileSync(path.join(process.cwd(), "scripts", "xiaoo-trace-collector", name), path.join(sourceRoot, name))
+  }
   for (const name of collectorManifest.RUNTIME_FILES) {
     fs.writeFileSync(path.join(sourceRoot, name), `current:${name}`)
     fs.writeFileSync(path.join(installedRoot, name), `current:${name}`)

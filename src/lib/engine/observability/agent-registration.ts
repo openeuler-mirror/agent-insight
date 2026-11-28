@@ -15,6 +15,7 @@
  */
 
 import { isEvaluatorAgentName } from '@/lib/evaluator-agent';
+import { JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from '@/lib/engine/experiment/agent-identity';
 
 type InteractionLike = Record<string, any>;
 
@@ -41,8 +42,9 @@ export function getFrameworkPrimaryAgentName(framework: unknown): string | undef
     return FRAMEWORK_PRIMARY_AGENT_NAMES[key];
 }
 
-export function getAgentDisplayName(name: unknown): string {
+export function getAgentDisplayName(name: unknown, framework?: string): string {
     const value = cleanAgentName(name);
+    if (framework === JIUWEN_AGENT_NAME && value === JIUWEN_DEFAULT_AGENT_NAME) return framework;
     if (value === 'codex') return 'Codex';
     if (value === 'pi-agent') return 'Pi';
     return value;

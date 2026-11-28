@@ -1,81 +1,113 @@
 ---
-title: "独立 Benchmark 评测协议"
-description: "平台与独立 Evaluator 的派发、幂等、取消及结果归一化边界。"
-keywords: ["Agent Insight", "Benchmark", "评测协议", "任务调度"]
+title: "Harbor Benchmark 评测协议"
+description: "完整 Task 派发、客户端作答评分与结果回传。"
+keywords: ["Agent Insight", "Benchmark", "Harbor", "评测协议", "任务调度"]
 changefreq: "monthly"
 ---
 
-独立 Evaluator 服务运行官方 Benchmark 评判。它与平台内置 LLM Judge 的[输出契约](./evaluator-output.md)是不同层次；部署步骤见 [Benchmark 服务安装](../../how-to/evaluation/benchmarks/deploy-services.md)。本页供接入开发者查字段，不建议普通用户手工派发正式任务。
+## 数据集导入与执行
 
-## 派发接口
+平台保存完整 Harbor Task 快照，从 `task.toml` 的 `[task].name` 或任务目录名建立 Case 索引。实验按版本派发完整 Task，包括原始环境、指令和 Verifier。客户端核对摘要，使用所选 harness 和模型执行一次 `harbor run`，由 Task 定义决定作答与评分是否共享沙箱。当前派发通道支持压缩后不超过 640 KiB、解压后不超过 8 MiB 的单题包。
 
-`POST /api/v1/evaluations` 位于独立 Evaluator 地址，健康检查为 `GET /health`。普通派发必须包含：
+客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。0 是有效分数，单题 `reward` 在 0 至 1 时按百分制显示。
 
-| 字段 | 约定 |
-| --- | --- |
-| `runId` | `1`～`160` 位字母、数字、下划线或短横线；须与 `evaluationJob.evaluationId` 相等 |
-| `requestDigest` | `sha256:` 加 64 位十六进制；由除自身外的派发对象规范化 JSON 计算 |
-| `evaluationJob` | 下表中的 `benchmark-evaluation/v1` Job |
-| `platformBaseUrl` | 无 URL 凭证、query 或 fragment 的 HTTP(S) 地址 |
-| `callbackBaseUrl` | 与平台同源，路径匹配该平台的 `/api/benchmark/v1/evaluations/:runId` |
-| `timeoutSeconds` | `1`～`86400` 的整数，与 Job 的 limits 中超时相等 |
+派题记录可以携带数据集的 Hub 来源。执行客户端读取 `executor.yaml` 的 `mirrors.common` 与匹配该来源的 `mirrors.datasets` 规则。容器内 Verifier 通过 Harbor `--ve` 接收公共下载源设置。SWE-bench Verified 可以在准备阶段复用 SWR 镜像，并通过只读挂载加载 Verifier 的 GitCode Raw 下载规则。两条路径都保留原 Task 快照和摘要。
 
-请求头 `x-agent-insight-request-digest` 必须等于摘要，`Idempotency-Key` 必须等于 `runId`。摘要校验用于一致性与幂等，不是身份认证；服务使用既有受控网络部署边界，不应把端口或取消接口直接当作公开匿名管理服务。
+## 提交物在线查看
 
-成功为 `202`：`{ runId, requestDigest, status: "accepted", state }`。相同 `runId` 和相同摘要可复用已有任务；相同 ID、不同摘要返回 `409 RUN_ID_CONFLICT`。受理不等于 Harness 成功完成。
+单题详情默认将 `answer.zip` 展开为文件树。按解压后的总大小与文件数判断，超过 **10 MiB** 或 **200 个文件**时只显示压缩包下载，恰好达到限额仍可展开。文本在线预览最多 1 MiB，较大的文件可单独下载。嵌套压缩包作为文件显示，不继续解压。
 
-## Job 和结果
+Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文件与运行记录。作答文件默认展开，`run.json`、执行结果、轨迹及收集清单等放在折叠的“运行记录”中。
 
-| Job 字段 | 内容 |
-| --- | --- |
-| `protocolVersion` | 固定 `benchmark-evaluation/v1` |
-| `evaluationId` / `executionRunId` | 评判运行 ID 与原执行运行 ID，不能互换 |
-| `context` | `experimentId/caseId/datasetContentHash` |
-| `benchmark.key` / `evaluator.key` | 数据集协议和评判器注册键 |
-| `artifacts` | 每项含 `artifactId/executionRunId/name/mediaType/sha256/sizeBytes`，用于校验原始提交 |
-| `payload` | 由具体 Benchmark Adapter 定义，不能用通用空对象替代 |
-| `limits` | `timeoutSeconds/cpu/memoryMiB` |
+已有 `GET /api/benchmark/v1/artifacts/{artifactId}/content` 在用户鉴权与归档完整性校验后，支持 `view=entries` 返回目录及展开限制说明，`entry=<完整成员路径>` 读取单个文件，增加 `preview=1` 时应用预览大小限制。无参数时下载原压缩包。在线查看不会修改归档或生成新的作答记录。
 
-服务进度阶段包含 `downloading_artifacts/preparing_runtime/resolving_image/running_harness/collecting_evidence/uploading_evidence/cleaning`；这些是评判进度，不是平台实验终态。
+## 单题重跑
 
-完成消息包含 `status`（`completed/submission_invalid/failed`）、`rawResult`、`evidenceArtifactIds`、`runtimeFacts`、`cleanup`，失败可带 `{ code, message, retryable }`。平台通过 Adapter 的 `normalizeResult()` 生成统一结果：`status: done|failed`、`summary`、可空 `score`、`verdict?`、`points`、`evidence`、`nativeMetrics` 和可选 `primaryMetric`。不要直接用原始 Harness 字段渲染所有 Benchmark。
+`POST /api/experiments/{id}/cases/{caseId}/retry` 为本题创建新的 Run 并关联前一次 Run。客户端从原快照重新作答和评分，每次执行分别保留 Trial、分数、证据和链路。
 
-`primaryMetric.aggregation` 为 `boolean-rate` 或 `mean`；原始通过率、布尔成功和 `0～100` 展示分数应分别保留含义，不能只凭展示分数推断官方成绩。容器退出、证据上传和资源清理状态也需分别核对。
+### 客户端 harness 缓存
 
-`percentage` 格式按百分数展示输入值，例如 `42.5` 显示为 `42.5%`。官方原始指标为 `0～1` 的比例时，先将展示输入乘以 `100`，并保留官方原值。
+客户端解包并核验 Task 后，在准备阶段按 harness、版本和沙箱架构查找缓存。目前提供 Claude Code 2.1.296、OpenCode 2.2.0 和 xiaoO 0.3.0，支持本地单容器 Linux Docker 的 amd64 和 arm64。缓存未命中时，同版本同架构的请求共享一次下载。npm 安装包按固定的 SHA-512 校验，xiaoO 官方 RPM 按固定的 SHA-256 校验。Harbor 通过本次作答的 `--mounts` 参数只读挂载程序，并以 `--ak version=...` 固定运行版本。该挂载只供本次 Trial 使用。
 
-## 原始评测证据
+远程 Docker、自带 Compose 或无法确定架构的任务沿用原镜像。使用固定版本的 `opencode-v2` 或 `xiaoo` 适配时，该镜像须预装对应版本。Harbor 的内置 `opencode` 适配可供手动执行和历史配置使用。通过目录手动执行 `answer` 时，可传入 `--harness-cache <目录>` 启用相同的缓存。
 
-证据范围优先按对应版本官方文档确定，再由同版本评分程序核实或补充；文档与程序不一致须核对版本/参数并说明处置，不能静默取舍或编造文件。缓存、输入副本和中间文件不自动成为证据；接入层先组织只含选定产物的受控输出目录，公共扫描仅防漏传，不负责业务分类。
+`opencode-v2` 和 `xiaoo` 均使用随客户端发布的 Harbor 自定义 Agent。`opencode-v2` 以 `--standalone` 启动。`xiaoo` 在沙箱内以 `--cli --json` 作答，使用 Harbor 提供的模型连接参数，文件和命令操作在 Task 工作区完成。回收作答时，平台核对派发中的 Agent、模型和适配器标识。
 
-评测附件保留官方实际输出的文件名、目录和原始字节，用户结论摘要与归一化 `evidence` 不替代原件。公共 File Entrypoint 自动补收输出目录中的未声明文件；可用 `evidenceRoot` 声明官方产物根目录，严格核对相对原名。来源标识区分接入声明的官方文件/接口返回、运行输出和平台诊断；旧记录显示来源未声明，不根据文件名推定来源。
+### 本机 OpenCode
 
-`runtimeFacts.evidenceCollection` 记录采集范围、问题及文件与 Artifact ID、名称、摘要和大小的对应关系；回调端校验与实际附件一致。携带不完整采集清单的成功回调被拒绝。兼容无清单的历史回调，不将其等同新规则验证通过。进程失败/超时仍保存已产生文件和完整日志；超限、路径不支持等问题明确记录。
+向导沿用客户端发现并上报的 Agent 和模型，例如 OpenCode 的 `build`。选定 Benchmark、主机、模型和题目后，环境准备才检查 Docker、运行时和所选 Agent 能否用于该执行环境。实验保存客户端的原始 Agent 和模型标识。派发时，平台为 OpenCode 选择内部的 `opencode-host.<Agent ID>` 适配，客户端运行前重新解析本机程序、Agent 定义与模型连接。
 
-JSON 诊断解析失败不改变附件原件或单独导致判分失败；评分依赖的结构化结果及必需报告仍由 Schema 和 Adapter 严格校验。详见[开发规范](../../how-to/evaluation/benchmarks/develop-benchmark.md#原始产物交付与来源)。
+每个 Harbor Trial 在题目沙箱中以 `--standalone` 启动 OpenCode。客户端优先挂载兼容的本机程序，否则获取并缓存相同版本和架构的 Linux 发行包。沙箱内校验实际版本，并为每题分配独立的会话和可写状态目录。
 
-## 取消与错误
+客户端从 OpenCode 的已解析配置准备只读副本，包括 Agent、命令、权限、Skill、插件和本地 MCP。沙箱原生运行这些工具。MCP 工作目录为本题，插件和 MCP 程序可以直接读写本题文件并启动命令。发送作答请求前，客户端在沙箱内确认所选 Agent 已注册、配置的本地插件已加载且启用的 MCP 已连接，也会检查 OpenCode 报告的其他插件加载失败。检查失败时结束本次作答并报告组件名称。作答日志记录实际工具清单，客户端将 Harbor 生成的 ATIF 转成 OTLP 并关联到该 Run。
 
-同一 `POST /api/v1/evaluations` 接收 `{ operation: "cancel", runId, requestDigest }`，使用原任务摘要。返回 `202` 和取消状态；已有任务摘要不符为 `409`，缺摘要为 `422 CANCEL_INVALID`。未知但格式合法的运行 ID 可以先记录取消，阻止晚到的派发；取消受理不代表对应进程和容器已经退出。
+题目以本机已配置的 `/命令名 参数` 开头时，客户端读取 Markdown 或 JSON 命令定义，展开纯文本模板，并按命令指定的主 Agent 作答。命令可用 `$ARGUMENTS` 接收参数。模板中的 Shell 展开、位置参数、后台子会话或切换模型会在作答前报错。
 
-| 错误 | HTTP 状态 / 含义 |
-| --- | --- |
-| `EVALUATION_REQUEST_INVALID` | `400`，派发对象或字段无效 |
-| `CALLBACK_URL_FORBIDDEN` | `403`，回调目标与该平台任务不匹配 |
-| `RUN_ID_CONFLICT` | `409`，同一运行 ID 摘要不同 |
-| `SERVICE_BUSY` | `409`，容量不足；响应可标识 `retryable: true` |
-| `REQUEST_DIGEST_MISMATCH` | `422`，对象摘要、请求头或幂等键不匹配 |
+准备题目环境时，客户端把指向同一 OpenCode 配置目录内普通 Markdown 文件的命令链接按原名复制到沙箱。失效或越出配置目录的链接会记录在客户端日志中。题面明确调用该命令且没有可用定义时，环境准备会显示命令名和失败原因。
 
-服务错误对象为 `{ error: { code, message, retryable } }`。网络不确定时保留同一请求和幂等身份；调整任务内容后应生成新任务，不伪造旧摘要。
+### Harbor Benchmark 链路跟踪
 
-## 接入与验收要求
+选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
 
-新增接入的默认启动导入规则及验证见[启动自动导入](../../how-to/evaluation/benchmarks/develop-benchmark.md#startup-dataset-import)。参数实际生效、同配置实验、配置复用与重试的行为和证据要求见[配置复用与重试验收](../../how-to/evaluation/benchmarks/develop-benchmark.md#configuration-reuse-and-retry)。
+OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮次列出该步发起的工具调用；仅调用工具的轮次会显示工具名称。Agent 根节点单独展示。
 
-## 实现依据
+上述客户端上传的链路以 `harbor:<runId>` 作为会话键和生成 Trace ID、Span ID 的种子。客户端在本地缓存待上传数据，网络错误或临时服务错误会重试。采集入口确认接收后，客户端通过现有执行进度接口回传关联。Case 在链路入库后可打开对应记录。缺少链路文件、缺少密钥或转换失败会显示独立状态。重跑 Case 产生新的作答与链路。
 
-- [派发与 EvaluationJob 类型](https://gitcode.com/openeuler/agent-insight/blob/master/packages/benchmark-protocol/src/evaluation-contracts.ts)
-- [进度、完成和归一化类型](https://gitcode.com/openeuler/agent-insight/blob/master/packages/benchmark-protocol/src/evaluator-contracts.ts)
-- [服务端校验与处理](https://gitcode.com/openeuler/agent-insight/blob/master/services/evaluator/src/service.cjs)
+经 Harbor OTLP 上传的 Trace 使用原始 harness 上报的 `gen_ai.agent.name`、`agent.name` 或 `witty.agent.name`。主 Trace 使用根 Agent 的名称，调用记录优先使用自身或父级 Span 中的名称；未提供名称时显示 `unknown`。Harbor 仍作为框架来源，`opencode-v2` 等接入标识不参与替代原始 Agent 名称，普通实验的名称解析保持原有行为。
 
-[English](../../../en/reference/evaluation/benchmark-protocol.md)
+已入库的 Harbor Trace 可运行 `npx tsx scripts/benchmark/repair-trace-agent-names.ts` 修正。工具读取当前 `AGENT_INSIGHT_HOME` 和 `DATABASE_URL`，根据保留的原始 OTLP 事件更新名称、Agent 关联、筛选字段和会话中的 Agent 名称。写入前自动备份 SQLite 数据库，并输出备份路径。缺少原始事件或用户不匹配的记录跳过，消息内容、执行指标、Trace 标识及实验关联保持原值。
+
+### JiuwenSwarm 沙箱执行与原生链路
+
+在兼容的本地 Docker 执行端，客户端按目标 Linux 架构、`workswarm` 版本和构建定义摘要缓存 Python 运行时。Harbor 从客户端缓存只读挂载运行时，适配器校验并从固定路径启动。同一兼容范围的题目可共用缓存，每次作答仍使用独立会话、配置、工作区和 Trace。
+
+Harbor 在题目沙箱内启动 `jiuwenswarm-process --run-json`。每次作答初始化独立会话，将题目的工作区绑定为当前项目，使用 JiuwenSwarm 原生文件与命令工具。当前适配支持单 Agent，任务额外指定的 Skill 和 MCP 暂未接入。[运行环境准备](../../how-to/evaluation/benchmarks/deploy-services.md#在任务沙箱运行-jiuwenswarm)
+
+沙箱内的观测扩展将 LLM、工具和 Agent Span 通过本地 OTLP 接收器写成 `jiuwen-trace.otlp.json`。Harbor 收回日志后，Insight 客户端脱敏并通过现有 OTLP 接口鉴权上传，沿用上传队列和重试机制。平台以 JiuwenSwarm 原生链路入库，客户端把平台确认的 `jiuwen-<traceId>` 回传给本次 Run。链路上传独立于评分，重跑使用新链路。
+
+### 运行时序
+
+```mermaid
+sequenceDiagram
+    participant I as Insight 平台
+    participant C as 所选客户端
+    participant H as Harbor
+    I->>C: 派发 Run、完整 Task、Agent 和模型
+    C->>H: harbor run
+    H->>H: 执行 Agent 和原包 Verifier
+    H-->>C: Trial 结果、证据与日志
+    C->>I: 上传归档并确认完成
+    I->>I: 校验身份和摘要，保存分数
+```
+
+### JiuwenSwarm 企业版 Harbor Agent
+
+`jiuwenswarm-enterprise` 使用客户端配置中已授权的企业 Agent，新建独立 WebSocket 会话，并通过桥接租约将该会话绑定到一次 Harbor Trial。派题前，同一会话请求读取本题沙箱内的随机校验文件，客户端以 Harbor 实际读回的值作为放行条件。预检目前会产生一轮对话。
+
+评测会话使用同名 `read_file`、`write_file`、`edit_file` 和前台 `bash`。文件工具处理 UTF-8 文本，`edit_file` 需要任务镜像包含 `python3`。工具请求只交给当前 Trial 的 Harbor 环境。评测会话使用其他工具时结束本轮。普通会话继续由企业版原生工具执行。断桥时，Rail 结束评测会话，客户端将本次作答标为执行失败。
+
+工具调用使用企业运行时的调用编号。客户端在回传结果前将其写入本次 Trial 的 SQLite 执行记录。收到同一编号的重放请求时返回原结果。若执行已开始但记录中没有最终结果，则结束本轮，避免二次写入。[企业版部署配置](../../how-to/evaluation/benchmarks/deploy-services.md#配置-jiuwenswarm-企业版-harbor-agent)
+
+企业版 AgentServer 加载 Insight 的 JiuwenSwarm 观测扩展后，原生 Span 通过 OTLP 进入链路跟踪列表。Harbor 执行端回传企业会话 ID 和正式作答请求 ID。平台使用现有会话索引定位候选 Trace，再匹配同一用户、同一请求的已完成根 Span。派题前的预检也会生成 Trace，单题详情关联正式作答的 Trace。
+
+### 指标显示定义
+
+在 Task 或题集 TOML 配置的 `metadata.insight.metrics` 中按原始指标名声明显示规则。导入时将定义保存在题目公开引用中，与任务快照一起固定。
+
+```toml
+[metadata.insight.metrics.reward]
+label = "判定结果"
+format = "boolean"
+trueValue = 1
+falseValue = 0
+trueLabel = "通过"
+falseLabel = "未通过"
+
+[metadata.insight.metrics.accuracy]
+label = "准确率"
+format = "percentage"
+scale = 100
+precision = 1
+```
+
+`format` 支持 `number`、`boolean`、`percentage`。判定格式要求声明不同的 `trueValue`、`falseValue`，只有精确匹配时才显示对应结论。数值可设置 `scale`、`precision` 和 `unit`，例如原始比例 0.85 乘以 100 后显示 85.0%。未定义的指标保留原名称和数值。列表通过悬停查看原始值，单题详情通过「原始指标」展开全部指标的原值。显示映射不改变保存的 reward、平台得分或整批统计。修改定义后需重新导入，新定义随新快照生效。

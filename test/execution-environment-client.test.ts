@@ -146,7 +146,7 @@ function advanceHarness(targets: unknown[], current = true, requiresExecution = 
   const deps = { step2Valid: true, environmentBusy: false, traceAdvanceRef: { current: false }, agentsRequestIdRef: { current: 0 }, setAdvancingTrace: (value: boolean) => locks.push(value),
     environmentSelection: requiresExecution ? selection : null, setSelectedTargetKey: (key: string) => keys.push(key),
     environment: { check: overrides.check || (async () => true), isCurrent: () => current, fail: (message: string) => errors.push(message) },
-    refreshAgents: overrides.refresh || (async () => [{ targets }]), isBenchmarkDataset: false, selectedDataset: null,
+    refreshAgents: overrides.refresh || (async () => [{ targets }]), benchmarkCheckKey: '', isBenchmarkDataset: false, selectedDataset: null,
     skillContext: overrides.skillContext || null, skillPreset: overrides.skillPreset || 'use-case', skillExecutionCapabilityIssue,
     router: { push: (path: string) => routes.push(path), replace: (path: string) => routes.push(path), refresh: () => routes.push('refresh') },
     onBack: () => routes.push('back'),
@@ -265,6 +265,7 @@ test('late host refreshes cannot overwrite a newer result or mutate state after 
   const refresh = evaluate<(confirmPreparation?: boolean) => Promise<unknown[]>>(wizardFunctions.refreshAgents, {
     user: 'user', agentsRequestIdRef: sequence, traceAdvanceRef: preparation, apiFetch: () => new Promise(resolve => responses.push(resolve)),
     setAgents: (value: unknown[]) => snapshots.push(value),
+    setAgentOptions: () => {},
     setTraceGenerationDiagnostics: (value: unknown[]) => diagnostics.push(value),
   })
   const old = refresh()

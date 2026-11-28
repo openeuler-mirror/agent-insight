@@ -239,7 +239,7 @@ test('原生内置 Provider 可由原生目录确认，不要求出现在自定�
   assert.equal(f.check({ ...selection, model: '' }).model, 'native/model');
 });
 
-test('普通、Skill 和 Benchmark 的环境适配器复用公共检查；执行前同样拦截无效模型', async t => {
+test('普通和 Skill 实验的环境适配器复用公共检查；执行前同样拦截无效模型', async t => {
   const f = fixture(t);
   const priorPath = process.env.PATH, priorHome = process.env.AGENT_INSIGHT_HOME;
   process.env.PATH = `${f.root}:${priorPath || ''}`; process.env.AGENT_INSIGHT_HOME = f.root;
@@ -253,13 +253,13 @@ test('普通、Skill 和 Benchmark 的环境适配器复用公共检查；执行
     assert.deepEqual(await services.checkAgent(context), []);
     f.write(f.outputFile, { provider: { test: { ...raw('private-key').provider.test, models: { model: {} } } } });
     f.write(f.modelsFile, 'test/other\n');
-    for (const adapter of ['generic', 'swe-bench', 'zsoft-l1']) {
-      const result = await loadEnvironmentAdapter(adapter).checkEnvironment(context, { ...services, executionBinding: () => null, checkZsoftSource: async () => [] });
+    {
+      const result = await loadEnvironmentAdapter('generic').checkEnvironment(context, services);
       assert.deepEqual(result.issues, []);
     }
     f.write(f.outputFile, masked);
-    for (const adapter of ['generic', 'swe-bench', 'zsoft-l1']) {
-      const result = await loadEnvironmentAdapter(adapter).checkEnvironment(context, { ...services, executionBinding: () => null, checkZsoftSource: async () => [] });
+    {
+      const result = await loadEnvironmentAdapter('generic').checkEnvironment(context, services);
       assert.equal(result.issues[0].code, 'MODEL_UNAVAILABLE');
     }
     f.write(f.modelsFile, 'test/model\n');

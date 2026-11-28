@@ -18,11 +18,9 @@ import { prisma } from '@/lib/storage/prisma'
 import { evaluateEvalExperimentCase } from '@/lib/engine/experiment/run-experiment'
 import { deriveSettledExperimentStatus } from '@/lib/engine/experiment/detail-agg'
 
-import { defaultEvaluatorRuntimeConfigProvider } from './evaluator-runtime-config'
+import { executorCallbackBaseUrl } from './executor-callback'
 import { startBenchmarkExperiment } from './scheduler'
-import { nextImagePreparationRevision, sendImagePreparationWindow } from './image-preparation'
-import { getBenchmarkAdapter } from './adapter-registry'
-import { findBenchmarkExecution as findExecution } from './trace-reference'
+import { findBenchmarkExecution as findExecution, reconcileJiuwenRunTraces } from './trace-reference'
 
 const TERMINAL_RUN_STATUSES = [
   'evaluated',
@@ -101,10 +99,6 @@ export async function settleBenchmarkExperimentStatus(experimentId: string): Pro
       data: { schedulerStatus: status },
     }),
   ])
-  const evaluatorKey = getBenchmarkAdapter(binding.adapterKey).manifest.evaluation.evaluatorKey
-  void sendImagePreparationWindow({ benchmarkKey: binding.adapterKey, evaluatorKey, experimentId,
-    revision: nextImagePreparationRevision(), cases: [] })
-    .catch((error) => console.warn('[benchmark/image-pool] window cleanup failed', error instanceof Error ? error.message : String(error)))
 }
 
 export async function continueExperiment(experimentId: string): Promise<void> {
@@ -116,12 +110,12 @@ export async function continueExperiment(experimentId: string): Promise<void> {
   const callbackOrigin = experiment?.benchmarkBinding?.callbackOrigin
   if (!experiment || !callbackOrigin || experiment.status !== 'running') return
   if (parsedObject(experiment.benchmarkBinding?.runConfigJson || null).submissionSource === 'imported') return
-  const runtime = defaultEvaluatorRuntimeConfigProvider.snapshot()
+
   const next = await startBenchmarkExperiment({
     experimentId,
     user: experiment.user,
     publicCallbackOrigin: callbackOrigin,
-    executorCallbackOrigin: runtime.executorCallbackBaseUrl || callbackOrigin,
+    executorCallbackOrigin: executorCallbackBaseUrl() || callbackOrigin,
     resumeOnly: true,
   })
   next?.completion?.catch((error) => {
@@ -152,6 +146,7 @@ export async function finalizeBenchmarkCase(input: {
   if (!run) return true
   if (await prisma.benchmarkCaseRun.count({ where: { retryOfRunId: run.id } })) return true
 
+  await reconcileJiuwenRunTraces(run.experiment.user, [run])
   const facts = parsedObject(run.runFactsJson)
   const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
   let execution: { id: string; taskId: string | null; finalResult: string | null } | null = null

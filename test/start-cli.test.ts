@@ -46,8 +46,7 @@ module.exports = {
 `)
   write('scripts/sync_admin_api_key.js', 'exports.syncAdminApiKey = async () => ({})')
   write('scripts/sync-prisma-client.js', 'exports.syncGeneratedPrismaClient = () => {}')
-  write('scripts/lib/fi-python-runtime.js', 'exports.readCurrentRuntime = exports.resolveBootstrapPython = () => null')
-  write('scripts/benchmark/generate-catalog.cjs', 'exports.generate = () => ["fixture"]')
+  write('scripts/lib/fi-python-runtime.cjs', 'exports.readCurrentRuntime = exports.resolveBootstrapPython = () => null')
   if (mode === 'start') write('.next/BUILD_ID', 'fixture')
 
   const env = { ...process.env }
@@ -69,18 +68,14 @@ require('node:fs').writeFileSync('ready', '')
     const result = run()
     assert.equal(result.status, 0, result.error?.message || result.stderr)
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'args'), 'utf8')), [mode, '--port', '34817'])
-    assert.equal(result.stdout.includes('[benchmark catalog] generated: fixture'), mode === 'dev')
     assert.deepEqual(fs.readFileSync(path.join(root, 'commands'), 'utf8').trim().split('\n'), [
       'npx prisma generate', 'node scripts/prepare-ras-sqlite-schema.js', 'npx prisma db push --skip-generate',
     ])
   })
 
   test(`CLI fallback reports ${mode} preparation failures`, t => {
-    const { write, run } = createCliFixture(t, mode)
-    const message = mode === 'dev' ? 'catalog fixture failure' : "Cannot find module 'next/dist/bin/next'"
-    if (mode === 'dev') {
-      write('scripts/benchmark/generate-catalog.cjs', `exports.generate = () => { throw new Error(${JSON.stringify(message)}) }`)
-    }
+    const { run } = createCliFixture(t, mode)
+    const message = "Cannot find module 'next/dist/bin/next'"
     const result = run()
     assert.equal(result.status, 1, result.error?.message || result.stderr)
     assert.ok(result.stderr.includes(`Failed to spawn process: ${message}`), result.stderr)

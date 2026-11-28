@@ -65,7 +65,7 @@ import {
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import { defaultExperimentName, defaultSkillExperimentName } from '@/lib/engine/experiment/experiment-name';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
-import { benchmarkEvaluatorCard } from '@/lib/evaluators/benchmark-evaluator-cards';
+import { benchmarkEvaluatorCard, benchmarkEvaluatorDatasetLabel } from '@/lib/evaluators/benchmark-evaluator-cards';
 import type { EvaluatorCard } from '@/lib/evaluators/custom-evaluator-model';
 import { deriveEvaluatorTags, gateEvaluator, getEvaluatorMeta } from '@/lib/evaluators/registry';
 import type { EvaluatorCaseContext } from '@/lib/evaluators/evaluator-case-context';
@@ -92,8 +92,6 @@ import {
 } from '@/lib/skill-workbench/experiment-policy';
 
 interface AgentTargetOption {
-  executionProfile?: import('../../../packages/benchmark-protocol/execution.cjs').ExecutionProfile;
-  benchmarkEnvironments?: Record<string, { profile: import('../../../packages/benchmark-protocol/execution.cjs').ExecutionProfile; models: Array<{ id: string; label: string }> }>;
   workerId: string;
   host: string;
   hostname: string | null;
@@ -101,16 +99,12 @@ interface AgentTargetOption {
   agent: string;
   models: Array<{ id: string; label: string }>;
   lastSeenAt: string;
+  reportedByClient: boolean;
   supportsGenericTrace: boolean;
   supportsSkillSnapshot?: boolean;
   supportsTriggerRouting?: boolean;
   supportsFaultInjection: boolean;
-  supportsBenchmark: boolean;
-  benchmarkKeys: string[];
-  preparableBenchmarkKeys?: string[];
   supportsEnvironmentPreparation?: boolean;
-  benchmarkUnavailableReason: string | null;
-  benchmarkUnavailableReasons?: Record<string, string>;
   parameterDefinitions?: RuntimeDefinition[];
 }
 
@@ -121,6 +115,14 @@ interface AgentOption {
   frameworks: string[];
   executable: boolean;
   targets: AgentTargetOption[];
+}
+
+function agentFrameworkLabel(frameworks: string[]): string {
+  return frameworks.length ? frameworks.filter(framework => framework !== 'harbor').join(' / ') : '未知框架';
+}
+
+function executionTargetLabel(target: AgentTargetOption): string {
+  return target.platform === 'harbor' ? target.host : `${target.host} · ${target.platform}`;
 }
 
 interface TraceItem {
@@ -455,10 +457,11 @@ function CheckMark({ size = 10 }: { size?: number }) {
   );
 }
 
-function Stepper({ step, maxVisited, summaries, onJump }: {
+function Stepper({ step, maxVisited, summaries, onJump, benchmark }: {
   step: number;
   maxVisited: number;
   summaries: string[];
+  benchmark: boolean;
   onJump: (s: number) => void;
 }) {
   return (
@@ -498,7 +501,7 @@ function Stepper({ step, maxVisited, summaries, onJump }: {
                   fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
                   color: active ? 'var(--primary)' : reachable ? 'var(--foreground)' : 'var(--foreground-muted)',
                 }}>
-                  {label}
+                  {benchmark && idx === 2 ? '配置作答' : label}
                   {idx === 3 && (
                     <span style={{
                       fontSize: 8.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4,
@@ -686,26 +689,23 @@ export function ExperimentWizard({
     [agentName, agents],
   );
   const agentLabel = selectedAgent?.frameworks.includes('jiuwenswarm') && selectedAgent.label?.trim()
-    ? `${selectedAgent.label.trim()} · ${selectedAgent.frameworks.join(' / ')}`
-    : undefined;
+    ? `${selectedAgent.label.trim()} · ${agentFrameworkLabel(selectedAgent.frameworks)}`
+    : isBenchmarkDataset ? selectedAgent?.label : undefined;
   const displayAgentName = agentLabel || agentName;
   const targetOptions = useMemo(
     () => (selectedAgent?.targets || []).filter((target) => {
       if (skillContext && skillExecutionCapabilityIssue(target, skillPreset === 'trigger')) return false;
-      return isBenchmarkDataset
-        ? target.benchmarkKeys.includes(selectedDataset?.benchmark?.adapterKey || '') || target.preparableBenchmarkKeys?.includes(selectedDataset?.benchmark?.adapterKey || '')
-        : isReliabilityDataset
-          ? target.supportsFaultInjection || (target.supportsEnvironmentPreparation && ['opencode', 'xiaoo'].includes(target.platform))
-          : target.supportsGenericTrace;
-    }).map(target => {
-            const environment = isBenchmarkDataset ? target.benchmarkEnvironments?.[selectedDataset?.benchmark?.adapterKey || ''] : null;
-            return environment ? { ...target, executionProfile: environment.profile, models: environment.models } : target;
-          }),
-    [isBenchmarkDataset, isReliabilityDataset, selectedAgent, selectedDataset?.benchmark?.adapterKey, skillPreset, skillContext],
+      if (isBenchmarkDataset) return target.reportedByClient;
+      return isReliabilityDataset
+        ? target.supportsFaultInjection || (target.supportsEnvironmentPreparation && ['opencode', 'xiaoo'].includes(target.platform))
+        : target.supportsGenericTrace;
+    }),
+    [isBenchmarkDataset, isReliabilityDataset, selectedAgent, skillPreset, skillContext],
   );
   const selectedTarget = targetOptions.find(
     (target) => `${target.workerId}::${target.platform}` === selectedTargetKey,
   ) || targetOptions[0] || null;
+  const benchmarkModelValid = Boolean(selectedTarget?.models.some(model => model.id && model.id === genModel));
   const effectiveTargetKey = selectedTarget
     ? `${selectedTarget.workerId}::${selectedTarget.platform}`
     : '';
@@ -719,12 +719,9 @@ export function ExperimentWizard({
     const issue = skillExecutionCapabilityIssue(target, skillPreset === 'trigger');
     return issue ? [{ target, message: issue.message }] : [];
   }) : [];
-  const unavailableBenchmarkTargets = isBenchmarkDataset
-    ? (selectedAgent?.targets || []).filter(target => !target.benchmarkKeys.includes(selectedDataset?.benchmark?.adapterKey || ''))
-    : [];
   const runtimeTargetKey = selectedTarget ? `${selectedTarget.workerId}::${selectedTarget.platform}::${selectedTarget.agent}` : '';
   const runtimeDraft = runtimeDrafts[runtimeTargetKey];
-  const runtimeState = runtimeOptionsState(!isReliabilityDataset && traceMode === 'generate' ? selectedTarget : null,
+  const runtimeState = runtimeOptionsState(!isBenchmarkDataset && !isReliabilityDataset && traceMode === 'generate' ? selectedTarget : null,
     runtimeDraft?.inputs || {}, runtimeDraft ? runtimeTargetKey : '', runtimeTargetKey, runtimeDraft?.restored, runtimeDraft?.restoredDefinition);
   const updateRuntimeInputs = (inputs: RuntimeOptionInputs) => setRuntimeDrafts(current => ({ ...current, [runtimeTargetKey]: { inputs } }));
   const runtimeDefinition = runtimeState.definition;
@@ -769,7 +766,8 @@ export function ExperimentWizard({
   const refreshAgents = useCallback(async (confirmPreparation = false) => {
     if (!user || (traceAdvanceRef.current && !confirmPreparation)) return [];
     const requestId = ++agentsRequestIdRef.current;
-    const response = await apiFetch(`/api/experiments/agents?user=${encodeURIComponent(user)}`);
+    const query = new URLSearchParams({ user });
+    const response = await apiFetch(`/api/experiments/agents?${query}`);
     if (!response.ok) throw new Error('Agent 列表刷新失败');
     const data = await response.json();
     const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
@@ -780,7 +778,7 @@ export function ExperimentWizard({
     return updated;
   }, [user]);
 
-  useEffect(() => () => { agentsRequestIdRef.current += 1; }, []);
+  useEffect(() => () => { agentsRequestIdRef.current += 1; }, [refreshAgents]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1589,6 +1587,9 @@ export function ExperimentWizard({
     setSubmitting(true);
     setSubmitError('');
     try {
+      if (isBenchmarkDataset && (!selectedTarget || !benchmarkModelValid || !selectedGenerated.size)) {
+        throw new Error('请重新确认执行客户端、运行模型和作答题目');
+      }
       if (skillTargetError) throw new Error(skillTargetError);
       if (!evaluatorConfigLoaded) throw new Error(evaluatorLoadError || '正在加载评估器配置');
       if (evaluatorExecutionState.error) throw new Error(evaluatorExecutionState.error);
@@ -1728,7 +1729,6 @@ export function ExperimentWizard({
             platform: selectedTarget.platform,
             agent: selectedTarget.agent,
             model: genModel || null,
-            ...(selectedTarget.executionProfile ? { executionProfileDigest: selectedTarget.executionProfile.definitionDigest } : {}),
             ...(runtimeState.agentOptions ? { agentOptions: runtimeState.agentOptions } : {}),
           } : undefined,
           agentTimeoutSeconds,
@@ -1859,6 +1859,7 @@ export function ExperimentWizard({
     && (selectedDatasetDetail.cases || []).some((item) => !Boolean(item.values?.should_trigger)),
   );
   const step1Valid = name.trim() !== '' && agentName !== '' && triggerDatasetReady
+    && (!isBenchmarkDataset || Boolean(selectedTarget))
     && (skillPreset !== 'skill-ab' || eligibleWizardDatasets.some((dataset) => dataset.id === selectedDatasetId))
     && (skillPreset !== 'skill-ab' || validAbComparison)
     && (expType === 'single' || (groupAValue.trim() !== '' && groupBValue.trim() !== '' && groupAValue.trim() !== groupBValue.trim()));
@@ -1868,7 +1869,7 @@ export function ExperimentWizard({
     ? generateAvailable && selectedGenerated.size >= 1 && (skillPreset !== 'trigger' || Boolean(genModel))
     : (watchMode || selected.size >= 1);
   const step2Valid = expType === 'llm'
-    || (step2SelectionValid && !runtimeState.error && (!executionConcurrencyRequired || executionConcurrencyValid) && (!agentTimeoutRequired || agentTimeoutValid)
+    || (step2SelectionValid && (!isBenchmarkDataset || benchmarkModelValid) && !runtimeState.error && (!executionConcurrencyRequired || executionConcurrencyValid) && (!agentTimeoutRequired || agentTimeoutValid)
       && (skillPreset !== 'skill-ab' || Boolean(selectedTarget)));
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const advanceFromTrace = async () => {
@@ -1889,7 +1890,7 @@ export function ExperimentWizard({
             environment.fail(capabilityIssue.message);
             return;
           }
-          if (!target || (isBenchmarkDataset && !target.benchmarkKeys.includes(selectedDataset?.benchmark?.adapterKey || ''))) {
+          if (!target || (isBenchmarkDataset && !target.reportedByClient)) {
             environment.fail('刚检查的执行目标已变化或不再就绪，请确认主机与 Agent 后再次点击“下一步”。');
             return;
           }
@@ -1907,18 +1908,21 @@ export function ExperimentWizard({
     }
   };
 
+  const datasetSummaryName = isBenchmarkDataset
+    ? benchmarkEvaluatorDatasetLabel(selectedDataset?.benchmark?.displayName || selectedDataset?.name)
+    : selectedDataset?.name || '未选数据集';
   const stepSummaries = [
-    `${name.trim() || '未命名'} · ${expType === 'llm' ? 'LLM 对比' : selectedDataset?.name || '未选数据集'}`,
+    `${name.trim() || '未命名'} · ${expType === 'llm' ? 'LLM 对比' : datasetSummaryName}`,
     expType === 'llm'
       ? `A=${groupAValue || '—'} B=${groupBValue || '—'}`
       : traceMode === 'generate'
-        ? `生成 Trace · ${selectedGenerated.size} case`
+        ? `${isBenchmarkDataset ? '生成作答' : '生成 Trace'} · ${selectedGenerated.size} case`
         : `选择 Trace · ${selected.size} 条`,
     expType === 'llm'
       ? '自动配对 Trace'
       : traceMode === 'generate'
         ? isBenchmarkDataset
-          ? `${selectedDataset?.benchmark?.displayName || 'Benchmark'} 评测契约（内容隐藏）`
+          ? `${datasetSummaryName} 评测契约（内容隐藏）`
           : `数据集预期 ${annotated}/${selectedList.length}`
         : `参考 ${annotated}/${selectedList.length} · Tool/Skill 目录 ${capabilityCatalogAnnotated}/${selectedList.length}`,
     `已选 ${selectedEvaluators.size} 个`,
@@ -1943,7 +1947,7 @@ export function ExperimentWizard({
           cursor: opts.nextDisabled || environmentBusy ? 'not-allowed' : 'pointer',
         }}
       >
-        {step === 2 && environmentBusy ? '检查与准备中…' : opts.nextLabel ?? NEXT_LABELS[step - 1]}
+        {step === 2 && environmentBusy ? '检查与准备中…' : opts.nextLabel ?? (step === 1 && isBenchmarkDataset ? '下一步：配置作答 →' : NEXT_LABELS[step - 1])}
       </button>
     </div>
     </div>
@@ -1980,7 +1984,7 @@ export function ExperimentWizard({
           {skillPreset && <span style={{ ...CHIP, color: 'var(--primary)', background: 'var(--primary-subtle)' }}>{SKILL_PRESET_LABELS[skillPreset]}</span>}
         </div>
 
-        <Stepper step={step} maxVisited={maxVisited} summaries={stepSummaries} onJump={goTo} />
+        <Stepper benchmark={isBenchmarkDataset} step={step} maxVisited={step === 1 && isBenchmarkDataset && !step1Valid ? 1 : maxVisited} summaries={stepSummaries} onJump={goTo} />
         <fieldset disabled={environmentBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
         {step === 1 && (
@@ -2000,9 +2004,10 @@ export function ExperimentWizard({
                   />
                 </div>
                 <div>
-                  <label style={FIELDLBL}>待执行 Agent *</label>
+                  <label htmlFor="experiment-agent" style={FIELDLBL}>待执行 Agent *</label>
                   <select
                     style={{ ...INPUT, cursor: 'pointer' }}
+                    id="experiment-agent"
                     value={agentName}
                     onChange={(e) => {
                       setAgentName(e.target.value);
@@ -2013,25 +2018,36 @@ export function ExperimentWizard({
                     }}
                   >
                     <option value="">请选择 Agent…</option>
-                    {agents.map((agent) => (
-                      <option key={agent.name} value={agent.name}>
-                        {agent.label || agent.name} · {agent.frameworks.join(' / ') || '未知框架'}
-                        {agent.traces ? ` · ${agent.traces} 条 Trace` : ''}
-                        {agent.targets.length ? ` · 可执行 ${agent.targets.length} 台` : ''}
-                      </option>
-                    ))}
+                    {agentName && !agents.some(agent => agent.name === agentName) && <option value={agentName}>{agentName}</option>}
+                    {agents.filter(agent => isBenchmarkDataset
+                      ? agent.targets.some(target => target.reportedByClient)
+                      : agent.traces > 0 || agent.executable).map((agent) => {
+                      const frameworks = agentFrameworkLabel(agent.frameworks);
+                      const executableCount = isBenchmarkDataset
+                        ? agent.targets.filter(target => target.reportedByClient).length
+                        : agent.targets.length;
+                      return (
+                        <option key={agent.name} value={agent.name}>
+                          {agent.label || agent.name}
+                          {frameworks && ` · ${frameworks}`}
+                          {agent.traces ? ` · ${agent.traces} 条 Trace` : ''}
+                          {executableCount ? ` · ${isBenchmarkDataset ? '可选' : '可执行'} ${executableCount} 台` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
-                  <div style={{ fontSize: 10, color: 'var(--foreground-muted)', marginTop: 5 }}>
-                    候选项为具有历史 Trace 的 Agent 与所有在线客户端可执行 Agent 的并集
+                  <div style={FIELD_HINT}>
+                    {isBenchmarkDataset ? '候选来自客户端上报。选择题目和主机后，下一步会检查运行环境。'
+                      : '候选项为具有历史 Trace 的 Agent 与所有在线客户端可执行 Agent 的并集'}
                   </div>
-                  {agents.length === 0 && traceGenerationDiagnostics.length > 0 && (
+                  {!isBenchmarkDataset && agents.length === 0 && traceGenerationDiagnostics.length > 0 && (
                     <ul aria-label="Agent 探测诊断" style={{ fontSize: 12, color: 'var(--foreground-secondary)', paddingLeft: 18 }}>
                       {traceGenerationDiagnostics.map((item, index) => (
                         <li key={index}>{item.host ? `${item.host}：` : ''}{item.message}</li>
                       ))}
                     </ul>
                   )}
-                  {agentName && !selectedAgent && (
+                  {!isBenchmarkDataset && agentName && !selectedAgent && (
                     <div style={{ fontSize: 10, color: 'var(--error)', marginTop: 5 }}>
                       当前 Agent 已不在最新候选中，请重新选择
                     </div>
@@ -2091,7 +2107,7 @@ export function ExperimentWizard({
                     : skillPreset === 'skill-ab' && eligibleWizardDatasets.length === 0
                       ? '暂无可用数据集，请先创建非触发分析数据集。'
                     : isBenchmarkDataset
-                      ? 'Benchmark 数据集由系统导入且只读；实验将生成新 Trace，并使用接入包提供的评测契约。'
+                      ? '客户端在同一次 Harbor Trial 中完成作答和评分，平台展示结果。'
                     : skillPreset === 'trigger'
                       ? '仅展示当前 Skill 的触发分析数据集；该数据集可用于同一 Skill 的不同版本回归'
                       : '可选择非触发分析数据集。'}
@@ -2317,20 +2333,20 @@ export function ExperimentWizard({
         {step === 2 && expType === 'single' && traceMode === 'generate' && (
           <div style={PANEL}>
             <div style={PANEL_B}>
-              <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>选择 Trace 来源</div>
+              <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>{isBenchmarkDataset ? '配置 Benchmark 作答' : '选择 Trace 来源'}</div>
               <div style={{ fontSize: 12, color: 'var(--foreground-muted)', marginBottom: 12 }}>
-                选择运行主机 IP 与模型，再从数据集 Case 中选择需要运行的条目。
+                {isBenchmarkDataset
+                  ? `选择运行 ${agentName} 的客户端、模型和本次要作答的题目。`
+                  : '选择运行主机 IP 与模型，再从数据集 Case 中选择需要运行的条目。'}
               </div>
-              <div style={{ display: 'inline-flex', gap: 4, padding: 4, border: '1px solid var(--border)', borderRadius: 10, marginBottom: 14 }}>
+              {!isBenchmarkDataset && <div style={{ display: 'inline-flex', gap: 4, padding: 4, border: '1px solid var(--border)', borderRadius: 10, marginBottom: 14 }}>
                 <button
                   type="button"
-                  disabled={isBenchmarkDataset}
-                  title={isBenchmarkDataset ? 'Benchmark 数据集必须生成新 Trace' : undefined}
-                  style={{ ...BTN_GHOST, height: 30, opacity: isBenchmarkDataset ? 0.45 : 1, cursor: isBenchmarkDataset ? 'not-allowed' : 'pointer' }}
-                  onClick={() => { if (!isBenchmarkDataset) setTraceMode('existing'); }}
+                  style={{ ...BTN_GHOST, height: 30, cursor: 'pointer' }}
+                  onClick={() => setTraceMode('existing')}
                 >选择 Trace</button>
                 <button type="button" style={{ ...BTN_PRIMARY, height: 30 }} onClick={() => setTraceMode('generate')}>生成 Trace</button>
-              </div>
+              </div>}
 
               {!skillContext && !isBenchmarkDataset && !isReliabilityDataset && (
                 <p className="mb-3 text-xs text-foreground-muted">
@@ -2351,7 +2367,7 @@ export function ExperimentWizard({
                     : skillPreset === 'trigger'
                       ? '没有上报只读触发分析能力的在线 OpenCode 客户端，请检查客户端状态和能力探测结果。'
                     : isBenchmarkDataset
-                      ? '当前 Agent 没有满足该 Benchmark 执行要求的在线客户端，请检查客户端状态和执行目标配置。'
+                      ? '当前没有在线客户端上报这个 Agent，请确认主机已连接并完成 Agent 探测。'
                     : isReliabilityDataset
                       ? '当前 Agent 在已配置客户端中没有在线可执行主机，请前往“客户端配置”检查客户端状态和扫描结果。'
                     : skillContext
@@ -2360,7 +2376,7 @@ export function ExperimentWizard({
                   {unavailableSkillTargets.length > 0 && (
                     <ul aria-label="Skill 执行目标不可用原因" style={{ margin: '10px 0 0', paddingLeft: 20 }}>
                       {unavailableSkillTargets.map(({ target, message }) => (
-                        <li key={`${target.workerId}::${target.platform}`}>{target.host} · {target.platform}：{message}</li>
+                        <li key={`${target.workerId}::${target.platform}`}>{executionTargetLabel(target)}：{message}</li>
                       ))}
                     </ul>
                   )}
@@ -2373,23 +2389,12 @@ export function ExperimentWizard({
                       ))}
                     </ul>
                   )}
-                  {isBenchmarkDataset && unavailableBenchmarkTargets.length > 0 && (
-                    <ul aria-label="Benchmark 执行环境未就绪原因" style={{ margin: '10px 0 0', paddingLeft: 20 }}>
-                      {unavailableBenchmarkTargets.map(target => (
-                        <li key={`${target.workerId}::${target.platform}`}>
-                          <strong>{target.host} · {target.platform}</strong>：
-                          {target.benchmarkUnavailableReasons?.[selectedDataset?.benchmark?.adapterKey || '']
-                            || target.benchmarkUnavailableReason || '该执行目标未上报当前 Benchmark 所需能力'}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </div>
               ) : (
                 <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', alignItems: 'start', gap: 12, marginBottom: 10 }}>
                 <div>
-                  <label style={FIELDLBL}>运行主机 IP *</label>
+                  <label style={FIELDLBL}>{isBenchmarkDataset ? '执行客户端 *' : '运行主机 IP *'}</label>
                   <select
                     style={{ ...INPUT, cursor: 'pointer' }}
                     value={effectiveTargetKey}
@@ -2400,15 +2405,25 @@ export function ExperimentWizard({
                   >
                     {targetOptions.map((target) => (
                       <option key={`${target.workerId}::${target.platform}`} value={`${target.workerId}::${target.platform}`}>
-                        {target.host} · {target.platform}
+                        {executionTargetLabel(target)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="experiment-runtime-model" style={FIELDLBL}>运行模型 *</label>
-                  <RuntimeModelSelect key={effectiveTargetKey} id="experiment-runtime-model" allowDefault={skillPreset !== 'trigger'}
-                    models={selectedTarget?.models} value={genModel} onChange={setGenModel} />
+                  {isBenchmarkDataset && selectedTarget ? (
+                    <>
+                      <RuntimeModelSelect key={effectiveTargetKey} id="experiment-runtime-model" allowDefault={false}
+                        models={selectedTarget.models} value={benchmarkModelValid ? genModel : ''} onChange={setGenModel} />
+                      {!selectedTarget.models.some(model => model.id) && (
+                        <div style={FIELD_HINT}>客户端未上报可用模型。请检查 {displayAgentName} 的模型配置和 Insight 客户端版本。</div>
+                      )}
+                    </>
+                  ) : (
+                    <RuntimeModelSelect key={effectiveTargetKey} id="experiment-runtime-model" allowDefault={skillPreset !== 'trigger'}
+                      models={selectedTarget?.models} value={genModel} onChange={setGenModel} />
+                  )}
                 </div>
                   {executionConcurrencyRequired && (
                     <div>
@@ -2772,7 +2787,7 @@ export function ExperimentWizard({
                   <p className="mb-2 text-sm text-foreground-secondary">已有 Trace 仅提供输入样本；A/B 两侧仍需在所选主机上重新执行。</p>
                   <label style={FIELDLBL}>运行主机 IP *</label>
                   <select style={INPUT} value={effectiveTargetKey} onChange={(event) => { setSelectedTargetKey(event.target.value); setGenModel(''); }}>
-                    {targetOptions.map((target) => <option key={`${target.workerId}::${target.platform}`} value={`${target.workerId}::${target.platform}`}>{target.host} · {target.platform}</option>)}
+                    {targetOptions.map((target) => <option key={`${target.workerId}::${target.platform}`} value={`${target.workerId}::${target.platform}`}>{executionTargetLabel(target)}</option>)}
                   </select>
                   {skillTargetError && <p className="text-sm text-error">{skillTargetError}</p>}
                   <label htmlFor="ab-existing-runtime-model" style={FIELDLBL}>运行模型 *</label>
@@ -3421,19 +3436,20 @@ export function ExperimentWizard({
                 {[
                   ['实验', name || '未命名'],
                   ['Agent', displayAgentName || '—'],
-                  ['数据集', selectedDataset?.name || '未选择'],
-                  ['Trace 来源', expType === 'llm'
+                  ['数据集', selectedDataset ? datasetSummaryName : '未选择'],
+                  [isBenchmarkDataset ? '作答范围' : 'Trace 来源', expType === 'llm'
                     ? `自动配对 · A=${groupAValue || '—'} / B=${groupBValue || '—'}`
                     : traceMode === 'generate'
-                      ? `生成 Trace · ${selectedGenerated.size} 个 Case`
+                      ? `${isBenchmarkDataset ? '生成作答' : '生成 Trace'} · ${selectedGenerated.size} 个 Case`
                       : `选择 Trace · ${selected.size} 条${watchMode ? ' · 自动监听' : ''}`],
                   ['预期答案', isBenchmarkDataset ? '评测契约 · 内容隐藏' : `${annotated} / ${selectedList.length}`],
                   ...(expType === 'single' && traceMode === 'generate' ? [[
                     '主机 / 模型',
-                    `${selectedTarget?.host || '—'} · ${selectedTarget?.platform || '—'} / ${genModel || '平台默认'}`,
+                    isBenchmarkDataset
+                      ? `${selectedTarget?.host || '—'} / ${genModel || '平台默认'}`
+                      : `${selectedTarget?.host || '—'} · ${selectedTarget?.platform || '—'} / ${genModel || '平台默认'}`,
                   ]] : []),
                   ...(executionConcurrencyRequired ? [['执行并发', `${executionConcurrency} 个 Case`]] : []),
-                  ...(isBenchmarkDataset && selectedTarget?.executionProfile ? [['执行环境', `${selectedTarget.executionProfile.key} · ${selectedTarget.executionProfile.sourceRevision.slice(0, 12)} · ${selectedTarget.executionProfile.network === 'deny' ? '工具断网' : selectedTarget.executionProfile.network === 'allow' ? '允许联网' : '客户端默认网络'}${selectedTarget.executionProfile.resources ? ` · ${selectedTarget.executionProfile.resources.cpu} CPU / ${selectedTarget.executionProfile.resources.memoryMiB} MiB` : ''}`]] : []),
                   ...(runtimeState.active && runtimeParameterEditorVisible ? [[`${runtimeState.definition?.displayName} 运行参数`, summarizeOptions(runtimeState.definition, runtimeState.agentOptions)]] : []),
                   ...(agentTimeoutRequired ? [[
                     'Agent 单次执行上限',

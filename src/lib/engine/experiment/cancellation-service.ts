@@ -118,25 +118,8 @@ export async function reconcileCancellation(id: string): Promise<any> {
           const active = await prisma.experimentLocalExecution.count({ where: { experimentId: record.experimentId, caseKey: target.runId } });
           target.confirmed = active === 0 && !await isExperimentCaseExecuting(target.runId, record.experimentId);
         } else if (target.kind === 'evaluation') {
-          if (!target.baseUrl) {
-            const evaluation = await prisma.benchmarkEvaluation.findUnique({ where: { id: target.runId } });
-            const outbox = await prisma.benchmarkEvaluationDispatchOutbox.findUnique({ where: { evaluationId: target.runId } });
-            target.baseUrl = evaluation?.evaluatorBaseUrl || outbox?.destinationBaseUrl || undefined;
-            if (!target.baseUrl && (!outbox || outbox.attemptCount === 0)) {
-              target.confirmed = true;
-              delete target.error;
-              continue;
-            }
-            if (!target.baseUrl) throw new Error('评测下发正在确定目标，等待对账');
-          }
-          const response = await fetch(`${target.baseUrl.replace(/\/$/, '')}/api/v1/evaluations`, {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ operation: 'cancel', runId: target.runId, requestDigest: target.requestDigest }),
-            signal: AbortSignal.timeout(3000),
-          });
-          if (!response.ok) throw new Error(`评测服务取消返回 ${response.status}`);
-          const result = await response.json();
-          target.confirmed = result.runId === target.runId && result.status === 'cancelled';
+          const { cancelHarborEvaluation } = await import('@/lib/benchmark/evaluation-scheduler');
+          target.confirmed = cancelHarborEvaluation(target.runId);
         } else {
           if (target.kind === 'ordinary') {
             const original = await prisma.reliabilityCommand.findUnique({ where: { commandId: target.runId } });

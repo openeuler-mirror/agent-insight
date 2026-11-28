@@ -27,7 +27,6 @@ import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src
 import { resolveAgentInsightDataPath } from '@/lib/env'
 import { prisma } from '@/lib/storage/prisma'
 import type { ExtendedPrismaClient } from '@/lib/storage/prisma-client'
-import { getBenchmarkAdapter } from './adapter-registry'
 
 const benchmarkPrisma = prisma as ExtendedPrismaClient
 
@@ -114,15 +113,15 @@ export async function getBenchmarkExperimentResult(input: {
     select: {
       id: true,
       status: true,
-      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true } },
+      evaluatorIdsJson: true,
+      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true, dataset: { select: { name: true } } } },
     },
   })
   if (!experiment?.benchmarkBinding) {
     throw new BenchmarkProtocolError('BENCHMARK_EXPERIMENT_NOT_FOUND', 'Benchmark 实验不存在', 404)
   }
-  const manifest = getBenchmarkAdapter(experiment.benchmarkBinding.adapterKey).manifest
-  const evaluatorKey = manifest.evaluation.evaluatorKey
-  const evaluatorId = `benchmark:${evaluatorKey}`
+  const evaluatorId = parseJson<string[]>(experiment.evaluatorIdsJson, []).find(id => id.startsWith('benchmark:')) || 'benchmark:harbor'
+  const evaluatorKey = evaluatorId.slice('benchmark:'.length)
   const runs = await benchmarkPrisma.benchmarkCaseRun.findMany({
     where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -316,10 +315,10 @@ export async function getBenchmarkExperimentResult(input: {
     experimentId: experiment.id,
     status: ['done', 'partial'].includes(experiment.status) ? 'completed' : experiment.status,
     benchmark: {
-      key: manifest.adapterKey,
-      evaluatorKey: manifest.evaluation.evaluatorKey,
-      displayName: manifest.displayName,
-      presentation: manifest.presentation || null,
+      key: experiment.benchmarkBinding.adapterKey,
+      evaluatorKey,
+      displayName: experiment.benchmarkBinding.dataset.name,
+      presentation: null,
     },
     progress: {
       total: expectedTotal,

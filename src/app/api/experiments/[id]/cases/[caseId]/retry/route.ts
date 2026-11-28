@@ -36,7 +36,7 @@ import {
 import { prisma } from '@/lib/storage/prisma';
 import { randomUUID } from 'node:crypto';
 import { startBenchmarkExperiment } from '@/lib/benchmark/scheduler';
-import { defaultEvaluatorRuntimeConfigProvider } from '@/lib/benchmark/evaluator-runtime-config';
+import { executorCallbackBaseUrl } from '@/lib/benchmark/executor-callback';
 import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants';
 
 export const dynamic = 'force-dynamic';
@@ -229,7 +229,7 @@ export async function POST(
         return true;
       });
       if (!accepted) return NextResponse.json({ error: '该 Case 已开始新的执行，请刷新后查看' }, { status: 409 });
-      const runtime = defaultEvaluatorRuntimeConfigProvider.snapshot();
+
       const requestUrl = new URL(req.url);
       const callbackHost = req.headers.get('x-forwarded-host') || requestUrl.host;
       const callbackProtocol = req.headers.get('x-forwarded-proto') || requestUrl.protocol.replace(':', '');
@@ -239,7 +239,7 @@ export async function POST(
         experimentId: id,
         user: username,
         publicCallbackOrigin: callbackOrigin,
-        executorCallbackOrigin: runtime.executorCallbackBaseUrl || callbackOrigin,
+        executorCallbackOrigin: executorCallbackBaseUrl() || callbackOrigin,
       });
       started?.completion?.catch((error) => {
         console.error('[experiment-case-retry] benchmark dispatch failed', error);

@@ -23,6 +23,8 @@ const runtime = require('../scripts/jiuwen-experiment-runtime.cjs') as {
   endpoint: () => URL;
   probe: () => { ready: boolean; models: string[] };
   run: (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  listHarborJiuwenConnections: () => Promise<Map<string, unknown>>;
+  resolveHarborJiuwenModel: (model: string) => Promise<unknown>;
 };
 
 test('personal Jiuwen probes and executes without a global WebSocket (Node 20)', { timeout: 15_000 }, async () => {
@@ -55,6 +57,36 @@ test('personal Jiuwen probes and executes without a global WebSocket (Node 20)',
     if (previous === undefined) delete process.env.AGENT_INSIGHT_JIUWEN_WS_URL;
     else process.env.AGENT_INSIGHT_JIUWEN_WS_URL = previous;
     server.kill();
+  }
+});
+
+test('personal Jiuwen Harbor resolves only uniquely configured API-key models', async () => {
+  const { WebSocketServer } = require('ws');
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  const previous = process.env.AGENT_INSIGHT_JIUWEN_WS_URL;
+  try {
+    await once(server, 'listening');
+    process.env.AGENT_INSIGHT_JIUWEN_WS_URL = `ws://127.0.0.1:${server.address().port}/ws`;
+    const configured = { model_name: 'team/model', api_base: 'https://model.example/v1', api_key: 'fixture-key', model_provider: 'OpenAI' };
+    server.on('connection', (ws: any) => ws.on('message', (buffer: Buffer) => {
+      const request = JSON.parse(String(buffer));
+      assert.equal(request.method, 'models.list');
+      ws.send(JSON.stringify({ id: request.id, ok: true, payload: { models: [
+        configured, { ...configured, model_name: 'duplicate' }, { ...configured, model_name: 'duplicate' },
+        { ...configured, model_name: 'login', read_only: true },
+        { ...configured, model_name: 'shell', api_key: 'exec:ignored' },
+      ] } }));
+    }));
+    assert.deepEqual([...(await runtime.listHarborJiuwenConnections()).keys()], ['team/model']);
+    assert.deepEqual(await runtime.resolveHarborJiuwenModel('team/model'), {
+      baseURL: configured.api_base, apiKey: configured.api_key, apiFormat: 'openai_chat_completions',
+    });
+    await assert.rejects(runtime.resolveHarborJiuwenModel('duplicate'), { code: 'MODEL_UNAVAILABLE' });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_INSIGHT_JIUWEN_WS_URL;
+    else process.env.AGENT_INSIGHT_JIUWEN_WS_URL = previous;
+    for (const client of server.clients) client.terminate();
+    server.close();
   }
 });
 

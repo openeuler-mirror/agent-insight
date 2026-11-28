@@ -18,95 +18,32 @@ import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 
 import type {
-  BenchmarkPresentationColumn,
   JsonValue,
 } from '../../../packages/benchmark-protocol/src/contracts'
 import { canonicalJson, fingerprintJson } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
+import { parseMetricDefinitions, type MetricDefinitions } from './metric-presentation'
 import { prisma } from '@/lib/storage/prisma'
 
-import { getBenchmarkAdapter } from './adapter-registry'
 
 type ImportBenchmarkDatasetInput = {
   user: string
   name: string
   description?: string
-  adapterKey: string
   source?: Record<string, JsonValue>
-  cases: unknown[]
+  createOnly?: boolean
+  cases: Array<{ taskId: string; datasetVersion: string; input: string; metricDefinitions?: MetricDefinitions }>
 }
 
 function newDatasetCaseId(): string {
   return `bdc_${randomUUID().replaceAll('-', '')}`
 }
 
-function asJsonValue(value: unknown): JsonValue {
-  return JSON.parse(JSON.stringify(value)) as JsonValue
-}
-
-function datasetFieldType(type: BenchmarkPresentationColumn['type']): 'text' | 'number' | 'boolean' | 'json' {
-  if (type === 'number' || type === 'boolean') return type
-  return 'text'
-}
-
-function datasetFieldKey(path: string): string {
-  const raw = path.startsWith('values.') ? path.slice('values.'.length) : path
-  const normalized = raw.replace(/[^A-Za-z0-9_]/g, '_')
-  return /^[A-Za-z]/.test(normalized) ? normalized : `field_${normalized}`
-}
-
-export function buildBenchmarkDatasetFields(
-  adapterKey: string,
-  adapter: ReturnType<typeof getBenchmarkAdapter>,
-): JsonValue {
-  const columns = adapter.manifest.presentation?.caseTable.columns || []
-  const fields: Array<Record<string, JsonValue>> = []
-  const seen = new Set<string>()
-  for (const column of columns) {
-    let key = datasetFieldKey(column.path)
-    let suffix = 2
-    while (seen.has(key)) {
-      key = `${datasetFieldKey(column.path)}_${suffix}`
-      suffix += 1
-    }
-    seen.add(key)
-    fields.push({
-      id: key,
-      key,
-      path: column.path,
-      label: column.label,
-      type: datasetFieldType(column.type),
-      displayType: column.type,
-      ...(column.width == null ? {} : { width: column.width }),
-      ...(column.format == null ? {} : { format: column.format }),
-      ...(column.truncate == null ? {} : { truncate: column.truncate }),
-      ...(column.description == null ? {} : { description: column.description }),
-      system: true,
-    })
-  }
-  if (fields.length === 0) {
-    fields.push(
-      {
-        id: 'input',
-        key: 'input',
-        path: 'input',
-        label: '输入',
-        type: 'text',
-        displayType: 'text',
-        system: true,
-      },
-      {
-        id: 'externalCaseId',
-        key: 'externalCaseId',
-        path: 'externalCaseId',
-        label: `${adapterKey} Case`,
-        type: 'text',
-        displayType: 'code',
-        system: true,
-      },
-    )
-  }
-  return fields as JsonValue
+export function buildBenchmarkDatasetFields(): JsonValue {
+  return [
+    { id: 'input', key: 'input', path: 'input', label: '输入', type: 'text', displayType: 'text', system: true },
+    { id: 'externalCaseId', key: 'externalCaseId', path: 'externalCaseId', label: 'Harbor Task', type: 'text', displayType: 'code', system: true },
+  ]
 }
 
 export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput): Promise<{
@@ -124,30 +61,22 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     throw new BenchmarkProtocolError('DATASET_EMPTY', 'Benchmark 数据集至少包含一个 Case', 400)
   }
 
-  const adapter = getBenchmarkAdapter(input.adapterKey)
   const seenCaseIds = new Set<string>()
-  const rows = input.cases.map((rawCase, ordinal) => {
-    const split = adapter.validateAndSplitCase(rawCase)
-    if (seenCaseIds.has(split.externalCaseId)) {
-      throw new BenchmarkProtocolError(
-        'DATASET_CASE_DUPLICATE',
-        `数据集包含重复 Case：${split.externalCaseId}`,
-        409,
-      )
+  const rows = input.cases.map(({ taskId, datasetVersion, input: instruction, metricDefinitions }, ordinal) => {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127})?$/.test(taskId) || !/^[a-f0-9]{64}$/.test(datasetVersion) || !instruction.trim()) {
+      throw new BenchmarkProtocolError('HARBOR_CASE_INVALID', 'Harbor Task 索引缺少有效的任务标识、版本或题面')
     }
-    seenCaseIds.add(split.externalCaseId)
-    const raw = asJsonValue(rawCase)
+    if (seenCaseIds.has(taskId)) {
+      throw new BenchmarkProtocolError('DATASET_CASE_DUPLICATE', `数据集包含重复 Case：${taskId}`, 409)
+    }
+    seenCaseIds.add(taskId)
+    const metrics = parseMetricDefinitions(metricDefinitions)
+    const reference = { taskId, datasetVersion, ...(Object.keys(metrics).length ? { metricDefinitions: metrics } : {}) }
+    const raw = { ...reference, input: instruction }
     return {
-      id: newDatasetCaseId(),
-      externalCaseId: split.externalCaseId,
-      rawCaseJson: canonicalJson(raw),
-      publicPayloadJson: canonicalJson(split.publicPayload),
-      privatePayloadJson: canonicalJson(split.privatePayload),
-      sourceFingerprint: fingerprintJson(raw),
-      publicFingerprint: split.publicFingerprint,
-      privateFingerprint: split.privateFingerprint,
-      ordinal,
-      catalogProjection: split.catalogProjection,
+      id: newDatasetCaseId(), externalCaseId: taskId, instruction, ordinal,
+      rawCaseJson: canonicalJson(raw), publicPayloadJson: canonicalJson(reference), privatePayloadJson: '{}',
+      sourceFingerprint: fingerprintJson(raw), publicFingerprint: fingerprintJson(reference), privateFingerprint: fingerprintJson({}),
     }
   })
   const contentHash = fingerprintJson(
@@ -159,18 +88,17 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
   const sourceJson = canonicalJson((input.source || {}) as JsonValue)
   const publicCases = rows.map((row) => ({
     id: row.id,
-    input: row.catalogProjection.input,
+    input: row.instruction,
     expectedOutput: '',
     evaluationFocus: '',
-    tags: [...(row.catalogProjection.tags || [])],
+    tags: [],
     trajectory: '',
     values: {
-      ...row.catalogProjection.values,
       externalCaseId: row.externalCaseId,
     },
   }))
   const publicCasesJson = canonicalJson(publicCases)
-  const fieldsJson = canonicalJson(buildBenchmarkDatasetFields(input.adapterKey, adapter))
+  const fieldsJson = canonicalJson(buildBenchmarkDatasetFields())
   const referenceCasesJson = canonicalJson(
     publicCases.map(({ id, input: caseInput, expectedOutput, evaluationFocus, tags }) => ({
       id,
@@ -180,25 +108,15 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
       tags,
     })) as JsonValue,
   )
-  const persistenceRows = rows.map((row) => ({
-    id: row.id,
-    externalCaseId: row.externalCaseId,
-    rawCaseJson: row.rawCaseJson,
-    publicPayloadJson: row.publicPayloadJson,
-    privatePayloadJson: row.privatePayloadJson,
-    sourceFingerprint: row.sourceFingerprint,
-    publicFingerprint: row.publicFingerprint,
-    privateFingerprint: row.privateFingerprint,
-    ordinal: row.ordinal,
-  }))
-  const sourceProfile = typeof input.source?.profileKey === 'string' ? input.source.profileKey : ''
-  const datasetTags = [adapter.manifest.displayName, sourceProfile].filter(Boolean)
-
+  const persistenceRows = rows.map(({ instruction: _instruction, ...row }) => row)
   const sameContent = await prisma.benchmarkDataset.findFirst({
-    where: { user, adapterKey: input.adapterKey, contentHash },
+    where: { user, adapterKey: 'harbor', contentHash },
   })
   if (sameContent) {
     if (sameContent.status !== 'ready') {
+      if (input.createOnly) {
+        throw new BenchmarkProtocolError('DATASET_NOT_READY', `已有同内容的数据集 ${sameContent.name}，当前状态为 ${sameContent.status}`, 409)
+      }
       await prisma.benchmarkDataset.update({
         where: { id: sameContent.id },
         data: { status: 'ready' },
@@ -216,8 +134,14 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     where: { user_name: { user, name } },
     include: { _count: { select: { bindings: true } } },
   })
-  if (existing?.contentHash === contentHash && existing.adapterKey === input.adapterKey) {
+  if (existing?.contentHash === contentHash && existing.adapterKey === 'harbor') {
     return { id: existing.id, contentHash, caseCount: existing.caseCount, reused: true }
+  }
+  if (existing && input.createOnly) {
+    throw new BenchmarkProtocolError('DATASET_NAME_IN_USE', '自动导入发现同名数据集，请为新版本指定新名称', 409)
+  }
+  if (existing && existing.adapterKey !== 'harbor') {
+    throw new BenchmarkProtocolError('DATASET_NAME_IN_USE', '已有其他数据集使用该名称，请为 Harbor 数据集指定新名称', 409)
   }
   if (existing?._count.bindings) {
     throw new BenchmarkProtocolError(
@@ -236,7 +160,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
           description: input.description || '',
           casesJson: publicCasesJson,
           fieldsJson,
-          tagsJson: JSON.stringify(datasetTags),
+          tagsJson: JSON.stringify(['Harbor']),
           caseCount: rows.length,
           referenceCasesJson,
           datasetKind: 'benchmark',
@@ -246,7 +170,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
       const dataset = await tx.benchmarkDataset.update({
         where: { id: existing.id },
         data: {
-          adapterKey: input.adapterKey,
+          adapterKey: 'harbor',
           contentHash,
           status: 'ready',
           caseCount: rows.length,
@@ -266,7 +190,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
         description: input.description || '',
         casesJson: publicCasesJson,
         fieldsJson,
-        tagsJson: JSON.stringify(datasetTags),
+        tagsJson: JSON.stringify(['Harbor']),
         caseCount: rows.length,
         referenceCasesJson,
         datasetKind: 'benchmark',
@@ -278,7 +202,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
         agentEvalDatasetId,
         user,
         name,
-        adapterKey: input.adapterKey,
+        adapterKey: 'harbor',
         contentHash,
         status: 'ready',
         caseCount: rows.length,

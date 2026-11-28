@@ -15,6 +15,9 @@
  */
 
 import { benchmarkCaseProgressLabel, benchmarkEvaluationProgressLabel } from './detail-status'
+import type { HarborTraceStatus } from '../../../packages/benchmark-protocol/src/executor-contracts'
+
+type TraceDisplayStatus = HarborTraceStatus | 'awaiting_jiuwen'
 
 export type BenchmarkProgressDetails = {
   createdAt: string
@@ -39,11 +42,30 @@ export type BenchmarkProgressInput = {
   evaluationWaitCode?: string | null
   failure?: { code: string; message: string | null } | null
   progressDetails?: BenchmarkProgressDetails
+  harborTraceStatus?: TraceDisplayStatus | null
+}
+
+export const harborTraceStatusLabel: Record<TraceDisplayStatus, string> = {
+  awaiting_jiuwen: '等待 JiuwenSwarm 会话的原生链路入库',
+  queued: '正在准备或上传执行链路',
+  accepted: '执行链路已接收，正在入库',
+  missing_atif: '该次作答未生成 ATIF 轨迹',
+  missing_trace: '该次作答未生成原生链路',
+  missing_key: '客户端未配置 Insight 链路上传密钥',
+  queue_failed: '客户端未能保存待上传的执行链路',
+  conversion_failed: '执行链路转换失败',
+  upload_failed: '执行链路上传失败',
+}
+
+export function isHarborTracePending(input: { harborTraceStatus?: TraceDisplayStatus | null; progressDetails?: BenchmarkProgressDetails; executionId?: string | null }) {
+  const finishedAt = input.progressDetails?.finishedAt
+  return !input.executionId && (input.harborTraceStatus === 'awaiting_jiuwen' || input.harborTraceStatus === 'queued' || input.harborTraceStatus === 'accepted')
+    && (!finishedAt || Date.now() - Date.parse(finishedAt) < 120_000)
 }
 
 export type ProgressStepState = 'done' | 'running' | 'pending' | 'failed' | 'cancelled' | 'skipped' | 'unreached'
 
-const STEPS = ['等待调度', '准备执行环境', 'Agent 执行', '整理提交物', '准备评测', '执行评测', '汇总结果']
+const STEPS = ['等待调度', '准备执行环境', '客户端作答与评分', '上传 Trial 结果', '接收结果', '核对结果', '汇总结果']
 const EXECUTION_STAGE: Record<string, number> = { preparing: 1, agent_running: 2, collecting: 3, uploading: 3, cleaning: 3 }
 const EVALUATION_STAGE: Record<string, number> = {
   downloading_artifacts: 4, preparing_runtime: 4, resolving_image: 4,
@@ -70,6 +92,16 @@ export function progressDuration(milliseconds: number): string {
   return `${Math.floor(minutes / 60)}小时${minutes % 60}分`
 }
 
+export function benchmarkFailureDisplayMessage(message: string, stage: 'execution' | 'evaluation' | 'submission'): string {
+  if (stage === 'execution' && /^OpenCode 命令 \/[A-Za-z][A-Za-z0-9_:-]{0,79} 无法使用：[^\r\n]+$/.test(message)) return message
+  if (!/\bharbor\b|\bHARBOR_[A-Z_]+/i.test(message)) return message
+  return {
+    execution: '作答执行未完成。可重跑本题。',
+    evaluation: '评测未完成，可重新运行本题。',
+    submission: '提交物无效，无法评分。',
+  }[stage]
+}
+
 export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: number) {
   const details = input.progressDetails
   const evaluation = details?.evaluation
@@ -77,9 +109,10 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
   const activeEvaluation = ACTIVE_EVALUATION.has(evaluationStatus)
   const inEvaluation = Boolean(evaluationStatus) || ['submitted', 'evaluated', 'evaluation_failed', 'submission_invalid'].includes(input.runStatus)
   const cancelled = input.runStatus === 'cancelled' || evaluationStatus === 'cancelled'
+  const submissionInvalid = input.runStatus === 'submission_invalid' || evaluationStatus === 'submission_invalid'
   const failed = !cancelled && !activeEvaluation && (
     FAILED_EXECUTION.has(input.runStatus) || FAILED_EVALUATION.has(evaluationStatus)
-    || ['evaluation_failed', 'submission_invalid'].includes(input.runStatus)
+    || input.runStatus === 'evaluation_failed' || submissionInvalid
   )
   const completed = !cancelled && !failed && !activeEvaluation
     && (evaluationStatus === 'completed' || input.runStatus === 'evaluated')
@@ -90,9 +123,9 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
     index = evaluationStatus === 'normalizing' || evaluationStatus === 'normalization_failed'
       ? 6 : EVALUATION_STAGE[evaluation?.stage || ''] ?? (evaluationStatus === 'running_evaluator' ? 5 : 4)
     label = evaluationStatus === 'running_evaluator'
-      ? EVALUATION_LABEL[evaluation?.stage || ''] || '正在执行评测'
+      ? EVALUATION_LABEL[evaluation?.stage || ''] || '正在核对客户端结果'
       : benchmarkEvaluationProgressLabel(input).replace(/…$/, '')
-    if (!evaluationStatus) label = '等待评测'
+    if (!evaluationStatus) label = '等待接收客户端结果'
   } else if (input.runStatus === 'running_agent' || FAILED_EXECUTION.has(input.runStatus) || cancelled) {
     index = EXECUTION_STAGE[input.progressStage || ''] ?? 0
   } else {
@@ -101,7 +134,7 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
   }
   if (completed) { index = 6; label = '已完成' }
   if (cancelled) label = '已取消'
-  if (failed) label = input.runStatus === 'submission_invalid' || evaluationStatus === 'submission_invalid' ? '提交物无效' : '处理失败'
+  if (failed) label = submissionInvalid ? '提交物无效' : '处理失败'
   const known = terminal || inEvaluation || ['pending', 'preparing', 'dispatching', 'dispatch_unknown', 'running_agent', 'collecting', 'uploading', 'cleaning'].includes(input.runStatus)
   if (!known) label = '进度暂不可用'
   const active = !terminal && known
@@ -122,10 +155,14 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
     if (input.submissionSource === 'imported' && stepIndex < 4) state = 'skipped'
     return { title, state, detail: stepIndex === index && active ? label : null }
   })
+  const failureStage = submissionInvalid ? 'submission' : inEvaluation ? 'evaluation' : 'execution'
   return {
     label, active, waiting, failed, cancelled, completed, delayed, elapsed, reportAge, steps,
     stageElapsed: stageStartedAt === null ? null : Math.max(0, now - stageStartedAt),
-    failureMessage: failed ? evaluation?.failureMessage || input.failure?.message || input.failure?.code || '未收到详细失败原因' : null,
+    failureMessage: failed ? benchmarkFailureDisplayMessage(
+      evaluation?.failureMessage || input.failure?.message || input.failure?.code || '未收到详细失败原因',
+      failureStage,
+    ) : null,
   }
 }
 

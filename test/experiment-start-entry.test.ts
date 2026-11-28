@@ -104,12 +104,12 @@ test('Benchmark 提交物已提交但 Evaluator 未完成时展示评测中', ()
   const progress = benchmarkExecutionProgress({ runStatus: 'submitted', progressStage: null, evaluationStatus: 'running' }, Date.now());
   assert.equal(progress.active, true);
   assert.equal(progress.completed, false);
-  assert.equal(progress.label, 'Benchmark 评测中');
-  assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'running' }), 'Benchmark 评测中…');
-  assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'queued' }), '等待评测配额…');
+  assert.equal(progress.label, '正在核对客户端结果');
+  assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'running' }), '正在核对客户端结果…');
+  assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'queued' }), '等待接收客户端结果…');
   assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'queued', evaluationWaitCode: 'IMAGE_POOL_PREPARING' }), '等待镜像准备…');
   assert.equal(benchmarkEvaluationProgressLabel({ evaluationStatus: 'queued', evaluationWaitCode: 'IMAGE_POOL_SPACE_LOW' }), '等待镜像空间…');
-  assert.equal(benchmarkExecutionProgress({ runStatus: 'submitted', progressStage: null, evaluationStatus: null }, Date.now()).label, '等待评测');
+  assert.equal(benchmarkExecutionProgress({ runStatus: 'submitted', progressStage: null, evaluationStatus: null }, Date.now()).label, '等待接收客户端结果');
   assert.match(detailPage, /c\.benchmark\.submissions/);
   assert.doesNotMatch(detailPage, /c\.benchmark\.submission\b/);
 });

@@ -111,6 +111,7 @@ interface TraceUserTag {
 interface Execution {
     timestamp: string;
     framework?: string;
+    is_subagent?: boolean;
     traceThreadId?: string;
     trace_thread_id?: string;
     sourceExecutionId?: string;
@@ -2213,7 +2214,10 @@ function Row({
             {columnVisibility.agent && (
                 <Td>
                     <TruncateText className="text-foreground text-sm">
-                        {getAgentDisplayName(e.agent || (e.agents && e.agents.length > 0 ? e.agents[0] : null) || e.framework || '-')}
+                        {getAgentDisplayName(
+                            e.agent || e.agents?.[0] || e.framework || '-',
+                            e.is_subagent ? undefined : e.framework,
+                        )}
                     </TruncateText>
                     {sourceKind && (
                         <span className="mt-0.5 block text-[11px] text-foreground-muted">

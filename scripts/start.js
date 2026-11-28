@@ -36,7 +36,7 @@ const {
   readCurrentRuntime,
   resolveBootstrapPython,
   verifyManagedPython,
-} = require('./lib/fi-python-runtime.js')
+} = require('./lib/fi-python-runtime.cjs')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
 
@@ -299,10 +299,6 @@ async function run(options) {
       }
     } else {
       console.log(isProduction ? 'Mode: production' : 'Mode: development')
-      if (!isProduction) {
-        const { generate } = await import('./benchmark/generate-catalog.cjs')
-        console.log(`[benchmark catalog] generated: ${generate().join(', ')}`)
-      }
       args = [require.resolve('next/dist/bin/next'), isProduction ? 'start' : 'dev', '--port', String(port)]
     }
 

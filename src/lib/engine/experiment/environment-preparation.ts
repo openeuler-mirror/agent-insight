@@ -54,6 +54,7 @@ function json(value: string | null): Record<string, unknown> { try { return JSON
 export function environmentTask(row: CommandRow): EnvironmentTask {
   const result = json(row.resultJson)
   const payload = json(row.payloadJson)
+  const context = payload.context as Partial<EnvironmentContext> | undefined
   const issues = Array.isArray(result.issues) ? result.issues.filter((item): item is { code: string; message: string } => Boolean(item && typeof item.code === 'string' && typeof item.message === 'string')) : []
   let state: EnvironmentTask['state'] = row.status === 'SUCCEEDED' && ['ready', 'needs_action'].includes(String(result.state))
     ? result.state as 'ready' | 'needs_action'
@@ -67,7 +68,9 @@ export function environmentTask(row: CommandRow): EnvironmentTask {
     taskId: row.commandId, contextDigest: String(payload.contextDigest || ''), state, durationHint, issues,
     message: state === 'needs_action' ? `${typeof result.hostname === 'string' ? `主机 ${result.hostname}：\n` : ''}${issues.map(item => item.message).join('\n') || '请在执行机完成所需配置，然后再次点击“下一步”。'}`
       : state === 'failed' ? issues.map(item => item.message).join('\n') || row.errorMessage || (unacked ? '执行主机未确认收到检查请求，请确认客户端连接后再次点击“下一步”。' : '运行环境准备中断或超时，请检查执行机后再次点击“下一步”。')
-      : preparationMessage(state, durationHint),
+      : state === 'preparing' && durationHint === 'first_install_minutes' && context?.dataset?.adapterKey === 'harbor'
+        ? '正在下载并安装 Benchmark 执行组件，首次准备可能需要几分钟。完成后将自动进入下一步。'
+        : preparationMessage(state, durationHint),
   }
 }
 

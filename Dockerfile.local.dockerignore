@@ -47,3 +47,5 @@ scripts/otel_data
 *.sqlite
 *.sqlite3
 *.db
+
+services/harbor/opencode-tools/bin/

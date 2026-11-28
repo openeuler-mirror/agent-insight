@@ -22,6 +22,7 @@ import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
 import { benchmarkArtifactAbsolutePath } from '@/lib/benchmark/evaluation-preparation-service'
 import { readBenchmarkRunArtifact } from '@/lib/benchmark/experiment-result-service'
 import { prisma } from '@/lib/storage/prisma'
+import { listArtifactArchive, readArtifactArchiveEntry } from '@/lib/benchmark/artifact-archive'
 import { BenchmarkProtocolError } from '../../../../../../../../packages/benchmark-protocol/src/errors'
 
 export const dynamic = 'force-dynamic'
@@ -33,6 +34,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ artifact
     const { username } = await resolveUser(req, url.searchParams.get('user'))
     if (username) {
       const artifact = await readBenchmarkRunArtifact({ artifactId, user: username })
+      if (url.searchParams.get('view') === 'entries') {
+        return Response.json(listArtifactArchive(artifact.bytes), { headers: { 'cache-control': 'private, no-store' } })
+      }
+      if (url.searchParams.has('entry')) {
+        const member = readArtifactArchiveEntry(artifact.bytes, url.searchParams.get('entry')!, url.searchParams.get('preview') === '1')
+        return new Response(new Blob([new Uint8Array(member.bytes)]), { headers: {
+          'content-type': member.mediaType,
+          'content-length': String(member.bytes.byteLength),
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(member.name)}`,
+          'cache-control': 'private, no-store',
+        } })
+      }
       return new Response(new Blob([new Uint8Array(artifact.bytes)]), {
         status: 200,
         headers: {

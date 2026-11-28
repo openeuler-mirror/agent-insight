@@ -1,0 +1,274 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { promisify } from 'node:util'
+import { normalizeOtlpTraces } from '../src/lib/ingest/otel/normalize'
+import { aggregateGenericOtelTraceEvents } from '../src/lib/ingest/otel/adapters/generic'
+
+const { HarborTraceDelivery } = require('../services/executor/src/harbor-traces.cjs')
+const execFileAsync = promisify(execFile)
+
+test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to its Run', async t => {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-jiuwen-test-'))
+  t.after(() => fs.rm(work, { recursive: true, force: true }))
+  const runId = 'run-jiuwen'
+  const nativeId = 'a1'.repeat(16)
+  const dir = path.join(work, 'client', runId)
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'jiuwen-trace.otlp.json'), JSON.stringify({
+    resourceSpans: [{
+      resource: { attributes: [{ key: 'service.name', value: { stringValue: 'jiuwenswarm' } }] },
+      scopeSpans: [{ spans: [{ traceId: nativeId, spanId: 'b2'.repeat(8), name: 'execute_tool write_file' }] }],
+    }],
+  }))
+  await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify({ agent: 'jiuwenswarm', trialId: 'trial-1' }))
+  const { HarborExecutionBackend } = require('../services/executor/src/harbor-backend.cjs')
+  const backend = new HarborExecutionBackend(work, async () => {})
+  const updates: unknown[] = []
+  const traceId = 'jiuwen-' + nativeId
+  let uploaded = 0
+  const delivery = new HarborTraceDelivery({
+    baseDir: work,
+    insightBaseUrl: 'http://insight.test',
+    getApiKey: () => 'test-key',
+    callback: { progress: async (run: { runId: string }, _stage: string, progress: unknown) => {
+      assert.equal(run.runId, runId)
+      updates.push(progress)
+    } },
+    runProcess: async () => assert.fail('native OTLP must not use the ATIF converter'),
+    fetchImpl: async (_url: string, request: RequestInit) => {
+      assert.equal(new Headers(request.headers).get('x-witty-api-key'), 'test-key')
+      assert.equal(new Headers(request.headers).get('content-type'), 'application/json')
+      assert.match(Buffer.from(request.body as Buffer).toString(), /execute_tool write_file/)
+      return Response.json({ status: 'accepted', framework: 'jiuwenswarm', received: 1,
+        sessions: ++uploaded === 1 ? [] : [traceId] })
+    },
+  })
+  backend.traces = delivery
+  t.after(() => delivery.close())
+  assert.deepEqual(await backend.runAgent({ runId, opaque: { work } }, { agent: 'jiuwenswarm' }, {}),
+    { trialId: 'trial-1', exitCode: 0, harborTraceStatus: 'queued' })
+  await delivery.pending
+  assert.deepEqual(updates, [])
+  delivery.kick()
+  await delivery.pending
+  assert.deepEqual(updates, [{ harborTraceStatus: 'accepted', traceId }])
+})
+
+test('Harbor Trace delivery resumes upload and acknowledgment across retries', async t => {
+  const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-traces-test-'))
+  t.after(() => fs.rm(baseDir, { recursive: true, force: true }))
+  const trajectory = path.join(baseDir, 'trajectory.json')
+  await fs.writeFile(trajectory, JSON.stringify({ api_key: 'private-fixture-value', steps: [{}] }))
+  const timing = { started_at: '2026-11-26T01:56:51Z', finished_at: '2026-11-26T01:57:19Z' }
+  await fs.writeFile(path.join(baseDir, 'result.json'), JSON.stringify({
+    agent_execution: timing, config: { api_key: 'private-fixture-value' },
+  }))
+  const runId = 'run-1'
+  const traceId = `harbor:${runId}`
+  const uploads: Buffer[] = []
+  const updates: unknown[] = []
+  let conversions = 0
+  let mayAcknowledge = false
+  const options = {
+    baseDir,
+    script: 'atif_trace.py',
+    insightBaseUrl: 'http://insight.test',
+    getApiKey: () => 'test-key',
+    callback: {
+      progress: async (run: { runId: string }, _stage: string, progress: unknown) => {
+        assert.equal(run.runId, runId)
+        if (!mayAcknowledge) throw new Error('callback not reachable')
+        updates.push(progress)
+      },
+    },
+    runProcess: async (command: string, args: string[]) => {
+      conversions++
+      assert.equal(command, 'uv')
+      assert.equal(args.at(-2), traceId)
+      assert.deepEqual(JSON.parse(await fs.readFile(args.at(-1)!, 'utf8')), timing)
+      assert.doesNotMatch(await fs.readFile(args.at(-4)!, 'utf8'), /private-fixture-value/)
+      await fs.writeFile(args.at(-3)!, 'test OTLP payload')
+    },
+    fetchImpl: async (url: string, request: RequestInit) => {
+      assert.equal(url, 'http://insight.test/api/ingest/otel/v1/traces')
+      assert.equal(new Headers(request.headers).get('x-witty-api-key'), 'test-key')
+      uploads.push(Buffer.from(request.body as Buffer))
+      return uploads.length === 1
+        ? new Response(null, { status: 503 })
+        : Response.json({ status: 'accepted', sessions: [], deduplicated: 1 })
+    },
+  }
+  const firstClient = new HarborTraceDelivery(options)
+  t.after(() => firstClient.close())
+  assert.equal(await firstClient.enqueue(runId, trajectory), 'queued')
+  await firstClient.pending
+  await firstClient.close()
+  assert.deepEqual(updates, [])
+  assert.equal(uploads.length, 1)
+
+  const nextClient = new HarborTraceDelivery(options)
+  t.after(() => nextClient.close())
+  nextClient.kick()
+  await nextClient.pending
+  assert.deepEqual(updates, [])
+  assert.equal(uploads.length, 2)
+  mayAcknowledge = true
+  nextClient.kick()
+  await nextClient.pending
+  assert.equal(conversions, 1)
+  assert.deepEqual(uploads, [uploads[0], uploads[0]])
+  assert.deepEqual(updates, [{ harborTraceStatus: 'accepted', traceId }])
+  await assert.rejects(fs.stat(path.join(baseDir, 'harbor-traces', runId)), { code: 'ENOENT' })
+})
+
+test('xiaoO Collector writes OTLP locally for redacted upload and Harbor Case binding', async t => {
+  const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-xiaoo-trace-test-'))
+  t.after(() => fs.rm(baseDir, { recursive: true, force: true }))
+  const output = path.join(baseDir, 'xiaoo-trace.otlp.json')
+  await execFileAsync('python3', ['-c', `
+from unittest.mock import patch
+import otel_trace
+
+sid = "native-test-session"
+otel_trace.note_chat(sid, {"message": {"text": "Run pwd"}})
+otel_trace.note_completion(sid, "Inspect the working directory",
+                           {"prompt_tokens": 30, "completion_tokens": 5, "total_tokens": 35},
+                           has_tools=True)
+otel_trace.note_tool(sid, {"call": {"tool_name": "bash", "input": {"api_key": "trace-fixture-secret", "command": "pwd"}}})
+with patch.object(otel_trace, "post_otlp_traces", side_effect=AssertionError("sandbox attempted upload")) as post:
+    assert otel_trace.flush_session(sid)
+    post.assert_not_called()
+`], { env: {
+    ...process.env,
+    PYTHONPATH: path.resolve('scripts/xiaoo-trace-collector'),
+    AGENT_INSIGHT_HOME: baseDir,
+    AGENT_INSIGHT_XIAOO_OTEL_BUF: path.join(baseDir, 'buffer'),
+    AGENT_INSIGHT_XIAOO_MODEL: 'mock-model',
+    AGENT_INSIGHT_XIAOO_OTLP_FILE: output,
+  } })
+
+  const traceId = 'harbor:xiaoo-run'
+  const updates: unknown[] = []
+  let uploaded = false
+  const delivery = new HarborTraceDelivery({
+    baseDir,
+    script: path.resolve('services/harbor/atif_trace.py'),
+    insightBaseUrl: 'http://insight.test',
+    getApiKey: () => 'test-key',
+    callback: { progress: async (_run: unknown, _stage: string, progress: unknown) => { updates.push(progress) } },
+    runProcess: async () => assert.fail('xiaoO Trace is already OTLP JSON'),
+    fetchImpl: async (url: string, request: RequestInit) => {
+      assert.equal(url, 'http://insight.test/api/ingest/otel/v1/traces')
+      assert.equal(new Headers(request.headers).get('content-type'), 'application/json')
+      const body = Buffer.from(request.body as Buffer).toString('utf8')
+      assert.doesNotMatch(body, /trace-fixture-secret/)
+      assert.doesNotMatch(body, /native-test-session/)
+      assert.match(body, /pwd/)
+      const [resource] = JSON.parse(body).resourceSpans
+      assert.deepEqual(resource.resource.attributes, [
+        { key: 'session.id', value: { stringValue: traceId } },
+        { key: 'witty.session.id', value: { stringValue: traceId } },
+        { key: 'service.name', value: { stringValue: 'harbor' } },
+      ])
+      const [root, model, tool] = resource.scopeSpans[0].spans
+      assert.equal(model.parentSpanId, root.spanId)
+      assert.equal(tool.parentSpanId, model.spanId)
+      assert.equal(tool.name, 'tool bash')
+      const events = normalizeOtlpTraces(JSON.parse(body))
+      assert.ok(events.length > 0 && events.every(event => event.sessionId === traceId))
+      const record = aggregateGenericOtelTraceEvents(traceId, events)
+      assert.equal(record?.task_id, traceId)
+      assert.equal(record?.model, 'mock-model')
+      assert.equal(record?.tool_call_count, 1)
+      assert.equal(record?.query, 'Run pwd')
+      assert.equal(record?.input_tokens, 30)
+      assert.equal(record?.output_tokens, 5)
+      assert.equal(record?.tokens, 35)
+      uploaded = true
+      return Response.json({ status: 'accepted', sessions: [traceId] })
+    },
+  })
+  t.after(() => delivery.close())
+  assert.equal(await delivery.enqueue('xiaoo-run', output, 'xiaoo'), 'queued')
+  await delivery.pending
+  assert.equal(uploaded, true)
+  assert.deepEqual(updates, [{ harborTraceStatus: 'accepted', traceId }])
+})
+
+test('legacy OpenCode ATIF keeps the user prompt and each tool on its own model turn', () => {
+  const sessionId = 'harbor:legacy'
+  const traceId = '1234567890abcdef1234567890abcdef'
+  const span = (suffix: string, kind: 'agent' | 'llm' | 'tool', name: string, attributes = {}) => ({
+    sessionId, traceId, serviceName: 'harbor', kind, name, attributes,
+    spanId: createHash('sha256').update(`${traceId}:${suffix}`).digest('hex').slice(0, 16),
+    startTimeMs: 1000, latencyMs: 0, receivedAt: new Date(1000).toISOString(),
+    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+  })
+  const root = span('root', 'agent', 'opencode', {
+    'atif.schema_version': 'ATIF-v1.7', 'agent.name': 'opencode', 'input.value': 'Inspect files',
+  })
+  const prompt = { 'input.value': '[{"role":"user","content":"Inspect files"}]' }
+  const siblings = [
+    span('llm:1', 'llm', 'model', prompt), span('llm:2', 'llm', 'model'),
+    span('tool:2:0', 'tool', 'edit'), span('tool:1:0', 'tool', 'read'),
+  ].map(event => ({ ...event, parentSpanId: root.spanId }))
+  const record = aggregateGenericOtelTraceEvents(sessionId, [root, ...siblings])
+  assert.equal(record?.query, 'Inspect files')
+  assert.equal(record?.tool_call_count, 2)
+  const [user, first, second] = record!.interactions!
+  assert.equal(user.role, 'user')
+  assert.deepEqual(first.requestMessages, [{ role: 'user', content: 'Inspect files' }])
+  assert.deepEqual([first, second].map(turn => turn.tool_calls.map((call: any) => call.function.name)),
+    [['read'], ['edit']])
+})
+
+test('Harbor retries the installed OpenCode uploader for the same session without converting ATIF', async t => {
+  const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-opencode-trace-test-'))
+  t.after(() => fs.rm(baseDir, { recursive: true, force: true }))
+  const agentInsightHome = path.join(baseDir, 'insight')
+  const clientId = 'cli_native-fixture'
+  const deviceCredential = 'dc_fixture'
+  const insightBaseUrl = 'http://insight.test'
+  await fs.mkdir(path.join(agentInsightHome, 'client'), { recursive: true })
+  const uploader = path.join(agentInsightHome, 'opencode_uploader_client.js')
+  await fs.writeFile(uploader, '')
+  await fs.writeFile(path.join(agentInsightHome, 'client/config.json'), JSON.stringify({
+    clientId, deviceCredential, insightBaseUrl,
+  }))
+
+  const runId = 'erun_' + 'a'.repeat(32)
+  const sessionId = 'ses_ih_' + 'a'.repeat(32)
+  const reports: unknown[] = []
+  let attempts = 0
+  const delivery = new HarborTraceDelivery({
+    baseDir, agentInsightHome, clientId, deviceCredential, insightBaseUrl,
+    callback: { progress: async (_run: unknown, _stage: string, progress: unknown) => { reports.push(progress) } },
+    fetchImpl: async () => assert.fail('OpenCode uses the installed native uploader'),
+    runProcess: async (command: string, args: string[], options: { env: Record<string, string> }) => {
+      assert.equal(command, process.execPath)
+      assert.deepEqual(args, [uploader])
+      assert.equal(options.env.AGENT_INSIGHT_UPLOADER_FORCE_SESSION, sessionId)
+      assert.equal(options.env.AGENT_INSIGHT_UPLOADER_RECHECK_ONLY, '1')
+      if (++attempts === 2) {
+        await fs.writeFile(options.env.AGENT_INSIGHT_OPENCODE_CHECKPOINT, JSON.stringify({ [sessionId]: '7|14|123||1' }))
+      }
+    },
+  })
+  t.after(() => delivery.close())
+
+  const trace = await delivery.prepareOpenCode(runId, '/fixture/Witty-Skill-Insight.ts')
+  assert.equal(trace.sessionId, sessionId)
+  await delivery.flush()
+  assert.deepEqual(reports, [])
+  await delivery.flush()
+  await delivery.flush()
+  assert.equal(attempts, 2)
+  assert.deepEqual(reports, [{ harborTraceStatus: 'accepted', traceId: sessionId }])
+})

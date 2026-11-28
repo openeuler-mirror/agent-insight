@@ -6,7 +6,7 @@ changefreq: monthly
 ---
 
 
-这是 Benchmark 接入开发与部署的文档入口。自定义接入从需求确认开始；部署已有接入包时先安装公共服务，再选择同级的 SWE-bench 或 ZSoft 部署指南。
+这是 Benchmark 接入开发与部署的文档入口。自定义接入从需求确认开始；部署已有接入包时先安装公共服务，再选择同级的 SWE-bench 部署指南。
 
 接入文档维护架构、契约和验证流程；当前可用组件及执行机状态按[能力发现与兼容性判断](../../../how-to/evaluation/benchmarks/develop-benchmark.md#3-能力发现与兼容性判断)查询。文中的具体 Benchmark 和运行配置是示例，不作为完整支持清单。
 
@@ -22,10 +22,8 @@ changefreq: monthly
 |---|---|
 | [《自定义 Benchmark 接入指南》](../../../how-to/evaluation/benchmarks/onboard-custom-benchmark.md) | 帮助客户用自然语言描述需求，并与 AI 确认评测目标、数据边界和成功标准 |
 | [《Benchmark 接入开发规范》](../../../how-to/evaluation/benchmarks/develop-benchmark.md) | 指导 AI 或开发者实现 Manifest、Adapter、执行环境准备、Evaluator、Presentation 和测试 |
-| [《Benchmark 通用服务部署指南》](../../../how-to/evaluation/benchmarks/deploy-services.md) | 安装平台、执行客户端和 Evaluator，配置通信、共享镜像池、并发与公共运维 |
+| [《Benchmark 通用服务部署指南》](../../../how-to/evaluation/benchmarks/deploy-services.md) | 准备平台与客户端的 Harbor/Docker 运行环境 |
 | [《SWE-bench 部署指南》](../../../how-to/evaluation/benchmarks/deploy-swe-bench.md) | 安装 SWE-bench 数据集，配置 Case 源码与评测镜像，完成验收 |
-| [《ZSoft 部署指南》](../../../how-to/evaluation/benchmarks/deploy-zsoft.md) | 安装 ZSoft 数据集，配置原生任务目录、固定评测资产与内核加速，完成验收 |
-| [《ZSoft 评测资产发布指南》](../../../how-to/evaluation/benchmarks/release-zsoft-assets.md) | 维护者构建、冻结、发布 userspace 和内核资产，供部署者消费固定版本 |
 | 本文档 | 说明需求确认、接入开发和服务部署的完整流程 |
 
 ```text
@@ -47,14 +45,14 @@ AI 开发 benchmarks/<key> 接入包并完成测试
                   │
           ┌───────┼───────┐
           ▼       ▼       ▼
-《SWE-bench 部署指南》《ZSoft 部署指南》
+《SWE-bench 部署指南》
 安装公共工作区、各自数据与评测资产
           └───────┼───────┘
                   ▼
 客户验收所选 Benchmark 的成功、失败和异常场景
 ```
 
-SWE-bench 与 ZSoft 是并列的 Benchmark；MCTS、OpenCode 等是 Agent Runtime。Runtime 接入见对应指南，不改变 Benchmark 文档层级。构建发布与日常部署分开，具体机器地址、账号、发布目录和实测记录由部署方在项目文档之外管理。
+SWE-bench 是并列的 Benchmark；MCTS、OpenCode 等是 Agent Runtime。Runtime 接入见对应指南，不改变 Benchmark 文档层级。构建发布与日常部署分开，具体机器地址、账号、发布目录和实测记录由部署方在项目文档之外管理。
 
 ## 服务关系
 
@@ -99,7 +97,6 @@ flowchart TB
 | Tests | 自动化测试 | 验证接入包契约、正常流程和异常边界 |
 | Dataset | 数据集 | 保存已安装的 Case 和冻结后的公开展示字段 |
 | Catalog | 接入目录 | 构建时自动发现并注册 Manifest、Adapter、执行端环境模块和 Evaluator |
-| Controller | 评测控制器 | 接收评测任务，选择 Evaluator，并管理进度、超时和回传 |
 | Entrypoint | 执行入口 | Evaluator 对外提供的统一命令行入口 |
 | Harness | 评测程序 | 实际运行测试、比对答案或计算指标的业务程序 |
 | Artifact | 文件产物 | 平台统一管理的 Submission 或 Evidence 文件 |

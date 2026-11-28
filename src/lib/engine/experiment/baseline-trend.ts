@@ -17,7 +17,6 @@
 import { createHash } from 'node:crypto';
 
 import { effectiveScore, overallAverage, scoredRows, type ResultRowLike } from '@/lib/engine/experiment/detail-agg';
-import { getBenchmarkAdapter } from '@/lib/benchmark/adapter-registry';
 import { prisma } from '@/lib/storage/prisma';
 
 export interface ExperimentBaselineTrendPoint {
@@ -318,20 +317,12 @@ export async function getExperimentBaselineTrend(input: {
     : null;
   let benchmarkMetric: BenchmarkTrendMetric | null = null;
   if (adapterKey) {
-    try {
-      const manifest = getBenchmarkAdapter(adapterKey).manifest;
-      const primary = manifest.result.primaryMetric;
-      const presentationLabel = manifest.presentation?.result?.primaryMetric.label || primary.key;
-      benchmarkMetric = {
-        evaluatorId: `benchmark:${manifest.evaluation.evaluatorKey}`,
-        key: primary.key,
-        label: presentationLabel,
-        aggregateLabel: manifest.presentation?.result?.primaryMetric.aggregateLabel,
-        aggregation: primary.aggregation,
-      };
-    } catch {
-      return null;
-    }
+    const metric = snapshot?.primaryMetric as Partial<BenchmarkTrendMetric> | undefined;
+    if (!metric || typeof metric.key !== 'string' || (metric.aggregation !== 'mean' && metric.aggregation !== 'boolean-rate')) return null;
+    benchmarkMetric = {
+      evaluatorId: `benchmark:${snapshot?.evaluatorKey}`,
+      key: metric.key, label: String(metric.label || metric.key), aggregation: metric.aggregation,
+    };
   }
   const points = selected
     .map((experiment) => summarizeExperimentTrendPoint({

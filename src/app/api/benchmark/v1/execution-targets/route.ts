@@ -17,7 +17,6 @@
 import { NextResponse } from 'next/server'
 
 import { resolveUser } from '@/lib/auth/auth'
-import { getBenchmarkAdapter } from '@/lib/benchmark/adapter-registry'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
 import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets'
@@ -52,8 +51,8 @@ export async function GET(req: Request) {
   try {
     const datasetId = String(url.searchParams.get('datasetId') || '').trim()
     const dataset = await findDataset(username, datasetId)
-    const manifest = getBenchmarkAdapter(dataset.adapterKey).manifest
-    const items = await listBenchmarkExecutionTargets(username, manifest)
+    if (dataset.adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '请导入 Harbor 数据集', 409)
+    const items = await listBenchmarkExecutionTargets(username)
     return NextResponse.json({ benchmarkKey: dataset.adapterKey, items })
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/execution-targets')

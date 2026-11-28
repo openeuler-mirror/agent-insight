@@ -222,6 +222,35 @@
   width: 100px;
 }
 
+.harborTable {
+  min-width: 0;
+}
+
+.harborTable th:first-child {
+  width: 32%;
+}
+
+.harborTable tr[data-case-row],
+.taskToggle {
+  cursor: pointer;
+}
+
+.harborTable tr[data-highlighted='true'] {
+  background: var(--primary-subtle);
+}
+
+.taskToggle {
+  color: var(--primary);
+  font-family: var(--font-mono, monospace);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.fullInstruction {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dataTable thead tr {
   background: var(--table-header-bg);
   border-bottom: 1px solid var(--table-border);

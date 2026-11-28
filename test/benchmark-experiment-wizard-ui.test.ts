@@ -19,13 +19,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-test('Benchmark empty state displays host readiness reasons and refreshes while generating Trace', () => {
+test('Benchmark uses the shared Agent list and checks execution after cases are selected', () => {
   const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8');
-  assert.match(wizard, /aria-label="Benchmark 执行环境未就绪原因"/);
-  assert.match(wizard, /unavailableBenchmarkTargets\.map/);
-  assert.match(wizard, /<strong>\{target\.host\} · \{target\.platform\}<\/strong>/);
-  assert.match(wizard, /target\.benchmarkUnavailableReasons\?\.\[selectedDataset\?\.benchmark\?\.adapterKey/);
-  assert.match(wizard, /step === 2 && traceMode === 'generate'/);
+  assert.match(wizard, /agents\.filter\(agent => isBenchmarkDataset\s+\? agent\.targets\.some\(target => target\.reportedByClient\)/);
+  assert.match(wizard, /new URLSearchParams\(\{ user \}\)/);
+  assert.match(wizard, /await environment\.check\(\)/);
+  assert.doesNotMatch(wizard, /preparableBenchmarkKeys|benchmarkUnavailableReasons/);
+});
+
+test('Agent and client labels hide the internal Harbor execution platform', () => {
+  const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8');
+  assert.match(wizard, /agentFrameworkLabel\(agent\.frameworks\)/);
+  assert.match(wizard, /frameworks\.filter\(framework => framework !== 'harbor'\)/);
+  assert.match(wizard, /\{frameworks && ` · \$\{frameworks\}`\}/);
+  assert.match(wizard, /target\.platform === 'harbor' \? target\.host/);
+  assert.doesNotMatch(wizard, /可通过 Harbor 调用|检查客户端的 Harbor 执行能力/);
 });
 
 test('Benchmark Trace generation follows public Manifest columns and search paths', () => {
@@ -64,6 +72,9 @@ test('Benchmark result UI keeps generic submissions, points, and trend contracts
   assert.match(detail, /benchmarkCaseColumns\.map/);
   assert.match(detail, /benchmarkMetricPresentation\?\.trueLabel/);
   assert.match(caseDetail, /benchmarkPresentationText\(point\.value/);
+  assert.match(caseDetail, /\['res', 'traj'\].*\.map/);
+  assert.match(caseDetail, /!rows\.length && !isBenchmarkCase/);
+  assert.match(caseDetail, /本次实验未选择轨迹评估器/);
   assert.doesNotMatch(caseDetail, /evidence\.passed|evidence\.total/);
   assert.match(artifacts, /presentBenchmarkArtifacts/);
   assert.doesNotMatch(artifacts, /report\.json|test_output\.txt|run_instance\.log/);

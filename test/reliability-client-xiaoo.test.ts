@@ -184,7 +184,6 @@ test('xiaoo capability requires structured CLI and the installed Collector, refr
     assert.equal(probe.ready, true)
     assert.equal(probe.canResolveTraceId, true)
     const caps = client.buildCapabilities({ fiPackageRoot: '/missing', maxParallelFi: 1 }, { refresh: true })
-    assert.ok(client.benchmarkAgentPlatformsFromCapabilities(caps).includes('xiaoo'))
     assert.deepEqual(caps.platforms.find((p: {id: string}) => p.id === 'xiaoo').agents, ['defaultagent'])
     fs.writeFileSync(f.executable, `#!${process.execPath}\nconsole.log('old xiaoo --agent only')\n`)
     assert.equal(client.probeExperimentRuntime('xiaoo', f.executable).ready, false)

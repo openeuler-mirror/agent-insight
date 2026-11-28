@@ -5,7 +5,7 @@ keywords: ["Agent Insight", "runtime configuration", "environment variables", "d
 changefreq: "monthly"
 ---
 
-This reference covers common platform settings. Clients and the Evaluator are separate processes; the platform `.env` is not automatically applied to them. The installed version's `.env.example` is the complete configuration template. Do not assume historical variables are still supported.
+This reference covers common platform settings. Client processes load their own configuration. The installed version's `.env.example` is the complete configuration template. Do not assume historical variables are still supported.
 
 ## Files and precedence
 
@@ -40,14 +40,11 @@ See [client installation, Chinese](../../../zh/how-to/platform/settings/access-c
 
 | Setting | Scope | Application |
 | --- | --- | --- |
-| `AGENT_INSIGHT_EVALUATOR_PORT` | Evaluator port or host mapping, default `3001` | Independent deployment setting; container-internal ports depend on its deployment file |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL` | Platform connection to independent Evaluator, empty by default | Startup fallback; local example `http://127.0.0.1:3001` |
-| `AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP` | Allows non-loopback HTTP, default `true` | Relies on network isolation; `false` requires HTTPS outside loopback |
-| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | Legacy local-executor callback override, empty by default | Otherwise derived from the request; not a substitute for Evaluator URL |
-| `data/config/benchmark-evaluator.env` | Those three evaluation connection settings inside the runtime root | Can hot-reload without restarting the platform |
+| `evaluator.yaml` / `evaluator.local.yaml` | Platform intake of Harbor Trial results returned by clients | `maxConcurrency` defaults to 1 and limits concurrent validation and persistence. Set the per-user limit with `benchmarks.scheduling.maxEvaluationConcurrencyPerUser` in `platform.local.yaml` |
+| `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | Platform URL override for client execution callbacks | Defaults to the experiment request origin |
 | `platform.yaml` / `platform.local.yaml` | Benchmark defaults and local overrides in the config directory | Source and auto-import settings; see the Benchmark deployment guide |
 
-SWE-bench and ZSoft auto-import can be disabled separately through each `dataset.autoImport`. Legacy source environment variables do not replace current YAML configuration. See [Benchmark service deployment, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-services.md).
+`platform.yaml` enables automatic import of SWE-bench Verified by default. `bash scripts/start.sh` imports Harbor entries under `benchmarks.datasets` that set `autoImport: true`. A `benchmarks.datasets` entry in `platform.local.yaml` replaces the default list. Remove an old SWE-bench-only override to use the default. Set `hub` to a Harbor Hub dataset, optionally pinned with `@ref`, or `source` to a local Task directory. Hub downloads require the Harbor CLI on the platform host. Subsequent starts reuse the imported snapshot without contacting the Hub. Entries can also set a display `name`. Resolve relative paths against the active Benchmark configuration directory. [SWE-bench deployment guide](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
 
 ## Operations
 
@@ -60,3 +57,5 @@ This page does not enumerate every collector, performance, or diagnostic paramet
 [中文权威版本](../../../zh/reference/platform/configuration.md)
 
 Execution Profiles use `execution.profiles.<key>.backend/options` with explicit bindings. Supported backends validate their own settings; local uses native workspaces and client-default networking, while xGovernor validates its Docker requirements. Legacy flat Profiles retain xGovernor semantics. New explicit configurations do not inject an extra xGovernor Profile. Duplicate Benchmark/platform bindings and unknown fields are rejected. See the [Chinese guide](../../../zh/how-to/evaluation/benchmarks/deploy-services.md#执行-profile-的后端配置).
+
+When upgrading, remove the retired `benchmarks.zsoft-l1` section from local platform and evaluator YAML overrides, if present.

@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 import { apiFetch } from '@/lib/client/api';
 import { BenchmarkArtifactContent } from './BenchmarkArtifactContent';
+import { ARTIFACT_ARCHIVE_LIMITS, type ArtifactArchiveListing } from '@/lib/benchmark/artifact-archive-contract';
 import type { BenchmarkPresentation } from '../../../packages/benchmark-protocol/src/contracts';
 import {
   benchmarkPresentationText,
@@ -39,6 +40,15 @@ export interface BenchmarkArtifactRef {
   contentUrl: string;
   sha256?: string;
   evidenceSource?: string;
+  archiveEntry?: boolean;
+}
+
+function archiveUrl(url: string, params: Record<string, string>): string {
+  return `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(params)}`;
+}
+
+function isArchive(artifact: BenchmarkArtifactRef): boolean {
+  return artifact.mediaType === 'application/zip' || /\.zip$/i.test(artifact.name);
 }
 
 function withUser(url: string, user: string): string {
@@ -82,6 +92,7 @@ export function BenchmarkArtifactActions({
   } | null>(null);
   const [downloading, setDownloading] = useState('');
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
+  const [archives, setArchives] = useState<Record<string, ArtifactArchiveListing>>({});
   const viewerFilename = viewer ? artifactFilename(viewer.artifact.name) : '';
 
   const artifacts = useMemo(() => presentBenchmarkArtifacts({
@@ -91,6 +102,25 @@ export function BenchmarkArtifactActions({
   }), [evidence, presentation?.artifacts, submissions]);
   const submissionArtifacts = artifacts.filter((item) => item.source === 'submission');
   const evidenceArtifacts = artifacts.filter((item) => item.source === 'evidence');
+
+  useEffect(() => {
+    let cancelled = false;
+    setArchives({});
+    for (const { artifact } of artifacts.filter(item => item.source === 'submission' && isArchive(item.artifact))) {
+      void (async () => {
+        let listing: ArtifactArchiveListing;
+        try {
+          const response = await apiFetch(withUser(archiveUrl(artifact.contentUrl, { view: 'entries' }), user));
+          if (!response.ok) throw new Error(responseMessage(await response.text(), '无法读取归档目录'));
+          listing = await response.json();
+        } catch (error) {
+          listing = { expanded: false, reason: error instanceof Error ? error.message : '无法读取归档目录' };
+        }
+        if (!cancelled) setArchives(previous => ({ ...previous, [artifact.contentUrl]: listing }));
+      })();
+    }
+    return () => { cancelled = true; };
+  }, [artifacts, user]);
 
   const closeViewer = useCallback(() => setViewer(null), []);
 
@@ -116,7 +146,8 @@ export function BenchmarkArtifactActions({
     setViewMode('preview');
     setViewer({ artifact, content: '', objectUrl: '', preview, loading: true, error: '' });
     try {
-      const response = await apiFetch(withUser(artifact.contentUrl, user));
+      const url = artifact.archiveEntry ? archiveUrl(artifact.contentUrl, { preview: '1' }) : artifact.contentUrl;
+      const response = await apiFetch(withUser(url, user));
       if (!response.ok) {
         const raw = await response.text();
         throw new Error(responseMessage(raw, '读取 Artifact 失败'));
@@ -191,7 +222,7 @@ export function BenchmarkArtifactActions({
           {source === 'evidence' && ` · ${({ 'official-file': '官方文件（接入声明）', 'official-return': '官方接口返回记录（接入声明）', 'runtime-output': '运行输出', platform: '平台诊断' } as Record<string, string>)[artifact.evidenceSource || ''] || '来源未声明'}`}
         </div>
       </div>
-      {canPreviewBenchmarkArtifact(artifact) && (
+      {canPreviewBenchmarkArtifact(artifact) && (!artifact.archiveEntry || artifact.sizeBytes <= ARTIFACT_ARCHIVE_LIMITS.previewBytes) && (
         <button type="button" className="ai-btn-s" onClick={() => void viewArtifact(artifact)}>
           查看
         </button>
@@ -207,18 +238,60 @@ export function BenchmarkArtifactActions({
     </div>
   );
 
-  const renderTree = (nodes: BenchmarkArtifactTreeNode<BenchmarkArtifactRef>[]): ReactNode => nodes.map(node => (
+  const renderTree = (nodes: BenchmarkArtifactTreeNode<BenchmarkArtifactRef>[], open = false): ReactNode => nodes.map(node => (
     node.children ? (
-      <details key={`directory:${node.path}`} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+      <details key={`directory:${node.path}`} open={open || undefined} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
         <summary style={{ padding: '7px 9px', cursor: 'pointer', fontSize: 11.5, fontWeight: 600, color: 'var(--foreground)' }}>
           {node.name}/
         </summary>
         <div style={{ display: 'grid', gap: 6, margin: '0 9px 9px 18px' }}>
-          {renderTree(node.children)}
+          {renderTree(node.children, open)}
         </div>
       </details>
     ) : renderArtifact(node.item, node.path.includes('/') ? node.name : undefined)
   ));
+
+  const renderSubmission = (item: typeof artifacts[number]) => {
+    if (!isArchive(item.artifact)) return renderArtifact(item);
+    const listing = archives[item.artifact.contentUrl];
+    if (!listing?.expanded) return (
+      <div key={item.artifact.contentUrl}>
+        {renderArtifact(item)}
+        <div style={{ marginTop: 4, fontSize: 11, color: 'var(--foreground-muted)' }}>
+          {listing ? listing.reason : '正在读取归档目录…'}
+        </div>
+      </div>
+    );
+    const members = (group: 'submission' | 'record') => listing.files.filter(file => file.group === group).map(file => ({
+      ...item,
+      label: file.name,
+      artifact: { ...item.artifact, name: file.name, mediaType: file.mediaType, sizeBytes: file.sizeBytes,
+        sha256: undefined, archiveEntry: true,
+        contentUrl: archiveUrl(item.artifact.contentUrl, { entry: file.path }),
+      },
+    }));
+    const submissions = members('submission');
+    const records = members('record');
+    return (
+      <div key={item.artifact.contentUrl} style={{ display: 'grid', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>
+            {item.artifact.name} · {listing.files.length} 个文件 · 解压后 {benchmarkPresentationText(listing.totalBytes, { format: 'bytes' })}
+          </span>
+          <button type="button" className="ai-btn-s" disabled={Boolean(downloading)} onClick={() => void downloadArtifact(item.artifact)}>下载完整压缩包</button>
+        </div>
+        {submissions.length ? renderTree(benchmarkArtifactTree(submissions), true) : (
+          <div style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>归档中没有收集到作答文件</div>
+        )}
+        {records.length > 0 && (
+          <details style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+            <summary style={{ cursor: 'pointer', padding: '7px 9px', fontSize: 11.5 }}>运行记录（{records.length}）</summary>
+            <div style={{ display: 'grid', gap: 6, margin: '0 9px 9px 18px' }}>{renderTree(benchmarkArtifactTree(records), true)}</div>
+          </details>
+        )}
+      </div>
+    );
+  };
 
   const renderArtifactList = (
     title: string,
@@ -233,7 +306,7 @@ export function BenchmarkArtifactActions({
         <div style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>暂无文件</div>
       ) : (
         <div style={{ display: 'grid', gap: 6 }}>
-          {tree ? renderTree(benchmarkArtifactTree(items)) : items.map(item => renderArtifact(item))}
+          {tree ? renderTree(benchmarkArtifactTree(items)) : items.map(item => renderSubmission(item))}
         </div>
       )}
     </div>

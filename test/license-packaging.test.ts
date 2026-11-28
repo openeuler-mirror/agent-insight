@@ -65,6 +65,9 @@ test('standalone packaging excludes migrated design files and preserves runtime 
     '.next/standalone/docs/example.md': 'traced public documentation',
     '.next/standalone/server.js': 'server fixture',
     '.next/static/runtime.js': 'static fixture',
+    'services/harbor/opencode-tools/bin/linux-amd64': 'amd64 tool fixture',
+    'services/harbor/opencode-tools/bin/linux-arm64': 'arm64 tool fixture',
+    'services/harbor/opencode-tools/bin/THIRD-PARTY-LICENSES.txt': 'tools third-party notice fixture',
     'scripts/repair_trace_latency.ts': 'console.log("repair fixture")',
     'scripts/llamaindex_extension/src/agent_insight_llamaindex/__init__.py': 'collector fixture',
     'scripts/llamaindex_extension/src/agent_insight_llamaindex/_bootstrap/sitecustomize.py': 'bootstrap fixture',
@@ -82,6 +85,10 @@ test('standalone packaging excludes migrated design files and preserves runtime 
   )
 
   assert.equal(prepare.ensureStandalonePackage(root), standalone)
+  for (const leaf of ['linux-amd64', 'linux-arm64', 'THIRD-PARTY-LICENSES.txt']) {
+    const file = path.join('services/harbor/opencode-tools/bin', leaf)
+    assert.equal(fs.readFileSync(path.join(standalone, file), 'utf8'), fixtureFiles[file as keyof typeof fixtureFiles])
+  }
   assert.equal(fs.existsSync(path.join(standalone, 'design')), false, 'internal designs must not be shipped')
   assert.equal(fs.existsSync(path.join(standalone, 'docs')), false)
   assert.equal(fs.existsSync(path.join(standalone, 'scripts/repair_trace_latency.cjs')), true)

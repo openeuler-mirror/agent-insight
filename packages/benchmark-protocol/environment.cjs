@@ -43,6 +43,16 @@ function validateContext(value) {
   if (JSON.stringify(value).length > 256 * 1024) invalid()
   return structuredClone(value)
 }
+function harborAgentForTarget(platform, agent) {
+  if (platform === 'opencode' && /^[A-Za-z0-9_.-]{1,114}$/.test(agent)) return `opencode-host.${agent}`
+  if (platform === 'xiaoo' && agent === 'defaultagent') return 'xiaoo'
+  if (platform === 'jiuwenswarm' || platform === 'openjiuwen') {
+    if (agent === 'main_agent') return 'jiuwenswarm'
+    if (/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(agent)) return 'jiuwenswarm-enterprise'
+  }
+  if ((platform === 'claude-code' || platform === 'codex') && agent === platform) return agent
+  return null
+}
 function contextDigest(value) { return digest(validateContext(value)) }
 function preparationMessage(state, durationHint) {
   if (state === 'checking') return '正在检查运行环境…'
@@ -51,4 +61,4 @@ function preparationMessage(state, durationHint) {
     : durationHint === 'minutes' ? '正在准备运行环境，可能需要几分钟。完成后将自动进入下一步。' : '正在准备运行环境…'
   return ''
 }
-module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage }
+module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget }

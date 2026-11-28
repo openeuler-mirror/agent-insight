@@ -17,12 +17,9 @@
 import { loadAgentInsightEnv } from '../../src/lib/env'
 
 type CliOptions = {
-  benchmarkKey: string
-  profileKey: string
   sourcePath: string
   name?: string
   description?: string
-  deleteSourceAfterImport: boolean
 }
 
 function valueAfter(args: string[], name: string): string {
@@ -32,18 +29,14 @@ function valueAfter(args: string[], name: string): string {
 
 export function parseInstallDatasetArgs(args: string[]): CliOptions {
   const benchmarkKey = valueAfter(args, '--benchmark')
-  const profileKey = valueAfter(args, '--profile')
   const sourcePath = valueAfter(args, '--source')
-  if (!benchmarkKey || !profileKey || !sourcePath) {
-    throw new Error('用法：npx tsx scripts/benchmark/install-dataset.ts --benchmark <key> --profile <key> --source <file-or-directory> [--name <name>] [--delete-source-after-import]')
+  if ((benchmarkKey && benchmarkKey !== 'harbor') || !sourcePath || args.some(arg => arg.startsWith('--') && !['--benchmark', '--source', '--name', '--description'].includes(arg))) {
+    throw new Error('用法：npx tsx scripts/benchmark/install-dataset.ts --source <Harbor 任务目录> [--name <name>]')
   }
   return {
-    benchmarkKey,
-    profileKey,
     sourcePath,
     name: valueAfter(args, '--name') || undefined,
     description: valueAfter(args, '--description') || undefined,
-    deleteSourceAfterImport: args.includes('--delete-source-after-import'),
   }
 }
 

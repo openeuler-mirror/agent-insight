@@ -51,8 +51,8 @@ import { getEvaluatorMeta } from '@/lib/evaluators/registry';
 import type { EvaluatorCard } from '@/lib/evaluators/custom-evaluator-model';
 import { readUserCustomEvaluators } from '@/server/user_evaluators_storage';
 import { cloneExperimentFromFrozenConfig } from '@/lib/engine/experiment/reuse-config';
+import { BenchmarkProtocolError } from '../../../../packages/benchmark-protocol/src/errors';
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership';
-import { benchmarkEvaluatorId } from '@/lib/benchmark/adapter-registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,7 +89,8 @@ async function benchmarkEvaluatorIds(user: string, rawIds: unknown, adapterKey: 
   for (const card of await readUserCustomEvaluators(user) as EvaluatorCard[]) {
     if (card && typeof card === 'object' && card.id) catalog.set(card.id, card);
   }
-  const officialEvaluatorId = benchmarkEvaluatorId(adapterKey);
+  if (adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '请导入 Harbor 数据集', 409);
+  const officialEvaluatorId = 'benchmark:harbor';
   const selected = new Set<string>([officialEvaluatorId]);
   for (const id of requested) {
     if (id === officialEvaluatorId) continue;
@@ -286,7 +287,6 @@ export async function POST(req: Request) {
             platform: String(executionTarget.platform || ''),
             agent: executionAgent,
             agentOptions: executionTarget.agentOptions,
-            executionProfileDigest: executionTarget.executionProfileDigest as string | undefined,
             model: executionTarget.model ? String(executionTarget.model) : undefined,
             agentTimeoutSeconds: body.agentTimeoutSeconds == null
               ? undefined
@@ -344,7 +344,6 @@ export async function POST(req: Request) {
             platform: String(runConfig.platform || ''),
             agent: String(runConfig.agent || ''),
             agentOptions: runConfig.agentOptions,
-            executionProfileDigest: runConfig.executionProfileDigest as string | undefined,
             model: runConfig.model ? String(runConfig.model) : undefined,
             agentTimeoutSeconds: runConfig.agentTimeoutSeconds == null
               ? undefined

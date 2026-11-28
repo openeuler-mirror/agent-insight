@@ -43,7 +43,7 @@ Before restoring external writes, verify:
 - Login, historical Traces, experiments, and attachments remain accessible.
 - Model/client settings remain present, and runtime/database paths are correct.
 - A controlled client can send one Trace through receipt, consumption, and UI display.
-- If evaluation or reliability features are used, one existing small case works with the independent Evaluator and RAS/FI clients. Upgrade clients individually when the release requires it.
+- For Benchmarks, run one existing small case to verify client submission and Harbor grading on the platform. For RAS or FI, verify client and platform version compatibility and upgrade clients as required by the release.
 
 A successful installation, reachable port, or health response alone does not prove data or workflow compatibility.
 

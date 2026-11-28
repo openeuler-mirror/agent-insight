@@ -17,19 +17,6 @@
 import { createHash } from 'node:crypto'
 
 import { BenchmarkProtocolError } from './errors'
-import { validateExecution, validateProfile, type ExecutionProfile, type ExecutionSpec } from '../execution.cjs'
-import { validatePublicBundleSpec } from '../../../services/executor/src/public-bundle.cjs'
-import { validateZsoftTasksSpec } from '../../../services/executor/src/zsoft-tasks.cjs'
-import { normalizeAgentOptions, type AgentOptions } from '../../agent-runtime/index.cjs'
-export type { AgentOptions } from '../../agent-runtime/index.cjs'
-
-export function normalizeBenchmarkAgentOptions(value: unknown): AgentOptions | undefined {
-  try { return normalizeAgentOptions(value) }
-  catch (error) {
-    throw new BenchmarkProtocolError('AGENT_OPTIONS_INVALID', error instanceof Error ? error.message : 'Agent 参数不合法')
-  }
-}
-
 export type JsonValue =
   | null
   | boolean
@@ -43,15 +30,6 @@ export type BenchmarkArtifactContract = {
   mediaType: string
   collector: string
   maxBytes: number
-}
-
-export type BenchmarkDatasetProfile = {
-  key: string
-  displayName: string
-  acceptedExtensions: readonly string[]
-  acceptedSourceKinds?: readonly ('file' | 'directory')[]
-  expectedCaseCount?: number
-  version?: string
 }
 
 export type BenchmarkPresentationFormat =
@@ -115,56 +93,12 @@ export type BenchmarkPresentation = {
   artifacts?: readonly BenchmarkArtifactPresentation[]
 }
 
-export interface BenchmarkDatasetPreparer {
-  profileKey: string
-  prepareSource(): Promise<{ sourcePath: string; name?: string }>
-}
-
-export interface BenchmarkDatasetLoader {
-  loadCases(sourcePath: string): AsyncIterable<JsonValue>
-}
-
-export type BenchmarkManifest = {
-  adapterKey: string
-  displayName: string
-  supportsAgentExecution?: boolean
-  protocols: {
-    agentTask: 'agent-task/v1'
-    evaluation: 'benchmark-evaluation/v1'
-  }
-  requiredCapabilities: readonly string[]
-  defaultTimeoutSeconds: number
-  requiredArtifacts: readonly BenchmarkArtifactContract[]
-  schemas: {
-    case: JsonValue
-    rawResult: JsonValue
-  }
-  evaluation: {
-    evaluatorKey: string
-    defaultTimeoutSeconds: number
-    defaultResources: { cpu: number; memoryMiB: number }
-  }
-  result: {
-    primaryMetric: {
-      key: string
-      aggregation: 'boolean-rate' | 'mean'
-    }
-  }
-  dataset?: {
-    profiles: readonly BenchmarkDatasetProfile[]
-  }
-  presentation?: BenchmarkPresentation
-}
-
 export type BenchmarkRunConfig = {
-  executionProfile?: ExecutionProfile
-  executionArch?: 'amd64' | 'arm64'
   executionConcurrency?: number
   platform: string
   agent: string
   model?: string
   timeoutSeconds: number
-  agentOptions?: AgentOptions
 }
 
 export type BenchmarkRunContext = {
@@ -174,7 +108,6 @@ export type BenchmarkRunContext = {
 }
 
 export type AgentTaskEnvelope = {
-  execution?: ExecutionSpec
   schemaVersion: 'agent-task/v1'
   benchmark: { key: string }
   context: BenchmarkRunContext
@@ -183,20 +116,8 @@ export type AgentTaskEnvelope = {
     benchmarkPayload: JsonValue
   }
   workspace: {
-    provider: 'git'
-    repository: string
-    revision: string
-  } | {
-    provider: 'public-bundle'
-    taskId: string
-    digest: string
-    repository?: never
-    revision?: never
-  } | {
-    provider: 'zsoft-tasks'
-    taskId: string
-    repository?: never
-    revision?: never
+    provider: 'harbor'
+    bundle: string
   }
   policy: {
     workspaceWrite: 'allow'
@@ -206,47 +127,8 @@ export type AgentTaskEnvelope = {
   submission: {
     requiredArtifacts: BenchmarkArtifactContract[]
   }
-  agentConfig: BenchmarkRunConfig
+  agentConfig: BenchmarkRunConfig & { nativeAgent?: string }
 }
-
-export type SplitCaseResult<TPublic extends JsonValue, TPrivate extends JsonValue> = {
-  externalCaseId: string
-  publicPayload: TPublic
-  privatePayload: TPrivate
-  catalogProjection: {
-    input: string
-    values: { [key: string]: JsonValue }
-    tags?: readonly string[]
-  }
-  publicFingerprint: string
-  privateFingerprint: string
-}
-
-export type BuildAgentTaskInput<TPublic extends JsonValue> = {
-  publicPayload: TPublic
-  runConfig: BenchmarkRunConfig
-  context: BenchmarkRunContext
-}
-
-export interface BenchmarkPreExecutionAdapter<
-  TRaw = unknown,
-  TPublic extends JsonValue = JsonValue,
-  TPrivate extends JsonValue = JsonValue,
-> {
-  readonly manifest: BenchmarkManifest
-  validateAndSplitCase(raw: TRaw): SplitCaseResult<TPublic, TPrivate>
-  buildAgentTask(input: BuildAgentTaskInput<TPublic>): AgentTaskEnvelope
-}
-
-const FORBIDDEN_TASK_KEYS = new Set([
-  'command',
-  'shell',
-  'args',
-  'executable',
-  'token',
-  'credential',
-  'privatepayload',
-])
 
 function normalizeJson(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(normalizeJson)
@@ -269,114 +151,6 @@ export function canonicalJson(value: JsonValue): string {
 
 export function fingerprintJson(value: JsonValue): `sha256:${string}` {
   return `sha256:${createHash('sha256').update(canonicalJson(value)).digest('hex')}`
-}
-
-function taskValue(value: AgentTaskEnvelope): JsonValue {
-  return JSON.parse(JSON.stringify(value)) as JsonValue
-}
-
-function scanForbiddenKeys(value: JsonValue, allowRuntimeValues: boolean, segments: string[] = [], path = '$'): void {
-  if (allowRuntimeValues && segments.length === 3
-    && segments[0] === 'agentConfig' && segments[1] === 'agentOptions' && segments[2] === 'values') return
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => scanForbiddenKeys(item, allowRuntimeValues, [...segments, String(index)], `${path}[${index}]`))
-    return
-  }
-  if (!value || typeof value !== 'object') return
-  for (const [key, item] of Object.entries(value)) {
-    if (FORBIDDEN_TASK_KEYS.has(key.toLowerCase())) {
-      throw new BenchmarkProtocolError(
-        'TASK_FORBIDDEN_FIELD',
-        `任务包含禁止字段 ${path}.${key}`,
-      )
-    }
-    scanForbiddenKeys(item, allowRuntimeValues, [...segments, key], `${path}.${key}`)
-  }
-}
-
-export function validateTaskEnvelope(
-  task: AgentTaskEnvelope,
-  context: BenchmarkRunContext,
-  manifest: BenchmarkManifest,
-): void {
-  if (task.execution) {
-    try {
-      validateExecution(task.execution)
-      if (task.agentConfig.executionProfile) validateProfile(task.agentConfig.executionProfile)
-      const target = task.execution.profile.targets.find(item => item.platform === task.agentConfig.platform)
-      if (!target?.agents.includes(task.agentConfig.agent) || task.policy.network !== task.execution.profile.network) throw new Error('执行环境与 Agent 或网络策略不匹配')
-    } catch (error) { throw new BenchmarkProtocolError('EXECUTION_PROFILE_INVALID', (error as Error).message) }
-  }
-  if (task.schemaVersion !== 'agent-task/v1') {
-    throw new BenchmarkProtocolError('TASK_SCHEMA_INVALID', '任务协议标识不受支持')
-  }
-  if (
-    task.context.runId !== context.runId
-    || task.context.experimentId !== context.experimentId
-    || task.context.caseId !== context.caseId
-  ) {
-    throw new BenchmarkProtocolError('TASK_CONTEXT_MISMATCH', '任务上下文与运行记录不一致')
-  }
-  if (task.benchmark.key !== manifest.adapterKey) {
-    throw new BenchmarkProtocolError('TASK_ADAPTER_MISMATCH', '任务 Adapter key 不一致')
-  }
-  if (!task.task.instruction.trim() || task.task.instruction.length > 64 * 1024) {
-    throw new BenchmarkProtocolError('TASK_INSTRUCTION_INVALID', '任务说明为空或超限')
-  }
-  if (canonicalJson(task.task.benchmarkPayload).length > 256 * 1024) {
-    throw new BenchmarkProtocolError('TASK_PAYLOAD_TOO_LARGE', '任务公开数据超过 256 KiB')
-  }
-  if (task.workspace.provider === 'zsoft-tasks') {
-    try { validateZsoftTasksSpec(task.workspace) }
-    catch { throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', 'ZSoft 任务目录契约不合法') }
-  } else if (task.workspace.provider === 'public-bundle') {
-    try { validatePublicBundleSpec(task.workspace) }
-    catch { throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', '公开任务包契约不合法') }
-  } else if (task.workspace.provider === 'git') {
-  let repository: URL
-  try {
-    repository = new URL(task.workspace.repository)
-  } catch {
-    throw new BenchmarkProtocolError('TASK_REPOSITORY_INVALID', '仓库地址不合法')
-  }
-  if (
-    repository.protocol !== 'https:'
-    || repository.hostname !== 'github.com'
-    || repository.username
-    || repository.password
-    || repository.search
-    || repository.hash
-  ) {
-    throw new BenchmarkProtocolError('TASK_REPOSITORY_INVALID', '仓库地址必须是 GitHub HTTPS 地址')
-  }
-  if (!/^[0-9a-f]{40}$/i.test(task.workspace.revision)) {
-    throw new BenchmarkProtocolError('TASK_REVISION_INVALID', '仓库 revision 必须是 40 位 commit SHA')
-  }
-  } else {
-    throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', '工作区类型不受支持')
-  }
-  const expectedArtifacts = canonicalJson(manifest.requiredArtifacts as unknown as JsonValue)
-  const actualArtifacts = canonicalJson(task.submission.requiredArtifacts as unknown as JsonValue)
-  if (expectedArtifacts !== actualArtifacts) {
-    throw new BenchmarkProtocolError('TASK_ARTIFACT_CONTRACT_MISMATCH', '提交物契约与 Manifest 不一致')
-  }
-  if (
-    manifest.protocols.agentTask !== task.schemaVersion
-    || !task.submission.requiredArtifacts.every((artifact) => (
-      /^[a-z0-9][a-z0-9._/-]{0,127}$/.test(artifact.collector)
-      && Number.isInteger(artifact.maxBytes)
-      && artifact.maxBytes > 0
-    ))
-    ||
-    !task.agentConfig.platform.trim()
-    || !task.agentConfig.agent.trim()
-    || !Number.isInteger(task.agentConfig.timeoutSeconds)
-    || task.agentConfig.timeoutSeconds < 1
-  ) {
-    throw new BenchmarkProtocolError('TASK_AGENT_CONFIG_INVALID', 'Agent 配置不合法')
-  }
-  const agentOptions = normalizeBenchmarkAgentOptions(task.agentConfig.agentOptions)
-  scanForbiddenKeys(taskValue(task), agentOptions?.version === 2)
 }
 
 export function benchmarkDispatchDigest(input: {

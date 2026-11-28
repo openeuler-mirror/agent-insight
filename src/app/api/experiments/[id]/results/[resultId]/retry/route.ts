@@ -19,7 +19,6 @@ import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
 import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { retryResultRow } from '@/lib/engine/experiment/run-experiment';
-import { retryBenchmarkEvaluation } from '@/lib/benchmark/evaluation-preparation-service';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { prisma } from '@/lib/storage/prisma';
 
@@ -39,12 +38,10 @@ export async function POST(
 
     const result = await prisma.experimentEvalResult.findFirst({
       where: { id: resultId, experimentId: id, case: { experiment: { user: username } } },
-      select: { evaluatorId: true },
+      select: { case: { select: { experiment: { select: { scope: true } } } } },
     });
-    if (result?.evaluatorId.startsWith('benchmark:')) {
-      const retry = await retryBenchmarkEvaluation({ experimentId: id, resultId, user: username });
-      recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.retry' });
-      return NextResponse.json(retry, { status: 202 });
+    if (result?.case.experiment.scope === 'benchmark') {
+      return NextResponse.json({ error: 'Benchmark 支持单题重跑' }, { status: 409 });
     }
 
     const status = await retryResultRow(id, resultId, username);
