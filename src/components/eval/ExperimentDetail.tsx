@@ -961,7 +961,7 @@ export function ExperimentDetail({
                     {pagedRows.length === 0 && (
                       <tr>
                         <td
-                          colSpan={isHarbor ? (reliabilityColumns ? 8 : 5) : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
+                          colSpan={isHarbor ? (reliabilityColumns ? 10 : 7) : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
                           style={{ ...TD, textAlign: 'center', color: 'var(--foreground-muted)' }}
                         >
                           无有效 Case，暂无评测结果

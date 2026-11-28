@@ -129,9 +129,12 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIn("native_agent=build", kwargs)
         self.assertEqual(args[args.index("--extra-instruction") + 1], CONFIDENCE_INSTRUCTION)
 
-    def test_reliability_needs_the_mounted_opencode(self):
-        self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
+    def test_reliability_needs_the_mounted_local_opencode(self):
+        # Other Agents cannot carry a reliability request; the local OpenCode itself always runs mounted.
+        self.assertIsNone(self.answer("opencode-v2", {"condition": "normal"}, mounted=False,
                                       error="挂载运行的本机 OpenCode"))
+        self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
+                                      error="本机 OpenCode 需要先准备沙箱挂载配置"))
 
     def receive(self, with_evidence, exception=None, reward=1):
         request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",

@@ -2769,12 +2769,12 @@ export function ExperimentWizard({
               </div>}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700 }}>数据集 Case</div>
+                {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
                 {reliabilityMode && reliabilityCatalog && (
                   <span style={{ fontSize: 12, color: 'var(--foreground-secondary)' }}>
                     可靠性评测：{selectedGenerated.size} 题 × {reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} = {selectedGenerated.size * reliabilitySlotsPerCase(reliabilityCatalog, reliabilityClasses)} 次运行
                   </span>
                 )}
-                {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
                 <span style={{ fontSize: 11.5, color: isBenchmarkDataset ? BTN_GHOST.color : 'var(--foreground-muted)' }}>
                   {isBenchmarkDataset ? '已选' : '已选择'} {selectedGenerated.size} / {generationCases.length}
                 </span>
