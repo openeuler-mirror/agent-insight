@@ -1,0 +1,65 @@
+"""Reliability perturbations for Harbor trials (agent-hook/v1).
+
+A dispatched run may carry a ``reliability`` request: one condition (``normal``
+or a perturbation name), the tools it targets and how many eligible calls it
+perturbs. The agent then starts a per-trial hook service inside the task
+container and loads a bridge into the Agent; the bridge asks the service before
+and after each tool call, applies its decisions and reports the tool results the
+model reads next. ``hooks.jsonl`` is the evidence, summarized per trial by
+:mod:`reliability.evidence`.
+
+    hook/        hook service, rule runtime and perturbation catalog (standard library only;
+                 uploaded into the task container)
+    opencode/    OpenCode v2 plugin bridge
+    agents.py    Harbor agents with the hook service and bridge attached
+    evidence.py  per-trial evidence checks and summary
+"""
+from __future__ import annotations
+
+from .hook.perturbations import CLASS_OF, REGISTRY
+
+CONDITIONS = frozenset(name for name, perturbation in REGISTRY.items() if perturbation.cli)
+
+
+def condition_rules(condition, perturb_tools=("*",), max_injections=1):
+    """Return the agent-hook/v1 rules of one condition (none for ``normal``).
+
+    Injection starts at the first eligible call and continues on the following
+    eligible calls until ``max_injections`` of them were perturbed; prompt
+    tampering always changes the prompt once.
+
+    Args:
+        condition: ``normal`` or a name in :data:`CONDITIONS`.
+        perturb_tools: Exact tool names, or ``("*",)`` for every eligible tool.
+        max_injections: Eligible calls perturbed per trial, from the first one.
+    Returns:
+        A list with at most one rule.
+    """
+    if condition == "normal":
+        return []
+    if condition not in CONDITIONS:
+        raise ValueError("Unknown reliability condition: " + str(condition))
+    tools = list(perturb_tools)
+    if not tools or not all(isinstance(tool, str) and tool for tool in tools) or ("*" in tools and tools != ["*"]):
+        raise ValueError("perturb_tools must be exact tool names or ['*']")
+    if type(max_injections) is not int or max_injections < 1:
+        raise ValueError("max_injections must be a positive integer")
+    if CLASS_OF[condition] == "prompt":
+        max_injections = 1
+    return [{"method": condition, "targets": [] if tools == ["*"] else tools, "probability": 1.0,
+             "max_injections": max_injections, "seed": 0}]
+
+
+def requested_rules(request):
+    """Validate a dispatched ``reliability`` request and expand it into rules.
+
+    Args:
+        request: ``{"condition": str, "perturbTools": [str], "maxInjections": int}``;
+            only ``condition`` is required.
+    Returns:
+        ``(condition, rules)``.
+    """
+    if not isinstance(request, dict) or set(request) - {"condition", "perturbTools", "maxInjections"}:
+        raise ValueError("reliability request accepts condition, perturbTools and maxInjections")
+    condition = request.get("condition")
+    return condition, condition_rules(condition, request.get("perturbTools", ["*"]), request.get("maxInjections", 1))

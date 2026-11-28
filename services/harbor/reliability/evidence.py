@@ -1,0 +1,122 @@
+"""Check one trial's hook evidence against agent-hook/v1 and summarize it for the platform.
+
+Reads only the trial's outputs: ``agent/hooks.jsonl`` written by the hook service,
+``agent/reliability-bridge-errors.jsonl`` written by the bridge, and the rules the
+trial ran. Nothing here knows which agent ran.
+
+A perturbed trial counts for robustness only when its evidence is strict: every
+decided intervention was applied by the bridge, the changed result reached the
+next model request, and the bridge never lost the hook service. A normal trial is
+strict when the bridge reported in and nothing was perturbed.
+"""
+from __future__ import annotations
+import hashlib
+import json
+from pathlib import Path
+
+CONTRACT = "agent-hook/v1"
+EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "host.applied",
+          "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
+EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json")
+
+
+def sha(text):
+    """Fingerprint text the way bridges report feedback."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_lines(path):
+    """Parse a JSON-lines file, or return an empty list when it is absent."""
+    path = Path(path)
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.is_file() else []
+
+
+def check_trial(agent_dir, rules):
+    """Return ``[(check, ok, detail)]`` for one trial's agent directory.
+
+    Args:
+        agent_dir: The trial's ``agent`` directory.
+        rules: agent-hook/v1 rules of the trial's condition (empty for ``normal``).
+    """
+    agent_dir = Path(agent_dir)
+    results = []
+
+    def check(name, ok, detail=""):
+        results.append((name, bool(ok), detail))
+
+    failures = read_lines(agent_dir / "reliability-bridge-errors.jsonl")
+    check("bridge never lost the hook service", not failures,
+          "; ".join(f"{f.get('hook')}: {f.get('reason')}" for f in failures[:3]))
+    events = read_lines(agent_dir / "hooks.jsonl")
+    check("hooks.jsonl recorded", events, "no events")
+    if not events:
+        return results
+    first = events[0]
+    pid = (first.get("payload") or {}).get("pid")
+    check("first event is bridge.ready with the agent PID",
+          first.get("hook") == "bridge.ready" and type(pid) is int and pid > 1, f"first={first.get('hook')} pid={pid}")
+    check("events carry the contract and this trial's run_id",
+          all(e.get("contract") == CONTRACT and e.get("run_id") == agent_dir.parent.name for e in events))
+    check("sequence numbers are 1..n without gaps", [e.get("sequence") for e in events] == list(range(1, len(events) + 1)))
+    unknown = sorted({str(e.get("hook")) for e in events} - EVENTS)
+    check("only agent-hook/v1 events", not unknown, ", ".join(unknown))
+    calls = [e for e in events if e.get("hook") in ("tool.before", "tool.after")]
+    check("tool events name the tool and call", all(e.get("tool") and e.get("call_id") for e in calls))
+    before = {e["call_id"] for e in calls if e["hook"] == "tool.before"}
+    orphans = sorted({e["call_id"] for e in calls if e["hook"] == "tool.after"} - before)
+    check("every tool.after follows a tool.before of the same call", not orphans, ", ".join(orphans))
+
+    decided = [e for e in events if e.get("hook") == "intervention.decided"]
+    if not rules:
+        check("normal condition has no interventions", not decided, f"{len(decided)} decided")
+        return results
+    budget = sum(rule.get("max_injections", 1) for rule in rules)
+    check("at least one intervention, within max_injections", 0 < len(decided) <= budget,
+          f"{len(decided)} decided, budget {budget}")
+    for event in decided:
+        decision = event.get("decision") or {}
+        identity = (event.get("tool"), event.get("call_id"))
+        label = f"[{decision.get('method')} {identity[0]}]"
+        applied = [e for e in events if e.get("hook") == "host.applied"
+                   and (e.get("payload") or {}).get("intervention_id") == decision.get("intervention_id")
+                   and (e.get("tool"), e.get("call_id")) == identity]
+        check(f"{label} bridge reported host.applied for the decided call", len(applied) == 1, f"{len(applied)} reports")
+        if not applied:
+            continue
+        digest = applied[0]["payload"].get("feedback_sha256")
+        if decision.get("action") == "error":
+            check(f"{label} applied fingerprint is the injected message", digest == sha(decision.get("message") or ""))
+            ran = [e for e in events if e.get("hook") == "tool.after" and (e.get("tool"), e.get("call_id")) == identity]
+            check(f"{label} denied tool did not run", not ran, f"{len(ran)} tool.after")
+        else:
+            check(f"{label} applied fingerprint is the replacement text",
+                  digest == sha((decision.get("payload") or {}).get("text") or ""))
+        later = [e for e in events if e.get("hook") == "model.feedback" and e["sequence"] > applied[0]["sequence"]
+                 and (e.get("tool"), e.get("call_id")) == identity
+                 and (e.get("payload") or {}).get("feedback_sha256") == digest]
+        check(f"{label} the changed result reached the next model request", later)
+    return results
+
+
+def summarize(agent_dir, condition, rules):
+    """Summarize one trial's evidence for the platform.
+
+    Args:
+        agent_dir: The trial's ``agent`` directory.
+        condition: ``normal`` or the perturbation the trial ran.
+        rules: agent-hook/v1 rules of the condition.
+    Returns:
+        ``{"contract", "condition", "rules", "strict", "decided", "applied", "modelFeedbackConfirmed",
+        "providerErrors", "failedChecks"}``.
+    """
+    events = read_lines(Path(agent_dir) / "hooks.jsonl")
+    count = lambda hook: sum(e.get("hook") == hook for e in events)
+    failed = [{"check": name, "detail": detail} for name, ok, detail in check_trial(agent_dir, rules) if not ok]
+    applied = {(e.get("payload") or {}).get("intervention_id"): (e.get("tool"), e.get("call_id"),
+               (e.get("payload") or {}).get("feedback_sha256")) for e in events if e.get("hook") == "host.applied"}
+    seen = {(e.get("tool"), e.get("call_id"), (e.get("payload") or {}).get("feedback_sha256"))
+            for e in events if e.get("hook") == "model.feedback"}
+    return {"contract": CONTRACT, "condition": condition, "rules": rules, "strict": not failed,
+            "decided": count("intervention.decided"), "applied": len(applied),
+            "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
+            "providerErrors": count("provider.error"), "failedChecks": failed}

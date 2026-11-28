@@ -21,9 +21,15 @@ from urllib.parse import urlsplit
 if __package__:
     from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from .reliability import requested_rules
+    from .reliability.evidence import EVIDENCE_FILES, summarize
 else:
     from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from reliability import requested_rules
+    from reliability.evidence import EVIDENCE_FILES, summarize
+
+RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
 
 
 def read_json(path):
@@ -136,7 +142,7 @@ def completed_result(trial):
     return result
 
 
-def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None):
+def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, reliability=None):
     task = task_path(store, version, name)
     run_id = identifier(run_id) if run_id else str(uuid.uuid4())
     request = {"runId": run_id, "datasetVersion": version, "taskId": name,
@@ -145,6 +151,9 @@ def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, 
         request["hub"] = hub
     if benchmark_key:
         request["benchmarkKey"] = benchmark_key
+    if reliability is not None:
+        requested_rules(reliability)
+        request["reliability"] = reliability
     public = outbox / run_id / task_directory(name)
     shutil.copytree(task, public)
     request["publicHash"] = tree_digest(public)
@@ -342,6 +351,12 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     run.mkdir(parents=True, mode=0o700)
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
+    reliability = request.get("reliability")
+    if reliability is not None:
+        if not native_agent:
+            raise ValueError("可靠性扰动目前只支持挂载运行的本机 OpenCode")
+        condition, rules = requested_rules(reliability)
+        agent_spec = RELIABLE_OPENCODE_MOUNTED_IMPORT
     args = [harbor_cli, "run", "-p", str(public.resolve()), "-a", agent_spec,
             "-m", request["model"], "--jobs-dir", str(run), "--job-name", "job"]
     if prepared is None:
@@ -363,6 +378,11 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         if not model_env.get("INSIGHT_HARBOR_OPENCODE") or not config:
             raise ValueError("Local OpenCode runtime and model configuration are required")
         args.extend(["--ak", f"native_agent={native_agent}"])
+    if reliability is not None:
+        timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec")
+        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
+        if timeout:
+            args.extend(["--ak", f"agent_timeout_sec={timeout}"])
     if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
         args.extend(["--api-key-name", api_key_name])
     if base_url and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
@@ -413,7 +433,19 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     trajectory = trial / "agent/trajectory.json"
     if trajectory.is_file() and not trajectory.is_symlink():
         shutil.copy2(trajectory, archive / "trajectory.json")
+    if reliability is not None:
+        evidence = archive / "reliability"
+        evidence.mkdir()
+        for name in EVIDENCE_FILES:
+            source = trial / "agent" / name
+            if source.is_file() and not source.is_symlink():
+                shutil.copy2(source, evidence / name)
+        summary = summarize(trial / "agent", condition, rules)
+        write_json(evidence / "summary.json", summary)
     receipt = {**request, "trialId": result["id"], "submissionHash": tree_digest(archive)}
+    if reliability is not None:
+        receipt["reliabilityEvidence"] = {key: summary[key] for key in (
+            "strict", "decided", "applied", "modelFeedbackConfirmed", "providerErrors")}
     if mounted:
         inventory = trial / "agent/opencode-runtime.json"
         if not inventory.is_file() or inventory.is_symlink() or inventory.stat().st_size > 64 * 1024:
@@ -448,10 +480,11 @@ def matches_agent(result, request):
     if dispatched_agent.startswith("opencode-host."):
         native_agent = dispatched_agent.removeprefix("opencode-host.")
         identity = (result.get("agent_info") or {}).get("name")
-        return identity == "opencode-mounted" and config.get("kwargs", {}).get("native_agent") == native_agent and (
-            (name == OPENCODE_MOUNTED_IMPORT and not import_path)
-            or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
-        )
+        adapter = {"opencode-mounted": OPENCODE_MOUNTED_IMPORT,
+                   "reliable-opencode-mounted": RELIABLE_OPENCODE_MOUNTED_IMPORT}.get(identity)
+        return bool(adapter and config.get("kwargs", {}).get("native_agent") == native_agent and (
+            (name == adapter and not import_path) or (import_path == adapter and name in (None, identity))
+        ))
     if dispatched_agent == "jiuwenswarm":
         kwargs = config.get("kwargs", {})
         if "runtime_source" in kwargs and (kwargs["runtime_source"] not in {"linux-cache", "client-installation"}
@@ -528,7 +561,8 @@ def receive(store, run_id, client_run):
         if tree_digest(archive) != receipt["submissionHash"]:
             raise ValueError("Submission checksum mismatch")
         result = completed_result(archive)
-        if {p.name for p in archive.iterdir()} - {"result.json", "artifacts", "verifier", "trajectory.json"}:
+        allowed = {"result.json", "artifacts", "verifier", "trajectory.json"} | ({"reliability"} if "reliability" in request else set())
+        if {p.name for p in archive.iterdir()} - allowed:
             raise ValueError("Unexpected source trial file")
         if (result["id"] != receipt["trialId"] or result["task_name"] != request["taskId"]
                 or not matches_agent(result, request)
@@ -605,10 +639,10 @@ def restore_archive(payload, directory, limit, *, preserve_modes=False):
             path.chmod(mode)
 
 
-def dispatch_bundle(store, version, task, agent, model, run_id, hub=None, benchmark_key=None):
+def dispatch_bundle(store, version, task, agent, model, run_id, hub=None, benchmark_key=None, reliability=None):
     with tempfile.TemporaryDirectory() as staging:
         outbox = Path(staging)
-        dispatch(store, version, task, agent, model, outbox, run_id, hub, benchmark_key)
+        dispatch(store, version, task, agent, model, outbox, run_id, hub, benchmark_key, reliability)
         data = archive_tree(outbox / run_id, 8 * 1024 * 1024)
         if len(data) > 640 * 1024:
             raise ValueError("Task exceeds the client command size limit")
@@ -714,6 +748,8 @@ def main():
     bundle.add_argument("--hub")
     for command in (runner, bundle):
         command.add_argument("--benchmark-key")
+        command.add_argument("--reliability", type=json.loads,
+                             help='JSON {"condition": ..., "perturbTools": [...], "maxInjections": n}')
     prepare_bundle = commands.add_parser("prepare-answer")
     client_bundle = commands.add_parser("answer-bundle")
     for command in (prepare_bundle, client_bundle):
@@ -738,9 +774,9 @@ def main():
     elif args.command == "import":
         outcome = import_dataset(args.source, store)
     elif args.command == "dispatch":
-        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key)
+        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key, reliability=args.reliability)
     elif args.command == "dispatch-bundle":
-        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key)
+        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key, args.reliability)
     elif args.command == "prepare-answer":
         prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config, args.xiaoo_config)
         return

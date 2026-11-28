@@ -116,6 +116,10 @@ class OpenCodeMounted(OpenCodeV2):
             raise RuntimeError(f"挂载的 OpenCode 无法在题目沙箱运行或版本与 {expected} 不一致")
         self._version = expected
 
+    def sandbox_plugins(self):
+        """Plugin directories inside the sandbox loaded after the user's own and checked like them."""
+        return []
+
     @with_prompt_template
     async def run(self, instruction, environment, context):
         local = json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])
@@ -134,6 +138,8 @@ class OpenCodeMounted(OpenCodeV2):
         user["providers"] = settings["providers"]
         agents = user.setdefault("agents", {})
         agents[agent] = {**agents.get(agent, {}), **definition}
+        extra = self.sandbox_plugins()
+        user["plugins"] = [*user["plugins"], *extra]
         env.update({
             "OPENCODE_CONFIG_CONTENT": json.dumps(user),
             "OPENCODE_DISABLE_PROJECT_CONFIG": "true",
@@ -148,7 +154,7 @@ class OpenCodeMounted(OpenCodeV2):
             "INSIGHT_OPENCODE_PLUGINS": json.dumps([
                 target for item in user["plugins"]
                 if (target := item if isinstance(item, str) else item["package"]).startswith(f"{PROFILE_MOUNT}/assets/")
-            ]),
+            ] + extra),
         })
         for name in re.findall(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", env["OPENCODE_CONFIG_CONTENT"]):
             if name not in env:

@@ -63,6 +63,14 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 准备题目环境时，客户端把指向同一 OpenCode 配置目录内普通 Markdown 文件的命令链接按原名复制到沙箱。失效或越出配置目录的链接会记录在客户端日志中。题面明确调用该命令且没有可用定义时，环境准备会显示命令名和失败原因。
 
+### 可靠性扰动
+
+派题时可以附带 `reliability` 请求：`{"condition": 条件, "perturbTools": [工具名], "maxInjections": 次数}`。其中 `condition` 必填，取 `normal` 或某个扰动名，例如 `tool-timeout`、`text-envelope`；`perturbTools` 默认 `["*"]`；`maxInjections` 默认 1。命令行通过 `dispatch` 或 `dispatch-bundle` 的 `--reliability '<JSON>'` 传入，请求原样写入 `request.json`。目前只支持挂载运行的本机 OpenCode v2，其他 Agent 带上该请求会在作答前报错。
+
+作答时，客户端改用 `reliability.agents:ReliableOpenCodeMounted`，通过 `--ak` 传入条件、规则和题目的答题时限。配置阶段，Agent 在题目沙箱里启动 hook 服务。沙箱需要有 `python3`，缺少时由 Harbor 补装。扰动 bridge 作为最后一个插件加载，并和用户插件一样由清单检查确认已加载。扰动只作用于主会话：执行前拒绝时，工具不执行，模型读到注入的错误信息；执行后替换时，改写文本结果；每个工具结果在发给模型前，都按指纹上报一次。
+
+提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
+
 ### Harbor Benchmark 链路跟踪
 
 选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
