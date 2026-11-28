@@ -29,6 +29,9 @@
 
 保存操作由业务模块登记，例如示例中的 `dataset.save`。调用方用 `storage.transactional.transaction('dataset.save', workspaceContext, input)` 一次提交。适配器验证身份、参数及操作名，存储宿主用同一连接执行整个操作。注册表中的操作名应绑定固定版本的操作契约。SQL、锁模式和授权凭据仅由可信宿主管理。ClickHouse 投影、制品及缓存有各自的接口。详细映射与双连接验收见主方案第 5.2 节。[可编译的调用与并发保护示例](../../../../test/UT/core/foundation/storage/storage-contract.types.ts)
 
+
+新增存储操作时，使用 `StorageOperationRegistry` 登记操作名、身份范围、输入解析和对应处理器。业务方继续调用既有存储入口。实现适配器时，事务读写遵守快照、提交结果和迁移协调约定，分析处理器声明查询一致性、批写重放与可见时机、删除完成条件。每个适配器提供自己的存储组件，数据库适配器另提供运维侧建表迁移接口。[登记与替换的接口定义](../../../../packages/core/foundation/storage/index.ts) · [编译示例](../../../../test/UT/core/foundation/storage/storage-registration.types.ts)
+
 业务模块通过 Logger 记录结构化事件。出现异常时，入口调用 ErrorReporter.capture 一次，按分类选 HTTP 状态并返回安全响应。页面显示稳定错误码和本次 error_id。服务端按 error_id、request_id 关联脱敏日志，生产默认 warn。文件日志由宿主配置轮转、总量和保存期限。
 
 ## 提交和评审核对
