@@ -33,7 +33,7 @@ import {
 import { PageHeader } from '@/components/shell/PageHeader';
 import { PageContainer } from '@/components/shell/PageContainer';
 import { useAuth } from '@/lib/auth/auth-context';
-import { apiFetch } from '@/lib/client/api';
+import { apiFetch, getApiUrl } from '@/lib/client/api';
 import { useLocale } from '@/lib/client/locale-context';
 import { cn } from '@/lib/utils';
 import type {
@@ -127,6 +127,7 @@ const COPY = {
     retry: '重试',
     signIn: '去登录',
     signInHint: '示例需要登录后才能读写会话数据。',
+    redirectingLogin: '尚未登录，正在前往登录页…',
     compareFailed: '对比数据加载失败',
     error: '操作失败',
     install: '客户端安装',
@@ -198,6 +199,7 @@ const COPY = {
     retry: 'Retry',
     signIn: 'Sign in',
     signInHint: 'The demo needs a signed-in user to read and write session data.',
+    redirectingLogin: 'Not signed in — going to the sign-in page…',
     compareFailed: 'Failed to load the comparison',
     error: 'Action failed',
     install: 'Client installation',
@@ -494,8 +496,37 @@ export default function CodingDemoPage() {
     }
   }, [fallback]);
 
+  // 未登录时不依赖软导航：直接整页跳到登录页，避免隧道/软导航失败后停在 401。
+  const needsSignIn = !data && (loadStatus === 401 || loadStatus === 403 || (authReady && !user));
+  useEffect(() => {
+    if (!needsSignIn) return;
+    window.location.replace(getApiUrl(`/login?returnTo=${encodeURIComponent('/demo/coding')}`));
+  }, [needsSignIn]);
+
   if (!data) {
-    const needsSignIn = loadStatus === 401 || loadStatus === 403 || (authReady && !user);
+    if (needsSignIn) {
+      return (
+        <>
+          <PageHeader variant="management" moduleLabel={copy.title} title={copy.title} />
+          <PageContainer variant="wide" className="gap-5 bg-background">
+            <section className="rounded-xl border border-border bg-card p-5 text-sm text-foreground-secondary shadow-sm">
+              <p className="inline-flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin text-primary" />
+                {copy.redirectingLogin}
+              </p>
+              <Link
+                href={`/login?returnTo=${encodeURIComponent('/demo/coding')}`}
+                className="mt-3 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+              >
+                {copy.signIn}
+                <ArrowRight className="size-4" />
+              </Link>
+              <p className="mt-2 text-xs">{copy.signInHint}</p>
+            </section>
+          </PageContainer>
+        </>
+      );
+    }
     return (
       <>
         <PageHeader variant="management" moduleLabel={copy.title} title={copy.title} />
@@ -513,17 +544,7 @@ export default function CodingDemoPage() {
                   <RefreshCw className="size-4" />
                   {copy.retry}
                 </button>
-                {needsSignIn && (
-                  <Link
-                    href={`/login?returnTo=${encodeURIComponent('/demo/coding')}`}
-                    className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-                  >
-                    {copy.signIn}
-                    <ArrowRight className="size-4" />
-                  </Link>
-                )}
               </div>
-              {needsSignIn && <p className="mt-2 text-xs text-foreground-secondary">{copy.signInHint}</p>}
             </section>
           ) : (
             <p className="inline-flex items-center gap-2 text-sm text-foreground-secondary">

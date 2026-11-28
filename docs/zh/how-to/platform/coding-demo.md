@@ -55,6 +55,7 @@ agent-insight demo coding --session <sessionId> --step <baseline|round1|round2|v
 
 | 现象 | 原因 | 处理 |
 |-|-|-|
+| 打开示例一直报 401，看不到登录入口 | 浏览器还没有有效登录凭据 | 页面会自动整页跳转到登录页；登录后回到示例。若登录方式检测超时，登录页会按本地账号展示并给出提示 |
 | 接入检查一直不通过 | 没有收到任何 Trace | 完成客户端安装并触发一次真实执行 |
 | 「客户端版本不支持示例执行」 | 客户端未声明 `RUN_DEMO_STEP` | 升级客户端，或使用命令行回退 |
 | 「未检测到可用的 OpenCode」 | 客户端机器上 OpenCode 不可执行或版本过旧 | 安装/升级 OpenCode，确认 `opencode run --help` 可用 |
