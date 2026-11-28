@@ -30,3 +30,5 @@ export const DEFAULT_BINDINGS: Array<{ benchmarks: string[]; platforms: string[]
 export function bindingFor(bindings: typeof DEFAULT_BINDINGS, benchmark: string, platform: string): typeof DEFAULT_BINDINGS[number] | undefined
 
 export function createProfile(description: Omit<ExecutionProfile, 'definitionDigest'>): ExecutionProfile
+
+export { benchmarkDiagnostic } from './failure.cjs'

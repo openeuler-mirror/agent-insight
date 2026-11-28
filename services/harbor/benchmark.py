@@ -327,7 +327,7 @@ def trial_mirror_arguments(settings, task, harness_args):
 
 
 def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_args=(), model_env=None,
-           mounted=False, prepared=None):
+           mounted=False, prepared=None, harbor_cli="harbor"):
     request, public = checked_answer_request(request_dir)
     run_id = request["runId"]
     name = request["taskId"]
@@ -338,7 +338,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     run.mkdir(parents=True, mode=0o700)
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
-    args = ["harbor", "run", "-p", str(public.resolve()), "-a", agent_spec,
+    args = [harbor_cli, "run", "-p", str(public.resolve()), "-a", agent_spec,
             "-m", request["model"], "--jobs-dir", str(run), "--job-name", "job"]
     if prepared is None:
         settings = mirror_settings(request)
@@ -657,7 +657,7 @@ def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None, xia
     write_json(work / "mirrors.json", [settings, image_platform])
 
 
-def answer_bundle(bundle, work, run_id, prepared=False, use_host_xiaoo_model=False):
+def answer_bundle(bundle, work, run_id, prepared=False, use_host_xiaoo_model=False, harbor_cli="harbor"):
     source = work / "request" if prepared else stage_answer_bundle(bundle, work, run_id)
     request = read_json(source / "request.json")
     if request["runId"] != run_id:
@@ -669,6 +669,7 @@ def answer_bundle(bundle, work, run_id, prepared=False, use_host_xiaoo_model=Fal
         xiaoo_host_model_env(request["model"]) if use_host_xiaoo_model and request["agent"] == XIAOO_AGENT else None,
         mounted=prepared and (work / "opencode-profile").is_dir(),
         prepared=read_json(work / "mirrors.json") if prepared and (work / "mirrors.json").is_file() else None,
+        harbor_cli=harbor_cli,
     )
     run = work / "client" / run_id
     with tempfile.TemporaryDirectory(dir=work) as staging:
@@ -717,6 +718,7 @@ def main():
     prepare_bundle.add_argument("--xiaoo-config", type=Path)
     client_bundle.add_argument("--prepared", action="store_true")
     client_bundle.add_argument("--use-host-xiaoo-model", action="store_true")
+    client_bundle.add_argument("--harbor-cli", default="harbor")
     incoming = commands.add_parser("receive-bundle")
     incoming.add_argument("bundle", type=Path)
     incoming.add_argument("run_id")
@@ -736,7 +738,7 @@ def main():
         prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config, args.xiaoo_config)
         return
     elif args.command == "answer-bundle":
-        outcome = answer_bundle(args.bundle, args.work, args.run_id, args.prepared, args.use_host_xiaoo_model)
+        outcome = answer_bundle(args.bundle, args.work, args.run_id, args.prepared, args.use_host_xiaoo_model, args.harbor_cli)
     elif args.command == "receive-bundle":
         with tempfile.TemporaryDirectory() as staging:
             restore_archive(args.bundle.read_bytes(), Path(staging), 32 * 1024 * 1024)

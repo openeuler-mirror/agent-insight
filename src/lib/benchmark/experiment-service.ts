@@ -166,6 +166,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   }
   const executionTarget = assertBenchmarkExecutionTarget(client, { platform, agent })
   const modelCatalog = executionTarget.agentCatalog?.find(entry => entry.id === agent)
+  const agentLabel = modelCatalog?.label.trim()
   const models = modelCatalog?.models ?? (platform === 'harbor' ? null : executionTarget.models)
   if (models && !models.includes(input.runConfig.model.trim())) {
     throw new BenchmarkProtocolError('MODEL_UNAVAILABLE', '所选模型未出现在客户端上报的模型列表中，请刷新后重新选择', 409)
@@ -220,6 +221,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
         scope: 'benchmark',
         configSnapshotJson: JSON.stringify({
           customEvaluatorSnapshots,
+          ...(agentLabel && agentLabel !== agent ? { agentLabel } : {}),
           datasetId: dataset.id,
           agentEvalDatasetId: input.agentEvalDatasetId || dataset.agentEvalDatasetId,
           datasetContentHash: dataset.contentHash,

@@ -29,7 +29,13 @@ test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to 
   }))
   await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify({ agent: 'jiuwenswarm', trialId: 'trial-1' }))
   const { HarborExecutionBackend } = require('../services/executor/src/harbor-backend.cjs')
-  const backend = new HarborExecutionBackend(work, async () => {})
+  const runtimeBin = path.join(work, 'runtime', 'bin')
+  const runtime = { cli: path.join(runtimeBin, 'harbor'), python: path.join(runtimeBin, 'python') }
+  const backend = new HarborExecutionBackend(work, async (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    assert.equal(file, runtime.python)
+    assert.equal(args[args.indexOf('--harbor-cli') + 1], runtime.cli)
+    assert.equal(options.env.PATH, process.env.PATH)
+  })
   const updates: unknown[] = []
   const traceId = 'jiuwen-' + nativeId
   let uploaded = 0
@@ -52,7 +58,7 @@ test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to 
   })
   backend.traces = delivery
   t.after(() => delivery.close())
-  assert.deepEqual(await backend.runAgent({ runId, opaque: { work } }, { agent: 'jiuwenswarm' }, {}),
+  assert.deepEqual(await backend.runAgent({ runId, opaque: { work, runtime } }, { agent: 'jiuwenswarm' }, {}),
     { trialId: 'trial-1', exitCode: 0, harborTraceStatus: 'queued' })
   await delivery.pending
   assert.deepEqual(updates, [])
@@ -227,4 +233,36 @@ test('legacy OpenCode ATIF keeps the user prompt and each tool on its own model 
   assert.deepEqual(first.requestMessages, [{ role: 'user', content: 'Inspect files' }])
   assert.deepEqual([first, second].map(turn => turn.tool_calls.map((call: any) => call.function.name)),
     [['read'], ['edit']])
+})
+
+test('执行回调使用本次 trial 的具体错误，个人版失败仍保留原生 Trace 上报', async t => {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'benchmark-failure-'))
+  t.after(() => fs.rm(work, { recursive: true, force: true }))
+  const { HarborExecutionBackend } = require('../services/executor/src/harbor-backend.cjs')
+  const backend = new HarborExecutionBackend(work, async () => {
+    throw Object.assign(new Error('process failed'), { code: 'PROCESS_FAILED', stderr: 'ValueError: Harbor trial incomplete: RuntimeError' })
+  })
+  const runId = 'unique-run'
+  const dir = path.join(work, 'client', runId, 'job', 'unique-trial')
+  await fs.mkdir(dir, { recursive: true })
+  let uploads = 0
+  backend.traces = { enqueue: async () => { uploads++; return 'queued' } }
+  for (const [agent, reason, code, expected] of [
+    ['jiuwenswarm', 'Command failed (exit 1): sensitive command\nstdout: None\nstderr: JIUWEN_PROCESS_FAILURE TOOL_EXECUTION_FAILED', 'JIUWEN_PROCESS_FAILED', '工具执行失败'],
+    ['jiuwenswarm-enterprise', 'Enterprise session has no available node', 'ENTERPRISE_NODE_UNAVAILABLE', '路由池没有可用执行节点'],
+    ['xiaoo', 'Command failed (exit 127): sensitive command\nstdout: None\nstderr: xiaoO Hook pre_tool 需要可运行的 node', 'AGENT_HOOK_UNAVAILABLE', 'pre_tool 需要可运行的 node'],
+    ['opencode-host.build', 'OpenCode 挂载检查失败：本地 MCP 未就绪 files', 'AGENT_MOUNT_FAILED', 'MCP 未就绪 files'],
+  ]) {
+    await fs.writeFile(path.join(dir, 'result.json'), JSON.stringify({ exception_info: { exception_type: 'RuntimeError', exception_message: reason } }))
+    const handle = { runId, opaque: { work, runtime: { cli: 'harbor', python: 'python' } } }
+    if (agent === 'opencode-host.build') backend.openCodeConnections.set(handle, { hostOpenCode: { agent: 'build' } })
+    await assert.rejects(backend.runAgent(handle, { agent }, {}), (error: Error & { code: string; runFacts?: { harborTraceStatus: string } }) => {
+      assert.equal(error.code, code)
+      assert.ok(error.message.includes(expected))
+      assert.doesNotMatch(error.message, /sensitive|harbor|RuntimeError/i)
+      if (agent === 'jiuwenswarm') assert.equal(error.runFacts?.harborTraceStatus, 'queued')
+      return true
+    })
+  }
+  assert.equal(uploads, 1)
 })

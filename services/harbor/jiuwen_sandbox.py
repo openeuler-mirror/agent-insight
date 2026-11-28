@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -188,7 +189,18 @@ def run(instruction, trace_path):
                 print(f"JiuwenSwarm Trace could not be saved: {exc}", file=sys.stderr)
         if result.returncode or terminal.get("status") != "completed":
             error = terminal.get("error") or {}
-            print(error.get("code", "JIUWEN_EXECUTION_FAILED"), error.get("message", "")[:240], file=sys.stderr)
+            code = str(error.get("code", "")) if isinstance(error, dict) else ""
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", code):
+                code = "NO_RESULT" if not terminal else "EXECUTION_FAILED"
+            detail = str(error.get("message", "")) if isinstance(error, dict) else str(error)
+            hints = (
+                ("auth", r"AuthenticationError|Unauthorized|Forbidden|invalid API key"),
+                ("rate_limit", r"RateLimitError|Too Many Requests"),
+                ("timeout", r"TimeoutError|timed out"),
+                ("connection", r"ConnectionRefusedError|Connection refused|APIConnectionError"),
+            )
+            hint = next((name for name, pattern in hints if re.search(pattern, detail, re.I)), "")
+            print(("JIUWEN_PROCESS_FAILURE " + code + " " + hint).rstrip(), file=sys.stderr)
             return result.returncode or 1
         return 0
 

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 const { execFile } = require('node:child_process')
-const { existsSync, realpathSync } = require('node:fs')
+const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { promisify } = require('node:util')
-const { runtimeBootstrap, installBenchmarkRuntime } = require('../benchmark-runtime.cjs')
+const { benchmarkRuntime, runtimeBootstrap, installBenchmarkRuntime } = require('../benchmark-runtime.cjs')
 const { harborAgentForTarget, isHostOpenCodeAgent } = require('../protocol.cjs')
 const run = promisify(execFile)
 const adapterDirs = ['../../harbor', '../../../../harbor'].map(dir => path.resolve(__dirname, dir))
@@ -15,19 +15,6 @@ const customAgents = new Map([
   ['jiuwenswarm-enterprise', ['jiuwen_enterprise_agent', 'JiuwenEnterprise']],
   ['xiaoo', ['xiaoo_agent', 'XiaoO']],
 ])
-
-function benchmarkRuntime() {
-  const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
-  if (root) {
-    try {
-      const cli = realpathSync(path.join(root, 'bin', 'harbor'))
-      const bin = path.dirname(cli)
-      const python = path.join(bin, 'python')
-      if (existsSync(python)) return { cli, python, path: [bin, process.env.PATH].filter(Boolean).join(path.delimiter) }
-    } catch {}
-  }
-  return { cli: 'harbor', python: 'python3', path: process.env.PATH }
-}
 
 function unavailable(message) {
   return { issues: [{ code: 'HARBOR_ENVIRONMENT_UNAVAILABLE', message }], prepare: [] }
@@ -56,18 +43,15 @@ async function checkEnvironment(context, services) {
     .then(() => true, () => false)
   if (!dockerReady) return unavailable('无法连接执行机的 Docker。请启动 Docker 并确认客户端账号有访问权限。')
 
-  const runtime = benchmarkRuntime()
-  const probeEnv = { ...process.env, LITELLM_LOCAL_MODEL_COST_MAP: 'True' }
-  try {
-    await run(runtime.cli, ['--version'], { timeout: 5000, env: probeEnv })
-    await run(runtime.python, ['-c', 'import tomllib; from hashlib import file_digest'], { timeout: 5000 })
-  } catch (error) {
-    if (runtime.cli === 'harbor' && error.code === 'ENOENT' && error.path === runtime.cli && runtimeBootstrap()) {
+  const runtime = await benchmarkRuntime(services.signal)
+  if (!runtime) {
+    if (runtimeBootstrap()) {
       return { issues: [], prepare: ['benchmark-runtime'], durationHint: 'first_install_minutes' }
     }
-    return unavailable('Benchmark 执行组件不可用。请检查 Harbor、Python 3.12 或以上版本，或安装 uv。')
+    return unavailable('Benchmark 执行环境需要安装或修复，执行机需提供 uv 或 Python 3.12 及以上版本。')
   }
 
+  const probeEnv = { ...process.env, LITELLM_LOCAL_MODEL_COST_MAP: 'True' }
   const custom = customAgents.get(local ? 'opencode-host' : agent)
   if (custom) {
     const [module, className] = custom
@@ -101,4 +85,4 @@ async function prepareEnvironment(_context, { signal }, _report, prepare) {
   if (prepare.includes('benchmark-runtime')) await installBenchmarkRuntime(signal)
 }
 
-module.exports = { benchmarkRuntime, checkEnvironment, prepareEnvironment }
+module.exports = { checkEnvironment, prepareEnvironment }

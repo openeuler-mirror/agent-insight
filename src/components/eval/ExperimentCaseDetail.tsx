@@ -915,7 +915,7 @@ export function ExperimentCaseDetail({
                                 {failed ? (
                                   <EvaluationErrorNotice message={benchmarkFailureDisplayMessage(
                                     r.errorMessage || '评测未产出结果。',
-                                    benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : 'execution',
+                                    benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : caseRow.benchmark?.progressStage === 'preparing' ? 'prepare' : 'execution',
                                   )} />
                                 ) : !mappedMetrics.length && r.summary}
                               </div>

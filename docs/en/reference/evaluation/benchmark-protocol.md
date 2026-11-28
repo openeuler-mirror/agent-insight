@@ -19,6 +19,8 @@ When a selected client needs preparation, clicking **Next** after configuring an
 
 ## Client trial and result delivery
 
+The execution client reuses a local virtual environment after verifying both the Harbor CLI version and the version of Harbor importable by its Python. If either check fails, the client prepares a fresh environment using the pinned Harbor version. Task preparation and execution use the same pair of executables.
+
 Import a single Harbor Task directory or a directory containing Tasks. The platform indexes their instructions and identifiers and dispatches the complete selected Task from its stored snapshot. The client calls `harbor run` once with the selected Agent and model. Harbor uses the Task's own verifier and sandbox settings.
 
 The client uploads `answer.zip` with the original Trial result, verifier output, collected artifacts and available trajectory. The platform validates the receipt and digest and publishes the native rewards and evidence. When the SWE-bench Verified verifier log shows a dependency download timeout and no grading report was produced, the case shows a scoring failure with the reason and retains the log. The average excludes that case. A completed evaluation with a negative verdict still scores zero. The Case table shows overall, result and trajectory scores using the same aggregation as ordinary experiments. The Benchmark evaluator contributes to the result score. Selected supplemental evaluators use the trace from the same attempt and contribute to their own categories. Supplemental evaluation can wait for a trace upload until ingestion completes or the wait expires. A Case retry creates a new Run and Trial, linked to the previous attempt.
@@ -59,7 +61,7 @@ The observability extension exports native spans to a sandbox-local receiver, wh
 
 ### JiuwenSwarm Enterprise on Harbor
 
-The experiment wizard shows enterprise targets as `Agent name · Organization · JiuwenSwarm Enterprise` and omits the organization when none is available. For duplicates, the label includes the instance name before the harness name and adds the last eight characters of the Agent ID if the labels still match.
+The experiment wizard shows enterprise targets as `Agent name · Organization · JiuwenSwarm Enterprise` and omits the organization when none is available. For duplicates, the label includes the instance name before the harness name and adds the last eight characters of the Agent ID if the labels still match. Benchmark experiment details display the Agent label. Dispatch uses the Agent ID.
 
 Select `jiuwenswarm-enterprise` with a client configured for an authorized enterprise Agent and relay. Each Harbor Trial gets a new enterprise WebSocket session. A preflight turn reads a random file from that Trial's sandbox, and the client verifies the actual tool response before sending the task.
 
@@ -86,3 +88,5 @@ The existing authenticated artifact content endpoint accepts `view=entries` for 
 Harbor traces preserve the harness-reported `gen_ai.agent.name`, `agent.name` or `witty.agent.name`. The root Agent determines the primary name; individual calls inherit the nearest reported name along their parent spans. Missing names use `unknown`. The framework remains Harbor, and integration identifiers such as `opencode-v2` do not replace native Agent names. Ordinary experiment naming is unchanged.
 
 Run `npx tsx scripts/benchmark/repair-trace-agent-names.ts` with the intended `AGENT_INSIGHT_HOME` and absolute SQLite `DATABASE_URL` to repair historical traces from retained OTLP events. The command backs up the database before updating identity fields and session Agent names. It skips traces with missing source events or mismatched owners and preserves messages, metrics, trace IDs and experiment bindings.
+
+Benchmark execution failures use the existing completion error code and message. The client extracts the failing stage and a public reason before workspace cleanup. A JiuwenSwarm personal Process CLI failure can include its runtime error code. An enterprise session rejection can identify an empty routing pool when the gateway reports it. Case details and execution progress use the same diagnostic.

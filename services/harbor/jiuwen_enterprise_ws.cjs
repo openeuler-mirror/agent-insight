@@ -11,7 +11,7 @@ const { enterpriseWs, authorizedSocket } = require(runtime)
 async function main(agentId, model) {
   const capability = await enterpriseWs.refresh()
   const agent = capability.agentCatalog.find(item => item.id === agentId)
-  if (!agent?.ready || !agent.models.includes(model)) throw Error('Selected enterprise Agent or model is unavailable')
+  if (!agent?.ready || !agent.models.includes(model)) throw Object.assign(Error('Selected enterprise Agent or model is unavailable'), { sessionFailure: 'agent_unavailable' })
   const socket = authorizedSocket(await enterpriseWs.resolve(agentId))
   const pending = new Map()
   let round
@@ -21,12 +21,16 @@ async function main(agentId, model) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
-        reject(Error('Enterprise WebSocket request timed out'))
+        reject(Object.assign(Error('Enterprise WebSocket request timed out'), { sessionFailure: 'timeout' }))
       }, 10000)
       pending.set(id, message => {
         clearTimeout(timer)
         if (message.ok) resolve(message.payload)
-        else reject(Error('Enterprise WebSocket request rejected'))
+        else {
+          const reason = JSON.stringify(message.error ?? message.payload ?? {})
+          const noNode = method === 'session.create' && /\b(?:NO_POD_AVAILABLE|MAX_PODS_REACHED)\b/.test(reason)
+          reject(Object.assign(Error('Enterprise WebSocket request rejected'), { sessionFailure: noNode ? 'no_node' : 'rejected' }))
+        }
       })
       socket.send(JSON.stringify({ type: 'req', id, method, params }))
     })
@@ -56,7 +60,7 @@ async function main(agentId, model) {
   try {
     await new Promise((resolve, reject) => {
       socket.addEventListener('open', resolve, { once: true })
-      socket.addEventListener('error', () => reject(Error('Could not open enterprise WebSocket')), { once: true })
+      socket.addEventListener('error', () => reject(Object.assign(Error('Could not open enterprise WebSocket'), { sessionFailure: 'connection' })), { once: true })
     })
     const created = await rpc('session.create', {
       mode: 'agent', persist_session: false, title: 'Harbor Benchmark', create_token: randomUUID(),
@@ -91,7 +95,7 @@ async function main(agentId, model) {
   }
 }
 
-main(...process.argv.slice(2)).catch(() => {
-  process.stdout.write('{"failed":true}\n')
+main(...process.argv.slice(2)).catch(error => {
+  process.stdout.write(JSON.stringify({ failed: true, reason: error.sessionFailure || 'rejected' }) + '\n')
   process.exitCode = 1
 })

@@ -23,16 +23,36 @@ function runtimeBootstrap() {
   return python ? { python: python.executable } : null
 }
 
+async function checkRuntime(entry, signal) {
+  try {
+    const cli = await fs.realpath(entry)
+    const python = path.join(path.dirname(cli), 'python')
+    const options = {
+      signal, timeoutMs: 15_000, env: { ...process.env, LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
+    }
+    const [cliVersion, pythonVersion] = await Promise.all([
+      command(cli, ['--version'], options),
+      command(python, ['-I', '-c', 'import harbor; from importlib.metadata import version; print(version("harbor"))'], options),
+    ])
+    if (cliVersion === VERSION && pythonVersion === VERSION) return { cli, python }
+  } catch {
+    signal?.throwIfAborted()
+  }
+  return null
+}
+
+async function benchmarkRuntime(signal) {
+  const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
+  return root ? checkRuntime(path.join(root, 'bin', 'harbor'), signal) : null
+}
+
 async function installBenchmarkRuntime(signal) {
+  const existing = await benchmarkRuntime(signal)
+  if (existing) return existing
   const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
   const bootstrap = runtimeBootstrap()
   if (!bootstrap) throw Object.assign(new Error('请在执行机安装 Python 3.12 或以上版本，或安装 uv，再次点击“下一步”。'), { code: 'ENVIRONMENT_BENCHMARK_BOOTSTRAP_UNAVAILABLE' })
   const destination = path.join(root, 'bin', 'harbor')
-  const readVersion = file => command(file, ['--version'], {
-    signal, timeoutMs: 15_000, env: { ...process.env, LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
-  })
-  const valid = file => readVersion(file).then(version => version === VERSION, () => false)
-  if (await valid(destination)) return
   let staging
   let pending
   try {
@@ -50,18 +70,21 @@ async function installBenchmarkRuntime(signal) {
       await command(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', requirement], options)
     }
     const installed = path.join(staging, 'bin', 'harbor')
-    if (await readVersion(installed) !== VERSION) throw new Error('执行组件安装后的版本检查失败')
+    const runtime = await checkRuntime(installed, signal)
+    if (!runtime) throw new Error('执行组件安装后的 CLI 版本或 Python 导入检查失败')
     signal?.throwIfAborted()
     try {
       await fs.symlink(installed, destination)
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
-      if (await valid(destination)) return
+      const concurrent = await checkRuntime(destination, signal)
+      if (concurrent) return concurrent
       pending = path.join(root, `${path.basename(staging)}.link`)
       await fs.symlink(installed, pending)
       await fs.rename(pending, destination)
     }
     staging = undefined
+    return runtime
   } catch (error) {
     signal?.throwIfAborted()
     await fs.appendFile(path.join(root, 'setup.log'), `${new Date().toISOString()} ${error.message}\n`, { mode: 0o600 }).catch(() => {})
@@ -72,4 +95,4 @@ async function installBenchmarkRuntime(signal) {
   }
 }
 
-module.exports = { runtimeBootstrap, installBenchmarkRuntime }
+module.exports = { benchmarkRuntime, runtimeBootstrap, installBenchmarkRuntime }

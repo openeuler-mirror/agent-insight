@@ -12,7 +12,7 @@ changefreq: monthly
 | Insight 平台 | Python 3.11 或以上、持久化数据目录，Hub 数据源还需 Harbor CLI | 导入并保存完整任务包、派发 Task、保存分数和证据 |
 | 已接入的 Insight 客户端 | 可连接的 Docker、Python 3.12 或以上或可下载安装 Python 的 `uv`、所选模型的调用凭据 | 运行原包的 Agent 和 Verifier，上传结果 |
 
-在执行机运行 Insight 页面生成的命令接入客户端。首次在实验向导选中待准备的客户端，配置作答并点击「下一步」后，客户端按需下载并安装固定版本的 Harbor CLI，实验界面会显示准备进度。检查通过后自动继续，后续实验复用已可用的执行环境。安装失败时按页面提示处理，再次点击「下一步」。客户端安装错误日志位于 `client/benchmark-runtime/setup.log`。
+在执行机运行 Insight 页面生成的命令接入客户端。在实验向导配置作答并点击「下一步」后，客户端检查自己的 Benchmark 虚拟环境，确认 Harbor CLI 和 Python 导入的 Harbor 都是所需版本。环境缺失或检查失败时，客户端会在本地创建新的虚拟环境并安装固定版本，界面会显示准备进度。检查通过后自动继续，后续实验复用该环境。安装失败时按页面提示处理，再次点击「下一步」。客户端安装错误日志位于 `client/benchmark-runtime/setup.log`。
 
 执行机需能获取原包要求的运行与评分镜像。通过手动配置的 Harbor CLI 执行时，可用实际运行服务的账号执行以下检查。
 

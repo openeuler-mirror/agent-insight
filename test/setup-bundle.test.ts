@@ -56,6 +56,7 @@ const clientFiles = [
   'packages/project-config/execution/xgovernor.cjs',
   'packages/project-config/yaml.cjs',
   'packages/benchmark-protocol/execution.cjs',
+  'packages/benchmark-protocol/failure.cjs',
   'packages/benchmark-protocol/environment.cjs',
   'scripts/agent-trace-collectors/shared/trace-transport.cjs',
   'config/benchmark/executor.yaml',
@@ -245,13 +246,15 @@ test('upgraded executor loads Harbor from an existing ES-module runtime director
   assert.equal(loaded.status, 0, loaded.stderr)
 })
 
-test('Benchmark preparation installs and reuses its runtime with no system CLI', { skip: process.platform === 'win32' }, (t) => {
+test('Benchmark preparation installs and repairs a paired runtime even with a system CLI', { skip: process.platform === 'win32' }, (t) => {
   const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'setup-benchmark-runtime-')))
   t.after(() => fs.rmSync(temporary, { recursive: true, force: true }))
   const tools = path.join(temporary, 'tools')
   const runtime = path.join(temporary, 'runtime')
   fs.mkdirSync(tools)
   fs.writeFileSync(path.join(tools, 'docker'), '#!/bin/sh\n[ "$FIXTURE_DOCKER_UNAVAILABLE" != "1" ]\n', { mode: 0o700 })
+  fs.writeFileSync(path.join(tools, 'harbor'), '#!/bin/sh\necho 0.27.0\n', { mode: 0o700 })
+  fs.writeFileSync(path.join(tools, 'python3'), '#!/bin/sh\ncase "$*" in *"import harbor"*) exit 1;; esac\n', { mode: 0o700 })
   fs.writeFileSync(path.join(tools, 'uv'), `#!${process.execPath}
 const fs = require('node:fs')
 const path = require('node:path')
@@ -259,10 +262,10 @@ const args = process.argv.slice(2)
 if (args[0] === 'venv') {
   const bin = path.join(args.at(-1), 'bin')
   fs.mkdirSync(bin)
-  fs.writeFileSync(path.join(bin, 'python'), '#!/bin/sh\\nexit 0\\n', { mode: 0o700 })
 } else if (args[0] === 'pip') {
   const version = args.at(-1).split('==')[1]
-  const script = '#!/bin/sh\\ncase "$1" in\\n  --version) echo "' + version + '";;\\n  agents) echo \\'["codex"]\\';;\\nesac\\n'
+  fs.writeFileSync(args[3], '#!/bin/sh\\ncase "$*" in *"import harbor"*) echo "' + version + '";; *) exit 1;; esac\\n', { mode: 0o700 })
+  const script = '#!/bin/sh\\ncase "$1" in\\n  --version) echo "' + version + '";;\\n  agent) echo "{}";;\\n  *) exit 1;;\\nesac\\n'
   fs.writeFileSync(path.join(path.dirname(args[3]), 'harbor'), script, { mode: 0o700 })
 }
 `, { mode: 0o700 })
@@ -270,7 +273,8 @@ if (args[0] === 'venv') {
     const fs = require('node:fs')
     const assert = require('node:assert/strict')
     const { prepareEnvironment } = require('./services/executor/src/environment/registry.cjs')
-    const { benchmarkRuntime, checkEnvironment } = require('./services/executor/src/environment/datasets/harbor.cjs')
+    const { checkEnvironment } = require('./services/executor/src/environment/datasets/harbor.cjs')
+    const { benchmarkRuntime } = require('./services/executor/src/environment/benchmark-runtime.cjs')
     const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
     const context = { dataset: { adapterKey: 'harbor' }, platform: 'codex', agent: 'codex' }
     const services = { checkAgent: async () => [] }
@@ -288,14 +292,21 @@ if (args[0] === 'venv') {
       assert.equal((await prepareEnvironment(context, services, report)).state, 'ready')
       assert.deepEqual(progress.filter(update => update.state === 'preparing'),
         [{ state: 'preparing', durationHint: 'first_install_minutes' }])
-      const installed = benchmarkRuntime()
+      const installed = await benchmarkRuntime()
       assert.ok(installed.cli.startsWith(root + '/'))
       assert.ok(installed.python.startsWith(root + '/'))
       progress.length = 0
       assert.equal((await prepareEnvironment(context, services, report)).state, 'ready')
       assert.deepEqual(progress, [{ state: 'checking' }])
-      assert.deepEqual(benchmarkRuntime(), installed)
+      assert.deepEqual(await benchmarkRuntime(), installed)
       assert.equal(fs.readdirSync(root).filter(name => name.startsWith('runtime-')).length, 1)
+      fs.writeFileSync(installed.python, '#!/bin/sh\\nexit 1\\n')
+      assert.equal(await benchmarkRuntime(), null)
+      assert.deepEqual((await checkEnvironment(context, services)).prepare, ['benchmark-runtime'])
+      assert.equal((await prepareEnvironment(context, services, report)).state, 'ready')
+      const repaired = await benchmarkRuntime()
+      assert.notEqual(repaired.python, installed.python)
+      assert.equal(require('node:path').dirname(repaired.cli), require('node:path').dirname(repaired.python))
     })().catch(error => { console.error(error.message); process.exitCode = 1 })
   `], {
     cwd: repositoryRoot,

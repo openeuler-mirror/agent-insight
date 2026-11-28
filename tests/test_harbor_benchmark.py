@@ -356,13 +356,16 @@ class HarborBenchmarkTest(unittest.TestCase):
                     "INSIGHT_HARBOR_MODEL_API_KEY": "fake-key",
                 }
                 settings = benchmark.mirror_settings({})
+                harbor_cli = "/client/benchmark-runtime/bin/harbor"
                 with (patch.dict(os.environ, env),
                       patch.object(benchmark, "mirror_settings", return_value=settings),
                       patch.object(benchmark.subprocess, "run") as run):
                     with self.assertRaisesRegex(ValueError, "expected one completed trial"):
                         benchmark.answer(self.root / "outbox" / request["runId"], self.root / "client",
-                                         "LEGACY_MODEL_KEY", "https://legacy.example/v1")
+                                         "LEGACY_MODEL_KEY", "https://legacy.example/v1", harbor_cli=harbor_cli)
                 args = run.call_args.args[0]
+                self.assertEqual(args[0], harbor_cli)
+                self.assertEqual(run.call_args.kwargs["env"].get("PATH"), os.environ.get("PATH"))
                 self.assertEqual(args[args.index("-m") + 1], model)
                 self.assertEqual(args[args.index("--base-url") + 1], base_url)
                 self.assertEqual(args[args.index("--api-key-name") + 1], "INSIGHT_HARBOR_MODEL_API_KEY")

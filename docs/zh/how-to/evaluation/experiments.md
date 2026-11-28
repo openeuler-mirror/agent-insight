@@ -396,6 +396,8 @@ Trace 评测详情把输入、输出和评分依据放在同一页，适合核�
 
 评估器按 **结果评测** 和 **轨迹评测** 分类展示。类目标题显示类目均分与实际计入的评估器数量。
 
+Benchmark 运行失败时，打开「执行进度」或单题详情可查看失败阶段和客户端识别出的原因，例如缺少 Python 模块、插件未加载、Hook 解释器不可用或评分结果文件缺失。JiuwenSwarm 个人版返回的运行时错误码随原因展示；企业版在 Gateway 明确报告无可用节点时提示检查当前用户的路由池。旧记录只展示当时保存的信息。
+
 Benchmark 的单题详情始终显示这两个区块。题集评估器位于 **结果评测**，二元判定在该评估器卡片上显示为 **通过 · 100 分** 或 **未通过 · 0 分**。评测失败时显示失败状态及原因，分数显示为 `—`。**轨迹评测** 展示本次选用的轨迹评估器。没有选用时，页面提示「本次实验未选择轨迹评估器」。
 
 每张评估器卡片首先展示一句话结论和总分；展开后可以查看：
@@ -483,7 +485,7 @@ Unix 上先 `umask 077`，创建目录后用编辑器填写，最后 `chmod 600 
 1. 在 JiuwenSwarm 管理面创建可用 Agent、配置模型，并授予该账号使用权限。这些也是不接入 Agent Insight 时的企业版前提。
 2. 按上面的格式写好账号文件，复制 Agent Insight 当前账号“客户端安装”页的 curl 命令，选择 JiuwenSwarm，执行安装。客户端自动登录并获取授权 Agent 和各自的模型；安装输出授权数量，不输出密码或令牌。原有 `AGENT_INSIGHT_JIUWEN_WS_URL` 不用于企业账号模式，无需填写 user_id/group_id/bot_id。
 3. 新装 Trace 扩展后按安装提示重启 AgentServer；已有进程不会自动加载新扩展。确认客户端在线且使用当前 Agent Insight 的 Trace API Key。安装必须在实际 AgentServer 用户环境完成。
-4. 在“实验”中选择数据集和普通实验，选择目标 Agent、在线客户端和模型，按向导检查环境后执行。企业版的「待执行 Agent」显示「Agent 名称 · 组织名 · JiuwenSwarm Enterprise」，无组织时省略组织名。末尾的 JiuwenSwarm Enterprise 是执行用的 harness 名称。同一客户端上报的名称重名时，在 harness 名称前补实例名，仍重名时再补 ID 后 8 位。派题使用所选 Agent 的稳定 ID。
+4. 在“实验”中选择数据集和普通实验，选择目标 Agent、在线客户端和模型，按向导检查环境后执行。企业版的「待执行 Agent」显示「Agent 名称 · 组织名 · JiuwenSwarm Enterprise」，无组织时省略组织名。末尾的 JiuwenSwarm Enterprise 是执行用的 harness 名称。同一客户端上报的名称重名时，在 harness 名称前补实例名，仍重名时再补 ID 后 8 位。Benchmark 实验详情显示 Agent 的可读名称。派题使用所选 Agent 的稳定 ID。
 5. 在 Case 查看实际 Trace、模型/工具调用和评测结果。Trace 通过新建的原生会话 ID 关联，不按输入文本猜测。
 
 客户端通过管理入口的 `/idp/v1/auth/token` 登录、`/api/v1/user-console/agent-contexts` 获取授权列表，使用带身份及实例 Cookie 的 `/ws` 连接，仍沿用 WebSocket `session.create` / `chat.send` 执行；不使用 HTTP/SSE 下发。访问/刷新令牌只留客户端内存，临期自动刷新，进程重启重新登录。每次执行前重新核验授权与模型，撤权、错误密码、空模型、网络或 CA 错误会明确报错，不切换其他 Agent。能力目录定期刷新，界面短暂显示旧目标也不能绕过执行前校验。

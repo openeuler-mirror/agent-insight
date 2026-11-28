@@ -31,6 +31,7 @@ import {
 } from '@/lib/engine/experiment/case-fi-meta';
 import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
+import { parseCapabilities } from '@/lib/reliability/client-registry';
 import {
   normalizeTerminalExperimentStatus,
   publishedOverallAverage,
@@ -696,6 +697,23 @@ export async function GET(
       return { ...result, evaluationTraceId: traceId && availableTraces.has(traceId) ? traceId : null };
     });
     const baselineTrend = await baselineTrendPromise;
+    let publicSnapshot = configSnapshot;
+    if (experiment.scope === 'benchmark') {
+      let label = typeof configSnapshot?.agentLabel === 'string' ? configSnapshot.agentLabel.trim() : '';
+      const clientId = configSnapshot?.clientId;
+      const platform = executionConfig?.platform;
+      const agent = executionConfig?.agent;
+      if (!label && typeof clientId === 'string' && typeof platform === 'string' && typeof agent === 'string') {
+        const client = await prisma.reliabilityClient.findFirst({
+          where: { clientId, user: experiment.user },
+          select: { capabilitiesJson: true },
+        });
+        const capabilities = parseCapabilities(client?.capabilitiesJson);
+        label = capabilities.platforms.find(item => item.id === platform)?.agentCatalog
+          ?.find(entry => entry.id === agent)?.label.trim() || '';
+      }
+      publicSnapshot = label && label !== displayAgentName ? { agentLabel: label } : null;
+    }
 
     return NextResponse.json({
       id: experiment.id,
@@ -716,7 +734,7 @@ export async function GET(
       skillVersion: experiment.skillVersion,
       preset: experiment.preset,
       skillContext: parseJsonValue(experiment.skillContextJson),
-      configSnapshot: experiment.scope === 'benchmark' ? null : configSnapshot,
+      configSnapshot: publicSnapshot,
       executionConcurrency: configSnapshot?.submissionSource === 'imported' ? null : experiment.scope === 'benchmark'
         ? Number((configSnapshot?.runConfig as Record<string, unknown> | undefined)?.executionConcurrency) || 1
         : experiment.scope === 'skill-workbench' && (configSnapshot?.traceSource === 'generate' || experiment.preset === 'skill-ab')

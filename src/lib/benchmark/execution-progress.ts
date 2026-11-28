@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { benchmarkDiagnostic } from '../../../packages/benchmark-protocol/failure.cjs'
 import { benchmarkCaseProgressLabel, benchmarkEvaluationProgressLabel } from './detail-status'
 import type { HarborTraceStatus } from '../../../packages/benchmark-protocol/src/executor-contracts'
 
@@ -92,10 +93,12 @@ export function progressDuration(milliseconds: number): string {
   return `${Math.floor(minutes / 60)}小时${minutes % 60}分`
 }
 
-export function benchmarkFailureDisplayMessage(message: string, stage: 'execution' | 'evaluation' | 'submission'): string {
-  if (stage === 'execution' && /^OpenCode 命令 \/[A-Za-z][A-Za-z0-9_:-]{0,79} 无法使用：[^\r\n]+$/.test(message)) return message
-  if (!/\bharbor\b|\bHARBOR_[A-Z_]+/i.test(message)) return message
+export function benchmarkFailureDisplayMessage(message: string, stage: 'prepare' | 'execution' | 'evaluation' | 'submission'): string {
+  const diagnostic = benchmarkDiagnostic(message, stage, null)
+  if (diagnostic) return diagnostic.message
+  if (!/\bharbor\b|\bHARBOR_[A-Z_]+|Traceback \(most recent call last\)|[\r\n]|(?:^|\s)(?:\/[^\s/]+\/|https?:\/\/)|(?:Authorization|api[_-]?key|password|token)\s*[:=]/i.test(message)) return message
   return {
+    prepare: '准备执行环境失败，未收到可展示的具体原因。',
     execution: '作答执行未完成。可重跑本题。',
     evaluation: '评测未完成，可重新运行本题。',
     submission: '提交物无效，无法评分。',
@@ -155,7 +158,7 @@ export function benchmarkExecutionProgress(input: BenchmarkProgressInput, now: n
     if (input.submissionSource === 'imported' && stepIndex < 4) state = 'skipped'
     return { title, state, showsAgentTrace: stepIndex === EXECUTION_STAGE.agent_running && state !== 'skipped' && state !== 'unreached', detail: stepIndex === index && active ? label : null }
   })
-  const failureStage = submissionInvalid ? 'submission' : inEvaluation ? 'evaluation' : 'execution'
+  const failureStage = submissionInvalid ? 'submission' : inEvaluation ? 'evaluation' : input.progressStage === 'preparing' ? 'prepare' : 'execution'
   return {
     label, active, waiting, failed, cancelled, completed, delayed, elapsed, reportAge, steps,
     stageElapsed: stageStartedAt === null ? null : Math.max(0, now - stageStartedAt),

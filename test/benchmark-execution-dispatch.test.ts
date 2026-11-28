@@ -226,3 +226,48 @@ test('wizard creates one Harbor OpenCode Case from the selected public dataset r
   const run = await prisma.benchmarkCaseRun.findFirstOrThrow({ where: { experimentId: body.id } })
   assert.equal(run.clientId, workerId)
 })
+
+
+test('Benchmark detail shows the enterprise catalog label with the original execution ID', async () => {
+  const imported = await importBenchmarkDataset({
+    user, name: 'Enterprise label fixture', source: { kind: 'synthetic-test-fixture' },
+    cases: [{ taskId: 'label-case', datasetVersion: 'a'.repeat(64), input: 'question' }],
+  })
+  const clientId = 'enterprise-label-client'
+  const agent = 'jiuwen-ee-' + 'a'.repeat(32)
+  const label = 'Harbor Workspace Check · JiuwenSwarm Enterprise'
+  const capabilitiesJson = (name: string) => JSON.stringify({ platforms: [{
+    id: 'jiuwenswarm', agents: [agent],
+    agentCatalog: [{ id: agent, label: name, models: ['model'], ready: true }],
+  }] })
+  await prisma.reliabilityClient.create({ data: {
+    clientId, user, name: clientId, status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(),
+    capabilitiesJson: capabilitiesJson(label),
+  } })
+  const { createBenchmarkExperiment } = await import('@/lib/benchmark/experiment-service')
+  const { id } = await createBenchmarkExperiment({
+    user, name: 'Enterprise label', datasetId: imported.id, clientId, caseSelection: { mode: 'all' },
+    runConfig: { platform: 'jiuwenswarm', agent, model: 'model' },
+  })
+  const stored = await prisma.experiment.findUniqueOrThrow({ where: { id } })
+  const { agentLabel, ...legacySnapshot } = JSON.parse(stored.configSnapshotJson)
+  assert.equal(agentLabel, label)
+  const { GET } = await import('@/app/api/experiments/[id]/route')
+  const readDetail = async () => {
+    const response = await GET(authRequest(`http://insight.test/api/experiments/${id}`, {}),
+      { params: Promise.resolve({ id }) })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+
+  await prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: capabilitiesJson('Updated label') } })
+  let detail = await readDetail()
+  assert.deepEqual(detail.configSnapshot, { agentLabel: label })
+  assert.equal(detail.agentName, agent)
+  assert.equal(detail.reusableConfig.executionTarget.agent, agent)
+
+  await prisma.experiment.update({ where: { id }, data: { configSnapshotJson: JSON.stringify(legacySnapshot) } })
+  detail = await readDetail()
+  assert.deepEqual(detail.configSnapshot, { agentLabel: 'Updated label' })
+  assert.equal(detail.reusableConfig.executionTarget.agent, agent)
+})

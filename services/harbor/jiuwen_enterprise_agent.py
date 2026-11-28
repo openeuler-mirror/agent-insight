@@ -246,7 +246,13 @@ class JiuwenEnterprise(BaseAgent):
             hello = await asyncio.wait_for(receive(), timeout=25)
             session = hello.get("session")
             if not session:
-                raise RuntimeError("Unable to create an authorized enterprise Agent session")
+                reasons = {
+                    "no_node": "Enterprise session has no available node",
+                    "timeout": "Enterprise session creation timed out",
+                    "connection": "Enterprise session connection failed",
+                    "agent_unavailable": "Enterprise Agent or model unavailable",
+                }
+                raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
             lease = (await self.request("bind", {"session": session, "trial": trial, "probe": probe_path}))["lease"]
             binding = {"session": session, "lease": lease}
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)

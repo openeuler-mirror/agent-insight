@@ -39,6 +39,9 @@ export function BenchmarkExecutionProgress({ benchmark, caseTitle, refreshFailed
 }) {
   const [now, setNow] = useState(() => Date.now());
   const progress = benchmarkExecutionProgress(benchmark, now);
+  const sessionUnavailable = ['ENTERPRISE_NODE_UNAVAILABLE', 'ENTERPRISE_SESSION_FAILED', 'ENTERPRISE_CONNECTION_FAILED', 'ENTERPRISE_AGENT_UNAVAILABLE'].includes(benchmark.failure?.code || '');
+  const traceHint = (benchmark.harborTraceStatus && harborTraceStatusLabel[benchmark.harborTraceStatus])
+    || (benchmark.traceId ? '主 Agent 链路上传中' : sessionUnavailable ? '会话未创建，本次无作答链路' : '等待本次主 Agent 链路关联');
   useEffect(() => {
     if (!progress.active) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -93,7 +96,7 @@ export function BenchmarkExecutionProgress({ benchmark, caseTitle, refreshFailed
                       <p className="break-all text-xs text-foreground-muted">Trace ID <code>{publicTraceId(traceTaskId)}</code></p>
                     </div>
                   ) : (
-                    <p className="mt-1 text-xs text-foreground-muted">{(benchmark.harborTraceStatus && harborTraceStatusLabel[benchmark.harborTraceStatus]) || (benchmark.traceId ? '主 Agent 链路上传中' : '等待本次主 Agent 链路关联')}</p>
+                    <p className="mt-1 text-xs text-foreground-muted">{traceHint}</p>
                   )
                 )}
                 {step.detail && <p className="mt-1 text-xs text-foreground-secondary">{step.detail}</p>}

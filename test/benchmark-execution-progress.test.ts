@@ -183,3 +183,13 @@ test('Benchmark 链路对外使用运行 ID，独立执行记录仍精确定位'
   assert.equal(traceDetailHref(runId), `/trace?taskId=${runId}`)
   assert.equal(publicTraceId('third-party:session'), 'third-party:session')
 })
+
+test('历史运行按已保留的原因展示，不带出 traceback、主机路径和凭据', () => {
+  const message = "/srv/harbor/python failed: token=private\nModuleNotFoundError: No module named 'tomllib'"
+  const run = fixture({ runStatus: 'execution_failed', progressStage: 'preparing', failure: { code: 'HARBOR_PREPARE_FAILED', message } })
+  assert.equal(benchmarkExecutionProgress(run, now).failureMessage, '准备执行环境失败：缺少 Python 模块 tomllib')
+  run.failure!.message = 'ValueError: Harbor trial incomplete: RewardFileNotFoundError'
+  assert.equal(benchmarkExecutionProgress(run, now).failureMessage, '评分失败：评分程序未生成结果文件')
+  run.failure!.message = 'ValueError: Harbor trial incomplete: RuntimeError'
+  assert.doesNotMatch(benchmarkExecutionProgress(run, now).failureMessage!, /路由池|harbor|RuntimeError/i)
+})
