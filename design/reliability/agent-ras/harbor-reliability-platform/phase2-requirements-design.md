@@ -107,6 +107,8 @@ model BenchmarkCaseRun {
    - 创建一个 `ExperimentCase`。`input`、`datasetInput`、`caseValuesJson` 和普通 Benchmark 用例相同，另外写入 `reliabilityCondition` 和 `reliabilityRepeat`；
    - 创建一个 `BenchmarkCaseRun`，用 `ordinal` 排列：同一道题的槽位排在一起，顺序是先正常、再按大类和小类。
 3. `expectedCaseCount` 填槽位总数。
+4. 用例按 `(createdAt, id)` 排序展示，而批量创建的用例 `createdAt` 相同，所以用例 id 带上序号前缀（`ecase_<序号 base36 补足 6 位><uuid>`）。这样同一道题的各槽位在列表中相邻，并保持创建顺序。普通 Benchmark 实验也使用这种 id，id 本身仍是不透明的字符串。
+5. 同配置重跑沿用原实验选中的 `classes`，按当前目录重新展开；同配置的环境检查同样带上可靠性要求。
 
 不开可靠性时，代码路径和现在完全相同。
 
@@ -116,7 +118,7 @@ model BenchmarkCaseRun {
 
 - 如果用例有 `reliabilityCondition`，`dispatch-bundle` 加上 `--reliability '{"condition":…, "perturbTools":…, "maxInjections":…}'`。其中 `perturbTools` 和 `maxInjections` 取自冻结配置；
 - `AgentTaskEnvelope.agentConfig` 增加 `reliability`（内容同上，再加 `catalogVersion`）。这样这些字段会进入 `taskDigest`，派发记录里能看到本次运行的条件；
-- 客户端环境检查（`services/executor/src/environment/datasets/harbor.cjs` 的 `inspectHarbor`）新增一项 `reliability`：客户端运行时里有 `services/harbor/reliability/`、`reliability-catalog` 输出的 `version` 等于冻结的 `catalogVersion`、并且支持挂载运行的 OpenCode（`hostOpenCode`）时为 true。为 false 时，环境准备阶段就提示，Run 进入 `blocked`，错误码为 `RELIABILITY_CLIENT_UNSUPPORTED`。
+- 客户端环境检查（`services/executor/src/environment/datasets/harbor.cjs` 的 `inspectHarbor`）新增一项 `reliability`：客户端运行时里有 `services/harbor/reliability/`、`reliability-catalog` 输出的 `version` 等于冻结的 `catalogVersion`、并且支持挂载运行的 OpenCode（`hostOpenCode`）时为 true。不满足时，环境准备直接报告不可用，并说明原因（缺少组件、版本不一致、或不是本机 OpenCode），向导不会进入下一步。实现上没有另加派题时的拦截：环境准备是创建实验前的必经步骤，`receive` 的拒收（第 7 节）作为兜底。
 
 **客户端作答**：`benchmark.answer()` 看到请求里有 `reliability` 时，给 `harbor run` 加上 `--extra-instruction <CONFIDENCE_INSTRUCTION>`。正常和扰动槽位都加，用的是客户端包里的同一段文字；这段文字已经包含在 `catalogVersion` 里，所以和冻结配置一致。
 
@@ -215,6 +217,12 @@ type ReliabilitySummary = {
 - 用例行增加 `reliability: { condition, class, repeat, evidence } | null`；
 - 新增查询参数 `condition` 和 `class`，取值必须在该实验的冻结配置中（`normal` 也可以），否则返回 400 `CASE_CONDITION_FILTER_INVALID`。
 
+**`GET /api/experiments/[id]`**（详情页实际使用的接口）：
+
+- 同样返回 `reliability` 摘要。摘要覆盖全部槽位，不随分页变化，复用上面结果服务的计算；
+- 每个用例的 `benchmark.reliability` 给出条件、大类、重复和证据；
+- `condition`、`class` 在服务端筛选用例。筛选时 `caseTotal` 仍是全部用例数（评估器汇总要用），分页改用新增的 `filteredCaseTotal`。
+
 **`GET /api/benchmark/reliability/catalog`**（新增）：返回第 4 节的目录，供向导使用。需要登录，不区分项目。
 
 现有的单用例重试接口不需要改：重试会为同一个用例新建 Run，条件随用例保留。
@@ -243,7 +251,7 @@ type ReliabilitySummary = {
 
 后续步骤和单组 Benchmark 实验相同，只有两处差别：
 
-- "配置作答"步骤中，只能选本机 OpenCode 的 Agent，其他执行目标置灰，并说明"可靠性评测当前只支持本机 OpenCode"；
+- "配置作答"步骤中，执行目标只列本机 OpenCode（`platform = opencode`）。所选 Agent 没有 OpenCode 目标时，扰动类型区块提示"可靠性评测当前只支持本机 OpenCode"，第一步无法通过；
 - 摘要栏显示运行总数，例如"5 题 × (2 + 4) = 30 次运行"。
 
 提交时仍走 Benchmark 创建请求，`runConfig` 里多带一个 `reliability: { classes }`。

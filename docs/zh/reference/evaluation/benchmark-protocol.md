@@ -69,7 +69,17 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 作答时，客户端改用 `reliability.agents:ReliableOpenCodeMounted`，通过 `--ak` 传入条件、规则和题目的答题时限。配置阶段，Agent 在题目沙箱里启动 hook 服务。沙箱需要有 `python3`，缺少时由 Harbor 补装。扰动 bridge 作为最后一个插件加载，并和用户插件一样由清单检查确认已加载。扰动只作用于主会话：执行前拒绝时，工具不执行，模型读到注入的错误信息；执行后替换时，改写文本结果；每个工具结果在发给模型前，都按指纹上报一次。
 
-提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
+派题带 `reliability` 时，客户端还会通过 Harbor 的 `--extra-instruction` 追加置信度要求。`benchmark.py reliability-catalog` 输出扰动目录：大类、各大类的默认小类、默认参数和置信度要求；其中 `version` 是全部内容的摘要。
+
+提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`summary.json` 还包含计算指标所需的输入：`confidence`、`tools`、`complete` 和 `agentSeconds`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。`receive` 的输出返回 `summary.json` 中除 `rules` 以外的内容；请求带 `reliability` 而提交中缺少证据时，`receive` 拒收。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
+
+**平台字段**
+
+- **创建**：`POST /api/experiments` 的请求体带 `reliability: { classes }`。平台按扰动目录展开为冻结配置 `runConfig.reliability`，包含 `catalogVersion`、`classes`、`conditions`（小类 → 大类）、重复次数、干预参数和置信度要求。每个"题 × 条件 × 重复"对应一个 ExperimentCase，记录在 `reliabilityCondition` 和 `reliabilityRepeat` 两个字段中。
+- **派题**：`agentConfig.reliability` 带上条件和 `catalogVersion`。
+- **环境检查**：执行上下文带 `experiment.reliability.catalogVersion`，客户端必须一致。
+- **接收**：证据写入 `BenchmarkCaseRun.reliabilityEvidenceJson`，`summary.json` 和 `hooks.jsonl` 登记为 `kind = reliability` 的评分证据。
+- **查询**：`GET /api/benchmark/v1/experiments/{id}` 和实验详情接口都返回 `reliability` 指标摘要以及每行的条件与证据，并支持 `condition`、`class` 筛选。`GET /api/benchmark/reliability/catalog` 返回扰动目录。指标口径见[平台侧设计](../../../../design/reliability/agent-ras/harbor-reliability-platform/phase1-requirements-analysis.md)。
 
 ### Harbor Benchmark 链路跟踪
 

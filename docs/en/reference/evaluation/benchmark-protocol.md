@@ -59,7 +59,17 @@ A dispatch can carry a `reliability` request: `{"condition": ..., "perturbTools"
 
 The client then runs `reliability.agents:ReliableOpenCodeMounted` and passes the condition, its rules and the task's answer budget with `--ak`. During configuration the Agent starts a hook service in the task sandbox, which needs `python3` (Harbor installs it when missing). The perturbation bridge loads after the user's plugins, and the inventory check confirms it is active like any other plugin. Perturbations apply to the main session only. A denied call does not run, and the model reads the injected error. A replaced result rewrites the text output. Every tool result is reported by fingerprint before it reaches the model.
 
-The submission adds `submission/reliability/` with `hooks.jsonl`, `reliability-hook-settings.json` and `summary.json`. `run.json` adds `reliabilityEvidence` with `strict`, `decided`, `applied`, `modelFeedbackConfirmed` and `providerErrors`. `strict` is true when every intervention was applied, the change reached the next model request, and the bridge never lost the hook service.
+With a `reliability` request the client also appends a confidence instruction through Harbor's `--extra-instruction`. `benchmark.py reliability-catalog` prints the perturbation catalog: the classes, each class's default subtypes, the defaults and the confidence instruction, with `version` fingerprinting all of them.
+
+The submission adds `submission/reliability/` with `hooks.jsonl`, `reliability-hook-settings.json` and `summary.json`; `summary.json` also carries the metric inputs `confidence`, `tools`, `complete` and `agentSeconds`. `run.json` adds `reliabilityEvidence` with `strict`, `decided`, `applied`, `modelFeedbackConfirmed` and `providerErrors`. `receive` returns `summary.json` without `rules`, and rejects a reliability submission that has no evidence. `strict` is true when every intervention was applied, the change reached the next model request, and the bridge never lost the hook service.
+
+**Platform fields**
+
+- **Create**: `POST /api/experiments` accepts `reliability: { classes }`. The platform expands it into the frozen `runConfig.reliability`: `catalogVersion`, `classes`, `conditions` (subtype → class), repeats, injection settings and the confidence instruction. Every task × condition × repeat is one ExperimentCase, recorded in `reliabilityCondition` and `reliabilityRepeat`.
+- **Dispatch**: `agentConfig.reliability` carries the condition and `catalogVersion`.
+- **Environment check**: the execution context carries `experiment.reliability.catalogVersion`, and the client must match it.
+- **Receive**: evidence is stored in `BenchmarkCaseRun.reliabilityEvidenceJson`, and `summary.json` and `hooks.jsonl` are registered as `kind = reliability` evidence.
+- **Query**: `GET /api/benchmark/v1/experiments/{id}` and the experiment detail API return the `reliability` metric summary with each row's condition and evidence, and accept `condition` and `class` filters. `GET /api/benchmark/reliability/catalog` returns the catalog.
 
 ### Harbor Benchmark traces
 
