@@ -71,7 +71,7 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 派题带 `reliability` 时，客户端还会通过 Harbor 的 `--extra-instruction` 追加置信度要求。`benchmark.py reliability-catalog` 输出扰动目录：大类、各大类的默认小类、默认参数和置信度要求；其中 `version` 是全部内容的摘要。
 
-提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`summary.json` 还包含计算指标所需的输入：`confidence`、`tools`、`complete` 和 `agentSeconds`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。`receive` 的输出返回 `summary.json` 中除 `rules` 以外的内容；请求带 `reliability` 而提交中缺少证据时，`receive` 拒收。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
+提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`summary.json` 还包含计算指标所需的输入：`confidence`、`tools`、`complete` 和 `agentSeconds`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。`receive` 的输出返回 `summary.json` 中除 `rules` 以外的内容；请求带 `reliability` 而提交中缺少证据时，`receive` 拒收。可靠性运行的 Trial 带有异常时，如果 `result.json` 中 `exception_info.policy.has_valid_reward` 为 true（Harbor 照常评分的错误，如 `AgentTimeoutError`、`NonZeroAgentExitCodeError`），作答和接收都照常进行，按 Verifier 的分数计入；其他异常仍然拒收。普通运行的处理不变。`benchmark.py task-budgets --dataset-version <版本> --task <题目>…` 输出各题 `task.toml` 声明的作答预算和评分预算，平台据此校验可靠性评测的单次运行上限。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
 
 **平台字段**
 

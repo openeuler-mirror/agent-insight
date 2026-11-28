@@ -18,9 +18,11 @@ export const DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS = 600;
 export const TRIGGER_STARTUP_TIMEOUT_SECONDS = 120;
 export const MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS = 30;
 export const MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS = 3_600;
+/** Benchmark 的单次运行上限涵盖整个 Harbor trial（准备、作答、评分），与平台和执行器的上限一致。 */
+export const MAX_BENCHMARK_RUN_TIMEOUT_SECONDS = 86_400;
 
-export function isValidExperimentAgentTimeoutSeconds(value: number): boolean {
+export function isValidExperimentAgentTimeoutSeconds(value: number, max = MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS): boolean {
   return Number.isInteger(value)
     && value >= MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS
-    && value <= MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS;
+    && value <= max;
 }

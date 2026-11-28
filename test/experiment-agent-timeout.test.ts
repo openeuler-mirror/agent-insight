@@ -48,9 +48,13 @@ test('experiment wizard exposes and submits the Agent execution timeout', () => 
   assert.equal(isValidExperimentAgentTimeoutSeconds(29), false);
   assert.equal(isValidExperimentAgentTimeoutSeconds(3_601), false);
   assert.equal(isValidExperimentAgentTimeoutSeconds(30.5), false);
+  // Benchmark runs bound the whole Harbor trial and may go up to the platform's 86400 s.
+  assert.equal(isValidExperimentAgentTimeoutSeconds(6_120, 86_400), true);
+  assert.equal(isValidExperimentAgentTimeoutSeconds(86_401, 86_400), false);
   assert.match(wizard, /Agent 单次执行上限（秒）/);
+  assert.match(wizard, /单次运行上限（秒）/);
   assert.match(wizard, /min=\{MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS\}/);
-  assert.match(wizard, /max=\{MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS\}/);
+  assert.match(wizard, /const max = benchmark \? MAX_BENCHMARK_RUN_TIMEOUT_SECONDS : MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS/);
   assert.match(wizard, /agentTimeoutSeconds,/);
   assert.match(wizard, /timeoutSeconds: agentTimeoutSeconds/);
   assert.match(wizard, /agentTimeoutRequired = skillPreset === 'skill-ab'/);

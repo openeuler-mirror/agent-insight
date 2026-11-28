@@ -66,6 +66,7 @@ import {
 } from '@/lib/engine/experiment/dataset-match';
 import {
   DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
+  MAX_BENCHMARK_RUN_TIMEOUT_SECONDS,
   MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
   MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
   isValidExperimentAgentTimeoutSeconds,
@@ -479,25 +480,30 @@ function AgentTimeoutField({
   value,
   valid,
   preset,
+  benchmark = false,
   onChange,
 }: {
   value: string;
   valid: boolean;
   preset?: SkillExperimentPreset;
+  benchmark?: boolean;
   onChange: (value: string) => void;
 }) {
-  const hint = preset === 'trigger'
+  const max = benchmark ? MAX_BENCHMARK_RUN_TIMEOUT_SECONDS : MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS;
+  const hint = benchmark
+    ? `每个 Case 单次运行的最长时间，包含准备题目容器、Agent 作答和评分；可靠性评测至少需要“题目作答预算 + 评分预算 + 120 秒”；允许范围：30～${max} 秒`
+    : preset === 'trigger'
     ? '从路由会话就绪后计时；启动准备另设 120 秒上限。命中目标 Skill 后立即结束；允许范围：30～3600 秒'
     : preset === 'skill-ab'
     ? 'A、B 两侧的每次 Agent 执行分别应用该上限；允许范围：30～3600 秒'
     : '每个 Case 单次 Agent 执行的最长时间；允许范围：30～3600 秒';
   return (
     <div>
-      <label style={FIELDLBL}>Agent 单次执行上限（秒）*</label>
+      <label style={FIELDLBL}>{benchmark ? '单次运行上限（秒）*' : 'Agent 单次执行上限（秒）*'}</label>
       <input
         type="number"
         min={MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS}
-        max={MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS}
+        max={max}
         step={30}
         style={{
           ...INPUT,
@@ -798,7 +804,8 @@ export function ExperimentWizard({
   const executionConcurrencyRequired = (traceMode === 'generate' || skillPreset === 'skill-ab') && !isReliabilityDataset;
   const executionConcurrencyValid = Number.isSafeInteger(executionConcurrency) && executionConcurrency >= 1;
   const agentTimeoutSeconds = Number(agentTimeoutInput);
-  const agentTimeoutValid = isValidExperimentAgentTimeoutSeconds(agentTimeoutSeconds);
+  const agentTimeoutMax = isBenchmarkDataset ? MAX_BENCHMARK_RUN_TIMEOUT_SECONDS : MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS;
+  const agentTimeoutValid = isValidExperimentAgentTimeoutSeconds(agentTimeoutSeconds, agentTimeoutMax);
   const agentTimeoutRequired = skillPreset === 'skill-ab'
     || traceMode === 'generate';
   const benchmarkPresentation = selectedDataset?.benchmark?.presentation;
@@ -1178,7 +1185,7 @@ export function ExperimentWizard({
         ? sourceSnapshot.runtime as Record<string, unknown> : {};
       const restoredTimeoutSeconds = skillContext
         ? Number(runtime.timeoutMs) / 1_000 : Number(restoredTarget.timeoutSeconds);
-      if (isValidExperimentAgentTimeoutSeconds(restoredTimeoutSeconds)) {
+      if (isValidExperimentAgentTimeoutSeconds(restoredTimeoutSeconds, skillContext ? undefined : MAX_BENCHMARK_RUN_TIMEOUT_SECONDS)) {
         setAgentTimeoutInput(String(restoredTimeoutSeconds));
       }
       if (skillPreset === 'skill-ab') {
@@ -1820,7 +1827,7 @@ export function ExperimentWizard({
       if (evaluatorExecutionState.error) throw new Error(evaluatorExecutionState.error);
       if (executionConcurrencyRequired && !executionConcurrencyValid) throw new Error('执行并发必须为正整数');
       if (agentTimeoutRequired && !agentTimeoutValid) {
-        throw new Error('Agent 单次执行上限必须是 30～3600 之间的整数秒数');
+        throw new Error(`${isBenchmarkDataset ? '单次运行上限' : 'Agent 单次执行上限'}必须是 30～${agentTimeoutMax} 之间的整数秒数`);
       }
       if (runtimeState.error) throw new Error(runtimeState.error);
       if (multiTurnTargetError) throw new Error(multiTurnTargetError);
@@ -2735,6 +2742,7 @@ export function ExperimentWizard({
                     value={agentTimeoutInput}
                     valid={agentTimeoutValid}
                     preset={skillPreset}
+                    benchmark={isBenchmarkDataset}
                     onChange={setAgentTimeoutInput}
                   />
               </div>
@@ -3007,6 +3015,7 @@ export function ExperimentWizard({
                     value={agentTimeoutInput}
                     valid={agentTimeoutValid}
                     preset={skillPreset}
+                    benchmark={isBenchmarkDataset}
                     onChange={setAgentTimeoutInput}
                   />
                 </div>
@@ -3666,7 +3675,7 @@ export function ExperimentWizard({
                   ...(executionConcurrencyRequired ? [['执行并发', `${executionConcurrency} 个 Case`]] : []),
                   ...(runtimeState.active && runtimeParameterEditorVisible ? [[`${runtimeState.definition?.displayName} 运行参数`, summarizeOptions(runtimeState.definition, runtimeState.agentOptions)]] : []),
                   ...(agentTimeoutRequired ? [[
-                    'Agent 单次执行上限',
+                    isBenchmarkDataset ? '单次运行上限' : 'Agent 单次执行上限',
                     skillPreset === 'skill-ab'
                       ? `${agentTimeoutSeconds} 秒（A、B 每侧每次执行）`
                       : `${agentTimeoutSeconds} 秒（每个 Case）`,

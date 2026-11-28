@@ -28,7 +28,9 @@ import { harborAgentForTarget } from '../../../packages/benchmark-protocol/envir
 import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
 import { platformBenchmarkConfig } from './project-config'
-import { freezeReliabilityConfig, loadReliabilityCatalog, reliabilitySlots, type ReliabilitySlot } from './reliability-catalog'
+import {
+  freezeReliabilityConfig, loadReliabilityCatalog, readTaskBudgets, reliabilityMinimumTimeout, reliabilitySlots, type ReliabilitySlot,
+} from './reliability-catalog'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
 
@@ -61,6 +63,8 @@ export type CreateBenchmarkExperimentInput = {
   }
   /** 测试注入：读取扰动目录。 */
   readReliabilityCatalog?: typeof loadReliabilityCatalog
+  /** 测试注入：读取题目的作答与评分预算。 */
+  readTaskBudgets?: typeof readTaskBudgets
 }
 
 function newRunId(): string {
@@ -196,6 +200,20 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     }
     reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes)
     slots = reliabilitySlots(reliability)
+    // 平台上限掐断整个 trial；不足时 Agent 超时或评分未完成就会被作废，无法按“计入的错误”统计。
+    const byVersion = new Map<string, string[]>()
+    for (const row of cases) {
+      const payload = parsePublicPayload(row.publicPayloadJson)
+      const version = String(payload.datasetVersion || '')
+      byVersion.set(version, [...byVersion.get(version) ?? [], String(payload.taskId || '')])
+    }
+    const budgets = Object.assign({}, ...await Promise.all([...byVersion].map(([version, tasks]) =>
+      (input.readTaskBudgets ?? readTaskBudgets)(version, tasks))))
+    const minimum = reliabilityMinimumTimeout(budgets)
+    if (timeoutSeconds < minimum) {
+      throw new BenchmarkProtocolError('RELIABILITY_TIMEOUT_TOO_SHORT',
+        `可靠性评测的单次运行上限至少需要 ${minimum} 秒（所选题目最大的作答预算 + 评分预算 + 120 秒准备），当前为 ${timeoutSeconds} 秒`, 400)
+    }
     const maxSlots = platformBenchmarkConfig().reliability.maxSlots
     if (cases.length * slots.length > maxSlots) {
       throw new BenchmarkProtocolError('RELIABILITY_SLOTS_EXCEEDED',

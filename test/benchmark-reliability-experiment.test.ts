@@ -41,9 +41,14 @@ async function dataset(count: number) {
   })
 }
 
-function create(datasetId: string, reliability: unknown, runConfig: Record<string, unknown> = {}) {
+// Each synthetic task declares a 180 s answer budget and a 30 s verifier budget.
+const budgets = async (_version: string, tasks: string[]) =>
+  Object.fromEntries(tasks.map(task => [task, { agent: 180, verifier: 30 }]))
+
+function create(datasetId: string, reliability: unknown, runConfig: Record<string, unknown> = {},
+  readTaskBudgets: typeof budgets = budgets) {
   return createBenchmarkExperiment({
-    user, name: 'reliability', datasetId, caseSelection: { mode: 'all' }, clientId,
+    user, name: 'reliability', datasetId, caseSelection: { mode: 'all' }, clientId, readTaskBudgets,
     runConfig: { platform: 'opencode', agent: 'build', model: 'provider/model', ...runConfig, reliability },
   })
 }
@@ -105,6 +110,19 @@ test('an experiment without reliability keeps one slot per task and no reliabili
   assert.equal(result.reliability, null)
   await assert.rejects(getBenchmarkExperimentResult({ experimentId: created.id, user, page: 1, pageSize: 20, condition: 'normal' }),
     (error: { code?: string }) => error.code === 'CASE_CONDITION_FILTER_INVALID')
+})
+
+test('the platform limit must hold the largest answer and verifier budget plus preparation', async () => {
+  const { reliabilityMinimumTimeout } = require('@/lib/benchmark/reliability-catalog')
+  assert.equal(reliabilityMinimumTimeout({ a: { agent: 180, verifier: 30 }, b: { agent: 600, verifier: 600 } }), 1320)
+  assert.equal(reliabilityMinimumTimeout({ a: { agent: null, verifier: 600 } }), 720)
+  const imported = await dataset(2)
+  await assert.rejects(create(imported.id, { classes: ['FAULT'] }, { agentTimeoutSeconds: 300 }),
+    (error: { code?: string; message?: string }) => error.code === 'RELIABILITY_TIMEOUT_TOO_SHORT' && /至少需要 330 秒/.test(error.message || ''))
+  assert.equal((await create(imported.id, { classes: ['FAULT'] }, { agentTimeoutSeconds: 330 })).caseCount, 8)
+  const asked: string[][] = []
+  await create(imported.id, { classes: ['FAULT'] }, {}, async (version, tasks) => { asked.push([version, ...tasks]); return budgets(version, tasks) })
+  assert.deepEqual(asked, [['a'.repeat(64), 'task-0', 'task-1']])
 })
 
 test('dispatch asks the client for the slot condition with the frozen perturbation settings', async () => {

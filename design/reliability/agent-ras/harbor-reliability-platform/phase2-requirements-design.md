@@ -112,6 +112,10 @@ model BenchmarkCaseRun {
 
 不开可靠性时，代码路径和现在完全相同。
 
+### 5.1 单次运行上限
+
+平台的单次运行上限（`runConfig.timeoutSeconds`）由客户端执行器作用于整个 `harbor run`，涵盖准备、作答和评分。上限不足时，Agent 尚未超时或评分尚未完成就被掐断，这次运行只能列为"未接纳"，无法按"计入的错误"统计。因此创建可靠性评测时，平台通过 `benchmark.py task-budgets` 读取所选题目的作答预算和评分预算（评分预算缺省时取 Harbor 默认的 600 秒），要求上限 ≥ 最大的"作答预算 + 评分预算" + 120 秒，否则返回 `RELIABILITY_TIMEOUT_TOO_SHORT`，并给出所需秒数。Benchmark 实验在向导中的上限放宽到 86400 秒，与平台和执行器一致；字段在 Benchmark 下改名为"单次运行上限"。
+
 ## 6. 派题
 
 `orchestrator.ts` 准备 Run 时：
@@ -144,6 +148,8 @@ model BenchmarkCaseRun {
 - `ExperimentEvalResult`（`benchmark:harbor`）不变：仍然只表示"这次运行答对没有"。
 
 **作答失败**：如果作答失败、没有提交物，`reliabilityEvidenceJson` 为 null。指标计算时，这个运行按"未接纳"统计。
+
+**照常计分的失败**：Harbor 对 `AgentTimeoutError`、`NonZeroAgentExitCodeError` 等错误照常评分并保留分数（`result.json` 中的 `exception_info.policy.has_valid_reward`）。可靠性运行的作答和接收都接受这类 Trial，按 Verifier 的分数计入，与 lab 的"超时或出错但评分有效、判错的运行计入"口径一致。可靠性 hook 的看门狗会在作答预算到期前 5 秒停掉 Agent，这时 Harbor 记为 `NonZeroAgentExitCodeError`，同样照常计分。普通 Benchmark 运行仍然拒收带异常的 Trial。
 
 ## 8. 指标计算
 

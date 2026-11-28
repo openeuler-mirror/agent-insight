@@ -78,6 +78,26 @@ export function reliabilityRunRequest(frozen: FrozenReliabilityConfig | undefine
   return { condition, perturbTools: frozen.perturbTools, maxInjections: frozen.maxInjections }
 }
 
+/** 平台单次运行上限里，为准备容器与 Agent 预留的时间（秒）。 */
+export const RELIABILITY_PREPARATION_SECONDS = 120
+
+export type TaskBudget = { agent: number | null; verifier: number }
+
+/** 读取题目 task.toml 声明的作答与评分预算（客户端包 `benchmark.py task-budgets`）。 */
+export function readTaskBudgets(datasetVersion: string, tasks: string[]): Promise<Record<string, TaskBudget>> {
+  return harborCommand(['task-budgets', '--dataset-version', datasetVersion, ...tasks.flatMap(task => ['--task', task])])
+}
+
+/**
+ * 平台单次运行上限的最小值：上限掐断的是整个 Harbor trial（准备、作答、评分），
+ * 至少要容纳最大的“作答预算 + 评分预算”再加准备时间，否则 Agent 尚未超时、评分尚未完成就被平台作废。
+ * 未声明作答预算的题目只计评分预算（Harbor 不为其计时）。
+ */
+export function reliabilityMinimumTimeout(budgets: Record<string, TaskBudget>): number {
+  const longest = Math.max(0, ...Object.values(budgets).map(budget => (budget.agent ?? 0) + budget.verifier))
+  return Math.ceil(longest + RELIABILITY_PREPARATION_SECONDS)
+}
+
 /** 一个运行槽位：数据集用例 × 条件 × 第几次重复。 */
 export type ReliabilitySlot = { condition: string; repeat: number }
 
