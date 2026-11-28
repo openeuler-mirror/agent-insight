@@ -100,7 +100,7 @@ sequenceDiagram
 - `dispatch` 和 `dispatch-bundle` 新增 `--reliability` 参数，请求原样写入 `request.json`；
 - 接收时允许 `submission/reliability/` 目录，`run.json` 中的 `reliabilityEvidence` 原样保留。
 
-下一步另立设计：实验配置增加"扰动条件"维度（复用变量维度），由平台为每个 Case 生成正常和扰动两类 Run；结果表记录条件和证据摘要；按 strict 口径计算并展示鲁棒性指标。
+平台侧设计见 [Harbor 可靠性实验（平台侧）](harbor-reliability-platform/)：每个“题 × 条件 × 重复”槽位对应一个 ExperimentCase，Run 保存证据摘要，读取时按 strict 口径计算并展示可靠性指标。
 
 ---
 

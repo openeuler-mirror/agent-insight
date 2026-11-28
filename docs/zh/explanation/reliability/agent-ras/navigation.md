@@ -47,6 +47,7 @@ changefreq: monthly
 
 | 文档 | 内容 | 状态 |
 |------|------|------|
+| [harbor-reliability-platform/](https://gitcode.com/openeuler/agent-insight/tree/master/design/reliability/agent-ras/harbor-reliability-platform) | Harbor 可靠性实验平台侧：槽位建模、证据落库、指标口径、接口与界面 | 设计待评审 |
 | [harbor-reliability-perturbation.md](https://gitcode.com/openeuler/agent-insight/blob/master/design/reliability/agent-ras/harbor-reliability-perturbation.md) | Harbor 评测链路的可靠性扰动：派题条件、沙箱内 hook 服务与 OpenCode v2 bridge、严格证据 | 客户端链路已落地，平台侧待设计 |
 | [repeat-tool.md](https://gitcode.com/openeuler/agent-insight/blob/master/design/reliability/agent-ras/repeat-tool.md) | 工具重复死循环检测与恢复 | 已落地 |
 | [thinking-loop.md](https://gitcode.com/openeuler/agent-insight/blob/master/design/reliability/agent-ras/thinking-loop.md) | LLM 思考/文本死循环检测与恢复 | 已落地 |
