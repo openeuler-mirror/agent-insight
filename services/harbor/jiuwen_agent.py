@@ -90,7 +90,7 @@ class JiuwenSwarm(BaseInstalledAgent):
         trace_file = shlex.quote(str(self.environment_logs_dir / "jiuwen-trace.otlp.json"))
         bin_dir = shlex.quote(f"{self.options.runtime_venv}/bin")
         command = (
-            f'export PYTHONDONTWRITEBYTECODE=1 PATH={bin_dir}:"$PATH"; '
+            'export PYTHONDONTWRITEBYTECODE=1; '
             f'exec {bin_dir}/python {ADAPTER_DIR}/run.py {config_path} {trace_file}'
         )
         await self.exec_as_agent(environment, command=command, env=env, cwd=environment.task_env_config.workdir)

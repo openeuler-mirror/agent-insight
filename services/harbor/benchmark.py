@@ -648,7 +648,8 @@ def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None, xia
         prepared_profile = work / "xiaoo-profile"
         if xiaoo_model_config()[0] != request["model"]:
             raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
-        stage_xiaoo_profile(local, prepared_profile, xiaoo_config_path())
+        instruction = (task / "instruction.md").read_text(encoding="utf-8")
+        stage_xiaoo_profile(local, prepared_profile, xiaoo_config_path(), instruction)
         args = mounted_xiaoo_arguments(cache, task, local, prepared_profile, **platform_options)
     else:
         args = harness_arguments(cache, task, request["agent"], **platform_options)

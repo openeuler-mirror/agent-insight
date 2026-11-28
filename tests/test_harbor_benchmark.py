@@ -531,6 +531,52 @@ class HarborBenchmarkTest(unittest.TestCase):
             self.assertIn("version=0.3.0", args)
             self.assertIn("binary_source=linux-release", args)
 
+    def test_xiaoo_mounts_enabled_packages_and_only_reads_the_requested_command(self):
+        with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
+            import xiaoo_agent
+
+        home = self.root / "client-home"
+        package = self.root.resolve() / "installed plugin"
+        package.mkdir()
+        hook = package / "event hook.py"
+        hook.write_text("from shared import handle")
+        (package / "shared.py").write_text("def handle(): pass")
+        (package / ".env").write_text("private")
+        (package / "plugin.json").write_text(json.dumps([
+            {"id": "active", "command": 'python3 "event hook.py"'},
+            {"id": "disabled", "command": "node missing.js"},
+        ]))
+        template = package / "doc.md"
+        template.write_text("---\ndescription: description only\n---\nUse the tool.")
+        commands = home / ".xiaoo/commands"
+        commands.mkdir(parents=True)
+        (commands / "example.md").symlink_to(template)
+        (commands / "broken.md").symlink_to(package / "absent.md")
+        (home / ".xiaoo/example").symlink_to(package)
+        config = self.root / "config.toml"
+        config.write_text('[llm]\nmodel="fixture"\n[hooker]\nplugins=["~/.xiaoo/example/plugin.json"]\n'
+                          'disabled=["disabled"]\n[[agents.list]]\nid="main"\nworkspace="/on-host"\n')
+        local = {"executable": "/fixture/xiaoo", "agent": "defaultagent"}
+        profile = self.root / "profile"
+        with patch.dict(os.environ, {"HOME": str(home)}), patch.object(
+            xiaoo_agent.subprocess, "run", return_value=SimpleNamespace(stdout="0.1.0")
+        ):
+            xiaoo_agent.stage_xiaoo_profile(local, profile, config, "/Example arguments")
+            self.assertIsNone(xiaoo_agent.stage_command("/unregistered input", profile))
+            with self.assertRaisesRegex(ValueError, "/broken"):
+                xiaoo_agent.stage_command("/broken input", profile)
+        inventory = json.loads((profile / "inventory.json").read_text())
+        mounted = dict(local["hook_mounts"])
+        self.assertNotIn(str(package / ".env"), mounted)
+        self.assertIn(str(package / "shared.py"), mounted)
+        self.assertEqual(inventory["homeLinks"]["example"], str(Path(mounted[str(hook)]).parent))
+        self.assertEqual(inventory["hookRuntimes"], {"python3": ["active"]})
+        self.assertEqual(inventory["command"], "example")
+        self.assertEqual((profile / "command-body.txt").read_text(), "Use the tool.")
+        self.assertEqual(tomllib.loads((profile / "config.toml").read_text())["agents"]["list"][0]["workspace"], ".")
+        self.assertEqual(json.loads((profile / "hooks-0.json").read_text())[0]["command"],
+                         "python3 '" + mounted[str(hook)] + "'")
+
     def test_xiaoo_receives_the_benchmark_instruction_as_a_single_prompt_argument(self):
         with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
             import xiaoo_agent
@@ -576,6 +622,11 @@ class HarborBenchmarkTest(unittest.TestCase):
                     agent.exec_as_agent = exec_as_agent
                     asyncio.run(agent.run(instruction, environment, None))
                     self.assertEqual((logs / "xiaoo.jsonl").read_text(encoding="utf-8"), instruction)
+                    if source:
+                        (profile / "inventory.json").write_text('{"command":"doc"}')
+                        (profile / "command-body.txt").write_text("Template $HOME")
+                        asyncio.run(agent.run("/DOC 你好 '$HOME'", environment, None))
+                        self.assertEqual((logs / "xiaoo.jsonl").read_text(), "Template $HOME\n\n你好 '$HOME'")
 
     def test_opencode_profile_stages_local_extensions_without_sharing_trial_state(self):
         sources = self.root / "configuration"

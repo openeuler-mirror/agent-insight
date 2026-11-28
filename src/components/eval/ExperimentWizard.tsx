@@ -63,7 +63,7 @@ import {
   MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
   isValidExperimentAgentTimeoutSeconds,
 } from '@/lib/engine/experiment/constants';
-import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { canonicalExperimentAgentName, JIUWEN_AGENT_NAME } from '@/lib/engine/experiment/agent-identity';
 import { defaultExperimentName, defaultSkillExperimentName } from '@/lib/engine/experiment/experiment-name';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
 import { benchmarkEvaluatorCard, benchmarkEvaluatorDatasetLabel } from '@/lib/evaluators/benchmark-evaluator-cards';
@@ -2020,6 +2020,11 @@ export function ExperimentWizard({
                     {agents.filter(agent => isBenchmarkDataset
                       ? agent.targets.some(target => target.reportedByClient)
                       : agent.traces > 0 || agent.executable).map((agent) => {
+                      const isJiuwenEnterprise = agent.name.startsWith('jiuwen-ee-')
+                        && agent.frameworks.includes(JIUWEN_AGENT_NAME);
+                      if (isJiuwenEnterprise && agent.label) {
+                        return <option key={agent.name} value={agent.name}>{agent.label}</option>;
+                      }
                       const frameworks = agentFrameworkLabel(agent.frameworks);
                       const executableCount = isBenchmarkDataset
                         ? agent.targets.filter(target => target.reportedByClient).length

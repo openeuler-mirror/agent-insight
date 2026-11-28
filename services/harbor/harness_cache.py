@@ -265,10 +265,16 @@ def mounted_xiaoo_arguments(cache, task, local, profile, *, image_platform=None)
         raise ValueError(f"找不到经校验的 xiaoO {version} Linux/{architecture} 构建")
     with binary.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return ["--mounts", json.dumps([
+    mounts = [
         read_only_mount(binary, "/usr/local/bin/xiaoo"),
         read_only_mount(profile, "/opt/insight-xiaoo/profile"),
-    ]), "--ak", f"version={version}", "--ak", f"native_agent={local['agent']}",
+    ]
+    mounts.extend(read_only_mount(path, target) for path, target in local.get("hook_mounts", []))
+    if "node" in local.get("hook_runtimes", []) and (node := shutil.which("node")):
+        node = Path(node).resolve()
+        if matching_linux_executable(node, architecture):
+            mounts.append(read_only_mount(node, "/opt/insight-xiaoo/bin/node"))
+    return ["--mounts", json.dumps(mounts), "--ak", f"version={version}", "--ak", f"native_agent={local['agent']}",
         "--ak", f"binary_source={source}", "--ak", f"binary_sha256={digest}"]
 
 

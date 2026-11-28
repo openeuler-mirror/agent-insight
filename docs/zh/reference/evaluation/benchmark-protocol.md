@@ -39,6 +39,10 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 配置取自 `XIAOO_CONFIG` 或客户端 xiaoO 的默认配置文件。客户端整理用户 Hook、MCP 配置和可解析的本地资源，合并 Insight Trace Collector，在沙箱内启动 xiaoO，并通过 `--prompt` 传入完整题目。MCP 的解释器和外部依赖需要在任务环境中可用。每次作答使用独立的会话目录，文件和命令在任务工作区执行。平台在验收归档时核对 Agent、版本和二进制来源。
 
+对于已启用的 Hook，客户端按插件目录只读挂载，保留入口与共享模块的相对位置。放在配置目录根部的独立清单沿用按文件准备的方式。派题前准备好挂载清单，启动 xiaoO 前在题目沙箱检查命令中可识别的解释器。若 Hook 使用 Node，优先用题目镜像内可运行的 `node`，也可复用客户端架构匹配的 Linux 可执行文件。每题无需安装 npm 或 pip 依赖。插件内部动态启动的程序仍需在沙箱可用。
+
+以 `/命令名 参数` 开头的题目会匹配客户端 `~/.xiaoo/commands/<命令名>.md`，支持指向插件模板的文件链接。匹配后按 xiaoO 交互端规则去掉 Markdown 文件头，将正文与参数用空行连接，通过单次 CLI 交给实验选定的 Agent。普通题目和未登记的命令按原文执行。xiaoO 0.1.0 的单次 CLI 不提供交互端的 `command.before` 事件；依赖该事件的插件流程仍需要支持命令上下文的入口。
+
 ### 本机 OpenCode
 
 向导沿用客户端发现并上报的 Agent 和模型，例如 OpenCode 的 `build` 和 `plan`。Agent 在沙箱内沿用自身权限，评估器按题目要求评分。选定 Benchmark、主机、模型和题目后，环境准备才检查 Docker、运行时和所选 Agent 能否用于该执行环境。实验保存客户端的原始 Agent 和模型标识。派发时，平台为 OpenCode 选择内部的 `opencode-host.<Agent ID>` 派题标识。客户端重新解析本机程序、Agent 定义与模型连接，并在准备阶段检查沙箱挂载配置。
@@ -65,7 +69,7 @@ OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮�
 
 ### JiuwenSwarm 沙箱执行与原生链路
 
-客户端从个人版安装读取 `workswarm` 版本，在任务镜像中探测 Linux 虚拟环境。兼容时只读挂载；需要兼容构建时，按版本、架构和构建定义复用执行机本地缓存。每题从配置快照初始化独立可写的数据目录，使用客户端 Skills、扩展和 MCP 配置，执行时注入所选模型连接。
+客户端从个人版安装读取 `workswarm` 版本，在任务镜像中探测 Linux 虚拟环境。兼容时只读挂载；需要兼容构建时，按版本、架构和构建定义复用执行机本地缓存。每题从配置快照初始化独立可写的数据目录，使用客户端 Skills、扩展和 MCP 配置，执行时注入所选模型连接。 题目沙箱保留原有 PATH。个人版 CLI 使用绝对路径启动，已配置的本地 stdio MCP 仍可使用其虚拟环境中的命令。
 
 Harbor 在题目沙箱内启动 `jiuwenswarm-process --run-json`。每次作答初始化独立会话，将题目的工作区绑定为当前项目，使用 JiuwenSwarm 原生文件与命令工具。当前适配支持单 Agent，任务额外指定的 Skill 和 MCP 暂未接入。[运行环境准备](../../how-to/evaluation/benchmarks/deploy-services.md#在任务沙箱运行-jiuwenswarm)
 
@@ -90,7 +94,7 @@ sequenceDiagram
 
 `jiuwenswarm-enterprise` 使用客户端配置中已授权的企业 Agent，新建独立 WebSocket 会话，并通过桥接租约将该会话绑定到一次 Harbor Trial。派题前，同一会话请求读取本题沙箱内的随机校验文件，客户端以 Harbor 实际读回的值作为放行条件。预检目前会产生一轮对话。
 
-评测会话使用同名 `read_file`、`write_file`、`edit_file` 和前台 `bash`。文件工具处理 UTF-8 文本，`edit_file` 需要任务镜像包含 `python3`。工具请求只交给当前 Trial 的 Harbor 环境。评测会话使用其他工具时结束本轮。普通会话继续由企业版原生工具执行。断桥时，Rail 结束评测会话，客户端将本次作答标为执行失败。
+评测会话只向模型展示企业 Agent 已启用且可桥接的工具。支持同名 `read_file`、`write_file`、`edit_file`、前台 `bash`、`grep` 和 `glob`。搜索在本题沙箱内执行，Trace 保留原工具名。搜索需要 Python 3；内容搜索优先使用 ripgrep，缺少时使用 GNU grep，此时类型过滤和跨行搜索不可用。文件工具处理 UTF-8 文本，`edit_file` 需要任务镜像包含 `python3`。工具请求只交给当前 Trial 的 Harbor 环境。评测会话使用其他工具时结束本轮。普通会话继续由企业版原生工具执行。断桥时，Rail 结束评测会话，客户端将本次作答标为执行失败。
 
 工具调用使用企业运行时的调用编号。客户端在回传结果前将其写入本次 Trial 的 SQLite 执行记录。收到同一编号的重放请求时返回原结果。若执行已开始但记录中没有最终结果，则结束本轮，避免二次写入。[企业版部署配置](../../how-to/evaluation/benchmarks/deploy-services.md#配置-jiuwenswarm-企业版-harbor-agent)
 

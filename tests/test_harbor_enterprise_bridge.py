@@ -1,16 +1,18 @@
-"""Regression coverage for a write whose bridge response is lost."""
+"""Regression coverage for the enterprise Trial relay and sandbox tools."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from http.client import RemoteDisconnected
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from threading import Thread
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services" / "harbor"))
+from enterprise_rail.sandbox_search import search
 from enterprise_rail.bridge import FAILURE, Handler, Relay, post, session_marker
 
 try:
@@ -29,6 +31,46 @@ class DroppingHandler(Handler):
             type(self).drop = False
             raise BrokenPipeError("Simulated lost Rail response after recording the outcome")
         super().send_response(code, message)
+
+
+class EnterpriseSearchTest(unittest.TestCase):
+    def test_sessions_search_only_their_own_workspace(self):
+        with TemporaryDirectory() as tmp:
+            for marker in ("left", "right"):
+                root = Path(tmp, marker)
+                (root / "src").mkdir(parents=True)
+                (root / "src" / (marker + ".py")).write_text("identity=" + marker)
+            for marker in ("left", "right"):
+                root = Path(tmp, marker)
+                args = {"path": str(root), "pattern": "**/*.{py,txt}"}
+                result = search("glob", args)
+                self.assertEqual(result["filenames"], [f"src/{marker}.py"])
+                self.assertEqual(result["matching_files"], [str(root.resolve() / result["filenames"][0])])
+                args.update(pattern="IDENTITY=", ignore_case=True, glob="*.py")
+                for mode in ("content", "count", "files_with_matches"):
+                    with self.subTest(marker=marker, mode=mode):
+                        result = search("grep", dict(args, output_mode=mode))
+                        self.assertEqual(result["exit_code"], 0)
+                        self.assertIn(f"src/{marker}.py", result["stdout"])
+                        if mode == "content":
+                            self.assertIn("identity=" + marker, result["content"])
+                        if mode == "count":
+                            self.assertEqual(result["numMatches"], 1)
+
+    def test_no_matches_truncation_and_literal_arguments(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(104):
+                (root / f"file-{i:03}.txt").touch()
+            files = search("glob", {"pattern": "*.txt", "path": tmp})
+            self.assertEqual(files["filenames"], [f"file-{i:03}.txt" for i in range(100)])
+            self.assertTrue(files["truncated"])
+            args = {"path": tmp, "pattern": "-e; touch injected"}
+            self.assertEqual(search("grep", args)["exit_code"], 1)
+            self.assertFalse((root / "injected").exists())
+            with patch("enterprise_rail.sandbox_search.shutil.which", return_value=None):
+                with self.assertRaisesRegex(ValueError, "ripgrep"):
+                    search("grep", dict(args, multiline=True))
 
 
 @unittest.skipIf(Journal is None, "requires the Harbor Python runtime")

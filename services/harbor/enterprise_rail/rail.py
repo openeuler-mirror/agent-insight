@@ -64,6 +64,10 @@ class InsightHarborRail(DeepAgentRail):
     def is_evaluation(self, ctx):
         return ctx.session is not None and session_marker(Path(self.config["state"]), ctx.session.get_session_id()).is_file()
 
+    async def before_model_call(self, ctx):
+        if self.is_evaluation(ctx) and isinstance(ctx.inputs.tools, list):
+            ctx.inputs.tools = [tool for tool in ctx.inputs.tools if tool.name in TOOLS]
+
     async def before_tool_call(self, ctx):
         if not self.is_evaluation(ctx):
             return

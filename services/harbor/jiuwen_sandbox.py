@@ -83,8 +83,23 @@ def save_trace(message, session, path):
         pending.replace(path)
 
 
+def pin_stdio_command(server, runtime_bin):
+    command = server.get("command")
+    if str(server.get("transport", "")).strip().lower() != "stdio" or not isinstance(command, str):
+        return False
+    command = command.strip()
+    if not command or "/" in command:
+        return False
+    executable = runtime_bin / command
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        return False
+    server["command"] = str(executable)
+    return True
+
+
 def run(instruction, trace_path):
     workspace = str(Path.cwd())
+    runtime_bin = Path(sys.executable).parent
     with TemporaryDirectory(prefix="jiuwen-harbor-") as data_dir, HTTPServer(("127.0.0.1", 0), TraceReceiver) as server:
         server.request_body = ExportTraceServiceRequest()
         server.trace_bytes = 0
@@ -129,18 +144,25 @@ def run(instruction, trace_path):
                 },
                 "model_config_obj": {},
             }]
+            servers = [server for server in config.get("mcp", {}).get("servers", []) if isinstance(server, dict)]
+            for mcp_server in servers:
+                pin_stdio_command(mcp_server, runtime_bin)
             path.write_text(yaml.safe_dump(config, allow_unicode=True))
 
-            servers = config.get("mcp", {}).get("servers", [])
-            selected_mcp = {server["name"] for server in servers if isinstance(server, dict)
-                            and isinstance(server.get("name"), str) and server.get("enabled", True)}
+            selected_mcp = {server["name"] for server in servers if isinstance(server.get("name"), str) and server.get("enabled", True)}
             state = Path(data_dir) / "agent/workspace/mcp/state.json"
             if state.is_file():
-                for name, record in json.loads(state.read_text()).get("mcp", {}).items():
+                mcp_state = json.loads(state.read_text())
+                state_changed = False
+                for name, record in mcp_state.get("mcp", {}).items():
                     if record.get("state") == "connected" and record.get("enabled", True):
                         selected_mcp.add(name)
+                        if pin_stdio_command(record, runtime_bin):
+                            state_changed = True
                     else:
                         selected_mcp.discard(name)
+                if state_changed:
+                    state.write_text(json.dumps(mcp_state, ensure_ascii=False))
             with (Path(data_dir) / "config" / ".env").open("a") as config:
                 config.write("\n")
                 for key in ("MODEL_NAME", "API_KEY", "API_BASE", "MODEL_PROVIDER", "ENDPOINT_PROFILE"):
@@ -152,7 +174,7 @@ def run(instruction, trace_path):
                 "mcp": sorted(selected_mcp),
                 "workspace": {"cwd": workspace, "project_dir": workspace, "trusted_dirs": [workspace]},
             }
-            result = subprocess.run(["jiuwenswarm-process", "--run-json", "-"], input=json.dumps(request),
+            result = subprocess.run([str(runtime_bin / "jiuwenswarm-process"), "--run-json", "-"], input=json.dumps(request),
                                     text=True, stdout=subprocess.PIPE, env=env)
         finally:
             server.shutdown()

@@ -85,7 +85,7 @@ function installRuntime() {
   fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/swe_raw/sitecustomize.py'), path.join(rawMirror, 'sitecustomize.py'))
   const enterpriseRail = path.join(executorDest, 'harbor', 'enterprise_rail')
   fs.mkdirSync(enterpriseRail, { recursive: true })
-  for (const file of ['__init__.py', 'rail.py', 'bridge.py', 'client_config.py']) {
+  for (const file of ['__init__.py', 'rail.py', 'bridge.py', 'client_config.py', 'sandbox_search.py']) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/enterprise_rail', file), path.join(enterpriseRail, file))
   }
   const jiuwenExtension = path.join(executorDest, 'harbor', 'jiuwen_extension')

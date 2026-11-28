@@ -76,6 +76,7 @@ const clientFiles = [
   'services/harbor/enterprise_rail/rail.py',
   'services/harbor/enterprise_rail/bridge.py',
   'services/harbor/enterprise_rail/client_config.py',
+  'services/harbor/enterprise_rail/sandbox_search.py',
   'services/harbor/jiuwen_sandbox.py',
   'scripts/jiuwen_extension/extension.py',
   'scripts/jiuwen_extension/extension.yaml',

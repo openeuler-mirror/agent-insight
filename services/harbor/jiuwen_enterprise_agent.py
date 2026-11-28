@@ -89,6 +89,13 @@ async def sandbox_tool(environment, request):
         content = ((result.stdout or "") + (result.stderr or ""))[:RAW_LIMIT]
         return {"success": result.return_code == 0, "data": {"content": content, "exit_code": result.return_code},
                 "error": content or f"Command exited with code {result.return_code}" if result.return_code else None}
+    if tool in ("grep", "glob"):
+        script = Path(__file__).with_name("enterprise_rail") / "sandbox_search.py"
+        command = shlex.join(["python3", "-c", script.read_text(), tool, json.dumps(args)])
+        result = await environment.exec(command, timeout_sec=30)
+        if result.return_code:
+            return error((result.stderr or "Sandbox search failed")[:500])
+        return json.loads(result.stdout)
     if tool not in TOOLS:
         return error("Unknown Harbor file tool")
     path = args.get("file_path") or args.get("path")

@@ -15,7 +15,7 @@ from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-TOOLS = frozenset(("read_file", "write_file", "edit_file", "bash"))
+TOOLS = frozenset(("read_file", "write_file", "edit_file", "bash", "grep", "glob"))
 FAILURE = "HARBOR_BRIDGE_UNAVAILABLE"
 PROBE_COMPLETE = "HARBOR_PROBE_COMPLETE"
 MAX_MESSAGE = 1024 * 1024
