@@ -21,12 +21,12 @@ from urllib.parse import urlsplit
 if __package__:
     from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
-    from .reliability import CONFIDENCE_INSTRUCTION, catalog as reliability_catalog, requested_rules
+    from .reliability import catalog as reliability_catalog, requested_rules
     from .reliability.evidence import EVIDENCE_FILES, summarize
 else:
     from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
-    from reliability import CONFIDENCE_INSTRUCTION, catalog as reliability_catalog, requested_rules
+    from reliability import catalog as reliability_catalog, requested_rules
     from reliability.evidence import EVIDENCE_FILES, summarize
 
 RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
@@ -414,8 +414,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         args.extend(["--ak", f"native_agent={native_agent}"])
     if reliability is not None:
         timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec")
-        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}",
-                     "--extra-instruction", CONFIDENCE_INSTRUCTION])
+        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
         if timeout:
             args.extend(["--ak", f"agent_timeout_sec={timeout}"])
     if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
@@ -618,7 +617,7 @@ def receive(store, run_id, client_run):
             summary = archive / "reliability" / "summary.json"
             if not summary.is_file() or summary.is_symlink():
                 raise ValueError("客户端不支持可靠性扰动，请升级：提交中缺少可靠性证据")
-            evidence = {key: value for key, value in read_json(summary).items() if key != "rules"}
+            evidence = {key: value for key, value in read_json(summary).items() if key not in {"rules", "confidence"}}
         write_json(staged / "run.json", receipt)
         try:
             staged.rename(destination)

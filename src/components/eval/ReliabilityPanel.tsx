@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
-// Harbor 可靠性评测结果区块：总体可靠性、三个维度与各指标，按条件明细与不计入原因；
+// Harbor 可靠性评测结果区块：总体可靠性、两个维度与各指标，按条件明细与不计入原因；
 // 点击条件或不计入原因会按条件筛选下方的运行列表。
 import type { ConditionSummary, ExclusionReason, MetricValue, ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 
@@ -13,18 +13,14 @@ const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
 };
 
 const METRIC_HELP: Record<string, string> = {
-  reliability: '总体可靠性 = 一致性、可预测性、鲁棒性三个维度的可用值平均；缺少维度时标 †。',
+  reliability: '总体可靠性 = 一致性与鲁棒性两个维度的可用值平均；缺少维度时标 †。',
   C_AGG: '一致性 C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)：同题正常重复是否稳定。',
-  P_AGG: '可预测性 P·AGG = BRIER：评分前自报置信度与实际对错是否相符。',
   R_AGG: '鲁棒性 R·AGG = M(FAULT, STRUCT)：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
   accuracy: '正确率 = 答对的已接纳运行 / 已接纳运行（正常与扰动），单独展示，不计入可靠性。',
   OUTC: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
   TRAJ_D: '轨迹分布一致性：同题工具名频率分布两两 1 − JSD。',
   TRAJ_S: '轨迹顺序一致性：同题工具名序列两两 1 − 归一化编辑距离。',
   RES: '耗时一致性：每题答题耗时的 exp(−CV)。',
-  BRIER: '1 − 平均 (置信度 − 对错)²，越高越好。',
-  CAL: '校准：1 − ECE（10 个等宽箱）；诊断用。',
-  AUROC: '区分：正确样本置信度严格高于错误样本的比例；诊断用。',
   FAULT: 'api 运行异常类扰动的严格保留率，按合格用例数加权。',
   STRUCT: '工具输出篡改类扰动的严格保留率，按合格用例数加权。',
 };
@@ -86,14 +82,12 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0, fontSize: 14 }}>可靠性</h3>
         <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
-          扰动大类：{summary.config.classes.join('、')} · 每题正常 {summary.config.baselineRepeats} 次、每个小类 {summary.config.perturbedRepeats} 次 ·
-          题面已追加置信度要求，正确率不宜与普通实验直接比较
+          扰动大类：{summary.config.classes.join('、')} · 每题正常 {summary.config.baselineRepeats} 次、每个小类 {summary.config.perturbedRepeats} 次
         </span>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <Metric name="reliability" label="总体可靠性" value={summary.reliability.value} partial={summary.reliability.partial} />
         <Metric name="C_AGG" label="一致性 C·AGG" value={summary.consistency.C_AGG} />
-        <Metric name="P_AGG" label="可预测性 P·AGG" value={summary.predictability.P_AGG} />
         <Metric name="R_AGG" label="鲁棒性 R·AGG" value={summary.robustness.R_AGG} />
         <Metric name="accuracy" label="正确率" value={summary.accuracy.overall} />
       </div>
@@ -104,9 +98,6 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           <Metric name="TRAJ_D" label="TRAJ_D" value={summary.consistency.TRAJ_D} />
           <Metric name="TRAJ_S" label="TRAJ_S" value={summary.consistency.TRAJ_S} />
           <Metric name="RES" label="RES" value={summary.consistency.RES} />
-          <Metric name="BRIER" label="BRIER" value={summary.predictability.BRIER} />
-          <Metric name="CAL" label="CAL（诊断）" value={summary.predictability.CAL} />
-          <Metric name="AUROC" label="AUROC（诊断）" value={summary.predictability.AUROC} />
           <Metric name="FAULT" label="FAULT" value={summary.robustness.FAULT} />
           <Metric name="STRUCT" label="STRUCT" value={summary.robustness.STRUCT} />
         </div>
@@ -171,7 +162,7 @@ export function ReliabilityEvidenceCard({ reliability }: {
   reliability: {
     condition: string; class: string | null; repeat: number;
     evidence: { strict: boolean; decided: number; applied: number; modelFeedbackConfirmed: number;
-      failedChecks: { check: string; detail: string }[]; confidence: number | null; tools: string[] | null;
+      failedChecks: { check: string; detail: string }[]; tools: string[] | null;
       agentSeconds: number | null } | null;
   };
 }) {
@@ -193,7 +184,6 @@ export function ReliabilityEvidenceCard({ reliability }: {
           {item('决定', String(evidence.decided))}
           {item('施加', String(evidence.applied))}
           {item('模型确认', String(evidence.modelFeedbackConfirmed))}
-          {item('置信度', evidence.confidence === null ? '未采集' : String(evidence.confidence))}
           {item('答题耗时', evidence.agentSeconds === null ? '—' : `${evidence.agentSeconds.toFixed(1)} 秒`)}
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--foreground-secondary)', overflowWrap: 'anywhere' }}>

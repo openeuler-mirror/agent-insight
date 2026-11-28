@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from services.harbor import benchmark
 from services.harbor import reliability
-from services.harbor.reliability import CONFIDENCE_INSTRUCTION, DEFAULT_CONDITIONS, catalog, condition_rules, requested_rules
+from services.harbor.reliability import DEFAULT_CONDITIONS, catalog, condition_rules, requested_rules
 from services.harbor.reliability.evidence import check_trial, summarize
 from services.harbor.reliability.hook.runtime import HookRuntime
 from services.harbor.reliability.hook.server import HookServer
@@ -48,16 +48,15 @@ class ReliabilityCatalogTest(unittest.TestCase):
                          {key: list(names) for key, names in DEFAULT_CONDITIONS.items()})
         classes = {c["name"]: c["class"] for c in first["conditions"]}
         self.assertTrue(all(classes[name] == key for key, names in DEFAULT_CONDITIONS.items() for name in names))
-        self.assertEqual(first["confidenceInstruction"], CONFIDENCE_INSTRUCTION)
-        for name, value in (("CONFIDENCE_INSTRUCTION", CONFIDENCE_INSTRUCTION + " "),
-                            ("DEFAULT_CONDITIONS", {"FAULT": ("tool-timeout",), "STRUCT": ("text-envelope",)}),
+        self.assertNotIn("confidenceInstruction", first)
+        for name, value in (("DEFAULT_CONDITIONS", {"FAULT": ("tool-timeout",), "STRUCT": ("text-envelope",)}),
                             ("DEFAULTS", {**reliability.DEFAULTS, "baselineRepeats": 3})):
             with self.subTest(changed=name), patch.object(reliability, name, value):
                 self.assertNotEqual(catalog()["version"], first["version"])
 
 
 class ReliabilitySummaryTest(unittest.TestCase):
-    def test_summary_carries_confidence_tools_completion_and_duration(self):
+    def test_summary_carries_tools_completion_and_duration(self):
         with tempfile.TemporaryDirectory() as directory:
             agent_dir = Path(directory) / "trial-1" / "agent"
             agent_dir.mkdir(parents=True)
@@ -70,14 +69,12 @@ class ReliabilitySummaryTest(unittest.TestCase):
             (agent_dir / "hooks.jsonl").write_text(json.dumps({"contract": "agent-hook/v1", "run_id": "trial-1", "sequence": 1,
                                                                "hook": "bridge.ready", "payload": {"pid": 7}}) + "\n")
             summary = summarize(agent_dir, "normal", [])
-            self.assertEqual((summary["confidence"], summary["tools"], summary["complete"], summary["agentSeconds"]),
-                             (0.8, ["shell", "read"], True, 12.5))
-            steps[-1]["message"] = "Done.\nRELIABILITY_CONFIDENCE: 1.5"
-            (agent_dir / "trajectory.json").write_text(json.dumps({"steps": steps}))
-            self.assertIsNone(summarize(agent_dir, "normal", [])["confidence"])
+            self.assertNotIn("confidence", summary)
+            self.assertEqual((summary["tools"], summary["complete"], summary["agentSeconds"]),
+                             (["shell", "read"], True, 12.5))
             (agent_dir / "trajectory.json").unlink()
             summary = summarize(agent_dir, "normal", [])
-            self.assertEqual((summary["confidence"], summary["tools"], summary["complete"]), (None, None, False))
+            self.assertEqual((summary["tools"], summary["complete"]), (None, False))
 
 
 class OpenCodeV2TrajectoryTest(unittest.TestCase):
@@ -127,7 +124,8 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIn("reliability_rules=" + json.dumps(condition_rules("text-envelope")), kwargs)
         self.assertIn("agent_timeout_sec=600", kwargs)
         self.assertIn("native_agent=build", kwargs)
-        self.assertEqual(args[args.index("--extra-instruction") + 1], CONFIDENCE_INSTRUCTION)
+        self.assertNotIn("--extra-instruction", args)
+        self.assertNotIn("--extra-instruction", self.answer("opencode-host.build", {"condition": "normal"}, mounted=True))
 
     def test_reliability_needs_the_mounted_local_opencode(self):
         # Other Agents cannot carry a reliability request; the local OpenCode itself always runs mounted.
@@ -149,7 +147,7 @@ class ReliabilityCommandTest(unittest.TestCase):
             "finished_at": "2026-11-28T00:00:01", "agent_execution": {"finished_at": "2026-11-28T00:00:00"},
             "verifier_result": {"rewards": {"reward": reward}}, **({"exception_info": exception} if exception else {})}))
         if with_evidence:
-            (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}]}))
+            (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}], "confidence": 0.8}))
         (client_run / "run.json").write_text(json.dumps({**request, "trialId": "trial-1",
                                                           "submissionHash": benchmark.tree_digest(archive)}))
         return benchmark.receive(self.store, request["runId"], client_run)

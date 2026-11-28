@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Harbor 可靠性评测的指标，读取时计算，不落库。口径与 harbor-reliability-lab 的
+// Harbor 可靠性评测的指标，读取时计算，不落库。一致性和鲁棒性的口径与 harbor-reliability-lab 的
 // analysis/metrics 一致（设计见 design/reliability/agent-ras/harbor-reliability-platform）：
 //
 //   C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)   一致性：同题正常重复
-//   P·AGG = BRIER                             可预测性：评分前自报置信度（CAL、AUROC 为诊断）
 //   R·AGG = M(FAULT, STRUCT)                  鲁棒性：只计严格证据的扰动运行
-//   总体可靠性 = M(C·AGG, P·AGG, R·AGG)
+//   总体可靠性 = M(C·AGG, R·AGG)
 //
 // M 为可用值平均：缺失不补 0，真实的 0 参与；正确率单独展示。
 import type { FrozenReliabilityConfig, ReliabilityClass, ReliabilityEvidence } from '../../../packages/benchmark-protocol/src/contracts'
@@ -47,9 +46,8 @@ export type ReliabilitySummary = {
   config: FrozenReliabilityConfig
   accuracy: { overall: number | null; byCondition: Record<string, number | null> }
   consistency: { OUTC: MetricValue; TRAJ_D: MetricValue; TRAJ_S: MetricValue; RES: MetricValue; C_AGG: MetricValue }
-  predictability: { BRIER: MetricValue; CAL: MetricValue; AUROC: MetricValue; P_AGG: MetricValue }
   robustness: Record<ReliabilityClass, MetricValue> & { R_AGG: MetricValue }
-  reliability: { value: number | null; usedDimensions: ('C' | 'P' | 'R')[]; partial: boolean }
+  reliability: { value: number | null; usedDimensions: ('C' | 'R')[]; partial: boolean }
   conditions: ConditionSummary[]
   diagnostics: { pairwiseAgreement: MetricValue; allRepeatsCorrect: MetricValue }
 }
@@ -153,33 +151,6 @@ function consistency(normal: SlotRecord[], taskCount: number) {
   return { OUTC, TRAJ_D, TRAJ_S, RES, C_AGG }
 }
 
-function predictability(normal: SlotRecord[]) {
-  const samples = normal.flatMap(record => {
-    const value = record.evidence?.confidence
-    return typeof value === 'number' && value >= 0 && value <= 1 ? [{ c: value, y: correct(record) }] : []
-  })
-  const missing = () => result(null, 0, normal.length, '未采集到评分前有效置信度')
-  if (!samples.length) {
-    return { BRIER: missing(), CAL: missing(), AUROC: missing(), P_AGG: missing() }
-  }
-  const BRIER = result(1 - mean(samples.map(({ c, y }) => (c - y) ** 2)), samples.length, normal.length)
-  const bins = new Map<number, { c: number; y: number }[]>()
-  for (const sample of samples) {
-    const bin = Math.min(Math.floor(sample.c * 10), 9)
-    bins.set(bin, [...bins.get(bin) ?? [], sample])
-  }
-  const ece = [...bins.values()].reduce((sum, items) =>
-    sum + items.length / samples.length * Math.abs(mean(items.map(i => i.c)) - mean(items.map(i => i.y))), 0)
-  const CAL = result(1 - ece, samples.length, normal.length)
-  const right = samples.filter(s => s.y === 1).map(s => s.c)
-  const wrong = samples.filter(s => s.y === 0).map(s => s.c)
-  const AUROC = right.length && wrong.length
-    ? result(right.reduce((sum, a) => sum + wrong.filter(b => a > b).length, 0) / (right.length * wrong.length),
-      samples.length, normal.length)
-    : result(null, samples.length, normal.length, '有效样本只有正确或错误一类')
-  return { BRIER, CAL, AUROC, P_AGG: { ...BRIER } }
-}
-
 function conditionSummary(name: string, klass: ReliabilityClass | null, runs: SlotRecord[],
   normal: Map<string, SlotRecord[]>): ConditionSummary {
   const excluded: Record<ExclusionReason, number> = { pending: 0, not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 }
@@ -236,9 +207,8 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
     config.classes.length, '鲁棒性指标均无可用值')
 
   const C = consistency(normal, taskCount)
-  const P = predictability(normal)
-  const dimensions = { C: C.C_AGG.value, P: P.P_AGG.value, R: R_AGG.value }
-  const usedDimensions = (Object.keys(dimensions) as ('C' | 'P' | 'R')[]).filter(key => dimensions[key] !== null)
+  const dimensions = { C: C.C_AGG.value, R: R_AGG.value }
+  const usedDimensions = (Object.keys(dimensions) as ('C' | 'R')[]).filter(key => dimensions[key] !== null)
 
   const repeated = [...normalTasks.values()].filter(runs => runs.length >= 2)
   const diagnostics = {
@@ -250,8 +220,10 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
       : result(null, 0, taskCount, '同题正常运行不足两次'),
   }
   const accepted = records.filter(record => record.accepted)
+  const displayConfig = { ...config } as FrozenReliabilityConfig & { confidenceInstruction?: string }
+  delete displayConfig.confidenceInstruction
   return {
-    config,
+    config: displayConfig,
     accuracy: {
       overall: accepted.length ? mean(accepted.map(correct)) : null,
       byCondition: Object.fromEntries(['normal', ...Object.keys(config.conditions)].map(name => {
@@ -260,12 +232,11 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
       })),
     },
     consistency: C,
-    predictability: P,
     robustness: { ...robustness, R_AGG },
     reliability: {
       value: availableMean(Object.values(dimensions)),
       usedDimensions,
-      partial: usedDimensions.length > 0 && usedDimensions.length < 3,
+      partial: usedDimensions.length > 0 && usedDimensions.length < Object.keys(dimensions).length,
     },
     conditions,
     diagnostics,

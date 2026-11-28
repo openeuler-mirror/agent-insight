@@ -18,8 +18,7 @@
    "perturbTools": [
     "*"
    ],
-   "maxInjections": 1,
-   "confidenceInstruction": "x"
+   "maxInjections": 1
   },
   "records": [
    {
@@ -37,7 +36,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.9,
      "tools": [
       "shell",
       "read"
@@ -61,7 +59,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.8,
      "tools": [
       "shell"
      ],
@@ -84,7 +81,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.6,
      "tools": [
       "read",
       "shell",
@@ -109,7 +105,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.4,
      "tools": [
       "read",
       "edit"
@@ -133,7 +128,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.95,
      "tools": [],
      "complete": true,
      "agentSeconds": 5
@@ -162,7 +156,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -185,7 +178,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -208,7 +200,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -231,7 +222,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -254,7 +244,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -282,7 +271,6 @@
        "detail": "x"
       }
      ],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -305,7 +293,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -328,7 +315,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -359,7 +345,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -382,7 +367,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -405,7 +389,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -435,21 +418,6 @@
     "observed": 2,
     "required": 3
    },
-   "BRIER": {
-    "value": 0.8455,
-    "observed": 5,
-    "required": 5
-   },
-   "CAL": {
-    "value": 0.6900000000000001,
-    "observed": 5,
-    "required": 5
-   },
-   "AUROC": {
-    "value": 0.75,
-    "observed": 5,
-    "required": 5
-   },
    "ACC": {
     "value": 0.75,
     "observed": 16,
@@ -476,9 +444,8 @@
     "required": 3
    },
    "C_AGG": 0.666244916126968,
-   "P_AGG": 0.8455,
    "R_AGG": 0.7166666666666666,
-   "reliability": 0.7428038609312115,
+   "reliability": 0.6914557913968173,
    "conditions": {
     "tool-timeout": {
      "ratio": 0.7999999999999999,
@@ -526,8 +493,7 @@
    "perturbTools": [
     "*"
    ],
-   "maxInjections": 1,
-   "confidenceInstruction": "x"
+   "maxInjections": 1
   },
   "records": [
    {
@@ -545,7 +511,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.5,
      "tools": [
       "shell"
      ],
@@ -568,7 +533,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.5,
      "tools": [
       "shell"
      ],
@@ -591,7 +555,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -614,7 +577,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -644,21 +606,6 @@
     "observed": 1,
     "required": 1
    },
-   "BRIER": {
-    "value": 0.75,
-    "observed": 2,
-    "required": 2
-   },
-   "CAL": {
-    "value": 0.5,
-    "observed": 2,
-    "required": 2
-   },
-   "AUROC": {
-    "value": null,
-    "observed": 2,
-    "required": 2
-   },
    "ACC": {
     "value": 0.25,
     "observed": 4,
@@ -685,9 +632,8 @@
     "required": 1
    },
    "C_AGG": 1.0,
-   "P_AGG": 0.75,
    "R_AGG": null,
-   "reliability": 0.875,
+   "reliability": 1.0,
    "conditions": {
     "tool-timeout": {
      "ratio": null,
@@ -720,8 +666,7 @@
    "perturbTools": [
     "*"
    ],
-   "maxInjections": 1,
-   "confidenceInstruction": "x"
+   "maxInjections": 1
   },
   "records": [
    {
@@ -739,7 +684,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 1.0,
      "tools": [
       "shell"
      ],
@@ -762,7 +706,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 1.0,
      "tools": [
       "shell"
      ],
@@ -785,7 +728,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.7,
      "tools": null,
      "complete": true,
      "agentSeconds": 10.0
@@ -806,7 +748,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": 0.75,
      "tools": [
       "shell"
      ],
@@ -829,7 +770,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -852,7 +792,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -881,21 +820,6 @@
     "value": 1.0,
     "observed": 2,
     "required": 2
-   },
-   "BRIER": {
-    "value": 0.961875,
-    "observed": 4,
-    "required": 4
-   },
-   "CAL": {
-    "value": 0.8625,
-    "observed": 4,
-    "required": 4
-   },
-   "AUROC": {
-    "value": null,
-    "observed": 4,
-    "required": 4
    },
    "ACC": {
     "value": 0.8333333333333334,
@@ -923,9 +847,8 @@
     "required": 0
    },
    "C_AGG": 1.0,
-   "P_AGG": 0.961875,
    "R_AGG": 0.5,
-   "reliability": 0.820625,
+   "reliability": 0.75,
    "conditions": {
     "tool-timeout": {
      "ratio": 1.0,
@@ -943,7 +866,7 @@
   }
  },
  {
-  "name": "single-normal-no-confidence",
+  "name": "single-normal",
   "config": {
    "catalogVersion": "sha256:fixture",
    "classes": [
@@ -958,8 +881,7 @@
    "perturbTools": [
     "*"
    ],
-   "maxInjections": 1,
-   "confidenceInstruction": "x"
+   "maxInjections": 1
   },
   "records": [
    {
@@ -977,7 +899,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -1000,7 +921,6 @@
      "modelFeedbackConfirmed": 0,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": null,
      "complete": true,
      "agentSeconds": 10.0
@@ -1021,7 +941,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -1044,7 +963,6 @@
      "modelFeedbackConfirmed": 1,
      "providerErrors": 0,
      "failedChecks": [],
-     "confidence": null,
      "tools": [
       "shell"
      ],
@@ -1070,21 +988,6 @@
     "required": 2
    },
    "RES": {
-    "value": null,
-    "observed": 0,
-    "required": 2
-   },
-   "BRIER": {
-    "value": null,
-    "observed": 0,
-    "required": 2
-   },
-   "CAL": {
-    "value": null,
-    "observed": 0,
-    "required": 2
-   },
-   "AUROC": {
     "value": null,
     "observed": 0,
     "required": 2
@@ -1115,7 +1018,6 @@
     "required": 2
    },
    "C_AGG": null,
-   "P_AGG": null,
    "R_AGG": 1.0,
    "reliability": 1.0,
    "conditions": {

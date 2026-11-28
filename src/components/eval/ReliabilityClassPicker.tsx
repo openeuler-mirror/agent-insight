@@ -61,9 +61,8 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, cas
         );
       })}
       <div style={{ color: 'var(--foreground-secondary)', lineHeight: 1.6 }}>
-        会计算全部可靠性指标：一致性、可预测性、鲁棒性和总体可靠性。
-        每道题正常运行 {catalog.defaults.baselineRepeats} 次，每个扰动小类各 {catalog.defaults.perturbedRepeats} 次；
-        题面末尾会追加置信度要求。
+        计算一致性、鲁棒性和总体可靠性。
+        每道题正常运行 {catalog.defaults.baselineRepeats} 次，每个扰动小类各 {catalog.defaults.perturbedRepeats} 次。
         {caseCount > 0 ? ` 已选 ${caseCount} 题 × ${perCase} = ${caseCount * perCase} 次运行。` : ` 每题 ${perCase} 次运行。`}
       </div>
       {!agentSupported && (

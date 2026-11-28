@@ -14,13 +14,11 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
-import re
 
 CONTRACT = "agent-hook/v1"
 EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "host.applied",
           "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
 EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json")
-CONFIDENCE = re.compile(r"RELIABILITY_CONFIDENCE:\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$")
 
 
 def sha(text):
@@ -126,12 +124,6 @@ def final_reply(trajectory):
     return (message or "").strip()
 
 
-def confidence(text):
-    """The single RELIABILITY_CONFIDENCE in a final reply, or None when it is missing or repeated."""
-    matches = CONFIDENCE.findall(text)
-    return float(matches[0]) if len(matches) == 1 else None
-
-
 def seconds(timing):
     """Duration of one Harbor phase in seconds, or None."""
     if not timing or not timing.get("started_at") or not timing.get("finished_at"):
@@ -148,8 +140,8 @@ def summarize(agent_dir, condition, rules):
         rules: agent-hook/v1 rules of the condition.
     Returns:
         ``{"contract", "condition", "rules", "strict", "decided", "applied", "modelFeedbackConfirmed",
-        "providerErrors", "failedChecks", "confidence", "tools", "complete", "agentSeconds"}``: the evidence,
-        plus the inputs of the consistency and predictability metrics taken from the trial's
+        "providerErrors", "failedChecks", "tools", "complete", "agentSeconds"}``: the evidence,
+        plus the inputs of the consistency metrics taken from the trial's
         ``result.json`` and ATIF trajectory.
     """
     agent_dir = Path(agent_dir)
@@ -167,6 +159,6 @@ def summarize(agent_dir, condition, rules):
             "decided": count("intervention.decided"), "applied": len(applied),
             "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
             "providerErrors": count("provider.error"), "failedChecks": failed,
-            "confidence": confidence(reply), "tools": tool_sequence(trajectory),
+            "tools": tool_sequence(trajectory),
             "complete": not result.get("exception_info") and bool(reply) and not count("watchdog.stopped"),
             "agentSeconds": seconds(result.get("agent_execution"))}

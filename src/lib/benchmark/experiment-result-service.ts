@@ -62,6 +62,13 @@ function parseJson<T>(value: string | null | undefined, fallback: T): T {
   }
 }
 
+/** Expose current evidence fields while keeping historical submissions intact. */
+export function readReliabilityEvidence(value: string | null): ReliabilityEvidence | null {
+  const evidence = parseJson<(ReliabilityEvidence & { confidence?: unknown }) | null>(value, null)
+  if (evidence) delete evidence.confidence
+  return evidence
+}
+
 function round(value: number): number {
   return Math.round(value * 100) / 100
 }
@@ -238,7 +245,7 @@ export async function getBenchmarkExperimentResult(input: {
           condition,
           class: condition === 'normal' ? null : frozen.conditions[condition] ?? null,
           repeat: run.experimentCase.reliabilityRepeat ?? 1,
-          evidence: parseJson<ReliabilityEvidence | null>(run.reliabilityEvidenceJson, null),
+          evidence: readReliabilityEvidence(run.reliabilityEvidenceJson),
         }
       : null
     return {

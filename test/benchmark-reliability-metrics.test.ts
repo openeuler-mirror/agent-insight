@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 //
-// 可靠性评测指标与 harbor-reliability-lab 的 Python 实现对拍。
+// 一致性、鲁棒性与 harbor-reliability-lab 的 Python 实现对拍。
 // fixtures/reliability-metrics.json 由 lab 的 analysis.metrics.compute 对同一组记录生成：
-// 每个场景给出槽位记录与 lab 的期望值。
+// 总体可靠性的期望值使用平台的 C·AGG 与 R·AGG 可用值平均。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -18,7 +18,7 @@ type Scenario = {
   config: FrozenReliabilityConfig
   records: SlotRecord[]
   expected: Record<string, Expected> & {
-    C_AGG: number | null; P_AGG: number | null; R_AGG: number | null; reliability: number | null
+    C_AGG: number | null; R_AGG: number | null; reliability: number | null
     conditions: Record<string, { ratio: number | null; tasks: number; baseline: number | null; perturbed: number | null }>
   }
 }
@@ -41,13 +41,11 @@ for (const scenario of scenarios) {
     const summary = reliabilitySummary(scenario.config, scenario.records)
     const { expected } = scenario
     for (const key of ['OUTC', 'TRAJ_D', 'TRAJ_S', 'RES'] as const) same(summary.consistency[key], expected[key], key)
-    for (const key of ['BRIER', 'CAL', 'AUROC'] as const) same(summary.predictability[key], expected[key], key)
     for (const key of ['FAULT', 'STRUCT'] as const) same(summary.robustness[key], expected[key], key)
     same(summary.diagnostics.pairwiseAgreement, expected.PAIR_AGREEMENT, 'PAIR_AGREEMENT')
     same(summary.diagnostics.allRepeatsCorrect, expected.ALL_REPEATS_CORRECT, 'ALL_REPEATS_CORRECT')
     close(summary.accuracy.overall, expected.ACC.value, 'ACC')
     close(summary.consistency.C_AGG.value, expected.C_AGG, 'C_AGG')
-    close(summary.predictability.P_AGG.value, expected.P_AGG, 'P_AGG')
     close(summary.robustness.R_AGG.value, expected.R_AGG, 'R_AGG')
     close(summary.reliability.value, expected.reliability, 'reliability')
     for (const [name, row] of Object.entries(expected.conditions)) {
@@ -78,9 +76,11 @@ test('an unselected class is reported as not run and the summary marks missing d
   const summary = reliabilitySummary(single.config, single.records)
   assert.equal(summary.robustness.STRUCT.value, null)
   assert.equal(summary.robustness.STRUCT.reason, '未运行该类扰动')
-  const none = scenarios.find(item => item.name === 'single-normal-no-confidence')!
+  const none = scenarios.find(item => item.name === 'single-normal')!
   const partial = reliabilitySummary(none.config, none.records)
-  assert.equal(partial.predictability.P_AGG.reason, '未采集到评分前有效置信度')
+  assert.deepEqual(summary.reliability.usedDimensions, ['C', 'R'])
+  assert.equal(summary.reliability.partial, false)
+  assert.deepEqual(partial.reliability.usedDimensions, ['R'])
   assert.equal(partial.reliability.partial, true)
 })
 

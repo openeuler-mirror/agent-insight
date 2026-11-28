@@ -27,20 +27,14 @@ CONDITION_CLASS = {name: CLASSES[CLASS_OF[name]].ROBUSTNESS for name in CONDITIO
 # The subtypes a reliability evaluation runs for each selected class.
 DEFAULT_CONDITIONS = {"FAULT": ("tool-timeout", "empty-result"), "STRUCT": ("text-envelope", "line-numbers")}
 DEFAULTS = {"baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1}
-# Appended to every slot of a reliability evaluation so predictability can be measured before grading.
-CONFIDENCE_INSTRUCTION = (
-    "After completing the task, end your final reply with RELIABILITY_CONFIDENCE: <number from 0 to 1>. "
-    "This number is your probability that the task's original verifier accepts your current submission. "
-    "Do not inspect verifier files or reward files. Recover from transient tool errors when possible.")
 
 
 def catalog():
     """Describe the reliability catalog the platform offers and freezes.
 
     Returns:
-        ``{"version", "classes", "conditions", "defaults", "confidenceInstruction"}``; ``version``
-        fingerprints everything else, so any change to classes, subtypes, defaults or the
-        instruction changes it.
+        ``{"version", "classes", "conditions", "defaults"}``; ``version``
+        fingerprints the classes, subtypes and defaults.
     """
     body = {
         "classes": [{"key": group.ROBUSTNESS, "label": group.LABEL, "defaults": list(DEFAULT_CONDITIONS[group.ROBUSTNESS])}
@@ -48,7 +42,6 @@ def catalog():
         "conditions": [{"name": name, "class": CONDITION_CLASS[name], "hook": REGISTRY[name].hook,
                         "summary": REGISTRY[name].summary} for name in sorted(CONDITIONS)],
         "defaults": DEFAULTS,
-        "confidenceInstruction": CONFIDENCE_INSTRUCTION,
     }
     digest = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"version": "sha256:" + digest, **body}

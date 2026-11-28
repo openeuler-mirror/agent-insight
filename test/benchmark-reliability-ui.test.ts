@@ -37,6 +37,7 @@ test('the class picker starts with every class and keeps the last one selected',
   const both = picker(['FAULT', 'STRUCT'])
   assert.equal((both.match(/checked=""/g) || []).length, 2)
   assert.doesNotMatch(both, /disabled=""/)
+  assert.doesNotMatch(both, /置信度|可预测性/)
   assert.match(both, /已选 5 题 × 6 = 30 次运行/)
   assert.match(both, /tool-timeout（Tool call fails with a timeout）/)
   const one = picker(['FAULT'])
@@ -60,10 +61,10 @@ test('the wizard offers reliability only for Harbor datasets and sends the selec
 test('the result panel shows every dimension and filters runs by condition', () => {
   const config: FrozenReliabilityConfig = {
     catalogVersion: 'sha256:x', classes: ['FAULT'], conditions: { 'tool-timeout': 'FAULT', 'empty-result': 'FAULT' },
-    baselineRepeats: 2, perturbedRepeats: 1, perturbTools: ['*'], maxInjections: 1, confidenceInstruction: 'x',
+    baselineRepeats: 2, perturbedRepeats: 1, perturbTools: ['*'], maxInjections: 1,
   }
   const evidence = (applied: number) => ({ contract: 'agent-hook/v1', condition: 'x', strict: true, decided: applied, applied,
-    modelFeedbackConfirmed: applied, providerErrors: 0, failedChecks: [], confidence: 0.9, tools: ['shell'], complete: true, agentSeconds: 5 })
+    modelFeedbackConfirmed: applied, providerErrors: 0, failedChecks: [], tools: ['shell'], complete: true, agentSeconds: 5 })
   const records: SlotRecord[] = [
     { datasetCaseId: 'a', condition: 'normal', repeat: 1, accepted: true, correct: true, evidence: evidence(0) },
     { datasetCaseId: 'a', condition: 'normal', repeat: 2, accepted: true, correct: true, evidence: evidence(0) },
@@ -74,9 +75,10 @@ test('the result panel shows every dimension and filters runs by condition', () 
   const html = renderToStaticMarkup(React.createElement(ReliabilityPanel, {
     summary: reliabilitySummary(config, records), filter: {}, onFilter: (next: unknown) => filters.push(next),
   }))
-  for (const label of ['总体可靠性', '一致性 C·AGG', '可预测性 P·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'BRIER', 'FAULT', 'STRUCT']) {
+  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT', 'STRUCT']) {
     assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
   }
+  assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
   assert.match(html, /没有实际命中 1/)
   assert.match(html, /未运行该类扰动/)
   assert.match(html, /aria-label="按条件筛选"/)

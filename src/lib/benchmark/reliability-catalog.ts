@@ -13,7 +13,6 @@ export type ReliabilityCatalog = {
   classes: { key: ReliabilityClass; label: string; defaults: string[] }[]
   conditions: { name: string; class: ReliabilityClass; hook: string; summary: string }[]
   defaults: { baselineRepeats: number; perturbedRepeats: number; perturbTools: string[]; maxInjections: number }
-  confidenceInstruction: string
 }
 
 let cached: Promise<ReliabilityCatalog> | null = null
@@ -40,7 +39,7 @@ export function resetReliabilityCatalogCache() {
 }
 
 /**
- * 把用户选中的大类展开成冻结配置：每类的默认小类、默认重复次数与干预参数、置信度要求。
+ * 把用户选中的大类展开成冻结配置：每类的默认小类、默认重复次数与干预参数。
  * 大类为空、重复或不在目录中时抛出 RELIABILITY_CLASS_INVALID。
  */
 export function freezeReliabilityConfig(catalog: ReliabilityCatalog, classes: unknown): FrozenReliabilityConfig {
@@ -61,7 +60,6 @@ export function freezeReliabilityConfig(catalog: ReliabilityCatalog, classes: un
     perturbedRepeats: catalog.defaults.perturbedRepeats,
     perturbTools: [...catalog.defaults.perturbTools],
     maxInjections: catalog.defaults.maxInjections,
-    confidenceInstruction: catalog.confidenceInstruction,
   }
 }
 

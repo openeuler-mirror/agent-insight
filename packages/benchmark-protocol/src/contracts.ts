@@ -106,7 +106,6 @@ export type FrozenReliabilityConfig = {
   perturbedRepeats: number
   perturbTools: string[]
   maxInjections: number
-  confidenceInstruction: string
 }
 
 /** What one reliability run asks the client for (``benchmark.py --reliability``). */
@@ -126,7 +125,6 @@ export type ReliabilityEvidence = {
   modelFeedbackConfirmed: number
   providerErrors: number
   failedChecks: { check: string; detail: string }[]
-  confidence: number | null
   tools: string[] | null
   complete: boolean
   agentSeconds: number | null

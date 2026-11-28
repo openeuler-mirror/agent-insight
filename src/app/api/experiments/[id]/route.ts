@@ -46,7 +46,7 @@ import { getComparisonDetail } from '@/lib/engine/experiment/comparison-runner';
 import { readExperimentDatasetCaseBinding, withoutExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { getExperimentBaselineTrend } from '@/lib/engine/experiment/baseline-trend';
 import { deriveBenchmarkTraceStatus } from '@/lib/benchmark/detail-status';
-import { getBenchmarkExperimentResult } from '@/lib/benchmark/experiment-result-service';
+import { getBenchmarkExperimentResult, readReliabilityEvidence } from '@/lib/benchmark/experiment-result-service';
 import type { FrozenReliabilityConfig } from '../../../../../packages/benchmark-protocol/src/contracts';
 import { findBenchmarkExecution, reconcileJiuwenRunTraces } from '@/lib/benchmark/trace-reference';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
@@ -922,7 +922,7 @@ export async function GET(
                 condition: c.reliabilityCondition,
                 class: c.reliabilityCondition === 'normal' ? null : reliabilityConfig.conditions[c.reliabilityCondition] ?? null,
                 repeat: c.reliabilityRepeat ?? 1,
-                evidence: parseJsonValue(benchmarkRun.reliabilityEvidenceJson || null),
+                evidence: readReliabilityEvidence(benchmarkRun.reliabilityEvidenceJson),
               } : null,
               adapterKey: benchmarkAdapterKey,
               displayName: experiment.benchmarkBinding?.dataset.name || 'Benchmark',
