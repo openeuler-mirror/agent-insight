@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { loadAgentInsightEnv, resolveAgentInsightDataPath } from '../../src/lib/env'
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from '../../src/lib/benchmark/dataset-ownership'
+import { datasetMirrorArgs } from '../../src/lib/benchmark/verified-dataset'
 import { runtimePackageRoot } from '../../src/lib/runtime/package-root'
 
 async function main() {
@@ -21,7 +22,7 @@ async function main() {
         externalCaseId: taskId,
         dataset: { user: SYSTEM_BENCHMARK_DATASET_OWNER, adapterKey: 'harbor', status: 'ready' },
       },
-      select: { publicPayloadJson: true, dataset: { select: { sourceJson: true } } },
+      select: { publicPayloadJson: true, dataset: { select: { id: true, caseCount: true, sourceJson: true } } },
     })
     if (!record) throw new Error('未找到指定 Harbor 数据集中的 Task')
     const reference = JSON.parse(record.publicPayloadJson)
@@ -32,7 +33,7 @@ async function main() {
     execFileSync('python3', [
       path.join(runtimePackageRoot(), 'services/harbor/benchmark.py'),
       '--store', resolveAgentInsightDataPath('harbor'), 'dispatch',
-      '--dataset-version', reference.datasetVersion, ...(source.hub ? ['--hub', source.hub] : []), '--task', taskId, '--agent', agent,
+      '--dataset-version', reference.datasetVersion, ...await datasetMirrorArgs(record.dataset), '--task', taskId, '--agent', agent,
       '--model', model, '--outbox', path.resolve(outbox),
     ], { stdio: 'inherit' })
   } finally {

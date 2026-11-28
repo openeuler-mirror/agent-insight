@@ -28,6 +28,7 @@ import { prisma } from '@/lib/storage/prisma'
 
 import type { MetricDefinitions } from './metric-presentation'
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from './dataset-ownership'
+import { verifiedDatasetKey } from './verified-dataset'
 import { buildBenchmarkDatasetFields, importBenchmarkDataset } from './dataset-service'
 
 function resolveSourcePath(sourcePath: string): string {
@@ -66,14 +67,18 @@ export async function installBenchmarkDataset(input: {
     '--store', resolveAgentInsightDataPath('harbor'), 'import', sourcePath,
   ], { maxBuffer: 64 * 1024 * 1024 })
   const { datasetVersion, sourceSha256: digest, cases } = JSON.parse(stdout) as {
-    datasetVersion: string; sourceSha256: string; cases: Array<{ taskId: string; input: string; metricDefinitions?: MetricDefinitions }>
+    datasetVersion: string; sourceSha256: string; cases: Array<{ taskId: string; input: string; benchmarkKey?: string; metricDefinitions?: MetricDefinitions }>
   }
   const sourceSha256 = `sha256:${digest}`
+  const benchmarkKey = verifiedDatasetKey(cases, input.hub)
   const imported = await importBenchmarkDataset({
     user: SYSTEM_BENCHMARK_DATASET_OWNER,
     name: input.name || path.basename(sourcePath), description: input.description,
     cases: cases.map(row => ({ ...row, datasetVersion })),
-    source: { ...(input.hub ? { kind: 'harbor-hub', hub: input.hub } : { kind: 'harbor-directory' }), datasetVersion, sha256: sourceSha256 },
+    source: {
+      ...(input.hub ? { kind: 'harbor-hub', hub: input.hub } : { kind: 'harbor-directory' }),
+      datasetVersion, sha256: sourceSha256, ...(benchmarkKey ? { benchmarkKey } : {}),
+    },
     createOnly: input.createOnly,
   })
   return { ...imported, datasetVersion, sourceSha256 }

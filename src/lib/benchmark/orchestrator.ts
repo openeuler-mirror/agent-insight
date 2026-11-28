@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { datasetMirrorArgs } from './verified-dataset'
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency'
 import { harborCommand } from './harbor-command'
 import { platformBenchmarkConfig } from './project-config'
@@ -133,7 +134,7 @@ export async function prepareNextBenchmarkCaseRun(input: {
       ...(agent === 'jiuwenswarm-enterprise' && runConfig.platform !== 'harbor' ? { nativeAgent: runConfig.agent } : {}),
     }
     const { bundle, opencodeCommand } = await harborCommand(['dispatch-bundle', '--dataset-version', reference.datasetVersion,
-      ...(source.hub ? ['--hub', source.hub] : []), '--task', reference.taskId, '--agent', agent, '--model', runConfig.model!, '--run-id', run.id])
+      ...await datasetMirrorArgs(dataset), '--task', reference.taskId, '--agent', agent, '--model', runConfig.model!, '--run-id', run.id])
     const task: AgentTaskEnvelope = {
       schemaVersion: 'agent-task/v1', benchmark: { key: 'harbor' },
       context: { runId: run.id, experimentId: run.experimentId, caseId: run.experimentCaseId },

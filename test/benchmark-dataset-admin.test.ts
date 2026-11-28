@@ -174,6 +174,31 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   assert.match(secondStartup.stdout, /startup-task 已就绪.*跳过/)
   assert.equal(await prismaModule.prisma.benchmarkDataset.count({ where: { name: 'startup-task' } }), 1)
 
+  const verified = 'swe-bench/swe-bench-verified'
+  const subset = path.join(testDir, 'verified-subset')
+  fs.cpSync(sourcePath, subset, { recursive: true })
+  fs.writeFileSync(path.join(subset, 'task.toml'),
+    `[task]\nname="swe-bench/pallets__flask-5014"\n[metadata.insight]\nbenchmarkKey="${verified}"\n`)
+  const installed = await admin.installBenchmarkDataset({ sourcePath: subset })
+  const subsetRecord = await prismaModule.prisma.benchmarkDataset.findUniqueOrThrow({ where: { id: installed.id } })
+  assert.equal(JSON.parse(subsetRecord.sourceJson).benchmarkKey, verified)
+  assert.equal(JSON.parse(subsetRecord.sourceJson).kind, 'harbor-directory')
+
+  const { datasetMirrorArgs } = await import('@/lib/benchmark/verified-dataset')
+  const { importBenchmarkDataset } = await import('@/lib/benchmark/dataset-service')
+  const { default: ids } = await import('@/lib/benchmark/swe-bench-verified-ids.json')
+  const legacySource = { kind: 'harbor-directory', datasetVersion: startupVersion }
+  const legacy = await importBenchmarkDataset({
+    user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER, name: 'local snapshot', source: legacySource,
+    cases: ids.map(taskId => ({ taskId: 'swe-bench/' + taskId, datasetVersion: startupVersion, input: taskId })),
+  })
+  const legacyRecord = () => prismaModule.prisma.benchmarkDataset.findUniqueOrThrow({ where: { id: legacy.id } })
+  assert.deepEqual(await datasetMirrorArgs(await legacyRecord()), ['--benchmark-key', verified])
+  const updated = await legacyRecord()
+  assert.deepEqual(JSON.parse(updated.sourceJson), { ...legacySource, benchmarkKey: verified })
+  assert.equal(updated.contentHash, legacy.contentHash)
+  assert.deepEqual(await datasetMirrorArgs(updated), ['--benchmark-key', verified])
+
   const cli = path.join(startupConfigDir, 'harbor')
   fs.writeFileSync(cli, `#!/bin/sh
 set -eu
@@ -193,4 +218,21 @@ cp -R "$AGENT_INSIGHT_CONFIG_DIR/source-moved" "$6/issues/issue-2"
   assert.equal(restart.status, 0, restart.stderr)
   assert.match(restart.stdout, /issues 已就绪.*跳过/)
   assert.equal(await prismaModule.prisma.benchmarkDatasetCase.count({ where: { datasetId: hubDataset.id } }), 2)
+})
+
+test('Verified identity requires the full official list or a validated subset declaration', async () => {
+  const { verifiedDatasetKey } = await import('@/lib/benchmark/verified-dataset')
+  const { default: ids } = await import('@/lib/benchmark/swe-bench-verified-ids.json')
+  const key = 'swe-bench/swe-bench-verified'
+  const cases = ids.map(id => ({ taskId: 'swe-bench/' + id }))
+  const flask = { taskId: 'swe-bench/pallets__flask-5014' }
+  assert.equal(verifiedDatasetKey(cases), key)
+  assert.equal(verifiedDatasetKey([flask]), undefined)
+  assert.equal(verifiedDatasetKey([{ ...flask, benchmarkKey: key }]), key)
+  assert.equal(verifiedDatasetKey([flask], key + '@v1'), key)
+  const shared = { taskId: 'swe-bench/astropy__astropy-12907' }
+  assert.equal(verifiedDatasetKey([{ ...shared, benchmarkKey: key }]), key)
+  assert.equal(verifiedDatasetKey([shared], 'swe-bench/swe-bench-lite'), undefined)
+  assert.equal(verifiedDatasetKey([...cases.slice(1), cases[1]]), undefined)
+  assert.throws(() => verifiedDatasetKey([{ taskId: 'other', benchmarkKey: key }]), /官方 Verified 题号/)
 })

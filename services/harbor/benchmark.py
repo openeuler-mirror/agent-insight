@@ -99,8 +99,10 @@ def import_dataset(source, store):
             instruction = (target / "instruction.md").read_text()
             if not instruction.strip():
                 raise ValueError(f"{name}: empty Harbor task instruction")
-            metrics = config.get("metadata", {}).get("insight", {}).get("metrics")
+            insight = config.get("metadata", {}).get("insight", {})
+            metrics = insight.get("metrics")
             cases.append({"taskId": name, "input": instruction,
+                          **({"benchmarkKey": insight["benchmarkKey"]} if "benchmarkKey" in insight else {}),
                           **({"metricDefinitions": metrics} if metrics is not None else {})})
         version = tree_digest(snapshot)
         destination = packages / version
@@ -136,13 +138,15 @@ def completed_result(trial):
     return result
 
 
-def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None):
+def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None):
     task = task_path(store, version, name)
     run_id = identifier(run_id) if run_id else str(uuid.uuid4())
     request = {"runId": run_id, "datasetVersion": version, "taskId": name,
                "agent": identifier(agent), "model": model}
     if hub:
         request["hub"] = hub
+    if benchmark_key:
+        request["benchmarkKey"] = benchmark_key
     public = outbox / run_id / task_directory(name)
     shutil.copytree(task, public)
     request["publicHash"] = tree_digest(public)
@@ -158,8 +162,9 @@ def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None):
             if not run.is_dir():
                 raise
             existing = read_json(run / "request.json")
-            if hub and "hub" not in existing:
-                request.pop("hub")  # A retry must reproduce the previously issued bundle.
+            for key in ("hub", "benchmarkKey"):
+                if key not in existing:
+                    request.pop(key, None)  # Preserve previously issued bundles on retry.
             if existing != request:
                 raise ValueError("Run is already assigned to a different task or configuration")
     write_json(public.parent / "request.json", request)
@@ -237,9 +242,10 @@ def legacy_index_environment():
     return {"PIP_INDEX_URL": index, "UV_DEFAULT_INDEX": index}
 
 
-def mirror_settings(hub):
+def mirror_settings(request):
+    key = request.get("benchmarkKey") or request.get("hub") or ""
     loader = Path(__file__).resolve().parents[2] / "packages/project-config/benchmark-mirrors.cjs"
-    settings = json.loads(subprocess.check_output(["node", str(loader), hub or ""], text=True))
+    settings = json.loads(subprocess.check_output(["node", str(loader), key], text=True))
     if settings["legacyIndex"]:
         settings["env"].update(legacy_index_environment())
     return settings
@@ -333,7 +339,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     args = ["harbor", "run", "-p", str(public.resolve()), "-a", agent_spec,
             "-m", request["model"], "--jobs-dir", str(run), "--job-name", "job"]
     if prepared is None:
-        settings = mirror_settings(request.get("hub"))
+        settings = mirror_settings(request)
         image_platform = prepare_swe_base(public, settings["dataset"].get("dockerImageRepositories"))
     else:
         settings, image_platform = prepared
@@ -533,10 +539,10 @@ def restore_archive(payload, directory, limit, *, preserve_modes=False):
             path.chmod(mode)
 
 
-def dispatch_bundle(store, version, task, agent, model, run_id, hub=None):
+def dispatch_bundle(store, version, task, agent, model, run_id, hub=None, benchmark_key=None):
     with tempfile.TemporaryDirectory() as staging:
         outbox = Path(staging)
-        dispatch(store, version, task, agent, model, outbox, run_id, hub)
+        dispatch(store, version, task, agent, model, outbox, run_id, hub, benchmark_key)
         data = archive_tree(outbox / run_id, 8 * 1024 * 1024)
         if len(data) > 640 * 1024:
             raise ValueError("Task exceeds the client command size limit")
@@ -559,7 +565,7 @@ def stage_answer_bundle(bundle, work, run_id):
 def prepare_answer_bundle(bundle, work, run_id, cache, opencode_config=None):
     source = stage_answer_bundle(bundle, work, run_id)
     request, task = checked_answer_request(source)
-    settings = mirror_settings(request.get("hub"))
+    settings = mirror_settings(request)
     image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"))
     platform_options = {"image_platform": image_platform} if image_platform else {}
     if opencode_config:
@@ -623,6 +629,8 @@ def main():
         bundle.add_argument("--" + key, required=True)
     runner.add_argument("--hub")
     bundle.add_argument("--hub")
+    for command in (runner, bundle):
+        command.add_argument("--benchmark-key")
     prepare_bundle = commands.add_parser("prepare-answer")
     client_bundle = commands.add_parser("answer-bundle")
     for command in (prepare_bundle, client_bundle):
@@ -645,9 +653,9 @@ def main():
     elif args.command == "import":
         outcome = import_dataset(args.source, store)
     elif args.command == "dispatch":
-        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub)
+        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key)
     elif args.command == "dispatch-bundle":
-        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub)
+        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key)
     elif args.command == "prepare-answer":
         prepare_answer_bundle(args.bundle, args.work, args.run_id, args.harness_cache, args.opencode_config)
         return
@@ -659,7 +667,7 @@ def main():
             outcome = receive(store, args.run_id, Path(staging))
     elif args.command == "answer":
         request, task = checked_answer_request(args.request_dir)
-        settings = mirror_settings(request.get("hub"))
+        settings = mirror_settings(request)
         image_platform = prepare_swe_base(task, settings["dataset"].get("dockerImageRepositories"))
         harness_args = harness_arguments(args.harness_cache, task, request["agent"], image_platform=image_platform)
         outcome = answer(args.request_dir, args.client_dir.resolve(), args.api_key_name, args.base_url, harness_args,

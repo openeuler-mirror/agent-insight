@@ -288,7 +288,7 @@ class HarborBenchmarkTest(unittest.TestCase):
                     "INSIGHT_HARBOR_MODEL_BASE_URL": base_url,
                     "INSIGHT_HARBOR_MODEL_API_KEY": "fake-key",
                 }
-                settings = benchmark.mirror_settings(None)
+                settings = benchmark.mirror_settings({})
                 with (patch.dict(os.environ, env),
                       patch.object(benchmark, "mirror_settings", return_value=settings),
                       patch.object(benchmark.subprocess, "run") as run):
@@ -311,8 +311,12 @@ class HarborBenchmarkTest(unittest.TestCase):
         request = benchmark.dispatch(self.store, imported["datasetVersion"], "task-a", "agent",
                                      "model", self.root / "outbox", hub=hub)
         with patch.dict(os.environ, {"AGENT_INSIGHT_CONFIG_DIR": str(Path(__file__).resolve().parents[1] / "config/benchmark")}):
-            swe = benchmark.mirror_settings(request["hub"])
-            other = benchmark.mirror_settings("harbor/hello-world")
+            swe = benchmark.mirror_settings(request)
+            local = benchmark.dispatch(self.store, imported["datasetVersion"], "task-a", "agent",
+                                       "model", self.root / "outbox", benchmark_key=hub.split("@")[0])
+            self.assertNotIn("hub", local)
+            self.assertEqual(benchmark.mirror_settings(local), swe)
+            other = benchmark.mirror_settings({"hub": "swe-bench/swe-bench-lite"})
         self.assertEqual(swe["env"], other["env"])
         self.assertEqual(swe["env"]["PIP_INDEX_URL"], swe["env"]["UV_DEFAULT_INDEX"])
         self.assertFalse(other["dataset"])

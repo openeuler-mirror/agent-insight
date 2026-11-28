@@ -19,7 +19,14 @@ npx tsx scripts/benchmark/install-dataset.ts --source /path/to/pallets__flask-50
 
 ## SWE-bench Verified 下载源
 
-从 Hub 导入 `swe-bench/swe-bench-verified` 时，数据集来源随派题下发，执行客户端据此启用 `executor.yaml` 中对应的镜像规则。
+官方 Verified Hub 题集和题号完全匹配官方 Verified 清单的本地题集，共用 `executor.yaml` 中的 Verified 镜像规则。已有的完整本地题集在更新平台和客户端后，下次派题时自动识别，无需重新导入。匹配时接受原始题号和带 `swe-bench/` 前缀的题号。[官方 Verified 清单版本](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)
+
+从 Verified 抽取部分题目单独导入时，在每道题的 `task.toml` 中声明来源，平台会逐一核对题号。未声明的单题、Lite 和 Full 继续使用各自原有的下载设置。
+
+```toml
+[metadata.insight]
+benchmarkKey = "swe-bench/swe-bench-verified"
+```
 
 - 本地 Linux Docker 任务使用官方 SWE-bench x86_64 镜像时，客户端依次查本机缓存和配置中的 SWR 仓库。SWR 镜像以 `instance_id` 为标签，核对架构后以原镜像名交给 Harbor。原 Dockerfile 仍用于构建题目层。镜像未命中时由 Harbor 访问上游。客户端以 `[Harbor image]` 记录来源。
 - Verifier 通过 Python `requests.get` 访问固定提交的 GitHub Raw 文件时，客户端先尝试 GitCode，再限时回退到原地址。实际请求来源可在 Verifier 日志中查看。

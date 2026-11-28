@@ -11,7 +11,7 @@ changefreq: "monthly"
 
 客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。0 是有效分数，单题 `reward` 在 0 至 1 时按百分制显示。
 
-派题记录可以携带数据集的 Hub 来源。执行客户端读取 `executor.yaml` 的 `mirrors.common` 与匹配该来源的 `mirrors.datasets` 规则。容器内 Verifier 通过 Harbor `--ve` 接收公共下载源设置。SWE-bench Verified 可以在准备阶段复用 SWR 镜像，并通过只读挂载加载 Verifier 的 GitCode Raw 下载规则。两条路径都保留原 Task 快照和摘要。
+派题记录可以携带 Hub 来源，或本地 Verified 题集核对后的 `benchmarkKey`。执行客户端读取 `executor.yaml` 的公共下载源和对应题集的镜像规则。容器内 Verifier 通过 Harbor `--ve` 接收公共下载源设置。SWE-bench Verified 可以在准备阶段复用 SWR 镜像，并通过只读挂载加载 Verifier 的 GitCode Raw 下载规则。两条路径都保留原 Task 快照和摘要。
 
 ## 提交物在线查看
 
