@@ -75,14 +75,20 @@
     "!scripts/llamaindex_extension/pyproject.toml",
     "!scripts/llamaindex_extension/tests/**",
     "README.zh.md",
-    "README.md"
+    "README.md",
+    "!scripts/autogen_trace/build",
+    "!scripts/autogen_trace/dist/",
+    "!scripts/autogen_trace/*.egg-info/",
+    "!.next/standalone/scripts/autogen_trace/build",
+    "!.next/standalone/scripts/autogen_trace/dist/",
+    "!.next/standalone/scripts/autogen_trace/*.egg-info/"
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
     "benchmark:catalog": "node scripts/benchmark/generate-catalog.cjs",
-    "predev": "node scripts/benchmark/generate-catalog.cjs",
+    "predev": "node scripts/benchmark/generate-catalog.cjs && node scripts/build-autogen-packages.cjs --optional",
     "dev": "next dev -p 3000",
-    "prebuild": "node scripts/benchmark/generate-catalog.cjs",
+    "prebuild": "node scripts/benchmark/generate-catalog.cjs && node scripts/build-autogen-packages.cjs --optional",
     "build": "next build",
     "prepack": "node scripts/benchmark/generate-catalog.cjs && node scripts/prepare-npm-package.js",
     "start": "node scripts/start-standalone.cjs",

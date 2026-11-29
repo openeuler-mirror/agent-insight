@@ -14,10 +14,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+/* eslint-disable @typescript-eslint/no-require-imports -- npm hooks run as CommonJS without a TypeScript loader */
 
 
 const fs = require('fs')
 const path = require('path')
+const autoGenPackages = require('./build-autogen-packages.cjs')
 
 function buildTraceLatencyRepair(packageRoot, outputFile = path.join(packageRoot, 'scripts', 'repair_trace_latency.cjs')) {
   require('esbuild').buildSync({
@@ -239,6 +241,7 @@ function ensureStandalonePackage(packageRoot = process.cwd()) {
     throw new Error('Missing .next/standalone. Run `npm run build` before packaging.')
   }
 
+  autoGenPackages.buildAutoGenPackages(packageRoot)
   buildTraceLatencyRepair(packageRoot)
 
   pruneStandaloneJunk(standaloneDir)
@@ -252,6 +255,8 @@ function ensureStandalonePackage(packageRoot = process.cwd()) {
   const publicDir = path.join(packageRoot, 'public')
   const standalonePublicDir = path.join(standaloneDir, 'public')
   copyDirIfMissing(publicDir, standalonePublicDir, 'Public files')
+  // An existing standalone/public may contain a manifest from an earlier build.
+  fs.cpSync(path.join(publicDir, 'autogen', 'packages'), path.join(standalonePublicDir, 'autogen', 'packages'), { recursive: true })
 
   const scriptsDir = path.join(packageRoot, 'scripts')
   const standaloneScriptsDir = path.join(standaloneDir, 'scripts')

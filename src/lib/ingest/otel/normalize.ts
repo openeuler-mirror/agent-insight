@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { isAutoGenOtlpSpan, isAutoGenOtlpTraceBody, normalizeAutoGenOtlpTraces } from './autogen';
 import { normalizeClaudeOtlpTraces } from '@/lib/ingest/claude-otel/otlp-json';
 import { isActrailOtlpTraceBody, normalizeActrailOtlpTraces } from './actrail';
 import { isLangfuseOtlpTraceBody, normalizeLangfuseOtlpTraces } from './langfuse';
@@ -25,6 +26,17 @@ export function normalizeOtlpTraces(
   body: any,
   opts: { receivedAt?: string; authenticatedUser?: string } = {},
 ): OtelTraceEvent[] {
+  if (isAutoGenOtlpTraceBody(body)) {
+    const array = (value: unknown): Record<string, unknown>[] => Array.isArray(value)
+      ? value.filter((v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)) : [];
+    const remaining = { ...body, resourceSpans: array(body.resourceSpans).map(r => ({
+      ...r, scopeSpans: array(r.scopeSpans).map(scope => ({ ...scope,
+        spans: array(scope.spans).filter(span => !isAutoGenOtlpSpan(span)),
+      })).filter(scope => scope.spans.length),
+    })).filter(r => r.scopeSpans.length) };
+    return [...normalizeAutoGenOtlpTraces(body, opts),
+      ...(remaining.resourceSpans.length ? normalizeOtlpTraces(remaining, opts) : [])];
+  }
   const split = splitDifyOtlpTraces(body);
   if (split.dify.resourceSpans.length) {
     return [
