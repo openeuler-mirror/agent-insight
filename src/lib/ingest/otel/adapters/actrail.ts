@@ -1016,7 +1016,7 @@ export function aggregateActrailTraceEvents(
     framework: 'actrail',
     model: pairs.map((pair) => pair.call.model || pair.response?.model).find(Boolean) || 'unknown',
     tokens: totalUsage.total,
-    latency: Math.max(0, traceCompletedAt - traceStartedAt) / 1000,
+    latency: Math.max(0, traceCompletedAt - traceStartedAt),
     final_result: finalResult,
     trace_started_at: toIso(traceStartedAt),
     trace_completed_at: processCompletion || finalResult ? toIso(traceCompletedAt) : undefined,
