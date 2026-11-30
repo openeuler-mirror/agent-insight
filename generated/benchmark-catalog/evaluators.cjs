@@ -14,11 +14,11 @@ const generatedEvaluatorDescriptors = [
     "command": "node",
     "entrypoint": "/app/benchmarks/swe-bench/evaluator/entrypoint.cjs",
     "imageProvider": path.resolve(__dirname, "../../benchmarks/swe-bench/evaluator/images.cjs"),
-    "image": "agent-insight-benchmark-runtime-swe-bench:artifact-54eb005ce069e38d827ca5992359d1e05f219422aae8fb427860fcedb1f69610",
+    "image": "agent-insight-benchmark-runtime-swe-bench:artifact-01c90b5cac9f9cdb584fdc123f427eb593abed19717df8d27f7dd71875d97289",
     "dockerfile": path.resolve(__dirname, "../../benchmarks/swe-bench/evaluator/Dockerfile"),
     "smokeEntrypoint": path.resolve(__dirname, "../../benchmarks/swe-bench/smoke/index.cjs"),
     "runtimeSmokeEntrypoint": "/app/benchmarks/swe-bench/smoke/index.cjs",
-    "artifactDigest": "sha256:54eb005ce069e38d827ca5992359d1e05f219422aae8fb427860fcedb1f69610",
+    "artifactDigest": "sha256:01c90b5cac9f9cdb584fdc123f427eb593abed19717df8d27f7dd71875d97289",
     "network": "deny",
     "resources": {
       "cpu": 4,
@@ -114,9 +114,9 @@ const generatedEvaluatorDescriptors = [
       "verifyCommand": "python3",
       "verifyEntrypoint": path.resolve(__dirname, "../../benchmarks/zsoft-l1/evaluator/verify_assets.py")
     },
-    "image": "agent-insight-benchmark-runtime-zsoft-l1:artifact-9831c6e2831a9ad39b49970c98d2d1884575518275026584ed2f1a3cc8357b98",
+    "image": "agent-insight-benchmark-runtime-zsoft-l1:artifact-3afe7aef461a8624784401da301d292795bd7eb6dfeac34174dd3078db32f3cd",
     "dockerfile": path.resolve(__dirname, "../../benchmarks/zsoft-l1/evaluator/Dockerfile"),
-    "artifactDigest": "sha256:9831c6e2831a9ad39b49970c98d2d1884575518275026584ed2f1a3cc8357b98",
+    "artifactDigest": "sha256:3afe7aef461a8624784401da301d292795bd7eb6dfeac34174dd3078db32f3cd",
     "network": "deny",
     "resources": {
       "cpu": 4,

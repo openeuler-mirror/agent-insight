@@ -41,6 +41,8 @@ import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { startBenchmarkExperiment } from '@/lib/benchmark/scheduler';
 import { defaultEvaluatorRuntimeConfigProvider } from '@/lib/benchmark/evaluator-runtime-config';
 import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants';
+import { assertFrozenAgentTarget, assertFrozenFiDispatch, requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
+import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 
 export const dynamic = 'force-dynamic';
 

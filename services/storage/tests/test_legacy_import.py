@@ -524,7 +524,7 @@ class LegacyImportTests(unittest.TestCase):
         from services.storage.legacy_import import supported_legacy_models
         from services.storage.legacy_plan import load_catalog
         self.assertEqual(supported_legacy_models(), {model['model'] for model in load_catalog()['models']})
-        self.assertEqual(len(supported_legacy_models()), 96)
+        self.assertEqual(len(supported_legacy_models()), 99)
 
     def test_experiment_runner_orders_result_before_foreign_author_comment_and_keeps_original_scores(self):
         self.legacy_rows('Experiment', [{'id': 'experiment', 'user': 'old-alice', 'name': 'Historic', 'type': 'single',

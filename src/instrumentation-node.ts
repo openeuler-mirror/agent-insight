@@ -47,6 +47,7 @@ export async function setupNodeRuntime(): Promise<void> {
     const {startCoreCollectorWorker}=await import('@/lib/storage-core/collector-worker');startCoreCollectorWorker();
     const {startCoreCollectorLogs}=await import('@/lib/storage-core/collector-logs');startCoreCollectorLogs();
   }
+  await ensureAdminBootstrapCredentials();
   // 注册内置系统 Agent（skill-generator-agent 等）。失败不阻塞启动——惰性注册作为兜底。
   try {
     const { ensureAllSystemAgents } = await import('@/lib/system-agents');
@@ -124,4 +125,80 @@ export async function setupNodeRuntime(): Promise<void> {
       .then(({ startTraceDatasetManager }) => startTraceDatasetManager())
       .catch(() => { console.warn('[trace-datasets] generation unavailable'); });
   }).unref();
+}
+
+/**
+ * 本地登录使用账号密码。这里在服务启动时确保 admin 账号存在，并把 Key 写到数据目录，
+ * 供脚本读取。admin 不再使用可预测的默认口令：优先使用 AGENT_INSIGHT_ADMIN_PASSWORD，
+ * 未配置时生成随机一次性激活凭据并写入 `.admin_activation_password`（0600）。
+ * 首次登录后强制修改密码；其余账号由管理员创建，同样使用随机激活凭据。
+ */
+async function ensureAdminBootstrapCredentials(): Promise<void> {
+  try {
+    const { resolveLoginMode } = await import('@/lib/auth/login-mode');
+    if (resolveLoginMode() === 'idaas_oauth') return;
+
+    const { readWebAccount, createWebAccount, writeWebPassword } = await import('@/lib/storage-core/web-accounts');
+    const { hashCorePassword, generateActivationPassword, validatePasswordPolicy, verifyPassword } =
+      await import('@/lib/auth/password');
+
+    let admin = await readWebAccount('admin');
+    if (!admin) {
+      try {
+        admin = await createWebAccount('bootstrap', 'admin');
+      } catch (error) {
+        if ((error as {status?: number}).status !== 409) throw error;
+        admin = await readWebAccount('admin');
+      }
+    }
+
+    if (!admin || admin.disabledAt) return;
+    const keyPath = path.join(getAgentInsightHome(), '.admin_api_key');
+    try {
+      fs.writeFileSync(keyPath, admin.apiKey, { encoding: 'utf8', mode: 0o600 });
+      try { fs.chmodSync(keyPath, 0o600); } catch { /* 非 POSIX 文件系统忽略 */ }
+    } catch (err) {
+      console.warn('[instrumentation] admin api key file write failed:', (err as Error)?.message);
+    }
+
+    const activationPath = path.join(getAgentInsightHome(), '.admin_activation_password');
+    const activationFileExists = fs.existsSync(activationPath);
+    const usesLegacyDefault = Boolean(admin.passwordHash)
+      && await verifyPassword('admin', admin.passwordHash);
+
+    if (!admin.passwordHash || usesLegacyDefault) {
+      const configured = String(process.env.AGENT_INSIGHT_ADMIN_PASSWORD || '').trim();
+      let initialPassword = configured;
+      if (configured) {
+        const policyError = validatePasswordPolicy(configured, admin.username);
+        if (policyError) {
+          console.warn(`[instrumentation] AGENT_INSIGHT_ADMIN_PASSWORD rejected: ${policyError}; generating an activation password`);
+          initialPassword = '';
+        }
+      }
+      if (!initialPassword) initialPassword = generateActivationPassword();
+
+      await writeWebPassword('bootstrap', admin, await hashCorePassword(initialPassword), true);
+      try {
+        fs.writeFileSync(activationPath, initialPassword, { encoding: 'utf8', mode: 0o600 });
+        try { fs.chmodSync(activationPath, 0o600); } catch { /* 非 POSIX 文件系统忽略 */ }
+        console.warn(`[instrumentation] admin activation password written to ${activationPath}`);
+      } catch (err) {
+        console.warn('[instrumentation] admin activation password file write failed:', (err as Error)?.message);
+      }
+    } else if (admin.mustChangePassword && !activationFileExists) {
+      // 待改密但激活文件丢失（例如旧版本升级）：轮换一次，保证管理员仍能进入。
+      const initialPassword = generateActivationPassword();
+      await writeWebPassword('bootstrap', admin, await hashCorePassword(initialPassword), true);
+      try {
+        fs.writeFileSync(activationPath, initialPassword, { encoding: 'utf8', mode: 0o600 });
+        try { fs.chmodSync(activationPath, 0o600); } catch { /* 非 POSIX 文件系统忽略 */ }
+        console.warn(`[instrumentation] admin activation password rotated at ${activationPath}`);
+      } catch (err) {
+        console.warn('[instrumentation] admin activation password file write failed:', (err as Error)?.message);
+      }
+    }
+  } catch (err) {
+    console.warn('[instrumentation] admin bootstrap failed (non-fatal):', (err as Error)?.message);
+  }
 }

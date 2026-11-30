@@ -498,41 +498,45 @@ class PlatformControls:
         try:login=_login_name(username)
         except ValueError:login='legacy_'+hashlib.sha256(username.encode()).hexdigest()
         with self.control.transaction(('bootstrap-login', login), ('platform',)) as con:
-            aliases=con.execute("SELECT * FROM platform_control_records WHERE kind='user' AND unique_key=? AND state='active'",(_hash([username]),)).fetchall()
-            if len(aliases)>1:raise Conflict('Ambiguous legacy login')
-            if aliases:
-                record=dict(aliases[0]);data=self._data(record)
-                if data['username']!=username or not data['apiKey'].startswith('api_'):raise Forbidden('Verified legacy login binding required')
-                current=self.iam._scope(con,data['apiKey']);self.iam._workspace(current,record['workspace_id'],'read')
-                if current.principal_id!=record['owner_principal_id']:raise Forbidden('Legacy login owner differs')
-                return {**data,'_created':False}
-            principal=con.execute('SELECT principal_id,status,auth_version FROM iam_principals WHERE normalized_login_name=?',(login,)).fetchone()
-            if principal and principal['status']!='active':raise Forbidden('Principal is not active')
-            owner=principal['principal_id'] if principal else str(uuid.uuid5(uuid.NAMESPACE_URL,'platform-user:'+login))
-            old=con.execute("SELECT * FROM platform_control_records WHERE owner_principal_id=? AND kind='user' AND state='active'",(owner,)).fetchall()
-            if len(old)>1:raise Conflict('Ambiguous legacy login')
-            if old:
-                data=self._data(dict(old[0]))
-                if data['username']!=username:raise Forbidden('Legacy username differs')
-                # Retain the existing key and its existing capability/expiry/revocation contract.
-                if data['apiKey'].startswith('api_'):self.iam._authenticate(con,data['apiKey'])
-                return {**data,'_created':False}
-            if not principal:con.execute("INSERT INTO iam_principals VALUES(?,?,?,'active',1,?,?)",(owner,login,username,now,now))
-            binding=con.execute("SELECT workspace_id FROM iam_workspace_bindings WHERE owner_type='personal' AND owner_principal_id=?",(owner,)).fetchall()
-            if len(binding)>1:raise Conflict('Ambiguous personal workspace')
-            workspace=binding[0][0] if binding else str(uuid.uuid5(uuid.NAMESPACE_URL,'platform-personal:'+owner))
-            if not binding:
-                project=con.execute("SELECT status FROM projects WHERE project_id='default'").fetchone()
-                if not project or project[0]!='active':raise Forbidden('Default project unavailable')
-                con.execute('INSERT INTO workspaces(workspace_id,name,created_at_ms,updated_at_ms) VALUES(?,?,?,?)',(workspace,'Personal',now,now))
-                con.execute("INSERT INTO project_workspaces VALUES(?,'default',?)",(workspace,now))
-                con.execute("INSERT INTO iam_workspace_bindings VALUES(?,'personal',NULL,?,1,?,?)",(workspace,owner,now,now))
-            token='api_'+secrets.token_urlsafe(32);version=principal['auth_version'] if principal else 1
-            con.execute('INSERT INTO iam_api_credentials VALUES(?,?,?,?,?,?,?,?,NULL)',(str(uuid.uuid4()),owner,workspace,hashlib.sha256(token.encode()).hexdigest(),_json(sorted(ROLE_CAPABILITIES['personal'])),version,now,now+31_536_000_000))
-            scope,grant=self._scope(con,token,workspace,'write')
-            data=self._put(con,scope,grant,workspace,username,{'kind':'user','method':'create','data':{'username':username,'apiKey':token,'externalAccount':body.get('external_account')}})
-            self._bump_scope(con,workspace,owner,username,'user')
-            return {**data,'_created':True}
+            return self._bootstrap_login(con, username, login, now, body.get('external_account'))
+
+    def _bootstrap_login(self, con, username, login, now, external_account):
+        from .iam import ROLE_CAPABILITIES
+        aliases=con.execute("SELECT * FROM platform_control_records WHERE kind='user' AND unique_key=? AND state='active'",(_hash([username]),)).fetchall()
+        if len(aliases)>1:raise Conflict('Ambiguous legacy login')
+        if aliases:
+            record=dict(aliases[0]);data=self._data(record)
+            if data['username']!=username or not data['apiKey'].startswith('api_'):raise Forbidden('Verified legacy login binding required')
+            current=self.iam._scope(con,data['apiKey']);self.iam._workspace(current,record['workspace_id'],'read')
+            if current.principal_id!=record['owner_principal_id']:raise Forbidden('Legacy login owner differs')
+            return {**data,'_created':False}
+        principal=con.execute('SELECT principal_id,status,auth_version FROM iam_principals WHERE normalized_login_name=?',(login,)).fetchone()
+        if principal and principal['status']!='active':raise Forbidden('Principal is not active')
+        owner=principal['principal_id'] if principal else str(uuid.uuid5(uuid.NAMESPACE_URL,'platform-user:'+login))
+        old=con.execute("SELECT * FROM platform_control_records WHERE owner_principal_id=? AND kind='user' AND state='active'",(owner,)).fetchall()
+        if len(old)>1:raise Conflict('Ambiguous legacy login')
+        if old:
+            data=self._data(dict(old[0]))
+            if data['username']!=username:raise Forbidden('Legacy username differs')
+            # Retain the existing key and its existing capability/expiry/revocation contract.
+            if data['apiKey'].startswith('api_'):self.iam._authenticate(con,data['apiKey'])
+            return {**data,'_created':False}
+        if not principal:con.execute("INSERT INTO iam_principals VALUES(?,?,?,'active',1,?,?)",(owner,login,username,now,now))
+        binding=con.execute("SELECT workspace_id FROM iam_workspace_bindings WHERE owner_type='personal' AND owner_principal_id=?",(owner,)).fetchall()
+        if len(binding)>1:raise Conflict('Ambiguous personal workspace')
+        workspace=binding[0][0] if binding else str(uuid.uuid5(uuid.NAMESPACE_URL,'platform-personal:'+owner))
+        if not binding:
+            project=con.execute("SELECT status FROM projects WHERE project_id='default'").fetchone()
+            if not project or project[0]!='active':raise Forbidden('Default project unavailable')
+            con.execute('INSERT INTO workspaces(workspace_id,name,created_at_ms,updated_at_ms) VALUES(?,?,?,?)',(workspace,'Personal',now,now))
+            con.execute("INSERT INTO project_workspaces VALUES(?,'default',?)",(workspace,now))
+            con.execute("INSERT INTO iam_workspace_bindings VALUES(?,'personal',NULL,?,1,?,?)",(workspace,owner,now,now))
+        token='api_'+secrets.token_urlsafe(32);version=principal['auth_version'] if principal else 1
+        con.execute('INSERT INTO iam_api_credentials VALUES(?,?,?,?,?,?,?,?,NULL)',(str(uuid.uuid4()),owner,workspace,hashlib.sha256(token.encode()).hexdigest(),_json(sorted(ROLE_CAPABILITIES['personal'])),version,now,now+31_536_000_000))
+        scope,grant=self._scope(con,token,workspace,'write')
+        data=self._put(con,scope,grant,workspace,username,{'kind':'user','method':'create','data':{'username':username,'apiKey':token,'externalAccount':external_account}})
+        self._bump_scope(con,workspace,owner,username,'user')
+        return {**data,'_created':True}
 
     def _capability_scope(self,con):
         from .iam import _capabilities

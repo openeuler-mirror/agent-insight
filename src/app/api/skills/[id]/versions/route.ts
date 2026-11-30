@@ -15,7 +15,7 @@ import {withCoreControlRoute} from '@/lib/storage-core/control-route';
  * limitations under the License.
  */
 
-import { canAccessSkill, resolveUser } from '@/lib/auth/auth';
+import { canAccessSkill, canManageSkill, resolveUser } from '@/lib/auth/auth';
 import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
 import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
 import { readCoreSkillOutputs } from '@/lib/storage-core/skill-consumers';
@@ -40,7 +40,7 @@ export async function POST(
 
         const { username } = await resolveUser(request, explicitUser);
 
-        const { allowed, skill } = await canAccessSkill(id, username);
+        const { allowed, skill } = await canManageSkill(id, username);
         if (!skill) {
             return NextResponse.json({ error: 'Skill not found' }, { status: 404 });
         }
@@ -107,15 +107,14 @@ export async function GET(
     try {
         const { id } = await params;
         const analytics = (await readCoreAnalytics(request));
-        const access = analytics ? await canAccessSkill(id, analytics.username) : null;
-        const skill = access ? access.skill : await db.findSkillById(id);
+        const { allowed, skill } = await canAccessSkill(id, analytics.username);
         if (!skill) {
             return NextResponse.json({ error: 'Skill not found' }, { status: 404 });
         }
-
-        if (access && !access.allowed) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+        if (!allowed) {
+            return NextResponse.json({ error: 'Unauthorized: Access denied' }, { status: 403 });
         }
+
 
         const versions = skill.versions || [];
 

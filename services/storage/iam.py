@@ -109,6 +109,8 @@ class IAMStore:
                             (digest, 'pbkdf2-sha256', parameters, revision(credential[0]+1), now, principal_id))
             else:
                 con.execute('INSERT INTO iam_password_credentials VALUES(?,?,?,?,1,?)', (principal_id,digest,'pbkdf2-sha256',parameters,now))
+            if con.execute('SELECT 1 FROM schema_meta WHERE version=22').fetchone():
+                con.execute('UPDATE iam_web_accounts SET password_verifier=NULL,must_change_password=0,password_changed_ms=CASE WHEN password_changed_ms>=? THEN password_changed_ms+1 ELSE ? END WHERE principal_id=?', (now, now, principal_id))
             con.execute('UPDATE iam_principals SET auth_version=?,updated_at_ms=? WHERE principal_id=?', (revision(principal[0]+1),now,principal_id))
 
     def set_principal_status(self, principal_id, status):
@@ -221,6 +223,10 @@ class IAMStore:
             raise Unauthorized('invalid credentials')
         with self.control.transaction(shared=(('principal', row['principal_id']),)) as con:
             current=con.execute('SELECT p.status,p.auth_version,c.password_hash FROM iam_principals p JOIN iam_password_credentials c ON c.principal_id=p.principal_id WHERE p.principal_id=?',(row['principal_id'],)).fetchone()
+            if con.execute('SELECT 1 FROM schema_meta WHERE version=22').fetchone():
+                pending = con.execute('SELECT must_change_password,password_verifier FROM iam_web_accounts WHERE principal_id=?', (row['principal_id'],)).fetchone()
+                if pending and (pending['must_change_password'] or pending['password_verifier']):
+                    raise Unauthorized('Web password setup required')
             if not current or current['status']!='active' or current['auth_version']!=row['auth_version'] or not hmac.compare_digest(current['password_hash'],expected):
                 raise Unauthorized('credentials changed during authentication')
             return self._issue_session(con,row['principal_id'],ttl_ms)

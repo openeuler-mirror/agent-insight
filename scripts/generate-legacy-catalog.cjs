@@ -6,7 +6,7 @@ const { Prisma } = require('@prisma/client');
 const root = path.resolve(__dirname, '..');
 const groups = {
   identity: 'User UserSettings UserGuideState',
-  assets: 'Skill SkillVersion Config CustomEvaluatorList AgentEvalDataset RegisteredAgent SkillTriggerEvalSet',
+  assets: 'Skill SkillVersion Config CustomEvaluatorList AgentEvalDataset RegisteredAgent SkillTriggerEvalSet EvaluationAssetHead EvaluationAssetVersion EvaluationAssetDraft',
   trace: 'Execution Session TraceThread TraceThreadEvent ExecutionSkill ExecutionSkillOrigin Tag ExecutionTag',
   evaluation: 'TraceEvaluation Evaluation SkillIssue ParsedFlow ExecutionMatch SkillSnapshotEvaluation DebugHistory DebugJobResult TrajectoryEvalResult SkillTriggerEvalRun',
   workbench: 'SkillGeneratorSession SkillGeneratorMessage SkillOptSession SkillOptPlan SkillOptPlanItem SkillOptMessage SkillOptIteration SkillWorkbenchSession SkillWorkbenchMessage SkillWorkbenchTask SkillOptimizationRecord',
@@ -22,6 +22,7 @@ const groups = {
   generation: 'TraceDatasetGenerationJob TraceDatasetOperationReceipt',
 };
 const targets = {
+  EvaluationAssetHead: 'evaluation_asset_identity', EvaluationAssetVersion: 'evaluation_asset_release', EvaluationAssetDraft: 'evaluation_asset_working_draft',
   User: 'iam_principal_and_external_identity', UserSettings: 'principal_configuration_and_secret_references', UserGuideState: 'principal_guide_state',
   Skill: 'asset_identity', SkillVersion: 'skill_release_and_artifacts', Config: 'routing_outcome_dataset_private_gold', CustomEvaluatorList: 'evaluator_release', AgentEvalDataset: 'dataset_release_members_and_private_gold', RegisteredAgent: 'agent_identity_and_release', SkillTriggerEvalSet: 'trigger_dataset_release',
   Execution: 'trace_summary_relations_and_lifecycle', Session: 'trace_spans_and_payload', TraceThread: 'thread_identity_and_relations', TraceThreadEvent: 'trace_event_facts', ExecutionSkill: 'skill_usage_relations', ExecutionSkillOrigin: 'skill_source_locator_evidence', Tag: 'editable_tag_definition', ExecutionTag: 'editable_tag_link',
@@ -39,13 +40,13 @@ const traceFields = {
   Session: new Set('id taskId user startTime endTime interactions query label model langfuseTraceNodes'.split(' ')),
   Execution: new Set('id taskId user timestamp latency query finalResult agentName framework model inputTokens outputTokens executionStatus isSubagent parentExecutionId rootExecutionId'.split(' ')),
 };
-const sensitive = new Set(['User.apiKey', 'UserSettings.settingsJson', 'InfraSource.authHeaders', 'ReliabilityInstallToken.tokenHash', 'ReliabilityClientCredential.credentialHash']);
+const sensitive = new Set(['User.apiKey', 'User.passwordHash', 'UserSettings.settingsJson', 'InfraSource.authHeaders', 'ReliabilityInstallToken.tokenHash', 'ReliabilityClientCredential.credentialHash']);
 const types = {String: 'TEXT', Int: 'INTEGER', BigInt: 'BIGINT', Float: 'REAL', Boolean: 'BOOLEAN', DateTime: 'DATETIME', Bytes: 'BLOB', Json: 'JSONB'};
 const models = Prisma.dmmf.datamodel.models;
 const byName = new Map(models.map(m => [m.name, m]));
 const physical = (model, field) => byName.get(model).fields.find(f => f.name === field).dbName || field;
 const domain = new Map(Object.entries(groups).flatMap(([g, names]) => names.split(' ').map(n => [n, g])));
-if (models.length !== 96 || domain.size !== 96 || models.some(m => !domain.has(m.name) || !targets[m.name])) throw new Error('Review legacy domain mapping for changed Prisma model set');
+if (models.length !== 99 || domain.size !== 99 || models.some(m => !domain.has(m.name) || !targets[m.name])) throw new Error('Review legacy domain mapping for changed Prisma model set');
 const catalog = {
   version: 1,
   schema_sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'prisma/schema.prisma'))).digest('hex'),

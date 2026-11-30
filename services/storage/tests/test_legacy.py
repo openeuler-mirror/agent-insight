@@ -164,7 +164,7 @@ class LegacyExportTests(unittest.TestCase):
         import re
         schema = Path(__file__).resolve().parents[3] / 'prisma/schema.prisma'
         models = re.findall(r'^model (\w+) \{', schema.read_text(), re.M)
-        self.assertEqual(len(models), 96)
+        self.assertEqual(len(models), 99)
         for model in models:
             self.assertEqual(self.legacy.classify_table(model)['status'], 'mapped', model)
         self.assertEqual(self.legacy.classify_table('FutureSecretTable')['status'], 'unclassified')

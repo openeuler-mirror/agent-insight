@@ -16,6 +16,7 @@ import {handleCoreCollectorTraces} from '@/lib/storage-core/collector-traces';
  * limitations under the License.
  */
 
+import { isAutoGenOtlpTraceBody } from '@/lib/ingest/otel/autogen';
 import { normalizeOtlpTraces } from '@/lib/ingest/otel/normalize';
 import { isLlamaIndexOtlpTraceBody } from '@/lib/ingest/otel/llamaindex';
 import { appendOtelTraceEvents, getActrailOtelTraceSpoolDir } from '@/lib/ingest/otel/spool';
@@ -88,6 +89,7 @@ export async function POST(req: Request) {
   return handleCoreCollectorTraces(req);
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export async function OPTIONS(_req: Request) {
   return new NextResponse(null, {
     status: 204,

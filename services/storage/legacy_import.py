@@ -28,7 +28,8 @@ def supported_legacy_models():
     from .legacy_import_semantic import SEMANTIC_MODELS
     from .legacy_generation import GENERATION_MODELS
     from .legacy_import_experiments import SUPPORTED_MODELS
-    return frozenset(CONTROL_MODELS) | TRACE_MODELS | ASSET_MODELS | TELEMETRY_MODELS | DIAGNOSIS_MODELS | SEMANTIC_MODELS | GENERATION_MODELS | SUPPORTED_MODELS
+    from .legacy_import_versions import VERSION_MODELS
+    return VERSION_MODELS | frozenset(CONTROL_MODELS) | TRACE_MODELS | ASSET_MODELS | TELEMETRY_MODELS | DIAGNOSIS_MODELS | SEMANTIC_MODELS | GENERATION_MODELS | SUPPORTED_MODELS
 
 
 def _json(value):
@@ -210,6 +211,8 @@ class LegacyImport:
         semantic = SEMANTIC_DEFINITIONS.get(row['model'][0].lower()+row['model'][1:])
         defaults = {spec.get('column', field) for field, spec in semantic['fields'].items()
             if spec['nullable'] or spec['hasDefault'] and spec['default'] not in ('$id', '$now')} if semantic else set()
+        from .legacy_plan import historical_user_defaults
+        defaults.update(historical_user_defaults(row['table'], row['columns']))
         if set(row['columns']) - expected or expected - set(row['columns']) - defaults: result.append('source_columns_differ')
         if any(not _valid_value(column, row['physical'].get(column['column'])) for column in descriptor['columns'] if column['column'] in row['physical'] or column['column'] not in defaults):
             result.append('source_scalar_type_differs')
@@ -220,6 +223,8 @@ class LegacyImport:
         from .legacy_import_diagnosis import DIAGNOSIS_MODELS, DiagnosisHistory
         from .legacy_generation import GENERATION_MODELS, GenerationHistory
         from .legacy_import_experiments import handles, ExperimentHistory
+        from .legacy_import_versions import VERSION_MODELS, VersionHistory
+        if row['model'] in VERSION_MODELS: result.extend(VersionHistory(self).issues(row))
         if row['model'] not in supported_legacy_models():
             result.append('semantic_transformer_missing')
         if handles(row):
@@ -289,6 +294,12 @@ class LegacyImport:
             token = self.actors[owner]
             if not token.startswith('api_'): raise LegacyValidationError('User migration requires an actual target API credential; old keys remain quarantined')
             data['apiKey'] = token
+            if any(field in data for field in ('passwordHash', 'passwordUpdatedAt', 'mustChangePassword', 'disabledAt')):
+                from .legacy_plan import ACCOUNT_PASSWORD_COLUMNS
+                from .web_accounts import import_password
+                import_password(con, scope.principal_id, data, _ms)
+                for field in ACCOUNT_PASSWORD_COLUMNS:
+                    data.pop(field, None)
         created = _ms(data.get('createdAt') or data.get('timestamp') or data.get('startedAt') or data.get('parsedAt') or 0)
         updated = _ms(data.get('updatedAt') or created)
         if updated < created: raise LegacyValidationError('Historical update precedes creation')
@@ -338,6 +349,8 @@ class LegacyImport:
             for relation in (row['descriptor'] or {}).get('relations', []) + (row['descriptor'] or {}).get('logical_relations', []):
                 parents.extend(target(relation['target_model'], relation['to'], [row['physical'].get(field) for field in relation['from']]))
             data = row['data']
+            if row['model'] == 'EvaluationAssetDraft':
+                parents.extend(target('EvaluationAssetVersion', ['assetId', 'version'], [data['assetId'], data['baseVersion']]))
             if row['model'] == 'Session': parents.extend(target('Execution', ['taskId'], [data['taskId']]))
             if row['model'] == 'TraceThreadEvent':
                 for field in ('executionId', 'relatedExecutionId'): parents.extend(target('Execution', ['id'], [data.get(field)]))
@@ -400,6 +413,7 @@ class LegacyImport:
         if verify_export(self.directory)['source_content_sha256'] != self.manifest['source_content_sha256']:
             raise Conflict('Frozen source export changed')
         result = {'format': VERSION, 'imported': 0, 'replayed': 0, 'pending': 0, 'blocked': 0, 'production_cutover_ready': False}
+        from .legacy_import_versions import VERSION_MODELS, VersionHistory
         for row in self._ordered():
             owner = self._owner(row)
             workspace = self.bindings[owner]['workspace_id']
@@ -424,7 +438,8 @@ class LegacyImport:
                     con.execute("UPDATE migration_checkpoints SET state='verified',etag=etag+1,updated_at_ms=? WHERE workspace_id=? AND migration_id=? AND source_table=?",
                         (self.control.clock(), workspace, migration_id, self._checkpoint_id(row)))
                 else:
-                    if experimental_history_handles(row): proof = ExperimentHistory(self).write(con, row, scope, workspace, owner)
+                    if row['model'] in VERSION_MODELS: proof = VersionHistory(self).write(con, row, workspace, scope.principal_id)
+                    elif experimental_history_handles(row): proof = ExperimentHistory(self).write(con, row, scope, workspace, owner)
                     elif row['model'] in CONTROL_MODELS: proof = self._control(con, row, scope, grant, workspace, owner)
                     elif row['model'] in {'CustomEvaluatorList', 'AgentEvalDataset'}:
                         from .legacy_import_assets import AssetHistory
@@ -472,6 +487,9 @@ class LegacyImport:
         if proof['domain'] in {'trace', 'thread', 'trace_tag'}:
             from .legacy_import_traces import TraceHistory
             return TraceHistory(self).verify(con, row, workspace, proof)
+        if proof['domain'] == 'evaluation_versions':
+            from .legacy_import_versions import VersionHistory
+            return VersionHistory(self).verify(con, row, workspace, self.bindings[self._owner(row)]['principal_id'])
         if proof['domain'] == 'asset_history':
             from .legacy_import_assets import AssetHistory
             return AssetHistory(self).verify(con, row, workspace, proof)

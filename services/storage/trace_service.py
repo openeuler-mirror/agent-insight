@@ -847,6 +847,22 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 if error:self.reply(error,{'error':'Bounded control capability JSON required'});return
                 if not verify_controller_proof(runtime.controller_key_file,'platform-control-bootstrap/v1','platform-capability','platform-capability',self.request_body_hash,self.headers.get('x-storage-controller-proof')):raise Forbidden('Verified control capability producer required')
                 self.reply(200,{'value':PlatformControls(runtime.control).capability_dispatch(value)},max_bytes=128*1024*1024);return
+            if self.command == 'POST' and pieces == ['v1', 'compat', 'web-accounts']:
+                from .controller_protocol import verify_controller_proof
+                from .platform_controls import PlatformControls
+                from .web_accounts import WebAccounts
+                value, error = self.body(max_bytes=16384)
+                if error:
+                    self.reply(error, {'error': 'Bounded account request required'})
+                    return
+                if not isinstance(value, dict):
+                    raise ValueError('Invalid account request')
+                if not verify_controller_proof(runtime.controller_key_file, 'web-accounts/v1', 'web-accounts', 'web-accounts', self.request_body_hash, self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Verified Web account controller required')
+                token = self.token() if value.get('authority') == 'admin' else None
+                result = WebAccounts(PlatformControls(runtime.control)).dispatch(value, token)
+                self.reply(200, {'value': result})
+                return
             if self.command=='POST' and pieces==['v1','compat','platform-control-bootstrap']:
                 from .controller_protocol import verify_controller_proof
                 from .platform_controls import PlatformControls

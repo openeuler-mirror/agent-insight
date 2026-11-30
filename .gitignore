@@ -148,3 +148,9 @@ generated/trace-datasets/
 # Private project storage configuration
 config/storage.local.json
 **/config/storage.local.json
+# AutoGen Trace build and validation output
+public/autogen/packages/
+scripts/autogen_trace/build/
+scripts/autogen_trace/dist/
+scripts/autogen_trace/*.egg-info/
+.tmp/

@@ -24,6 +24,8 @@ import { retryResultRow } from '@/lib/engine/experiment/run-experiment';
 import { retryBenchmarkEvaluation } from '@/lib/benchmark/evaluation-preparation-service';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { prisma } from '@/lib/storage/prisma';
+import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
+import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 
 export const dynamic = 'force-dynamic';
 

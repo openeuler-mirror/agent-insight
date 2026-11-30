@@ -19,6 +19,7 @@ import {readTraceEvidence} from '@/lib/storage-core/evidence';
 
 import { guardTraceDataset, generationErrorResponse } from '@/server/trace-datasets/http';
 import { GenerationError } from '@/lib/trace-datasets/contracts';
+import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 // 共享评测入口：把「一批已产生的 trace + 评估器」评测这件事交给实验引擎。
 // 供 skill 概览页 / 用例分析等**客户端直连**路径调用，取代直接打 /eval/trajectory/run——
 // 评测结果统一落 ExperimentEvalResult（一次调用 ↔ 一个 backing 单组实验，可复用 experimentId）。
@@ -356,6 +357,8 @@ export async function POST(req: Request):Promise<Response> {
       { status: 202 },
     );
   } catch (error) {
+    if (error instanceof GenerationError) return generationErrorResponse(error);
+    if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     return coreExperimentFailure(error);
   }
 }
