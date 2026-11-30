@@ -56,7 +56,8 @@ import { AssetVersionPicker } from '@/components/eval/AssetVersionPicker';
 import { evaluationAssetRequest, type AssetVersionView } from '@/lib/client/evaluation-assets';
 import { mergeWizardDatasetVersion, readReusableAssetVersionRefs, validateReusableTraceIds, type WizardDatasetVersionSelection, type WizardAssetVersionRefs } from '@/lib/client/wizard-asset-versions';
 import { agentAssetBusinessId } from '@/lib/evaluation-assets/identity';
-import { ReliabilityClassPicker, reliabilitySlotsPerCase, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker';
+import { ReliabilityClassPicker, reliabilityConditionLabel, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker';
+import { reliabilityClassConditions, reliabilitySlots } from '@/lib/benchmark/reliability-slots';
 import { useExecutionEnvironment, type EnvironmentSelection } from '@/lib/client/use-execution-environment';
 import {
   describeMatchResult,
@@ -700,8 +701,14 @@ export function ExperimentWizard({
   const [reliabilityMode, setReliabilityMode] = useState(false);
   const [reliabilityClasses, setReliabilityClasses] = useState<string[]>([]);
   const [reliabilitySubtypes, setReliabilitySubtypes] = useState<Record<string, string[]>>({});
-  const selectedReliabilityConditions = reliabilityClasses.flatMap(key => reliabilitySubtypes[key] ?? []);
   const [reliabilityCatalog, setReliabilityCatalog] = useState<ReliabilityCatalogView | null>(null);
+  const selectedReliabilityConditions = reliabilityCatalog?.classes
+    .filter(group => reliabilityClasses.includes(group.key))
+    .flatMap(group => reliabilityClassConditions(reliabilityCatalog.conditions, group)
+      .filter(name => (reliabilitySubtypes[group.key] ?? group.defaults).includes(name))) ?? [];
+  const reliabilityPreviewSlots = reliabilityMode && reliabilityCatalog
+    ? reliabilitySlots(reliabilityCatalog.defaults, selectedReliabilityConditions)
+    : null;
   const [reliabilityCatalogError, setReliabilityCatalogError] = useState('');
   const [groupAValue, setGroupAValue] = useState('');
   const [groupBValue, setGroupBValue] = useState('');
@@ -1593,6 +1600,9 @@ export function ExperimentWizard({
     () => Array.from((traceMode === 'generate' ? selectedGenerated : selected).values()),
     [selected, selectedGenerated, traceMode],
   );
+  const benchmarkPreviewRows = step === 3 && isBenchmarkDataset
+    ? selectedList.flatMap(item => (reliabilityPreviewSlots ?? [null]).map(slot => ({ item, slot })))
+    : [];
   const annotated = selectedList.filter((c) => !!c.referenceOutput).length;
   const capabilityCatalogAnnotated = selectedList.filter((c) => c.evaluatorContext !== null).length;
   const persistable = selectedList.filter((c) => c.datasetInput || c.referenceOutput || c.evaluatorContext).length;
@@ -2192,7 +2202,9 @@ export function ExperimentWizard({
       ? '自动配对 Trace'
       : traceMode === 'generate'
         ? isBenchmarkDataset
-          ? `${datasetSummaryName} 评测契约（内容隐藏）`
+          ? reliabilityPreviewSlots
+            ? `${datasetSummaryName} · ${selectedList.length * reliabilityPreviewSlots.length} 次运行`
+            : `${datasetSummaryName} 评测契约（内容隐藏）`
           : `数据集预期 ${annotated}/${selectedList.length}`
         : `参考 ${annotated}/${selectedList.length} · Tool/Skill 目录 ${capabilityCatalogAnnotated}/${selectedList.length}`,
     `已选 ${selectedEvaluators.size} 个`,
@@ -2780,9 +2792,9 @@ export function ExperimentWizard({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{ fontSize: 12, fontWeight: 700 }}>数据集 Case</div>
                 {!isBenchmarkDataset && <span style={{ flex: 1 }} />}
-                {reliabilityMode && reliabilityCatalog && (
+                {reliabilityPreviewSlots && (
                   <span style={{ fontSize: 12, color: 'var(--foreground-secondary)' }}>
-                    可靠性评测：{selectedGenerated.size} 题 × {reliabilitySlotsPerCase(reliabilityCatalog, selectedReliabilityConditions)} = {selectedGenerated.size * reliabilitySlotsPerCase(reliabilityCatalog, selectedReliabilityConditions)} 次运行
+                    可靠性评测：{selectedGenerated.size} 题 × {reliabilityPreviewSlots.length} = {selectedGenerated.size * reliabilityPreviewSlots.length} 次运行
                   </span>
                 )}
                 <span style={{ fontSize: 11.5, color: isBenchmarkDataset ? BTN_GHOST.color : 'var(--foreground-muted)' }}>
@@ -3404,7 +3416,12 @@ export function ExperimentWizard({
         {step === 3 && expType === 'single' && traceMode === 'generate' && isBenchmarkDataset && (
           <div style={PANEL}>
             <div style={PANEL_B}>
-              <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>确认评测契约</div>
+              <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 4 }}>
+                {reliabilityPreviewSlots ? '确认待运行 Case' : '确认评测契约'}
+              </div>
+              {reliabilityPreviewSlots && <div style={{ fontSize: 12, marginBottom: 8 }}>
+                {selectedList.length} 道题 · 共 {benchmarkPreviewRows.length} 次运行
+              </div>}
               <div style={{ fontSize: 12, color: 'var(--foreground-secondary)', marginBottom: 12, lineHeight: 1.6 }}>
                 {benchmarkReferencePanel.description}
               </div>
@@ -3430,11 +3447,15 @@ export function ExperimentWizard({
                         {column.label}
                       </th>
                     ))}
+                    {reliabilityPreviewSlots && <>
+                      <th style={STICKY_TH}>运行条件</th>
+                      <th style={STICKY_TH}>第几次</th>
+                    </>}
                     <th style={STICKY_TH}>参考契约</th>
                   </tr></thead>
                   <tbody>
-                    {selectedList.map((item) => (
-                      <tr key={item.executionId}>
+                    {benchmarkPreviewRows.map(({ item, slot }) => (
+                      <tr key={slot ? `${item.executionId}:${slot.condition}:${slot.repeat}` : item.executionId}>
                         {benchmarkReferencePanel.columns.map((column) => {
                           const value = benchmarkPresentationText(
                             benchmarkPresentationValue(item, column.path),
@@ -3459,6 +3480,10 @@ export function ExperimentWizard({
                             </td>
                           );
                         })}
+                        {slot && <>
+                          <td style={TD}>{reliabilityConditionLabel(slot.condition)}</td>
+                          <td style={TD}>{slot.repeat}</td>
+                        </>}
                         <td style={TD}><span style={{ ...CHIP, color: 'var(--success)', background: 'var(--success-subtle)' }}>已内置 · 内容隐藏</span></td>
                       </tr>
                     ))}

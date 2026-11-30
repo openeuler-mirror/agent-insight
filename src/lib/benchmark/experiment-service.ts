@@ -30,8 +30,9 @@ import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
 import { platformBenchmarkConfig } from './project-config'
 import {
-  freezeReliabilityConfig, loadReliabilityCatalog, readTaskBudgets, reliabilityMinimumTimeout, reliabilitySlots, type ReliabilitySlot,
+  freezeReliabilityConfig, loadReliabilityCatalog, readTaskBudgets, reliabilityMinimumTimeout,
 } from './reliability-catalog'
+import { reliabilitySlots, type ReliabilitySlot } from './reliability-slots'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
 
@@ -200,7 +201,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
       throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测当前只支持本机 OpenCode', 400)
     }
     reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes, request.conditions)
-    slots = reliabilitySlots(reliability)
+    slots = reliabilitySlots(reliability, Object.keys(reliability.conditions))
     // 平台上限掐断整个 trial；不足时 Agent 超时或评分未完成就会被作废，无法按“计入的错误”统计。
     const byVersion = new Map<string, string[]>()
     for (const row of cases) {

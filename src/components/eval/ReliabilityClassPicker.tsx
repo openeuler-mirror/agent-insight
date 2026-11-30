@@ -4,6 +4,7 @@
 
 import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { reliabilityClassConditions } from '@/lib/benchmark/reliability-slots';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export type ReliabilityCatalogView = {
@@ -37,9 +38,10 @@ const SUBTYPE_LABELS: Partial<Record<string, string>> = {
   unavailable: '服务不可用',
 };
 
-/** 每道题的运行次数包括正常对照和每个已选小类的重复。 */
-export function reliabilitySlotsPerCase(catalog: ReliabilityCatalogView, selectedConditions: string[]) {
-  return catalog.defaults.baselineRepeats + selectedConditions.length * catalog.defaults.perturbedRepeats;
+/** 返回向导中用于下拉选项和待运行清单的条件名称。 */
+export function reliabilityConditionLabel(condition: string): string {
+  if (condition === 'normal') return '正常对照';
+  return SUBTYPE_LABELS[condition] ?? condition;
 }
 
 export function ReliabilityClassPicker({ catalog, error, selected, onChange, selectedSubtypes, onSubtypesChange }: {
@@ -66,7 +68,7 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
         const checked = selected.includes(item.key);
         const last = checked && selected.length === 1;
         const subtypes = selectedSubtypes[item.key] ?? item.defaults;
-        const options = catalog.conditions.filter(condition => condition.class === item.key);
+        const options = reliabilityClassConditions(catalog.conditions, item);
         return (
           <div key={item.key} className="flex flex-wrap items-start justify-between gap-2">
             <label className="flex flex-1 items-start gap-2" style={{ cursor: last ? 'not-allowed' : 'pointer' }}>
@@ -92,7 +94,7 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="end" aria-label={label + '小类'} className="max-h-64 w-52 overflow-auto p-2 text-sm">
-                {options.map(({ name }) => {
+                {options.map((name) => {
                   const chosen = subtypes.includes(name);
                   const only = chosen && subtypes.length === 1;
                   return (
@@ -104,7 +106,7 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
                         title={only ? '至少保留一个小类' : undefined}
                         onChange={() => onSubtypesChange(item.key, chosen ? subtypes.filter(value => value !== name) : [...subtypes, name])}
                       />
-                      {SUBTYPE_LABELS[name] ?? name}
+                      {reliabilityConditionLabel(name)}
                     </label>
                   );
                 })}

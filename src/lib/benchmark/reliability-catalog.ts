@@ -7,6 +7,7 @@
 import type { FrozenReliabilityConfig, ReliabilityClass } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { harborCommand } from './harbor-command'
+import { reliabilityClassConditions } from './reliability-slots'
 
 export type ReliabilityCatalog = {
   version: string
@@ -60,7 +61,7 @@ export function freezeReliabilityConfig(catalog: ReliabilityCatalog, classes: un
     }
     const chosen = new Set(subtypes)
     for (const item of selected) {
-      const names = [...new Set([...item.defaults, ...available.keys()])]
+      const names = reliabilityClassConditions(catalog.conditions, item)
         .filter(name => chosen.has(name) && available.get(name) === item.key)
       if (!names.length) {
         throw new BenchmarkProtocolError('RELIABILITY_CONDITION_INVALID', '每个已启用的扰动大类至少选择一个小类', 400)
@@ -110,17 +111,4 @@ export function readTaskBudgets(datasetVersion: string, tasks: string[]): Promis
 export function reliabilityMinimumTimeout(budgets: Record<string, TaskBudget>): number {
   const longest = Math.max(0, ...Object.values(budgets).map(budget => (budget.agent ?? 0) + budget.verifier))
   return Math.ceil(longest + RELIABILITY_PREPARATION_SECONDS)
-}
-
-/** 一个运行槽位：数据集用例 × 条件 × 第几次重复。 */
-export type ReliabilitySlot = { condition: string; repeat: number }
-
-/** 每道题的槽位，顺序为：正常各次，再按冻结的大类与小类顺序。 */
-export function reliabilitySlots(config: FrozenReliabilityConfig): ReliabilitySlot[] {
-  const slots: ReliabilitySlot[] = []
-  for (let repeat = 1; repeat <= config.baselineRepeats; repeat++) slots.push({ condition: 'normal', repeat })
-  for (const condition of Object.keys(config.conditions)) {
-    for (let repeat = 1; repeat <= config.perturbedRepeats; repeat++) slots.push({ condition, repeat })
-  }
-  return slots
 }

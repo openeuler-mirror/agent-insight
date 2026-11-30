@@ -9,7 +9,8 @@ import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { ReliabilityClassPicker, reliabilitySlotsPerCase, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
+import { ReliabilityClassPicker, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
+import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
 import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
 import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
 import type { FrozenReliabilityConfig } from '../packages/benchmark-protocol/src/contracts'
@@ -29,8 +30,10 @@ const picker = (selected: string[], extra: Partial<Parameters<typeof Reliability
   }))
 
 test('each task runs two normal slots plus one for each selected subtype', () => {
-  assert.equal(reliabilitySlotsPerCase(catalog, ['tool-timeout', 'empty-result', 'text-envelope', 'line-numbers']), 6)
-  assert.equal(reliabilitySlotsPerCase(catalog, ['tool-timeout']), 3)
+  assert.deepEqual(reliabilitySlots(catalog.defaults, ['tool-timeout', 'empty-result', 'text-envelope', 'line-numbers']),
+    ['normal', 'normal', 'tool-timeout', 'empty-result', 'text-envelope', 'line-numbers']
+      .map((condition, i) => ({ condition, repeat: i === 1 ? 2 : 1 })))
+  assert.equal(reliabilitySlots(catalog.defaults, ['tool-timeout']).length, 3)
 })
 
 test('the class picker starts with every class and keeps the last one selected', () => {
