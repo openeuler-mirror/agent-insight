@@ -71,7 +71,7 @@ The submission adds `submission/reliability/` with `hooks.jsonl`, `reliability-h
 - **Receive**: evidence is stored in `BenchmarkCaseRun.reliabilityEvidenceJson`, and `summary.json` and `hooks.jsonl` are registered as `kind = reliability` evidence.
 - **Query**: `GET /api/benchmark/v1/experiments/{id}` and the experiment detail API return the `reliability` metric summary with each row's condition and evidence, and accept `condition` and `class` filters. `GET /api/benchmark/reliability/catalog` returns the catalog.
 
-**Agent output**: OpenCode submissions carry `submission/agent/opencode.txt`, OpenCode's full JSON output, registered as `kind = agent` evidence. Output over 4 MiB keeps only its last complete lines, as `opencode.tail.txt`. `receive` accepts only these two names. When OpenCode exits with a non-zero code, the error message starts with the type and message of the last `error` event it printed.
+**Agent output**: OpenCode submissions carry `submission/agent/opencode.txt` (OpenCode's full JSON output) and `submission/agent/opencode-server.log` (OpenCode's own log, copied out of the sandbox session's data directory after the run without changing OpenCode's exit code), both registered as `kind = agent` evidence. The client replaces values of environment variables whose names contain KEY, TOKEN, SECRET or PASSWORD with `[REDACTED]`. A file over 4 MiB keeps only its last complete lines, as `opencode.tail.txt` or `opencode-server.tail.log`. `receive` accepts only these four names. When OpenCode exits with a non-zero code, the error message starts with the type and message of the last `error` event it printed.
 
 ### Harbor Benchmark traces
 

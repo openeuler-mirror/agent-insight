@@ -81,7 +81,7 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 - **接收**：证据写入 `BenchmarkCaseRun.reliabilityEvidenceJson`，`summary.json` 和 `hooks.jsonl` 登记为 `kind = reliability` 的评分证据。
 - **查询**：`GET /api/benchmark/v1/experiments/{id}` 和实验详情接口都返回 `reliability` 指标摘要以及每行的条件与证据，并支持 `condition`、`class` 筛选。`GET /api/benchmark/reliability/catalog` 返回扰动目录。指标口径见[平台侧设计](../../../../design/reliability/agent-ras/harbor-reliability-platform/phase1-requirements-analysis.md)。
 
-**Agent 原始输出**：OpenCode 运行的提交物带 `submission/agent/opencode.txt`，即 OpenCode 的完整 JSON 输出，登记为 `kind = agent` 的评分证据。超过 4 MiB 时只保留末尾的完整行，文件名为 `opencode.tail.txt`。`receive` 只接受这两个文件名。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 `error` 事件的类型和原因。
+**Agent 原始输出**：OpenCode 运行的提交物带 `submission/agent/opencode.txt`（OpenCode 的完整 JSON 输出）和 `submission/agent/opencode-server.log`（OpenCode 自身日志，作答结束后从沙箱会话的数据目录复制出来，复制不改变 OpenCode 的退出码），均登记为 `kind = agent` 的评分证据。客户端收入时把名称含 KEY、TOKEN、SECRET、PASSWORD 的环境变量值替换为 `[REDACTED]`。超过 4 MiB 时只保留末尾的完整行，文件名分别为 `opencode.tail.txt`、`opencode-server.tail.log`。`receive` 只接受这四个文件名。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 `error` 事件的类型和原因。
 
 ### Harbor Benchmark 链路跟踪
 

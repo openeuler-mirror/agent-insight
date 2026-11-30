@@ -28,11 +28,11 @@ type EvaluationFailure = { code: string; message: string }
 /** 接收结果：分数或失败；可靠性评测另带客户端回传的证据摘要。 */
 type TrialGrade = ({ rewards: Record<string, number> } | { failure: EvaluationFailure }) & { reliabilityEvidence?: unknown }
 
-// 接收后登记为评测证据的提交物目录：Verifier 输出、Agent 原始输出（opencode.txt，过大时为只保留末尾的
-// opencode.tail.txt），以及可靠性评测的证据（hooks.jsonl、summary.json）。
+// 接收后登记为评测证据的提交物目录：Verifier 输出、Agent 原始输出与 OpenCode 自身日志（opencode.txt、opencode-server.log，过大时为只保留末尾的
+// *.tail.*），以及可靠性评测的证据（hooks.jsonl、summary.json）。
 const EVIDENCE_FOLDERS = [
   { folder: 'verifier', kind: 'verifier', files: null },
-  { folder: 'agent', kind: 'agent', files: new Set(['opencode.txt', 'opencode.tail.txt']) },
+  { folder: 'agent', kind: 'agent', files: new Set(['opencode.txt', 'opencode.tail.txt', 'opencode-server.log', 'opencode-server.tail.log']) },
   { folder: 'reliability', kind: 'reliability', files: new Set(['summary.json', 'hooks.jsonl']) },
 ] as const
 

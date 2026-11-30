@@ -11,6 +11,9 @@ from harbor.models.model_api_format import ModelApiFormat
 from harness_cache import OPENCODE_V2_AGENT, OPENCODE_V2_VERSION
 from opencode_profile import PROFILE_MOUNT, resolve_command_prompt
 
+# OpenCode's own log, copied out of the per-session data directory after each run.
+SERVER_LOG_FILENAME = "opencode-server.log"
+
 
 class OpenCodeV2(OpenCode):
     executable = "opencode"
@@ -130,14 +133,20 @@ class OpenCodeV2(OpenCode):
 
     async def _run_cli(self, environment, instruction, model, env, agent=None, prefix=""):
         output = self.environment_logs_dir / self._OUTPUT_FILENAME
+        server_log = self.environment_logs_dir / SERVER_LOG_FILENAME
         argv = [self.executable, "run", "--standalone", "--format", "json", "--auto", "--model", model]
         if agent:
             argv.extend(["--agent", agent])
         argv.extend(["--", instruction])
+        # OpenCode writes its own log under the session's data directory, which is discarded with the
+        # sandbox; keep a copy beside the output so a non-zero exit can be explained, then keep the exit code.
+        keep_log = (f'status=$?; cp "${{XDG_DATA_HOME:-$HOME/.local/share}}/opencode/log/opencode.log" '
+                    f'{shlex.quote(str(server_log))} 2>/dev/null; exit $status')
         try:
             result = await self.exec_as_agent(
                 environment,
-                command=f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}",
+                command=(f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}; "
+                         f"{keep_log}"),
                 env=env,
                 cwd=environment.task_env_config.workdir if agent else None,
             )

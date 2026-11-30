@@ -191,6 +191,7 @@ test('received evidence is stored on the run and the result lists every slot wit
     const output = path.join(folder, '..', 'agent')
     fs.mkdirSync(output)
     fs.writeFileSync(path.join(output, 'opencode.txt'), '{"type":"step_start"}\n')
+    fs.writeFileSync(path.join(output, 'opencode-server.log'), 'level=INFO message="shutdown started"\n')
     fs.writeFileSync(path.join(output, 'other.txt'), 'ignored')
     const evidence = condition === 'empty-result' ? evidenceFor(condition, { applied: 0, strict: false }) : evidenceFor(condition)
     await persistTrialResult(evaluationId, { rewards: { reward: condition === 'tool-timeout' ? 0 : 1 }, reliabilityEvidence: evidence })
@@ -201,7 +202,8 @@ test('received evidence is stored on the run and the result lists every slot wit
   assert.deepEqual(artifacts.filter((item: { kind: string }) => item.kind === 'reliability').map((item: { name: string }) => item.name).sort(),
     ['reliability-hooks.jsonl', 'reliability-summary.json'])
   assert.deepEqual(artifacts.filter((item: { kind: string }) => item.kind === 'agent')
-    .map((item: { name: string; mediaType: string }) => [item.name, item.mediaType]), [['agent-opencode.txt', 'text/plain']])
+    .map((item: { name: string; mediaType: string }) => [item.name, item.mediaType]).sort(),
+  [['agent-opencode-server.log', 'text/plain'], ['agent-opencode.txt', 'text/plain']])
 
   const result = await getBenchmarkExperimentResult({ experimentId: created.id, user, page: 1, pageSize: 20 })
   assert.equal(result.cases.length, 4)

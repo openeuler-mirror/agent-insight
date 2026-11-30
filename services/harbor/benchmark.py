@@ -467,7 +467,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     trajectory = trial / "agent/trajectory.json"
     if trajectory.is_file() and not trajectory.is_symlink():
         shutil.copy2(trajectory, archive / "trajectory.json")
-    keep_agent_output(trial / "agent", archive / "agent")
+    keep_agent_output(trial / "agent", archive / "agent", secrets=secret_values(os.environ, model_env))
     if reliability is not None:
         evidence = archive / "reliability"
         evidence.mkdir()
@@ -506,33 +506,46 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     return receipt
 
 
-AGENT_OUTPUT = "opencode.txt"
-AGENT_OUTPUT_TAIL = "opencode.tail.txt"
+# Agent files kept in the submission, each with the name used when only its tail is kept:
+# OpenCode's JSON output, and OpenCode's own log copied out of the sandbox session.
+AGENT_FILES = {"opencode.txt": "opencode.tail.txt", "opencode-server.log": "opencode-server.tail.log"}
 AGENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)
 
 
-def keep_agent_output(agent_dir, destination, limit=AGENT_OUTPUT_LIMIT):
-    """Copy the agent's raw JSON output into the submission, so a failure can be read afterwards.
+def secret_values(*environments):
+    """Values of credential-like variables (name has KEY/TOKEN/SECRET/PASSWORD, 8+ characters)."""
+    return sorted({value for env in environments for name, value in (env or {}).items()
+                   if SECRET_NAME.search(name) and isinstance(value, str) and len(value) >= 8}, key=len, reverse=True)
 
-    Harbor keeps only the head and tail of a failed command's output. Up to ``limit`` bytes the
-    file is kept whole as ``opencode.txt``; a larger file keeps its last complete lines within the
-    limit as ``opencode.tail.txt``, the name saying it is a tail. Nothing is written without output.
+
+def keep_agent_output(agent_dir, destination, limit=AGENT_OUTPUT_LIMIT, secrets=()):
+    """Copy the agent's raw output and log into the submission, so a failure can be read afterwards.
+
+    Harbor keeps only the head and tail of a failed command's output, and OpenCode's own log is
+    discarded with the sandbox. Each file in ``AGENT_FILES`` is kept whole up to ``limit`` bytes; a
+    larger file keeps its last complete lines within the limit under its tail name. Every value in
+    ``secrets`` is replaced with ``[REDACTED]``. Returns the written paths; missing files are skipped.
     """
-    source = Path(agent_dir) / AGENT_OUTPUT
-    if not source.is_file() or source.is_symlink():
-        return None
-    destination = Path(destination)
-    destination.mkdir(exist_ok=True)
-    size = source.stat().st_size
-    if size <= limit:
-        shutil.copy2(source, destination / AGENT_OUTPUT)
-        return destination / AGENT_OUTPUT
-    with source.open("rb") as handle:
-        handle.seek(size - limit)
-        tail = handle.read()
-    target = destination / AGENT_OUTPUT_TAIL
-    target.write_bytes(tail[tail.find(b"\n") + 1:])
-    return target
+    written = []
+    for name, tail_name in AGENT_FILES.items():
+        source = Path(agent_dir) / name
+        if not source.is_file() or source.is_symlink():
+            continue
+        size = source.stat().st_size
+        with source.open("rb") as handle:
+            handle.seek(max(0, size - limit))
+            content = handle.read()
+        for secret in secrets:
+            content = content.replace(secret.encode(), b"[REDACTED]")
+        if size > limit:
+            content = content[content.find(b"\n") + 1:]
+        destination = Path(destination)
+        destination.mkdir(exist_ok=True)
+        target = destination / (name if size <= limit else tail_name)
+        target.write_bytes(content)
+        written.append(target)
+    return written
 
 
 def matches_agent(result, request):
@@ -630,7 +643,7 @@ def receive(store, run_id, client_run):
             raise ValueError("Unexpected source trial file")
         output = archive / "agent"
         if output.exists() and (output.is_symlink() or not output.is_dir() or any(
-                p.name not in {AGENT_OUTPUT, AGENT_OUTPUT_TAIL} or p.is_symlink() or not p.is_file() for p in output.iterdir())):
+                p.name not in {*AGENT_FILES, *AGENT_FILES.values()} or p.is_symlink() or not p.is_file() for p in output.iterdir())):
             raise ValueError("Unexpected agent output file")
         if (result["id"] != receipt["trialId"] or result["task_name"] != request["taskId"]
                 or not matches_agent(result, request)

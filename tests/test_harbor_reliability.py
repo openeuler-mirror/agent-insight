@@ -134,6 +134,45 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
                 trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
                 self.assertEqual([step.message for step in trajectory.steps if not step.tool_calls], expected[name])
 
+    def test_the_run_keeps_opencode_log_and_its_exit_code(self):
+        try:
+            from harbor.agents.installed.base import NonZeroAgentExitCodeError
+            from opencode_v2 import OpenCodeV2
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = root / "opencode"
+            fake.write_text('#!/bin/bash\nmkdir -p "$XDG_DATA_HOME/opencode/log"\n'
+                            'echo "shutdown started" > "$XDG_DATA_HOME/opencode/log/opencode.log"\n'
+                            "echo '{\"type\":\"text\"}'\nexit ${FAKE_EXIT:-0}\n")
+            fake.chmod(0o755)
+            (root / "logs").mkdir()
+
+            async def exec_as_agent(environment, command, env=None, cwd=None):
+                done = subprocess.run(["bash", "-c", command], capture_output=True, text=True,
+                                      env={"PATH": "/usr/bin:/bin", **env})
+                if done.returncode:
+                    raise NonZeroAgentExitCodeError(f"Command failed (exit {done.returncode})")
+                return SimpleNamespace(stdout=done.stdout, return_code=done.returncode)
+
+            agent = OpenCodeV2(logs_dir=root / "host", model_name="lab/m")
+            agent.executable = str(fake)
+            agent.exec_as_agent = exec_as_agent
+            agent.environment_logs_dir = root / "logs"
+            prefix = f"export XDG_DATA_HOME={root / 'data'}; "
+            for code in ("0", "1"):
+                with self.subTest(exit=code):
+                    run = agent._run_cli(SimpleNamespace(), "task", "lab/m", {"FAKE_EXIT": code}, prefix=prefix)
+                    if code == "0":
+                        asyncio.run(run)
+                    else:
+                        with self.assertRaisesRegex(NonZeroAgentExitCodeError, r"exit 1\)"):
+                            asyncio.run(run)
+                    log = root / "logs" / "opencode-server.log"
+                    self.assertEqual(log.read_text(), "shutdown started\n")
+                    log.unlink()
+
     def test_a_failed_run_reports_the_error_opencode_wrote(self):
         try:
             from harbor.agents.installed.base import NetworkConnectionError
