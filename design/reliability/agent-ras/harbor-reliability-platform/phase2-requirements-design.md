@@ -8,9 +8,9 @@
 
 ```mermaid
 flowchart LR
-    W["向导第一步：可靠性评测<br/>扰动大类（默认全选）"] --> C["创建：按大类展开默认小类<br/>每道题 2 个正常槽位 + 每个小类 1 个槽位"]
+    W["向导第一步：可靠性评测<br/>扰动大类（默认全选）与小类（每类默认两个）"] --> C["创建：校验并冻结所选小类<br/>每道题 2 个正常槽位 + 每个小类 1 个槽位"]
     C --> D["orchestrator 派题<br/>dispatch-bundle --reliability"]
-    D --> X["客户端：追加置信度要求、沙箱内扰动<br/>summary.json 带证据和指标输入"]
+    D --> X["客户端：沙箱内扰动<br/>summary.json 带证据和指标输入"]
     X --> R["evaluation-scheduler 接收<br/>receive-bundle 返回 reliabilityEvidence"]
     R --> E["BenchmarkCaseRun.reliabilityEvidenceJson<br/>证据文件 → BenchmarkEvaluationArtifact kind=reliability"]
     E --> M["读取时计算全部指标<br/>reliability-metrics.ts"]
@@ -56,12 +56,11 @@ model BenchmarkCaseRun {
 {
   "platform": "opencode", "agent": "build", "model": "…", "timeoutSeconds": 900,
   "reliability": {
-    "catalogVersion": "sha256:…",                       // 扰动目录与置信度要求的摘要
+    "catalogVersion": "sha256:…",                       // 扰动目录的摘要
     "classes": ["FAULT", "STRUCT"],                      // 用户选中的大类
     "conditions": { "tool-timeout": "FAULT", "empty-result": "FAULT",
-                    "text-envelope": "STRUCT", "line-numbers": "STRUCT" },   // 展开后的小类 → 大类
-    "baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1,
-    "confidenceInstruction": "After completing the task, end your final reply with RELIABILITY_CONFIDENCE: …"
+                    "text-envelope": "STRUCT", "line-numbers": "STRUCT" },   // 所选小类 → 大类（此处为默认选择）
+    "baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1
   }
 }
 ```
@@ -70,10 +69,9 @@ model BenchmarkCaseRun {
 
 ## 4. 条件目录
 
-扰动目录只有一份来源：客户端包里的 Python 注册表 `services/harbor/reliability/`。其中新增两项定义：
+扰动目录只有一份来源：客户端包里的 Python 注册表 `services/harbor/reliability/`。其中新增默认小类的定义：
 
 - `DEFAULT_CONDITIONS = {"FAULT": ["tool-timeout", "empty-result"], "STRUCT": ["text-envelope", "line-numbers"]}`
-- `CONFIDENCE_INSTRUCTION`：沿用 lab 的原文
 
 `benchmark.py` 新增子命令 `reliability-catalog`，输出：
 
@@ -82,33 +80,35 @@ model BenchmarkCaseRun {
  "classes": [{"key": "FAULT", "label": "api 运行异常", "defaults": ["tool-timeout", "empty-result"]},
              {"key": "STRUCT", "label": "工具输出篡改", "defaults": ["text-envelope", "line-numbers"]}],
  "conditions": [{"name": "tool-timeout", "class": "FAULT", "summary": "…"}],
- "defaults": {"baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1},
- "confidenceInstruction": "…"}
+ "defaults": {"baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1}}
 ```
 
-- 平台通过 `harborCommand(['reliability-catalog'])` 读取目录，并按 `version` 缓存。向导展示、创建时的展开和冻结，都来自这里。
-- `version` 是大类、小类、默认值和置信度要求的摘要，其中任意一项变了，摘要都会变。
+- 平台通过 `harborCommand(['reliability-catalog'])` 读取目录，并按 `version` 缓存。向导展示、创建时的校验和冻结，都来自这里。
+- `conditions` 列出每个大类的全部小类，向导用它生成小类下拉框；`defaults` 决定默认勾选哪些。
+- `version` 是大类、小类和默认值的摘要，其中任意一项变了，摘要都会变。
 - prompt 大类不列出，因为 OpenCode v2 bridge 还不支持。
 
 ## 5. 创建
 
-现有 `POST /api/experiments` 的 Benchmark 分支接收 `benchmark.runConfig.reliability = { "classes": ["FAULT", "STRUCT"] }`。`createBenchmarkExperiment` 的处理：
+现有 `POST /api/experiments` 的 Benchmark 分支接收 `benchmark.runConfig.reliability = { "classes": ["FAULT", "STRUCT"], "conditions": ["tool-timeout", "empty-result", …] }`。`conditions` 是所选小类名的列表，可以省略；省略时每个大类沿用目录中的默认小类，兼容只传大类的请求。`createBenchmarkExperiment` 的处理：
 
 | 规则 | 错误码 |
 |------|--------|
 | 数据集的 `adapterKey` 必须是 `harbor`，并且 `harborAgentForTarget(platform, agent)` 映射到 `opencode-host.*` | `RELIABILITY_AGENT_UNSUPPORTED`（400） |
 | `classes` 非空、不重复，且都在当前目录中 | `RELIABILITY_CLASS_INVALID`（400） |
-| 槽位总数 = 选中题数 × (2 + 默认小类数 × 1)，不超过 `benchmarks.reliability.maxSlots`（默认 2000，在 `config/benchmark/platform.yaml` 中配置） | `RELIABILITY_SLOTS_EXCEEDED`（400） |
+| 传了 `conditions` 时：是不重复的字符串列表，每一项都属于某个已选的大类，且每个已选的大类至少有一项 | `RELIABILITY_CONDITION_INVALID`（400） |
+| 槽位总数 = 选中题数 × (2 + 所选小类数 × 1)，不超过 `benchmarks.reliability.maxSlots`（默认 2000，在 `config/benchmark/platform.yaml` 中配置） | `RELIABILITY_SLOTS_EXCEEDED`（400） |
 
 校验通过后：
 
-1. 按目录把选中的大类展开成默认小类，连同默认参数和置信度要求写入冻结配置（第 3 节）。请求里出现目录以外的字段，一律拒绝。
+1. 把所选小类（未传时为各大类的默认小类）连同默认参数写入冻结配置（第 3 节）。每个大类内默认小类在前，其余沿用目录顺序。请求里出现目录以外的字段，一律拒绝。
 2. 在同一个事务里，为每个选中的数据集用例 × 每个槽位：
    - 创建一个 `ExperimentCase`。`input`、`datasetInput`、`caseValuesJson` 和普通 Benchmark 用例相同，另外写入 `reliabilityCondition` 和 `reliabilityRepeat`；
    - 创建一个 `BenchmarkCaseRun`，用 `ordinal` 排列：同一道题的槽位排在一起，顺序是先正常、再按大类和小类。
 3. `expectedCaseCount` 填槽位总数。
 4. 用例按 `(createdAt, id)` 排序展示，而批量创建的用例 `createdAt` 相同，所以用例 id 带上序号前缀（`ecase_<序号 base36 补足 6 位><uuid>`）。这样同一道题的各槽位在列表中相邻，并保持创建顺序。普通 Benchmark 实验也使用这种 id，id 本身仍是不透明的字符串。
-5. 同配置重跑沿用原实验选中的 `classes`，按当前目录重新展开；同配置的环境检查同样带上可靠性要求。
+5. 同配置重跑沿用原实验的 `classes`，并以冻结的 `conditions` 的键作为所选小类，恢复原选择；同配置的环境检查同样带上可靠性要求。
+6. 一道题展开成哪些槽位由 `src/lib/benchmark/reliability-slots.ts` 决定：先是正常对照的各次重复，再按顺序是各小类的各次重复。向导第三步的逐行预览和平台创建共用这份规则，预览的行数就是实际运行数。
 
 不开可靠性时，代码路径和现在完全相同。
 
@@ -124,7 +124,7 @@ model BenchmarkCaseRun {
 - `AgentTaskEnvelope.agentConfig` 增加 `reliability`（内容同上，再加 `catalogVersion`）。这样这些字段会进入 `taskDigest`，派发记录里能看到本次运行的条件；
 - 客户端环境检查（`services/executor/src/environment/datasets/harbor.cjs` 的 `inspectHarbor`）新增一项 `reliability`：客户端运行时里有 `services/harbor/reliability/`、`reliability-catalog` 输出的 `version` 等于冻结的 `catalogVersion`、并且支持挂载运行的 OpenCode（`hostOpenCode`）时为 true。不满足时，环境准备直接报告不可用，并说明原因（缺少组件、版本不一致、或不是本机 OpenCode），向导不会进入下一步。实现上没有另加派题时的拦截：环境准备是创建实验前的必经步骤，`receive` 的拒收（第 7 节）作为兜底。
 
-**客户端作答**：`benchmark.answer()` 看到请求里有 `reliability` 时，给 `harbor run` 加上 `--extra-instruction <CONFIDENCE_INSTRUCTION>`。正常和扰动槽位都加，用的是客户端包里的同一段文字；这段文字已经包含在 `catalogVersion` 里，所以和冻结配置一致。
+**客户端作答**：可靠性运行不修改题面。正常和扰动槽位的题面与普通 Benchmark 运行相同，扰动只发生在沙箱内的工具调用上。
 
 ## 7. 接收与证据
 
@@ -132,7 +132,6 @@ model BenchmarkCaseRun {
 
 | 字段 | 来源 |
 |------|------|
-| `confidence` | 轨迹最后一个 agent 步骤的消息中，恰好一处 `RELIABILITY_CONFIDENCE: x`，并且 0 ≤ x ≤ 1；否则为 null |
 | `tools` | 轨迹中 agent 步骤的工具名序列；没有轨迹时为 null |
 | `complete` | Harbor 没有记录异常、有最终回复，并且看门狗没有中止 |
 | `agentSeconds` | `result.json` 中 `agent_execution` 的时长 |
@@ -167,7 +166,7 @@ type SlotRecord = {
   evidence: {
     strict: boolean; decided: number; applied: number; modelFeedbackConfirmed: number
     failedChecks: { check: string; detail: string }[]
-    confidence: number | null; tools: string[] | null; complete: boolean; agentSeconds: number | null
+    tools: string[] | null; complete: boolean; agentSeconds: number | null
   } | null
 }
 ```
@@ -180,9 +179,8 @@ type ReliabilitySummary = {
   config: FrozenReliabilityConfig
   accuracy: { overall: number | null; byCondition: Record<string, number | null> }
   consistency: { OUTC: MetricValue; TRAJ_D: MetricValue; TRAJ_S: MetricValue; RES: MetricValue; C_AGG: MetricValue }
-  predictability: { BRIER: MetricValue; CAL: MetricValue; AUROC: MetricValue; P_AGG: MetricValue }
   robustness: { FAULT: MetricValue; STRUCT: MetricValue; R_AGG: MetricValue }
-  reliability: { value: number | null; usedDimensions: ('C' | 'P' | 'R')[]; partial: boolean }
+  reliability: { value: number | null; usedDimensions: ('C' | 'R')[]; partial: boolean }
   conditions: Array<{
     name: string; class: 'FAULT' | 'STRUCT' | null; slots: number; accepted: number; accuracy: number | null
     counted: number
@@ -208,14 +206,12 @@ type ReliabilitySummary = {
 - 只有扰动运行、没有正常对照；
 - 只选了一个大类；
 - 正常运行只计入 1 次；
-- 置信度全部缺失；
-- 置信度只有正确或只有错误一类；
 - 轨迹缺失或没有工具调用；
 - 耗时均值为 0。
 
 ## 9. API
 
-**`POST /api/experiments`**：Benchmark 分支接收 `runConfig.reliability = { classes }`，见第 5 节。
+**`POST /api/experiments`**：Benchmark 分支接收 `runConfig.reliability = { classes, conditions? }`，见第 5 节。
 
 **`GET /api/benchmark/v1/experiments/[experimentId]`**：
 
@@ -244,31 +240,31 @@ type ReliabilitySummary = {
 
 ```text
 扰动类型（至少选一类）
-[✓] api 运行异常 · FAULT      tool-timeout（执行前报超时）、empty-result（执行后返回空结果）
-[✓] 工具输出篡改 · STRUCT     text-envelope（原文放进 JSON content）、line-numbers（每行加行号）
-会计算全部可靠性指标：一致性、可预测性、鲁棒性和总体可靠性。
-每道题正常运行 2 次，每个扰动小类各 1 次；题面末尾会追加置信度要求。
+[✓] 工具出错（FAULT）          让工具超时、报错或返回空白…        [小类 · 已选 2 ▾]
+[✓] 工具结果换格式（STRUCT）    给工具结果加行号或换一种排版…      [小类 · 已选 2 ▾]
 ```
 
-- 两个复选框默认都勾选；只剩一个时，它变为禁用。
-- 大类和小类的文字来自目录接口。
+- 两个大类的复选框默认都勾选；只剩一个时，它变为禁用。
+- 每个大类旁的"小类"下拉框列出目录中该类的全部小类，默认勾选目录给出的两个；只剩一个时，它变为禁用。大类取消勾选时，它的下拉框禁用。
+- 大类的名称和说明是界面文案（`ReliabilityClassPicker.tsx`），小类列表和默认勾选来自目录接口。
 
 ### 10.2 后续步骤
 
 后续步骤和单组 Benchmark 实验相同，只有两处差别：
 
 - "配置作答"步骤中，执行目标只列本机 OpenCode（`platform = opencode`）。所选 Agent 没有 OpenCode 目标时，扰动类型区块提示"可靠性评测当前只支持本机 OpenCode"，第一步无法通过；
-- 摘要栏显示运行总数，例如"5 题 × (2 + 4) = 30 次运行"。
+- 第二步按所选小类显示运行总数，例如"5 题 × 6 = 30 次运行"；
+- 第三步按题逐行预览每一次运行（正常对照与所选小类的每次重复），显示条件、重复序号和总数。普通 Benchmark 仍是每题一行。
 
-提交时仍走 Benchmark 创建请求，`runConfig` 里多带一个 `reliability: { classes }`。
+提交时仍走 Benchmark 创建请求，`runConfig` 里多带一个 `reliability: { classes, conditions }`。
 
 ### 10.3 结果页
 
 可靠性实验的结果页在现有概览下方增加"可靠性"区块：
 
 - **指标**：
-  - 第一行显示总体可靠性和三个维度 C·AGG、P·AGG、R·AGG，以及单独展示的正确率；
-  - 展开后显示 OUTC、TRAJ_D、TRAJ_S、RES、BRIER（附 CAL、AUROC 诊断）、FAULT、STRUCT；
+  - 第一行显示总体可靠性和两个维度 C·AGG、R·AGG，以及单独展示的正确率；
+  - 展开后显示 OUTC、TRAJ_D、TRAJ_S、RES、FAULT、STRUCT；
   - 值缺失时显示原因；样本数不足或缺少维度时加 †；
   - 每个指标都有悬浮说明，给出口径。
 - **按条件明细**：条件、大类、运行数、计入数、正确率、B、A、r，以及不计入原因的分布。点击某个原因，下方运行列表会按它筛选。
@@ -283,13 +279,14 @@ type ReliabilitySummary = {
 
 在证据区增加"可靠性证据"卡片：
 
-- 条件、决定数、施加数、模型确认数、置信度、工具序列、答题耗时；
+- 条件、决定数、施加数、模型确认数、工具序列、答题耗时；
 - 未通过的检查项；
 - `hooks.jsonl` 和 `summary.json` 的查看与下载入口，复用现有的归档查看组件。
 
 ## 11. 兼容与边界
 
 - 旧实验、其他类型的实验：新字段都是 null，接口返回 `reliability: null`，界面不显示可靠性区块。
+- 移除可预测性之前创建的可靠性实验：冻结配置里的 `confidenceInstruction` 和证据里的 `confidence` 在读取时忽略，不显示。
 - 扰动目录或默认小类升级以后，已创建实验的冻结配置不变。重新查看旧实验时，按冻结的 `conditions` 和大类计算，不读取新目录。
 - 客户端版本与冻结的 `catalogVersion` 不一致时，环境准备阶段就拦住（第 6 节）。`receive` 的拒收（第 7 节）是兜底。
 - 证据文件的大小受现有 `answer.zip` 32 MB 上限约束。`hooks.jsonl` 很大时整个提交会被拒收，这时提示缩小题目规模，并另立需求在 bridge 侧限制单个事件的文本长度。
@@ -298,9 +295,9 @@ type ReliabilitySummary = {
 
 以下改动在客户端包 `services/harbor/` 里完成，是平台侧的前置步骤：
 
-- `reliability/__init__.py`：新增 `DEFAULT_CONDITIONS`、`CONFIDENCE_INSTRUCTION`，以及目录与摘要的生成；
-- `benchmark.py`：新增 `reliability-catalog` 子命令；请求带 `reliability` 时加 `--extra-instruction`；`receive` 的输出增加 `reliabilityEvidence`，没有证据时拒收；
-- `reliability/evidence.py`：`summarize` 增加 `confidence`、`tools`、`complete`、`agentSeconds`。
+- `reliability/__init__.py`：新增 `DEFAULT_CONDITIONS`，以及目录与摘要的生成；
+- `benchmark.py`：新增 `reliability-catalog` 子命令；`receive` 的输出增加 `reliabilityEvidence`，没有证据时拒收；
+- `reliability/evidence.py`：`summarize` 增加 `tools`、`complete`、`agentSeconds`。
 
 ## 13. 文档
 
