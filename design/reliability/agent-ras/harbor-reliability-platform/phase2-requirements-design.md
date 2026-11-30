@@ -150,6 +150,12 @@ model BenchmarkCaseRun {
 
 **照常计分的失败**：Harbor 对 `AgentTimeoutError`、`NonZeroAgentExitCodeError` 等错误照常评分并保留分数（`result.json` 中的 `exception_info.policy.has_valid_reward`）。可靠性运行的作答和接收都接受这类 Trial，按 Verifier 的分数计入，与 lab 的"超时或出错但评分有效、判错的运行计入"口径一致。可靠性 hook 的看门狗会在作答预算到期前 5 秒停掉 Agent，这时 Harbor 记为 `NonZeroAgentExitCodeError`，同样照常计分。普通 Benchmark 运行仍然拒收带异常的 Trial。
 
+**替换上限**：替换类扰动的结果超过 1000 行或 32 KiB 时不施加。Agent 会在模型读取前截断过长的工具结果（实测 OpenCode 2.2.0 为 2000 行或 50 KiB，截断发生在插件替换之后），改动无法原样进入模型请求，证据必然不合格。hook 运行时把这次调用记为 `intervention.skipped`（扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。上限是平台统一的默认值 `DEFAULT_FEEDBACK_LIMIT`（`services/harbor/reliability/__init__.py`），经 hook 服务配置下发，不随 Agent 变化，也不进入 `catalogVersion`。整次运行的调用都超过上限时一次也不施加，按"没有实际命中"统计。
+
+**Agent 原始输出与日志**：OpenCode 运行的提交物带 `agent/opencode.txt`（完整 JSON 输出）和 `agent/opencode-server.log`（OpenCode 自身日志，作答结束后从沙箱会话的临时数据目录复制出来，复制不改变退出码）。超过 4 MiB 时只保留末尾，文件名为 `*.tail.*`；收入时把名称含 KEY、TOKEN、SECRET、PASSWORD 的环境变量值替换为 `[REDACTED]`。`receive` 只接受这四个文件名。平台把它们登记为 `kind = 'agent'` 的评分证据，评分失败时也保留，便于排查退出码和失败原因。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 error 事件。
+
+**Trace**：客户端在作答结束后把 ATIF 轨迹转成 Trace 异步上传。作答被拒收、没有提交物时，仍上传 Trial 中的 `agent/trajectory.json`。Trace 常晚于评分后的 Case 收尾到达；平台收到 `harborTraceStatus = accepted` 时，如果运行已到终态且 Case 尚未关联执行，就按链路 ID 补上关联（执行记录未入库时先记下链路 ID，读取时再解析），不覆盖收尾已写入的关联。
+
 ## 8. 指标计算
 
 新增 `src/lib/benchmark/reliability-metrics.ts`，在读取时计算，不落库。这样数据只有一份来源，口径调整后，旧实验也会自动按新口径计算。
