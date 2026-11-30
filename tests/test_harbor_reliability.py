@@ -4,6 +4,7 @@ The bridge test runs the real OpenCode v2 CLI on the host against a scripted
 model and the real hook service; set INSIGHT_TEST_OPENCODE_V2 to its binary
 (for example the harness cache's ``opencode-v2/<version>/linux/<arch>/opencode``).
 """
+import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -104,6 +106,58 @@ class OpenCodeV2TrajectoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
         self.assertEqual(trajectory.steps[-1].message, reply)
+
+    def test_the_reply_reprinted_after_an_error_is_kept_once(self):
+        try:
+            from opencode_v2 import OpenCodeV2
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        tool = {"type": "tool_use", "part": {"type": "tool", "tool": "shell", "callID": "c1",
+                "state": {"status": "completed", "input": {"command": "ls"}, "output": "a"}}}
+        text = lambda value: {"type": "text", "part": {"type": "text", "text": value}}
+        error = {"type": "error", "error": {"type": "provider.invalid-output", "message": "no finish_reason"}}
+        streams = {
+            # Each retry streams the reply in a step left open; the reprint repeats the last one.
+            "retried": [{"type": "step_start"}, tool, {"type": "step_finish"}, {"type": "step_start"},
+                        text("Done."), error, {"type": "step_start"}, text("Done."), error, text("Done.")],
+            # The provider blocked the reply, so only the reprint carries it.
+            "blocked": [{"type": "step_start"}, tool, {"type": "step_finish"}, error, text("Done.")],
+            # The connection dropped before any reply: no empty agent step.
+            "dropped": [{"type": "step_start"}, tool, {"type": "step_finish"}, {"type": "step_start"},
+                        {"type": "step_start"}, error],
+            # Without an error, two equal replies are two replies.
+            "twice": [{"type": "step_start"}, text("Done."), {"type": "step_finish"}, text("Done.")],
+        }
+        expected = {"retried": ["Done."], "blocked": ["Done."], "dropped": [], "twice": ["Done.", "Done."]}
+        for name, events in streams.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                trajectory = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")._convert_events_to_trajectory(events)
+                self.assertEqual([step.message for step in trajectory.steps if not step.tool_calls], expected[name])
+
+    def test_a_failed_run_reports_the_error_opencode_wrote(self):
+        try:
+            from harbor.agents.installed.base import NetworkConnectionError
+            from opencode_v2 import OpenCodeV2
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        logged = '{"type":"step_start"}\n{"type":"error","error":{"type":"output-limit","message":"still truncated"}}\n'
+        for log, expected in [(logged, "OpenCode 报告的错误：output-limit: still truncated\nCommand failed"),
+                              ("", "Command failed")]:
+            commands = []
+
+            async def exec_as_agent(environment, command, env=None, cwd=None):
+                commands.append(command)
+                if command.startswith("grep"):
+                    return SimpleNamespace(stdout=log, return_code=0)
+                raise NetworkConnectionError("Command failed (exit 1): ... [truncated] ...")
+
+            with self.subTest(log=bool(log)), tempfile.TemporaryDirectory() as directory:
+                agent = OpenCodeV2(logs_dir=Path(directory), model_name="lab/m")
+                agent.exec_as_agent = exec_as_agent
+                with self.assertRaises(NetworkConnectionError) as raised:
+                    asyncio.run(agent._run_cli(SimpleNamespace(), "task", "lab/m", {}))
+                self.assertTrue(str(raised.exception).startswith(expected), str(raised.exception))
+                self.assertIn("opencode.txt", commands[-1])
 
 
 class ReliabilityCommandTest(unittest.TestCase):

@@ -36,20 +36,53 @@ class OpenCodeV2(OpenCode):
 
         - OpenCode v2 may emit the final reply outside step_start/step_finish; it gets its own turn.
         - When the process ends (for example a non-zero exit) after a step started but before it
-          finished, the last step is closed so its reply is not dropped.
+          finished, the last step is closed so its reply is not dropped; a step that never got
+          any content (a dropped connection) is left out.
+        - After reporting an error, OpenCode prints the final reply once more; that copy is
+          dropped when it repeats the reply already streamed.
         """
-        framed, inside = [], False
+        framed, inside, filled, previous, last_text = [], False, False, None, None
         for event in events:
             kind = event.get("type")
+            if kind == "text":
+                text = (event.get("part") or {}).get("text")
+                repeated = previous == "error" and text == last_text
+                previous, last_text = kind, text
+                if repeated:
+                    continue
+            previous = kind
             if kind in ("text", "reasoning") and not inside:
                 framed += [{"type": "step_start", "timestamp": event.get("timestamp")}, event,
                            {"type": "step_finish", "part": {}}]
                 continue
-            inside = kind == "step_start" or (inside and kind != "step_finish")
+            if kind == "step_start":
+                inside, filled = True, False
+            elif kind == "step_finish":
+                inside = False
+            elif inside and kind in ("text", "reasoning", "tool_use"):
+                filled = True
             framed.append(event)
-        if inside:
+        if inside and filled:
             framed.append({"type": "step_finish", "part": {}})
         return super()._convert_events_to_trajectory(framed)
+
+    async def _reported_error(self, environment, output):
+        """The last error OpenCode wrote to its JSON output, as "type: message", or None.
+
+        Harbor keeps only the head and tail of a failed command's output, which usually cuts
+        OpenCode's error event; the full output is still in the sandbox log.
+        """
+        try:
+            found = await self.exec_as_agent(
+                environment, command=f"grep -F '\"type\":\"error\"' {shlex.quote(str(output))} | tail -n 1 || true",
+            )
+            event = json.loads((found.stdout or "").strip().splitlines()[-1])
+        except Exception:
+            return None
+        error = event.get("error") if isinstance(event, dict) else None
+        if not isinstance(error, dict):
+            return None
+        return ": ".join(str(part) for part in (error.get("type"), error.get("message")) if part) or None
 
     def _sandbox_model_env(self, model, provider, model_id):
         host_config = os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG")
@@ -101,12 +134,19 @@ class OpenCodeV2(OpenCode):
         if agent:
             argv.extend(["--agent", agent])
         argv.extend(["--", instruction])
-        result = await self.exec_as_agent(
-            environment,
-            command=f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}",
-            env=env,
-            cwd=environment.task_env_config.workdir if agent else None,
-        )
+        try:
+            result = await self.exec_as_agent(
+                environment,
+                command=f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}",
+                env=env,
+                cwd=environment.task_env_config.workdir if agent else None,
+            )
+        except NonZeroAgentExitCodeError as error:
+            # Keep Harbor's classification; put OpenCode's own reason first so it survives truncation.
+            reason = await self._reported_error(environment, output)
+            if reason:
+                raise type(error)(f"OpenCode 报告的错误：{reason}\n{error}") from error
+            raise
         for line in (result.stdout or "").splitlines():
             try:
                 event = json.loads(line)
