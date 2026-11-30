@@ -11,6 +11,8 @@ The [GitCode Actions PR gate](../../../test/e2e/README.md#gitcode-actions-pr-门
 
 See [How-to guides](./navigation.md). The [coverage index](../navigation.md) identifies translated bodies and remaining Chinese-only guides.
 
+For CSV batch paste and file upload, quote fields containing commas, line breaks, or double quotes, and escape each embedded double quote as `""`. Quoted line breaks remain within one sample. Malformed or unclosed quotes reject the entire batch with an error. See the [dataset import guide (Chinese)](../../zh/how-to/evaluation/datasets.md#批量导入数据项).
+
 - [Dataset versions and Case drafts (Chinese)](../../zh/how-to/evaluation/datasets.md#sqlite-的数据集版本与逐轮-case)
 - [Experiment versions and native multi-turn execution (Chinese)](../../zh/how-to/evaluation/experiments.md#sqlite-的版本冻结与多轮评测)
 - [Evaluator history and configuration comparison (Chinese)](../../zh/how-to/evaluation/evaluators.md#sqlite-的评估器版本)
