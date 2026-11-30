@@ -18,7 +18,7 @@ bash scripts/deploy-docker.sh up --transaction opengauss --instance-dir ~/insigh
 bash scripts/deploy-docker.sh up --transaction sqlite --instance-dir ~/insight-sqlite
 ```
 
-默认 Web 地址为 `http://127.0.0.1:3000`。默认实例目录为 `~/.agent-insight-docker`，保存私有实例凭据；App 从项目的 [storage.ini](../../../../config/deployment/storage.ini) 读取连接配置。重复启动使用同一目录，升级本地构建的镜像使用 `up --build`。同机部署多个实例时，首次启动前通过 `WEB_HOST_PORT`、`CH_HOST_PORT` 和所选库的 `PG_HOST_PORT`、`OG_HOST_PORT` 或 `SQLITE_HOST_PORT` 指定空闲端口。端口和镜像选择随实例记录保存。跨主机连接时，可在首次启动前将 `DB_BIND_ADDRESS` 设为数据库主机的内网地址，项目配置填写该地址和发布端口。Web 默认只允许本机访问，通过 `WEB_BIND_ADDRESS` 可绑定到指定网卡。
+Web 默认监听 `0.0.0.0:3000`，远程浏览器请访问 `http://<服务器地址>:3000`。默认实例目录为 `~/.agent-insight-docker`，保存私有实例凭据；App 从项目的 [storage.ini](../../../../config/deployment/storage.ini) 读取连接配置。重复启动使用同一目录，升级本地构建的镜像使用 `up --build`。同机部署多个实例时，首次启动前通过 `WEB_HOST_PORT`、`CH_HOST_PORT` 和所选库的 `PG_HOST_PORT`、`OG_HOST_PORT` 或 `SQLITE_HOST_PORT` 指定空闲端口。端口和镜像选择随实例记录保存。跨主机连接时，可在首次启动前将 `DB_BIND_ADDRESS` 设为数据库主机的内网地址，项目配置填写该地址和发布端口。首次部署时可用 `WEB_BIND_ADDRESS=127.0.0.1` 将 Web 限于本机。已有实例若在私有 `instance.json` 的 `environment` 中指定了 `WEB_BIND_ADDRESS`，删去该字段后再用原实例目录执行 `up`，即可采用项目模板的默认地址。
 
 <a id="manual-compose"></a>
 

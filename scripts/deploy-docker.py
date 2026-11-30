@@ -176,7 +176,7 @@ def main():
             run('logs', '--tail=25', 'app')
             raise
         remember_volumes(home, project)
-        print(f"Web 就绪 http://{env.get('WEB_BIND_ADDRESS', '127.0.0.1')}:{env.get('WEB_HOST_PORT', '3000')}")
+        print(f"Web 就绪 http://{env.get('WEB_BIND_ADDRESS') or '0.0.0.0'}:{env.get('WEB_HOST_PORT', '3000')}")
         print(f'实例 {project}，配置 {source}')
 
 
