@@ -87,6 +87,13 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.match(html, /未运行该类扰动/)
   assert.match(html, /aria-label="按条件筛选"/)
   assert.match(html, /aria-label="按大类筛选"/)
+  // 综合指标直接展示；各项指标和按条件明细收在默认折叠的下拉里。
+  const folded = html.match(/<details aria-label="各项指标与按条件明细">([\s\S]*?)<\/details>/)
+  assert.ok(folded && !/<details[^>]* open/.test(folded[0]), '明细默认折叠')
+  for (const part of ['OUTC', 'STRUCT', 'aria-label="按条件明细"', '没有实际命中 1']) assert.ok(folded[1].includes(part), part)
+  const shown = html.replace(folded[0], '')
+  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率']) assert.ok(shown.includes(label), label)
+  assert.ok(!shown.includes('<table'), '按条件明细不直接展示')
 })
 
 test('the evidence badge distinguishes qualified, unqualified and missing evidence', () => {

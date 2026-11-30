@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
-// Harbor 可靠性评测结果区块：总体可靠性、两个维度与各指标，按条件明细与不计入原因；
+// Harbor 可靠性评测结果区块：默认展示总体可靠性、两个维度与正确率；各项指标、按条件明细与不计入原因收在下拉里。
 // 点击条件或不计入原因会按条件筛选下方的运行列表。
 import type { ConditionSummary, ExclusionReason, MetricValue, ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 
@@ -91,41 +91,44 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
         <Metric name="R_AGG" label="鲁棒性 R·AGG" value={summary.robustness.R_AGG} />
         <Metric name="accuracy" label="正确率" value={summary.accuracy.overall} />
       </div>
-      <details>
-        <summary style={{ cursor: 'pointer', fontSize: 12 }}>各项指标</summary>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-          <Metric name="OUTC" label="OUTC" value={summary.consistency.OUTC} />
-          <Metric name="TRAJ_D" label="TRAJ_D" value={summary.consistency.TRAJ_D} />
-          <Metric name="TRAJ_S" label="TRAJ_S" value={summary.consistency.TRAJ_S} />
-          <Metric name="RES" label="RES" value={summary.consistency.RES} />
-          <Metric name="FAULT" label="FAULT" value={summary.robustness.FAULT} />
-          <Metric name="STRUCT" label="STRUCT" value={summary.robustness.STRUCT} />
+      {/* 默认只展示综合指标；各项指标与按条件明细收在下拉里。 */}
+      <details aria-label="各项指标与按条件明细">
+        <summary style={{ cursor: 'pointer', fontSize: 12 }}>各项指标与按条件明细</summary>
+        <div style={{ display: 'grid', gap: 14, marginTop: 10 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <Metric name="OUTC" label="OUTC" value={summary.consistency.OUTC} />
+            <Metric name="TRAJ_D" label="TRAJ_D" value={summary.consistency.TRAJ_D} />
+            <Metric name="TRAJ_S" label="TRAJ_S" value={summary.consistency.TRAJ_S} />
+            <Metric name="RES" label="RES" value={summary.consistency.RES} />
+            <Metric name="FAULT" label="FAULT" value={summary.robustness.FAULT} />
+            <Metric name="STRUCT" label="STRUCT" value={summary.robustness.STRUCT} />
+          </div>
+          <div className="overflow-x-auto">
+            <table aria-label="按条件明细" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead>
+                <tr style={{ textAlign: 'left', color: 'var(--foreground-muted)' }}>
+                  {['条件', '大类', '运行数', '计入数', '正确率', 'B', 'A', 'r', '不计入原因'].map(label => (
+                    <th key={label} style={{ padding: '6px 8px', fontWeight: 600 }}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style={{ padding: '6px 8px' }}>
+                    <button type="button" onClick={() => onFilter({ condition: 'normal' })}
+                      style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer' }}>normal</button>
+                  </td>
+                  <td style={{ padding: '6px 8px' }}>—</td>
+                  <td colSpan={2} />
+                  <td style={{ padding: '6px 8px' }}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
+                  <td colSpan={4} />
+                </tr>
+                {summary.conditions.map(row => <ConditionRow key={row.name} row={row} onFilter={onFilter} />)}
+              </tbody>
+            </table>
+          </div>
         </div>
       </details>
-      <div className="overflow-x-auto">
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-          <thead>
-            <tr style={{ textAlign: 'left', color: 'var(--foreground-muted)' }}>
-              {['条件', '大类', '运行数', '计入数', '正确率', 'B', 'A', 'r', '不计入原因'].map(label => (
-                <th key={label} style={{ padding: '6px 8px', fontWeight: 600 }}>{label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td style={{ padding: '6px 8px' }}>
-                <button type="button" onClick={() => onFilter({ condition: 'normal' })}
-                  style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer' }}>normal</button>
-              </td>
-              <td style={{ padding: '6px 8px' }}>—</td>
-              <td colSpan={2} />
-              <td style={{ padding: '6px 8px' }}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
-              <td colSpan={4} />
-            </tr>
-            {summary.conditions.map(row => <ConditionRow key={row.name} row={row} onFilter={onFilter} />)}
-          </tbody>
-        </table>
-      </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
         <label>运行列表按条件
           <select aria-label="按条件筛选" value={filter.condition || ''} style={{ marginLeft: 6 }}
