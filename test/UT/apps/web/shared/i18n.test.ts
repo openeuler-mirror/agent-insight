@@ -1,0 +1,40 @@
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createTranslator, localeTag, parseLocale, resolveLocale } from '../../../../../apps/web/src/i18n/messages';
+
+test('retains the old common dictionary and uses the selected language', () => {
+  assert.equal(createTranslator('zh')('common.save'), '保存');
+  assert.equal(createTranslator('en')('common.save'), 'Save');
+  assert.equal(localeTag('en'), 'en');
+  assert.equal(localeTag('zh'), 'zh-CN');
+});
+
+test('validates persisted language and prefers the cookie before existing browser preferences', () => {
+  assert.equal(parseLocale('fr'), undefined);
+  assert.equal(resolveLocale('en', 'zh', 'zh'), 'en');
+  assert.equal(resolveLocale(null, 'en', 'zh'), 'en');
+  assert.equal(resolveLocale('bad', null, 'en'), 'en');
+  assert.equal(resolveLocale(), 'zh');
+});
+
+test('translates interpolated copy while retaining zero and empty parameters', () => {
+  const t = createTranslator('en');
+  assert.equal(t('web.aria.changeLanguage'), 'Language');
+  assert.equal(t('web.project.labelled', { id: 0 }), 'Project 0');
+  assert.equal(t('web.project.labelled', { id: '' }), 'Project ');
+});
+
+
+test('the dictionaries carry the same keys and interpolation parameters', async () => {
+  const [zh, en] = await Promise.all([
+    import('../../../../../apps/web/src/i18n/zh.json').then(module => module.default),
+    import('../../../../../apps/web/src/i18n/en.json').then(module => module.default),
+  ]);
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
+  const parameters = (message: string) => [...new Set([...message.matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1]))].sort();
+  const english: Record<string, string> = en;
+  for (const [key, message] of Object.entries(zh)) {
+    assert.deepEqual(parameters(message), parameters(english[key]), key);
+  }
+});

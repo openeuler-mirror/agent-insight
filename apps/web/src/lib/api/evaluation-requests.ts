@@ -1,0 +1,141 @@
+import { createUiError } from '../../i18n/client-message';
+import { requestJson, requestResponse } from './json-request';
+import { traceFilterParams } from './trace-operations';
+import type { TraceFilters } from './trace-operations';
+import type { ApiError, TraceSummary } from './observation';
+import type { TraceCaseSource } from './dataset-backflow';
+
+export interface DeviceSelection {
+  clientId: string;
+  platform: string;
+  agent: string;
+  model?: string;
+}
+
+export interface ExperimentAgentTarget extends DeviceSelection {
+  targetKey: string;
+  hostname?: string | null;
+  host?: string;
+  models: { id: string; label: string }[];
+  supportsGenericTrace: boolean;
+  supportsFaultInjection?: boolean;
+}
+
+export interface ExperimentAgent {
+  name: string;
+  label?: string;
+  traces?: number;
+  frameworks: string[];
+  executable: boolean;
+  targets: ExperimentAgentTarget[];
+}
+export interface ExperimentAgents {
+  agents: ExperimentAgent[];
+  traceGenerationDiagnostics?: { clientId?: string; host?: string; platform?: string; code: string; message: string }[];
+}
+
+export interface ExperimentTrace extends TraceSummary {
+  model?: string;
+  output?: string;
+  ok?: boolean;
+}
+
+export interface PendingExperimentCancellation {
+  id: string;
+  experimentId: string;
+  caseId?: string;
+  state: 'pending' | 'retry_needed';
+  error?: ApiError;
+  updatedAt: string;
+}
+
+export interface EvaluationJobStatus {
+  id: string;
+  state: 'queued' | 'running' | 'cancel_requested' | 'cancelled' | 'succeeded' | 'failed';
+  completedCases: number;
+  totalCases: number;
+  error?: ApiError;
+  source?: 'trace_rejudge' | 'upload' | 'direct';
+}
+
+export type EvaluationJobResult = { caseId: string; evaluator: { key: string; version: string } } &
+  ({ score: number; minimum: number; maximum: number } | { error: ApiError });
+
+export function createEvaluationRequests(transport: typeof fetch = fetch) {
+  const project = (projectId: string) => '/v1/projects/' + encodeURIComponent(projectId);
+  const evaluation = (projectId: string) => project(projectId) + '/evaluation';
+  const jobs = (projectId: string) => evaluation(projectId) + '/jobs';
+  const job = (projectId: string, id: string) => {
+    if (!id.trim() || id === '.' || id === '..') throw createUiError("web.errors.evaluationRequests.evaluationJobId", "WEB_EVALUATION_JOB_ID");
+    return jobs(projectId) + '/' + encodeURIComponent(id);
+  };
+  const apiError = () => createUiError("web.errors.evaluationRequests.apiResponseError", "WEB_API_RESPONSE_ERROR");
+
+  function page<T>(data: unknown): { items: T[]; nextCursor?: string } {
+    const page = data as { items?: T[]; nextCursor?: string } | undefined;
+    if (!Array.isArray(page?.items) || (page.nextCursor !== undefined && typeof page.nextCursor !== 'string')) throw apiError();
+    return { items: page.items, nextCursor: page.nextCursor };
+  }
+  async function write(path: string, init: RequestInit, signal?: AbortSignal) {
+    const response = await requestResponse(transport, path, signal, init);
+    return response.json().catch(() => undefined) as Promise<unknown>;
+  }
+
+  return {
+    async agents(projectId: string, signal?: AbortSignal): Promise<ExperimentAgents> {
+      const result = await requestJson(transport, evaluation(projectId) + '/execution-targets?view=agents', signal) as ExperimentAgents | undefined;
+      if (!Array.isArray(result?.agents)) throw apiError();
+      return result;
+    },
+    async traces(projectId: string, filters: TraceFilters & { model?: string; ok?: boolean }, cursor?: string, signal?: AbortSignal) {
+      const query = traceFilterParams(filters);
+      query.set('view', 'experiment');
+      query.set('scope', 'main');
+      if (filters.model) query.set('model', filters.model);
+      if (filters.ok !== undefined) query.set('ok', String(filters.ok));
+      if (cursor) query.set('cursor', cursor);
+      const data = page<{
+        traceId?: string; traceRevision?: string; timestamp: string; spanCount?: number; name?: string; input?: string;
+        model?: string; output?: string; ok?: boolean;
+      }>(await requestJson(transport, project(projectId) + '/observation/observation-data?' + query, signal));
+      const items = data.items.flatMap((item): ExperimentTrace[] => item.traceId && item.traceRevision
+        ? [{ traceId: item.traceId, revision: item.traceRevision, startedAt: item.timestamp, name: item.name ?? item.input ?? item.traceId,
+          spanCount: item.spanCount ?? 0, model: item.model, output: item.output, ok: item.ok }]
+        : []);
+      return { items, nextCursor: data.nextCursor };
+    },
+    async pendingCancellations(projectId: string, cursor?: string, signal?: AbortSignal) {
+      const query = new URLSearchParams(cursor ? { cursor } : {});
+      return page<PendingExperimentCancellation>(await requestJson(transport,
+        evaluation(projectId) + '/experiments/cancellations' + (query.size ? '?' + query : ''), signal));
+    },
+    async submitRejudge(projectId: string, trace: TraceCaseSource, key: string, signal?: AbortSignal) {
+      const result = await write(jobs(projectId), {
+        method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': key },
+        body: JSON.stringify({ mode: 'trace_rejudge', trace }),
+      }, signal) as { id?: string } | undefined;
+      if (typeof result?.id !== 'string') throw apiError();
+      return result.id;
+    },
+    async evaluationJobs(projectId: string, traceId: string, signal?: AbortSignal) {
+      return page<EvaluationJobStatus>(await requestJson(transport,
+        jobs(projectId) + '?' + new URLSearchParams({ traceId, state: 'active' }), signal));
+    },
+    async getJob(projectId: string, id: string, signal?: AbortSignal): Promise<EvaluationJobStatus> {
+      const result = await requestJson(transport, job(projectId, id), signal) as EvaluationJobStatus | undefined;
+      if (result?.id !== id || typeof result.completedCases !== 'number' || typeof result.totalCases !== 'number') throw apiError();
+      return result;
+    },
+    async cancel(projectId: string, id: string, signal?: AbortSignal) {
+      const result = await write(job(projectId, id) + '/cancellation', { method: 'PUT' }, signal) as
+        { state?: 'cancel_requested' | 'cancelled' | 'already_terminal' } | undefined;
+      if (!result?.state) throw apiError();
+      return result.state;
+    },
+    async results(projectId: string, id: string, cursor?: string, signal?: AbortSignal) {
+      const query = new URLSearchParams(cursor ? { cursor } : {});
+      return page<EvaluationJobResult>(await requestJson(transport,
+        job(projectId, id) + '/results' + (query.size ? '?' + query : ''), signal));
+    },
+  };
+}

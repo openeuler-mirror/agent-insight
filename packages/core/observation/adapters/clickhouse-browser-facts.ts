@@ -1,0 +1,140 @@
+const attribute = (key: string, span = 'attributes') => `JSONExtractString(${span}, '${key}')`;
+const attributePresent = (key: string, span = 'attributes') =>
+  `if(empty(trimBoth(${attribute(key, span)})), NULL, ${attribute(key, span)})`;
+const numeric = (key: string, span = 'attributes') => {
+  const raw = `JSONExtractRaw(${span}, '${key}')`;
+  const parsed = `toFloat64OrNull(trim(BOTH '"' FROM ${raw}))`;
+  return `if(isFinite(${parsed}) AND ${parsed} >= 0
+    AND (NOT startsWith(${raw}, '"') OR match(${raw}, '^"[0-9]+([.][0-9]+)?"$')), ${parsed}, NULL)`;
+};
+const text = (...keys: string[]) => `coalesce(${keys.map(key => attributePresent(key)).join(',')})`;
+const number = (...keys: string[]) => `coalesce(${keys.map(key => numeric(key)).join(',')})`;
+const model = ['gen_ai.response.model', 'gen_ai.request.model', 'model'];
+const isModel = (span: string) => `(${attribute('kind', span)} = 'llm' OR ${attribute('gen_ai.operation.name', span)}
+  IN ('chat','generate_content','text_completion','embeddings'))`;
+const isTool = (span: string) => `(${attribute('kind', span)} = 'tool' OR ${attribute('gen_ai.operation.name', span)} = 'execute_tool')`;
+const names = ['subagentName', 'agentName', 'agent.name', 'gen_ai.agent.name', 'service.name'];
+const children = 'measured_spans';
+const modelSpans = 'language_spans';
+const toolSpans = 'tool_spans';
+const elapsed = (start: string, end: string) => `toFloat64(toInt128(${end}) - toInt128(${start})) / 1000000`;
+const spanDuration = (span: string) => elapsed(span + '.3', span + '.4');
+const sumKnown = (collection: string, selector: string) => `arrayReduce('sumOrNull', arrayMap(s -> ${selector}, ${collection}))`;
+const value = (key: string) => numeric(key, 's.6');
+const selectString = (...keys: string[]) => `coalesce(${keys.map(key => attributePresent(key, 's.6')).join(',')})`;
+
+export function executionFactsSql(includeSubagents: boolean) {
+  return `WITH
+    committed AS (
+      SELECT toString(trace_id) AS trace_key, toString(span_id) AS span_key,
+             argMax(span_json, sequence_id) AS latest
+      FROM observation_spans
+      WHERE project_id = {project:String}
+        AND (toString(trace_id), receipt_id) IN (SELECT trace_id, receipt_id FROM published)
+        AND (toString(trace_id), toString(span_id)) NOT IN (SELECT trace_id, span_id FROM deletions)
+        AND toString(trace_id) NOT IN (SELECT trace_id FROM deletions WHERE span_id = '')
+      GROUP BY trace_key, span_key
+    ),
+    spans AS (
+      SELECT trace_key, span_key, JSONExtractString(latest, 'parentSpanId') AS parent_key,
+        toUInt64OrZero(JSONExtractString(latest, 'startTimeUnixNano')) AS start_ns,
+        toUInt64OrNull(JSONExtractString(latest, 'endTimeUnixNano')) AS end_ns,
+        JSONExtractString(latest, 'name') AS span_name, JSONExtractRaw(latest, 'attributes') AS attributes,
+        JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
+          OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent') AS is_agent
+      FROM committed
+    ),
+    grouped AS (
+      SELECT trace_key,
+        arraySort(s -> s.1, groupArray(tuple(span_key, parent_key, start_ns, end_ns, span_name, attributes, is_agent))) AS trace_spans,
+        min(start_ns) AS trace_start,
+        argMin(span_key, tuple(parent_key != '', if(parent_key = '', 0, start_ns), span_key)) AS root_key
+      FROM spans GROUP BY trace_key
+    ),
+    paths AS (
+      SELECT trace_key, trace_spans, trace_start, root_key,
+        arrayFilter(s -> s.1 = root_key OR s.7,trace_spans) AS execution_spans,
+        arrayFirst(s -> s.1 = root_key,trace_spans) AS root_span,
+        arrayMap(s -> s.1,trace_spans) AS span_keys,
+        ${includeSubagents ? `arrayMap(s -> indexOfAssumeSorted(span_keys, if(s.7 OR s.1=root_key,s.1,s.2)),trace_spans) AS parent_indices,
+        arrayFold((indices, step) -> arrayMap(i -> indices[i],indices),
+          range(toUInt64(ceil(log2(length(trace_spans))))), parent_indices) AS owners,` : ''}
+        if(JSONExtractBool(root_span.6,'agent_insight.framework.intake'),
+          arrayFilter(s -> s.2 = root_key AND JSONExtractBool(s.6,'agent_insight.framework.completed'), trace_spans), []) AS completions,
+        arrayFilter(s -> JSONType(s.6,'agent_insight.framework.output') = 'String', trace_spans) AS reported_outputs
+      FROM grouped
+    ),
+    owned AS (
+      SELECT *, ${includeSubagents ? 'arrayJoin(execution_spans)' : 'root_span'} AS current_span, current_span.1 != root_key AS is_subagent,
+        if(is_subagent, concat(trace_key,':',current_span.1),trace_key) AS execution_key,
+        ${includeSubagents ? `if(is_subagent, arrayFilter((s, owner) -> owner = indexOfAssumeSorted(span_keys,current_span.1),
+          trace_spans,owners),trace_spans)` : 'trace_spans'} AS measured_spans,
+        arrayFilter(s -> ${isModel('s.6')}, measured_spans) AS language_spans,
+        arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
+        intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
+        current_span.6 AS attributes,
+        root_span.6 AS root_attributes
+      FROM paths
+    ),
+    timing AS (
+      SELECT *,
+        coalesce(${number('inputTokens','gen_ai.usage.input_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.input_tokens'))}) AS input_tokens,
+        coalesce(${number('outputTokens','gen_ai.usage.output_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.output_tokens'))}) AS output_tokens,
+        coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
+        coalesce(${spanDuration('current_span')}, ${numeric('latency')},
+          if(NOT is_subagent AND NOT empty(completions),
+            ${elapsed('current_span.3', 'completions[1].3')},NULL)) AS latency_ms,
+        coalesce(${text('framework','agent_insight.framework','agent.framework')}, ${attributePresent('framework','root_attributes')}) AS framework,
+        arrayFilter(x -> NOT empty(x), arrayMap(s -> ifNull(${selectString(...model)}, ''), language_spans)) AS derived_models,
+        coalesce(${text('executionStatus','execution_status')}, '') AS reported_execution,
+        coalesce(${text('traceStatus','trace_status')}, '') AS reported_trace,
+        coalesce(${text('taskId', 'task_id', 'task.id', 'gen_ai.conversation.id')}, '') AS task_key
+      FROM owned
+    ),
+    facts AS (
+      SELECT trace_key, execution_key, if(is_subagent,current_span.1,NULL) AS span_key, timestamp_ms, task_key,
+        current_span.5 AS span_name, is_subagent, length(measured_spans) AS span_count,
+        framework, coalesce(${attributePresent('platform')},framework) AS platform,
+        ${text(...names)} AS agent_name, ${text('subagentName')} AS subagent_name, ${text('subagentType')} AS subagent_type,
+        coalesce(overlay.query_text,${text('query','input')},current_span.5) AS input_text,
+        coalesce(overlay.final_result,${text('finalResult','output')},
+          if(NOT is_subagent AND NOT empty(reported_outputs),
+            ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},NULL)) AS output_text,
+        ${text('traceUser','user','enduser.id')} AS trace_user,
+        ${text('sourceKind','agent_insight.source')} AS source_kind,
+        if(${attribute('ownership')} = 'system' OR ${attribute('agentOwnership')} = 'system','system','user') AS ownership,
+        multiIf(NOT is_subagent AND NOT empty(completions),'success',reported_execution='in_progress','running',
+          reported_execution='completed','success',reported_execution IN ('failed','interrupted'),reported_execution,
+          reported_trace IN ('running','timed_out','success','failed','interrupted'),reported_trace,
+          ${attribute('otel.status_code')}='ERROR','failed',current_span.4 IS NOT NULL OR JSONType(attributes,'executionId')='String','success','running') AS trace_status,
+        multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
+        multiIf(ras.task_id != '' OR ${attribute('anomalyStatus')}='detected' OR ${attribute('anomaly')}='abnormal','abnormal',
+          ${attribute('anomalyStatus')}='detecting','detecting','normal') AS anomaly,
+        overlay.score AS answer_score, if(overlay.score IS NULL,NULL,overlay.score>=0.8) AS answer_correct,
+        ${number('agent_insight.skill.score','skill_score','skillScore')} AS skill_score,
+        coalesce(overlay.label,${attributePresent('label')}) AS label,
+        coalesce(${text(...model)}, if(length(derived_models)=1, derived_models[1],NULL)) AS model_name,
+        latency_ms, ${sumKnown(modelSpans,spanDuration('s'))} AS model_ms, ${sumKnown(toolSpans,spanDuration('s'))} AS tool_ms,
+        input_tokens, output_tokens, coalesce(${number('tokens','gen_ai.usage.total_tokens')},
+          if(input_tokens IS NULL AND output_tokens IS NULL,NULL,coalesce(input_tokens,0)+coalesce(output_tokens,0))) AS tokens,
+        total_cost, coalesce(${numeric('toolCallCount')}, length(${toolSpans})) AS tool_count,
+        coalesce(${numeric('toolCallErrorCount')},arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
+          OR ${attribute('status','s.6')}='error', ${toolSpans})) AS tool_error_count,
+        coalesce(${numeric('llmCallCount')},length(${modelSpans})) AS llm_count,
+        arrayDistinct(arrayFilter(s -> NOT empty(trimBoth(s)),
+          arrayConcat(JSONExtract(attributes,'skills','Array(String)'),[${attribute('skill.name')}])) ) AS skills,
+        arrayDistinct(arrayFilter(s -> NOT empty(s),
+          if(is_subagent, [ifNull(${text(...names)},'')],arrayMap(s -> ifNull(${selectString(...names)},''),execution_spans)))) AS agents,
+        arrayMap(s -> tuple(assumeNotNull(${selectString(...model)}),${spanDuration('s')},
+          coalesce(${value('gen_ai.usage.input_tokens')},${value('inputTokens')}),
+          coalesce(${value('gen_ai.usage.output_tokens')},${value('outputTokens')}),
+          coalesce(${value('cost')},${value('gen_ai.usage.cost')})),arrayFilter(s -> ${selectString(...model)} IS NOT NULL, ${modelSpans})) AS models,
+        arrayMap(s -> tuple(assumeNotNull(coalesce(${selectString('gen_ai.tool.name','toolName')},s.5)),
+          ${spanDuration('s')},${attribute('otel.status_code','s.6')}='ERROR' OR ${attribute('status','s.6')}='error'),${toolSpans}) AS tools,
+        ${text('faultType')} AS fault_type, ${text('faultSeverity')} AS fault_severity,
+        if(JSONType(attributes,'faultRecovered') = 'Bool', JSONExtractBool(attributes,'faultRecovered'), NULL) AS fault_recovered
+      FROM timing
+      LEFT ANY JOIN overlays AS overlay ON timing.execution_key=overlay.execution_id
+      LEFT ANY JOIN ras_faults AS ras ON timing.task_key=ras.task_id
+    )`;
+}

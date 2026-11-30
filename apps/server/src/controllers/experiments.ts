@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { experimentError, parseExperimentDraft } from '../../../../packages/core/evaluation/application/experiments';
+import { experimentError, isOrdinaryExperimentId, parseExperimentDraft } from '../../../../packages/core/evaluation/experiment-input';
+import { isBenchmarkDraft, parseBenchmarkDraft } from '../../../../packages/core/evaluation/benchmark-input';
+import type { BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
 import type { ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
@@ -23,36 +25,54 @@ async function experimentBody(req: IncomingMessage) {
   }
 }
 
-export function createExperimentController(experiments: ExperimentService, authorize: ProjectRequest) {
+export function createExperimentController(experiments: ExperimentService, authorize: ProjectRequest, benchmark?: BenchmarkService) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
-    const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(experiments|execution-targets)(?:\/([^/]+)\/(report|runs|cancellation))?$/.exec(url.pathname);
+    const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(experiments|execution-targets)(?:\/([^/]+)\/(report|runs|cancellation|copies))?$/.exec(url.pathname);
     if (!match) return false;
     const [, projectId, resource, id, suffix] = match;
     const context = await authorize(req, projectId, requestId);
     if (resource === 'execution-targets' && !id && req.method === 'GET') {
-      json(res, 200, { items: experiments.listExecutionTargets() });
+      const view = url.searchParams.get('view');
+      if (view !== null && view !== 'agents') {
+        throw experimentError('EXPERIMENT_TARGET_VIEW_INVALID', 'invalid-input', '实验执行端查询方式无效。');
+      }
+      json(res, 200, view === 'agents' ? await experiments.listDeviceExecutionTargets(context) : { items: experiments.listExecutionTargets() });
       return true;
     }
     if (resource !== 'experiments') return false;
     if (!id && req.method === 'GET') {
-      json(res, 200, { items: await experiments.list(context) });
+      const regular = await experiments.list(context);
+      json(res, 200, { items: benchmark ? [...await benchmark.listExperiments(context), ...regular] : regular });
       return true;
     }
     if (!id && req.method === 'POST') {
       const key = operationKey(req);
-      json(res, 201, await experiments.create(context, parseExperimentDraft(await experimentBody(req)), key));
+      const body = await experimentBody(req);
+      const created = benchmark && isBenchmarkDraft(body)
+        ? await benchmark.create(context, parseBenchmarkDraft(body), key)
+        : await experiments.create(context, parseExperimentDraft(body), key);
+      json(res, 201, created);
       return true;
     }
     if (id && suffix === 'report' && req.method === 'GET') {
-      json(res, 200, await experiments.report(context, id));
+      json(res, 200, benchmark?.recognizesExperiment(id) ? await benchmark.overview(context, id) : await experiments.report(context, id));
       return true;
     }
     if (id && suffix === 'runs' && req.method === 'POST') {
-      json(res, 202, await experiments.start(context, id, operationKey(req)));
+      const key = operationKey(req);
+      json(res, 202, benchmark?.recognizesExperiment(id) ? await benchmark.start(context, id, key) : await experiments.start(context, id, key));
+      return true;
+    }
+    if (id && suffix === 'copies' && req.method === 'POST' && isOrdinaryExperimentId(id)) {
+      const key = operationKey(req);
+      if (Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding']) {
+        throw experimentError('EXPERIMENT_COPY_BODY_UNSUPPORTED', 'invalid-input', '普通实验复测直接使用源实验配置，无需提交请求体。');
+      }
+      json(res, 202, await experiments.copyAndStart(context, id, key));
       return true;
     }
     if (id && suffix === 'cancellation' && req.method === 'PUT') {
-      json(res, 200, await experiments.cancel(context, id));
+      json(res, 200, benchmark?.recognizesExperiment(id) ? await benchmark.cancel(context, id) : await experiments.cancel(context, id));
       return true;
     }
     return false;

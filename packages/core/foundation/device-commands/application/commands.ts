@@ -1,15 +1,17 @@
 import type { CallContext } from '../../common/context/call-context';
-import type { Ack, Envelope, HandlerResult } from '../../device-protocol';
-import type { Delivery, DeviceCommandDeliveryService, DeviceCommandService } from '../device-command-service';
-import { commandError, normalizeCommand, validateIdentifier } from './delivery-state-rules';
+import type {
+  Delivery, DeviceCommandAck, DeviceCommandDeliveryService, DeviceCommandResult, DeviceCommandService,
+} from '../device-command-service';
+import { commandError } from '../device-command-errors';
+import { normalizeCommand, validateIdentifier } from './delivery-state-rules';
 import type { NewCommand, StoredDelivery } from './delivery-state-rules';
 
 export interface DeviceCommandRecords {
   enqueue(context: CallContext, clientId: string, input: NewCommand): Promise<string>;
   read(context: CallContext, clientId: string, messageId: string): Promise<StoredDelivery | undefined>;
   claim(context: CallContext, clientId: string, leaseMs: number): Promise<StoredDelivery | undefined>;
-  acknowledge(context: CallContext, clientId: string, messageId: string, ack: Ack): Promise<StoredDelivery>;
-  complete(context: CallContext, clientId: string, messageId: string, result: HandlerResult): Promise<StoredDelivery>;
+  acknowledge(context: CallContext, clientId: string, messageId: string, ack: DeviceCommandAck): Promise<StoredDelivery>;
+  complete(context: CallContext, clientId: string, messageId: string, result: DeviceCommandResult): Promise<StoredDelivery>;
 }
 
 export type AuthorizeDeviceCommand = (
@@ -23,10 +25,10 @@ export function requireDelivery(record: StoredDelivery | undefined): StoredDeliv
 
 function receipt(record: StoredDelivery): Delivery {
   const messageId = record.envelope.messageId;
-  if ('result' in record && record.result.outcome === 'failed') {
-    return { messageId, state: 'failed', error: record.result.error };
+  if ('result' in record) {
+    if (record.result.outcome === 'failed') return { messageId, state: 'failed', error: record.result.error };
+    return { messageId, state: 'processed', ...(record.result.result && { result: record.result.result }) };
   }
-  if (record.state === 'failed') throw new Error('Missing command error');
   return { messageId, state: record.state };
 }
 
@@ -57,6 +59,11 @@ export function createDeviceCommands(
       await check(context, clientId, 'deliver');
       const claimed = await records.claim(context, clientId, leaseMs);
       return claimed ? { ...claimed.envelope, attempt: claimed.attempt } : null;
+    },
+    async getCommand(context, clientId, messageId) {
+      await check(context, clientId, 'deliver', messageId);
+      const record = requireDelivery(await records.read(context, clientId, messageId));
+      return { ...record.envelope, attempt: record.attempt };
     },
     async acknowledge(context, clientId, messageId, input) {
       await check(context, clientId, 'deliver', messageId);

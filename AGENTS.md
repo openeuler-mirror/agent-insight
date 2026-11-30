@@ -5,9 +5,10 @@
 ## 目录与迁移
 
 - 新页面、REST 入口、设备客户端分别归入 `apps/web/`、`apps/server/` 和 `apps/client/`。业务接口和实现归入 `packages/core/`，可替换实现按类型登记在 `extensions/`。
-- `legacy/` 供对照旧实现。迁入某项能力时，在目标模块定义契约，把调用、实现和对应测试一起迁入。新代码的运行时导入、类型导入和构建路径均不得指向 `legacy/`。
+- 历史实现通过 Git 历史查阅。功能的调用、实现和测试归入当前模块。运行与构建只使用当前目录结构。
 - 新 API 和数据模型的设计登记在 [design/](design/README.md)。开发或部署方式发生变化时同步更新 [docs/](docs/README.md)。有多种合理的跨模块方案时，先对齐职责边界。
-- 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/`，系统测试直接放 `test/ST/`。功能迁入时增加对应验证，注明实际覆盖范围。
+- 新增或调整页面、交互和用户可见文案时，同一改动必须同步更新 [中文词典](apps/web/src/i18n/zh.json) 与 [英文词典](apps/web/src/i18n/en.json)。界面通过文案键读取，保持两份词典的键和插值参数一致。代码评审核对中英文展示及布局。
+- 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/` 并按 Core、Server、Web 或设备的业务模块组织，使用 `npm test` 递归执行。系统测试直接放 `test/ST/`。功能迁入时增加对应验证，注明实际覆盖范围。
 
 ## 1. 分支与 PR 流程
 

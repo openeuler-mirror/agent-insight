@@ -1,0 +1,808 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Trace 评测集生成与清理 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/datasets/generation-options": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listDatasetGenerationOptions",
+        "x-implementation-status": "implemented",
+        "summary": "查询所选时间内的 Trace 平台和 Agent",
+        "responses": {
+          "200": {
+            "description": "候选范围",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "platforms": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label"
+                        ]
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agentKey": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "traceCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "agentKey",
+                          "name",
+                          "traceCount"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "platforms",
+                    "agents"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "from/to 必须同时提供，采用 UTC。允许 24 小时、7 天或 30 天。省略时使用最近 7 天。",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/trace-generation": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "startTraceDatasetGeneration",
+        "x-implementation-status": "implemented",
+        "summary": "从已有 Trace 生成评测集",
+        "responses": {
+          "202": {
+            "description": "已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "datasetId": {
+                      "type": "string"
+                    },
+                    "jobId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "datasetId",
+                    "jobId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "根据项目、身份、页面所选平台和 Agent 固定来源。相同 UUIDv7 requestId 和配置重试返回同一任务。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/{datasetId}/generation": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readDatasetGenerationProgress",
+        "x-implementation-status": "implemented",
+        "summary": "查询生成进度与筛选明细",
+        "responses": {
+          "200": {
+            "description": "任务进度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "正在清理，details 给出清理编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "DATASET_DELETING"
+                          ]
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "deletionId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "deletionId"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "details"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "releaseDatasetGenerationSummary",
+        "x-implementation-status": "implemented",
+        "summary": "释放生成筛选明细",
+        "responses": {
+          "204": {
+            "description": "已释放"
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "只释放筛选明细，不删除评测集或停止任务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/{datasetId}/generation/cancel": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "cancelTraceDatasetGeneration",
+        "x-implementation-status": "implemented",
+        "summary": "取消生成并清理未发布数据",
+        "responses": {
+          "202": {
+            "description": "清理已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "已清理"
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "取消并删除未发布的数据集，已发布数据集返回状态冲突。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/{datasetId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteDataset",
+        "summary": "删除有权限管理的评测集",
+        "responses": {
+          "200": {
+            "description": "普通评测集已删除",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "清理已受理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "已移除评测集"
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "普通评测集从列表与最新版本入口移除，已保存版本及操作回执仍可读取。生成评测集删除后可通过清理回执确认结果。系统维护的 Benchmark 与内置可靠性集禁止删除。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/deletions/{deletionId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "deletionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDatasetDeletion",
+        "x-implementation-status": "implemented",
+        "summary": "查询评测集清理进度",
+        "responses": {
+          "200": {
+            "description": "清理状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "平台错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Config": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agentKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "platform",
+          "agentKey",
+          "from",
+          "to",
+          "limit",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "Progress": {
+        "type": "object",
+        "properties": {
+          "datasetId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "generating",
+              "failed",
+              "published"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "read",
+              "dedup",
+              "stratify",
+              "sample",
+              "convert",
+              "save",
+              "complete",
+              "failed"
+            ]
+          },
+          "stageIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "totalStages": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "generatedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "enum": [
+                  1
+                ]
+              },
+              "sourceTraces": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "retainedTraces": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "candidateCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "duplicateCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sampledOutCount": {
+                "type": "integer",
+                "nullable": true,
+                "minimum": 0
+              },
+              "exclusions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "traceCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "turnCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "traceCount",
+                    "turnCount"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "version",
+              "sourceTraces",
+              "retainedTraces",
+              "candidateCount",
+              "duplicateCount",
+              "sampledOutCount",
+              "exclusions"
+            ],
+            "nullable": true
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "errorId": {
+                "type": "string"
+              },
+              "requestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "nullable": true
+          },
+          "generationConfig": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "platform": {
+                "type": "string",
+                "minLength": 1
+              },
+              "agentKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              },
+              "requestId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "platform",
+              "agentKey",
+              "from",
+              "to",
+              "limit",
+              "requestId"
+            ],
+            "additionalProperties": false,
+            "nullable": true
+          },
+          "canCancel": {
+            "type": "boolean"
+          },
+          "canReturn": {
+            "type": "boolean"
+          },
+          "canFinish": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "datasetId",
+          "jobId",
+          "status",
+          "stage",
+          "stageIndex",
+          "totalStages",
+          "generatedCount",
+          "summary",
+          "error",
+          "generationConfig",
+          "canCancel",
+          "canReturn",
+          "canFinish"
+        ]
+      },
+      "Deletion": {
+        "type": "object",
+        "properties": {
+          "deletionId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "deleting",
+              "deleted",
+              "cleanup_failed"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "errorId": {
+                "type": "string"
+              },
+              "requestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "deletionId",
+          "status"
+        ]
+      }
+    }
+  },
+  "x-implementation-status": "implemented"
+}

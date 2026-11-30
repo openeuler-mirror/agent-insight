@@ -1,0 +1,2276 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Skill 专项评测 REST 契约",
+    "version": "1.0.0-draft"
+  },
+  "x-implementation-status": "contract-only",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/skills/{name}/versions/{version}/evaluation-summary": {
+      "get": {
+        "operationId": "getSkillStaticSummary",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "读取当前调用者的持久化结构和安全检查结果。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "查询指定 Skill 版本的静态评测摘要",
+        "description": "返回当前可见的最新记录及最近五条评测历史。未评测时 latest 为 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skills/{name}/versions/{version}/evaluate": {
+      "post": {
+        "operationId": "runSkillStaticEvaluation",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "执行正式 Skill 版本的实际结构和安全检查，幂等保存记录。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "执行指定 Skill 版本的静态评测",
+        "description": "使用项目当前配置完成规则和模型评估，返回评测编号。重复的幂等键返回同一评测结果。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "evaluationId"
+                  ],
+                  "properties": {
+                    "evaluationId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}": {
+      "get": {
+        "operationId": "getSkillTriggerSet",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "读取当前操作者保存的 Skill 触发评测集及版本。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "查询触发评测集及历史版本",
+        "description": "未指定 versionId 时显示最新就绪版本。若当前没有就绪版本，返回 set=null。versions 始终含起草中或失败的记录，供历史选择与状态刷新。指定 versionId 时只读取该 Skill 的对应版本。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveTriggerEvaluationSet",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "在当前 Scope 内保存或更新触发评测集，支持幂等。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "创建或保存最新就绪的触发评测集",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "创建或保存最新就绪的触发评测集",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "set": {
+                      "$ref": "#/components/schemas/TriggerSet"
+                    }
+                  },
+                  "required": [
+                    "set"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "versionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "query": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "shouldTrigger": {
+                          "type": "boolean"
+                        },
+                        "rationale": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "llm-draft",
+                            "user-added",
+                            "user-edited",
+                            "trace-mined"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "query",
+                        "shouldTrigger"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        "description": "若没有就绪版本则创建手工版本。指定 versionId 时，只允许写最新就绪的同一版本。历史版本返回 409。"
+      },
+      "delete": {
+        "operationId": "deleteTriggerEvaluationSets",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "删除当前调用者可见的评测集版本，保留已登记评测任务的输入快照。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "删除该 Skill 下的所有触发评测集版本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除该 Skill 下的所有触发评测集版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "description": "仅删除当前项目内有权管理的该 Skill 触发集及版本，不允许操作正在被当前任务使用的版本。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/runs": {
+      "get": {
+        "operationId": "listSkillTriggerRuns",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "读取当前调用者的触发评测执行、状态和结果。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "按 Skill 版本查询触发评测历史",
+        "description": "按创建时间降序返回可见的评测运行。指定 skillVersion 时只查该版本。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "skillVersion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "runs"
+                  ],
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TriggerRun"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/run": {
+      "post": {
+        "operationId": "startSkillTriggerRun",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按固定 Skill 版本和测试集请求配置模型，统计实际 Skill 工具选择事件。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "启动触发评测",
+        "description": "固定 Skill 和触发评测集的版本，异步执行后通过评测历史读取结果。正在执行的同版本可返回冲突。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "run"
+                  ],
+                  "properties": {
+                    "run": {
+                      "$ref": "#/components/schemas/TriggerRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerRunRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/debug-tasks": {
+      "get": {
+        "operationId": "listGrayscaleEvaluationTasks",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "列出当前调用者保存的灰度评测任务。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1 返回灰度任务；EVALUATION_BATCH_MOCK=1 返回批量评测任务。",
+        "summary": "查询批量或灰度 A/B 评测任务",
+        "description": "按 kind 查询最近 50 条当前项目可见任务，按创建时间倒序排列。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "grayscale",
+                "batch"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/GrayscaleTask"
+                          },
+                          {
+                            "$ref": "./evaluation-batches.openapi.json#/components/schemas/BatchTask"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/grayscale-tasks/{taskId}": {
+      "get": {
+        "operationId": "getGrayscaleEvaluationTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "读取当前任务状态、用例及各版本真实输出。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅查询工作台模拟任务。",
+        "summary": "查询指定 A/B 任务及用例结果",
+        "description": "仅返回已验证身份可见的任务、用例分组状态及已归档可读 Trace 的标识。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrayscaleDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateGrayscaleEvaluationTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "持久化修改任务名称及描述。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅更新工作台模拟任务。",
+        "summary": "保存 A/B 任务名称及说明",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "taskDescription": {
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "taskName"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "保存 A/B 任务名称及说明",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrayscaleTask"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "post": {
+        "operationId": "runGrayscaleEvaluationAction",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "支持已配置运行时双版本执行、已记录输出评分、重试与取消。已有 Trace 按实际 Skill 版本关联。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅支持工作台模拟任务的已接入动作。",
+        "summary": "启动、评分、终止或重试 A/B 任务",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "start",
+                          "evaluate"
+                        ]
+                      },
+                      "caseIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "uniqueItems": true
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "caseIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "retry-run",
+                          "retry-execution"
+                        ]
+                      },
+                      "caseId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "side": {
+                        "type": "string",
+                        "enum": [
+                          "a",
+                          "b"
+                        ]
+                      },
+                      "runIndex": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "caseId",
+                      "side",
+                      "runIndex"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "abort"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "启动、评分、终止或重试 A/B 任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "cancelled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "description": "重试仅作用于指定用例、A/B 组和运行序号。启动及评分在任务固定的输入、Skill 版本和评估器范围内执行。"
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/grayscale-tasks": {
+      "post": {
+        "operationId": "createGrayscaleEvaluationTask",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "固定评测集或已有 Trace、Skill 版本及评估器。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；创建和读取当前调用者拥有的灰度模拟任务。",
+        "summary": "创建 A/B 任务",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "taskDescription": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "skillName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "versionA": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "nullable": true
+                  },
+                  "versionB": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "evaluators": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "version"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "autoEval": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "dataset"
+                            ]
+                          },
+                          "dataset": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "string"
+                              },
+                              "digest": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "revision",
+                              "digest"
+                            ]
+                          },
+                          "executionTarget": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "dataset",
+                          "executionTarget"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "trace"
+                            ]
+                          },
+                          "traces": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "traceId": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{32}$"
+                                },
+                                "revision": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "traceId",
+                                "revision"
+                              ]
+                            },
+                            "minItems": 1,
+                            "maxItems": 100
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "traces"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "taskName",
+                  "skillName",
+                  "versionA",
+                  "versionB",
+                  "evaluators",
+                  "autoEval",
+                  "source"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建 A/B 任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrayscaleTask"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "description": "固定 A/B Skill、评估器和输入版本。A 组版本为 null 时使用不带 Skill 的基线。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/draft": {
+      "post": {
+        "operationId": "draftTriggerEvaluationSet",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "调用配置模型生成正负例，并返回已保存的草稿版本。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "用当前 SKILL.md 起草触发评测集新版本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "用当前 SKILL.md 起草触发评测集新版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "set": {
+                      "$ref": "#/components/schemas/TriggerSet"
+                    }
+                  },
+                  "required": [
+                    "set"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "modelConfigId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": []
+              }
+            }
+          }
+        },
+        "description": "生成 drafting 版本立即返回。并发起草返回 409。旧就绪版本保留。通过版本列表查询转为 ready 或 failed。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/upload": {
+      "post": {
+        "operationId": "uploadTriggerEvaluationSet",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "保存校验后的触发测试集上传版本。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "导入用例为触发评测集新版本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "导入用例为触发评测集新版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "set": {
+                      "$ref": "#/components/schemas/TriggerSet"
+                    }
+                  },
+                  "required": [
+                    "set"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "query": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "shouldTrigger": {
+                          "type": "boolean"
+                        },
+                        "rationale": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "llm-draft",
+                            "user-added",
+                            "user-edited",
+                            "trace-mined"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "query",
+                        "shouldTrigger"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        "description": "JSON 上传和评测集导入共用。所有导入项的来源标记为 user-added。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/run/{runId}/cancel": {
+      "post": {
+        "operationId": "cancelTriggerEvaluationRun",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "撤销运行租约，停止接收过期结果。",
+        "x-mock-scope": "EVALUATION_SPECIALIZED_MOCK=1；对已登记且可访问的 Skill 版本模拟静态检查和触发评测。",
+        "summary": "终止指定触发评测运行",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "skillName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "终止指定触发评测运行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "$ref": "#/components/schemas/TriggerRun"
+                    }
+                  },
+                  "required": [
+                    "run"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "description": "协调停止当前运行并持久化取消状态。重复请求返回当前记录，已结束运行的状态不变。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "请求参数有误",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "凭据无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "权限不足",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不可见或不存在",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "幂等或状态冲突",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "评测服务暂不可用",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Failure": {
+        "description": "分类错误和日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StaticEvaluation": {
+        "type": "object",
+        "required": [
+          "evaluationId",
+          "ranAt",
+          "status",
+          "issuesCount",
+          "severityHistogram"
+        ],
+        "properties": {
+          "evaluationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "ranAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "issuesCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "severityHistogram": {
+            "type": "object",
+            "required": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "properties": {
+              "high": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medium": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "low": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "generator": {
+            "type": "string",
+            "nullable": true
+          },
+          "l2Scores": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "scores": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "comments": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "StaticSummary": {
+        "type": "object",
+        "required": [
+          "latest",
+          "history"
+        ],
+        "properties": {
+          "latest": {
+            "type": "object",
+            "required": [
+              "evaluationId",
+              "ranAt",
+              "status",
+              "issuesCount",
+              "severityHistogram"
+            ],
+            "properties": {
+              "evaluationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "ranAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "status": {
+                "type": "string"
+              },
+              "issuesCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "severityHistogram": {
+                "type": "object",
+                "required": [
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "properties": {
+                  "high": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "medium": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "low": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "generator": {
+                "type": "string",
+                "nullable": true
+              },
+              "l2Scores": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "scores": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  },
+                  "comments": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaticEvaluation"
+            }
+          }
+        }
+      },
+      "TriggerSetInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "createdAt",
+          "description",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "drafting",
+              "ready",
+              "failed"
+            ]
+          },
+          "versionSource": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "user-upload",
+              "llm-draft"
+            ]
+          },
+          "versionNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TriggerSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "createdAt",
+          "description",
+          "status",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "drafting",
+              "ready",
+              "failed"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "query",
+                "shouldTrigger"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "query": {
+                  "type": "string"
+                },
+                "shouldTrigger": {
+                  "type": "boolean"
+                },
+                "rationale": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "llm-draft",
+                    "user-added",
+                    "user-edited",
+                    "trace-mined"
+                  ]
+                }
+              }
+            }
+          },
+          "versionSource": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "user-upload",
+              "llm-draft"
+            ]
+          },
+          "versionNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "TriggerSetResponse": {
+        "type": "object",
+        "required": [
+          "set",
+          "versions"
+        ],
+        "properties": {
+          "set": {
+            "type": "object",
+            "required": [
+              "id",
+              "version",
+              "createdAt",
+              "description",
+              "status",
+              "items"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "description": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "drafting",
+                  "ready",
+                  "failed"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "query",
+                    "shouldTrigger"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "shouldTrigger": {
+                      "type": "boolean"
+                    },
+                    "rationale": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "nullable": true
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriggerSetInfo"
+            }
+          }
+        }
+      },
+      "TriggerRunRequest": {
+        "type": "object",
+        "required": [
+          "skillVersion",
+          "triggerSetId",
+          "runsPerQuery",
+          "triggerThreshold"
+        ],
+        "properties": {
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "triggerSetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "runsPerQuery": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "triggerThreshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 5000,
+            "maximum": 300000,
+            "default": 60000
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 5
+          },
+          "modelConfigId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "TriggerRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "createdAt",
+          "skillVersion",
+          "status",
+          "passRate",
+          "truePositiveRate",
+          "falsePositiveRate",
+          "results"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "passRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "truePositiveRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "falsePositiveRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "itemId",
+                "query",
+                "shouldTrigger",
+                "runsTriggered",
+                "runsTotal",
+                "pass"
+              ],
+              "properties": {
+                "itemId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "query": {
+                  "type": "string"
+                },
+                "shouldTrigger": {
+                  "type": "boolean"
+                },
+                "runsTriggered": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "runsTotal": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pass": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorId": {
+            "type": "string"
+          }
+        }
+      },
+      "GrayscaleTask": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "taskName",
+          "skillName",
+          "skillVersion",
+          "createdAt",
+          "configJson",
+          "activeRun"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "grayscale"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "taskName": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "configJson": {
+            "type": "object",
+            "properties": {
+              "taskDescription": {
+                "type": "string"
+              },
+              "sourceMode": {
+                "type": "string",
+                "enum": [
+                  "dataset",
+                  "trace"
+                ]
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ]
+                }
+              }
+            }
+          },
+          "activeRun": {
+            "type": "object",
+            "required": [
+              "runId",
+              "status"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "evaluating"
+                ]
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "GrayscaleSide": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "executed",
+              "evaluating",
+              "pass",
+              "fail"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "output": {
+            "type": "string"
+          },
+          "traceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "runIndex": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "此条结果对应的运行序号。"
+          }
+        }
+      },
+      "GrayscaleDetail": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "taskName",
+          "skillName",
+          "skillVersion",
+          "createdAt",
+          "configJson",
+          "activeRun",
+          "caseStatesJson"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "grayscale"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "taskName": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "configJson": {
+            "type": "object",
+            "properties": {
+              "taskDescription": {
+                "type": "string"
+              },
+              "sourceMode": {
+                "type": "string",
+                "enum": [
+                  "dataset",
+                  "trace"
+                ]
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ]
+                }
+              }
+            }
+          },
+          "activeRun": {
+            "type": "object",
+            "required": [
+              "runId",
+              "status"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "evaluating"
+                ]
+              }
+            },
+            "nullable": true
+          },
+          "caseStatesJson": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "$ref": "#/components/schemas/GrayscaleSide"
+                },
+                "b": {
+                  "$ref": "#/components/schemas/GrayscaleSide"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

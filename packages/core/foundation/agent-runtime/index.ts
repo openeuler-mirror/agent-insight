@@ -6,6 +6,7 @@ export interface AgentRuntimeInput {
   readonly prompt: string;
   readonly inputs?: readonly ArtifactRef[];
   readonly timeoutMs?: number;
+  readonly model?: string;
 }
 
 export interface AgentRuntimeOutput {
@@ -21,4 +22,5 @@ export interface AgentRuntime {
 export interface AgentRuntimeProvider extends AgentRuntime {
   readonly key: string;
   readonly version: string;
+  readonly maximumTimeoutMs?: number;
 }

@@ -1,0 +1,840 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Skill 生成会话 REST 契约",
+    "version": "1.0.0-draft"
+  },
+  "x-implementation-status": "contract-only",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-sessions": {
+      "get": {
+        "operationId": "listSkillSessions",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "独立优化、工作台和生成三种会话均支持持久化查询。独立优化列表包含同版本的工作台静态修复会话。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；支持 kind=workbench 和指定样例 Skill 及版本的 kind=opt。 OPTIMIZATION_WORKSPACE_MOCK=1 提供独立优化和生成会话。",
+        "summary": "查询指定类型的 Skill 会话",
+        "description": "只列出按已验证身份有权访问的项目内会话。按更新时间降序排列。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "generator",
+                "opt",
+                "workbench"
+              ]
+            }
+          },
+          {
+            "name": "skillName",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "baseVersion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillSessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/sessions": {
+      "post": {
+        "operationId": "createSkillGeneratorSession",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认操作当前项目调用者的持久化生成会话。创建使用幂等键。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "新建 Skill 生成会话",
+        "description": "创建一个空会话。相同幂等键的重试返回原会话。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "操作完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session"
+                  ],
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/GeneratorSession"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/sessions/{id}": {
+      "get": {
+        "operationId": "getSkillGeneratorSession",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认操作当前项目调用者的持久化生成会话。创建使用幂等键。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "读取生成会话",
+        "description": "返回会话中的已保存消息和生成文件。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session"
+                  ],
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/GeneratorSession"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "renameSkillGeneratorSession",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认操作当前项目调用者的持久化生成会话。创建使用幂等键。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "更新会话标题",
+        "description": "更新现有会话标题。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session"
+                  ],
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/GeneratorSession"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSkillGeneratorSession",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认操作当前项目调用者的持久化生成会话。创建使用幂等键。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "删除生成会话",
+        "description": "删除指定会话及其关联消息和生成草稿。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "操作完成"
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/chat": {
+      "post": {
+        "operationId": "streamSkillGeneratorChat",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "采用已授权模型配置或服务端 OpenCode。会话、设置和生成的 SKILL.md 持久保存。启用 Tavily 后发送当前请求的前 400 个字符用于搜索。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；生成进度与文本由可取消样例提供。开启 PLATFORM_AGENT_RUNTIME_MOCK 后，可在消息开头输入 [mock:question] 或 [mock:permission] 验证互动。",
+        "summary": "发送消息并接收生成事件",
+        "description": "事件以 data: JSON 和空行分隔。text 载荷为增量字符串，error 载荷为 ApiError，done 表示完成。完成后可通过会话详情读取消息和文件。对相同会话和幂等键的重复请求复用原操作。 Agent 追问使用 mode=question，payload 包含 id、question 和 choices。客户端将 id 和本次 threadId 分别作为 requestId 与 scope.sessionId 提交 POST /v1/platform/agent/respond，scope.kind=generator。question_answered 和 permission_answered 带同一个 requestId，供页面清除已处理的请求。模拟互动 30 秒未回复时会取消本次生成。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "使用 SSE 返回生成文本及终态，data 是 JSON。mode 为 text 时 payload 是增量字符串，done 或 cancelled 表示结束，error 携带平台错误对象。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "threadId",
+                  "message"
+                ],
+                "properties": {
+                  "threadId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32768
+                  },
+                  "modelConfigId": {
+                    "$ref": "#/components/schemas/GeneratorSettings/properties/modelConfigId"
+                  },
+                  "scenario": {
+                    "$ref": "#/components/schemas/GeneratorSettings/properties/scenario"
+                  },
+                  "webSearchEnabled": {
+                    "$ref": "#/components/schemas/GeneratorSettings/properties/webSearchEnabled"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "请求参数有误",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "凭据无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "权限不足",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不可见或不存在",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "幂等或状态冲突",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "服务暂不可用",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Failure": {
+        "description": "分类错误与日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GeneratorSessionSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GeneratorSettings": {
+        "type": "object",
+        "required": ["modelConfigId", "scenario", "webSearchEnabled"],
+        "properties": {
+          "modelConfigId": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 256,
+            "default": null,
+            "description": "当前项目模型配置编号。null 使用项目默认模型。"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": ["general", "ops"],
+            "default": "general"
+          },
+          "webSearchEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Tavily 已配置时可开启。鉴权信息不通过此接口传递。"
+          }
+        }
+      },
+      "GeneratorSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "updatedAt",
+          "messages",
+          "files",
+          "settings"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/GeneratorSettings"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "role",
+                "content"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "agent"
+                  ]
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SkillSessions": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sessions"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "generator"
+                ]
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GeneratorSessionSummary"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sessions"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "opt"
+                ]
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "./skill-optimization-session.openapi.json#/components/schemas/OptimizationSessionSummary"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sessions"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "workbench"
+                ]
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title",
+                    "updatedAt",
+                    "skillName",
+                    "workVersion",
+                    "source",
+                    "stage"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "skillName": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "workVersion": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "nullable": true
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "generated",
+                        "uploaded",
+                        "management",
+                        null
+                      ],
+                      "nullable": true
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "empty",
+                        "preparing",
+                        "ready",
+                        "busy"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

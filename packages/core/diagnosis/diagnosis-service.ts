@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ApiError } from '../foundation/common/errors/safe-error';
+import type { ArtifactRef } from '../foundation/common/shared-interfaces/artifact-ref';
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 
 export interface DiagnosisAnalyzer<Input, Result> {
@@ -22,82 +24,78 @@ export interface DiagnosisAnalyzer<Input, Result> {
   analyze(context: WorkspaceContext, input: Input): Promise<Result>;
 }
 
-export interface HistogramBucket {
-  /** JSON 存储将 +Inf 上界记作 null。 */
-  readonly le: number | null;
-  readonly count: number;
+export type DiagnosisArtifact = Pick<ArtifactRef, 'id' | 'revision' | 'digest'>;
+
+export interface DiagnosisEvidence {
+  readonly artifact: DiagnosisArtifact;
+  readonly traceId?: string;
 }
 
-export interface Histogram {
-  readonly buckets: readonly HistogramBucket[];
-  readonly sum: number;
-  readonly count: number;
+export interface DiagnosisAnalyzerRef {
+  readonly key: string;
+  readonly version: string;
 }
 
-export interface InfrastructureMetricSample {
-  readonly tsMs: number;
-  readonly model: string | null;
-  readonly gauges: Readonly<Record<string, number>>;
-  readonly counters: Readonly<Record<string, number>>;
-  readonly histograms: Readonly<Record<string, Histogram>>;
+export interface DiagnosisInput {
+  readonly evidence: readonly DiagnosisEvidence[];
+  readonly analyzer?: DiagnosisAnalyzerRef;
 }
 
-export interface HardwareProfile {
-  readonly name: string;
-  readonly memBandwidthGBs: number;
-  readonly memGB?: number;
+export interface DiagnosisRun {
+  readonly id: string;
+  readonly state: 'queued' | 'running' | 'completed' | 'failed';
+  readonly analyzer?: DiagnosisAnalyzerRef;
+  readonly evidence?: readonly DiagnosisEvidence[];
+  readonly report?: DiagnosisArtifact;
+  readonly findings?: readonly {
+    readonly code: string;
+    readonly explanation: string;
+    readonly evidence: readonly DiagnosisEvidence[];
+  }[];
+  readonly failure?: ApiError;
 }
 
-export interface InfrastructureDiagnosisInput {
-  /** 采样时间按升序排列，使用相同指标来源的连续窗口。 */
-  readonly samples: readonly InfrastructureMetricSample[];
-  readonly hardwareProfile?: HardwareProfile;
+export interface DiagnosisSession {
+  readonly id: string;
+  readonly executionId: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
-export type Severity = 'critical' | 'warn' | 'healthy' | 'info';
-export type Verdict = 'idle' | 'healthy' | 'degraded' | 'critical';
-export type FindingClass = 'idle' | 'queue' | 'kv' | 'cache' | 'bandwidth' | 'headroom';
-
-export interface Finding {
-  readonly sev: Severity;
-  readonly cls: FindingClass;
-  readonly title: string;
-  readonly evidence: string;
-  readonly diagnosis: string;
-  readonly remediation: readonly string[];
+export interface DiagnosisConversation {
+  readonly session: DiagnosisSession | null;
+  readonly messages: readonly {
+    readonly id: string;
+    readonly role: 'user' | 'assistant';
+    readonly content: string;
+    readonly createdAt: string;
+  }[];
 }
 
-export interface InfrastructureSignals {
-  hadLoad: boolean;
-  runningPeak: number;
-  runningAvg: number;
-  waitingPeak: number;
-  kvPeakPerc: number;
-  preemptRate: number;
-  genTokPerS: number;
-  promptTokPerS: number;
-  prefixHitWindow: number | null;
-  prefixHitLifetime: number | null;
-  ttftP95: number | null;
-  ttftAvg: number | null;
-  itlP95: number | null;
-  itlAvg: number | null;
-  tpotP95: number | null;
-  queueP95: number | null;
-  queueAvg: number | null;
-  prefillP95: number | null;
-  prefillAvg: number | null;
-  e2eP95: number | null;
-  model: string | null;
+export interface DiagnosisQuestion {
+  readonly executionId: string;
+  readonly sessionId?: string;
+  readonly message: string;
+  readonly spanIds?: readonly string[];
 }
 
-export interface InfrastructureDiagnosisResult {
-  verdict: Verdict;
-  bottleneck: FindingClass | 'none';
-  findings: Finding[];
-  inputs: InfrastructureSignals;
+export interface DiagnosisAnswer {
+  readonly sessionId: string;
+  readonly chunks: readonly string[];
 }
 
-export interface InfrastructureDiagnosisService {
-  analyzeInfrastructure(context: WorkspaceContext, input: InfrastructureDiagnosisInput): Promise<InfrastructureDiagnosisResult>;
+export interface DiagnosisRunService {
+  startRun(context: WorkspaceContext, input: DiagnosisInput, key: string): Promise<{ readonly id: string }>;
+  getRun(context: WorkspaceContext, runId: string): Promise<DiagnosisRun>;
+}
+
+export interface DiagnosisService extends DiagnosisRunService {
+  getConversation(context: WorkspaceContext, executionId: string): Promise<DiagnosisConversation>;
+  ensureSession(context: WorkspaceContext, executionId: string): Promise<DiagnosisSession>;
+  ask(context: WorkspaceContext, question: DiagnosisQuestion, key: string): Promise<DiagnosisAnswer>;
+}
+
+export interface ScopedDiagnosisService extends DiagnosisService {
+  matchesRunId(runId: string): boolean;
+  matchesExecutionId(executionId: string): boolean;
 }

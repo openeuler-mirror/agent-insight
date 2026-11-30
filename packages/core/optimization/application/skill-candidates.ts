@@ -1,0 +1,224 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { ApiError } from '../../foundation/common/errors/safe-error';
+import type {
+  CandidateInput, CandidateRetest, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
+  SkillReference, SkillRetestPlan,
+} from '../skill-optimization-service';
+import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+
+export const candidatePrefix = 'skill-candidate-';
+const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const conflict = (message: string) => skillWorkspaceError('CANDIDATE_STATE_CONFLICT', 'conflict', message);
+const closed = (entry: StoredCandidate) => entry.status === 'abandoned' || entry.status === 'published';
+
+export type StoredCandidate = Omit<SkillCandidate, 'diff'> & {
+  fingerprint: string;
+  name: string;
+  base: SkillReference;
+  original: SkillFiles;
+  files: SkillFiles;
+  sessionId?: string;
+  staticEvaluationId?: string;
+  diagnosisId?: string;
+  retest?: CandidateRetest;
+  retestProofId?: string;
+  retestError?: ApiError;
+  lease?: { token: string; expiresAt: number };
+  publication?: SkillPublication;
+};
+type PublishCandidate = () => Promise<SkillPublication>;
+export interface CandidateStore {
+  get(context: WorkspaceContext, id: string): Promise<StoredCandidate | undefined>;
+  list(context: WorkspaceContext, skillId: string, version: number, sessionId?: string): Promise<StoredCandidate[]>;
+  put(context: WorkspaceContext, entry: StoredCandidate): Promise<StoredCandidate>;
+  update<Result>(context: WorkspaceContext, id: string, transform: (entry: StoredCandidate, publish: PublishCandidate) => Result | Promise<Result>): Promise<Result>;
+}
+export type CandidateProof = { id: string; state: string; result?: CandidateRetest; error?: ApiError };
+export interface CandidateProofQueue {
+  submit(context: WorkspaceContext, candidate: StoredCandidate, plan: SkillRetestPlan, key: string): Promise<{ id: string; active: boolean }>;
+  read(context: WorkspaceContext, candidateId: string, proofId: string): Promise<CandidateProof | undefined>;
+  latest(context: WorkspaceContext, candidateId: string): Promise<CandidateProof | undefined>;
+}
+export type SkillCandidateService = Pick<SkillOptimizationService,
+  'proposeFromDiagnosis' | 'retestWithPlan' | 'listCandidates' | 'createCandidate' | 'retestCandidate' | 'publishCandidate' | 'abandonCandidate'>;
+
+export function createSkillCandidates(options: {
+  records: CandidateStore;
+  queue: CandidateProofQueue;
+  catalog: Pick<SkillCatalogService, 'getVersion'> & {
+    resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
+  };
+  getSession: SkillOptimizationService['getSession'];
+  diagnose(context: WorkspaceContext, id: string): Promise<{ findings: readonly string[]; sourceExperimentId?: string }>;
+  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[] }): Promise<{ files: SkillFiles; summary: string }>;
+  inspectSource(context: WorkspaceContext, name: string, input: CandidateInput): Promise<boolean>;
+  retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
+}): SkillCandidateService {
+  const { records, queue, catalog } = options;
+  const scope = (input: CallContext): WorkspaceContext => ({ ...input,
+    workspaceId: 'workspaceId' in input && typeof input.workspaceId === 'string' ? input.workspaceId : input.projectId });
+  async function candidate(context: WorkspaceContext, id: string, name?: string) {
+    const entry = await records.get(context, id);
+    if (!entry || (name !== undefined && entry.name !== name)) throw missing();
+    return entry;
+  }
+  function make(input: Pick<StoredCandidate, 'id' | 'name' | 'base' | 'baseVersion' | 'summary' | 'original' | 'files' |
+    'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId'>): StoredCandidate {
+    if (filesDigest(input.original) === filesDigest(input.files)) throw conflict('The candidate is identical to the base Skill.');
+    return { ...input, status: 'pending_retest', candidateVersionLabel: 'v' + input.baseVersion + '-candidate' };
+  }
+  async function effective(context: WorkspaceContext, entry: StoredCandidate) {
+    if (closed(entry) || !entry.retestProofId) return entry;
+    const proof = await queue.read(context, entry.id, entry.retestProofId);
+    if (proof?.state === 'succeeded' && proof.result) return {
+      ...entry, retest: proof.result, status: proof.result.passed ? 'retest_passed' as const : 'retest_failed' as const,
+    };
+    if (proof?.state === 'failed') return { ...entry, retest: undefined, retestError: proof.error, status: 'retest_failed' as const };
+    if (proof && ['running', 'queued'].includes(proof.state)) return { ...entry, retest: undefined, status: 'pending_retest' as const };
+    return entry;
+  }
+  function visible(entry: StoredCandidate): SkillCandidate {
+    const { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion } = entry;
+    const paths = [...new Set([...Object.keys(entry.original), ...Object.keys(entry.files)])].sort();
+    const diff = paths.filter(path => entry.original[path] !== entry.files[path]).map(path =>
+      ({ path, before: entry.original[path], after: entry.files[path] }));
+    return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion,
+      error: entry.retestError, diff };
+  }
+  function assertFingerprint(entry: StoredCandidate, expected: string) {
+    if (entry.fingerprint !== expected) throw conflict('The operation key was already used for another candidate.');
+  }
+  function publishable(entry: StoredCandidate) {
+    if (!entry.retest?.passed || entry.status !== 'retest_passed') throw conflict('The candidate must pass retest before publication.');
+  }
+  return {
+    async proposeFromDiagnosis(input, diagnosisId, asset, key) {
+      const context = scope(input);
+      const id = candidatePrefix + fingerprint(['diagnosis-proposal', key]).slice(0, 48);
+      const expected = fingerprint([diagnosisId, asset]);
+      const prior = await records.get(context, id);
+      if (prior) {
+        assertFingerprint(prior, expected);
+        return { id };
+      }
+      const [diagnosis, base] = await Promise.all([options.diagnose(context, diagnosisId), catalog.resolveVersion(context, asset)]);
+      if (!diagnosis.findings.length) throw conflict('The diagnosis has no findings to address.');
+      const proposal = await options.generate(context, { original: base.files, findings: diagnosis.findings });
+      const stored = await records.put(context, make({ id, name: base.name, base: asset, baseVersion: base.version,
+        original: base.files, files: skillFiles(proposal.files), summary: proposal.summary, fingerprint: expected,
+        hasRetestableSource: !!diagnosis.sourceExperimentId, diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
+      assertFingerprint(stored, expected);
+      return { id: stored.id };
+    },
+    async retestWithPlan(input, id, plan, key) {
+      const context = scope(input);
+      const entry = await candidate(context, id);
+      const lease = randomUUID();
+      await records.update(context, id, row => {
+        if (closed(row) || (row.lease?.expiresAt ?? 0) > Date.now()) throw conflict('The candidate is unavailable for retest.');
+        row.lease = { token: lease, expiresAt: Date.now() + 120_000 };
+      });
+      try {
+        const proof = await queue.submit(context, entry, plan, key);
+        if (proof.active) await records.update(context, id, row => {
+          if (row.lease?.token !== lease || closed(row)) throw conflict('The candidate changed before retest was scheduled.');
+          row.retestProofId = proof.id;
+          row.retest = undefined;
+          row.status = 'pending_retest';
+        });
+        return { id: proof.id };
+      } finally {
+        await records.update(context, id, row => { if (row.lease?.token === lease) row.lease = undefined; });
+      }
+    },
+    async listCandidates(input, name, version, sessionId) {
+      const context = scope(input);
+      const base = await catalog.getVersion(context, name, version, false);
+      if (sessionId) {
+        const session = await options.getSession(context, sessionId);
+        if (session.skillName !== name || session.baseVersion !== version) throw missing();
+      }
+      return Promise.all((await records.list(context, base.skill.id, version, sessionId)).map(async entry => visible(await effective(context, entry))));
+    },
+    async createCandidate(input, name, draft) {
+      const context = scope(input);
+      const session = await options.getSession(context, draft.sessionId);
+      if (session.skillName !== name || session.baseVersion !== draft.baseVersion) throw missing();
+      const version = await catalog.getVersion(context, name, draft.baseVersion, true);
+      const files = skillFiles(draft.candidateFiles);
+      const key = fingerprint([draft.sessionId, version.skill, draft.summary, filesDigest(files), draft.sourceKind,
+        draft.sourceExperimentId, draft.staticEvaluationId]);
+      const id = candidatePrefix + key.slice(0, 48);
+      const hasRetestableSource = await options.inspectSource(context, name, draft);
+      return visible(await records.put(context, make({ id, name, base: version.skill, baseVersion: draft.baseVersion,
+        original: version.fileContents!, files, summary: draft.summary, fingerprint: key, hasRetestableSource,
+        sessionId: draft.sessionId, staticEvaluationId: draft.staticEvaluationId, sourceExperimentId: draft.sourceExperimentId })));
+    },
+    async retestCandidate(input, name, id) {
+      const context = scope(input);
+      const entry = await candidate(context, id, name);
+      const active = await queue.latest(context, id);
+      if (active && ['running', 'queued'].includes(active.state)) throw conflict('A retest is already running for this candidate.');
+      const lease = randomUUID();
+      await records.update(context, id, row => {
+        if (closed(row) || (row.lease?.expiresAt ?? 0) > Date.now()) throw conflict('A retest is already running or the candidate is closed.');
+        if (!row.hasRetestableSource) throw conflict('Choose a comparison plan or an experiment with valid baseline evidence.');
+        row.lease = { token: lease, expiresAt: Date.now() + 45 * 60_000 };
+      });
+      try {
+        const result = await options.retest(context, entry);
+        await records.update(context, id, row => {
+          if (row.lease?.token !== lease || closed(row)) throw conflict('The candidate changed before the retest finished.');
+          row.status = result.passed ? 'retest_passed' : 'retest_failed';
+          row.retest = result;
+          row.retestProofId = undefined;
+          row.lease = undefined;
+        });
+        return result;
+      } finally {
+        await records.update(context, id, row => { if (row.lease?.token === lease) row.lease = undefined; });
+      }
+    },
+    async publishCandidate(input, name, id) {
+      const context = scope(input);
+      const entry = await effective(context, await candidate(context, id, name));
+      if (entry.publication) return entry.publication;
+      publishable(entry);
+      return records.update(context, id, async (row, publish) => {
+        if (row.publication) return row.publication;
+        if (row.status === 'abandoned' || row.retestProofId !== entry.retestProofId || (row.lease?.expiresAt ?? 0) > Date.now()) {
+          throw conflict('The candidate is unavailable for publication.');
+        }
+        if (!row.retestProofId) publishable(row);
+        const receipt = await publish();
+        row.status = 'published';
+        row.publishedVersion = receipt.version.version;
+        return row.publication = receipt;
+      });
+    },
+    async abandonCandidate(input, name, id) {
+      const context = scope(input);
+      await candidate(context, id, name);
+      return records.update(context, id, row => {
+        if (row.status === 'published' || (row.lease?.expiresAt ?? 0) > Date.now()) {
+          throw conflict('The candidate is published or is being changed.');
+        }
+        row.status = 'abandoned';
+        row.lease = undefined;
+        return visible(row);
+      });
+    },
+  };
+}
+
+export function proposedDraft(value: string): { files: SkillFiles; summary: string } {
+  try {
+    const fenced = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i.exec(value);
+    const body = JSON.parse(fenced?.[1] ?? value) as { files: SkillFiles; summary: string };
+    if (!body || typeof body.summary !== 'string' || !body.summary.trim() || body.summary.length > 1024) throw invalid('summary');
+    return { files: skillFiles(body.files), summary: body.summary.trim() };
+  } catch {
+    throw skillWorkspaceError('CANDIDATE_OUTPUT_INVALID', 'invalid-input', 'The model did not return a complete Skill candidate.');
+  }
+}

@@ -1,0 +1,2083 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 受管可靠性测试",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/platform/fault-injection/faults": {
+      "get": {
+        "operationId": "FaultInjectionService_catalog",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；仅提供模拟状态通知场景。",
+        "summary": "读取可用于受管可靠性测试的故障目录",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取可用于受管可靠性测试的故障目录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "faults": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "skillName": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "injectionMethod": {
+                            "type": "string"
+                          },
+                          "injectionMethodLabel": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "labelZh": {
+                            "type": "string"
+                          },
+                          "labelEn": {
+                            "type": "string"
+                          },
+                          "platforms": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "nullable": true
+                          },
+                          "submodes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string"
+                                },
+                                "visible": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "faults"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/faults/{name}/skill": {
+      "get": {
+        "operationId": "FaultInjectionService_readSkill",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；提供说明模拟场景的 Markdown 文本。",
+        "summary": "查看指定故障的内置 Skill 说明",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查看指定故障的内置 Skill 说明",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fault": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "skill_name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "skillName": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "injection_method": {
+                      "type": "string"
+                    },
+                    "injectionMethod": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "filename": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "skillName",
+                    "filename",
+                    "content"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取配置的受管 Worker 发布目录中的安装脚本或实际 Skill 文件。"
+      }
+    },
+    "/v1/platform/fault-injection/health": {
+      "get": {
+        "operationId": "FaultInjectionService_health",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；读取当前进程的模拟 worker 心跳。",
+        "summary": "读取测试 Worker 就绪情况",
+        "responses": {
+          "200": {
+            "description": "读取测试 Worker 就绪情况",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerReadiness"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/platforms/{platform}/agents": {
+      "get": {
+        "operationId": "FaultInjectionService_listAgents",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；仅提供 mock 平台的固定 Agent 选项。",
+        "summary": "读取在线 Worker 上可用的 Agent",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取在线 Worker 上可用的 Agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ]
+                      }
+                    },
+                    "default": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "worker"
+                      ]
+                    },
+                    "workerId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lastSeenAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "agents",
+                    "default",
+                    "source",
+                    "workerId",
+                    "lastSeenAt"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/platforms/{platform}/models": {
+      "get": {
+        "operationId": "FaultInjectionService_listModels",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；仅提供 mock 平台的固定模型选项。",
+        "summary": "读取在线 Worker 上可用的模型",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取在线 Worker 上可用的模型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ]
+                      }
+                    },
+                    "default": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "worker"
+                      ]
+                    },
+                    "workerId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lastSeenAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "models",
+                    "default",
+                    "source",
+                    "workerId",
+                    "lastSeenAt"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/runs/{runId}/collect-result": {
+      "post": {
+        "operationId": "FaultInjectionService_collectResult",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；使用独立 worker 凭据，只更新由该 worker 领取的模拟记录。",
+        "summary": "提交受管测试运行结果或已停止的部分证据",
+        "description": "校验领取该运行的 Worker 身份。使用专用会话 ID 关联可靠性事件；运行标识只用来定位测试运行。",
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sessionTaskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sessionAligned": {
+                    "type": "boolean"
+                  },
+                  "framework": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fault": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "injectionMethod": {
+                    "type": "string"
+                  },
+                  "faultActivated": {
+                    "type": "boolean"
+                  },
+                  "faultActivatedAt": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "nullable": true
+                  },
+                  "interactions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "markers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "stopped": {
+                    "type": "boolean"
+                  },
+                  "allowPartial": {
+                    "type": "boolean"
+                  },
+                  "skipIngest": {
+                    "type": "boolean"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "leaseToken": {
+                    "type": "string",
+                    "description": "领取时返回的租约编号。"
+                  },
+                  "judge": {
+                    "type": "object",
+                    "required": [
+                      "outcome",
+                      "faultContainmentStatus",
+                      "reason"
+                    ],
+                    "properties": {
+                      "outcome": {
+                        "type": "string"
+                      },
+                      "faultContainmentStatus": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "leaseToken"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "提交受管测试运行结果或已停止的部分证据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "collecting",
+                        "running",
+                        "completed",
+                        "failed",
+                        "stopped"
+                      ]
+                    },
+                    "runId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "专用 Worker 凭据绑定身份。PostgreSQL 保存领取、续约和结果；过期租约不能提交。"
+      }
+    },
+    "/v1/platform/fault-injection/runs/{runId}/trace": {
+      "get": {
+        "operationId": "FaultInjectionService_getRunTrace",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；读取调用者所有的模拟任务状态及合成事件。",
+        "summary": "读取受管测试的运行证据及可靠性标记",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取受管测试的运行证据及可靠性标记",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "taskKey": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "taskName": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "framework": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fault": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "submode": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "model": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "runId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "collecting",
+                        "running",
+                        "completed",
+                        "failed",
+                        "stopped"
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "judge": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "faultContainmentStatus": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "reason": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "faultContainmentStatus",
+                        "reason"
+                      ],
+                      "nullable": true
+                    },
+                    "interactions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "markers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "pipelineMarkers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "rasMarkers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "reliabilityEvents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "runId",
+                    "status",
+                    "interactions",
+                    "markers",
+                    "pipelineMarkers",
+                    "rasMarkers",
+                    "reliabilityEvents"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取已保存的实验结果，关联相同执行会话的观测 Trace 与 RAS 证据。"
+      }
+    },
+    "/v1/platform/fault-injection/setup": {
+      "get": {
+        "operationId": "FaultInjectionService_getSetupScript",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；提供仅输出说明的下载样例。",
+        "summary": "下载受管测试 Worker 安装脚本",
+        "description": "认证凭据通过请求会话或 Authorization 传递。下载内容不嵌入明文账号密钥。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "ProjectSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "下载受管测试 Worker 安装脚本",
+            "content": {
+              "text/x-shellscript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取配置的受管 Worker 发布目录中的安装脚本或实际 Skill 文件。"
+      }
+    },
+    "/v1/platform/fault-injection/task/{taskId}": {
+      "get": {
+        "operationId": "FaultInjectionService_getTask",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；按项目和调用者读取模拟任务。",
+        "summary": "读取受管测试任务及其运行",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取受管测试任务及其运行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/FaultTaskDetail"
+                    }
+                  },
+                  "required": [
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/task/{taskId}/rerun": {
+      "post": {
+        "operationId": "FaultInjectionService_rerunTask",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；基于调用者的已完成或已停止任务创建新的模拟任务。",
+        "summary": "按原始配置创建另一轮测试",
+        "description": "返回新任务的编号，不覆盖已有报告。",
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "按原始配置创建另一轮测试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "collecting",
+                            "running",
+                            "completed",
+                            "failed",
+                            "stopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "task_id",
+                        "id",
+                        "name",
+                        "status"
+                      ]
+                    },
+                    "needsWorker": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "needsWorker"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/tasks": {
+      "get": {
+        "operationId": "FaultInjectionService_listTasks",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；按项目、调用者及状态列出模拟任务。",
+        "summary": "按状态读取受管测试任务",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "collecting",
+                "running",
+                "completed",
+                "failed",
+                "stopped"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按状态读取受管测试任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FaultTaskSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "tasks"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      },
+      "post": {
+        "operationId": "FaultInjectionService_createTask",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；仅接受固定模拟平台、Agent 和场景，保存任务供测试 worker 领取。",
+        "summary": "登记受管测试及预选测试场景",
+        "description": "仅作用于该账号的测试工作区和已就绪的受管 Worker。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agent": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "model": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "workspace": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fault": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "submode": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      },
+                      "required": [
+                        "fault"
+                      ]
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "platform",
+                  "agent",
+                  "items"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登记受管测试及预选测试场景",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/FaultTaskSummary"
+                    },
+                    "async": {
+                      "type": "boolean"
+                    },
+                    "needsWorker": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "async",
+                    "needsWorker"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/tasks/delete": {
+      "post": {
+        "operationId": "FaultInjectionService_deleteTasks",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；删除调用者已到终态的模拟任务。",
+        "summary": "批量删除已选测试任务和关联记录",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "taskIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "批量删除已选测试任务和关联记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "deleted": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/tasks/stop": {
+      "post": {
+        "operationId": "FaultInjectionService_stopTasks",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；停止未领取任务，或登记已领取任务的模拟停止指令。",
+        "summary": "停止已选测试任务",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "taskIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "停止已选测试任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "读取真实目录或 PostgreSQL 状态，按当前项目和调用者隔离任务。"
+      }
+    },
+    "/v1/platform/fault-injection/worker/claim": {
+      "post": {
+        "operationId": "FaultInjectionService_claimRuns",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；使用独立 worker 凭据，只领取固定的合成任务。",
+        "summary": "领取受管测试运行和待处理停止通知",
+        "description": "设备凭据直接限定 Worker 身份。使用账号登记凭据时须提供该账号已绑定的 workerId。",
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "领取受管测试运行和待处理停止通知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "runId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "taskKey": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "platform": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "agent": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "fault": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "submode": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "prompt": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "workspaceLogical": {
+                            "type": "string"
+                          },
+                          "timeoutSeconds": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "nullable": true
+                          },
+                          "stopRequested": {
+                            "type": "boolean"
+                          },
+                          "leaseToken": {
+                            "type": "string",
+                            "description": "本次领取的租约编号。"
+                          },
+                          "leaseMs": {
+                            "type": "integer",
+                            "minimum": 1000,
+                            "maximum": 300000,
+                            "description": "租约时长（毫秒）。"
+                          }
+                        },
+                        "required": [
+                          "runId",
+                          "taskKey",
+                          "platform",
+                          "agent",
+                          "fault",
+                          "submode",
+                          "prompt",
+                          "model",
+                          "workspaceLogical",
+                          "timeoutSeconds",
+                          "stopRequested"
+                        ]
+                      }
+                    },
+                    "commands": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "stop"
+                            ]
+                          },
+                          "runId": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "runId"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "runs",
+                    "commands"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "专用 Worker 凭据绑定身份。PostgreSQL 保存领取、续约和结果；过期租约不能提交。"
+      }
+    },
+    "/v1/platform/fault-injection/worker/commands": {
+      "get": {
+        "operationId": "FaultInjectionService_listWorkerCommands",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；使用独立 worker 凭据，只读取该 worker 的模拟停止指令。",
+        "summary": "查询 Worker 已领取运行的停止通知",
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询 Worker 已领取运行的停止通知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "commands": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "stop"
+                            ]
+                          },
+                          "runId": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "runId"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "commands"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "专用 Worker 凭据绑定身份。PostgreSQL 保存领取、续约和结果；过期租约不能提交。"
+      }
+    },
+    "/v1/platform/fault-injection/worker/heartbeat": {
+      "post": {
+        "operationId": "FaultInjectionService_recordWorkerHeartbeat",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "PLATFORM_FAULT_INJECTION_MOCK=1；使用独立 worker 凭据，保存固定测试 worker 的进程内状态。",
+        "summary": "报告 Worker 在线状态和平台清单",
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "platforms": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "ready": {
+                              "type": "boolean"
+                            },
+                            "executable": {
+                              "type": "string",
+                              "nullable": true
+                            },
+                            "agents": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id"
+                                ]
+                              }
+                            },
+                            "models": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "additionalProperties": true
+                        }
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "partial": {
+                    "type": "boolean"
+                  },
+                  "busySlots": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "active": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "runId",
+                        "leaseToken"
+                      ],
+                      "properties": {
+                        "runId": {
+                          "type": "string"
+                        },
+                        "leaseToken": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "description": "本次仍在运行且持有租约的任务。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "报告 Worker 在线状态和平台清单",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "workerId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lastSeenAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "renewed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "本次确认续约成功的运行编号。"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "workerId",
+                    "lastSeenAt"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "专用 Worker 凭据绑定身份。PostgreSQL 保存领取、续约和结果；过期租约不能提交。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "绑定到当前项目和设备的凭据。"
+      },
+      "InternalControl": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅用于受信的平台内部控制服务。"
+      }
+    },
+    "schemas": {
+      "WorkerReadiness": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "needsWorker": {
+            "type": "boolean"
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "workerId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "hostname": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "version": {
+                  "type": "string",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "workerId",
+                "hostname",
+                "lastSeenAt",
+                "version"
+              ]
+            }
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string"
+                },
+                "readiness": {
+                  "type": "string",
+                  "enum": [
+                    "ready",
+                    "not_ready"
+                  ]
+                },
+                "executable": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "preflight_errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "readiness",
+                "executable",
+                "preflight_errors"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "needsWorker",
+          "workers",
+          "platforms"
+        ]
+      },
+      "FaultTaskSummary": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "collecting",
+              "running",
+              "completed",
+              "failed",
+              "stopped"
+            ]
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fault": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "submode": {
+                  "type": "string",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "fault"
+              ]
+            }
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "running": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "judge_skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stopped": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "task_id",
+          "id",
+          "name",
+          "status",
+          "platform",
+          "agent",
+          "items",
+          "progress"
+        ]
+      },
+      "FaultTaskDetail": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "collecting",
+              "running",
+              "completed",
+              "failed",
+              "stopped"
+            ]
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fault": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "submode": {
+                  "type": "string",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "fault"
+              ]
+            }
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "running": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "judge_skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stopped": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fault": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "submode": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "collecting",
+                    "running",
+                    "completed",
+                    "failed",
+                    "stopped"
+                  ]
+                },
+                "outcome": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "fault_containment_status": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "judge_reason": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "trace_id": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "session_task_id": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "error": {
+                  "type": "string",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "run_id",
+                "fault",
+                "status"
+              ]
+            }
+          }
+        },
+        "required": [
+          "task_id",
+          "id",
+          "name",
+          "status",
+          "platform",
+          "agent",
+          "items",
+          "progress",
+          "runs"
+        ]
+      }
+    }
+  }
+}

@@ -10,3 +10,5 @@ export const rouge = resultMetric('preset-text-rouge', ({ output, reference }) =
   const result = gradeRouge(output, reference);
   return { score: toScore(result.score), evidence: { metric: 'ROUGE', ...result.reason } };
 });
+
+export default rouge;

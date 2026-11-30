@@ -1,0 +1,1249 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 质量监控与版本分析 REST 契约",
+    "version": "1.0.0-draft"
+  },
+  "x-implementation-status": "contract-only",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/quality/agents": {
+      "get": {
+        "operationId": "listQualityOptions",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "从当前操作者的观测归档读取实际 Agent 和 Skill。",
+        "summary": "查询质量监控筛选项",
+        "description": "按已认证主体返回项目内可见的 Agent 和 Skill。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/quality/report": {
+      "get": {
+        "operationId": "getQualityReport",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "聚合已索引的执行指标及已保存的轨迹评测结果，并标注归档扫描是否达到上限。",
+        "summary": "读取选定 Agent 的质量报告",
+        "description": "在项目和主体授权范围内聚合过程、成本和错误维度。报告返回实际使用的时间区间，以供执行明细使用。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1d",
+                "1w",
+                "1m"
+              ],
+              "default": "1w"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/quality/executions": {
+      "get": {
+        "operationId": "listQualityExecutions",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按 Agent、Skill 和时间筛选已索引的主执行记录，缺失指标保留空值。",
+        "summary": "读取质量报告的执行明细",
+        "description": "按报告或所选趋势桶的时间范围筛选。按执行时间降序及执行编号稳定排序。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间下界（含）"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间上界（不含）"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityExecutions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/version-analysis/compare": {
+      "get": {
+        "operationId": "compareTraceVersions",
+        "x-implementation-status": "implemented",
+        "summary": "比较 Trace 版本标签",
+        "description": "在项目授权范围内按指标聚合同组 Trace，空指标返回 null。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "framework",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间下界（含）"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间上界（不含）"
+          },
+          {
+            "name": "questionKey",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "比较列表返回的任务输入标识"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionCompare"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/version-analysis/tags/{tagId}/traces": {
+      "get": {
+        "operationId": "listTraceVersionDetails",
+        "x-implementation-status": "implemented",
+        "summary": "查询版本下的 Trace 明细",
+        "description": "沿用参与比较的同一组过滤条件。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "tagId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "framework",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间下界（含）"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "时间上界（不含）"
+          },
+          {
+            "name": "questionKey",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "比较列表返回的任务输入标识"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionTraces"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      }
+    },
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "请求参数有误",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "凭据无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "权限不足",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不可见或不存在",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "分析服务暂不可用",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Failure": {
+        "description": "分类错误和日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QualityOptions": {
+        "type": "object",
+        "required": [
+          "agents",
+          "skills"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "traceCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "platform": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "QualityMetric": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "priority",
+          "score",
+          "coverage",
+          "n"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2"
+            ]
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true
+          },
+          "coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "naReason": {
+            "type": "string"
+          }
+        }
+      },
+      "QualityDimension": {
+        "type": "object",
+        "required": [
+          "score",
+          "status",
+          "coverage",
+          "n"
+        ],
+        "properties": {
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "达标",
+              "关注",
+              "异常"
+            ]
+          },
+          "coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "signal": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualityMetric"
+            }
+          }
+        }
+      },
+      "QualityProblem": {
+        "type": "object",
+        "required": [
+          "key",
+          "desc",
+          "source",
+          "frequency",
+          "severity",
+          "attribution"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "错误",
+              "评测"
+            ]
+          },
+          "frequency": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "attribution": {
+            "type": "string"
+          },
+          "suggestedFix": {
+            "type": "string"
+          }
+        }
+      },
+      "QualityTrendBucket": {
+        "type": "object",
+        "required": [
+          "bucket_ts",
+          "n_traces",
+          "composite",
+          "errorCount"
+        ],
+        "properties": {
+          "bucket_ts": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "n_traces": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "composite": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "errorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lowConfidence": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QualityReport": {
+        "type": "object",
+        "required": [
+          "composite",
+          "dimensions",
+          "problems",
+          "problemCounts",
+          "trend",
+          "meta"
+        ],
+        "properties": {
+          "composite": {
+            "type": "object",
+            "required": [
+              "score",
+              "status",
+              "capped"
+            ],
+            "properties": {
+              "score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "达标",
+                  "关注",
+                  "异常"
+                ]
+              },
+              "capped": {
+                "type": "boolean"
+              },
+              "cappedReason": {
+                "type": "string"
+              }
+            }
+          },
+          "dimensions": {
+            "type": "object",
+            "required": [
+              "process",
+              "cost",
+              "error"
+            ],
+            "properties": {
+              "process": {
+                "$ref": "#/components/schemas/QualityDimension"
+              },
+              "cost": {
+                "$ref": "#/components/schemas/QualityDimension"
+              },
+              "error": {
+                "$ref": "#/components/schemas/QualityDimension"
+              }
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualityProblem"
+            }
+          },
+          "problemCounts": {
+            "type": "object",
+            "required": [
+              "total",
+              "error",
+              "eval"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "error": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "eval": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "trend": {
+            "type": "object",
+            "required": [
+              "granularity",
+              "buckets"
+            ],
+            "properties": {
+              "granularity": {
+                "type": "string",
+                "enum": [
+                  "hour",
+                  "day",
+                  "week"
+                ]
+              },
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QualityTrendBucket"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "n",
+              "empty",
+              "lowSample"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "n": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "empty": {
+                "type": "boolean"
+              },
+              "lowSample": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "QualityExecution": {
+        "type": "object",
+        "required": [
+          "id",
+          "timestamp",
+          "tool_call_count",
+          "llm_call_count",
+          "tool_call_error_count",
+          "quality_score",
+          "tokens",
+          "latency",
+          "cost"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string",
+            "description": "可以打开的观测 Trace 标识"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "tool_call_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "llm_call_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tool_call_error_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quality_score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true
+          },
+          "tokens": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "latency": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "毫秒"
+          },
+          "cost": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "USD"
+          }
+        }
+      },
+      "QualityExecutions": {
+        "type": "object",
+        "required": [
+          "records",
+          "total"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualityExecution"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "VersionTag": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "VersionCompare": {
+        "type": "object",
+        "required": [
+          "versions",
+          "questions",
+          "summary"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "traceCount",
+                "taskCompletionScoreAvg",
+                "taskCompletionScoreCoverage",
+                "runSuccessRate",
+                "avgTokens",
+                "p95LatencySec",
+                "avgCost",
+                "tag"
+              ],
+              "properties": {
+                "traceCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "taskCompletionScoreAvg": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "nullable": true
+                },
+                "taskCompletionScoreCoverage": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "runSuccessRate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "nullable": true
+                },
+                "avgTokens": {
+                  "type": "number",
+                  "minimum": 0,
+                  "nullable": true
+                },
+                "p95LatencySec": {
+                  "type": "number",
+                  "minimum": 0,
+                  "nullable": true
+                },
+                "avgCost": {
+                  "type": "number",
+                  "minimum": 0,
+                  "nullable": true,
+                  "description": "USD"
+                },
+                "tag": {
+                  "$ref": "#/components/schemas/VersionTag"
+                }
+              }
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "traceCount",
+                "versionCount",
+                "taskCompletionScoreAvg"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "traceCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "versionCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "taskCompletionScoreAvg": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "summary": {
+            "type": "object",
+            "required": [
+              "traceCount",
+              "taskCompletionScoreAvg",
+              "taskCompletionScoreCoverage",
+              "runSuccessRate",
+              "avgTokens",
+              "p95LatencySec",
+              "avgCost",
+              "versionTagCount"
+            ],
+            "properties": {
+              "traceCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "taskCompletionScoreAvg": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "nullable": true
+              },
+              "taskCompletionScoreCoverage": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "runSuccessRate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "nullable": true
+              },
+              "avgTokens": {
+                "type": "number",
+                "minimum": 0,
+                "nullable": true
+              },
+              "p95LatencySec": {
+                "type": "number",
+                "minimum": 0,
+                "nullable": true
+              },
+              "avgCost": {
+                "type": "number",
+                "minimum": 0,
+                "nullable": true,
+                "description": "USD"
+              },
+              "versionTagCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "VersionTrace": {
+        "type": "object",
+        "required": [
+          "id",
+          "query",
+          "timestamp",
+          "traceStatus",
+          "taskCompletionScore",
+          "tokens",
+          "latencySec",
+          "cost",
+          "finalResult"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string",
+            "description": "可以打开的观测 Trace 标识"
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceStatus": {
+            "type": "string",
+            "enum": [
+              "running",
+              "success"
+            ]
+          },
+          "taskCompletionScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true
+          },
+          "tokens": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "latencySec": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "cost": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "USD"
+          },
+          "finalResult": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "VersionTraces": {
+        "type": "object",
+        "required": [
+          "tag",
+          "traces",
+          "total"
+        ],
+        "properties": {
+          "tag": {
+            "$ref": "#/components/schemas/VersionTag"
+          },
+          "traces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionTrace"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

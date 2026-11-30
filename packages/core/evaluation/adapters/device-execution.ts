@@ -1,0 +1,167 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
+import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
+import type { Ack } from '../../foundation/device-protocol';
+import { deviceEvaluationKind, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult } from '../../foundation/device-protocol/evaluation-execution';
+import type { ArtifactStore } from '../../foundation/storage';
+import type { ObservationService } from '../../observation/trace-service';
+import { experimentError } from '../experiment-input';
+import type { ExperimentExecutor } from '../experiment-service';
+
+const invalid = () => experimentError('DEVICE_TRACE_INVALID', 'invalid-input', '设备提交的 Trace 与该执行命令不匹配。');
+const stale = () => experimentError('DEVICE_COMMAND_ATTEMPT_STALE', 'conflict', '该命令的投递次数已经失效。');
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
+  return value as Record<string, unknown>;
+}
+
+function single(value: unknown): Record<string, unknown> {
+  if (!Array.isArray(value) || value.length !== 1) throw invalid();
+  return record(value[0]);
+}
+
+function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: string) {
+  const scope = single(single(record(value).resourceSpans).scopeSpans);
+  const span = single(scope.spans);
+  if (span.traceId !== expected.traceId || span.spanId !== expected.spanId || span.parentSpanId ||
+    !Array.isArray(span.attributes) || span.attributes.length > 16) throw invalid();
+  const fields = span.attributes.map(record);
+  if (new Set(fields.map(field => field.key)).size !== fields.length) throw invalid();
+  function stringValue(key: string) {
+    return record(fields.find(field => field.key === key)?.value).stringValue;
+  }
+  if (stringValue('evaluation.run_id') !== expected.runId || stringValue('evaluation.case_id') !== expected.caseId ||
+    stringValue('device.id') !== clientId ||
+    (expected.model !== undefined && stringValue('gen_ai.request.model') !== expected.model)) throw invalid();
+  const output = stringValue('output');
+  const start = span.startTimeUnixNano;
+  const end = span.endTimeUnixNano;
+  if (typeof output !== 'string' || !output.trim() || typeof start !== 'string' || typeof end !== 'string' ||
+    !/^\d{1,20}$/.test(start) || !/^\d{1,20}$/.test(end) || BigInt(start) > BigInt(end)) throw invalid();
+  return output;
+}
+
+interface Options {
+  clientId?: string;
+  artifacts: ArtifactStore;
+  commands: DeviceCommandService & DeviceCommandDeliveryService;
+  observation: Pick<ObservationService, 'acceptOtlp' | 'getReceipt' | 'getRaw'>;
+  traceOwner?: (context: WorkspaceContext, runId: string) => Promise<string | undefined>;
+}
+
+interface ArchivedDeviceTrace {
+  receiptId: string;
+  traceId: string;
+  ownerPrincipalId?: string;
+}
+
+export function createDeviceEvaluation({ clientId, artifacts, commands, observation, traceOwner }: Options) {
+  function put(context: WorkspaceContext, value: unknown) {
+    async function* content() { yield Buffer.from(JSON.stringify(value)); }
+    return artifacts.put(context, content());
+  }
+
+  async function read<T>(context: WorkspaceContext, artifact: ArtifactRef): Promise<T> {
+    if (artifact.sizeBytes > 128 * 1024) throw invalid();
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const chunk of await artifacts.read(context, artifact)) {
+      bytes += chunk.length;
+      if (bytes > artifact.sizeBytes) throw invalid();
+      chunks.push(chunk);
+    }
+    if (bytes !== artifact.sizeBytes) throw invalid();
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) as T;
+  }
+
+  function checkKind(command: { type: string; version: string }) {
+    if (command.type !== deviceEvaluationKind || command.version !== '1') {
+      throw experimentError('DEVICE_COMMAND_KIND_UNSUPPORTED', 'unsupported-operation', '当前设备入口只处理实验执行命令。');
+    }
+  }
+
+  const executor: ExperimentExecutor = {
+    key: clientId ? 'device' : 'registered-device',
+    version: '1.0.0',
+    requiresDeviceSelection: !clientId,
+    async executeCase(context, { runId, caseId, prompt, timeoutMs, deviceSelection }) {
+      const target = clientId ?? deviceSelection?.clientId;
+      if (!target || deviceSelection &&
+          (deviceSelection.clientId !== target || deviceSelection.platform !== 'opencode' || deviceSelection.agent !== 'opencode')) {
+        throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备或 Agent 当前不可用于实验执行。');
+      }
+      const messageId = createHash('sha256').update(JSON.stringify([context.projectId, runId, caseId])).digest('hex');
+      const traceId = messageId.slice(0, 32);
+      const spanId = messageId.slice(32, 48);
+      const model = deviceSelection?.model;
+      const input: DeviceEvaluationInput = { runId, caseId, prompt, timeoutMs, traceId, spanId, ...(model && { model }) };
+      const payload = await put(context, input);
+      await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind, version: '1' }, messageId);
+
+      const deadline = performance.now() + timeoutMs + 150_000;
+      while (performance.now() < deadline) {
+        context.signal?.throwIfAborted();
+        const delivery = await commands.getReceipt(context, target, messageId);
+        if (delivery.state === 'failed') {
+          throw experimentError('EXPERIMENT_DEVICE_EXECUTION_FAILED', 'upstream-failure', '设备未能完成 Agent 执行。', false,
+            { deviceCode: delivery.error.code, deviceErrorId: delivery.error.error_id });
+        }
+        if (delivery.state === 'processed') {
+          if (!delivery.result) throw invalid();
+          const archived = await read<ArchivedDeviceTrace>(context, delivery.result);
+          if (archived.traceId !== traceId || typeof archived.receiptId !== 'string') throw invalid();
+          const traceContext = { ...context, principalId: archived.ownerPrincipalId ?? 'device:' + target };
+          const receipt = await observation.getReceipt(traceContext, archived.receiptId);
+          if (receipt.state === 'failed') throw experimentError('EXPERIMENT_DEVICE_TRACE_FAILED', 'unavailable', '设备 Trace 归档失败。');
+          if (receipt.state === 'indexed') {
+            const bytes = await observation.getRaw(traceContext, archived.receiptId);
+            const packet: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+            const output = checkTrace(packet, input, target);
+            return { text: output, traceId, artifacts: [delivery.result] };
+          }
+        }
+        await delay(200, undefined, { signal: context.signal });
+      }
+      throw experimentError('EXPERIMENT_DEVICE_TIMEOUT', 'unavailable', '等待设备执行或 Trace 索引超时。', true);
+    },
+  };
+
+  return {
+    executor,
+    gateway: {
+      async claim(context: WorkspaceContext, device: string): Promise<DeviceEvaluationCommand | null> {
+        const command = await commands.claimNext(context, device);
+        if (!command) return null;
+        checkKind(command);
+        return { ...command, input: await read<DeviceEvaluationInput>(context, command.payload) };
+      },
+      async acknowledge(context: WorkspaceContext, device: string, id: string, input: Ack & { attempt: number }) {
+        return commands.acknowledge(context, device, id, input);
+      },
+      async complete(context: WorkspaceContext, device: string, result: DeviceEvaluationResult) {
+        const { messageId, attempt } = result;
+        const command = await commands.getCommand(context, device, messageId);
+        checkKind(command);
+        if (command.attempt !== attempt) throw stale();
+        if (result.outcome === 'failed') return commands.complete(context, device, messageId, result);
+
+        const before = await commands.getReceipt(context, device, messageId);
+        if (before.state !== 'received' && before.state !== 'processed') {
+          throw experimentError('DEVICE_COMMAND_NOT_RECEIVED', 'conflict', '设备尚未确认收到该命令，或命令已执行失败。');
+        }
+        const input = await read<DeviceEvaluationInput>(context, command.payload);
+        checkTrace(result.trace, input, device);
+        const content = Buffer.from(JSON.stringify(result.trace));
+        const prior = before.state === 'processed' && before.result ? await read<ArchivedDeviceTrace>(context, before.result) : undefined;
+        const ownerPrincipalId = prior ? prior.ownerPrincipalId : await traceOwner?.(context, input.runId);
+        const traceContext = { ...context, principalId: ownerPrincipalId ?? context.principalId };
+        const receipt = await observation.acceptOtlp(traceContext, content, 'device-execution:' + messageId);
+        const archived = await put(context, { receiptId: receipt.receiptId, traceId: input.traceId, ...(ownerPrincipalId && { ownerPrincipalId }) });
+        return commands.complete(context, device, messageId, { messageId, attempt, outcome: 'processed', result: archived });
+      },
+    },
+  };
+}

@@ -1,0 +1,109 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Agent 运行时设置 API",
+    "version": "0.1.0",
+    "description": "平台读取 Agent 运行时状态和修改个人默认值的契约，提供显式启用的模拟工作区。归并存量 /api/agent-runtime 和 /api/agent-runtimes。"
+  },
+  "security": [{ "projectBearer": [] }, { "projectSession": [] }],
+  "paths": {
+    "/v1/projects/{projectId}/platform/agent-runtimes": {
+      "parameters": [
+        { "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } }
+      ],
+      "get": {
+        "operationId": "getAgentRuntimeSettings",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "读取服务端已配置的运行时。调用者首选项在事务库保存，不返回服务端配置文件或凭据。",
+        "x-mock-scope": "PLATFORM_AGENT_RUNTIME_MOCK=1；返回问答和授权样例的本地清单及个人设置。已有执行适配器只显示配置摘要。",
+        "description": "查询平台可访问的运行时和已认证调用者的个人默认值。检测只读取可用性与版本，不调用模型或安装依赖。",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "为 true 时重新检测，不使用已缓存的状态。",
+            "schema": { "type": "boolean", "default": false }
+          }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Settings" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "put": {
+        "operationId": "setAgentRuntimePreference",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "读取服务端已配置的运行时。调用者首选项在事务库保存，不返回服务端配置文件或凭据。",
+        "x-mock-scope": "PLATFORM_AGENT_RUNTIME_MOCK=1；按项目及调用者保存样例默认值，影响新会话。",
+        "description": "设置已认证调用者对新任务与会话的个人默认值。运行时由平台校验，已有任务保持原绑定。值为 null 时清除个人默认值并选用平台策略。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["runtimeId"],
+                "properties": { "runtimeId": { "type": "string", "nullable": true, "minLength": 1 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Settings" },
+          "409": { "$ref": "#/components/responses/Problem" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": { "type": "http", "scheme": "bearer" },
+      "projectSession": { "type": "apiKey", "in": "cookie", "name": "obs_session" }
+    },
+    "responses": {
+      "Settings": {
+        "description": "运行时检测摘要及当前调用者的配置",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RuntimeSettings" } } }
+      },
+      "Problem": {
+        "description": "分类错误及日志定位编号。无法选择的运行时返回 RUNTIME_SELECTION_UNAVAILABLE。",
+        "content": { "application/json": { "schema": { "$ref": "./optimization.openapi.json#/components/schemas/ApiError" } } }
+      }
+    },
+    "schemas": {
+      "RuntimeSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "checkedAt", "selectedId", "effectiveId"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/RuntimeSummary" } },
+          "checkedAt": { "type": "string", "format": "date-time" },
+          "selectedId": { "type": "string", "nullable": true, "description": "已保存的个人默认值。null 表示使用平台策略。" },
+          "effectiveId": { "type": "string", "nullable": true, "description": "当前实际可供使用的默认运行时。个人选择不可用时返回 null 并提供原因码。" },
+          "preferenceErrorCode": { "type": "string" }
+        }
+      },
+      "RuntimeSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "enabled", "status", "capabilities"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "version": { "type": "string" },
+          "minimumVersion": { "type": "string" },
+          "enabled": { "type": "boolean", "description": "当前状态和部署策略允许将其设为个人默认值。" },
+          "status": {
+            "type": "string",
+            "description": "当前状态值为 available、not-installed、adapter-missing、probe-failed 或 incompatible-version。"
+          },
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "reasonCode": { "type": "string", "description": "面向调用者的诊断代码。" }
+        }
+      }
+    }
+  }
+}

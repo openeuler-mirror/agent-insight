@@ -1,0 +1,909 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 观测档案读写",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/dashboard/stats": {
+      "get": {
+        "operationId": "ObservationService_getDashboardStats",
+        "x-implementation-status": "implemented",
+        "summary": "读取工作区统计、告警与近期活动",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "agentOwnership",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "user",
+                "system"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取工作区统计、告警与近期活动",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardStats"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/data": {
+      "delete": {
+        "operationId": "ObservationService_deleteRecordedExecutions",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按执行、任务或请求选择记录，校验所有权后删除实时 Trace 或子 Agent Span 子树。分析库后台清理，历史固定证据仍供既有评测引用。",
+        "x-mock-scope": "OBSERVATION_BROWSER_MOCK=1；只删除当前项目和调用者的模拟执行。",
+        "summary": "删除匹配的运行记录",
+        "description": "指定执行 ID、任务 ID 或时间戳、框架和原始请求组合。只有全部匹配记录都在操作者的管理范围内，才会执行删除。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "framework": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "executionId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "taskId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "timestamp",
+                      "framework",
+                      "query"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "删除匹配的运行记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "ObservationService_updateRecordedExecution",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_BROWSER_MOCK=1；修改模拟执行，最终输出触发模拟评分。",
+        "summary": "修改运行记录的业务标注",
+        "description": "按执行编号或唯一任务编号保存调用者的任务文本、标签、反馈或最终结果。修改最终结果同时登记结果重评任务。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "query": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "userFeedback": {},
+                  "finalResult": {
+                    "type": "string"
+                  }
+                },
+                "allOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "executionId"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "taskId"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "query"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "label"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "userFeedback"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "finalResult"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "修改运行记录的业务标注",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "record": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "rejudgeJobId": {
+                          "type": "string",
+                          "description": "修改最终结果后可用此编号查询评测作业。"
+                        },
+                        "rejudgeState": {
+                          "type": "string",
+                          "enum": ["queued", "running", "succeeded", "failed", "cancelled"]
+                        },
+                        "rejudgeError": {
+                          "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                        },
+                        "answerScore": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "isAnswerCorrect": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "执行编号或任务编号不匹配已索引的执行。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "任务编号匹配多个执行，或所引用的 Trace 版本已变化。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "存储或结果重评服务暂时不可用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "调用者的标注持久保存。修改 finalResult 会在同一事务写标注与结果重评任务。观测记录展示当前任务状态和得分。原始 Trace 保持原样。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/goal-plus/runs/{runId}/trace": {
+      "get": {
+        "operationId": "ObservationService_getGoalPlusRunTrace",
+        "x-implementation-status": "implemented",
+        "summary": "读取 Goal Plus 指定运行关联的执行记录",
+        "description": "按数据源和运行 ID 读取，排除已被替换的关联，按执行 ID 去重。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取 Goal Plus 指定运行关联的执行记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "trace": {
+                      "$ref": "#/components/schemas/GoalPlusRunTrace"
+                    }
+                  },
+                  "required": [
+                    "trace"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/task-stats": {
+      "get": {
+        "operationId": "ObservationService_getTaskStats",
+        "x-implementation-status": "implemented",
+        "summary": "读取指定任务的用量、耗时和调用次数",
+        "description": "只读取当前项目授权范围内的记录。用量未上报时，相应指标为空或缺省。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "framework",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取指定任务的用量、耗时和调用次数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatistics"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "绑定到当前项目和设备的凭据。"
+      },
+      "InternalControl": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅用于受信的平台内部控制服务。"
+      }
+    },
+    "schemas": {
+      "DashboardStats": {
+        "type": "object",
+        "properties": {
+          "health": {
+            "type": "object",
+            "properties": {
+              "totalAgents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "onlineAgents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "todayCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "yesterdayCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successRate1h": {
+                "type": "number",
+                "nullable": true
+              },
+              "p95Latency": {
+                "type": "number"
+              },
+              "avgLatency": {
+                "type": "number"
+              },
+              "todayCost": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "totalAgents",
+              "onlineAgents",
+              "todayCalls",
+              "yesterdayCalls",
+              "successRate1h",
+              "p95Latency",
+              "avgLatency",
+              "todayCost"
+            ]
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "success": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "day",
+                "calls",
+                "success"
+              ]
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "idle",
+                    "error"
+                  ]
+                },
+                "calls": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "successRate": {
+                  "type": "number"
+                },
+                "p95ms": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "platform",
+                "status",
+                "calls",
+                "successRate",
+                "p95ms"
+              ]
+            }
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warn"
+                  ]
+                },
+                "agent": {
+                  "type": "string"
+                },
+                "desc": {
+                  "type": "string"
+                },
+                "href": {
+                  "type": "string"
+                },
+                "cta": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "level",
+                "agent",
+                "desc",
+                "href",
+                "cta"
+              ]
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "icon": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "string"
+                },
+                "href": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "icon",
+                "text",
+                "time",
+                "href"
+              ]
+            }
+          },
+          "availablePlatforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "health",
+          "trend",
+          "agents",
+          "alerts",
+          "recent",
+          "availablePlatforms"
+        ]
+      },
+      "GoalPlusRunTrace": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "object",
+            "properties": {
+              "goalPlusId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "boundedGoal": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "goalPlusId",
+              "boundedGoal"
+            ]
+          },
+          "executions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "linkMethod": {
+                  "type": "string"
+                },
+                "linkState": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "execution": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "traceId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "query": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "framework": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "model": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "agentName": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "subagentName": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "latency": {
+                      "type": "number"
+                    },
+                    "tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "cost": {
+                      "type": "number"
+                    },
+                    "answerScore": {
+                      "type": "number"
+                    },
+                    "isAnswerCorrect": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "parentExecutionId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "rootExecutionId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "agentSessionId": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "required": [
+                "role",
+                "linkMethod",
+                "linkState",
+                "execution"
+              ]
+            }
+          }
+        },
+        "required": [
+          "runId",
+          "state",
+          "goal",
+          "executions"
+        ]
+      },
+      "TaskStatistics": {
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "task_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "upload_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "framework": {
+            "type": "string",
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "latency": {
+            "type": "number"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tool_call_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "llm_call_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tool_call_error_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "found",
+          "task_id",
+          "upload_id"
+        ]
+      }
+    }
+  }
+}

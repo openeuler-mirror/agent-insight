@@ -1,0 +1,1209 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 工作台嵌入评测 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "version",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getWorkbenchStaticEvaluation",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
+        "summary": "查看 Skill 工作台静态评测与质量门禁",
+        "description": "传入 sessionId 时读取指定会话的文本快照；否则读取正式版本。内容变化后返回 stale。",
+        "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/versions/[version]/evaluations",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticOverview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "平台按 Skill 文件快照保存静态评测和门禁。规则分数、问题及证据可跨实例读取。"
+      },
+      "post": {
+        "operationId": "runWorkbenchStaticEvaluation",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
+        "summary": "启动或重新运行工作台静态评测",
+        "description": "formalAsset=false 时必须提供 sessionId。force=true 重新评测仍匹配当前版本或草稿的内容；结果只对实际评测的内容适用。",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/versions/[version]/evaluations",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "formalAsset": {
+                    "type": "boolean"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "formalAsset"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已返回评测结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已接收或复用运行中任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticRun"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "平台按 Skill 文件快照保存静态评测和门禁。规则分数、问题及证据可跨实例读取。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/experiments": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listWorkbenchExperiments",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
+        "summary": "列出正式 Skill 版本的工作台实验及创建选项",
+        "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/experiments",
+        "description": "可选 reuseFromExperimentId 用于读取本 Skill 版本的已有实验配置，以便调整并新建实验；返回 reusableDraft。沿用原评测集版本、Trace 版本、选中用例及运行配置。",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skill 版本号，允许初始版本 0。"
+            }
+          },
+          {
+            "name": "reuseFromExperimentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "原生用例评测支持固定评测集版本、已归档 Trace 和配置的 Skill 执行目标。Watch Mode 只选择当前调用者的已索引 Trace。触发分析使用配置模型的工具选择事件；工作台 A/B 使用固定 Skill 版本执行。"
+      },
+      "post": {
+        "operationId": "createWorkbenchExperiment",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；用例评测选择已有 Trace 时支持 watchMode。每个持续评测实验至多收到一条模拟 Trace。",
+        "summary": "为工作台的正式 Skill 版本创建实验",
+        "description": "根据实验类型校验版本、评测集和评估器。触发分析须指定支持触发路由的目标和模型。两个 A/B 组均启用时必须使用不同 Skill 版本。A/B 可将已有 Trace 的输入和输出保存为固定用例和参考答案，由实验运行接口启动并分别执行各组。",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/experiments",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchExperimentDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "实验已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWorkbenchExperiment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "A/B 支持按组固定 Skill 版本，对选中的评测集用例或已有 Trace 输入重新运行 Agent。原生实验保持相同的启动、停止、复制、结果和用例详情接口。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/trigger-datasets": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "generateWorkbenchTriggerDataset",
+        "x-native-scope": "使用配置模型生成正负例并保存为真实评测集，可直接选择用于工作台触发评测。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
+        "summary": "生成并保存 Skill 触发分析评测集",
+        "description": "返回已保存的评测集版本及摘要。生成用例必须同时覆盖应触发和不应触发，使用布尔字段 should_trigger 标注。",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/trigger-datasets",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "modelConfigId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "触发评测集已保存",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dataset": {
+                      "$ref": "#/components/schemas/DatasetSummary"
+                    }
+                  },
+                  "required": [
+                    "dataset"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "StaticOverview": {
+        "type": "object",
+        "properties": {
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。"
+          },
+          "contentHash": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gate": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not_started",
+                  "running",
+                  "failed",
+                  "stale",
+                  "blocked",
+                  "passed"
+                ]
+              },
+              "highIssueCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "highIssueCount",
+              "message"
+            ]
+          },
+          "evaluation": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string"
+              },
+              "ranAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true
+              },
+              "errorMessage": {
+                "type": "string"
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "errorId": {
+                "type": "string"
+              },
+              "scores": {
+                "type": "object",
+                "properties": {
+                  "scores": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "comments": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StaticIssue"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "ranAt",
+              "durationMs",
+              "scores",
+              "issues"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "skillName",
+          "version",
+          "gate",
+          "evaluation"
+        ]
+      },
+      "StaticRun": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "overview": {
+            "$ref": "#/components/schemas/StaticOverview"
+          },
+          "task": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchTask"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "reused"
+        ]
+      },
+      "StaticIssue": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "dimension": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string",
+            "nullable": true
+          },
+          "reasoning": {
+            "type": "string",
+            "nullable": true
+          },
+          "suggestedFix": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "summary",
+          "dimension"
+        ]
+      },
+      "DatasetRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "digest"
+        ]
+      },
+      "DatasetSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DatasetRef"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "caseCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "eligiblePresets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "trigger",
+                    "use-case",
+                    "skill-ab"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "name",
+              "caseCount",
+              "eligiblePresets"
+            ]
+          }
+        ]
+      },
+      "EvaluatorRef": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "key",
+          "version"
+        ]
+      },
+      "TraceEvidence": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "traceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "spanId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "caseId",
+          "traceId",
+          "revision",
+          "spanId"
+        ]
+      },
+      "TraceInput": {
+        "type": "object",
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "traceId",
+          "revision"
+        ]
+      },
+      "WorkbenchExperiment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "trigger",
+              "use-case",
+              "skill-ab",
+              "retest"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1
+          },
+          "caseCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceSource": {
+            "type": "string",
+            "enum": [
+              "existing",
+              "generate"
+            ]
+          },
+          "grayscaleTaskId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "preset",
+          "status",
+          "caseCount",
+          "createdAt"
+        ]
+      },
+      "WorkbenchCatalog": {
+        "type": "object",
+        "properties": {
+          "reusableDraft": {
+            "$ref": "#/components/schemas/WorkbenchExperimentDraft"
+          },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatasetSummary"
+            }
+          },
+          "experiments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchExperiment"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skill 版本号，允许初始版本 0。"
+            }
+          },
+          "executionTargets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "platform": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "supportsSkillSnapshot": {
+                  "type": "boolean"
+                },
+                "supportsTriggerRouting": {
+                  "type": "boolean"
+                },
+                "maxConcurrency": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "执行端支持的最大并发用例数。"
+                },
+                "maxTimeoutSeconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "执行端支持的单次用例最大超时，单位为秒。"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "parameterDefinitions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "./benchmark.openapi.json#/components/schemas/RuntimeDefinition"
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "version",
+                "platform",
+                "supportsSkillSnapshot",
+                "supportsTriggerRouting",
+                "models"
+              ]
+            }
+          },
+          "evaluatorOptionsSupported": {
+            "type": "boolean",
+            "description": "是否可提交评估器自定义参数和重试设置。"
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/EvaluatorRef"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "eligiblePresets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "trigger",
+                          "use-case",
+                          "skill-ab"
+                        ]
+                      }
+                    },
+                    "executionDefaults": {
+                      "$ref": "#/components/schemas/EvaluatorAttemptOptions"
+                    }
+                  },
+                  "required": [
+                    "eligiblePresets"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "datasets",
+          "experiments",
+          "versions",
+          "executionTargets",
+          "evaluators"
+        ]
+      },
+      "WorkbenchExperimentConfiguration": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "trigger",
+              "use-case",
+              "skill-ab"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetRef"
+          },
+          "caseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorRef"
+            }
+          },
+          "compareVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。"
+          },
+          "versionAEnabled": {
+            "type": "boolean"
+          },
+          "versionBEnabled": {
+            "type": "boolean"
+          },
+          "evaluatorConfigs": {
+            "$ref": "#/components/schemas/EvaluatorConfigs"
+          },
+          "evaluatorExecutionConfig": {
+            "$ref": "#/components/schemas/EvaluatorExecutionConfig"
+          }
+        },
+        "required": [
+          "version",
+          "preset"
+        ]
+      },
+      "WorkbenchExperimentDraft": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WorkbenchExperimentConfiguration"
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "traceSource": {
+                    "type": "string",
+                    "enum": [
+                      "generate"
+                    ]
+                  },
+                  "executionTarget": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agentTimeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 3600
+                  },
+                  "executionConcurrency": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "agentOptions": {
+                    "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"
+                  }
+                },
+                "required": [
+                  "traceSource",
+                  "executionTarget",
+                  "dataset",
+                  "caseIds"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "traceSource": {
+                    "type": "string",
+                    "enum": [
+                      "existing"
+                    ]
+                  },
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "use-case"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/TraceEvidence"
+                    },
+                    "minItems": 1
+                  },
+                  "watchMode": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "traceSource",
+                  "evidence"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "traceSource": {
+                    "type": "string",
+                    "enum": [
+                      "existing"
+                    ]
+                  },
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "skill-ab"
+                    ]
+                  },
+                  "traces": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/TraceInput"
+                    },
+                    "minItems": 1
+                  },
+                  "executionTarget": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agentTimeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 3600
+                  },
+                  "executionConcurrency": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "agentOptions": {
+                    "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"
+                  }
+                },
+                "required": [
+                  "traceSource",
+                  "traces",
+                  "executionTarget"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "CreatedWorkbenchExperiment": {
+        "type": "object",
+        "properties": {
+          "experiment": {
+            "$ref": "#/components/schemas/WorkbenchExperiment"
+          },
+          "grayscaleTaskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "selectedCaseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "experiment",
+          "selectedCaseIds"
+        ]
+      },
+      "EvaluatorAttemptOptions": {
+        "type": "object",
+        "properties": {
+          "attemptTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "maxRetries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          }
+        },
+        "required": [
+          "attemptTimeoutSeconds",
+          "maxRetries"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluatorExecutionConfig": {
+        "type": "object",
+        "description": "系统默认或统一配置。mode=uniform 需要 uniform。overrides 只包含已选且支持配置的评估器。",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "system",
+              "uniform"
+            ]
+          },
+          "uniform": {
+            "$ref": "#/components/schemas/EvaluatorAttemptOptions"
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EvaluatorAttemptOptions"
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "overrides"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluatorConfigs": {
+        "type": "object",
+        "description": "按选中评估器标识传入各自的参数。",
+        "properties": {
+          "preset-text-exact-match": {
+            "type": "object",
+            "properties": {
+              "caseSensitive": {
+                "type": "boolean"
+              },
+              "punctuationInsensitive": {
+                "type": "boolean"
+              },
+              "whitespaceNormalization": {
+                "type": "boolean"
+              },
+              "widthNormalization": {
+                "type": "boolean"
+              },
+              "multiCandidateScoring": {
+                "type": "string",
+                "enum": [
+                  "any",
+                  "fraction"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "preset-text-entity-f1": {
+            "type": "object",
+            "properties": {
+              "caseSensitive": {
+                "type": "boolean"
+              },
+              "whitespaceNormalization": {
+                "type": "boolean"
+              },
+              "widthNormalization": {
+                "type": "boolean"
+              },
+              "matchMode": {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "fuzzy",
+                  "substring"
+                ]
+              },
+              "fuzzyThreshold": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          "preset-similarity-text": {
+            "type": "object",
+            "properties": {
+              "threshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

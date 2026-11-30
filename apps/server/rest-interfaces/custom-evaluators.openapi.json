@@ -1,0 +1,945 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 自定义评估器 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/user-evaluators": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listCustomEvaluators",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "x-implementation-status": "implemented",
+        "summary": "读取当前项目的自定义评估器",
+        "responses": {
+          "200": {
+            "description": "读取当前项目的自定义评估器",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "返回本次集合的 ETag 值，置于 revision 字段。"
+      },
+      "put": {
+        "operationId": "replaceCustomEvaluators",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "x-implementation-status": "implemented",
+        "summary": "新增或移除自定义评估器",
+        "responses": {
+          "200": {
+            "description": "新增或移除自定义评估器",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "evaluators": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Evaluator"
+                    }
+                  }
+                },
+                "required": [
+                  "evaluators"
+                ]
+              }
+            }
+          }
+        },
+        "description": "校验 If-Match 后原子保存。不允许修改已有版本的内容，内容修改走发布入口。移除保留实验引用的冻结版本。当前会话提供所有者。",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/user-evaluators/{evaluatorId}/versions": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "evaluatorId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readCustomEvaluatorVersions",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "x-implementation-status": "implemented",
+        "summary": "读取评估器当前版本、历史和内容",
+        "responses": {
+          "200": {
+            "description": "读取评估器当前版本、历史和内容",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "version 为所选历史版本编号；省略读当前版。历史版本不允许编辑。",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/user-evaluators/{evaluatorId}/publications": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "evaluatorId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "publishCustomEvaluatorVersion",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "x-implementation-status": "implemented",
+        "summary": "按基准版本发布评估器",
+        "responses": {
+          "201": {
+            "description": "按基准版本发布评估器",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "evaluator": {
+                    "$ref": "#/components/schemas/Evaluator"
+                  },
+                  "baseVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "evaluator",
+                  "baseVersion"
+                ]
+              }
+            }
+          }
+        },
+        "description": "服务端按版本和 If-Match 校验，发布原子生成新版本并更新可选目录。实验任务既有版本保持固定。",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/user-evaluators/skill-imports": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "stageEvaluatorSkillImport",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "summary": "暂存评估器 Skill 文件夹",
+        "responses": {
+          "201": {
+            "description": "暂存评估器 Skill 文件夹",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 256
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 256
+                  }
+                },
+                "required": [
+                  "files",
+                  "paths"
+                ]
+              }
+            }
+          }
+        },
+        "description": "files 与 paths 顺序一一对应，仅接收同一目录内的文件，包含根 SKILL.md，最多 10 MiB。上传标识绑定会话与项目。保存评估器后固化所选内容快照。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/user-evaluators/skill-imports/{importToken}/files": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "importToken",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readEvaluatorSkillImportFiles",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "summary": "查看暂存 Skill 文件",
+        "responses": {
+          "200": {
+            "description": "查看暂存 Skill 文件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Files"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/user-evaluators/{evaluatorId}/skills/{name}/files": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "evaluatorId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readSavedEvaluatorSkillFiles",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "默认保存为真实项目用户目录；EVALUATION_CUSTOM_EVALUATOR_MOCK=1 可显式选择隔离联调实例。",
+        "summary": "查看固定版本的 Skill 文件",
+        "responses": {
+          "200": {
+            "description": "查看固定版本的 Skill 文件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Files"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "所选评估器版本的文件快照；具体文件仅允许包内相对路径。",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Evaluator": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{1,63}$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "res",
+                  "traj"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "ready"
+                ]
+              },
+              "evaluatorType": {
+                "type": "string",
+                "enum": [
+                  "LLM"
+                ]
+              },
+              "llmConfig": {
+                "type": "object",
+                "properties": {
+                  "systemPrompt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "userPrompt": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "skills": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "library"
+                              ]
+                            },
+                            "sourceOwner": {
+                              "type": "string",
+                              "nullable": true,
+                              "description": "连接的 Skill 来源，null 表示公共来源。"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "version"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "local"
+                              ]
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "importToken": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "importToken"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "snapshot"
+                              ]
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "snapshotHash": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "snapshotHash"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "maxItems": 8
+                  }
+                },
+                "required": [
+                  "systemPrompt"
+                ]
+              },
+              "pointsDef": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "description",
+              "category",
+              "status",
+              "evaluatorType",
+              "llmConfig"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{1,63}$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "res",
+                  "traj"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "ready"
+                ]
+              },
+              "evaluatorType": {
+                "type": "string",
+                "enum": [
+                  "Code"
+                ]
+              },
+              "codeConfig": {
+                "type": "object",
+                "properties": {
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "python",
+                      "javascript"
+                    ]
+                  },
+                  "scoreMode": {
+                    "type": "string",
+                    "enum": [
+                      "0-100",
+                      "0-1",
+                      "pass-fail"
+                    ]
+                  },
+                  "sourceCode": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "language",
+                  "scoreMode",
+                  "sourceCode"
+                ]
+              },
+              "pointsDef": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "description",
+              "category",
+              "status",
+              "evaluatorType",
+              "codeConfig"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Collection": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evaluator"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "evaluators"
+        ]
+      },
+      "VersionView": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "selected": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "evaluator": {
+                "$ref": "#/components/schemas/Evaluator"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "evaluator"
+            ]
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "version"
+              ]
+            }
+          },
+          "publishedVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "revision",
+          "readOnly",
+          "selected",
+          "versions"
+        ]
+      },
+      "Import": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "importToken": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "text": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "size",
+                "text"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "importToken",
+          "files"
+        ]
+      },
+      "Files": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "text": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "size",
+                "text"
+              ]
+            }
+          },
+          "file": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "isText": {
+                "type": "boolean"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "content": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "isText",
+              "size"
+            ]
+          }
+        },
+        "required": [
+          "files"
+        ]
+      }
+    }
+  },
+  "x-implementation-status": "contract-only"
+}

@@ -1,0 +1,570 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 平台用量统计 REST 契约",
+    "version": "1.0.0-draft",
+    "description": "前后端联调目标，REST 路由待实现。"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/access/admin/usage/access": {
+      "get": {
+        "operationId": "UsageAdmin_getAccess",
+        "summary": "读取统计启用状态及当前身份的管理员资格",
+        "responses": {
+          "200": {
+            "description": "状态与资格均由平台解析。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageAccessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "过滤条件无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要有效的项目凭据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "没有该功能的权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/access/admin/usage/summary": {
+      "get": {
+        "operationId": "UsageAdmin_getSummary",
+        "summary": "读取平台有效使用统计",
+        "description": "服务端校验平台管理员权限。日聚合采用 Asia/Shanghai。",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7",
+                "30",
+                "90",
+                "all"
+              ],
+              "default": "7"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "平台用量汇总。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "过滤条件无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要有效的项目凭据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "没有该功能的权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/access/admin/usage/features/{featureKey}": {
+      "get": {
+        "operationId": "UsageAdmin_getFeature",
+        "summary": "读取单项功能的使用趋势与行为分布",
+        "description": "服务端校验平台管理员权限，使用已登记的功能编号进行查询。",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7",
+                "30",
+                "90",
+                "all"
+              ],
+              "default": "7"
+            }
+          },
+          {
+            "name": "featureKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "功能用量与行为明细。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageFeatureResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "过滤条件无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要有效的项目凭据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "没有该功能的权限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/access/usage/events": {
+      "post": {
+        "operationId": "collectClientUsageEvents",
+        "summary": "记录客户端语义操作事件",
+        "description": "从已验证的身份获取调用者。仅接收登记为客户端可提交的事件键，批量最多 50 项。错误事件或队列满时计入 dropped。关闭统计时返回 202 和两个 0。",
+        "x-legacy-operation": "POST /api/usage/events",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "ProjectSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ClientUsageEvent"
+                    },
+                    "maxItems": 50
+                  }
+                },
+                "required": [
+                  "events"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "批次已处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dropped": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "dropped"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "UsageRange": {
+        "type": "string",
+        "enum": [
+          "7",
+          "30",
+          "90",
+          "all"
+        ]
+      },
+      "UsageSummaryResponse": {
+        "type": "object",
+        "required": [
+          "range",
+          "from",
+          "to",
+          "kpis",
+          "trend",
+          "features"
+        ],
+        "properties": {
+          "range": {
+            "$ref": "#/components/schemas/UsageRange"
+          },
+          "from": {
+            "type": "string",
+            "nullable": true,
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "kpis": {
+            "type": "object",
+            "required": [
+              "users",
+              "uses"
+            ],
+            "properties": {
+              "users": {
+                "type": "number"
+              },
+              "uses": {
+                "type": "number"
+              }
+            }
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "uses"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "uses": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "featureKey",
+                "label",
+                "uses",
+                "users"
+              ],
+              "properties": {
+                "featureKey": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "uses": {
+                  "type": "number"
+                },
+                "users": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UsageFeatureResponse": {
+        "type": "object",
+        "required": [
+          "featureKey",
+          "label",
+          "range",
+          "kpis",
+          "trend",
+          "behaviorBreakdown"
+        ],
+        "properties": {
+          "featureKey": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "range": {
+            "$ref": "#/components/schemas/UsageRange"
+          },
+          "kpis": {
+            "type": "object",
+            "required": [
+              "users",
+              "uses"
+            ],
+            "properties": {
+              "users": {
+                "type": "number"
+              },
+              "uses": {
+                "type": "number"
+              }
+            }
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "uses"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "uses": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "behaviorBreakdown": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "eventKey",
+                "label",
+                "count"
+              ],
+              "properties": {
+                "eventKey": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UsageAccessResponse": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "isAdmin"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "isAdmin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ]
+      },
+      "ClientUsageEvent": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "featureKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "eventKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "route": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId",
+          "featureKey",
+          "eventKey"
+        ]
+      }
+    }
+  }
+}

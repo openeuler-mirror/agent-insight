@@ -1,0 +1,355 @@
+import type { BenchmarkDeviceDelivery } from '../foundation/device-protocol/benchmark-execution';
+import type { WorkspaceContext } from '../foundation/common/context/call-context';
+import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
+import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
+import type { ExperimentState } from './experiment-service';
+
+export interface BenchmarkDefinition {
+  adapterKey: string;
+  evaluatorKey: string;
+  displayName: string;
+  status: string;
+}
+
+export interface BenchmarkDataset extends Omit<DatasetVersion, 'datasetKind' | 'cases'> {
+  datasetKind: 'benchmark';
+  readOnly: true;
+  benchmark: BenchmarkDefinition;
+  cases: (DatasetCase & { externalCaseId: string })[];
+}
+
+export interface BenchmarkAgentOptions {
+  version?: 2;
+  runtimeKey: string;
+  definitionDigest: string;
+  values: Record<string, DatasetValue>;
+}
+
+export interface BenchmarkSelection {
+  clientId: string;
+  platform: string;
+  agent: string;
+  model: string;
+  timeoutSeconds: number;
+  concurrency: number;
+  caseIds: string[];
+  agentOptions?: BenchmarkAgentOptions;
+}
+
+export interface PreparationReference {
+  taskId: string;
+  contextDigest: string;
+}
+
+export type BenchmarkPreparation = { requestId: string } & (
+  | { sourceExperimentId: string }
+  | { mode: 'generate' | 'skill-ab' | 'trigger'; datasetId: string; datasetRevision?: string; datasetDigest?: string } & BenchmarkSelection
+);
+
+export interface BenchmarkEnvironment extends PreparationReference {
+  state: 'checking' | 'preparing' | 'ready' | 'needs_action' | 'failed';
+  message: string;
+  issues: { code: string; message: string }[];
+}
+
+export interface BenchmarkPlan extends BenchmarkSelection {
+  mode: 'benchmark';
+  dataset: EvaluationAsset;
+  adapterKey: string;
+  evaluatorKey: string;
+  executionProfileDigest?: string;
+  environment?: PreparationReference;
+  additionalEvaluators?: EvaluatorRef[];
+}
+
+export interface BenchmarkDraft {
+  name: string;
+  plan: BenchmarkPlan;
+}
+
+export interface BenchmarkExperiment extends BenchmarkDraft {
+  id: string;
+  createdAt: string;
+  state: ExperimentState;
+}
+
+export interface BenchmarkTarget {
+  clientId: string;
+  name: string;
+  hostname: string | null;
+  platform: string;
+  agents: string[];
+  models: string[];
+  ready: boolean;
+  canPrepare: boolean;
+  unavailableReasons: string[];
+  missingCapabilities: string[];
+  parameterDefinitions: {
+    runtimeKey: string;
+    displayName: string;
+    definitionDigest: string;
+    targets: { platform: string; agent: string }[];
+    parameters: {
+      key: string; label: string; type: 'integer' | 'number' | 'string' | 'boolean' | 'enum';
+      required?: boolean; default?: string | number | boolean;
+    }[];
+    presets: { key: string; label: string; values: Record<string, DatasetValue> }[];
+  }[];
+}
+
+export interface BenchmarkFaultMode {
+  id: string;
+  name: string;
+  nameEn?: string;
+  description: string;
+  supportedPlatforms: string[];
+  parameters: { key: string; label: string; type: 'integer' | 'number' | 'string' | 'boolean'; required?: boolean; min?: number; max?: number; unit?: string }[];
+  submodes: { id: string; name: string; description: string }[];
+}
+
+export interface SkillBenchmarkGeneration {
+  version: number;
+  includeRouting: boolean;
+  includeOutcome: boolean;
+  routingCount: number;
+}
+
+interface GeneratedBenchmarkSample {
+  id: string;
+  query: string;
+}
+
+export interface SkillBenchmarkSamples {
+  skill: { id: string; name: string; version: number };
+  generator_skills: string[];
+  created: { routing: GeneratedBenchmarkSample[]; outcome: GeneratedBenchmarkSample[] };
+  skipped: { routingDuplicates: string[]; outcomeAlreadyExists: boolean };
+  inventory: { routingCount: number; outcomeCount: number };
+}
+
+export const benchmarkCaseStates = [
+  'pending', 'dispatching', 'dispatch_unknown', 'running_agent', 'collecting', 'uploading', 'cleaning',
+  'submitted', 'evaluated', 'evaluation_failed', 'submission_invalid', 'execution_failed', 'dispatch_failed', 'blocked', 'cancelled',
+] as const;
+export type BenchmarkCaseState = typeof benchmarkCaseStates[number];
+export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
+
+export interface BenchmarkArtifact {
+  artifactId: string;
+  name: string;
+  mediaType: string;
+  sha256: string;
+  sizeBytes: number;
+  kind?: string;
+  evidenceSource?: string | null;
+}
+
+export interface BenchmarkArtifactContent {
+  artifact: BenchmarkArtifact;
+  bytes: Uint8Array;
+}
+
+export interface BenchmarkCaseResult {
+  caseId: string;
+  externalCaseId: string | null;
+  runStatus: BenchmarkCaseState;
+  outcome: BenchmarkVerdict | null;
+  score: number | null;
+  summary: string | null;
+  primaryMetric: { key: string; value: number | boolean | null } | null;
+  nativeMetrics: DatasetValue;
+  execution: { runId: string; submissionSource: string | null; traceId: string | null };
+  submissions: BenchmarkArtifact[];
+  evaluation: { evaluationId: string; status: string } | null;
+  evidenceArtifacts: BenchmarkArtifact[];
+  failure: { code: string; message: string | null } | null;
+}
+
+export interface BenchmarkReportFilter {
+  page?: number;
+  pageSize?: number;
+  status?: BenchmarkCaseState;
+  verdict?: BenchmarkVerdict;
+  caseId?: string;
+}
+
+export interface BenchmarkReport {
+  experimentId: string;
+  status: ExperimentState;
+  benchmark: { key: string; displayName: string; evaluatorKey: string };
+  progress: { total: number; completed: number; pending: number; coverageRate: number };
+  outcomes: Record<BenchmarkVerdict, number>;
+  metrics: {
+    primary: { key: string; value: number | null; numerator: number; denominator: number } | null;
+    averageScore: { value: number | null; count: number };
+  };
+  cases: BenchmarkCaseResult[];
+  pagination: { page: number; pageSize: number; total: number };
+}
+
+export interface BenchmarkExperimentOverview {
+  experiment: BenchmarkExperiment;
+  job?: { id: string; state: Exclude<ExperimentState, 'draft'>; completedCases: number; totalCases: number };
+  results: { caseId: string; evaluator: EvaluatorRef; status: 'scored'; score: number; minimum: number; maximum: number }[];
+}
+
+export interface BenchmarkService {
+  readonly callbacks?: BenchmarkCallbackService;
+  claimDevice?(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
+  dataset(context: WorkspaceContext, revision?: string): Promise<BenchmarkDataset>;
+  recognizesDataset(id: string): boolean;
+  recognizesExperiment(id: string): boolean;
+  targets(context: WorkspaceContext, datasetId: string, revision: string): Promise<{ benchmarkKey: string; items: BenchmarkTarget[] }>;
+  prepare(context: WorkspaceContext, input: BenchmarkPreparation): Promise<BenchmarkEnvironment | { state: 'skipped' }>;
+  preparation(context: WorkspaceContext, id: string): Promise<BenchmarkEnvironment>;
+  create(context: WorkspaceContext, draft: BenchmarkDraft, key: string): Promise<BenchmarkExperiment>;
+  listExperiments(context: WorkspaceContext): Promise<BenchmarkExperiment[]>;
+  start(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
+  overview(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;
+  cancel(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;
+  copy(context: WorkspaceContext, id: string, environment: PreparationReference | undefined, key: string): Promise<{ id: string; runId: string }>;
+  report(context: WorkspaceContext, id: string, filter: BenchmarkReportFilter): Promise<BenchmarkReport>;
+  artifact(context: WorkspaceContext, id: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
+  faultModes(context: WorkspaceContext, platform?: string): Promise<{ registryVersion: string; items: BenchmarkFaultMode[] }>;
+  generateSkillSamples(context: WorkspaceContext, name: string, input: SkillBenchmarkGeneration): Promise<SkillBenchmarkSamples>;
+}
+
+export const benchmarkExecutionStages = ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning'] as const;
+export const benchmarkEvaluationStages = [
+  'downloading_artifacts', 'preparing_runtime', 'resolving_image', 'running_harness', 'collecting_evidence', 'uploading_evidence', 'cleaning',
+] as const;
+export type BenchmarkCallbackKind = 'execution' | 'evaluation';
+
+interface BenchmarkProgressFields {
+  message?: string;
+  elapsedSeconds?: number;
+}
+
+interface BenchmarkExecutionProgressFields extends BenchmarkProgressFields {
+  traceId?: string;
+  stageStartedAt?: string;
+  stageDeadlineAt?: string;
+}
+
+export type BenchmarkCallbackProgress = {
+  occurredAt: string;
+} & (
+  | { kind: 'execution'; stage: typeof benchmarkExecutionStages[number]; progress?: BenchmarkExecutionProgressFields }
+  | { kind: 'evaluation'; stage: typeof benchmarkEvaluationStages[number]; progress?: BenchmarkProgressFields }
+);
+
+interface BenchmarkCallbackFailure {
+  code: string;
+  message: string;
+}
+
+export interface BenchmarkExecutionCompletion {
+  kind: 'execution';
+  status: 'succeeded' | 'failed';
+  artifacts: { artifactId: string; name: string; sha256: string }[];
+  runFacts: Record<string, DatasetValue>;
+  cleanup: Record<string, DatasetValue>;
+  error?: BenchmarkCallbackFailure;
+}
+
+export interface BenchmarkEvaluationCompletion {
+  status: 'completed' | 'submission_invalid' | 'failed';
+  rawResult: DatasetValue;
+  evidenceArtifactIds: string[];
+  runtimeFacts: DatasetValue;
+  cleanup: DatasetValue;
+  error?: BenchmarkCallbackFailure & { retryable: boolean };
+}
+
+export interface BenchmarkArtifactUpload {
+  resourceId?: string;
+  name: string;
+  mediaType: string;
+  sha256: string;
+  kind?: string;
+  bytes: Uint8Array;
+}
+
+export interface BenchmarkArtifactReceipt {
+  artifactId: string;
+  sha256: string;
+  size: number;
+}
+
+export interface BenchmarkCallbackContext {
+  projectId: string;
+  kind: BenchmarkCallbackKind;
+  resourceId: string;
+}
+
+export interface BenchmarkNormalizedResult {
+  status: 'done' | 'failed';
+  verdict: Exclude<BenchmarkVerdict, 'unknown'>;
+  summary: string;
+  score: number | null;
+  primaryMetric: { key: string; value: number | boolean | null; aggregation: 'boolean-rate' | 'mean' };
+  points: [];
+  evidence: { artifactIds: string[]; cleanup: DatasetValue };
+  nativeMetrics: DatasetValue;
+  errorMessage?: string;
+}
+
+export interface BenchmarkCallbackService {
+  authenticate(input: { projectId: string; kind: BenchmarkCallbackKind; credential?: string; resourceId?: string }): Promise<BenchmarkCallbackContext>;
+  progress(context: BenchmarkCallbackContext, progress: BenchmarkCallbackProgress): Promise<{ accepted: true; desiredState: 'continue' }>;
+  completeExecution(context: BenchmarkCallbackContext, input: BenchmarkExecutionCompletion):
+    Promise<{ accepted: true; status: string; evaluationRunId?: string }>;
+  completeEvaluation(context: BenchmarkCallbackContext, input: BenchmarkEvaluationCompletion): Promise<{
+    accepted: true; evaluationStatus: string; normalizationStatus: 'completed'; normalizedResult: BenchmarkNormalizedResult;
+  }>;
+  upload(context: BenchmarkCallbackContext, file: BenchmarkArtifactUpload): Promise<BenchmarkArtifactReceipt>;
+  download?(context: BenchmarkCallbackContext, artifactId: string): Promise<BenchmarkArtifactContent>;
+}
+
+
+/** A run scoped to a registered device. Private evaluator inputs stay on the platform. */
+export type BenchmarkDeviceJob = BenchmarkDeviceDelivery;
+
+export interface BenchmarkEvaluationDispatch {
+  projectId: string;
+  evaluationId: string;
+  executionRunId: string;
+  experimentId: string;
+  caseId: string;
+  datasetContentHash: string;
+  adapterKey: string;
+  evaluatorKey: string;
+  timeoutSeconds: number;
+  artifacts: BenchmarkArtifact[];
+  payload: DatasetValue;
+  agentModel: string;
+  callbackToken: string;
+}
+
+export interface BenchmarkManifest {
+  id: string;
+  name: string;
+  revision: string;
+  createdAt: string;
+  adapterKey: string;
+  evaluatorKey: string;
+  requiredArtifacts: string[];
+  cases: {
+    id: string;
+    externalCaseId: string;
+    input: string;
+    executionPayload: DatasetValue;
+    evaluationPayload: DatasetValue;
+  }[];
+}
+
+export interface BenchmarkScoringEnvelope extends Omit<BenchmarkEvaluationDispatch, 'callbackToken'> {
+  version: 1;
+  callback: { url: string; token: string };
+}
+
+export interface BenchmarkEvaluatorAdmissionService {
+  validate(input: unknown): BenchmarkScoringEnvelope;
+  admit(job: BenchmarkScoringEnvelope, digest: string): Promise<boolean>;
+  stop(): void;
+}

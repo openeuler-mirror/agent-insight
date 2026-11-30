@@ -1,0 +1,567 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 多 Agent 协作 REST 契约",
+    "version": "1.0.0-draft",
+    "description": "前后端联调目标，协作路由待实现。"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/collaborations": {
+      "get": {
+        "operationId": "Observation_listCollaborations",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_RELATIONSHIPS_MOCK=1；提供有多条记录的示例协作，支持分页和重建 Trace 关联。",
+        "summary": "列出项目可见的协作",
+        "description": "按最近更新时间降序返回，同一时间的记录保持稳定顺序。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "协作摘要分页。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分页参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭据无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "访问被拒绝。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "按调用者分页读取 PostgreSQL 中保存的主动上报协作。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/collaborations/{collaborationId}": {
+      "get": {
+        "operationId": "Observation_getCollaboration",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_RELATIONSHIPS_MOCK=1；提供有多条记录的示例协作，支持分页和重建 Trace 关联。",
+        "summary": "查询协作成员、关系和原始 Trace 引用",
+        "description": "offset 和 limit 适用于上报的关系事件。自动发现的关系另行返回，页面使用事件标识合并各页。部分关系无法解析时，仍返回可用数据。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "collaborationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "协作关系分页。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分页参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭据无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "访问被拒绝。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "协作不存在或对当前项目不可见。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "读取已保存的事件及绑定。仅在已索引 Trace 上确认能够唯一定位的步骤。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/collaborations/relink": {
+      "post": {
+        "operationId": "relinkCollaboration",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_RELATIONSHIPS_MOCK=1；提供有多条记录的示例协作，支持分页和重建 Trace 关联。",
+        "summary": "重新关联协作事件与 Trace",
+        "description": "项目授权后重建已有记录的关联。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "collaborationId"
+                ],
+                "properties": {
+                  "collaborationId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "关联结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "collaborationId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "resolved",
+                        "pending"
+                      ]
+                    },
+                    "collaborationId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "根据当前可读的 Trace 重新判断关联。未解决的节点或超出检查分页范围的事件返回 pending。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ]
+      },
+      "CollaborationList": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationSummary"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "继续读取的游标，末页返回 null。"
+          }
+        }
+      },
+      "CollaborationSummary": {
+        "type": "object",
+        "required": [
+          "collaborationId",
+          "sourceType",
+          "eventCount"
+        ],
+        "properties": {
+          "collaborationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceRef": {
+            "type": "string",
+            "nullable": true
+          },
+          "eventCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {}
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CollaborationPage": {
+        "type": "object",
+        "required": [
+          "collaborationId",
+          "nodes",
+          "events",
+          "automaticEvents",
+          "total",
+          "nextOffset",
+          "resolutionComplete"
+        ],
+        "properties": {
+          "collaborationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationNode"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationEvent"
+            }
+          },
+          "automaticEvents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationEvent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nextOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "resolutionComplete": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CollaborationNode": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "name",
+          "traceResolution"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "traceResolution": {
+            "type": "string",
+            "minLength": 1
+          },
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "项目内可访问的新版 Trace ID。会话 ID 与 Trace ID 独立。"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "CollaborationEvent": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "fromSessionId",
+          "toSessionId",
+          "description",
+          "sources",
+          "fromAnchor"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fromSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "fromLocator": {},
+          "fromAnchor": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string"
+              },
+              "position": {
+                "type": "object",
+                "required": [
+                  "interactionIndex"
+                ],
+                "properties": {
+                  "interactionIndex": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "candidates": {
+                "type": "array",
+                "items": {}
+              },
+              "orderIndex": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "spanId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}$",
+                "description": "已关联 Trace 中唯一确认的来源步骤。"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -2,25 +2,26 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ObservationService, ObservationSpan, TraceEvidence } from '../trace-service';
+import type { ObservationService, ObservationSpan, ObservationTraceDetail, OtlpWireFormat, TraceEvidence, TraceStatus } from '../trace-service';
+import { buildNativeCollaboration } from './native-collaboration';
+import { frameworkCompletion } from './stored-framework-intake';
 import type { BatchRow, ObservationOperations } from './storage-operations';
 import { serializeTraceBundle } from './trace-bundle';
+import { withoutDeletedSpans } from './deletion';
 import { parseOtlp, parseTraceImport } from './trace-input';
-
-export function observationError(code: string, category: ErrorCategory, safeMessage: string, retryable = false, cause?: unknown) {
-  return new ApplicationError({ code, category, safeMessage, retryable }, { cause });
-}
+import { decodeOtlpWire } from '../otlp-wire';
+import { observationError } from '../observation-errors';
 
 async function untilStored<T>(action: () => Promise<T>, code = 'TRACE_STORAGE_UNAVAILABLE'): Promise<T> {
   try {
     return await action();
   } catch (cause) {
-    if (cause instanceof ApplicationError) throw cause;
+    if (cause instanceof ApplicationError && (cause.definition.code !== 'STORAGE_TRANSACTION_NOT_COMMITTED'
+      || !('reason' in cause) || (cause.reason !== 'storage-error' && cause.reason !== 'unavailable'))) throw cause;
     throw observationError(code, 'unavailable', '观测存储暂时不可用。请稍后重试。', true, cause);
   }
 }
@@ -29,11 +30,15 @@ function hash(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function decode(raw: Uint8Array, format: BatchRow['source'], digest: string) {
+function decode(raw: Uint8Array, format: BatchRow['source'], digest: string, wire?: OtlpWireFormat) {
   try {
-    const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+    const payload: unknown = format === 'otlp' ? decodeOtlpWire(raw, 'traces', wire) :
+      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
     return format === 'otlp' ? { spans: parseOtlp(payload), summary: undefined } : parseTraceImport(payload, digest);
   } catch (cause) {
+    if (cause instanceof Error && 'code' in cause && cause.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw observationError('TRACE_PAYLOAD_TOO_LARGE', 'payload-too-large', '上传数据超过大小限制。');
+    }
     throw format === 'bundle'
       ? observationError('TRACE_INVALID_FORMAT', 'invalid-input', 'Trace 文件格式错误。请选择有效的 Trace 导出文件。', false, cause)
       : observationError('TRACE_INVALID_OTLP', 'invalid-input', 'OTLP 数据格式错误。', false, cause);
@@ -44,17 +49,30 @@ function publicReceipt(row: BatchRow) {
   return { receiptId: row.receipt_id, state: row.state, sha256: row.content_digest, errorId: row.error_id ?? undefined };
 }
 
+export function traceRunStatus(root: ObservationSpan | undefined): TraceStatus {
+  if (!root) return 'running';
+  const { attributes } = root;
+  const execution = attributes.executionStatus ?? attributes.execution_status;
+  if (execution === 'in_progress') return 'running';
+  if (execution === 'completed') return 'success';
+  if (execution === 'failed' || execution === 'interrupted') return execution;
+  const reported = attributes.traceStatus ?? attributes.trace_status;
+  if (reported === 'running' || reported === 'timed_out' || reported === 'success' || reported === 'failed' || reported === 'interrupted') return reported;
+  if (attributes['otel.status_code'] === 'ERROR') return 'failed';
+  return root.endTimeUnixNano !== undefined || typeof attributes.executionId === 'string' ? 'success' : 'running';
+}
+
 function summarize(traceId: string, spans: readonly ObservationSpan[], revision: string) {
   const first = spans.reduce<ObservationSpan | undefined>((earliest, span) =>
     !earliest || BigInt(span.startTimeUnixNano) < BigInt(earliest.startTimeUnixNano) ? span : earliest, undefined);
   const timestamp = new Date(Number(BigInt(first?.startTimeUnixNano ?? 0) / 1000000n)).toISOString();
   const root = spans.find(span => !span.parentSpanId) ?? first;
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
-    name: root?.name ?? traceId, status: 'success' as const, rootSpanId: root?.spanId };
+    name: root?.name ?? traceId, status: frameworkCompletion(spans, root) ? 'success' as const : traceRunStatus(root), rootSpanId: root?.spanId };
 }
 
-function traceRevision(receiptIds: readonly string[]) {
-  return hash(Buffer.from(JSON.stringify(receiptIds)));
+function traceRevision(receiptIds: readonly string[], deleted: ReadonlySet<string>) {
+  return hash(Buffer.from(JSON.stringify(deleted.size > 0 ? [receiptIds, [...deleted].sort()] : receiptIds)));
 }
 
 function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: string) {
@@ -67,7 +85,21 @@ function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: strin
 export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
-): ObservationService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
+): ObservationService & {
+  workOnce(context: WorkspaceContext): Promise<boolean>;
+  listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly?: boolean }): Promise<{ items: readonly ObservationTraceDetail[]; nextCursor?: string }>;
+} {
+  async function deletedFor(context: WorkspaceContext, traceIds: readonly string[]) {
+    if (!traceIds.length) return new Map<string, Set<string>>();
+    const masks = await untilStored(() => transactional.read('observation.deletion-masks', context, { traceIds }));
+    const byTrace = new Map<string, Set<string>>();
+    for (const mask of masks) {
+      if (!byTrace.has(mask.trace_id)) byTrace.set(mask.trace_id, new Set());
+      byTrace.get(mask.trace_id)!.add(mask.span_id);
+    }
+    return byTrace;
+  }
+
   async function readArtifact(context: WorkspaceContext, row: BatchRow) {
     const ref = JSON.parse(row.artifact_ref) as ArtifactRef;
     const body = await untilStored(async () => {
@@ -82,13 +114,13 @@ export function createObservation(
     return body;
   }
 
-  async function accept(context: WorkspaceContext, bytes: Uint8Array, source: BatchRow['source'], key?: string) {
+  async function accept(context: WorkspaceContext, bytes: Uint8Array, source: BatchRow['source'], key?: string, wire?: OtlpWireFormat) {
     const digest = hash(bytes);
-    const decoded = decode(bytes, source, digest);
+    const decoded = decode(bytes, source, digest, wire);
     async function* content() { yield bytes; }
     const raw = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
     const row = await untilStored(() => transactional.transaction('observation.accept', context, {
-      receiptId: randomUUID(), source, key: key ?? digest, raw, traceIds: [...new Set(decoded.spans.map(span => span.traceId))],
+      receiptId: randomUUID(), source, key: key ?? digest, raw: { ...raw, ...(wire && { otlpWire: wire }) }, traceIds: [...new Set(decoded.spans.map(span => span.traceId))],
     }));
     logger.log('info', 'Trace batch accepted', { requestId: context.requestId, instanceId, module: 'observation', jobId: row.receipt_id });
     return { receipt: publicReceipt(row), summary: decoded.summary };
@@ -110,13 +142,21 @@ export function createObservation(
       }
       throw observationError('TRACE_INDEXING', 'conflict', 'Trace 已受理，正在建立索引。', true);
     }
-    const spans = await untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE');
-    const summary = summarize(traceId, spans, traceRevision(receiptIds));
-    return { ...summary, trace: summary, spans, interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
+    const [indexed, deleted] = await Promise.all([
+      untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE'),
+      deletedFor(context, [traceId]),
+    ]);
+    const mask = deleted.get(traceId) ?? new Set<string>();
+    if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
+    const spans = withoutDeletedSpans(indexed, mask);
+    const summary = summarize(traceId, spans, traceRevision(receiptIds, mask));
+    const indexing = batches.some(batch => batch.state !== 'indexed' && batch.state !== 'failed');
+    return { ...summary, trace: summary, spans, indexing, interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };
   }
 
-  async function list(context: WorkspaceContext, after: string, limit: number) {
-    const batches = await untilStored(() => transactional.read('observation.list', context, { after, limit: limit + 1 }));
+  async function indexedPage(context: WorkspaceContext, after: string, limit: number, ownReceiptsOnly = false) {
+    const batches = await untilStored(() => transactional.read('observation.list', context, { after, limit: limit + 1,
+      principalId: ownReceiptsOnly ? context.principalId : undefined }));
     const groups = new Map<string, string[]>();
     for (const row of batches) {
       const ids = groups.get(row.trace_id) ?? [];
@@ -125,14 +165,23 @@ export function createObservation(
     }
     const traceIds = [...groups.keys()].slice(0, limit);
     const receiptIds = [...new Set(traceIds.flatMap(id => groups.get(id)!))];
-    const spans = await untilStored(() => analytical.query('observation.read-spans', context, { traceIds, receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE');
+    const [spans, deleted] = await Promise.all([
+      untilStored(() => analytical.query('observation.read-spans', context, { traceIds, receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE'),
+      deletedFor(context, traceIds),
+    ]);
     const byTrace = new Map<string, ObservationSpan[]>();
     for (const span of spans) {
       const group = byTrace.get(span.traceId) ?? [];
       group.push(span);
       byTrace.set(span.traceId, group);
     }
-    return { items: traceIds.map(id => summarize(id, byTrace.get(id) ?? [], traceRevision(groups.get(id)!))),
+    return { items: traceIds.flatMap(id => {
+      const mask = deleted.get(id) ?? new Set<string>();
+      if (mask.has('')) return [];
+      const spans = withoutDeletedSpans(byTrace.get(id) ?? [], mask);
+      const trace = summarize(id, spans, traceRevision(groups.get(id)!, mask));
+      return [{ trace, spans }];
+    }),
       nextCursor: groups.size > limit ? traceIds.at(-1) : undefined };
   }
 
@@ -153,9 +202,21 @@ export function createObservation(
     let result: { errorId?: string; retryMs?: number } = {};
     try {
       const raw = await readArtifact(context, batch);
-      const decoded = decode(raw, batch.source, batch.content_digest);
+      const artifact = JSON.parse(batch.artifact_ref) as { otlpWire?: OtlpWireFormat };
+      const decoded = decode(raw, batch.source, batch.content_digest, artifact.otlpWire);
+      const grouped = new Map<string, ObservationSpan[]>();
+      for (const span of decoded.spans) {
+        const spans = grouped.get(span.traceId) ?? [];
+        spans.push(span);
+        grouped.set(span.traceId, spans);
+      }
+      const deleted = await deletedFor(context, [...grouped.keys()]);
+      const active = [...grouped].flatMap(([traceId, spans]) => {
+        const masks = deleted.get(traceId) ?? new Set<string>();
+        return masks.has('') ? [] : withoutDeletedSpans(spans, masks);
+      });
       await untilStored(() => analytical.append('observation.project-spans', context, {
-        spans: decoded.spans, receiptId: batch.receipt_id, sequenceId: batch.sequence_id,
+        spans: active, receiptId: batch.receipt_id, sequenceId: batch.sequence_id, contentDigest: 'sha256:' + batch.content_digest,
       }), 'TRACE_ANALYTICAL_UNAVAILABLE');
     } catch (error) {
       const { response } = errors.capture(error, fields);
@@ -193,8 +254,15 @@ export function createObservation(
   }
 
   return {
-    async acceptOtlp(context, content, key) {
-      return (await accept(context, content, 'otlp', key)).receipt;
+    async getFrozenSnapshot(context, traceId, artifact) {
+      const evidence = await untilStored(() => transactional.read('observation.snapshot-by-artifact', context, { traceId, artifactId: artifact.id }));
+      if (!evidence || evidence.artifact.revision !== artifact.revision || evidence.artifact.digest !== artifact.digest) {
+        throw observationError('TRACE_SNAPSHOT_NOT_FOUND', 'not-found', '找不到当前调用者提供的 Trace 快照。');
+      }
+      return evidence;
+    },
+    async acceptOtlp(context, content, key, wire) {
+      return (await accept(context, content, 'otlp', key, wire)).receipt;
     },
     async importTrace(context, content) {
       const result = await accept(context, content, 'bundle');
@@ -214,11 +282,28 @@ export function createObservation(
       }
       return serializeTraceBundle(traceId, detail.spans);
     },
-    listTraces(context, { cursor, limit }) { return list(context, cursor, limit); },
+    async listTraces(context, { cursor, limit }) {
+      const page = await indexedPage(context, cursor, limit);
+      return { items: page.items.map(item => item.trace), nextCursor: page.nextCursor };
+    },
+    async listIndexedTraceDetails(context, { cursor, limit, ownReceiptsOnly }) {
+      const page = await indexedPage(context, cursor, limit, ownReceiptsOnly);
+      return { items: page.items.map(({ trace, spans }) => ({ ...trace, spans, trace, interactions: { items: [] } })),
+        nextCursor: page.nextCursor };
+    },
     freeze,
     getTraceDetail: getDetail,
+    async getNativeCollaboration(context, traceId, page) {
+      return buildNativeCollaboration(await getDetail(context, traceId), page.offset, page.limit);
+    },
     workOnce,
     async getReceipt(context, id) { return publicReceipt(await getReceipt(context, id)); },
-    async getRaw(context, id) { return readArtifact(context, await getReceipt(context, id)); },
+    async getRaw(context, id) {
+      const row = await getReceipt(context, id);
+      if (await untilStored(() => transactional.read('observation.deleted-receipt', context, { receiptId: id }))) {
+        throw observationError('OBSERVATION_TRACE_DELETED', 'not-found', 'This raw receipt contains deleted Trace data.');
+      }
+      return readArtifact(context, row);
+    },
   };
 }

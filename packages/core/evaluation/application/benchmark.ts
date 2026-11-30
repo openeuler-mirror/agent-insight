@@ -1,0 +1,10 @@
+import { createHash } from 'node:crypto';
+import type { BenchmarkCaseResult } from '../benchmark-service';
+
+export const stableBenchmarkJson = (input: unknown) => JSON.stringify(input, (_, value) =>
+  value && typeof value === 'object' && !Array.isArray(value) ?
+    Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+export const benchmarkFingerprint = (input: unknown) => 'sha256:' + createHash('sha256').update(stableBenchmarkJson(input)).digest('hex');
+export const settledBenchmarkCase = ({ runStatus }: BenchmarkCaseResult) => [
+  'evaluated', 'submission_invalid', 'evaluation_failed', 'execution_failed', 'dispatch_failed', 'blocked', 'cancelled',
+].includes(runStatus);

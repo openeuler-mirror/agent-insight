@@ -78,6 +78,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
     OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     OBS_PROJECT_ID: 'datasets', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    EVALUATION_BENCHMARK_MOCK: '1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-datasets-st-')),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
@@ -92,7 +93,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
     if (revision) headers['If-Match'] = '"' + revision + '"';
     if (body) headers['Content-Type'] = 'application/json';
     const response = await fetch(origin + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
-    return [response.status, await response.json()];
+    return [response.status, response.status === 204 ? undefined : await response.json()];
   }
 
   const [catalogStatus, catalog] = await request(a, '/v1/projects/datasets/evaluation/evaluators');
@@ -130,10 +131,52 @@ test('dataset versions, retries and scope stay consistent across two platform in
 
   const [listStatus, list] = await request(b, path);
   assert.equal(listStatus, 200);
-  assert.equal(list.items.length, 1);
-  assert.equal(list.items[0].revision, '2');
-  assert.equal(list.items[0].caseCount, 1);
-  assert.equal(list.items[0].cases, undefined);
+  const ordinary = list.items.filter(item => item.datasetKind !== 'benchmark');
+  assert.equal(ordinary.length, 1);
+  assert.equal(ordinary[0].revision, '2');
+  assert.equal(ordinary[0].caseCount, 1);
+  assert.equal(ordinary[0].cases, undefined);
   assert.equal((await request(a, route.replace('/datasets/evaluation', '/foreign/evaluation')))[0], 403);
   assert.equal((await request(a, route, { authorized: false }))[0], 401);
+
+  assert.equal((await request(a, route, { method: 'DELETE', authorized: false }))[0], 401);
+  assert.equal((await request(a, route.replace('/datasets/evaluation', '/foreign/evaluation'), { method: 'DELETE' }))[0], 403);
+  assert.deepEqual(await request(a, route, { method: 'DELETE' }), [204, undefined]);
+  assert.deepEqual(await request(b, route, { method: 'DELETE' }), [204, undefined]);
+  assert.equal((await request(b, route))[0], 404);
+  assert.deepEqual((await request(b, path))[1].items.filter(item => item.datasetKind !== 'benchmark'), []);
+  assert.deepEqual(await request(b, route + '?revision=1'), [200, created]);
+  assert.deepEqual(await request(b, path, { method: 'POST', key: 'create', body: doc }), firstPair[0]);
+  assert.equal((await request(b, route, { method: 'PATCH', key: 'after-delete', revision: '2', body: updated }))[0], 404);
+
+  const [faultStatus, faultCatalog] = await request(a, '/v1/platform/reliability/fault-modes?projectId=datasets');
+  assert.equal(faultStatus, 200);
+  const [faultMode] = faultCatalog.items;
+  assert.equal(faultMode.id, 'benchmark-mock-delay');
+  const reliabilityDraft = delayMs => ({
+    datasetKind: 'reliability', name: 'Reliability sample',
+    cases: [{ id: 'delayed', input: 'Retrieve order status', values: { fault_injection_type: faultMode.id, delayMs } }],
+  });
+  const [invalidStatus, invalid] = await request(a, path, { method: 'POST', key: 'fi-invalid', body: reliabilityDraft(1001) });
+  assert.equal(invalidStatus, 422);
+  assert.equal(invalid.code, 'DATASET_FAULT_PARAMETER_INVALID');
+  assert.ok(invalid.request_id && invalid.error_id);
+  const reliabilityRequest = { method: 'POST', key: 'create-fi', body: reliabilityDraft(50) };
+  const [reliabilityStatus, saved] = await request(a, path, reliabilityRequest);
+  assert.equal(reliabilityStatus, 201, JSON.stringify(saved));
+  assert.equal(saved.datasetKind, 'reliability');
+  assert.deepEqual(await request(b, path, reliabilityRequest), [201, saved]);
+  const reliabilityRoute = path + '/' + saved.id;
+  assert.deepEqual(await request(b, reliabilityRoute), [200, saved]);
+  const [replaceStatus, replaced] = await request(b, reliabilityRoute, {
+    method: 'PATCH', key: 'edit-fi', revision: '1', body: reliabilityDraft(75),
+  });
+  assert.equal(replaceStatus, 200);
+  assert.equal(replaced.revision, '2');
+  assert.equal(replaced.cases[0].values.delayMs, 75);
+  assert.deepEqual(await request(a, reliabilityRoute + '?revision=1'), [200, saved]);
+  assert.equal((await request(a, path))[1].items.find(item => item.id === saved.id).datasetKind, 'reliability');
+  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
+  assert.deepEqual(await request(a, reliabilityRoute), [200, replaced]);
+  assert.deepEqual(await request(b, route + '?revision=1'), [200, created]);
 });

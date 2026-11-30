@@ -1,10 +1,13 @@
+import { hasStorageUniqueConflict } from '../../storage/transaction-failure';
 import type { CallContext } from '../../common/context/call-context';
-import type { Ack, Envelope, HandlerResult } from '../../device-protocol';
-import { defineStatement as statement } from '../../storage/adapters/transactional/postgresql/session';
+import type { Envelope, HandlerResult } from '../../device-protocol';
+import { registerTransactions } from '../../storage/operation-host';
+import { defineStatement as statement } from '../../storage/statements';
 import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
 import { requireDelivery } from '../application/commands';
 import type { DeviceCommandRecords } from '../application/commands';
-import { acknowledgeDelivery, commandError, finishDelivery } from '../application/delivery-state-rules';
+import { acknowledgeDelivery, finishDelivery, staleAttempt } from '../application/delivery-state-rules';
+import { commandError } from '../device-command-errors';
 import type { NewCommand, StoredDelivery } from '../application/delivery-state-rules';
 
 interface Scope { projectId: string; clientId: string }
@@ -58,10 +61,14 @@ const claimMessage = statement<'write', Scope & { leaseMs: number }, Row>(
   input => [input.projectId, input.clientId, input.leaseMs],
 );
 
-const saveTransition = statement<'write', Identity & StoredDelivery, never>(
+const saveTransition = statement<'write', Identity & StoredDelivery & { requireActiveLease: boolean }, never>(
   'write', 'device-commands.save-transition',
-  `UPDATE device_command_deliveries SET state = $4, result = $5, lease_until = NULL WHERE ${inIdentity}`,
-  input => [input.projectId, input.clientId, input.messageId, input.state, 'result' in input ? JSON.stringify(input.result) : null],
+  `UPDATE device_command_deliveries SET state = $4, result = $5, lease_until = NULL
+   WHERE ${inIdentity} AND (NOT $6::boolean OR lease_until > clock_timestamp())`,
+  input => [
+    input.projectId, input.clientId, input.messageId, input.state,
+    'result' in input ? JSON.stringify(input.result) : null, input.requireActiveLease,
+  ],
 );
 
 function fromRow(row: Row | undefined): StoredDelivery | undefined {
@@ -83,47 +90,65 @@ function scoped(context: CallContext, clientId: string): Scope {
 
 /** 装配时仅交给 DeviceCommandService，服务负责核验调用者与设备身份。 */
 export function createDeviceCommandRecords(runner: TransactionRunner<CallContext>): DeviceCommandRecords {
+  const operations = registerTransactions(runner, 'project', 'foundation.device-commands');
+  const runTransition = operations.transaction('transition', async (
+    session, _context, identity: Identity, apply: (previous: StoredDelivery) => StoredDelivery,
+    requireActiveLease: boolean,
+  ) => {
+    const previous = requireDelivery(fromRow((await session.lockRows(lockMessage, identity, 'exclusive'))[0]));
+    const next = apply(previous);
+    if (next !== previous) {
+      const updated = await session.execute(saveTransition, { ...identity, ...next, requireActiveLease });
+      if (updated.affectedRows !== 1) throw staleAttempt();
+    }
+    return next;
+  });
+  const runEnqueue = operations.transaction('enqueue', async (session, _context, scopedInput: Scope & NewCommand) => {
+    const inserted = (await session.execute(insertCommand, scopedInput)).rows[0];
+    if (!inserted) throw new Error('Missing inserted device command');
+    return inserted.message_id;
+  });
+  const runEnqueueReadIdempotencyKey = operations.snapshot('enqueue-read-idempotency-key', async (
+    session, _context, scopedInput: Scope & NewCommand,
+  ) => (await session.query(readKey, scopedInput))[0]);
+  const runRead = operations.snapshot('read', async (
+    session, context, clientId: string, messageId: string,
+  ) => fromRow((await session.query(readMessage, { ...scoped(context, clientId), messageId }))[0]));
+  const runClaim = operations.transaction('claim', async (
+    session, context, clientId: string, leaseMs: number,
+  ) => fromRow((await session.execute(claimMessage, { ...scoped(context, clientId), leaseMs })).rows[0]));
+
   async function transition(
     context: CallContext,
     clientId: string,
     messageId: string,
     apply: (previous: StoredDelivery) => StoredDelivery,
+    requireActiveLease = false,
   ): Promise<StoredDelivery> {
     const identity = { ...scoped(context, clientId), messageId };
-    return runner.transaction(context, async (session: WriteSession) => {
-      const previous = requireDelivery(fromRow((await session.lockRows(lockMessage, identity, 'exclusive'))[0]));
-      const next = apply(previous);
-      if (next !== previous) await session.execute(saveTransition, { ...identity, ...next });
-      return next;
-    });
+    return runTransition(context, identity, apply, requireActiveLease);
   }
 
   return {
     async enqueue(context, clientId, input) {
       const scopedInput = { ...scoped(context, clientId), ...input };
       try {
-        return await runner.transaction(context, async session => {
-          const inserted = (await session.execute(insertCommand, scopedInput)).rows[0];
-          if (!inserted) throw new Error('Missing inserted device command');
-          return inserted.message_id;
-        });
+        return await runEnqueue(context, scopedInput);
       } catch (error) {
-        if ((error as { code?: string } | undefined)?.code !== '23505') throw error;
-        const existing = await runner.read(context, async session => (await session.query(readKey, scopedInput))[0]);
+        if (!hasStorageUniqueConflict(error)) throw error;
+        const existing = await runEnqueueReadIdempotencyKey(context, scopedInput);
         if (existing?.fingerprint === input.fingerprint) return existing.message_id;
         throw commandError('DEVICE_COMMAND_ENQUEUE_CONFLICT', 'conflict', '幂等键或命令标识已被不同的请求使用。');
       }
     },
     read(context, clientId, messageId) {
-      return runner.read(context, async session =>
-        fromRow((await session.query(readMessage, { ...scoped(context, clientId), messageId }))[0]));
+      return runRead(context, clientId, messageId);
     },
     claim(context, clientId, leaseMs) {
-      return runner.transaction(context, async session =>
-        fromRow((await session.execute(claimMessage, { ...scoped(context, clientId), leaseMs })).rows[0]));
+      return runClaim(context, clientId, leaseMs);
     },
     acknowledge(context, clientId, messageId, ack) {
-      return transition(context, clientId, messageId, previous => acknowledgeDelivery(previous, ack));
+      return transition(context, clientId, messageId, previous => acknowledgeDelivery(previous, ack), ack.attempt !== undefined);
     },
     complete(context, clientId, messageId, result) {
       return transition(context, clientId, messageId, previous => finishDelivery(previous, result));

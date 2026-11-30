@@ -1,0 +1,570 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 优化候选审核 API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations": {
+      "get": {
+        "operationId": "listWorkbenchOptimizationRecords",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 样例 Skill 的静态质量修复候选。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "按 Skill 基线版本读取候选记录",
+        "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/optimizations",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/BaseVersion"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "候选记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "records"
+                  ],
+                  "properties": {
+                    "records": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Candidate"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+      },
+      "post": {
+        "operationId": "createWorkbenchOptimizationCandidate",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "为当前工作版本保存优化候选",
+        "description": "保存候选文件、变更和来源，产生待后续复测及发布的候选。若会话工作版本发生变化，返回 409。",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchCandidateDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "优化候选已保存",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "record": {
+                      "$ref": "#/components/schemas/Candidate"
+                    }
+                  },
+                  "required": [
+                    "record"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/retest": {
+      "post": {
+        "operationId": "retestWorkbenchCandidate",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限静态质量修复生成的 Mock 候选。返回模拟前后分数。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "使用来源实验复测候选",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/retest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/CandidateId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "复测结果与评分对比",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetestOutcome"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/publish": {
+      "post": {
+        "operationId": "publishWorkbenchCandidate",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。静态质量修复候选还需 EVALUATION_WORKBENCH_MOCK=1。",
+        "summary": "以待外部验证状态发布候选",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/publish",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/CandidateId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已发布，当前激活版本保持原版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publish"
+              }
+            }
+          }
+        },
+        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/abandon": {
+      "post": {
+        "operationId": "abandonWorkbenchCandidate",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限静态质量修复生成的 Mock 候选。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "放弃候选并保留历史快照",
+        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/abandon",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/CandidateId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已放弃的候选记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "record"
+                  ],
+                  "properties": {
+                    "record": {
+                      "$ref": "#/components/schemas/Candidate"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+      }
+    }
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "in": "path",
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "SkillName": {
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "BaseVersion": {
+        "in": "query",
+        "name": "version",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "SessionId": {
+        "in": "query",
+        "name": "sessionId",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "查询工作台草稿时按所选会话限定候选；正式版本省略。"
+      },
+      "CandidateId": {
+        "in": "path",
+        "name": "recordId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "$ref": "./skill-library.openapi.json#/components/responses/Problem"
+      }
+    },
+    "schemas": {
+      "Candidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "baseVersion",
+          "candidateVersionLabel",
+          "status",
+          "summary",
+          "hasRetestableSource"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "candidateVersionLabel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "optimizing",
+              "pending_retest",
+              "retesting",
+              "retest_passed",
+              "retest_failed",
+              "retest_cancelled",
+              "published",
+              "abandoned",
+              "optimization_failed",
+              "optimization_cancelled"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "sourceExperimentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "retestExperimentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "publishedVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "hasRetestableSource": {
+            "type": "boolean"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "before": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "after": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "error": {
+            "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+          }
+        }
+      },
+      "RetestOutcome": {
+        "type": "object",
+        "required": [
+          "experimentId",
+          "sourceScore",
+          "candidateScore",
+          "passed"
+        ],
+        "properties": {
+          "experimentId": {
+            "type": "string",
+            "nullable": true,
+            "description": "复用仅存归档的评分时可以为空。"
+          },
+          "sourceScore": {
+            "type": "number"
+          },
+          "candidateScore": {
+            "type": "number"
+          },
+          "passed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Publish": {
+        "type": "object",
+        "required": [
+          "confirmed",
+          "verificationMode",
+          "activate"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "verificationMode": {
+            "type": "string",
+            "enum": [
+              "external"
+            ]
+          },
+          "activate": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Publication": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "object",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "WorkbenchCandidateDraft": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。"
+          },
+          "candidateFiles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "evaluation",
+              "experiment",
+              "user"
+            ]
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "sourceRefs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "staticEvaluationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceExperimentId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sessionId",
+          "summary",
+          "baseVersion",
+          "candidateFiles",
+          "sourceKind"
+        ]
+      }
+    }
+  }
+}

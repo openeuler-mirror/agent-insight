@@ -1,0 +1,30 @@
+import { getServerI18n } from '@/i18n/server';
+import Link from 'next/link';
+import { SkillLibraryDetail } from '@/components/skills/SkillLibrary';
+import { SkillLibraryShell } from '@/components/skills/SkillLibraryShell';
+import { PageHeader } from '@/components/shell/PageContainer';
+
+export const dynamic = 'force-dynamic';
+
+export default async function SkillDetailPage({ searchParams }: {
+  searchParams: Promise<{ name?: string | string[]; version?: string | string[] }>;
+}) {
+  const { t } = await getServerI18n();
+  const { name, version } = await searchParams;
+  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
+  const selected = version === undefined ? undefined : Number(version);
+  const validVersion = version === undefined || (typeof version === 'string' && /^(0|[1-9]\d*)$/.test(version) && Number.isSafeInteger(selected));
+  const validName = typeof name === 'string' && !!name && name !== '.' && name !== '..';
+
+  return (
+    <SkillLibraryShell projectId={projectId}>
+      {validName && validVersion ?
+        <SkillLibraryDetail key={JSON.stringify([projectId, name, selected])} projectId={projectId} name={name} version={selected} /> :
+        <>
+          <PageHeader title={t('web.pages.skillDetail')} />
+          <p role="alert" className="mb-3 text-sm text-error">{t('web.pages.invalidSkill')}</p>
+          <Link href="/skills" className="text-sm text-primary hover:underline">{t('web.pages.backToSkills')}</Link>
+        </>}
+    </SkillLibraryShell>
+  );
+}

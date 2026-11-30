@@ -20,6 +20,15 @@ function string(value: unknown): string {
   return value;
 }
 
+function milliseconds(value: unknown): number | undefined {
+  const time = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isSafeInteger(time) && time >= 0 ? time : undefined;
+}
+
+function unixNano(time: number): string {
+  return String(BigInt(time) * 1000000n);
+}
+
 function hexId(value: unknown, bytes: number): string {
   const id = string(value).toLowerCase();
   if (id.length !== bytes * 2 || !/^[0-9a-f]+$/.test(id) || /^0+$/.test(id)) throw new TypeError('Invalid span or Trace ID');
@@ -63,11 +72,18 @@ function parseSpan(span: RecordValue, name: string, spanAttributes: Readonly<Rec
 }
 
 export function parseOtlp(input: unknown): ObservationSpan[] {
-  const spans = list(object(input).resourceSpans).flatMap(resource =>
-    list(object(resource).scopeSpans ?? []).flatMap(scope => list(object(scope).spans ?? []).map(raw => {
+  const spans = list(object(input).resourceSpans).flatMap(resource => {
+    const value = object(resource);
+    const attributesFromResource = value.resource ? attributes(object(value.resource).attributes) : {};
+    const metadata = selectedAttributes(attributesFromResource, ['service.name', 'agent_insight.framework', 'agent.framework', 'deployment.environment.name']);
+    return list(value.scopeSpans ?? []).flatMap(scope => list(object(scope).spans ?? []).map(raw => {
       const span = object(raw);
-      return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, string(span.name), attributes(span.attributes));
-    })));
+      const values: Record<string, ObservationValue> = { 'agent_insight.source': 'otlp', ...metadata, ...attributes(span.attributes) };
+      const code = span.status == null ? undefined : object(span.status).code;
+      if (code === 2 || code === 'STATUS_CODE_ERROR' || code === 'ERROR') values['otel.status_code'] = 'ERROR';
+      return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, string(span.name), values);
+    }));
+  });
   if (!spans.length) throw new TypeError('Packet contains no spans');
   const uniqueSpans = new Map<string, ObservationSpan>();
   for (const span of spans) {
@@ -93,6 +109,31 @@ function normalizedValue(input: unknown, depth: number): ObservationValue {
 
 function normalizedAttributes(input: unknown, depth = 0): Record<string, ObservationValue> {
   return Object.fromEntries(Object.entries(object(input)).map(([key, value]) => [key, normalizedValue(value, depth + 1)]));
+}
+
+function selectedAttributes(input: RecordValue, keys: readonly string[]) {
+  return Object.fromEntries(keys.flatMap(key => input[key] == null ? [] : [[key, normalizedValue(input[key], 0)]]));
+}
+
+function langfuseNodes(traceId: string, seed: string, executionId: string, parentId: string, value: unknown, fallbackTime: number): ObservationSpan[] {
+  if (!Array.isArray(value)) return [];
+  const nodes = new Map<string, RecordValue>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const node = raw as RecordValue;
+    if (typeof node.spanId === 'string' && node.spanId) nodes.set(node.spanId, node);
+  }
+  const id = (spanId: string) => idFor(seed, JSON.stringify([executionId, 'langfuse', spanId]), 16);
+  return [...nodes].map(([spanId, node]) => {
+    const parent = node.displayParentSpanId ?? node.parentSpanId;
+    const start = milliseconds(node.startedAt) ?? fallbackTime;
+    const end = milliseconds(node.completedAt);
+    const attributes = selectedAttributes(node, ['kind', 'input', 'output', 'status', 'statusMessage', 'model', 'usage', 'dify', 'subagentSessionId', 'toolCallId']);
+    if (node.kind === 'agent') attributes['gen_ai.operation.name'] = 'invoke_agent';
+    return { traceId, spanId: id(spanId), name: typeof node.name === 'string' ? node.name : spanId,
+      parentSpanId: typeof parent === 'string' && parent !== spanId && nodes.has(parent) ? id(parent) : parentId,
+      startTimeUnixNano: unixNano(start), endTimeUnixNano: end !== undefined && end >= start ? unixNano(end) : undefined, attributes };
+  });
 }
 
 function parseNormalizedBundle(bundle: RecordValue, seed: string) {
@@ -141,17 +182,27 @@ export function parseTraceImport(input: unknown, seed: string): { spans: Observa
     for (const key of visited) verified.add(key);
     const timeMs = Date.parse(string(execution.timestamp));
     if (!Number.isFinite(timeMs) || timeMs < 0) throw new TypeError('Invalid Execution timestamp');
-    const start = String(BigInt(timeMs) * 1000000n);
     const spanId = idFor(seed, id, 16);
-    spans.push({ traceId, spanId, parentSpanId: parent ? idFor(seed, parent, 16) : undefined,
-      name: String(execution.query || execution.agentName || id), startTimeUnixNano: start, attributes: { executionId: id } });
     const session = node.session == null ? {} : object(node.session);
+    const end = milliseconds(session.endTime ?? execution.traceCompletedAt ?? execution.trace_completed_at);
+    const executionAttributes = selectedAttributes(execution, ['taskId', 'agentSessionId', 'agentName', 'subagentName', 'subagentType', 'framework', 'query', 'finalResult',
+      'model', 'tokens', 'inputTokens', 'outputTokens', 'cost', 'latency', 'toolCallCount', 'toolCallErrorCount', 'llmCallCount', 'skills', 'label',
+      'executionStatus', 'execution_status', 'traceStatus', 'trace_status']);
+    spans.push({ traceId, spanId, parentSpanId: parent ? idFor(seed, parent, 16) : undefined,
+      name: String(execution.query || execution.agentName || id), startTimeUnixNano: unixNano(timeMs),
+      endTimeUnixNano: end !== undefined && end >= timeMs ? unixNano(end) : undefined,
+      attributes: { sourceKind: 'import', ...executionAttributes, taskId: executionAttributes.taskId ?? (typeof session.taskId === 'string' ? session.taskId : id), executionId: id } });
     for (const [index, item] of list(session.interactions ?? []).entries()) {
       const interaction = object(item);
+      const start = milliseconds(interaction.timestamp ?? interaction.startedAt) ?? timeMs;
+      const end = milliseconds(interaction.completedAt);
       spans.push({ traceId, spanId: idFor(seed, JSON.stringify([id, index]), 16), parentSpanId: spanId,
-        name: String(interaction.name || interaction.role || 'interaction'), startTimeUnixNano: start,
-        attributes: { role: String(interaction.role ?? ''), content: typeof interaction.content === 'string' ? interaction.content : '' } });
+        name: String(interaction.name || interaction.role || 'interaction'), startTimeUnixNano: unixNano(start),
+        endTimeUnixNano: end !== undefined && end >= start ? unixNano(end) : undefined,
+        attributes: { role: String(interaction.role ?? ''), content: typeof interaction.content === 'string' ? interaction.content : '',
+          interaction: selectedAttributes(interaction, ['content', 'parts', 'tool_calls', 'tool_call_id', 'name', 'model', 'reasoning', 'reasoning_content', 'input', 'output', 'subagent_session_id']) } });
     }
+    spans.push(...langfuseNodes(traceId, seed, id, spanId, session.langfuseTraceNodes, timeMs));
   }
   return { spans, summary: { rootExecutionId: traceId, executionCount: nodes.length, subagentCount: nodes.length - 1 } };
 }

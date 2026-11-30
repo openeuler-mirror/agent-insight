@@ -1,0 +1,468 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 客户端安装 API",
+    "version": "0.1.0",
+    "description": "下载平台构建发布的客户端安装脚本及资产，并生成常驻客户端的短时一次性安装令牌。"
+  },
+  "paths": {
+    "/v1/platform/installers/{installerKey}": {
+      "get": {
+        "operationId": "downloadClientInstaller",
+        "summary": "下载指定操作系统及框架的客户端安装脚本",
+        "description": "脚本可包含公开的平台地址和框架标识。凭据在设备侧单独配置，脚本、URL 和服务端诊断日志不包含凭据。常驻客户端在设备启动时接收一次性安装令牌。",
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "installerKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "auto",
+                "codex",
+                "deepseek-harness",
+                "goal-plus",
+                "mcts-xgovernor",
+                "pi-agent",
+                "ras-client"
+              ]
+            },
+            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, goal-plus, pi-agent。"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linux",
+                "macos",
+                "windows"
+              ]
+            }
+          },
+          {
+            "name": "frameworks",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              }
+            },
+            "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "安装脚本。Windows 使用 PowerShell，其余系统使用 Bash。",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "附件文件名。"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "不支持所选框架组合、没有读取权限或暂时无法提供脚本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/install-assets/{assetKey}": {
+      "get": {
+        "operationId": "downloadPlatformInstallAsset",
+        "summary": "下载已注册的安装资产或采集器资源",
+        "description": "仅可下载构建目录中与资产目录白名单匹配的制品。资产内容和跳转地址不包含凭据。",
+        "parameters": [
+          {
+            "name": "assetKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bundle",
+                "claude",
+                "claude-context-uploader",
+                "codex.assets",
+                "deepseek-harness.assets",
+                "example-messages",
+                "goal-plus.assets",
+                "hermes-plugin",
+                "jiuwen-extension",
+                "llamaindex-collector",
+                "mcts-xgovernor.assets",
+                "openclaw-watcher",
+                "opencode",
+                "opencode-commands.si-optimizer",
+                "opencode-offline-fix",
+                "opencode-tui",
+                "opencode-uploader",
+                "pi-agent.assets",
+                "qoder-desktop-vsix",
+                "qoder-jetbrains-plugin",
+                "qwencode-collector",
+                "qwenpaw-collector",
+                "trae",
+                "workbuddy-collector"
+              ]
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$"
+            },
+            "description": "file 仅为当前资产的已登记文件标识。禁止路径、任意文件读取或目录遍历。所需文件标识 bundle = ras, client; codex.assets = codex-collector-bundle.zip, install-modules.cjs, trace-transport.cjs, codex-trace-core.cjs, config-core.cjs, hook-handler.cjs, relay.cjs, install.cjs, uninstall.cjs, self-check.cjs, build-vsix.cjs, extension-package.json, extension.cjs, ide-trace-core.cjs, extension.vsixmanifest, Content_Types.xml; deepseek-harness.assets = package.json, index.js, cordis.patch.yml, process-lock.mjs, dsh-context-source.mjs, dsh-context-details.mjs, replay-compat.mjs; goal-plus.assets = goal-plus-collector.zip; mcts-xgovernor.assets = mcts-xgovernor-collector.zip; pi-agent.assets = pi-agent-bundle.zip, package.json, pi-agent-insight.ts, pi-trace-core.cjs, self-check.cjs, uninstall.cjs, install.cjs, trace-transport.cjs, install-modules.cjs, pi-trace-helpers.cjs, collaboration-transport.cjs; qwencode-collector = configure.mjs, install.mjs; workbuddy-collector = workbuddy_setup.mjs, collector.mjs, session-registry.mjs, mapper.cjs, sdk-log.cjs, trace-transport.cjs。"
+          }
+        ],
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件内容。返回已注册资产的实际媒体类型，附件文件名由平台生成。",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-tar": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/x-yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/javascript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/javascript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/x-python": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/x-shellscript": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/yaml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/reliability/install-tokens": {
+      "post": {
+        "operationId": "createClientInstallToken",
+        "summary": "为当前账号生成短时一次性安装令牌",
+        "description": "仅接受 HTTPS 同源账号或项目会话。服务端绑定账号、用途、平台及有效期，成功注册后立即失效。令牌仅在本次响应体返回，不写入日志。",
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          },
+          {
+            "AccountSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "platform"
+                ],
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "linux",
+                      "macos"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "可选客户端显示名称。"
+                  },
+                  "expiresInSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600,
+                    "default": 600
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "本次生成的安装令牌和到期时间",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "installToken",
+                    "expiresAt"
+                  ],
+                  "properties": {
+                    "installToken": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "AccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session",
+        "description": "已登录的账号会话。服务端验证账号属于请求的部署范围。"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

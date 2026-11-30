@@ -1,29 +1,223 @@
-import { randomUUID } from 'node:crypto';
+import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';
+import { createTaskModelController } from '../controllers/task-model';
+import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
+import { composeOptimizationCandidates } from './optimization-candidates';
+import { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
+import { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
+import { createPostgresTaskModelRecords } from '../../../../packages/core/foundation/task-model/adapters/task-model-postgresql';
+import { createDocumentParserMock, createTaskModelProxyMock } from '../../../../packages/core/foundation/task-model/adapters/task-model-mock';
+import { createClientInstallDownloadController } from '../controllers/client-install-download';
+import { createClientInstallDownloadMock } from '../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
+import { createDocumentParser } from '../../../../packages/core/foundation/task-model/adapters/document-parser';
+import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
+import { createCollectorIntegrationController } from '../controllers/collector-integration';
+import { createCaptureModelMock, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
+import { createCaptureModelForwarding } from '../../../../packages/core/observation/application/capture-model-forwarding';
+import { createSkillSyncManifest } from '../../../../packages/core/observation/application/skill-sync-manifest';
+import { createManagedOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/managed-opencode-skill-sync';
+import { createLangfuseTraceIntake } from '../../../../packages/core/observation/adapters/langfuse-trace-intake';
+import { createObservationFrameworkMock } from '../../../../packages/core/observation/adapters/observation-framework-mock';
+import { createFrameworkIntakeRecords } from '../../../../packages/core/observation/adapters/framework-intake-records';
+import { createStoredObservationFramework } from '../../../../packages/core/observation/application/stored-framework-intake';
+import { createFaultInjectionController } from '../controllers/fault-injection';
+import { createFaultInjectionMock } from '../../../../packages/core/foundation/fault-injection/adapters/lifecycle-mock';
+import { createFaultLifecycle } from '../../../../packages/core/foundation/fault-injection/application/fault-lifecycle';
+import { createFaultLifecycleRecords } from '../../../../packages/core/foundation/fault-injection/adapters/lifecycle-postgresql';
+import { createFaultWorkerDistribution } from '../../../../packages/core/foundation/fault-injection/adapters/worker-distribution';
+import { readFaultObservedEvidence } from '../../../../packages/core/observation/application/fault-observed-evidence';
+import { createRasCapabilityController } from '../controllers/ras-capabilities';
+import { createRasCapabilityMock } from '../../../../packages/core/foundation/device-management/adapters/ras-capability-mock';
+import { createStoredRasCapabilities } from '../../../../packages/core/foundation/device-management/adapters/ras/ras-configuration';
+import { createStoredDeviceConfiguration } from '../../../../packages/core/foundation/device-management/adapters/ras/device-configuration-storage';
+import { createEvaluationBatchController } from '../controllers/evaluation-batch';
+import { createEvaluationBatchMock } from '../../../../packages/core/evaluation/adapters/evaluation-batch-mock';
+import { createRecordedBatch } from '../../../../packages/core/evaluation/application/recorded-batch';
+import { createRecordedBatchPostgresql } from '../../../../packages/core/evaluation/adapters/recorded-batch-postgresql';
+import { createDeviceCommandController } from '../controllers/device-commands';
+import { createObservationTelemetryMock } from '../../../../packages/core/observation/adapters/observation-telemetry-mock';
+import { createAgentRuntimeConsoleController } from '../controllers/agent-runtime-console';
+import { createAgentRuntimeConsoleMock } from '../../../../packages/core/foundation/agent-runtime/adapters/console-mock';
+import { createAgentRuntimeConsole, emptyConsoleJournal } from '../../../../packages/core/foundation/agent-runtime/adapters/console-execution';
+import { createSettingDocument } from '../../../../packages/core/foundation/settings/adapters/setting-transactions';
+import { createUsageController } from '../controllers/usage';
+import { createUsageMock } from '../../../../packages/core/foundation/usage/adapters/usage-mock';
+import { createStoredUsage } from '../../../../packages/core/foundation/usage/adapters/usage-records';
+import { createObservationIngestController } from '../controllers/observation-ingest';
+import { createObservationRasMock } from '../../../../packages/core/observation/adapters/observation-ras-mock';
+import { createQualityInsightController } from '../controllers/quality-insight';
+import { createQualityInsightMock } from '../../../../packages/core/evaluation/adapters/quality-insight-mock';
+import { createNativeQualityInsights } from '../../../../packages/core/evaluation/application/quality-insights';
+import { createQualityTrajectoryReader } from '../../../../packages/core/evaluation/adapters/quality-trajectory-postgresql';
+import { indexedExecutions, indexedExecutionTrace, splitIndexedExecution, executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
+import { createDeviceLifecycleController } from '../controllers/device-lifecycle';
+import { createDeviceLifecycleMock } from '../../../../packages/core/foundation/device-management/adapters/device-lifecycle-mock';
+import { createStoredDeviceLifecycle } from '../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage';
+import { createDebugWorkbenchController } from '../controllers/debug-workbench';
+import { createDebugWorkbenchMock } from '../../../../packages/core/diagnosis/adapters/debug-workbench-mock';
+import { createEvaluationConfigurationController } from '../controllers/evaluation-configuration';
+import { createEvaluationConfigurationMock } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-mock';
+import { createEvaluationConfiguration } from '../../../../packages/core/evaluation/application/evaluation-configuration';
+import { createEvaluationConfigurationPostgresql } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql';
+import { createSpecializedEvaluationController } from '../controllers/specialized-evaluation';
+import { createSpecializedEvaluationMock } from '../../../../packages/core/evaluation/adapters/specialized-evaluation-mock';
+import { createEvaluationTaskRecords } from '../../../../packages/core/evaluation/adapters/evaluation-task-postgresql';
+import { createTriggerSetRecords } from '../../../../packages/core/evaluation/adapters/trigger-set-postgresql';
+import { createEvaluationTaskWorker } from '../../../../packages/core/evaluation/application/evaluation-task-worker';
+import { createSpecializedEvaluation } from '../../../../packages/core/evaluation/application/specialized-evaluation';
+import { createSkillTriggerModel } from '../../../../packages/core/evaluation/application/skill-evaluation-model';
+import { createWorkbenchWorkspace } from '../../../../packages/core/optimization/application/workbench-workspace';
+import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
+import { createSkillOptimizationSessions } from '../../../../packages/core/optimization/application/skill-optimization-sessions';
+import { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
+import { createEnterpriseSkillSync, requireEnterpriseSyncLease, type EnterpriseSyncJournal } from '../../../../packages/core/optimization/application/enterprise-skill-sync';
+import { createEnterpriseSkillHttp } from '../../../../packages/core/optimization/adapters/enterprise-skill-http';
+import { createGrayscaleTasks } from '../../../../packages/core/evaluation/application/grayscale-tasks';
+import { createGrayscaleTaskRecords } from '../../../../packages/core/evaluation/adapters/grayscale-tasks-postgresql';
+import { createTraceDeletion } from '../../../../packages/core/observation/application/deletion';
+import { createObservationDeletionRecords } from '../../../../packages/core/observation/adapters/trace-deletion-records';
+import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
+import { createManagedExperimentRecords } from '../../../../packages/core/evaluation/adapters/managed-experiment-postgresql';
+import { createManagedExperimentMutationController } from '../controllers/managed-experiment-mutations';
+import { createOpenCodeInteractiveProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode/interactive';
+import { createPostgresDialogRecords } from '../../../../packages/core/foundation/agent-runtime/adapters/dialog-records';
+import { createInteractiveAgent } from '../../../../packages/core/foundation/agent-runtime/application/interactive-agent';
+import { createCaseDiagnosisController } from '../controllers/diagnosis-case';
+import { createCaseDiagnosisMock, caseDiagnosisError } from '../../../../packages/core/diagnosis/adapters/case-diagnosis-mock';
+import { createExperimentCaseDiagnosis } from '../../../../packages/core/diagnosis/application/experiment-case-diagnosis';
+import { createBenchmarkCaseDiagnosisReader } from '../../../../packages/core/diagnosis/adapters/benchmark-case-diagnosis';
+import { createDatasetGenerationController } from '../controllers/dataset-generation';
+import { createDatasetGenerationMock } from '../../../../packages/core/evaluation/adapters/dataset-generation-mock';
+import { createNativeDatasetGeneration } from '../../../../packages/core/evaluation/application/dataset-generation';
+import { createDatasetGenerationRecords } from '../../../../packages/core/evaluation/adapters/dataset-generation-postgresql';
+import { createProjectMembershipMock } from '../../../../packages/core/project-auth/adapters/credentials/project-membership-mock';
+import { createSkillGeneratorMock } from '../../../../packages/core/optimization/adapters/skill-generator-mock';
+import { createSkillGeneratorRecords } from '../../../../packages/core/optimization/adapters/skill-generator-records';
+import { createSkillGenerator } from '../../../../packages/core/optimization/application/skill-generator';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
+import { createObservationRelationshipsController } from '../controllers/observation-relationships';
+import { createObservationRelationshipsMock } from '../../../../packages/core/observation/adapters/observation-relationships-mock';
+import { createReportedCollaborationRecords } from '../../../../packages/core/observation/adapters/reported-collaboration-records';
+import { createGoalPlusRecords } from '../../../../packages/core/observation/adapters/goal-plus-records';
+import { createAccountsController } from '../controllers/accounts';
+import { createAccessService } from '../../../../packages/core/project-auth/application/project-access';
+import { accountMockSessionPrefix, createAccountSessionMock } from '../../../../packages/core/project-auth/adapters/credentials/account-session-mock';
+import { accountLocalSessionPrefix, createPostgresAccountSessions } from '../../../../packages/core/project-auth/adapters/credentials/postgres-account-sessions';
+import { createOrganizationIdentity, createOidcIdentity } from '../../../../packages/core/project-auth/adapters/credentials/external-identity-providers';
+import { createPostgresExternalIdentity, externalAccountSessionPrefix } from '../../../../packages/core/project-auth/adapters/credentials/postgres-external-identity';
+import { createExperimentManagementController } from '../controllers/experiment-management';
+import { createSkillOptimizationController } from '../controllers/skill-optimization';
+import { createSkillOptimizationMock } from '../../../../packages/core/optimization/adapters/skill-optimization-mock';
+import { createSkillCatalogRecords } from '../../../../packages/core/optimization/adapters/skill-catalog-records';
+import { createSkillUsage } from '../../../../packages/core/optimization/application/skill-usage';
+import { createExperimentManagementReader } from '../../../../packages/core/evaluation/application/experiment-management';
+import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/experiment-input';
+import { createObservationBrowserController } from '../controllers/observation-browser';
+import { createEvaluationRecordController, createEvaluationRequestsController, createExternalScoreImportsController, createTraceBackflowController } from '../controllers/evaluation-requests';
+import { createExternalScoreImports } from '../../../../packages/core/evaluation/adapters/external-score-postgresql';
+import { createEvaluationRecordReader } from '../../../../packages/core/evaluation/application/evaluation-records';
+import { createTraceBackflow } from '../../../../packages/core/evaluation/application/trace-backflow';
+import { createTraceBackflowPostgresql } from '../../../../packages/core/evaluation/adapters/trace-backflow-postgresql';
+import { createDeviceManagementController } from '../controllers/device-management';
+import { createObservationBrowserMock } from '../../../../packages/core/observation/adapters/observation-browser-mock';
+import { createEvaluationRequestMock } from '../../../../packages/core/evaluation/adapters/evaluation-requests-mock';
+import { createDeviceManagementMock } from '../../../../packages/core/foundation/device-management/adapters/device-management-mock';
+import { createCustomEvaluatorMock } from '../../../../packages/core/evaluation/adapters/custom-evaluator-mock';
+import { createCustomEvaluatorCatalogue } from '../../../../packages/core/evaluation/application/custom-evaluator-catalogue';
+import { createCustomEvaluatorPostgresql } from '../../../../packages/core/evaluation/adapters/custom-evaluator-postgresql';
+import { createCustomEvaluatorController } from '../controllers/custom-evaluators';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
+import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
+import { createModelConfigurationMock } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-mock';
+import { createStoredModelConfiguration } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-storage';
+import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
+import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
 import { createOpenCodeRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
+import { createDeviceCommandRecords } from '../../../../packages/core/foundation/device-commands/adapters/command-records';
+import { createDeviceCommands } from '../../../../packages/core/foundation/device-commands/application/commands';
+import { commandError } from '../../../../packages/core/foundation/device-commands/device-command-errors';
 import { createErrorReporter, httpStatusForError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createLogger } from '../../../../packages/core/foundation/common/logging/runtime';
-import { createClickHouseHttp } from '../../../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
-import { createFilesystemArtifactStore } from '../../../../packages/core/foundation/storage/adapters/artifacts/filesystem';
-import { createPostgresWireRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/postgresql/session';
+import { createReadinessController } from '../controllers/readiness';
 import { createDatasetTransactions } from '../../../../packages/core/evaluation/adapters/dataset-transactions';
+import { createBenchmarkMock } from '../../../../packages/core/evaluation/adapters/benchmark-mock';
+import { createBenchmarkEvaluatorDispatch } from '../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';
+import { createTrajectoryRecords } from '../../../../packages/core/evaluation/adapters/trajectory-postgresql';
+import { createNativeTrajectory, isNativeTrajectoryExperimentId } from '../../../../packages/core/evaluation/application/trajectory-native';
+import { createTrajectoryCustomEvaluatorResolver, unavailableTrajectoryEvaluator } from '../../../../packages/core/evaluation/application/trajectory-custom-evaluators';
+import { createBenchmarkRecords } from '../../../../packages/core/evaluation/adapters/benchmark-native-postgresql';
+import { createNativeBenchmark, parseBenchmarkManifest } from '../../../../packages/core/evaluation/application/benchmark-native';
+import { createBuiltinFaultModes } from '../../../../packages/core/evaluation/adapters/fault-modes/builtin-catalog';
+import { createTrajectoryExperimentMock, isTrajectoryExperimentMockId } from '../../../../packages/core/evaluation/adapters/trajectory-experiment-mock';
+import { createWorkbenchEvaluationMock, workbenchMockIds, workbenchMockSkillName, workbenchMockSkillVersions } from '../../../../packages/core/evaluation/adapters/workbench-evaluation-mock';
+import { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
+import { createWorkbenchQualityRecords } from '../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
+import { createNativeWorkbench, workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
+import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
+import { createAgentDebugRecords } from '../../../../packages/core/diagnosis/adapters/agent-debug-records';
+import { createNativeAgentDebug } from '../../../../packages/core/diagnosis/application/native-agent-debug';
+import { createNativeDebugWorkbench } from '../../../../packages/core/diagnosis/application/native-debug-workbench';
+import { createDiagnosisMock } from '../../../../packages/core/diagnosis/adapters/diagnosis-mock';
+import { createTraceDiagnostics } from '../../../../packages/core/diagnosis/application/analyze-trace';
+import { createTraceConversation, emptyTraceConversation } from '../../../../packages/core/diagnosis/application/trace-conversation';
+import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-records';
+import { createAgentDebugMock, mockAgentDebugRoutes } from '../../../../packages/core/diagnosis/adapters/agent-debug-mock';
+import { createTrajectoryEvaluationMock } from '../../../../packages/core/evaluation/adapters/trajectory-evaluation-mock';
+import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { createDeviceTraceOwnerLookup } from '../../../../packages/core/evaluation/adapters/device-trace-owner';
+import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
+import { createExperimentFeedbackMock } from '../../../../packages/core/evaluation/adapters/experiment-feedback-mock';
+import { createExperimentFeedback } from '../../../../packages/core/evaluation/application/experiment-feedback';
+import { createExperimentFeedbackPostgresql } from '../../../../packages/core/evaluation/adapters/experiment-feedback-postgresql';
 import { createExperimentRecords } from '../../../../packages/core/evaluation/adapters/experiment-records';
-import { createExperimentEvidence } from '../../../../packages/core/evaluation/adapters/trace-outputs';
+import { createExperimentEvidence, readTraceSnapshotSpans } from '../../../../packages/core/evaluation/adapters/trace-outputs';
+import { createEvaluationJobs, nativeEvaluationJobPrefix } from '../../../../packages/core/evaluation/application/evaluation-jobs';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
 import { createExperimentService } from '../../../../packages/core/evaluation/application/experiments';
+import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
+import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
+import { createExperimentRetryController } from '../controllers/experiment-retries';
+import type { ExperimentExecutor } from '../../../../packages/core/evaluation/experiment-service';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
+import { createTraceTagMock } from '../../../../packages/core/observation/adapters/trace-tags-mock';
+import { createTraceTagRecords } from '../../../../packages/core/observation/adapters/trace-tag-records';
+import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
+import { createExecutionAnnotationRecords } from '../../../../packages/core/observation/adapters/execution-annotation-records';
+import { createRasEventRecords } from '../../../../packages/core/observation/adapters/ras-event-records';
+import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
+import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
+import { createIndexedObservationBrowser } from '../../../../packages/core/observation/application/indexed-browser';
+import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
+import { traceTagExecutionLookup } from '../../../../packages/core/observation/application/trace-tags';
+import { createExecutionArchiveMock } from '../../../../packages/core/observation/adapters/execution-archive-mock';
 import { createObservationProjection } from '../../../../packages/core/observation/adapters/clickhouse-projection';
 import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
 import { createObservation } from '../../../../packages/core/observation/application/observation';
 import { createBootstrapAccess } from '../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
+import { createTraceTagController } from '../controllers/trace-tags';
+import { createModelConfigurationController } from '../controllers/model-configuration';
+import { createQuickstartGuideController } from '../controllers/quickstart-guide';
+import { createExecutionArchiveController } from '../controllers/execution-archive';
 import { createObservationController } from '../controllers/observation';
 import { createAccessController } from '../controllers/access';
+import { createBenchmarkController, createSkillBenchmarkGenerationController } from '../controllers/benchmark';
+import { createSkillBenchmarkGenerator } from '../../../../packages/core/evaluation/application/skill-benchmark-generation';
+import { createFaultModeController } from '../controllers/fault-modes';
+import { createWorkbenchEvaluationController } from '../controllers/workbench-evaluation';
+import { createDiagnosisController } from '../controllers/diagnosis';
+import { createAgentDebugController } from '../controllers/agent-debug';
+import { createEvaluationStopController, createTrajectoryEvaluationController, createTrajectoryExperimentController } from '../controllers/trajectory-evaluation';
 import { createEvaluationController } from '../controllers/evaluation';
+import { createExperimentFeedbackController } from '../controllers/experiment-feedback';
 import { createExperimentController } from '../controllers/experiments';
+import { createDeviceExecutionController } from '../controllers/device-execution';
 import { createProjectAccess, json } from '../http/project-request';
-import { databaseConfig, loggingConfig, positiveInt, required } from './config';
+import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
+import { createPlatformStorage } from '../../../../packages/core/foundation/storage/platform-runtime';
+import { registerTransactions } from '../../../../packages/core/foundation/storage/operation-host';
+import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/evaluation-task-records';
 
 const config = databaseConfig();
 const projectId = required('OBS_PROJECT_ID');
@@ -35,15 +229,74 @@ const instanceId = process.env.OBS_INSTANCE_ID ?? randomUUID();
 const leaseMs = positiveInt('OBS_LEASE_MS', 20_000, 1_000, 300_000);
 const logger = createLogger(loggingConfig());
 const reporter = createErrorReporter(logger);
-const runner = createPostgresWireRunner<WorkspaceContext>(config.databaseUrl);
-const projector = createClickHouseHttp(config.clickhouseUrl, config.clickhouseDatabase, config.clickhouseCredentials);
-const artifacts = createFilesystemArtifactStore(required('OBS_ARTIFACT_DIRECTORY'));
-const service = createObservation(createObservationTransactions(runner, projectId), createObservationProjection(projector),
-  artifacts, reporter, logger, instanceId, leaseMs);
-const access = createBootstrapAccess({ projectId, token, principalId: 'observation-api' });
+const storage = createPlatformStorage({ ...config, artifactDirectory: required('OBS_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+const { transactional: { runner }, analytical: { client: projector }, artifacts } = storage;
+const bootstrapAccess = createBootstrapAccess({ projectId, token, principalId: 'observation-api' });
+const accountEnabled = process.env.PLATFORM_ACCOUNT_MOCK === '1';
+const localAccountEnabled = process.env.PLATFORM_LOCAL_ACCOUNT === '1';
+const externalLoginMode = process.env.PLATFORM_EXTERNAL_LOGIN_MODE;
+if (externalLoginMode && externalLoginMode !== 'organization' && externalLoginMode !== 'idaas_oauth') {
+  throw new Error('Choose organization or idaas_oauth for the external identity mode.');
+}
+if ([accountEnabled, localAccountEnabled, Boolean(externalLoginMode)].filter(Boolean).length > 1) {
+  throw new Error('Choose one account backend.');
+}
+const accountOrigin = accountEnabled ? new URL(required('PLATFORM_ACCOUNT_MOCK_ORIGIN'))
+  : localAccountEnabled ? new URL(required('PLATFORM_LOCAL_ACCOUNT_ORIGIN')) : undefined;
+if (accountOrigin && (accountOrigin.protocol !== 'https:' || accountOrigin.pathname !== '/' ||
+    accountOrigin.username || accountOrigin.password || accountOrigin.search || accountOrigin.hash)) {
+  throw new Error('Configure an HTTPS origin for standalone accounts.');
+}
+const accountMock = accountEnabled ? createAccountSessionMock({
+  projectId, administrator: required('PLATFORM_ACCOUNT_MOCK_ADMIN'), password: required('PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD'),
+}) : undefined;
+const localAccount = localAccountEnabled ? createPostgresAccountSessions(runner, {
+  projectId, administrator: required('PLATFORM_LOCAL_ACCOUNT_ADMIN'), password: required('PLATFORM_LOCAL_ACCOUNT_PASSWORD'),
+}) : undefined;
+const externalIdentity = externalLoginMode && createPostgresExternalIdentity(runner, {
+  projectId, origin: required('PLATFORM_EXTERNAL_LOGIN_ORIGIN'),
+  provider: externalLoginMode === 'organization' ? createOrganizationIdentity({
+    loginUrl: required('PLATFORM_ORGANIZATION_LOGIN_URL'), userInfoUrl: required('PLATFORM_ORGANIZATION_USERINFO_URL'),
+    cookieName: required('PLATFORM_ORGANIZATION_COOKIE'), returnParameter: process.env.PLATFORM_ORGANIZATION_RETURN_PARAMETER,
+  }) : createOidcIdentity({
+    issuer: required('PLATFORM_OIDC_ISSUER'), authorizeUrl: required('PLATFORM_OIDC_AUTHORIZE_URL'),
+    tokenUrl: required('PLATFORM_OIDC_TOKEN_URL'), jwksUrl: required('PLATFORM_OIDC_JWKS_URL'),
+    clientId: required('PLATFORM_OIDC_CLIENT_ID'), clientSecret: required('PLATFORM_OIDC_CLIENT_SECRET'),
+    scope: process.env.PLATFORM_OIDC_SCOPE, allowedGroups: process.env.PLATFORM_OIDC_ALLOWED_GROUPS?.split(',').map(group => group.trim()).filter(Boolean),
+  }),
+});
+const accountService = localAccount ?? accountMock;
+const access = accountService || externalIdentity ? createAccessService({
+  async authenticate(credential, targetProject) {
+    if (localAccount && credential?.startsWith(accountLocalSessionPrefix)) return localAccount.authenticate(credential, targetProject);
+    if (accountMock && credential?.startsWith(accountMockSessionPrefix)) return accountMock.authenticate(credential, targetProject);
+    if (externalIdentity && credential?.startsWith(externalAccountSessionPrefix)) return externalIdentity.authenticate(credential, targetProject);
+    return bootstrapAccess.authenticate({ credential, projectId: targetProject, requestId: '' });
+  },
+}) : bootstrapAccess;
 const authorize = createProjectAccess(access);
-const accessController = createAccessController(access, authorize);
-const datasets = createDatasetService(createDatasetTransactions(runner, projectId));
+const projectAdmin = (principalId: string) => principalId === 'observation-api' || !!accountService?.hasAdminRole(principalId);
+const traceReadPrincipal = (context: WorkspaceContext) => projectAdmin(context.principalId) ? undefined : context.principalId;
+const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
+  artifacts, reporter, logger, instanceId, leaseMs);
+const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
+  ? createProjectMembershipMock(principal => projectAdmin(principal) ? 'admin' : 'member')
+  : undefined);
+const accessController = createAccessController(access, authorize, membership);
+const builtinFaultModes = createBuiltinFaultModes();
+const faultModeController = createFaultModeController(builtinFaultModes, authorize);
+const baseDatasets = createDatasetService(createDatasetTransactions(runner, projectId), {
+  async listFaultModes(context) {
+    return (await (benchmark ? benchmark.faultModes(context) : builtinFaultModes.list(context))).items;
+  },
+});
+const nativeDatasetGeneration = createNativeDatasetGeneration({
+  datasets: baseDatasets, listTraceDetails: service.listIndexedTraceDetails, records: createDatasetGenerationRecords(runner), reporter, leaseMs,
+});
+const datasetGeneration = process.env.EVALUATION_DATASET_GENERATION_MOCK === '1'
+  ? createDatasetGenerationMock({ datasets: baseDatasets, listTraces: service.listTraces, readTrace: service.getTraceDetail, reporter })
+  : nativeDatasetGeneration;
+const datasets = datasetGeneration.datasets;
 const evaluators = createBuiltinEvaluatorRegistry();
 const runtimeConfigured = ['EVALUATION_OPENCODE_BINARY', 'EVALUATION_OPENCODE_CONFIG', 'EVALUATION_OPENCODE_MODEL']
   .some(name => process.env[name] !== undefined);
@@ -52,19 +305,634 @@ const runtime = runtimeConfigured ? createOpenCodeRuntime({
   configPath: required('EVALUATION_OPENCODE_CONFIG'),
   model: required('EVALUATION_OPENCODE_MODEL'),
 }) : undefined;
+const runtimes: ExperimentExecutor[] = [];
+if (runtime) {
+  runtimes.push({
+    key: runtime.key, version: runtime.version,
+    executeCase: (context, input) => runtime.run(context, { agentKey: runtime.key, prompt: input.prompt, timeoutMs: input.timeoutMs }),
+  });
+}
+const deviceLifecycleMock = process.env.PLATFORM_DEVICE_LIFECYCLE_MOCK === '1';
+const deviceLifecycle = deviceLifecycleMock ? createDeviceLifecycleMock() : createStoredDeviceLifecycle(runner);
+const deviceConfigured = ['EVALUATION_DEVICE_ID', 'EVALUATION_DEVICE_TOKEN'].some(name => process.env[name] !== undefined);
+const deviceTraceOwner = createDeviceTraceOwnerLookup(runner);
+let deviceCommandController: ReturnType<typeof createDeviceCommandController> | undefined;
+let fixedDeviceCredentials: { clientId: string; token: string } | undefined;
+let taskModelDevice: { clientId: string; digest: Buffer; commands: ReturnType<typeof createDeviceCommands> } | undefined;
+const taskCredentialHash = (value: string) => createHash('sha256').update(value).digest();
+if (deviceConfigured) {
+  const clientId = required('EVALUATION_DEVICE_ID');
+  const deviceToken = required('EVALUATION_DEVICE_TOKEN');
+  if (deviceToken === token) throw new Error('Project and device credentials must be distinct');
+  const commands = createDeviceCommands(createDeviceCommandRecords(runner), async (context, target, operation) => {
+    const isWorker = context.principalId === 'evaluation-worker';
+    const isDevice = context.principalId === `device:${clientId}`;
+    const isOperator = projectAdmin(context.principalId);
+    const allowed = operation === 'deliver' ? isDevice : operation === 'enqueue' ? isWorker || isOperator : isWorker || isDevice || isOperator;
+    if (!allowed || context.projectId !== projectId || target !== clientId) {
+      throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', '没有该设备命令的访问权限。');
+    }
+  }, 30_000);
+  taskModelDevice = { clientId, digest: taskCredentialHash(deviceToken), commands };
+  deviceCommandController = createDeviceCommandController(commands, authorize, 64 * 1024);
+  const device = createDeviceEvaluation({ clientId, artifacts, commands, observation: service, traceOwner: deviceTraceOwner });
+  fixedDeviceCredentials = { clientId, token: deviceToken };
+  runtimes.push(device.executor);
+}
+const registeredCommands = createDeviceCommands(createDeviceCommandRecords(runner), async (context, target, operation) => {
+  const isWorker = context.principalId === 'evaluation-worker';
+  const isDevice = context.principalId === `device:${target}`;
+  const allowed = operation === 'deliver' ? isDevice : operation === 'enqueue' ? isWorker : isWorker || isDevice;
+  if (!allowed || context.projectId !== projectId) {
+    throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', '没有该设备命令的访问权限。');
+  }
+}, 30_000);
+const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service, traceOwner: deviceTraceOwner });
+const deviceController = createDeviceExecutionController(registeredDevice.gateway, {
+  projectId, fixed: fixedDeviceCredentials, resolve: deviceLifecycle.resolveDevice,
+});
+const experimentRuntimes = [...runtimes, registeredDevice.executor];
 const experiments = createExperimentService({
   records: createExperimentRecords(runner, projectId), datasets, evaluators,
-  evidence: createExperimentEvidence(service, artifacts), runtime, reporter, instanceId, leaseMs,
+  evidence: createExperimentEvidence(service, artifacts), runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
+  listDeviceExecutionTargets: createExperimentDeviceTargets(deviceLifecycle, fixedDeviceCredentials && {
+    clientId: fixedDeviceCredentials.clientId, canUse: context => projectAdmin(context.principalId),
+  }),
 });
-const experimentController = createExperimentController(experiments, authorize);
+const maxEvaluationBodyBytes = positiveInt('EVALUATION_MAX_BODY_BYTES', 4 * 1024 ** 2, 1024, 64 * 1024 ** 2);
+const datasetGenerationController = datasetGeneration
+  ? createDatasetGenerationController(datasetGeneration, authorize, maxEvaluationBodyBytes) : undefined;
+const externalAccountMode = accountMock ? process.env.PLATFORM_ACCOUNT_MOCK_EXTERNAL_MODE : undefined;
+if (externalAccountMode && externalAccountMode !== 'organization' && externalAccountMode !== 'idaas_oauth') {
+  throw new Error('Choose organization or idaas_oauth for the account fixture provider.');
+}
+const accountsController = createAccountsController(accountService, maxEvaluationBodyBytes, accountOrigin?.origin,
+  accountMock && (externalAccountMode === 'organization' || externalAccountMode === 'idaas_oauth')
+    ? { mode: externalAccountMode, service: createExternalLoginFixture(accountMock, projectId) } : undefined,
+  externalIdentity ? { service: externalIdentity, reporter } : undefined);
+const installDownloadController = createClientInstallDownloadController(
+  process.env.PLATFORM_INSTALL_DOWNLOAD_MOCK === '1' ? createClientInstallDownloadMock()
+    : createFilesystemInstallDownloads(process.env.PLATFORM_INSTALL_ARTIFACT_DIRECTORY),
+  authorize, projectId,
+);
+const taskModelMock = process.env.PLATFORM_TASK_MODEL_MOCK === '1';
+const deviceControlToken = deviceLifecycleMock ? process.env.PLATFORM_DEVICE_CONTROL_MOCK_TOKEN : process.env.PLATFORM_DEVICE_CONTROL_TOKEN;
+if (deviceControlToken && (deviceControlToken.length < 24 || deviceControlToken === token)) {
+  throw new Error('Use a dedicated control token of at least 24 characters.');
+}
+const deviceManagement = process.env.PLATFORM_DEVICE_MANAGEMENT_MOCK === '1'
+  ? createDeviceManagementMock(Date.now, deviceLifecycle.listRegistered) : createStoredDeviceConfiguration(runner, deviceLifecycle.listRegistered);
+const deviceLifecycleController = createDeviceLifecycleController(
+  deviceLifecycle, authorize, projectId, maxEvaluationBodyBytes, deviceControlToken, deviceManagement,
+);
+const deviceManagementController = createDeviceManagementController(deviceManagement, authorize, projectId, maxEvaluationBodyBytes);
+const qualityInsight = process.env.EVALUATION_QUALITY_INSIGHT_MOCK === '1'
+  ? createQualityInsightMock({ listTraces: service.listTraces, readTrace: service.getTraceDetail })
+  : createNativeQualityInsights({
+    listTraceDetails: service.listIndexedTraceDetails, readTrajectory: createQualityTrajectoryReader(runner), projectExecution: trace => indexedExecutions(trace)[0],
+  });
+const qualityInsightController = createQualityInsightController(qualityInsight, authorize);
+const canReadUsage = ({ principalId }: Pick<WorkspaceContext, 'principalId'>) => projectAdmin(principalId);
+const usageController = createUsageController(
+  process.env.PLATFORM_USAGE_MOCK === '1' ? createUsageMock(canReadUsage) : createStoredUsage(runner, canReadUsage),
+  authorize, projectId, maxEvaluationBodyBytes,
+);
+const rasCapabilityController = createRasCapabilityController(
+  process.env.PLATFORM_RAS_CAPABILITY_MOCK === '1' ? createRasCapabilityMock() : createStoredRasCapabilities(runner),
+  authorize, projectId, maxEvaluationBodyBytes, projectAdmin,
+);
+const faultMockEnabled = process.env.PLATFORM_FAULT_INJECTION_MOCK === '1';
+const faultWorkerToken = faultMockEnabled ? process.env.PLATFORM_FAULT_MOCK_WORKER_TOKEN : process.env.PLATFORM_FAULT_WORKER_TOKEN;
+if (faultWorkerToken && (faultWorkerToken.length < 24 || [token, process.env.EVALUATION_DEVICE_TOKEN, deviceControlToken].includes(faultWorkerToken))) {
+  throw new Error('Use a dedicated fault worker token of at least 24 characters.');
+}
+const faultLifecycle = faultMockEnabled ? createFaultInjectionMock() : createFaultLifecycle({
+  records: createFaultLifecycleRecords(runner),
+  ...createFaultWorkerDistribution(process.env.PLATFORM_FAULT_DISTRIBUTION_DIRECTORY),
+  readObservedEvidence: (context, taskId) => readFaultObservedEvidence(workspaceContext(context), taskId, {
+    resolveExecution: async (ctx, id) => (await indexedBrowser.findUniqueByTaskIds(ctx, [id])).get(id) ?? undefined,
+    readTrace: service.getTraceDetail, listRasEvents: rasRecords.listEvents,
+  }),
+  leaseMs: positiveInt('PLATFORM_FAULT_LEASE_MS', 60_000, 1_000, 300_000),
+  async catalog(context, platform) {
+    const { items } = await builtinFaultModes.list(workspaceContext(context), platform);
+    return items.map(item => ({ id: item.id, name: item.id, skillName: item.id, labelZh: item.name,
+      labelEn: item.nameEn ?? item.id, description: item.description, platforms: item.supportedPlatforms, submodes: item.submodes.map(value => value.id) }));
+  },
+});
+const faultInjectionController = createFaultInjectionController(faultLifecycle, authorize, maxEvaluationBodyBytes, {
+  projectId, managed: !faultMockEnabled,
+  worker: faultWorkerToken ? { id: faultMockEnabled ? 'mock-fault-worker' : required('PLATFORM_FAULT_WORKER_ID'), token: faultWorkerToken } : undefined,
+});
+const storedModelConfiguration = process.env.PLATFORM_MODEL_CONFIG_MOCK !== '1' ? createStoredModelConfiguration(runner, {
+  canWritePrices: context => projectAdmin(context.principalId),
+  encryptionKey: process.env.PLATFORM_SETTINGS_ENCRYPTION_KEY,
+  allowedOrigins: process.env.PLATFORM_MODEL_ALLOWED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean),
+}) : undefined;
+const modelConfiguration = storedModelConfiguration ?? createModelConfigurationMock(context => projectAdmin(context.principalId));
+const taskModelProxy = storedModelConfiguration && createNativeTaskModelProxy({
+  records: createPostgresTaskModelRecords(runner), models: storedModelConfiguration, archive: service.acceptOtlp,
+  async authorizeTask(context, taskId, action) {
+    if (!taskModelDevice || context.principalId !== 'device:' + taskModelDevice.clientId) return { ownerId: context.principalId };
+    const configId = process.env.PLATFORM_TASK_MODEL_DEVICE_CONFIG_ID?.trim();
+    const receipt = configId && await taskModelDevice.commands.getReceipt(context, taskModelDevice.clientId, taskId);
+    if (!configId || !receipt || !(receipt.state === 'received' || action === 'complete' && ['processed', 'failed'].includes(receipt.state))) {
+      throw new ApplicationError({ code: 'TASK_PROXY_DEVICE_COMMAND_REQUIRED', category: 'forbidden',
+        safeMessage: 'The device requires an acknowledged task and configured task model.', retryable: false });
+    }
+    return { ownerId: 'observation-api', configId };
+  },
+});
+const taskModelController = createTaskModelController({
+  taskProxy: taskModelMock ? createTaskModelProxyMock() : taskModelProxy,
+  documents: taskModelMock ? createDocumentParserMock() : createDocumentParser(process.env.PLATFORM_PDFTOTEXT_BINARY),
+  authorize, maxBodyBytes: maxEvaluationBodyBytes,
+  async authorizeTask(req, target, requestId) {
+    const credential = /^Bearer ([!-~]{24,512})$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (!taskModelMock && target === projectId && taskModelDevice && credential &&
+      timingSafeEqual(taskModelDevice.digest, taskCredentialHash(credential))) {
+      return { projectId, workspaceId: projectId, principalId: 'device:' + taskModelDevice.clientId, requestId };
+    }
+    return authorize(req, target, requestId);
+  },
+});
+const modelConfigurationController = modelConfiguration
+  ? createModelConfigurationController(modelConfiguration, authorize, projectId, maxEvaluationBodyBytes) : undefined;
+const quickstartGuideController = createQuickstartGuideController(
+  process.env.PLATFORM_QUICKSTART_GUIDE_MOCK === '1' ? createQuickstartGuideMock() : createStoredQuickstartGuide(runner),
+  authorize, projectId, maxEvaluationBodyBytes,
+);
+const customEvaluator = process.env.EVALUATION_CUSTOM_EVALUATOR_MOCK === '1'
+  ? createCustomEvaluatorMock()
+  : createCustomEvaluatorCatalogue(createCustomEvaluatorPostgresql(runner), artifacts);
+const customEvaluatorController = createCustomEvaluatorController(customEvaluator, authorize, maxEvaluationBodyBytes);
+const benchmarkMockEnabled = process.env.EVALUATION_BENCHMARK_MOCK === '1';
+const benchmarkCallbacksRequested = benchmarkMockEnabled && [
+  'EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET', 'EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET',
+].some(name => process.env[name] !== undefined);
+let benchmarkCallbacks: { projectId: string; deviceSecret: string; evaluationSecret: string } | undefined;
+if (benchmarkCallbacksRequested) {
+  const deviceSecret = required('EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET');
+  const evaluationSecret = required('EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET');
+  if (new Set([token, deviceSecret, evaluationSecret]).size !== 3) {
+    throw new Error('Benchmark Mock callback secrets must be distinct from each other and the project token');
+  }
+  benchmarkCallbacks = { projectId, deviceSecret, evaluationSecret };
+}
+const benchmarkManifest = process.env.EVALUATION_BENCHMARK_MANIFEST;
+const nativeBenchmark = !benchmarkMockEnabled && benchmarkManifest ? (() => {
+  const signingKey = required('EVALUATION_BENCHMARK_SIGNING_KEY');
+  const evaluatorUrl = process.env.EVALUATION_BENCHMARK_EVALUATOR_URL;
+  const evaluatorToken = evaluatorUrl ? required('BENCHMARK_EVALUATOR_ADMISSION_TOKEN') : undefined;
+  if (signingKey === token || evaluatorToken && (evaluatorToken === token || evaluatorToken === signingKey)) {
+    throw new Error('Benchmark signing, evaluator admission, and project credentials must be distinct.');
+  }
+  return createNativeBenchmark({
+    records: createBenchmarkRecords(runner), artifacts, devices: deviceLifecycle, signingKey, faultModes: builtinFaultModes.list,
+    manifest: parseBenchmarkManifest(JSON.parse(readFileSync(benchmarkManifest, 'utf8'))),
+    dispatchEvaluation: evaluatorUrl && evaluatorToken ? createBenchmarkEvaluatorDispatch({
+      evaluatorUrl, token: evaluatorToken, platformUrl: required('BENCHMARK_PLATFORM_URL'),
+    }) : undefined,
+    reporter: error => reporter.capture(error, { requestId: randomUUID(), module: 'benchmark', instanceId }),
+  });
+})() : undefined;
+const benchmark = benchmarkMockEnabled ? createBenchmarkMock({ callbacks: benchmarkCallbacks }) : nativeBenchmark;
+const benchmarkController = benchmark ? createBenchmarkController(benchmark, authorize, maxEvaluationBodyBytes, deviceLifecycle) : undefined;
+const mockStandaloneTrajectory = process.env.EVALUATION_TRAJECTORY_MOCK === '1';
+const mockExperimentTrajectory = process.env.EVALUATION_EXPERIMENT_TRAJECTORY_MOCK === '1';
+const nativeTrajectory = createNativeTrajectory({
+  executionProjection,
+  records: createTrajectoryRecords(runner), observation: service, datasets, reporter, leaseMs,
+  resolveTasks: (context, ids) => indexedBrowser.findUniqueByTaskIds(context, ids),
+  customEvaluator: createTrajectoryCustomEvaluatorResolver(customEvaluator, async (context, reference) => {
+    if (reference.sourceOwner && reference.sourceOwner !== context.principalId) throw unavailableTrajectoryEvaluator();
+    return (await nativeSkillCatalog.getVersion(context, reference.name, reference.version, false)).content;
+  }),
+  async judge(context, prompt, model) {
+    if (storedModelConfiguration) {
+      const { activeConfigId, configs } = await storedModelConfiguration.readSettings(context);
+      const matching = model ? configs.filter(item => item.model === model) : [];
+      const configId = model ? configs.find(item => item.id === model)?.id
+        ?? matching.find(item => item.id === activeConfigId)?.id ?? (matching.length === 1 ? matching[0].id : null) : activeConfigId;
+      if (configId) return storedModelConfiguration.completeText(context, configId, prompt);
+    }
+    if (runtime && (!model || model === process.env.EVALUATION_OPENCODE_MODEL)) {
+      return (await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
+    }
+    throw new ApplicationError({ code: 'TRAJECTORY_MODEL_REQUIRED', category: 'unavailable',
+      safeMessage: 'Configure a model before running trajectory evaluation.', retryable: false });
+  },
+});
+const trajectory = mockStandaloneTrajectory ? createTrajectoryEvaluationMock() : nativeTrajectory.standalone;
+const trajectoryController = createTrajectoryEvaluationController(trajectory, authorize, maxEvaluationBodyBytes);
+const trajectoryExperiment = mockExperimentTrajectory ? createTrajectoryExperimentMock() : nativeTrajectory.experiments;
+const nativeEvaluationConfiguration = createEvaluationConfiguration(createEvaluationConfigurationPostgresql(runner), reporter, {
+  canBackfillAll: context => projectAdmin(context.principalId),
+  completeText: async (context, prompt) => (await completeWorkspaceText(context, prompt))?.text,
+  leaseMs,
+  async readSkillActions(context, name, version) {
+    const selected = version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion;
+    const parsed = await nativeSkillCatalog.getFlow(context, name, selected);
+    return parsed.parsed ? parsed.flow.steps.map(step => step.description || step.name) : [];
+  },
+});
+const evaluationConfiguration = process.env.EVALUATION_CONFIGURATION_MOCK === '1'
+  ? createEvaluationConfigurationMock({ reporter }) : nativeEvaluationConfiguration;
+const evaluationConfigurationController = createEvaluationConfigurationController(evaluationConfiguration, authorize, maxEvaluationBodyBytes,
+  createDocumentParser(undefined, 512 * 1024));
+const externalScores = createExternalScoreImports(runner);
+const evaluationTaskRecords = createEvaluationTaskRecords(runner);
+const evaluationJobs = createEvaluationJobs({
+  records: evaluationTaskRecords, datasets, configs: evaluationConfiguration, evaluators, runtimes,
+  readTrace: service.getTraceDetail, model: completeWorkspaceText, reporter,
+  async readEvidence(context, input) {
+    const pinned = await service.getFrozenSnapshot(context, input.traceId, input.artifact);
+    return { traceId: pinned.traceId, spans: await readTraceSnapshotSpans(context, artifacts, pinned.artifact, pinned.traceId) };
+  },
+});
+const evaluationRequestsMockEnabled = process.env.EVALUATION_REQUESTS_MOCK === '1';
+const evaluationRequests = evaluationRequestsMockEnabled
+  ? createEvaluationRequestMock({ readTrace: service.getTraceDetail, datasets }) : {
+    ...evaluationJobs.service,
+    ...createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner)),
+    importScores: externalScores.importScores,
+  };
+const evaluationRequestsController = createEvaluationRequestsController(evaluationRequests, authorize, maxEvaluationBodyBytes,
+  id => id.startsWith(evaluationRequestsMockEnabled ? 'evaluation-job-mock-' : nativeEvaluationJobPrefix));
+const externalScoreImportsController = createExternalScoreImportsController(externalScores, authorize, maxEvaluationBodyBytes);
+const evaluationRecordController = createEvaluationRecordController(createEvaluationRecordReader(createWorkbenchQualityRecords(runner)), authorize);
+const traceBackflowController = createTraceBackflowController(
+  createTraceBackflow(service.getTraceDetail, datasets, createTraceBackflowPostgresql(runner)), authorize, maxEvaluationBodyBytes,
+);
+const experimentRetries = createExperimentRetries({
+  records: createExperimentRetryRecords(runner), evaluators, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
+});
+const experimentRetryController = createExperimentRetryController(experimentRetries, authorize);
+const managedExperimentMutations = createManagedExperimentMutations({
+  records: createManagedExperimentRecords(runner), datasets, observation: service,
+  evidence: createExperimentEvidence(service, artifacts), evaluators,
+});
+const ordinaryExperimentManagement = createExperimentManagementReader({
+  experiments, datasets, readTrace: service.getTraceDetail, retries: experimentRetries, readPlan: managedExperimentMutations.readPlan,
+});
+const diagnosis = process.env.DIAGNOSIS_WORKSPACE_MOCK === '1'
+  ? createDiagnosisMock({ executionId: mockAgentDebugRoutes.demoExecution.executionId }) : undefined;
+const workbenchMockEnabled = process.env.EVALUATION_WORKBENCH_MOCK === '1';
+const managedExperimentMutationController = createManagedExperimentMutationController(
+  managedExperimentMutations, authorize, maxEvaluationBodyBytes, !workbenchMockEnabled,
+);
+const skillOptimization = process.env.OPTIMIZATION_WORKSPACE_MOCK === '1' ? createSkillOptimizationMock({
+  additionalSkills: workbenchMockEnabled ? [workbenchMockSkillVersions] : [],
+  readDiagnosis: diagnosis ? (context, id) => diagnosis.getRun({ ...context, workspaceId: context.projectId }, id) : undefined,
+}) : undefined;
+const skillRecords = createSkillCatalogRecords(runner, projectId, createSkillUsage(service));
+const enterpriseJournal = createSettingDocument<EnterpriseSyncJournal>(runner, 'enterprise-skill-sync', 'principal', () => ({}));
+const enterpriseSync = createEnterpriseSkillSync({
+  source: process.env.ORG_SKILL_LIST_URL ? createEnterpriseSkillHttp({
+    listUrl: process.env.ORG_SKILL_LIST_URL, downloadUrl: required('ORG_SKILL_DOWNLOAD_URL'), token: process.env.ORG_SKILL_TOKEN,
+    archiveOrigins: (process.env.ORG_SKILL_ARCHIVE_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean),
+  }) : undefined,
+  journal: enterpriseJournal,
+  store: (context, name, files, key, lease) => skillRecords.storeEnterpriseSkill(context, name, files, key,
+    db => enterpriseJournal.verifyInTransaction(db, context, state => requireEnterpriseSyncLease(state, lease))),
+  reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'optimization', instanceId }).response,
+});
+const nativeSkillCatalog = { ...skillRecords, ...enterpriseSync };
+const nativeOptimization = createSkillOptimizationSessions({
+  projectId, catalog: nativeSkillCatalog, records: createSkillOptimizationSessionRecords(runner, nativeSkillCatalog.publishOptimizationDraft),
+  inspect: scanWorkbenchStatic,
+  resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
+  complete: completeWorkspaceText,
+});
+const traceDiagnosisRecords = createTraceDiagnosisRecords(runner, projectId, createTraceDiagnostics(service, artifacts));
+const nativeWorkbenchRecords = createWorkbenchRecords(runner);
+const candidateComposition = composeOptimizationCandidates({
+  records: createCandidateRecords(runner, skillRecords.publishOptimizationDraft), tasks: evaluationTaskRecords,
+  workbench: nativeWorkbenchRecords, quality: createWorkbenchQualityRecords(runner),
+  experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
+  catalog: nativeSkillCatalog, sessions: nativeOptimization, complete: completeWorkspaceText, runtime,
+  diagnose: traceDiagnosisRecords.readOptimizationSource,
+  comparison: createCandidateComparison({
+    datasets, evaluators, runtime,
+    async readEvidence(context, traceId, reference) {
+      const snapshot = await service.getFrozenSnapshot(context, traceId, reference);
+      return readTraceSnapshotSpans(context, artifacts, snapshot.artifact, snapshot.traceId);
+    },
+  }),
+});
+const nativeOptimizationCatalog = { ...nativeSkillCatalog, ...nativeOptimization, ...candidateComposition.candidates };
+const skillCatalog = skillOptimization ?? nativeSkillCatalog;
+const runtimeConsoleEnabled = process.env.PLATFORM_AGENT_RUNTIME_MOCK === '1';
+const reportAgentError = (error: unknown, context: CallContext) =>
+  reporter.capture(error, { requestId: context.requestId, module: 'agent-runtime', instanceId }).response;
+const interactive = process.env.PLATFORM_INTERACTIVE_OPENCODE_ORIGIN ? createInteractiveAgent({
+  provider: createOpenCodeInteractiveProvider({
+    origin: required('PLATFORM_INTERACTIVE_OPENCODE_ORIGIN'), password: required('PLATFORM_INTERACTIVE_OPENCODE_PASSWORD'),
+    username: process.env.PLATFORM_INTERACTIVE_OPENCODE_USERNAME,
+  }),
+  records: createPostgresDialogRecords(runner), report: reportAgentError,
+}) : undefined;
+const skillGenerator = skillOptimization ? createSkillGeneratorMock(skillOptimization, {
+  interactionFixtures: runtimeConsoleEnabled,
+  readSettings: modelConfiguration && (async context => {
+    const settings = await modelConfiguration.readSettings(context);
+    return { configs: settings.configs, webSearchAvailable: settings.searchProvider === 'tavily' && settings.searchCredentialConfigured };
+  }),
+}) : createSkillGenerator(createSkillGeneratorRecords(runner, projectId), skillCatalog, artifacts, {
+  async generate(context, { settings, prompt }) {
+    if (storedModelConfiguration) {
+      const selected = settings.modelConfigId ?? (await storedModelConfiguration.readSettings(context)).activeConfigId;
+      if (selected) return storedModelConfiguration.completeText(context, selected, prompt);
+    }
+    if (!settings.modelConfigId && runtime) return (await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })).text;
+    throw new ApplicationError({ code: 'OPTIMIZATION_GENERATION_PROVIDER_REQUIRED', category: 'unavailable',
+      safeMessage: 'Configure a Skill generation model before submitting a request.', retryable: false });
+  },
+  search: storedModelConfiguration?.search, interactive,
+});
+const runtimeConsole = runtimeConsoleEnabled ? createAgentRuntimeConsoleMock({ configuredRuntime: runtime, reportError: reportAgentError })
+  : createAgentRuntimeConsole({
+    runtime, interactive, readSkill: readSkillForWorkflow, reportError: reportAgentError,
+    journal: createSettingDocument(runner, 'agent-runtime-console', 'principal', emptyConsoleJournal),
+  });
+const agentRuntimeConsoleController = createAgentRuntimeConsoleController(runtimeConsole, authorize, maxEvaluationBodyBytes, skillGenerator?.reply);
+const skillOptimizationController = createSkillOptimizationController(skillOptimization ?? nativeOptimizationCatalog, authorize, maxEvaluationBodyBytes, skillGenerator,
+  (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'optimization', instanceId }).response);
+function workspaceContext(context: CallContext): WorkspaceContext {
+  return { ...context, workspaceId: 'workspaceId' in context && typeof context.workspaceId === 'string' ? context.workspaceId : context.projectId };
+}
+async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string) {
+  if (storedModelConfiguration) {
+    const settings = await storedModelConfiguration.readSettings(context);
+    const config = settings.configs.find(item => item.id === (configId ?? settings.activeConfigId));
+    if (config) return { text: await storedModelConfiguration.completeText(context, config.id, prompt), modelLabel: config.model };
+  }
+  if (configId) throw new ApplicationError({ code: 'MODEL_CONFIGURATION_NOT_FOUND', category: 'not-found',
+    safeMessage: 'The selected model configuration was not found.', retryable: false });
+  if (!runtime) return undefined;
+  const { text } = await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 });
+  return { text, modelLabel: process.env.EVALUATION_OPENCODE_MODEL ?? runtime.key };
+}
+const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
+  records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators,
+  observation: service, evidence: createExperimentEvidence(service, artifacts), reporter, runtime,
+  triggerActivity: createSkillTriggerModel(storedModelConfiguration),
+});
+const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
+  records: createWorkbenchQualityRecords(runner), leaseMs,
+  getSession: nativeWorkbench.service.getSession, getSkillVersion: nativeWorkbench.service.getSkillVersion,
+  async complete(context, prompt) {
+    const output = await completeWorkspaceText(context, prompt);
+    if (output) return output.text;
+    throw new ApplicationError({ code: 'WORKBENCH_REPAIR_MODEL_REQUIRED', category: 'unavailable',
+      safeMessage: 'Configure a model before starting Skill repair.', retryable: false });
+  },
+  publish: nativeSkillCatalog.publishFilesForExternalVerification,
+  reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'workbench-repair', instanceId }).response,
+});
+const nativeGrayscale = createGrayscaleTasks({
+  records: createGrayscaleTaskRecords(runner), tasks: evaluationTaskRecords, datasets, configs: evaluationConfiguration,
+  readTrace: service.getTraceDetail, evaluators, runtimes, reporter,
+  async readSkillFiles(context, name, version) {
+    return (await nativeSkillCatalog.getVersion(context, name, version, true)).fileContents!;
+  },
+});
+const workbenchNativeService = nativeWorkbench && workbenchQuality && {
+  ...nativeWorkbench.service, ...workbenchQuality, ...nativeGrayscale.service,
+  generateTriggerDataset: (context: CallContext, name: string, modelId: string | undefined, key: string) =>
+    nativeSpecialized.generateWorkbenchTriggerDataset(context, name, modelId, key),
+  async listRepairCandidates(context: CallContext, input: { name: string; version: number; sessionId?: string }) {
+    const { name, version, sessionId } = input;
+    if (sessionId?.startsWith('skill-opt-session-')) return nativeOptimizationCatalog.listCandidates(context, name, version, sessionId);
+    const repairs = await workbenchQuality.listRepairCandidates(context, input);
+    if (sessionId || version < 1) return repairs;
+    return [...repairs, ...await nativeOptimizationCatalog.listCandidates(context, name, version)];
+  },
+  async getSession(context: CallContext, id: string) {
+    const session = await nativeWorkbench.service.getSession(context, id);
+    const repair = await workbenchQuality.repairStatus(context, id);
+    if (!repair || repair.task.skillName !== session.skillName || repair.task.version !== session.workVersion) return session;
+    const active = ['queued', 'running'].includes(repair.task.status);
+    const tasks = [...session.tasks.filter(task => task.id !== repair.task.id), repair.task]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    return { ...session, optSessionId: repair.repairSessionId, stage: active ? 'busy' as const : session.stage, tasks };
+  },
+  async cancelWorkspaceOptimization(context: CallContext, sessionId: string, taskId: string) {
+    const result = await workbenchQuality.cancelRepair(context, sessionId, taskId);
+    if (result) return result;
+    throw new ApplicationError({ code: 'WORKBENCH_REPAIR_NOT_FOUND', category: 'not-found',
+      safeMessage: 'The workbench repair operation was not found.', retryable: false });
+  },
+};
+const workbench = workbenchMockEnabled ? createWorkbenchEvaluationMock({
+  readCatalogVersion: skillOptimization?.getVersion,
+  publishRepairVersion: skillOptimization?.publishFilesForExternalVerification,
+  readTrace: (context, id) => service.getTraceDetail(workspaceContext(context), id),
+  readDataset: (context, id, revision) => datasets.get(workspaceContext(context), id, revision),
+  readSkillVersion: (context, name, version) => readSkillForWorkflow(context, name, version),
+  listTraces: async context => (await service.listTraces(workspaceContext(context), { cursor: '', limit: 100 })).items,
+}) : workbenchNativeService;
+async function readSkillForWorkflow(context: CallContext, name: string, version?: number): Promise<{ content: string }> {
+  if (workbenchMockEnabled && workbench && name === workbenchMockSkillName) return workbench.getSkillVersion(context, name, version ?? 1, false);
+  const selected = version ?? (await skillCatalog.getSkill(context, name)).activeVersion;
+  return skillCatalog.getVersion(context, name, selected, false);
+}
+const nativeSpecialized = createSpecializedEvaluation({
+  async readSkill(context, name, version) {
+    return nativeSkillCatalog.getVersion(context, name, version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion, false);
+  },
+  qualityRecords: createWorkbenchQualityRecords(runner),
+  runStatic: (...args) => {
+    if (workbenchQuality) return workbenchQuality.runStaticEvaluation(...args);
+    throw new ApplicationError({ code: 'EVALUATION_STATIC_UNAVAILABLE', category: 'unavailable',
+      safeMessage: 'The native static evaluator is unavailable.', retryable: false });
+  },
+  triggerSets: createTriggerSetRecords(runner), taskRecords: evaluationTaskRecords,
+  model: completeWorkspaceText, triggerActivity: createSkillTriggerModel(storedModelConfiguration), datasets,
+});
+const specialized = process.env.EVALUATION_SPECIALIZED_MOCK === '1'
+  ? createSpecializedEvaluationMock({ readSkill: readSkillForWorkflow }) : nativeSpecialized.service;
+const specializedController = specialized ? createSpecializedEvaluationController(specialized, authorize, maxEvaluationBodyBytes) : undefined;
+const modelBenchmarkGenerationController = !benchmarkMockEnabled ? createSkillBenchmarkGenerationController(
+  createSkillBenchmarkGenerator(async (context, name, version) => nativeSkillCatalog.getVersion(context, name,
+    version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion, false), completeWorkspaceText,
+  createEvaluationConfigurationPostgresql(runner)), authorize, maxEvaluationBodyBytes,
+) : undefined;
+const recordedBatch = createRecordedBatch({ records: createRecordedBatchPostgresql(runner), readTrace: service.getTraceDetail,
+  datasets, runtimes, artifacts, registry: evaluators, reporter, leaseMs });
+const evaluationBatch = process.env.EVALUATION_BATCH_MOCK === '1'
+  ? createEvaluationBatchMock({ datasets, readTrace: service.getTraceDetail, reporter }) : recordedBatch;
+const evaluationBatchController = createEvaluationBatchController(evaluationBatch, authorize, maxEvaluationBodyBytes);
+const evaluationStopController = createEvaluationStopController(
+  [trajectory, trajectoryExperiment, evaluationRequests, specialized, evaluationBatch].filter(item => item !== undefined), authorize,
+);
+const isWorkbenchExperiment = (id: string) => id.startsWith(workbenchMockEnabled ? workbenchMockIds.experiment : workbenchNativeIds.experiment);
+const experimentFeedback = createExperimentFeedback(async (context, id, caseId) => {
+  if (!('workspaceId' in context) || typeof context.workspaceId !== 'string') {
+    throw new Error('Experiment feedback requires workspace authorization');
+  }
+  return ordinaryExperimentManagement.readCases({ ...context, workspaceId: context.workspaceId }, id, caseId);
+}, createExperimentFeedbackPostgresql(runner));
+const fixtureFeedback = process.env.EVALUATION_EXPERIMENT_FEEDBACK_MOCK === '1'
+  ? createExperimentFeedbackMock(async (context, id, caseId) => {
+      if (workbench && isWorkbenchExperiment(id)) return workbench.experimentCases(context, id, caseId);
+      if (trajectoryExperiment && isTrajectoryExperimentMockId(id)) return trajectoryExperiment.readCases(context, id, caseId);
+      throw new Error('Invalid experiment feedback service composition');
+    }) : undefined;
+const experimentFeedbackController = createExperimentFeedbackController(experimentFeedback, authorize, maxEvaluationBodyBytes, isOrdinaryExperimentId);
+const fixtureFeedbackController = fixtureFeedback
+  ? createExperimentFeedbackController(fixtureFeedback, authorize, maxEvaluationBodyBytes,
+      id => (workbench !== undefined && isWorkbenchExperiment(id)) ||
+        (trajectoryExperiment !== undefined && isTrajectoryExperimentMockId(id))) : undefined;
+const trajectoryExperimentController = createTrajectoryExperimentController(
+  trajectoryExperiment, authorize, maxEvaluationBodyBytes, {
+    matchesId: mockExperimentTrajectory ? isTrajectoryExperimentMockId : isNativeTrajectoryExperimentId,
+    readDataset: trajectoryExperiment.readDataset,
+  }, mockExperimentTrajectory ? fixtureFeedback : undefined,
+);
+const workbenchController = workbench
+  ? createWorkbenchEvaluationController(workbench, authorize, maxEvaluationBodyBytes, workbenchMockEnabled ? {
+    ids: workbenchMockIds, skillName: workbenchMockSkillName,
+    workspace: skillOptimization && skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization, skillGenerator) : undefined,
+  } : {
+    ids: workbenchNativeIds, native: true,
+    workspace: skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization ?? nativeOptimizationCatalog, skillGenerator) : undefined,
+    optimization: skillOptimization ?? nativeOptimization,
+  }, workbenchMockEnabled ? fixtureFeedback : undefined) : undefined;
+const traceDiagnosis = diagnosis ?? {
+  ...traceDiagnosisRecords,
+  ...createTraceConversation({
+    matchesExecutionId: id => Boolean(splitIndexedExecution(id)),
+    async readExecution(context, id) {
+      const identity = splitIndexedExecution(id);
+      if (!identity) return undefined;
+      const trace = await service.getTraceDetail(context, identity.traceId);
+      return identity.spanId ? indexedExecutionTrace(trace, identity.spanId) : trace;
+    },
+    journal: id => createSettingDocument(runner, 'trace-conversation:' + id, 'principal', emptyTraceConversation),
+    complete: completeWorkspaceText,
+  }),
+};
+const diagnosisController = createDiagnosisController(traceDiagnosis, authorize, maxEvaluationBodyBytes);
+const readBenchmarkDiagnosisCase = benchmark && createBenchmarkCaseDiagnosisReader(benchmark);
+const caseDiagnosisController = diagnosis ? createCaseDiagnosisController(createCaseDiagnosisMock({
+  diagnosis,
+  async readCase(context, id, caseId) {
+    if (benchmark?.recognizesExperiment(id) && readBenchmarkDiagnosisCase) return readBenchmarkDiagnosisCase(context, id, caseId);
+    const managed = workbench && isWorkbenchExperiment(id) ? await workbench.experimentCases(context, id, caseId) :
+      trajectoryExperiment && isTrajectoryExperimentMockId(id) ? await trajectoryExperiment.readCases(context, id, caseId) :
+        await ordinaryExperimentManagement.readCases(context, id, caseId);
+    const selected = managed.cases.find(item => item.id === caseId);
+    if (!selected) throw caseDiagnosisError('CASE_DIAGNOSIS_CASE_NOT_FOUND', 'not-found', 'Experiment case not found.');
+    return { input: selected.input, actualOutput: selected.actualOutput ?? '', referenceOutput: 'expectedOutput' in selected && typeof selected.expectedOutput === 'string' ? selected.expectedOutput : null,
+      traceId: selected.traceId, interactionCount: 0, results: managed.results
+        .filter(item => item.caseId === caseId).map(item => ({
+          id: item.id, evaluator: item.evaluator.key, version: item.evaluator.version, score: item.score ?? null,
+        })) };
+  },
+}), authorize, maxEvaluationBodyBytes) : createCaseDiagnosisController(
+  createExperimentCaseDiagnosis(ordinaryExperimentManagement, service, traceDiagnosisRecords, benchmark && readBenchmarkDiagnosisCase ? {
+    matches: id => benchmark.recognizesExperiment(id), read: readBenchmarkDiagnosisCase,
+  } : undefined), authorize, maxEvaluationBodyBytes, id => isOrdinaryExperimentId(id) || !!benchmark?.recognizesExperiment(id),
+);
+const experimentManagementController = createExperimentManagementController(ordinaryExperimentManagement, authorize, experimentFeedback,
+  { rename: experiments.rename, maxBytes: maxEvaluationBodyBytes });
+const experimentController = createExperimentController(experiments, authorize, benchmark);
 const evaluationController = createEvaluationController(datasets, {
   authorize,
   evaluators,
-  maxBodyBytes: positiveInt('EVALUATION_MAX_BODY_BYTES', 4 * 1024 ** 2, 1024, 64 * 1024 ** 2),
+  maxBodyBytes: maxEvaluationBodyBytes,
+  benchmark,
+});
+const findIndexedTrace = traceTagExecutionLookup(service);
+const executionAnnotations = createExecutionAnnotationRecords(runner);
+const traceTagRecords = createTraceTagRecords(runner, findIndexedTrace, executionAnnotations);
+const traceTags = process.env.OBSERVATION_TRACE_TAG_MOCK === '1'
+  ? createTraceTagMock({ findExecution: findIndexedTrace }) : traceTagRecords;
+const traceTagController = createTraceTagController(traceTags, authorize, maxEvaluationBodyBytes);
+const observationRelationshipsMock = process.env.OBSERVATION_RELATIONSHIPS_MOCK === '1'
+  ? createObservationRelationshipsMock({ observation: service }) : undefined;
+const rasRecords = createRasEventRecords(runner, (context, ids) => indexedBrowser.findByTaskIds(context, ids));
+const traceDeletion = createObservationDeletionRecords(runner, projector);
+const corrections = registerTransactions(runner, 'workspace', 'observation.corrections');
+const persistFinalResult = corrections.transaction('save-final-result', async (db, context, executionId: string, output: string,
+  admission: EvaluationTaskAdmission) => {
+  const job = await evaluationTaskRecords.enqueueIn(db, context, admission);
+  return executionAnnotations.patchIn(db, context, executionId, { finalResult: output, rejudgeJobId: job.id });
+});
+const indexedBrowser = createIndexedObservationBrowser({
+  browserIndex: createClickHouseTraceBrowserIndex(runner, projector, traceReadPrincipal),
+  observation: service, traceTags: traceTagRecords, readBindings: traceTagRecords.listIndexedBindings, ras: rasRecords,
+  annotations: executionAnnotations,
+  readCorrections: evaluationJobs.readCorrectionOutcomes,
+  saveFinalResult: createExecutionResultUpdater(evaluationJobs.prepareEditedOutput, persistFinalResult),
+  removeExecutions: createTraceDeletion(service, traceDeletion.remove),
+});
+const goalPlusRecords = createGoalPlusRecords(runner, service);
+const observationRelationshipsController = createObservationRelationshipsController(
+  observationRelationshipsMock ?? createReportedCollaborationRecords(runner, service, indexedBrowser.findUniqueByTaskIds, Date.now, goalPlusRecords.collaborations),
+  authorize, maxEvaluationBodyBytes, observationRelationshipsMock ?? goalPlusRecords,
+);
+const observationBrowserController = createObservationBrowserController(
+  process.env.OBSERVATION_BROWSER_MOCK === '1' ? createObservationBrowserMock({ observation: service, traceTags }) : indexedBrowser,
+  authorize, maxEvaluationBodyBytes,
+);
+const indexedArchive = createIndexedExecutionArchive(service, indexedBrowser, rasRecords);
+const executionArchiveController = process.env.OBSERVATION_EXECUTION_ARCHIVE_MOCK === '1'
+  ? createExecutionArchiveController(createExecutionArchiveMock(mockAgentDebugRoutes.demoExecution), authorize,
+      mockAgentDebugRoutes.demoExecution) : createExecutionArchiveController(indexedArchive, authorize);
+const debugRecords = createAgentDebugRecords(runner);
+const debugReportError = (error: unknown, context: WorkspaceContext) =>
+  reporter.capture(error, { requestId: context.requestId, module: 'agent-debug', instanceId }).response;
+const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefined : createNativeAgentDebug({
+  executionProjection,
+  records: debugRecords, observation: service, archive: indexedArchive, artifacts, readSkill: readSkillForWorkflow,
+  complete: completeWorkspaceText, reportError: debugReportError,
+});
+const agentDebugController = nativeAgentDebug
+  ? createAgentDebugController(nativeAgentDebug, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeAgentDebug.acceptsDiagnosisId })
+  : createAgentDebugController(createAgentDebugMock(), authorize, maxEvaluationBodyBytes, mockAgentDebugRoutes);
+const nativeDebugWorkbench = process.env.DIAGNOSIS_DEBUG_WORKBENCH_MOCK === '1' ? undefined : createNativeDebugWorkbench({
+  records: debugRecords, readSkill: readSkillForWorkflow, complete: completeWorkspaceText, reportError: debugReportError,
+  run: runtime && ((context, prompt) => runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 })),
+});
+const debugWorkbenchController = createDebugWorkbenchController(
+  nativeDebugWorkbench ?? createDebugWorkbenchMock({ readSkill: readSkillForWorkflow }), authorize, maxEvaluationBodyBytes,
+);
+const observationIngestMock = process.env.OBSERVATION_INGEST_MOCK === '1';
+const observationIngestController = createObservationIngestController(observationIngestMock ? createObservationRasMock() : rasRecords, authorize, {
+  maxBodyBytes: maxEvaluationBodyBytes,
+  telemetry: observationIngestMock ? createObservationTelemetryMock() : createObservationTelemetryArchive(runner, artifacts),
+  framework: observationIngestMock ? createObservationFrameworkMock({ observation: service })
+    : createStoredObservationFramework(createFrameworkIntakeRecords(runner), service, undefined, externalScores.readScore),
+  corsOrigins: (process.env.OBSERVATION_INGEST_CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean),
+});
+const langfuseMockCredentials = process.env.OBSERVATION_LANGFUSE_MOCK === '1';
+const langfusePublicKey = langfuseMockCredentials ? required('OBSERVATION_LANGFUSE_MOCK_PUBLIC_KEY') : process.env.OBSERVATION_LANGFUSE_PUBLIC_KEY;
+const langfuseSecretKey = langfuseMockCredentials ? required('OBSERVATION_LANGFUSE_MOCK_SECRET_KEY') : process.env.OBSERVATION_LANGFUSE_SECRET_KEY;
+if (Boolean(langfuseSecretKey) !== Boolean(langfusePublicKey) || (langfusePublicKey && langfusePublicKey.length > 119) || (langfuseSecretKey &&
+    (langfuseSecretKey.length < 24 || langfuseSecretKey === langfusePublicKey || langfuseSecretKey === token))) {
+  throw new Error('Use dedicated Langfuse credentials.');
+}
+const collectorIntegrationController = createCollectorIntegrationController({
+  authorize, maxBytes: maxEvaluationBodyBytes,
+  langfuse: langfusePublicKey && langfuseSecretKey
+    ? createLangfuseTraceIntake({ projectId, publicKey: langfusePublicKey, secretKey: langfuseSecretKey }, service) : undefined,
+  model: process.env.OBSERVATION_MODEL_PROXY_MOCK === '1' ? createCaptureModelMock() : createCaptureModelForwarding(storedModelConfiguration),
+  skills: process.env.OBSERVATION_SKILL_SYNC_MOCK === '1' ? createOpenCodeSkillSync(skillCatalog) : {
+    ...createSkillSyncManifest(skillCatalog),
+    syncVersion: createManagedOpenCodeSkillSync(process.env.OBSERVATION_OPENCODE_SKILL_DIRECTORY, skillCatalog),
+  },
 });
 const observationController = createObservationController(service, {
   authorize,
   maxBodyBytes: positiveInt('OBS_MAX_BODY_BYTES', 32 * 1024 ** 2, 1024, 128 * 1024 ** 2),
+});
+const readinessController = createReadinessController({
+  instanceId, reporter,
+  transactional: storage.transactional.check,
+  analytical: storage.analytical.check,
+  cache: { store: storage.cache, context: { projectId, workspaceId: projectId, principalId: 'readiness', requestId: instanceId } },
 });
 const server = createServer((req, res) => {
   const requestId = randomUUID();
@@ -74,12 +942,74 @@ const server = createServer((req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://platform');
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { status: 'ok', instanceId });
+    if (url.pathname === '/ready' && await readinessController(req, res, url.pathname, requestId)) return;
+    const namespace = /^\/v1\/(?:projects\/[^/]+\/)?([^/]+)/.exec(url.pathname)?.[1];
+    switch (namespace) {
+      case 'access':
+      case 'auth': module = 'project-auth'; break;
+      case 'clients': module = 'device-commands'; break;
+      case 'evaluation':
+      case 'optimization':
+      case 'diagnosis':
+      case 'observation':
+      case 'platform': module = namespace; break;
+      default: module = 'http';
+    }
+    if (await accountsController(req, res, url, requestId)) return;
+    if (installDownloadController && await installDownloadController(req, res, url, requestId)) return;
+    if (taskModelController && await taskModelController(req, res, url, requestId)) return;
+    if (usageController && await usageController(req, res, url, requestId)) return;
+    if (agentRuntimeConsoleController && await agentRuntimeConsoleController(req, res, url, requestId)) return;
+    if (deviceLifecycleController && await deviceLifecycleController(req, res, url, requestId)) return;
+    if (rasCapabilityController && await rasCapabilityController(req, res, url, requestId)) return;
+    if (faultInjectionController && await faultInjectionController(req, res, url, requestId)) return;
+    if (deviceManagementController && await deviceManagementController(req, res, url, requestId)) return;
+    if (modelConfigurationController && await modelConfigurationController(req, res, url, requestId)) return;
+    if (quickstartGuideController && await quickstartGuideController(req, res, url, requestId)) return;
+    if (modelBenchmarkGenerationController && await modelBenchmarkGenerationController(req, res, url, requestId)) return;
+    if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
+    if (await faultModeController(req, res, url, requestId)) return;
+    if (await experimentFeedbackController(req, res, url, requestId)) return;
+    if (fixtureFeedbackController && await fixtureFeedbackController(req, res, url, requestId)) return;
+    if (await managedExperimentMutationController(req, res, url, requestId)) return;
+    if (workbenchController && await workbenchController(req, res, url, requestId)) return;
+    if (skillOptimizationController && await skillOptimizationController(req, res, url, requestId)) return;
+    if (observationIngestController && await observationIngestController(req, res, url, requestId)) return;
+    if (await collectorIntegrationController(req, res, url, requestId)) return;
+    if (traceTagController && await traceTagController(req, res, url, requestId)) return;
+    if (observationRelationshipsController && await observationRelationshipsController(req, res, url, requestId)) return;
+    if (observationBrowserController && await observationBrowserController(req, res, url, requestId)) return;
+    if (executionArchiveController && await executionArchiveController(req, res, url, requestId)) return;
+    if (debugWorkbenchController && await debugWorkbenchController(req, res, url, requestId)) return;
+    if (caseDiagnosisController && await caseDiagnosisController(req, res, url, requestId)) return;
+    if (evaluationBatchController && await evaluationBatchController(req, res, url, requestId)) return;
+    if (specializedController && await specializedController(req, res, url, requestId)) return;
+    if (diagnosisController && await diagnosisController(req, res, url, requestId)) return;
+    if (agentDebugController && await agentDebugController(req, res, url, requestId)) return;
+    if (deviceController && /^\/v1\/projects\/[^/]+\/clients\//.test(url.pathname)) {
+      module = 'device-commands';
+      if (deviceCommandController && await deviceCommandController(req, res, url, requestId)) return;
+      if (await deviceController(req, res, url, requestId)) return;
+    }
     if (/^\/v1\/projects\/[^/]+\/access\//.test(url.pathname)) {
       module = 'project-auth';
       if (await accessController(req, res, url, requestId)) return;
     }
     if (/^\/v1\/projects\/[^/]+\/evaluation\//.test(url.pathname)) {
       module = 'evaluation';
+      if (await customEvaluatorController(req, res, url, requestId)) return;
+      if (qualityInsightController && await qualityInsightController(req, res, url, requestId)) return;
+      if (datasetGenerationController && await datasetGenerationController(req, res, url, requestId)) return;
+      if (await evaluationConfigurationController(req, res, url, requestId)) return;
+      if (await traceBackflowController(req, res, url, requestId)) return;
+      if (await externalScoreImportsController(req, res, url, requestId)) return;
+      if (evaluationRequestsController && await evaluationRequestsController(req, res, url, requestId)) return;
+      if (await evaluationRecordController(req, res, url, requestId)) return;
+      if (await evaluationStopController(req, res, url, requestId)) return;
+      if (trajectoryController && await trajectoryController(req, res, url, requestId)) return;
+      if (trajectoryExperimentController && await trajectoryExperimentController(req, res, url, requestId)) return;
+      if (await experimentRetryController(req, res, url, requestId)) return;
+      if (await experimentManagementController(req, res, url, requestId)) return;
       if (await experimentController(req, res, url, requestId)) return;
       return evaluationController(req, res, url, requestId);
     }
@@ -112,12 +1042,27 @@ async function work(name: string, workOnce: (context: WorkspaceContext) => Promi
     }
   }
 }
-const workers = Promise.all([work('observation-worker', service.workOnce), work('evaluation-worker', experiments.workOnce)]);
+const workers = Promise.all([work('observation-worker', service.workOnce), work('evaluation-worker', experiments.workOnce),
+  work('evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
+    ...(!evaluationRequestsMockEnabled && evaluationJobs.handlers), ...(specialized === nativeSpecialized.service && nativeSpecialized.handlers),
+    ...(!workbenchMockEnabled && nativeGrayscale.handlers), ...(!skillOptimization && candidateComposition.handlers),
+  })),
+  work('observation-deletion-worker', traceDeletion.workOnce),
+  work('evaluation-worker', experimentRetries.workOnce),
+  ...(datasetGeneration === nativeDatasetGeneration ? [work('dataset-generation-worker', nativeDatasetGeneration.workOnce)] : []),
+  ...(evaluationConfiguration === nativeEvaluationConfiguration ? [work('evaluation-config-worker', nativeEvaluationConfiguration.workOnce)] : []),
+  ...(evaluationBatch === recordedBatch ? [work('evaluation-worker', recordedBatch.workOnce)] : []),
+  ...(nativeBenchmark ? [work('benchmark-worker', context => nativeBenchmark.work(context.projectId))] : []),
+  ...(!mockStandaloneTrajectory || !mockExperimentTrajectory ? [work('trajectory-worker', nativeTrajectory.workOnce)] : []),
+  ...(nativeWorkbench ? [work('workbench-worker', nativeWorkbench.workOnce)] : []),
+  ...(workbenchQuality ? [work('workbench-repair-worker', workbenchQuality.workOnce)] : []),
+  ...(nativeAgentDebug ? [work('agent-debug-worker', nativeAgentDebug.workOnce)] : []),
+  ...(nativeDebugWorkbench ? [work('debug-workbench-worker', nativeDebugWorkbench.workOnce)] : [])]);
 function shutdown() {
   if (!running) return;
   running = false;
   shutdownSignal.abort();
-  server.close(() => { void workers.finally(() => runner.close()); });
+  server.close(() => { void workers.finally(() => storage.close()); });
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);

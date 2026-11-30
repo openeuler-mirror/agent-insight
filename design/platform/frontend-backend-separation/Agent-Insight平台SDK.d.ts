@@ -15,8 +15,12 @@ export type { ApiError } from '../../../packages/core/foundation/common/errors/s
 export type { AgentRuntimeInput, AgentRuntimeOutput, AgentRuntime, AgentRuntimeProvider } from '../../../packages/core/foundation/agent-runtime';
 export type { Ack, Envelope, HandlerResult, Messages, DeviceTransport, MessageHandler, MessageChannel } from '../../../packages/core/foundation/device-protocol';
 export type { DeviceCommandService, Delivery } from '../../../packages/core/foundation/device-commands/device-command-service';
-export type { TraceBatch, Receipt, TraceService, TraceTagService, TraceTransferService, ObservationAdapter, ObservationProcessor } from '../../../packages/core/observation/trace-service';
+export type { TraceBatch, Receipt, TraceService, ObservationService, TraceTag, TraceTagDraft, TraceTagService, TraceTransferService, ObservationAdapter, ObservationProcessor } from '../../../packages/core/observation/trace-service';
 
+
+export type { QuickstartGuideService, QuickstartGuideState } from '../../../packages/core/foundation/quickstart/quickstart-guide-service';
+export type { ExperimentFeedbackService, ExperimentScoreAdjustment, ExperimentComment, ExperimentCommentScope }
+  from '../../../packages/core/evaluation/experiment-feedback-service';
 
 export interface Ref {
   readonly id: string;
@@ -298,7 +302,7 @@ export interface ObservationCompatibilitySDK {
   optionsIngestOtelV1Logs(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   postIngestOtelV1Logs(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<{ "status"?: string; "received"?: number; "sessions"?: Array<string>; "frameworks"?: { "codeagent"?: { "received"?: number; "sessions"?: Array<string>; }; "other"?: { "received"?: number; "sessions"?: Array<string>; }; "qwencode"?: { "received"?: number; "skills"?: number; "sessions"?: Array<string>; }; "deepseek-harness"?: { "received"?: number; "sessions"?: Array<string>; }; }; }>>;
   optionsIngestOtelV1Metrics(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
-  postIngestOtelV1Metrics(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<{ "status"?: string; "framework"?: string; "ignored"?: boolean; "ignoredResourceMetrics"?: number; } | { "ignored"?: { "codeagent"?: { "resourceMetrics"?: number; }; }; "status"?: string; "model"?: (null | string); "endpoint"?: string; "attachedTo"?: (null | string); "metrics"?: { "gauges"?: number; "counters"?: number; "histograms"?: number; }; "verdict"?: string; "bottleneck"?: string; }>>;
+  postIngestOtelV1Metrics(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<{ "status"?: string; "framework"?: string; "ignored"?: boolean; "ignoredResourceMetrics"?: number; } | { "ignored"?: { "codeagent"?: { "resourceMetrics"?: number; }; }; "status"?: string; "model"?: (null | string); "endpoint"?: string; "metrics"?: { "gauges"?: number; "counters"?: number; "histograms"?: number; }; }>>;
   optionsIngestOtelV1Traces(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   postIngestOtelV1Traces(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<unknown>>;
   deleteIngestRasEvents(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: ({ "taskIds"?: Json; "taskId"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "taskIds"?: Array<string>; "deleted"?: { "ras"?: number; "executions"?: number; "sessions"?: number; }; "status"?: string; }>>;

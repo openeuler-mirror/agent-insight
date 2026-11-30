@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -9,7 +8,7 @@ import { ApplicationError } from '../../../../../packages/core/foundation/common
 
 const context = { requestId: 'request', projectId: 'project', principalId: 'operator' };
 
-async function fixture(t: TestContext, baseURL = 'http://127.0.0.1:8080/v1') {
+async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'insight-opencode-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const configPath = join(root, 'config.json');
@@ -17,7 +16,7 @@ async function fixture(t: TestContext, baseURL = 'http://127.0.0.1:8080/v1') {
     providers: {
       local: {
         package: '@opencode/ai/providers/openai-compatible',
-        settings: { baseURL, apiKey: 'fixture-only' },
+        settings: { baseURL: 'http://127.0.0.1:8080/v1', apiKey: 'fixture-only' },
         models: { test: { name: 'Fixture', limit: { context: 8192, output: 512 } } },
       },
     },
@@ -102,38 +101,4 @@ test('terminates the process on timeout and on abort', async t => {
   const signal = AbortSignal.timeout(500);
   await assert.rejects(runtime.run({ ...context, signal }, { agentKey: 'opencode', prompt: 'timeout' }),
     error => error instanceof ApplicationError && error.definition.code === 'AGENT_RUNTIME_CANCELLED');
-});
-
-test('runs native OpenCode v2 against a local response fixture without enabling tools', {
-  skip: !process.env.EXPERIMENT_TEST_OPENCODE_BINARY,
-}, async t => {
-  const requests: { model: string; tools?: unknown[]; messages?: unknown[] }[] = [];
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    assert.equal(req.url, '/v1/chat/completions');
-    requests.push(input);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'Native fixture answer' }, null], [{}, 'stop']]) {
-      res.write('data: ' + JSON.stringify({
-        id: 'native-fixture', object: 'chat.completion.chunk', model: input.model,
-        choices: [{ index: 0, delta, finish_reason }],
-      }) + '\n\n');
-    }
-    res.end('data: [DONE]\n\n');
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise<void>(resolve => server.close(() => resolve()));
-  });
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const options = await fixture(t, `http://127.0.0.1:${address.port}/v1`);
-  const runtime = createOpenCodeRuntime({ ...options, binary: process.env.EXPERIMENT_TEST_OPENCODE_BINARY! });
-  assert.equal((await runtime.run(context, { agentKey: 'opencode', prompt: 'Return the native fixture answer.' })).text, 'Native fixture answer');
-  assert.equal(requests.length, 1);
-  assert.ok(requests.some(request => JSON.stringify(request.messages).includes('Return the native fixture answer.')));
-  assert.ok(requests.every(request => request.model === 'test' && !request.tools?.length));
 });

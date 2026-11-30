@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
-import type { ErrorCategory } from '../../common/errors/error-code';
-import { ApplicationError } from '../../common/errors/runtime';
+import type { ApplicationError } from '../../common/errors/runtime';
 import type { ArtifactRef } from '../../common/shared-interfaces/artifact-ref';
-import type { Ack, Envelope, HandlerResult } from '../../device-protocol';
+import type { Envelope, HandlerResult } from '../../device-protocol';
+import type { DeviceCommandAck, DeviceCommandResult } from '../device-command-service';
+import { commandError } from '../device-command-errors';
 
 export type StoredDelivery = {
   readonly envelope: Envelope;
@@ -17,10 +18,6 @@ export interface NewCommand {
   readonly key: string;
   readonly fingerprint: string;
   readonly envelope: Envelope;
-}
-
-export function commandError(code: string, category: ErrorCategory, message: string): ApplicationError {
-  return new ApplicationError({ code, category, safeMessage: message, retryable: false });
 }
 
 export function validateIdentifier(value: string): void {
@@ -62,7 +59,20 @@ export function normalizeCommand(context: CallContext, clientId: string, input: 
   return { envelope, key, fingerprint: createHash('sha256').update(JSON.stringify(envelope)).digest('hex') };
 }
 
-export function acknowledgeDelivery(current: StoredDelivery, ack: Ack): StoredDelivery {
+export function staleAttempt(): ApplicationError {
+  return commandError('DEVICE_COMMAND_ATTEMPT_STALE', 'conflict', '命令的投递已过期，请重新领取。');
+}
+
+function checkAttempt(current: StoredDelivery, attempt: number | undefined): void {
+  if (attempt === undefined) return;
+  if (!Number.isSafeInteger(attempt) || attempt < 1) {
+    throw commandError('INVALID_DEVICE_COMMAND_ATTEMPT', 'invalid-input', '命令的投递次数无效。');
+  }
+  if (current.attempt !== attempt) throw staleAttempt();
+}
+
+export function acknowledgeDelivery(current: StoredDelivery, ack: DeviceCommandAck): StoredDelivery {
+  checkAttempt(current, ack.attempt);
   if (current.envelope.messageId !== ack.messageId || current.envelope.payload.digest !== ack.receivedDigest) {
     throw commandError('DEVICE_COMMAND_ACK_CONFLICT', 'conflict', '收件确认与命令内容不一致。');
   }
@@ -94,7 +104,8 @@ function normalizeResult(current: StoredDelivery, input: HandlerResult): Handler
   } };
 }
 
-export function finishDelivery(current: StoredDelivery, input: HandlerResult): StoredDelivery {
+export function finishDelivery(current: StoredDelivery, input: DeviceCommandResult): StoredDelivery {
+  checkAttempt(current, input.attempt);
   if (current.envelope.messageId !== input.messageId || current.state === 'queued') {
     throw commandError('DEVICE_COMMAND_NOT_RECEIVED', 'conflict', '命令尚未确认收件。');
   }

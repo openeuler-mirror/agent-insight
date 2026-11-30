@@ -1,0 +1,161 @@
+import { createUiError } from '../../i18n/client-message';
+import { readServerEvents } from './event-stream';
+import { requestResponse } from './json-request';
+import { ApiRequestError, type ApiError } from './observation';
+
+export interface OptimizationSessionSummary {
+  id: string;
+  title: string;
+  skillName: string;
+  baseVersion: number;
+  updatedAt: string;
+}
+
+export interface OptimizationDraft {
+  summary: string;
+  files: Record<string, string>;
+  resolvedIssueIds?: string[];
+  appliedPlanItemIds?: string[];
+}
+
+export interface OptimizationIteration extends OptimizationDraft {
+  draftNumber: number;
+}
+
+export interface OptimizationSession extends OptimizationSessionSummary {
+  messages: { id: string; role: 'user' | 'agent'; content: string }[];
+  iterations: OptimizationIteration[];
+}
+
+export type PlanItemRoute = 'core' | 'reference' | 'backlog';
+export type PlanItemUpdate = {
+  route?: PlanItemRoute;
+  status?: 'pending' | 'dismissed' | 'deferred';
+  conflictResolution?: string;
+};
+export interface OptimizationPlanItem {
+  id: string;
+  rank: number;
+  title: string;
+  rationale?: string;
+  conflictNote?: string | null;
+  route: PlanItemRoute;
+  status: 'pending' | 'dismissed' | 'deferred' | 'conflict' | 'applied';
+  targetFile?: string | null;
+}
+export interface OptimizationPlan {
+  id: string;
+  status: 'running' | 'draft' | 'failed' | 'confirmed' | 'applied';
+  items: OptimizationPlanItem[];
+  error?: ApiError;
+}
+
+function pathSegment(value: string) {
+  if (!value || value === '.' || value === '..') throw createUiError("web.errors.skillOptimizationSession.invalidSessionId", "WEB_INVALID_SESSION_ID");
+  return encodeURIComponent(value);
+}
+
+function invalid() {
+  return createUiError("web.errors.skillOptimizationSession.apiResponseError", "WEB_API_RESPONSE_ERROR");
+}
+
+function draftValue(value: unknown): OptimizationDraft {
+  const draft = value as OptimizationDraft | null;
+  if (!draft || typeof draft.summary !== 'string' || !draft.files || Array.isArray(draft.files) ||
+      typeof draft.files !== 'object' || !Object.values(draft.files).every(item => typeof item === 'string')) throw invalid();
+  return draft;
+}
+
+export function createSkillOptimizationSessionApi(transport: typeof fetch = fetch) {
+  const base = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/optimization`;
+  const opt = (projectId: string) => base(projectId) + '/skill-opt';
+  const sessionPath = (projectId: string, id: string) => opt(projectId) + '/sessions/' + pathSegment(id);
+
+  async function read<T>(path: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
+    const response = await requestResponse(transport, path, signal, init);
+    const body: unknown = await response.json().catch(() => null);
+    if (!body || typeof body !== 'object') throw invalid();
+    return body as T;
+  }
+
+  function payload(method: 'POST' | 'PATCH', body: object): RequestInit {
+    return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  }
+
+  return {
+    list(projectId: string, skillName: string, baseVersion: number, signal?: AbortSignal) {
+      const query = new URLSearchParams({ kind: 'opt', skillName, baseVersion: String(baseVersion) });
+      return read<{ kind: 'opt'; sessions: OptimizationSessionSummary[] }>(base(projectId) + '/skill-sessions?' + query, signal);
+    },
+    detail(projectId: string, id: string, signal?: AbortSignal) {
+      return read<{ session: OptimizationSession }>(sessionPath(projectId, id), signal);
+    },
+    create(projectId: string, skillName: string, baseVersion: number, signal?: AbortSignal) {
+      return read<{ session: OptimizationSession }>(opt(projectId) + '/sessions', signal, payload('POST', { skillName, baseVersion }));
+    },
+    rename(projectId: string, id: string, title: string, signal?: AbortSignal) {
+      return read<{ session: OptimizationSession }>(sessionPath(projectId, id), signal, payload('PATCH', { title }));
+    },
+    async remove(projectId: string, id: string, signal?: AbortSignal): Promise<void> {
+      const response = await requestResponse(transport, sessionPath(projectId, id), signal, { method: 'DELETE' });
+      if (response.status !== 204) throw invalid();
+    },
+    getPlan(projectId: string, sessionId: string, signal?: AbortSignal) {
+      return read<{ plan: OptimizationPlan | null }>(opt(projectId) + '/plan?' + new URLSearchParams({ sessionId }), signal);
+    },
+    createPlan(projectId: string, sessionId: string, skillName: string, baseVersion: number, signal?: AbortSignal) {
+      return read<{ plan: OptimizationPlan | null }>(
+        opt(projectId) + '/plan', signal, payload('POST', { sessionId, skillName, baseVersion }),
+      );
+    },
+    updatePlanItem(projectId: string, id: string, input: PlanItemUpdate, signal?: AbortSignal) {
+      return read<{ item: OptimizationPlanItem }>(
+        opt(projectId) + '/plan/items/' + pathSegment(id), signal, payload('PATCH', input),
+      );
+    },
+    async chat(projectId: string, input: {
+      threadId: string; skillName: string; baseVersion: number; userFeedback: string; planId?: string;
+    }, onText: (delta: string) => void, signal?: AbortSignal): Promise<OptimizationDraft | undefined> {
+      const response = await requestResponse(transport, opt(projectId) + '/chat', signal, payload('POST', input));
+      const interruption = () => createUiError('web.errors.skill-optimization-session.streamInterrupted', 'WEB_SKILL_OPT_STREAM_INTERRUPTED');
+      for await (const event of readServerEvents(response, interruption().message, signal)) {
+        let data: { mode?: string; payload?: unknown };
+        try {
+          data = JSON.parse(event.data);
+          if (!data || typeof data !== 'object') throw invalid();
+        } catch {
+          throw invalid();
+        }
+        if (data.mode === 'text' && typeof data.payload === 'string') onText(data.payload);
+        if (data.mode === 'done') {
+          const draft = (data.payload as { draft?: unknown } | undefined)?.draft;
+          return draft === undefined ? undefined : draftValue(draft);
+        }
+        if (data.mode === 'cancelled') throw createUiError("web.errors.skillOptimizationSession.skillOptCancelled", "WEB_SKILL_OPT_CANCELLED");
+        if (data.mode === 'error') {
+          const error = data.payload as Partial<ApiError> | undefined;
+          if (typeof error?.code === 'string' && typeof error.message === 'string' && typeof error.error_id === 'string' &&
+              typeof error.request_id === 'string' && typeof error.retryable === 'boolean') {
+            throw new ApiRequestError(500, error as ApiError);
+          }
+          throw createUiError("web.errors.skillOptimizationSession.skillOptFailed", "WEB_SKILL_OPT_FAILED");
+        }
+      }
+      throw interruption();
+    },
+    saveDraft(projectId: string, id: string, draft: OptimizationDraft, signal?: AbortSignal) {
+      return read<{ iteration: OptimizationIteration }>(
+        sessionPath(projectId, id) + '/iterations', signal, payload('POST', draft),
+      );
+    },
+    applyDraft(projectId: string, id: string, draftNumber: number, signal?: AbortSignal) {
+      return read<{ skill: { name: string }; version: { version: number } }>(
+        sessionPath(projectId, id) + '/iterations/' + draftNumber + '/apply', signal, payload('POST', {}),
+      );
+    },
+    resolvePoints(projectId: string, name: string, ids: string[], threadId: string, signal?: AbortSignal) {
+      const path = base(projectId) + '/skill-library/' + pathSegment(name) + '/optimization-points/resolve';
+      return read<{ resolvedCount: number }>(path, signal, payload('PATCH', { ids, threadId }));
+    },
+  };
+}

@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 
-export type ManualDatasetKind = 'ideal_output' | 'trajectory';
+export type ManualDatasetKind = 'ideal_output' | 'trajectory' | 'reliability';
 export type DatasetFieldType = 'text' | 'number' | 'boolean' | 'json';
 export type DatasetValue = string | number | boolean | null | DatasetValue[] | { [key: string]: DatasetValue };
 
@@ -49,6 +49,8 @@ export interface DatasetSummary extends Omit<DatasetDocument, 'fields' | 'cases'
   caseCount: number;
   createdAt: string;
   updatedAt: string;
+  generationSource?: 'trace';
+  readOnly?: true;
 }
 
 export interface DatasetVersion extends DatasetSummary {
@@ -66,4 +68,5 @@ export interface DatasetService {
   get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion>;
   create(context: WorkspaceContext, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
   replace(context: WorkspaceContext, id: string, expectedRevision: string, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
+  remove(context: WorkspaceContext, id: string): Promise<void>;
 }

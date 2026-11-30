@@ -1,0 +1,4499 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Benchmark REST",
+    "version": "1.0.0",
+    "description": "定义基于已接入 Benchmark 评测集创建实验所需的能力查询、环境准备、运行回调与结果读取。评测集、实验创建和启动继续使用 evaluation.openapi.json。"
+  },
+  "x-implementation-status": "implemented",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/experiments/environment-preparations": {
+      "post": {
+        "operationId": "prepareEvaluationEnvironment",
+        "summary": "按本次选择或源实验检查并准备设备环境",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "任务已登记；源实验无需环境准备时返回 skipped。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EnvironmentTask"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "skipped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FreshPreparation"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReusePreparation"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/environment-preparations/{taskId}": {
+      "get": {
+        "operationId": "getEvaluationEnvironmentPreparation",
+        "summary": "查询当前项目的环境检查任务及需要处理的问题",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentTask"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/platform/execution-targets": {
+      "get": {
+        "operationId": "listBenchmarkExecutionTargets",
+        "summary": "按指定评测集版本列出设备、Agent、模型和参数模板",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "datasetId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "benchmarkKey": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BenchmarkTarget"
+                      }
+                    }
+                  },
+                  "required": [
+                    "benchmarkKey",
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/platform/reliability/fault-modes": {
+      "get": {
+        "operationId": "listReliabilityFaultModes",
+        "summary": "读取故障模式、子模式与所需参数",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FaultMode"
+                      }
+                    },
+                    "registryVersion": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "registryVersion"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/skills/{name}/benchmark-generate": {
+      "post": {
+        "operationId": "generateSkillBenchmarkData",
+        "x-native-scope": "使用当前配置模型对指定 Skill 版本生成路由和结果评测配置，按版本和查询去重并持久化。",
+        "x-mock-scope": "EVALUATION_BENCHMARK_MOCK=1；模拟评测集、执行目标、结果和附件。",
+        "summary": "为指定版本的 Skill 生成召回率和执行效果评测数据",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillBenchmarkGeneration"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "includeRouting": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "includeOutcome": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "routingCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "default": 4
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false,
+                "description": "至少启用一种数据。按项目及 Skill 名检查编辑权限，并使用当前调用者配置的模型。"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/experiments/{experimentId}": {
+      "get": {
+        "operationId": "getBenchmarkExperimentReport",
+        "summary": "查询 Benchmark 实验汇总和用例结果",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "experimentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "dispatching",
+                "dispatch_unknown",
+                "running_agent",
+                "collecting",
+                "uploading",
+                "cleaning",
+                "submitted",
+                "evaluated",
+                "evaluation_failed",
+                "submission_invalid",
+                "execution_failed",
+                "dispatch_failed",
+                "blocked",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "warn",
+                "fail",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "caseId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/runs/{runId}/progress": {
+      "post": {
+        "operationId": "recordBenchmarkExecutionProgress",
+        "summary": "设备上报 Agent 执行阶段",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "进度已接受，重复上报不会回退运行状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "desiredState": {
+                      "type": "string",
+                      "enum": [
+                        "continue"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "desiredState"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件超过大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionProgress"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/runs/{runId}/complete": {
+      "post": {
+        "operationId": "completeBenchmarkExecution",
+        "summary": "设备提交执行终态并引用已上传的产物",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "接受执行终态。成功并包含所需产物时创建评分运行，缺少产物时保存 submission_invalid。相同终态可幂等重试。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "evaluationRunId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件超过大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "内容或摘要校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionCompletion"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/evaluations/{evaluationId}/progress": {
+      "post": {
+        "operationId": "recordBenchmarkEvaluationProgress",
+        "summary": "执行评测的服务上报评分阶段",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "进度已接受，重复上报不会回退运行状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "desiredState": {
+                      "type": "string",
+                      "enum": [
+                        "continue"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "desiredState"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件超过大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EvaluationBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationProgress"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/evaluations/{evaluationId}/complete": {
+      "post": {
+        "operationId": "completeBenchmarkEvaluation",
+        "summary": "执行评测的服务提交原始评分与证据",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已接受终态；如果完成结果归一化，同时返回归一化结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "evaluationStatus": {
+                      "type": "string"
+                    },
+                    "normalizationStatus": {
+                      "type": "string"
+                    },
+                    "normalizedResult": {
+                      "$ref": "#/components/schemas/NormalizedResult"
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "evaluationStatus",
+                    "normalizationStatus"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件超过大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "内容或摘要校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EvaluationBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluationCompletion"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/artifacts": {
+      "post": {
+        "operationId": "uploadBenchmarkExecutionArtifact",
+        "summary": "设备上传执行提交物",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "文件已保存并核对摘要。重复上传相同内容返回已有标识。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "内容或摘要校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "metadata": {
+                    "type": "string",
+                    "description": "JSON 编码的文本字段。",
+                    "x-json-schema": {
+                      "$ref": "#/components/schemas/ExecutionArtifactMetadata"
+                    }
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "metadata",
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "description": "先校验绑定当前运行的回调凭据，再读取一个 metadata 字段和一个文件。Mock 提交物使用 submission.txt（text/plain）。",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/evaluations/{evaluationId}/artifacts": {
+      "post": {
+        "operationId": "uploadBenchmarkEvaluationArtifact",
+        "summary": "执行评测的服务上传评分证据",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "文件已保存并核对摘要。重复上传相同内容返回已有标识。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求或文件过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型或内容编码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "内容或摘要校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EvaluationBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "metadata": {
+                    "type": "string",
+                    "description": "JSON 编码的文本字段。",
+                    "x-json-schema": {
+                      "$ref": "#/components/schemas/EvaluationArtifactMetadata"
+                    }
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "metadata",
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "description": "先校验绑定当前评测运行的回调凭据，再读取一个 metadata 字段和一个文件。",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/artifacts/{artifactId}/content": {
+      "get": {
+        "operationId": "getBenchmarkExecutionArtifact",
+        "summary": "用户查看执行提交物，或评测服务读取任务已引用的提交物",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Agent-Insight-Evaluation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "产物原始字节。Content-Type 反映已登记类型；只允许访问当前项目并核对记录归属及摘要。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ProjectSession": []
+          },
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。",
+        "description": "项目成员只可以读取自己可见实验的执行产物。评分端使用独立的、按评测运行授权的提交物下载接口。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/evaluations/{evaluationId}/artifacts/{artifactId}/content": {
+      "get": {
+        "operationId": "getBenchmarkEvaluationEvidence",
+        "summary": "用户查看指定评测运行的评分证据",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "产物原始字节。Content-Type 反映已登记类型；只允许访问当前项目并核对记录归属及摘要。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/evaluations/{evaluationId}/submissions/{artifactId}/content": {
+      "get": {
+        "operationId": "downloadBenchmarkSubmissionForEvaluation",
+        "summary": "评分端下载本次运行提交物",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "X-Agent-Insight-Evaluation-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "产物原始字节。Content-Type 反映已登记类型；只允许访问当前项目并核对记录归属及摘要。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "private, no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问当前资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或不可见",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或重复提交冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EvaluationBearer": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用部署登记的 Benchmark 数据集、已注册并轮询的执行设备及已配置的评分服务。",
+        "description": "使用下发时发给评分端的一次运行凭据下载执行端已提交的文件。凭据只允许读取本次评测引用的产物。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/devices/{clientId}/commands": {
+      "get": {
+        "operationId": "claimBenchmarkDeviceCommand",
+        "summary": "注册设备领取下一条 Benchmark 命令",
+        "description": "领取后返回该运行的独立回调凭据。设备执行期间再次请求会返回同一运行。没有任务时返回空列表。",
+        "x-implementation-status": "implemented",
+        "security": [
+          {
+            "RegisteredDeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前设备可执行的一条运行或空列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 1,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "runId": {
+                            "type": "string"
+                          },
+                          "caseId": {
+                            "type": "string"
+                          },
+                          "externalCaseId": {
+                            "type": "string"
+                          },
+                          "adapterKey": {
+                            "type": "string"
+                          },
+                          "agent": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "input": {
+                            "type": "string"
+                          },
+                          "callbackToken": {
+                            "type": "string"
+                          },
+                          "timeoutSeconds": {
+                            "type": "integer",
+                            "minimum": 30,
+                            "maximum": 3600
+                          },
+                          "payload": {}
+                        },
+                        "required": [
+                          "runId",
+                          "caseId",
+                          "externalCaseId",
+                          "adapterKey",
+                          "agent",
+                          "model",
+                          "input",
+                          "callbackToken",
+                          "timeoutSeconds",
+                          "payload"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "带可定位编号的错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "带可定位编号的错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "带可定位编号的错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "凭据绑定项目、设备及该设备领取的运行。"
+      },
+      "EvaluationBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "凭据绑定项目及被授权的评测运行。"
+      },
+      "RegisteredDeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "客户端登记后获得的凭据，绑定项目、调用者及设备。"
+      }
+    },
+    "schemas": {
+      "BenchmarkDatasetRevision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "digest"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkAgentOptions": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "runtimeKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "definitionDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "runtimeKey",
+          "definitionDigest",
+          "values"
+        ],
+        "additionalProperties": false
+      },
+      "PreparationReference": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "contextDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "taskId",
+          "contextDigest"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkPlan": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "benchmark"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/BenchmarkDatasetRevision"
+          },
+          "adapterKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "evaluatorKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "caseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "platform": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "agentOptions": {
+            "$ref": "#/components/schemas/BenchmarkAgentOptions"
+          },
+          "executionProfileDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/PreparationReference"
+          },
+          "additionalEvaluators": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "追加与当前 Benchmark 兼容的评估器版本。始终执行清单指定的官方评估器；附加评估器不得要求参考答案。",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "version"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "dataset",
+          "adapterKey",
+          "evaluatorKey",
+          "caseIds",
+          "clientId",
+          "platform",
+          "agent",
+          "model",
+          "timeoutSeconds",
+          "concurrency"
+        ],
+        "additionalProperties": false,
+        "description": "服务端校验项目权限、评测集版本及摘要、用例归属、评估器绑定和执行目标。若设备需准备，准备结果须为 ready，并匹配当前参数和数据摘要。创建后由通用实验运行入口启动。",
+        "x-implementation-status": "implemented"
+      },
+      "FreshPreparation": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,100}$"
+          },
+          "datasetId": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "datasetRevision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "datasetDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "platform": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "caseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "minItems": 0,
+            "uniqueItems": true,
+            "maxItems": 500
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "skill-ab",
+              "trigger"
+            ]
+          },
+          "agentOptions": {
+            "$ref": "#/components/schemas/BenchmarkAgentOptions"
+          }
+        },
+        "required": [
+          "requestId",
+          "datasetId",
+          "clientId",
+          "platform",
+          "agent",
+          "caseIds",
+          "mode",
+          "timeoutSeconds",
+          "concurrency"
+        ],
+        "additionalProperties": false,
+        "description": "提交评测集时同时提交该版本与摘要。仅 Skill A/B 的 Trace 样本可以使用 null 数据集。相同请求 ID 重试复用同一准备任务。"
+      },
+      "ReusePreparation": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,100}$"
+          },
+          "sourceExperimentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "requestId",
+          "sourceExperimentId"
+        ],
+        "additionalProperties": false,
+        "description": "以源实验保存的执行参数发起环境准备；拒绝已导入提交物的历史 Benchmark 实验。"
+      },
+      "EnvironmentTask": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "contextDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "preparing",
+              "ready",
+              "needs_action",
+              "failed"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "durationHint": {
+            "type": "string",
+            "enum": [
+              "first_install_minutes",
+              "minutes"
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "contextDigest",
+          "state",
+          "message",
+          "issues"
+        ],
+        "additionalProperties": false
+      },
+      "RuntimeDefinition": {
+        "type": "object",
+        "properties": {
+          "runtimeKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "definitionDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "templateRevision": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                "agent": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "platform",
+                "agent"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "parameterGroups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "group": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "integer",
+                    "number",
+                    "string",
+                    "boolean",
+                    "enum"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "default": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "minimum": {
+                  "type": "number"
+                },
+                "maximum": {
+                  "type": "number"
+                },
+                "minLength": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxLength": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "choices": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "type"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "label": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "configuration": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "enum": [
+                  2
+                ]
+              },
+              "defaults": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "schema": {
+                "description": "设备声明的 JSON Schema，对象或布尔值。"
+              },
+              "delivery": {
+                "type": "string"
+              },
+              "structure": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "defaults"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "runtimeKey",
+          "displayName",
+          "definitionDigest",
+          "targets",
+          "parameters",
+          "presets"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionProfile": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "label": {
+            "type": "string"
+          },
+          "definitionDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "backendKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sandbox": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "implementationDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "artifactDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "deny",
+              "allow",
+              "client-default"
+            ]
+          },
+          "resources": {
+            "type": "object",
+            "properties": {
+              "cpu": {
+                "type": "number",
+                "minimum": 0
+              },
+              "memoryMiB": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pids": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "cpu",
+              "memoryMiB",
+              "pids"
+            ],
+            "additionalProperties": false
+          },
+          "timeouts": {
+            "type": "object",
+            "properties": {
+              "prepareSeconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cleanupSeconds": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "prepareSeconds",
+              "cleanupSeconds"
+            ],
+            "additionalProperties": false
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                "agents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              },
+              "required": [
+                "platform",
+                "agents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "definitionDigest"
+        ]
+      },
+      "BenchmarkTarget": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string",
+            "nullable": true
+          },
+          "os": {
+            "type": "string",
+            "nullable": true
+          },
+          "arch": {
+            "type": "string",
+            "nullable": true
+          },
+          "platform": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "canPrepare": {
+            "type": "boolean"
+          },
+          "unavailableReasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parameterDefinitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeDefinition"
+            }
+          },
+          "executionProfile": {
+            "$ref": "#/components/schemas/ExecutionProfile"
+          },
+          "status": {
+            "type": "string"
+          },
+          "serviceHealth": {
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "hostname",
+          "platform",
+          "agents",
+          "models",
+          "ready",
+          "canPrepare",
+          "unavailableReasons",
+          "missingCapabilities",
+          "parameterDefinitions"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkColumn": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "只解析经过服务端过滤的公开 Case 字段。"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "code",
+              "number",
+              "boolean"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "percentage",
+              "bytes",
+              "duration-ms",
+              "date-time"
+            ]
+          },
+          "truncate": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "label",
+          "type"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkPresentation": {
+        "type": "object",
+        "properties": {
+          "execution": {
+            "type": "object",
+            "properties": {
+              "notice": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "evaluator": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "runMode": {
+                "type": "string"
+              },
+              "outputDescription": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "displayName",
+              "description",
+              "runMode",
+              "outputDescription"
+            ],
+            "additionalProperties": false
+          },
+          "caseTable": {
+            "type": "object",
+            "properties": {
+              "searchPaths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "searchPlaceholder": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BenchmarkColumn"
+                }
+              }
+            },
+            "required": [
+              "searchPaths",
+              "columns"
+            ],
+            "additionalProperties": false
+          },
+          "referencePanel": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BenchmarkColumn"
+                }
+              }
+            },
+            "required": [
+              "title",
+              "description"
+            ],
+            "additionalProperties": false
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "primaryMetric": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "code",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "aggregateLabel": {
+                    "type": "string"
+                  },
+                  "trueLabel": {
+                    "type": "string"
+                  },
+                  "falseLabel": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "plain",
+                      "percentage",
+                      "bytes",
+                      "duration-ms",
+                      "date-time"
+                    ]
+                  },
+                  "precision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "label",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "primaryMetric"
+            ],
+            "additionalProperties": false
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "submission",
+                    "evidence"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "order": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "source",
+                "label",
+                "order"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "caseTable"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkDataset": {
+        "type": "object",
+        "properties": {
+          "adapterKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "evaluatorKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "profileKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "presentation": {
+            "$ref": "#/components/schemas/BenchmarkPresentation"
+          }
+        },
+        "required": [
+          "adapterKey",
+          "evaluatorKey",
+          "displayName",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "由服务启动时接入 Benchmark 包的评测集。浏览器只读，私有答案和评测配置不可下发到页面。"
+      },
+      "FaultMode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "supportedPlatforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "integer",
+                    "number",
+                    "string",
+                    "boolean"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "type"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "submodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "description"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "injectionMethod": {
+            "type": "string"
+          },
+          "injectionMethodLabel": {
+            "type": "string"
+          },
+          "nameEn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "supportedPlatforms",
+          "parameters",
+          "submodes"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkArtifact": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "evidenceSource": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "artifactId",
+          "name",
+          "mediaType",
+          "sha256",
+          "sizeBytes"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkCaseResult": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "externalCaseId": {
+            "type": "string",
+            "nullable": true
+          },
+          "runStatus": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "dispatching",
+              "dispatch_unknown",
+              "running_agent",
+              "collecting",
+              "uploading",
+              "cleaning",
+              "submitted",
+              "evaluated",
+              "evaluation_failed",
+              "submission_invalid",
+              "execution_failed",
+              "dispatch_failed",
+              "blocked",
+              "cancelled"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "warn",
+              "fail",
+              "unknown",
+              null
+            ],
+            "nullable": true
+          },
+          "score": {
+            "type": "number",
+            "nullable": true
+          },
+          "summary": {
+            "type": "string",
+            "nullable": true
+          },
+          "primaryMetric": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false,
+            "nullable": true
+          },
+          "nativeMetrics": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "execution": {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "submissionSource": {
+                "type": "string",
+                "nullable": true
+              },
+              "traceId": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "runId",
+              "submissionSource",
+              "traceId"
+            ],
+            "additionalProperties": false
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkArtifact"
+            }
+          },
+          "evaluation": {
+            "type": "object",
+            "properties": {
+              "evaluationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "evaluationId",
+              "status"
+            ],
+            "additionalProperties": false,
+            "nullable": true
+          },
+          "evidenceArtifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkArtifact"
+            }
+          },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "message": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false,
+            "nullable": true
+          }
+        },
+        "required": [
+          "caseId",
+          "externalCaseId",
+          "runStatus",
+          "outcome",
+          "score",
+          "summary",
+          "primaryMetric",
+          "nativeMetrics",
+          "execution",
+          "submissions",
+          "evaluation",
+          "evidenceArtifacts",
+          "failure"
+        ],
+        "additionalProperties": false
+      },
+      "BenchmarkReport": {
+        "type": "object",
+        "properties": {
+          "experimentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "status": {
+            "type": "string"
+          },
+          "benchmark": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "evaluatorKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "presentation": {
+                "type": "object",
+                "properties": {},
+                "nullable": true,
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/BenchmarkPresentation"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "displayName",
+              "evaluatorKey"
+            ],
+            "additionalProperties": false
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "coverageRate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "total",
+              "completed",
+              "pending",
+              "coverageRate"
+            ],
+            "additionalProperties": false
+          },
+          "outcomes": {
+            "type": "object",
+            "properties": {
+              "pass": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "warn": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "fail": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "pass",
+              "warn",
+              "fail",
+              "unknown"
+            ],
+            "additionalProperties": false
+          },
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "primary": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "value": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "numerator": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "key",
+                  "value",
+                  "denominator"
+                ],
+                "additionalProperties": false,
+                "nullable": true
+              },
+              "averageScore": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "value",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "primary",
+              "averageScore"
+            ],
+            "additionalProperties": false
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkCaseResult"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "pageSize": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "page",
+              "pageSize",
+              "total"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "experimentId",
+          "status",
+          "benchmark",
+          "progress",
+          "outcomes",
+          "metrics",
+          "cases",
+          "pagination"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionProgress": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "execution"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "agent_running",
+              "collecting",
+              "uploading",
+              "cleaning"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "traceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "message": {
+                "type": "string"
+              },
+              "elapsedSeconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "stageStartedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "stageDeadlineAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "stage",
+          "occurredAt"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionCompletion": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "execution"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "artifactId",
+                "name",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "runFacts": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "cleanup": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "artifacts",
+          "runFacts",
+          "cleanup"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationProgress": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "evaluation"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "downloading_artifacts",
+              "preparing_runtime",
+              "resolving_image",
+              "running_harness",
+              "collecting_evidence",
+              "uploading_evidence",
+              "cleaning"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "elapsedSeconds": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "stage",
+          "occurredAt"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationCompletion": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "submission_invalid",
+              "failed"
+            ]
+          },
+          "rawResult": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "evidenceArtifactIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "uniqueItems": true
+          },
+          "runtimeFacts": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "cleanup": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "message": {
+                "type": "string"
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "status",
+          "rawResult",
+          "evidenceArtifactIds",
+          "runtimeFacts",
+          "cleanup"
+        ],
+        "additionalProperties": false
+      },
+      "NormalizedResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "failed"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "warn",
+              "fail"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "nullable": true
+          },
+          "primaryMetric": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              },
+              "aggregation": {
+                "type": "string",
+                "enum": [
+                  "boolean-rate",
+                  "mean"
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "value",
+              "aggregation"
+            ],
+            "additionalProperties": false
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "total": {
+                  "type": "number"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "plain",
+                    "percentage",
+                    "ratio"
+                  ]
+                },
+                "score": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "evidence": {
+                  "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "evidence": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "nativeMetrics": {
+            "description": "任意 JSON 值，包括对象、数组、标量或 null。"
+          },
+          "errorMessage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "summary",
+          "score",
+          "points",
+          "evidence",
+          "nativeMetrics"
+        ]
+      },
+      "ArtifactReceipt": {
+        "type": "object",
+        "properties": {
+          "artifactId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "artifactId",
+          "sha256",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionArtifactMetadata": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "runId",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "EvaluationArtifactMetadata": {
+        "type": "object",
+        "properties": {
+          "evaluationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "name": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "kind",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "SkillBenchmarkSample": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "query": {
+            "type": "string",
+            "nullable": true
+          },
+          "skill": {
+            "type": "string"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "dataset_type": {
+            "type": "string"
+          },
+          "routing_intent": {
+            "type": "string"
+          },
+          "routing_anchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "SkillBenchmarkGeneration": {
+        "type": "object",
+        "properties": {
+          "skill": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "generator_skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created": {
+            "type": "object",
+            "properties": {
+              "routing": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SkillBenchmarkSample"
+                }
+              },
+              "outcome": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SkillBenchmarkSample"
+                }
+              }
+            },
+            "required": [
+              "routing",
+              "outcome"
+            ],
+            "additionalProperties": false
+          },
+          "skipped": {
+            "type": "object",
+            "properties": {
+              "routingDuplicates": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "outcomeAlreadyExists": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "routingDuplicates",
+              "outcomeAlreadyExists"
+            ],
+            "additionalProperties": false
+          },
+          "inventory": {
+            "type": "object",
+            "properties": {
+              "routingCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outcomeCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "routingCount",
+              "outcomeCount"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "skill",
+          "generator_skills",
+          "created",
+          "skipped",
+          "inventory"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

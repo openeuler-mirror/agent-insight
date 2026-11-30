@@ -1,0 +1,204 @@
+import { strict as assert } from 'node:assert';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Client } from 'pg';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function start(t, env) {
+  const port = await freePort();
+  const origin = 'http://127.0.0.1:' + port;
+  const process = spawn('node', ['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], {
+    cwd: root, env: { ...env, OBS_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  process.stdout.on('data', data => { output = (output + data).slice(-5000); });
+  process.stderr.on('data', data => { output = (output + data).slice(-5000); });
+  const closed = new Promise(resolve => process.once('close', resolve));
+  t.after(async () => {
+    if (process.exitCode !== null) return;
+    process.kill('SIGTERM');
+    const cutoff = new AbortController();
+    try {
+      if (await Promise.race([closed.then(() => false), delay(3000, true, { signal: cutoff.signal })])) {
+        process.kill('SIGKILL');
+        await closed;
+      }
+    } finally {
+      cutoff.abort();
+    }
+  });
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (process.exitCode !== null) break;
+    try {
+      if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output };
+    } catch {
+      // The process can still be binding its socket.
+    }
+    await delay(100);
+  }
+  throw new Error('The platform did not become healthy\n' + output);
+}
+
+test('Trace datasets, Skill score imports and quality reporting use real storage across two platform instances',
+  { timeout: 150_000 }, async t => {
+    const project = 'evaluation-generation-' + randomUUID().slice(0, 12);
+    const token = randomUUID() + randomUUID();
+    const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+    const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
+      '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
+    const dir = await mkdtemp(join(tmpdir(), 'agent-insight-trace-dataset-st-'));
+    t.after(async () => {
+      compose('down', '-v', '--timeout', '3');
+      await rm(dir, { force: true, recursive: true });
+    });
+    compose('up', '-d', '--wait', '--wait-timeout', '70', 'postgresql', 'clickhouse');
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.includes('_MOCK'))),
+      OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+      OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+      OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
+      OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+      OBS_ARTIFACT_DIRECTORY: dir,
+    };
+    execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
+    const [first, second] = await Promise.all([start(t, env), start(t, env)]);
+    const paths = '/v1/projects/' + project;
+    const datasets = '/evaluation/datasets';
+    function response(instance, path, expected, options = {}) {
+      const { method = 'GET', body, key } = options;
+      const isMultipart = body instanceof FormData;
+      return fetch(instance.origin + paths + path, {
+        method, signal: AbortSignal.timeout(8000),
+        headers: { Authorization: 'Bearer ' + token, ...(key && { 'Idempotency-Key': key }),
+          ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }) },
+        ...(body !== undefined && { body: isMultipart ? body : JSON.stringify(body) }),
+      }).then(async res => {
+        const value = res.status === 204 ? undefined : await res.json();
+        assert.equal(res.status, expected, JSON.stringify(value) + '\n' + instance.log());
+        return value;
+      });
+    }
+    async function waitFor(read, done) {
+      let value;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        value = await read();
+        if (done(value)) return value;
+        await delay(100);
+      }
+      throw new Error('Timed out waiting for ' + JSON.stringify(value) + '\n' + first.log() + '\n' + second.log());
+    }
+
+    const imports = '/evaluation/result-imports';
+    const key = randomUUID();
+    const original = { scores: { 'release-report': '0' } };
+    assert.deepEqual(await response(first, imports, 200, { method: 'POST', key, body: original }), { count: 1 });
+    assert.deepEqual(await response(second, imports, 200, { method: 'POST', key: randomUUID(), body: { scores: { 'different-skill': 0.75 } } }), { count: 2 });
+    assert.deepEqual(await response(second, imports, 200, { method: 'POST', key, body: original }), { count: 1 });
+    const conflict = await response(second, imports, 409, { method: 'POST', key, body: { scores: { 'release-report': 1 } } });
+    assert.equal(conflict.code, 'EVALUATION_REQUEST_CONFLICT');
+    assert.ok(conflict.error_id);
+
+    const utc = new Date(Date.now() - 2000).toISOString();
+    const trace = await response(second, '/observation/ingest/upload', 200, { method: 'POST', body: {
+      framework: 'opencode', agentName: 'release-observer', task_id: 'release-2026', skill: 'release-report',
+      query: 'What version is ready?', final_result: 'Build v4 is ready.', timestamp: utc, opencode_cli_completed: true,
+      interactions: [{ role: 'user', content: 'What version is ready?', timestamp: utc }],
+    } });
+    const query = new URLSearchParams({ from: new Date(Date.now() - 86_400_000).toISOString(), to: new Date().toISOString() });
+    const optionsPath = datasets + '/generation-options?' + query;
+    const options = await waitFor(() => response(first, optionsPath, 200), result => result.agents.some(agent => agent.traceCount === 1));
+    assert.deepEqual(options.platforms.map(platform => platform.id), ['opencode']);
+    assert.equal(options.agents[0].name, 'release-observer');
+    const executions = await response(first, '/observation/observation-data?query=What%20version%20is%20ready', 200);
+    assert.equal(executions.items[0].traceId, trace.upload_id);
+    assert.equal(executions.items[0].skillScore, 0);
+
+    const quality = '/evaluation/quality';
+    const qualityAgents = await response(second, quality + '/agents', 200);
+    assert.deepEqual(qualityAgents.agents, [{ name: 'release-observer', traceCount: 1, platform: 'opencode' }]);
+    assert.deepEqual(qualityAgents.skills, ['release-report']);
+    const executionList = await response(first, quality + '/executions?' + new URLSearchParams({
+      ...Object.fromEntries(query), agent: 'release-observer', skill: 'release-report',
+    }), 200);
+    assert.equal(executionList.total, 1);
+    assert.equal(executionList.records[0].traceId, trace.upload_id);
+    assert.equal(executionList.records[0].cost, null);
+    assert.equal(executionList.records[0].llm_call_count, 0);
+
+    const pg = new Client({ connectionString: env.OBS_DATABASE_URL });
+    await pg.connect();
+    try {
+      await pg.query(`INSERT INTO evaluation_trajectory_runs(project_id,workspace_id,owner_id,run_kind,run_id,metadata_json)
+        VALUES($1,$1,'observation-api','standalone','quality-test-run','{}')`, [project]);
+      await pg.query(`INSERT INTO evaluation_trajectory_jobs
+        (project_id,workspace_id,owner_id,run_kind,run_id,result_id,trace_id,status,result_json,input_json)
+        VALUES($1,$1,'observation-api','standalone','quality-test-run','quality-test-result',$2,'done',$3,'{}')`,
+        [project, trace.upload_id, JSON.stringify({ resultEvaluationScore: 0, trajectoryScore: 0.4,
+          dimensionScores: { redundancy: 0.3, toolChoice: 0.4, completeness: 0.5 } })]);
+    } finally {
+      await pg.end();
+    }
+    const report = await response(second, quality + '/report?window=1d&agent=release-observer', 200);
+    assert.equal(report.meta.n, 1);
+    assert.equal(report.problemCounts.eval, 2);
+    assert.ok(report.problems.some(item => item.key === 'LOW_RESULT_EVALUATION'));
+    assert.ok(report.dimensions.process.n > 0);
+
+    const name = 'release-report';
+    const form = new FormData();
+    form.append('paths', name + '/SKILL.md');
+    form.append('files', new File(['---\nname: release-report\ndescription: Generate release evidence.\n---\n# Release report\nReview deployment records.'], 'SKILL.md'));
+    const asset = await response(first, '/optimization/skills/upload', 201, { method: 'POST', key: randomUUID(), body: form });
+    assert.equal(asset.version, 1);
+    const checked = await response(second, '/evaluation/skill-workbench/skills/' + name + '/versions/1/evaluations', 200,
+      { method: 'POST', key: randomUUID(), body: { formalAsset: true } });
+    const evaluation = await response(first, '/evaluation/evaluations/' + checked.overview.evaluation.id, 200);
+    assert.deepEqual(evaluation, { evaluation: { skillName: name, version: 1 } });
+
+    const entropy = randomUUID();
+    const requestId = '019b1111-1111-7111-8' + entropy.slice(0, 3) + '-' + entropy.slice(-12);
+    const cfg = { name: 'Release replays', description: 'Evidence captured by platform', platform: 'opencode',
+      agentKey: options.agents[0].agentKey, limit: 2, from: query.get('from'), to: query.get('to'), requestId };
+    const kickoff = await response(first, datasets + '/trace-generation', 202, { method: 'POST', body: cfg });
+    assert.deepEqual(await response(second, datasets + '/trace-generation', 202, { method: 'POST', body: cfg }), kickoff);
+    await response(second, datasets + '/trace-generation', 409, { method: 'POST', body: { ...cfg, name: 'changed' } });
+    const entry = datasets + '/' + kickoff.datasetId;
+    const progress = await waitFor(() => response(second, entry + '/generation', 200), value => value.status !== 'generating');
+    assert.equal(progress.status, 'published', JSON.stringify(progress));
+    assert.equal(progress.jobId, kickoff.jobId);
+    assert.equal(progress.generatedCount, 1);
+    assert.equal(progress.summary.sourceTraces, 1);
+    const saved = await response(first, entry, 200);
+    assert.equal(saved.readOnly, true);
+    assert.equal(saved.generationSource, 'trace');
+    assert.equal(saved.cases[0].input, 'What version is ready?');
+    assert.equal(saved.cases[0].expectedOutput, 'Build v4 is ready.');
+    const list = await response(second, datasets, 200);
+    assert.ok(list.items.some(item => item.id === kickoff.datasetId));
+    await response(second, entry + '/generation/cancel', 409, { method: 'POST' });
+    await response(first, entry + '/generation', 204, { method: 'DELETE' });
+    assert.equal((await response(second, entry + '/generation', 200)).summary, null);
+    const deletion = await response(second, entry, 202, { method: 'DELETE' });
+    assert.equal(deletion.status, 'deleted');
+    assert.deepEqual(await response(first, datasets + '/deletions/' + deletion.deletionId, 200), deletion);
+    await response(second, entry, 404);
+  });

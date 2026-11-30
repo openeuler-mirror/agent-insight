@@ -11,6 +11,7 @@
   "include": [
     "packages/core/**/*.ts",
     "apps/server/src/**/*.ts",
+    "apps/client/**/*.ts",
     "design/platform/frontend-backend-separation/*.d.ts",
     "test/UT/**/*.types.ts"
   ]

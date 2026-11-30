@@ -1,0 +1,3487 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 采集器与可靠性上报",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/ingest/claude/context": {
+      "post": {
+        "operationId": "ObservationIngest_supplementClaudeContext",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据提交上下文补充项和 OpenCode 会话结束状态，保存在进程内。",
+        "x-production-scope": "补充项按作用域和会话去重持久化，匹配上报会话后写入真实 Trace。",
+        "summary": "补充 Claude Code 会话上下文",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "system_prompt",
+                            "hook_context",
+                            "tool_output",
+                            "subagent_map",
+                            "turn_end"
+                          ]
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "hash": {
+                          "type": "string"
+                        },
+                        "promptId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "hookEvent": {
+                          "type": "string"
+                        },
+                        "hookName": {
+                          "type": "string"
+                        },
+                        "toolUseId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "agentType": {
+                          "type": "string"
+                        },
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "capturedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "items"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "补充 Claude Code 会话上下文",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "accepted"
+                      ]
+                    },
+                    "received": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stored": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "truncated": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "received",
+                    "stored",
+                    "truncated",
+                    "sessionId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "operationId": "ObservationIngest_claudeContextPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域补传 Claude 上下文",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域补传 Claude 上下文",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "根据配置的来源、HTTP 方法和请求头验证预检请求。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/collaborations/events": {
+      "post": {
+        "operationId": "ObservationIngest_recordCollaborationEvent",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_RELATIONSHIPS_MOCK=1；接受调用者范围的模拟事件和会话绑定，协作列表与详情可回读。",
+        "summary": "上报协作事件",
+        "description": "同一项目下使用 collaborationId 和 eventId 重试。同标识、同正文返回原接收结果。正文上限 64 KiB。",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "collaborationId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "eventId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "fromSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "toSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "content": {
+                    "type": "string",
+                    "maxLength": 4000
+                  },
+                  "fromLocator": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "recordType": {
+                            "type": "string",
+                            "enum": [
+                              "tool"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "recordType"
+                        ],
+                        "additionalProperties": false,
+                        "anyOf": [
+                          {
+                            "required": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "recordId"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "recordType": {
+                            "type": "string",
+                            "enum": [
+                              "shell"
+                            ]
+                          },
+                          "commandContains": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "recordType",
+                          "commandContains"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "spanId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$"
+                          }
+                        },
+                        "required": [
+                          "spanId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "collaborationId",
+                  "eventId",
+                  "fromSessionId",
+                  "toSessionId",
+                  "description"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "重试请求已处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "collaborationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "eventId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "duplicate"
+                      ]
+                    },
+                    "receivedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "fromAnchor": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "time_ordered",
+                            "candidate",
+                            "ambiguous",
+                            "not_found",
+                            "not_provided",
+                            "waiting_trace"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "spanId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{16}$"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "traceResolution": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "unresolved",
+                            "pending"
+                          ]
+                        },
+                        "to": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "unresolved",
+                            "pending"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ]
+                    },
+                    "endpointResolutions": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "detailApiPath": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "collaborationId",
+                    "eventId",
+                    "result",
+                    "receivedAt",
+                    "fromAnchor",
+                    "traceResolution",
+                    "detailApiPath"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "x-collaboration-request-id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "上报协作事件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "collaborationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "eventId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "duplicate"
+                      ]
+                    },
+                    "receivedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "fromAnchor": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "time_ordered",
+                            "candidate",
+                            "ambiguous",
+                            "not_found",
+                            "not_provided",
+                            "waiting_trace"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "spanId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{16}$"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "traceResolution": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "unresolved",
+                            "pending"
+                          ]
+                        },
+                        "to": {
+                          "type": "string",
+                          "enum": [
+                            "resolved",
+                            "unresolved",
+                            "pending"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ]
+                    },
+                    "endpointResolutions": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "detailApiPath": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "collaborationId",
+                    "eventId",
+                    "result",
+                    "receivedAt",
+                    "fromAnchor",
+                    "traceResolution",
+                    "detailApiPath"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "x-collaboration-request-id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "同一标识与既有请求冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文超过 64 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "上报频率超限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "按调用者与协作编号持久保存上报事件；相同事件编号可重放，冲突内容返回 409。"
+      },
+      "options": {
+        "operationId": "ObservationIngest_collaborationEventsPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报协作事件",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报协作事件",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "根据配置的来源、HTTP 方法和请求头验证预检请求。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/collaborations/sessions": {
+      "post": {
+        "operationId": "ObservationIngest_bindCollaborationSession",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_RELATIONSHIPS_MOCK=1；接受调用者范围的模拟事件和会话绑定，协作列表与详情可回读。",
+        "summary": "绑定协作会话到 Trace 会话",
+        "description": "同一协作会话绑定原样重试返回现有结果。eventClock 缺省为 unknown。",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "collaborationId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "traceSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "eventClock": {
+                    "type": "string",
+                    "enum": [
+                      "unknown",
+                      "source_session",
+                      "synchronized"
+                    ]
+                  }
+                },
+                "required": [
+                  "collaborationId",
+                  "sessionId",
+                  "traceSessionId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "重试请求已处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "collaborationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "traceSessionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "eventClock": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "source_session",
+                        "synchronized"
+                      ]
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "duplicate"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "collaborationId",
+                    "sessionId",
+                    "traceSessionId",
+                    "result"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "x-collaboration-request-id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "绑定协作会话到 Trace 会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "collaborationId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "traceSessionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "eventClock": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "source_session",
+                        "synchronized"
+                      ]
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "duplicate"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "collaborationId",
+                    "sessionId",
+                    "traceSessionId",
+                    "result"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "x-collaboration-request-id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "同一标识与既有请求冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "正文超过 64 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "上报频率超限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-production-scope": "持久保存明确上报的会话绑定；Trace 查询按确切 Trace 编号或唯一任务编号关联。"
+      }
+    },
+    "/v1/projects/{projectId}/observation/goal-plus/snapshots": {
+      "post": {
+        "operationId": "ObservationIngest_recordGoalPlusSnapshots",
+        "x-implementation-status": "implemented",
+        "summary": "上报 Goal Plus 快照批次",
+        "description": "每批最多 100 个快照和 4 MiB，单个快照最多 256 KiB。逐条报告无效项，只重试需要再提交的项目。空批次可以上报扫描完成点。",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "agent-insight.goal-plus-batch"
+                    ]
+                  },
+                  "version": {
+                    "type": "integer",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "workspaceFingerprint": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                      },
+                      "collectorVersion": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "scanCompletedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "semanticCheckpoint": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "sourceId",
+                      "workspaceFingerprint",
+                      "collectorVersion"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "snapshots": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "format": {
+                          "type": "string",
+                          "enum": [
+                            "agent-insight.goal-plus-snapshot"
+                          ]
+                        },
+                        "version": {
+                          "type": "integer",
+                          "enum": [
+                            1
+                          ]
+                        },
+                        "snapshotId": {
+                          "type": "string",
+                          "pattern": "^gpsnap_[a-f0-9]{64}$"
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "goal",
+                            "goal_event",
+                            "frozen_spec",
+                            "run",
+                            "candidate",
+                            "agent_session",
+                            "best",
+                            "report_meta"
+                          ]
+                        },
+                        "objectKey": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "parentKeys": {
+                          "type": "object",
+                          "properties": {
+                            "goalId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            },
+                            "specId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            },
+                            "runId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            },
+                            "candidateId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            },
+                            "agentSessionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            },
+                            "goalRevision": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "sourceSchemaVersion": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "contentHash": {
+                          "type": "string",
+                          "pattern": "^sha256:[a-f0-9]{64}$"
+                        },
+                        "observedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "payload": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "redaction": {
+                          "type": "object",
+                          "properties": {
+                            "contentMode": {
+                              "type": "string",
+                              "enum": [
+                                "bounded",
+                                "metadata-only"
+                              ]
+                            },
+                            "truncatedFields": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 240
+                              },
+                              "maxItems": 256
+                            },
+                            "removedFields": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 240
+                              },
+                              "maxItems": 256
+                            }
+                          },
+                          "required": [
+                            "contentMode",
+                            "truncatedFields",
+                            "removedFields"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "format",
+                        "version",
+                        "snapshotId",
+                        "sourceId",
+                        "kind",
+                        "objectKey",
+                        "parentKeys",
+                        "contentHash",
+                        "observedAt",
+                        "payload",
+                        "redaction"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "format",
+                  "version",
+                  "source",
+                  "snapshots"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "上报 Goal Plus 快照批次",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalPlusIngestReceipt"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "来源 ID 已绑定不同的工作区指纹。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "批次超出大小上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "快照批次结构无效或全部快照无法接收",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GoalPlusIngestReceipt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "operationId": "ObservationIngest_goalPlusSnapshotsPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报 Goal Plus 快照",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报 Goal Plus 快照",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/upload": {
+      "post": {
+        "operationId": "ObservationIngest_importFrameworkInteractions",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据把交互转换为真实 OTLP Trace 并索引，运行状态使用进程内记录。",
+        "x-production-scope": "框架和任务标识在同一调用者作用域内对应稳定 Trace 编号，已接收交互使用真实 OTLP 索引。",
+        "summary": "归档框架交互记录",
+        "description": "通用上传和 OpenClaw 上传共用同一处理逻辑。以授权方身份存储项目数据。已删除的 OpenCode 会话可返回 skipped。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "framework": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "interactions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/FrameworkInteraction"
+                    }
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "final_result": {
+                    "type": "string"
+                  },
+                  "skill": {
+                    "type": "string"
+                  },
+                  "skill_version": {
+                    "type": "string"
+                  },
+                  "agentName": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 0
+                      }
+                    ]
+                  },
+                  "opencode_cli_completed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "framework",
+                  "interactions"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "归档框架交互记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "upload_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "auto_evaluation": {
+                      "type": "boolean"
+                    },
+                    "background_analysis": {
+                      "type": "boolean"
+                    },
+                    "in_progress": {
+                      "type": "boolean"
+                    },
+                    "skipped": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/opencode/session-complete": {
+      "post": {
+        "operationId": "ObservationIngest_completeOpenCodeSession",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据提交上下文补充项和 OpenCode 会话结束状态，保存在进程内。",
+        "x-production-scope": "持久保存结束时间并索引完成事件。重复请求或随后重报交互保留首次结束时间。",
+        "summary": "标记 OpenCode 会话完成",
+        "description": "客户端提交最后一批交互后补报会话结束时间，重复上报归入同一会话。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "completed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "task_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "标记 OpenCode 会话完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "task_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "endTime": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "task_id",
+                    "endTime"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/logs": {
+      "post": {
+        "operationId": "ObservationIngest_recordOtlpLogs",
+        "x-implementation-status": "implemented",
+        "summary": "接收 OTLP 日志",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resourceLogs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "resource": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "$ref": "#/components/schemas/OtlpValue"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value"
+                                ]
+                              }
+                            },
+                            "droppedAttributesCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "scopeLogs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "logRecords": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "timeUnixNano": {
+                                      "type": "string"
+                                    },
+                                    "observedTimeUnixNano": {
+                                      "type": "string"
+                                    },
+                                    "severityNumber": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "severityText": {
+                                      "type": "string"
+                                    },
+                                    "body": {
+                                      "$ref": "#/components/schemas/OtlpValue"
+                                    },
+                                    "attributes": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "value": {
+                                            "$ref": "#/components/schemas/OtlpValue"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "value"
+                                        ]
+                                      }
+                                    },
+                                    "traceId": {
+                                      "type": "string"
+                                    },
+                                    "spanId": {
+                                      "type": "string"
+                                    },
+                                    "flags": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    }
+                                  }
+                                }
+                              },
+                              "schemaUrl": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "logRecords"
+                            ]
+                          }
+                        },
+                        "schemaUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "scopeLogs"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "resourceLogs"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "接收 OTLP 日志",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "accepted"
+                      ]
+                    },
+                    "received": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "frameworks": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "received": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "sessions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "skills": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "received",
+                          "sessions"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "received"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "operationId": "ObservationIngest_otlpLogsPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报 OTLP 日志",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报 OTLP 日志",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/metrics": {
+      "post": {
+        "operationId": "ObservationIngest_recordOtlpMetrics",
+        "x-implementation-status": "implemented",
+        "summary": "接收 OTLP 指标",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resourceMetrics": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "resource": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "$ref": "#/components/schemas/OtlpValue"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value"
+                                ]
+                              }
+                            },
+                            "droppedAttributesCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "scopeMetrics": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "metrics": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "description": {
+                                      "type": "string"
+                                    },
+                                    "unit": {
+                                      "type": "string"
+                                    },
+                                    "gauge": {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    },
+                                    "sum": {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    },
+                                    "histogram": {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    },
+                                    "exponentialHistogram": {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    },
+                                    "summary": {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ]
+                                }
+                              },
+                              "schemaUrl": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "metrics"
+                            ]
+                          }
+                        },
+                        "schemaUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "scopeMetrics"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "resourceMetrics"
+                ]
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "接收 OTLP 指标",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "accepted"
+                      ]
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "endpoint": {
+                      "type": "string"
+                    },
+                    "metrics": {
+                      "type": "object",
+                      "properties": {
+                        "gauges": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "counters": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "histograms": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "framework": {
+                      "type": "string"
+                    },
+                    "ignored": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "codeagent": {
+                              "type": "object",
+                              "properties": {
+                                "resourceMetrics": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "resourceMetrics"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "codeagent"
+                          ]
+                        }
+                      ]
+                    },
+                    "ignoredResourceMetrics": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "operationId": "ObservationIngest_otlpMetricsPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报 OTLP 指标",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报 OTLP 指标",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/traces": {
+      "options": {
+        "operationId": "ObservationIngest_otlpTracesPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报 OTLP Trace",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报 OTLP Trace",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/ras-events": {
+      "post": {
+        "operationId": "ObservationIngest_recordRasEvents",
+        "x-implementation-status": "implemented",
+        "summary": "上报可靠性事件",
+        "description": "支持单条和批量。相同任务和 deliveryId 用于重试去重。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RasEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "events": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/RasEvent"
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "events"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "上报可靠性事件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "written": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "written",
+                    "ids"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "options": {
+        "operationId": "ObservationIngest_rasEventsPreflight",
+        "x-implementation-status": "implemented",
+        "summary": "检查采集来源是否允许跨域上报可靠性事件",
+        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "检查采集来源是否允许跨域上报可靠性事件",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "ObservationIngest_queryRasEvents",
+        "x-implementation-status": "implemented",
+        "summary": "查询可靠性事件或任务汇总",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "多个任务以逗号分隔。提供时优先于 taskId。"
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            },
+            "description": "1 返回汇总，无任务筛选时返回近期可靠性 Trace。"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询可靠性事件或任务汇总",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "deliveryId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "type": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "taskId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "framework": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "platform": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "anomalyKind": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "severity": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "summary": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "actionTypes": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "payloadJson": {
+                            "type": "string"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "deliveryId",
+                          "type",
+                          "taskId",
+                          "ts"
+                        ]
+                      }
+                    },
+                    "byTask": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "kinds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "maxSeverity": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "summaries": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "latestTs": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "actionTypes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hasFault": {
+                            "type": "boolean"
+                          },
+                          "recoveryStarted": {
+                            "type": "boolean"
+                          },
+                          "recoveryOutcome": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "success",
+                              "failed",
+                              "unknown"
+                            ]
+                          },
+                          "abortedStream": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "kinds",
+                          "maxSeverity",
+                          "summaries",
+                          "latestTs",
+                          "actionTypes",
+                          "hasFault",
+                          "recoveryStarted",
+                          "recoveryOutcome",
+                          "abortedStream"
+                        ]
+                      }
+                    },
+                    "traces": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "taskId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "executionId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "latestTs": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "completedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "anomalyKind": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "severity": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "summary": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "eventCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "traceStatus": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "success",
+                              "failed"
+                            ]
+                          },
+                          "traceStatusReason": {
+                            "type": "string"
+                          },
+                          "hasFault": {
+                            "type": "boolean"
+                          },
+                          "recoveryStarted": {
+                            "type": "boolean"
+                          },
+                          "recoveryOutcome": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "success",
+                              "failed",
+                              "unknown"
+                            ]
+                          },
+                          "abortedStream": {
+                            "type": "boolean"
+                          },
+                          "platform": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "framework": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "agentName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "hostIp": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "hostName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "observedIp": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        },
+                        "required": [
+                          "taskId",
+                          "executionId",
+                          "latestTs",
+                          "completedAt",
+                          "anomalyKind",
+                          "severity",
+                          "summary",
+                          "eventCount",
+                          "traceStatus",
+                          "traceStatusReason",
+                          "hasFault",
+                          "recoveryStarted",
+                          "recoveryOutcome",
+                          "abortedStream",
+                          "platform",
+                          "framework",
+                          "agentName",
+                          "clientId",
+                          "hostIp",
+                          "hostName",
+                          "observedIp"
+                        ]
+                      }
+                    },
+                    "executionId": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "ObservationIngest_deleteRasTaskTraces",
+        "x-implementation-status": "implemented",
+        "summary": "按授权范围删除可靠性运行记录",
+        "description": "删除请求项目和当前用户有权管理的运行记录及关联可靠性事件。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "maxItems": 200
+                      }
+                    },
+                    "required": [
+                      "taskIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "taskId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "按授权范围删除可靠性运行记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "taskIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "deleted": {
+                      "type": "object",
+                      "properties": {
+                        "ras": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "executions": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "sessions": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "ras",
+                        "executions",
+                        "sessions"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "taskIds",
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/sync/manifest": {
+      "get": {
+        "operationId": "ObservationIngest_listSyncManifest",
+        "x-implementation-status": "implemented",
+        "description": "读取当前调用者可访问的已上传 Skill 及其已激活版本。客户端使用每项的 downloadUrl 下载固定版本的归档。",
+        "summary": "读取客户端可用的 Skill 版本清单",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取客户端可用的 Skill 版本清单",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "downloadUrl": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "version",
+                          "updatedAt",
+                          "downloadUrl"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "skills"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/ingest/sync/opencode": {
+      "post": {
+        "operationId": "ObservationIngest_syncOpenCodeSkill",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "通过已验证身份读取指定版本，在受管 OpenCode 目录原子切换 Skill 和附属文件。",
+        "x-mock-scope": "OBSERVATION_SKILL_SYNC_MOCK=1 且开启优化工作区 Mock；将指定版本的归档复制到进程内模拟工作区。",
+        "summary": "同步指定 Skill 版本到受管 OpenCode 工作区",
+        "description": "服务端按部署配置决定工作区目录并校验 Skill 访问权限。",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skillId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "skillId",
+                  "version"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "同步指定 Skill 版本到受管 OpenCode 工作区",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "skillId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "skillId",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/model-proxy/{path}": {
+      "post": {
+        "operationId": "ObservationIngest_forwardModelRequest",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "转发到当前调用身份已配置的同名模型和协议。支持真实 SSE，上游凭据来自服务端配置。",
+        "x-mock-scope": "OBSERVATION_MODEL_PROXY_MOCK=1；生成 OpenAI/Anthropic 形状的离线回复和流，无外部调用。",
+        "summary": "按采集配置转发模型请求",
+        "description": "路径后缀选择项目配置支持的模型接口。stream 为 true 且上游支持时，以事件流返回。",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "chat/completions",
+                "messages"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "content": {}
+                      },
+                      "required": [
+                        "role"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "temperature": {
+                    "type": "number"
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                },
+                "required": [
+                  "model",
+                  "messages"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "按采集配置转发模型请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "choices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "content": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "usage": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "绑定到当前项目和设备的凭据。"
+      },
+      "InternalControl": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅用于受信的平台内部控制服务。"
+      }
+    },
+    "schemas": {
+      "FrameworkInteraction": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "timestamp": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            ]
+          },
+          "content": {},
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true,
+        "description": "Agent 适配器产出的交互条目。保留该框架的额外字段供归一化处理。"
+      },
+      "OtlpValue": {
+        "type": "object",
+        "properties": {
+          "stringValue": {
+            "type": "string"
+          },
+          "boolValue": {
+            "type": "boolean"
+          },
+          "intValue": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "doubleValue": {
+            "type": "number"
+          },
+          "arrayValue": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "kvlistValue": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "bytesValue": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GoalPlusIngestReceipt": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "partially_accepted",
+              "rejected"
+            ]
+          },
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicate": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "snapshotId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "code",
+                "message"
+              ]
+            }
+          },
+          "correlation": {
+            "$ref": "goal-plus.openapi.json#/components/schemas/RelinkCorrelation"
+          },
+          "collaborationProjection": {
+            "allOf": [
+              {
+                "$ref": "goal-plus.openapi.json#/components/schemas/RelinkProjection"
+              }
+            ],
+            "nullable": true
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "accepted",
+          "duplicate",
+          "rejected",
+          "retryable"
+        ]
+      },
+      "RasEvent": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deliveryId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ts": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            ]
+          },
+          "payload": {},
+          "framework": {
+            "type": "string"
+          },
+          "anomalyKind": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "actionTypes": {
+            "type": "string"
+          },
+          "rasSessionKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "type",
+          "deliveryId"
+        ]
+      }
+    }
+  }
+}

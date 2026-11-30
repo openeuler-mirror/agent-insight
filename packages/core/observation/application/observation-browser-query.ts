@@ -1,0 +1,103 @@
+import { createHash } from 'node:crypto';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { Page } from '../../foundation/common/shared-interfaces/pagination';
+import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceSearchClause } from '../observation-browser-service';
+import { observationError } from '../observation-errors';
+
+function clauseValue(row: ObservedExecution, column: string) {
+  switch (column) {
+    case 'query': return row.input;
+    case 'finalResult': return row.output;
+    case 'latency': return row.latencyMs;
+    case 'skill': return row.skills ?? [];
+    case 'agents': return row.agents ?? [];
+    case 'status': return row.traceStatus;
+    default: return row[column as keyof ObservedExecution];
+  }
+}
+
+function matchesClause(row: ObservedExecution, { column, operator, value }: TraceSearchClause): boolean {
+  const actual = clauseValue(row, column);
+  if (operator === 'is null') return actual === undefined || actual === null;
+  if (operator === 'is not null') return actual !== undefined && actual !== null;
+  if (actual === undefined || actual === null) return false;
+  if (Array.isArray(value)) {
+    const entries = Array.isArray(actual) ? actual : [actual];
+    if (operator === 'all of') return value.every(item => entries.includes(item));
+    const intersects = value.some(item => entries.includes(item));
+    return operator === 'none of' ? !intersects : intersects;
+  }
+  if (operator === '=') return typeof value === 'string' && typeof actual === 'string' ? actual.toLowerCase() === value.toLowerCase() : actual === value;
+  if (typeof actual === 'string' && typeof value === 'string' && column !== 'timestamp') {
+    const text = actual.toLowerCase();
+    const term = value.toLowerCase();
+    switch (operator) {
+      case 'contains': return text.includes(term);
+      case 'does not contain': return !text.includes(term);
+      case 'starts with': return text.startsWith(term);
+      case 'ends with': return text.endsWith(term);
+      default: return false;
+    }
+  }
+  const left = column === 'timestamp' && typeof actual === 'string' ? Date.parse(actual) : actual;
+  const right = column === 'timestamp' && typeof value === 'string' ? Date.parse(value) : value;
+  if (typeof left !== 'number' || typeof right !== 'number') return false;
+  switch (operator) {
+    case '>': return left > right;
+    case '<': return left < right;
+    case '>=': return left >= right;
+    case '<=': return left <= right;
+    default: return false;
+  }
+}
+
+export function matchesSelector(row: ObservedExecution, selector: ExecutionSelector): boolean {
+  if ('executionId' in selector) return row.executionId === selector.executionId;
+  if ('taskId' in selector) return row.taskId === selector.taskId;
+  return Date.parse(row.timestamp) === Date.parse(selector.timestamp) &&
+    row.framework === selector.framework && row.input === selector.query;
+}
+
+export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQuery): boolean {
+  const term = q.query?.toLowerCase();
+  const timestamp = Date.parse(row.timestamp);
+  if (term && ![row.input, row.taskId, row.executionId, row.traceId].some(text => text?.toLowerCase().includes(term))) return false;
+  return (q.timeFrom === undefined || timestamp >= q.timeFrom) && (q.timeTo === undefined || timestamp < q.timeTo) &&
+    (!q.tagIds || q.tagIds.every(id => row.tags?.some(tag => tag.id === id))) &&
+    (!q.executionId || row.executionId === q.executionId) && (!q.taskId || row.taskId === q.taskId) &&
+    (!q.traceId || row.traceId === q.traceId) && (!q.framework || row.framework === q.framework || row.platform === q.framework) &&
+    (!q.agentName || row.agentName === q.agentName) && (!q.sourceKind || row.sourceKind === q.sourceKind) &&
+    (!q.traceUser || row.traceUser === q.traceUser) && (!q.ownership || row.ownership === q.ownership) &&
+    (!q.scope || q.scope === 'all' || row.isSubagent === (q.scope === 'subagent')) &&
+    (!q.status || row.traceStatus === q.status || row.status === q.status) &&
+    (!q.anomaly || row.anomaly === q.anomaly) && (!q.model || row.model === q.model) && (!q.skill || row.skills?.includes(q.skill) === true) &&
+    (q.ok === undefined || (row.traceStatus === 'success') === q.ok) &&
+    (q.view !== 'experiment' || !row.isSubagent) && (!q.filters || q.filters.every(clause => matchesClause(row, clause)));
+}
+
+export function compareExecutions(left: ObservedExecution, right: ObservedExecution, q: ObservedExecutionQuery): number {
+  const difference = q.sort === 'agent' ? (left.agentName ?? '').localeCompare(right.agentName ?? '') :
+    q.sort === 'status' ? left.traceStatus.localeCompare(right.traceStatus) :
+    q.sort === 'tokens' ? (left.tokens ?? 0) - (right.tokens ?? 0) : Date.parse(left.timestamp) - Date.parse(right.timestamp);
+  return (q.dir === 'asc' ? difference : -difference) || left.executionId.localeCompare(right.executionId);
+}
+
+export function readObservationPage<T>(
+  context: WorkspaceContext, rows: readonly T[], q: { readonly cursor?: string }, key: (row: T) => string, limit: number,
+): Page<T> {
+  const { cursor, ...filters } = q;
+  const scope = createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, context.principalId, filters])).digest('base64url');
+  let from = 0;
+  if (cursor) {
+    const invalid = () => observationError('OBSERVATION_CURSOR_INVALID', 'invalid-input', 'The cursor does not match the selected query.');
+    const [digest, id, extra] = cursor.split('.');
+    if (digest !== scope || !id || extra !== undefined) throw invalid();
+    const previous = rows.findIndex(row => Buffer.from(key(row)).toString('base64url') === id);
+    if (previous < 0) throw invalid();
+    from = previous + 1;
+  }
+  const items = rows.slice(from, from + limit);
+  const last = items.at(-1);
+  return from + limit < rows.length && last !== undefined
+    ? { items, nextCursor: scope + '.' + Buffer.from(key(last)).toString('base64url') } : { items };
+}

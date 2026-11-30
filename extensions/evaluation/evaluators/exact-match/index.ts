@@ -21,3 +21,5 @@ export const exactMatch = resultMetric('preset-text-exact-match', ({ output, ref
   const result = gradeExactMatch(output, expected);
   return { score: toScore(result.score), evidence: { metric: 'Exact Match', ...result.reason } };
 });
+
+export default exactMatch;

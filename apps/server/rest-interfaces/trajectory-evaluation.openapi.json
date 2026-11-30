@@ -1,0 +1,1626 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 轨迹评测 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/trajectory/runs": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listIndependentTrajectoryRuns",
+        "summary": "读取独立轨迹批次",
+        "description": "按当前登录身份筛选本项目的独立轨迹批次和统计。支持只查自动观测批次和按用例查看最近评测。",
+        "x-legacy-operation": "GET /api/eval/trajectory/runs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "批次用途，例如 skill-case-analysis。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skillName",
+            "in": "query",
+            "description": "Skill 名称。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "skillVersion",
+            "in": "query",
+            "description": "Skill 版本。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "includeRunId",
+            "in": "query",
+            "description": "在可见范围内额外返回指定批次。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "excludeGrayscale",
+            "in": "query",
+            "description": "排除灰度 A/B 批次。",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "按当前筛选结果跳过的批次数。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "autoWatchOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "latestByCase",
+            "in": "query",
+            "description": "每个匹配用例仅保留最近一次评测。",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取独立轨迹批次",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "delete": {
+        "operationId": "deleteIndependentTrajectoryRun",
+        "summary": "删除独立轨迹批次",
+        "description": "批次有正在运行或待运行结果时拒绝删除。删除批次关联的轨迹评测、结果评测和归因条目，保留归档 Trace。",
+        "x-legacy-operation": "DELETE /api/eval/trajectory/runs",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除独立轨迹批次",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDeletion"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突或数据版本不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/trajectory/results": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listIndependentTrajectoryResults",
+        "summary": "读取独立轨迹评分结果",
+        "description": "按批次、任务、执行记录或评测集筛选当前身份有权查看的评分结果。",
+        "x-legacy-operation": "GET /api/eval/trajectory/results",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "批次 ID。实验批次使用 experimentId。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "description": "已归档的 Agent 执行任务 ID。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 500
+            }
+          },
+          {
+            "name": "datasetId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "latestByCase",
+            "in": "query",
+            "description": "每个匹配用例仅保留最近一次评测。",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取独立轨迹评分结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "delete": {
+        "operationId": "deleteIndependentTrajectoryResult",
+        "summary": "移除独立轨迹评分结果",
+        "description": "至少提供 resultId 或 taskId。提供 resultId 时只删除该结果。按 taskId 删除时可用 runId 将范围限定在一个批次。存在待运行或运行中结果时拒绝。",
+        "x-legacy-operation": "DELETE /api/eval/trajectory/results",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "resultId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "移除独立轨迹评分结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultDeletion"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突或数据版本不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/trajectory/run": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "submitIndependentTrajectoryRun",
+        "summary": "新建或追加独立轨迹评测",
+        "description": "提供 evaluatorRunId 时向已有批次追加，沿用存下的评估器和配置。新建批次可选传已归档任务、用例配对或只创建批次。只创建时返回 201，接受评分任务时返回 202。",
+        "x-legacy-operation": "POST /api/eval/trajectory/run",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "同一请求失败后重试时复用。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndependentDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新建或追加独立轨迹评测",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndependentSubmission"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "新建或追加独立轨迹评测",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndependentSubmission"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突或数据版本不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "支持内置 Agent 轨迹质量、任务完成度及已发布的自定义模型评估器。新建时保存评估器版本与提示，追加沿用原版本。使用调用者配置的模型或平台配置的 OpenCode。"
+      },
+      "patch": {
+        "operationId": "setIndependentTrajectoryWatch",
+        "summary": "设置独立批次自动观测",
+        "description": "开启后评测指定 Agent 新归档的 Trace。已有批次会使用预设或从已关联执行推断的 Agent，无有效 Agent 时拒绝开启。",
+        "x-legacy-operation": "PATCH /api/eval/trajectory/run",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "设置独立批次自动观测",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突或数据版本不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/eval-runs": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listTrajectoryExperimentRuns",
+        "x-implementation-status": "implemented",
+        "summary": "读取实验轨迹批次",
+        "description": "显示以实验为后端的轨迹评测批次及聚合统计。普通实验结果通过实验详情查看。",
+        "x-legacy-operation": "GET /api/experiments/eval-runs",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "批次用途，例如 skill-case-analysis。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skillName",
+            "in": "query",
+            "description": "Skill 名称。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "skillVersion",
+            "in": "query",
+            "description": "Skill 版本。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "includeRunId",
+            "in": "query",
+            "description": "在可见范围内额外返回指定批次。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "excludeGrayscale",
+            "in": "query",
+            "description": "排除灰度 A/B 批次。",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "按当前筛选结果跳过的批次数。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取实验轨迹批次",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/eval-results": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listTrajectoryExperimentResults",
+        "x-implementation-status": "implemented",
+        "summary": "读取实验轨迹结果",
+        "description": "至少提供 runId 或 taskId。按用例聚合多个评估器的结果，生效分使用人工改分优先。只传 taskId 时读最近一条结果。各评估器的明细通过实验用例详情查看。",
+        "x-legacy-operation": "GET /api/experiments/eval-results",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "批次 ID。实验批次使用 experimentId。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "description": "已归档的 Agent 执行任务 ID。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取实验轨迹结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/eval-traces": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "submitTrajectoryExperiment",
+        "x-implementation-status": "implemented",
+        "summary": "新建实验或追加已执行 Trace 评分",
+        "description": "只创建批次时返回 201。评分请求同步登记对应实验用例及结果后返回 202，随后执行选中的评估器。提供 experimentId 时向已有批次追加。",
+        "x-legacy-operation": "POST /api/experiments/eval-traces",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "同一请求失败后重试时复用。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新建实验或追加已执行 Trace 评分",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentSubmission"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "新建实验或追加已执行 Trace 评分",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentSubmission"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突或数据版本不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "支持内置 Agent 轨迹质量、任务完成度及已发布的自定义模型评估器。新建时保存评估器版本与提示，追加沿用原版本。实验报告返回实际使用的评估器版本。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/terminate-all": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "stopOwnedEvaluationRuns",
+        "x-implementation-status": "implemented",
+        "summary": "终止当前操作者运行中的评测",
+        "description": "按已认证操作者与项目筛选运行中的评测和批量任务并发出终止信号。影响多个批次；调用方须在交互界面确认。调用可以重试。",
+        "x-legacy-operation": "POST /api/eval/terminate-all",
+        "responses": {
+          "200": {
+            "description": "终止当前操作者运行中的评测",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "终止当前调用者的独立轨迹、实验式轨迹和历史 Trace 批量评测。其他评测类型仅在相应服务配置时管理。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/trajectory/results/{id}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getIndependentTrajectoryResult",
+        "summary": "读取独立轨迹评分明细",
+        "description": "按结果 ID 返回维度分、工具和流程偏差、根因、详细错误以及自定义评估器输出。",
+        "x-legacy-operation": "GET /api/eval/trajectory/results/{id}",
+        "responses": {
+          "200": {
+            "description": "读取独立轨迹评分明细",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "DatasetReference": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "description": "评测集该版本的内容摘要。",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "digest"
+        ]
+      },
+      "TraceInput": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "traces"
+            ]
+          },
+          "taskIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "已归档且在调用方可访问范围内的执行任务 ID。",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 500,
+            "uniqueItems": true
+          },
+          "referenceDatasets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatasetReference"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "mode",
+          "taskIds"
+        ]
+      },
+      "PairInput": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "pairs"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetReference"
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "caseId",
+                "taskId"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 500,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "mode",
+          "dataset",
+          "pairs"
+        ]
+      },
+      "CreateEmptyExperiment": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "empty"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "CreateEmptyRun": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "empty"
+            ]
+          },
+          "watchedAgent": {
+            "type": "string",
+            "description": "填写后自动评测该 Agent 后续归档的 Trace。",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "IndependentDraft": {
+        "type": "object",
+        "properties": {
+          "taskTitle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "taskDescription": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "skillName": {
+            "type": "string",
+            "description": "与 skillVersion 一并提供时将批次关联到具体 Skill 版本。"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "内置或项目可用的自定义评估器 ID。",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "input": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceInput"
+              },
+              {
+                "$ref": "#/components/schemas/IndependentPairInput"
+              },
+              {
+                "$ref": "#/components/schemas/CreateEmptyRun"
+              }
+            ]
+          },
+          "evaluatorRunId": {
+            "type": "string",
+            "description": "可选的已有批次 ID。"
+          }
+        },
+        "required": [
+          "taskTitle",
+          "evaluators",
+          "input"
+        ]
+      },
+      "IndependentSubmission": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "evaluatorRunId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "success",
+          "evaluatorRunId"
+        ]
+      },
+      "ExperimentDraft": {
+        "type": "object",
+        "properties": {
+          "taskTitle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "taskDescription": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "skillName": {
+            "type": "string",
+            "description": "与 skillVersion 一并提供时将批次关联到具体 Skill 版本。"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "内置或项目可用的自定义评估器 ID。",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "input": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceInput"
+              },
+              {
+                "$ref": "#/components/schemas/PairInput"
+              },
+              {
+                "$ref": "#/components/schemas/CreateEmptyExperiment"
+              }
+            ]
+          },
+          "experimentId": {
+            "type": "string",
+            "description": "可选的已有批次 ID。"
+          }
+        },
+        "required": [
+          "taskTitle",
+          "evaluators",
+          "input"
+        ]
+      },
+      "ExperimentSubmission": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "experimentId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "success",
+          "experimentId"
+        ]
+      },
+      "WatchRequest": {
+        "type": "object",
+        "properties": {
+          "evaluatorRunId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "autoWatch": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "evaluatorRunId",
+          "autoWatch"
+        ]
+      },
+      "WatchResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "evaluatorRunId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "autoWatch": {
+            "type": "boolean"
+          },
+          "watchedAgent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "evaluatorRunId",
+          "autoWatch",
+          "watchedAgent"
+        ]
+      },
+      "Run": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "taskTitle": {
+            "type": "string",
+            "minLength": 1
+          },
+          "taskDescription": {
+            "type": "string"
+          },
+          "taskScope": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "evaluatorIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "executionAgent": {
+            "type": "string"
+          },
+          "watchedAgent": {
+            "type": "string"
+          },
+          "autoWatch": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "standalone",
+              "grayscale-ab"
+            ]
+          },
+          "traceCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "doneCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runningCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avgScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true,
+            "description": "比例分数。页面乘以 100 展示。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "runId",
+          "taskTitle",
+          "evaluatorIds",
+          "source",
+          "traceCount",
+          "doneCount",
+          "runningCount",
+          "failedCount",
+          "avgScore",
+          "createdAt"
+        ]
+      },
+      "RunList": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "runs",
+          "hasMore",
+          "nextOffset"
+        ]
+      },
+      "Diagnostic": {
+        "type": "object",
+        "properties": {
+          "errorCode": {
+            "type": "string",
+            "minLength": 1
+          },
+          "userMessage": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "nextAction": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "errorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "errorCode",
+          "userMessage"
+        ],
+        "nullable": true
+      },
+      "Result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluatorRunId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "datasetId": {
+            "type": "string",
+            "nullable": true
+          },
+          "caseId": {
+            "type": "string",
+            "nullable": true
+          },
+          "executionId": {
+            "type": "string",
+            "nullable": true
+          },
+          "taskId": {
+            "type": "string",
+            "nullable": true
+          },
+          "traceId": {
+            "type": "string",
+            "description": "归档 Trace 的 ID，可用于打开 Trace 详情。",
+            "nullable": true
+          },
+          "traceInput": {
+            "type": "string",
+            "nullable": true
+          },
+          "traceOutput": {
+            "type": "string",
+            "nullable": true
+          },
+          "traceAgentName": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "trajectoryScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true,
+            "description": "比例分数。页面乘以 100 展示。"
+          },
+          "resultEvaluationScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true,
+            "description": "比例分数。页面乘以 100 展示。"
+          },
+          "customEvaluationScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true,
+            "description": "比例分数。页面乘以 100 展示。"
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "diagnostic": {
+            "$ref": "#/components/schemas/Diagnostic"
+          },
+          "reasonText": {
+            "type": "string",
+            "nullable": true
+          },
+          "dimensionScores": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "nullable": true
+          },
+          "deviationSteps": {
+            "type": "array",
+            "items": {}
+          },
+          "rootCauseStep": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "nullable": true
+          },
+          "customEvaluations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "rawAnalysis": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "watchPlaceholder": {
+            "type": "boolean",
+            "description": "仅用于保存空批次或自动观测配置，无实际评分。"
+          }
+        },
+        "required": [
+          "id",
+          "evaluatorRunId",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ResultList": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Result"
+            }
+          }
+        },
+        "required": [
+          "results"
+        ]
+      },
+      "RunDeletion": {
+        "type": "object",
+        "properties": {
+          "deletedResults": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deletedEvaluations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deletedSkillIssues": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "deletedResults",
+          "deletedEvaluations",
+          "deletedSkillIssues"
+        ]
+      },
+      "ResultDeletion": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "deleted"
+        ]
+      },
+      "StopResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "cancelledEvalRows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "abortedEvalRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "abortedBatchRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resetCases": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "killedOpencode": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ok",
+          "cancelledEvalRows",
+          "abortedEvalRuns",
+          "abortedBatchRuns",
+          "resetCases",
+          "killedOpencode"
+        ]
+      },
+      "IndependentPairInput": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "pairs"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetReference"
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "caseId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "caseId",
+                    "taskId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "caseId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "executionId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "caseId",
+                    "executionId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 500,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "mode",
+          "dataset",
+          "pairs"
+        ]
+      }
+    }
+  }
+}

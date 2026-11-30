@@ -1,0 +1,426 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 库读取 API",
+    "version": "0.1.0",
+    "description": "Skill 详情和相关运行记录的读取契约，服务端待接入。列表与版本文件沿用 optimization.openapi.json。"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skills/by-name": {
+      "get": {
+        "operationId": "getSkillByName",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认查询当前项目调用者保存的 Skill。响应包含版本和外部验证状态。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-legacy-operations": ["GET /api/skills/by-name", "GET /api/skills/by-name/[name]/versions"],
+        "description": "在请求者可访问的项目下按名称读取 Skill 摘要及版本。previewVersion 搭配 sourceOwner 返回文件路径、大小和可执行标记。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skill 摘要及版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/SkillSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions": {
+      "get": {
+        "operationId": "listSkillVersionStatistics",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "从当前调用者上报且已建索引的 Trace 读取 Skill 版本匹配、执行状态和耗时。超过 2000 条需专用索引。",
+        "summary": "列出 Skill 版本的使用情况",
+        "description": "返回每个版本近 7 天调用量、Agent 数、成功率和 P95 延迟，近 14 天每日调用量，以及最近 30 条可见执行摘要。",
+        "x-legacy-operation": "GET /api/skills/[id]/versions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SkillVersionStatistics"
+                      }
+                    }
+                  },
+                  "required": [
+                    "versions"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/logs": {
+      "get": {
+        "operationId": "listSkillLogs",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "只使用当前调用者上报且已建索引的 Trace；召回判断和评测分数需由相应流程记录。超过 2000 条需专用索引。",
+        "description": "读取当前调用者已索引的 Skill 关联运行记录，按时间由近到远返回。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "in": "query",
+            "name": "skill",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "仅查看该版本的关联运行；省略则查看全部版本。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "一页关联运行记录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillLogs"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "in": "path",
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "分类错误及日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SkillVersionStatistics": {
+        "allOf": [
+          {
+            "$ref": "./optimization.openapi.json#/components/schemas/SkillVersionSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "author": {
+                "type": "string",
+                "nullable": true
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "calls7d": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "agents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "successRate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "nullable": true
+                  },
+                  "p95Latency": {
+                    "type": "number",
+                    "minimum": 0,
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "calls7d",
+                  "agents",
+                  "successRate",
+                  "p95Latency"
+                ]
+              },
+              "trend": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 14,
+                "maxItems": 14
+              },
+              "executions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "time": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failure"
+                      ]
+                    },
+                    "latency": {
+                      "type": "number",
+                      "minimum": 0,
+                      "nullable": true
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "agent": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "input": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "output": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "traceId": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "time",
+                    "status"
+                  ]
+                },
+                "maxItems": 30
+              }
+            },
+            "required": [
+              "usage",
+              "trend",
+              "executions"
+            ]
+          }
+        ]
+      },
+      "SkillFileMetadata": {
+        "type": "object",
+        "required": ["path", "size", "executable"],
+        "properties": {"path":{"type":"string","minLength":1}, "size":{"type":"integer","minimum":0}, "executable":{"type":"boolean"}}
+      },
+      "SkillLogs": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillLog"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SkillLog": {
+        "type": "object",
+        "required": [
+          "id",
+          "routingStatus",
+          "outcomeStatus"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "traceId": {
+            "type": "string",
+            "description": "可访问的关联 Trace 编号。仅在能关联实际 Trace 时返回。"
+          },
+          "query": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "routingStatus": {
+            "type": "string",
+            "enum": [
+              "matched",
+              "missed",
+              "unexpected",
+              "not_applicable"
+            ]
+          },
+          "outcomeStatus": {
+            "type": "string",
+            "enum": [
+              "available",
+              "pending",
+              "missing"
+            ]
+          },
+          "score": {
+            "type": "number"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "runStatus": {
+            "type": "string",
+            "enum": [
+              "success",
+              "failed",
+              "pending",
+              "unknown"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,496 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "x-mock-helper": {
+    "method": "POST",
+    "path": "/v1/auth/external-login-fixture",
+    "description": "外部登录 Mock 启用时，由站内登录页提交 state、username 和 password 的 JSON。要求 HTTPS 站点同源请求与绑定的 HttpOnly Cookie。验证已配置的测试账号后只返回本站回调路径。"
+  },
+  "info": {
+    "title": "Agent Insight 登录与组织认证 API",
+    "version": "0.1.0",
+    "description": "本地账号、组织登录和 IDaaS 的浏览器会话契约。平台认证服务通过 Cookie 建立身份。现有观测项目凭据连接在前端 /session 入口。"
+  },
+  "paths": {
+    "/v1/auth/login-mode": {
+      "get": {
+        "operationId": "getPlatformLoginMode",
+        "x-implementation-status": "implemented",
+        "summary": "查询当前部署的登录方式",
+        "responses": {
+          "200": {
+            "description": "部署启用的登录模式",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginMode"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/apikey": {
+      "post": {
+        "operationId": "authenticateLocalAccount",
+        "x-implementation-status": "implemented",
+        "summary": "验证本地账号密码并建立会话",
+        "description": "独立登录通过 PLATFORM_LOCAL_ACCOUNT=1 启用并使用 PostgreSQL 存储。账号身份来自验证通过的登录请求。认证服务校验请求来自应用同源，响应不得携带 API Key、密码或会话令牌。对登录失败做限流并使用统一凭据错误。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalAccountCredentials"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已建立账号会话，或需要先修改初始密码",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "description": "成功时签发 ai_account_session。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /。需首次设置时签发 ai_password_setup。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /v1/auth/password。只允许改密，不授予业务权限。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalLoginResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "description": "尝试过多",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "再尝试前等待的秒数"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/organization": {
+      "get": {
+        "operationId": "connectOrganizationAccount",
+        "x-implementation-status": "implemented",
+        "summary": "恢复组织会话或启动组织登录",
+        "description": "使用 PLATFORM_EXTERNAL_LOGIN_MODE=organization。仅将部署指定的身份 Cookie 发送给可信的 HTTPS 用户信息接口，成功后建立平台会话。浏览器使用 continue=1 进行导航时，由服务端重定向到可信组织登录地址，或在已有有效组织身份时完成登录并跳转到 returnTo。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "continue",
+            "required": false,
+            "description": "使用 1 选择浏览器导航模式。缺失时返回 JSON。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "returnTo",
+            "required": false,
+            "description": "认证后回到此站内路径。拒绝外链、协议相对链接、控制字符、认证与 API 路径。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已建立账号会话",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "description": "成功时签发 ai_account_session。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResult"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "跳转到组织登录地址",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "部署配置并校验的 HTTPS 组织登录地址。组织完成登录后回到本站登录页。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "会话建立后返回站内页面",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "经校验的站内 returnTo，默认 /trace。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "成功时签发 ai_account_session。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/idaas-oauth/authorize": {
+      "get": {
+        "operationId": "authorizeIdaasOAuth",
+        "x-implementation-status": "implemented",
+        "summary": "跳转至 IDaaS 授权页",
+        "description": "使用 PLATFORM_EXTERNAL_LOGIN_MODE=idaas_oauth 接入 OpenID Connect。服务端生成有有效期的 state、nonce 和 PKCE S256 凭据，绑定浏览器及站内回跳地址。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "returnTo",
+            "required": false,
+            "description": "认证后回到此站内路径。拒绝外链、协议相对链接、控制字符、认证与 API 路径。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "浏览器访问 IDaaS HTTPS 授权地址",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "部署配置的授权端点。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "临时 state Cookie。Secure、HttpOnly、SameSite=Lax，限回调路径。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/idaas-oauth/callback": {
+      "get": {
+        "operationId": "handleIdaasOAuthCallback",
+        "x-implementation-status": "implemented",
+        "summary": "处理 IDaaS 安全授权回调",
+        "description": "核验有效期、Cookie 与 state 的绑定，防止重放。服务端交换授权码并校验签名、iss、aud、nonce 和已配置的用户组，清除 state Cookie。重定向 URL 和诊断日志不得保留授权码、Cookie 或第三方错误描述。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "description": "授权成功时返回的一次性授权码。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "description": "与授权请求绑定的 state。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "description": "授权失败时返回的错误标识。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "回到本站登录页完成身份确认",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "成功时 /login?idaas=complete，回跳路径来自已验证的状态。失败时 /login?idaasError=原因码，可携带 errorId/requestId。仅传递安全原因码与定位编号，禁止转发第三方消息或凭据。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "成功时签发短时一次性 IDaaS 完成 Cookie。Secure、HttpOnly、SameSite=Lax，限完成路径。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/idaas-oauth/complete": {
+      "post": {
+        "operationId": "completeIdaasOAuthLogin",
+        "x-implementation-status": "implemented",
+        "summary": "将一次性 IDaaS 授权结果转换为平台会话",
+        "description": "从受限 Cookie 读取并一次性消费授权结果。认证服务校验请求来自应用同源，响应不得携带 API Key、密码或会话令牌。无效或已使用的授权返回 401。",
+        "security": [
+          {
+            "idaasCompletion": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已签发平台会话并清除一次性 Cookie",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "description": "成功时签发 ai_account_session。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "NoStore": {
+        "description": "禁止缓存认证响应。",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
+      }
+    },
+    "securitySchemes": {
+      "idaasCompletion": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_idaas_completion",
+        "description": "限 IDaaS 完成接口使用的短时一次性 Cookie。"
+      }
+    },
+    "schemas": {
+      "LoginMode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "project",
+              "standalone",
+              "organization",
+              "idaas_oauth"
+            ]
+          }
+        }
+      },
+      "LocalAccountCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "writeOnly": true,
+            "format": "password"
+          }
+        }
+      },
+      "LoginResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "authenticated"
+            ]
+          }
+        }
+      },
+      "LocalLoginResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "authenticated",
+              "password_setup"
+            ]
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "标准错误响应，定位编号用于服务端日志。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    }
+  }
+}

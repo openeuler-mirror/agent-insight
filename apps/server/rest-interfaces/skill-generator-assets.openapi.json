@@ -1,0 +1,871 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 生成附件、停止及工作区文件 API",
+    "version": "0.1.0",
+    "description": "会话查询和写入始终使用请求认证得到的当前身份。文件接口只能操作该会话的生成工作区，附件通过专门的附件接口访问。"
+  },
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-generator/attachments": {
+      "get": {
+        "operationId": "listSkillGeneratorAttachments",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认管理持久化 UTF-8 文本附件。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "列出会话参考资料",
+        "x-legacy-operation": "GET /api/skill-generator/attachments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "附件列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentList"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploadSkillGeneratorAttachments",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认管理持久化 UTF-8 文本附件。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "批量上传会话附件并返回逐文件结果",
+        "x-legacy-operation": "POST /api/skill-generator/attachments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "上传完成，可能部分文件失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSkillGeneratorAttachment",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认管理持久化 UTF-8 文本附件。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "删除一个参考资料及对应的衍生文本",
+        "x-legacy-operation": "DELETE /api/skill-generator/attachments",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/AttachmentName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除后附件列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentRemoval"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/chat/stop": {
+      "post": {
+        "operationId": "stopSkillGeneratorChat",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "在事务库记录取消，跨实例生效。已取消的请求不能覆盖当前草稿。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "按当前会话停止正在执行的生成",
+        "x-legacy-operation": "POST /api/skill-generator/chat/stop",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回是否有在执行的任务被请求停止",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopOutcome"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/download/{sessionId}": {
+      "get": {
+        "operationId": "downloadSkillGeneratorSession",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "下载已生成会话的 ZIP",
+        "x-legacy-operation": "GET /api/skill-generator/download/[sessionId]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "包含会话生成产物的 ZIP，排除上传的参考资料。",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/files/list": {
+      "get": {
+        "operationId": "listSkillGeneratorWorkspaceFiles",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "按虚拟目录列出生成会话文件与子目录",
+        "x-legacy-operation": "GET /api/skill-generator/files/list",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/DirectoryPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "指定目录中的直接子项",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Directory"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/files/info": {
+      "get": {
+        "operationId": "getSkillGeneratorFileInfo",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "查看选定工作区文件的元信息",
+        "x-legacy-operation": "GET /api/skill-generator/files/info",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/FilePath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件路径、类型、大小与修改时间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/files/content": {
+      "get": {
+        "operationId": "getSkillGeneratorFileContent",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "读取会话文件的正文",
+        "x-legacy-operation": "GET /api/skill-generator/files/content",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/FilePath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文本使用 UTF-8，二进制使用 Base64",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContent"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveSkillGeneratorFileContent",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "以最后读取的修改时间为条件保存文本",
+        "x-legacy-operation": "PUT /api/skill-generator/files/content",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件已保存并返回新的修改时间",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileSaveResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "description": "工作区文件已变化，客户端应保留旧草稿并提示重新读取。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileSaveRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-generator/files/download": {
+      "get": {
+        "operationId": "downloadSkillGeneratorFile",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认访问持久化会话内的文件。编辑按前一次文件更新时间检查写入冲突。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "下载选定工作区文件",
+        "x-legacy-operation": "GET /api/skill-generator/files/download",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/FilePath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "授权会话内所选文件的原始字节。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "projectSession": []
+    },
+    {
+      "projectBearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "in": "path",
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "ThreadId": {
+        "in": "query",
+        "name": "threadId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "SessionId": {
+        "in": "path",
+        "name": "sessionId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "AttachmentName": {
+        "in": "query",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "DirectoryPath": {
+        "in": "query",
+        "name": "path",
+        "schema": {
+          "type": "string",
+          "minLength": 10,
+          "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。",
+          "default": "/workspace"
+        }
+      },
+      "FilePath": {
+        "in": "query",
+        "name": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 10,
+          "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "$ref": "./skill-library.openapi.json#/components/responses/Problem"
+      }
+    },
+    "schemas": {
+      "Attachment": {
+        "type": "object",
+        "required": [
+          "name",
+          "size",
+          "relPath",
+          "mtimeMs"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "relPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "textRelPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mime": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mtimeMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AttachmentList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            }
+          }
+        }
+      },
+      "AttachmentRemoval": {
+        "type": "object",
+        "required": [
+          "ok",
+          "items"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            }
+          }
+        }
+      },
+      "AttachmentRequest": {
+        "type": "object",
+        "required": [
+          "threadId",
+          "files"
+        ],
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "description": "单文件不超过 10 MiB。单一会话最多保留 50 个附件，超过或处理失败时返回对应错误。"
+          }
+        }
+      },
+      "AttachmentUpload": {
+        "type": "object",
+        "required": [
+          "items",
+          "accepted",
+          "errors"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            }
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "bytes",
+                "textName"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "textName": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "error"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "error": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "StopRequest": {
+        "type": "object",
+        "required": [
+          "threadId"
+        ],
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "StopOutcome": {
+        "type": "object",
+        "required": [
+          "success",
+          "cancelled"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "Directory": {
+        "type": "object",
+        "required": [
+          "path",
+          "items"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 10,
+            "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "path",
+                "type",
+                "size",
+                "modified_at"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 10,
+                  "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "dir"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "modified_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FileInfo": {
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "isDirectory",
+          "size",
+          "mimeType",
+          "modified_at",
+          "created_at"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 10,
+            "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "isDirectory": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mimeType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modified_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FileContent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FileInfo"
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "isText",
+                  "encoding",
+                  "content"
+                ],
+                "properties": {
+                  "isText": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "enum": [
+                      "utf8"
+                    ]
+                  },
+                  "content": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "isText",
+                  "encoding",
+                  "content"
+                ],
+                "properties": {
+                  "isText": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "enum": [
+                      "base64"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "format": "byte"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "FileSaveRequest": {
+        "type": "object",
+        "required": [
+          "threadId",
+          "path",
+          "content",
+          "previousModifiedAt"
+        ],
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 10,
+            "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+          },
+          "content": {
+            "type": "string"
+          },
+          "previousModifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FileSaveResult": {
+        "type": "object",
+        "required": [
+          "path",
+          "saved",
+          "size",
+          "modified_at"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 10,
+            "description": "会话内规范虚拟路径，以 /workspace 为根。服务端须确认目标属于该会话的生成工作目录。"
+          },
+          "saved": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modified_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

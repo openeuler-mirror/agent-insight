@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const hash = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
+
+async function freePort() {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+function child(t, entry, env) {
+  const process = spawn('node', ['--import', 'tsx', entry], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let logs = '';
+  process.stdout.on('data', bytes => { logs = (logs + bytes).slice(-8000); });
+  process.stderr.on('data', bytes => { logs = (logs + bytes).slice(-8000); });
+  const closed = new Promise(resolve => process.once('close', resolve));
+  async function stop() {
+    if (process.exitCode !== null || process.signalCode !== null) return;
+    process.kill('SIGTERM');
+    const cancel = new AbortController();
+    try {
+      if (await Promise.race([closed.then(() => false), delay(3500, true, { signal: cancel.signal })])) {
+        process.kill('SIGKILL');
+        await closed;
+      }
+    } finally { cancel.abort(); }
+  }
+  t.after(stop);
+  return { process, stop, log: () => logs };
+}
+
+async function waitFor(label, fn, instances = [], attempts = 180) {
+  for (let i = 0; i < attempts; i++) {
+    if (instances.some(instance => instance.process.exitCode !== null)) break;
+    const result = await fn();
+    if (result) return result;
+    await delay(150);
+  }
+  assert.fail(label + '\n' + instances.map(instance => instance.log()).join('\n'));
+}
+
+test('Benchmark executes on an enrolled device and scores its uploaded artifacts across platform instances', { timeout: 150_000 }, async t => {
+  const db = 'benchmark-native-' + randomUUID().slice(0, 10);
+  const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
+  const compose = (...args) => execFileSync('docker', ['compose', '-p', db, '-f',
+    'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args],
+  { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
+  t.after(() => compose('down', '-v', '--timeout', '3'));
+  compose('up', '-d', '--wait', '--wait-timeout', '75', 'postgresql', 'clickhouse');
+  const suite = await mkdtemp(join(tmpdir(), 'agent-insight-benchmark-st-'));
+  const manifest = join(suite, 'benchmark.json');
+  const submissionName = 'answer.txt';
+  await writeFile(manifest, JSON.stringify({
+    id: 'delivery-benchmark', name: 'Delivery Benchmark', revision: '1', createdAt: '2026-01-01T00:00:00Z',
+    adapterKey: 'delivery-agent', evaluatorKey: 'artifact-match', requiredArtifacts: [submissionName],
+    cases: [
+      { id: 'correct', externalCaseId: 'delivery-1', input: 'Shipping status A', executionPayload: { answer: 'Shipped' }, evaluationPayload: { expected: 'Shipped' } },
+      { id: 'wrong', externalCaseId: 'delivery-2', input: 'Shipping status B', executionPayload: { answer: 'Delayed' }, evaluationPayload: { expected: 'Delivered' } },
+    ],
+  }), { mode: 0o600 });
+  const deviceBinary = join(suite, 'device-runner.cjs');
+  await writeFile(deviceBinary, `#!${process.execPath}
+const fs = require('node:fs')
+const job = JSON.parse(fs.readFileSync(0, 'utf8'))
+if (job.callbackToken || !job.payload?.answer) process.exit(6)
+fs.writeFileSync('answer.txt', job.payload.answer)
+console.log(JSON.stringify({artifacts:[{name:'answer.txt',mediaType:'text/plain'}]}))
+`, { mode: 0o700 });
+  const scoringBinary = join(suite, 'evaluate-artifact.cjs');
+  await writeFile(scoringBinary, `#!${process.execPath}
+const fs = require('node:fs')
+const job = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+if (job.callback || !job.payload?.expected || job.artifacts.length !== 1) process.exit(7)
+const matches = fs.readFileSync(job.artifacts[0].path, 'utf8') === job.payload.expected
+console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 'fail', summary:'Compared the uploaded file with the pinned answer'}))
+`, { mode: 0o700 });
+
+  const aPort = await freePort();
+  const bPort = await freePort();
+  const scorerPort = await freePort();
+  const a = 'http://127.0.0.1:' + aPort;
+  const b = 'http://127.0.0.1:' + bPort;
+  const scorerUrl = 'http://127.0.0.1:' + scorerPort;
+  const project = 'native-benchmark';
+  const projectToken = randomBytes(32).toString('base64url');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !key.includes('_MOCK') && !/^(?:OBS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
+  Object.assign(env, {
+    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
+    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: project, OBS_TOKEN: projectToken,
+    OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'),
+    EVALUATION_BENCHMARK_MANIFEST: manifest, EVALUATION_BENCHMARK_SIGNING_KEY: randomBytes(32).toString('base64url'),
+    EVALUATION_BENCHMARK_EVALUATOR_URL: scorerUrl, BENCHMARK_EVALUATOR_ADMISSION_TOKEN: randomBytes(32).toString('base64url'),
+    BENCHMARK_PLATFORM_URL: a,
+  });
+  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
+  const scorer = child(t, 'apps/server/src/bootstrap/benchmark-evaluator.ts', {
+    ...env, BENCHMARK_EVALUATOR_PORT: String(scorerPort), BENCHMARK_EVALUATOR_KEY: 'artifact-match',
+    BENCHMARK_EVALUATOR_BINARY: scoringBinary, BENCHMARK_EVALUATOR_STATE_DIRECTORY: join(suite, 'scorer-state'),
+  });
+  const first = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(aPort) });
+  const second = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(bPort) });
+  const health = url => fetch(url + '/health', { signal: AbortSignal.timeout(1000) }).then(res => res.ok).catch(() => false);
+  await waitFor('All processes become healthy', async () => (await Promise.all([a,b,scorerUrl].map(health))).every(Boolean), [first, second, scorer], 80);
+
+  const projectPath = '/v1/projects/' + project;
+  const evaluation = projectPath + '/evaluation';
+  const benchmark = evaluation + '/benchmark';
+  async function api(origin, path, status, input = {}) {
+    const response = await fetch(origin + path, { method: input.method ?? 'GET', headers: {
+      ...(input.token !== null && { Authorization: 'Bearer ' + (input.token ?? projectToken) }),
+      ...(input.body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(input.key && { 'Idempotency-Key': input.key }),
+    }, body: input.body === undefined ? undefined : JSON.stringify(input.body), signal: AbortSignal.timeout(10_000) });
+    const text = await response.text();
+    assert.equal(response.status, status, path + (response.status === status ? '' : '\n' + text + '\n' + [first, second, scorer].map(item => item.log()).join('\n')));
+    return response.headers.get('content-type')?.includes('application/json') && text ? JSON.parse(text) : text;
+  }
+
+  const dataset = await api(a, evaluation + '/datasets/delivery-benchmark?revision=1', 200);
+  assert.equal(dataset.datasetKind, 'benchmark');
+  assert.equal(dataset.cases.length, 2);
+  assert.equal(Object.hasOwn(dataset.cases[0], 'evaluationPayload'), false);
+  const install = await api(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
+  const device = await api(b, projectPath + '/platform/reliability/clients/register', 201, { method: 'POST', token: null, body: {
+    installToken: install.installToken, client: { name: 'Isolated runner' },
+    capabilities: { platforms: [{ id: 'opencode', models: ['recorded-model'] }] },
+  } });
+  const targetPath = '/v1/platform/execution-targets?' + new URLSearchParams({ projectId: project, datasetId: dataset.id, revision: '1' });
+  assert.equal((await api(a, targetPath, 200)).items.find(item => item.clientId === device.clientId).ready, false);
+  const devicePath = benchmark + '/devices/' + device.clientId + '/commands';
+  await api(b, devicePath, 401);
+  const worker = child(t, 'apps/client/cli/execute-benchmarks.ts', { ...env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: project,
+    DEVICE_CLIENT_ID: device.clientId, DEVICE_CLIENT_TOKEN: device.deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: join(suite, 'device-state'),
+    DEVICE_BENCHMARK_RUNNER: deviceBinary,
+  });
+  await waitFor('Benchmark executor becomes ready', async () => (await api(a, targetPath, 200)).items.find(item =>
+    item.clientId === device.clientId && item.ready), [worker], 60);
+  const datasetRef = { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
+  const selection = { clientId: device.clientId, platform: 'opencode', agent: 'opencode', model: 'recorded-model',
+    timeoutSeconds: 30, concurrency: 1, caseIds: ['correct', 'wrong'] };
+  const preparation = await api(b, evaluation + '/experiments/environment-preparations', 202, { method: 'POST', body: {
+    ...selection, mode: 'generate', datasetId: dataset.id, datasetDigest: dataset.digest, datasetRevision: dataset.revision,
+    requestId: 'native-benchmark-preparation',
+  } });
+  assert.equal(preparation.state, 'ready');
+  const prepared = await api(a, evaluation + '/experiments/environment-preparations/' + preparation.taskId, 200);
+  assert.equal(prepared.contextDigest, preparation.contextDigest);
+  const create = { method: 'POST', key: 'native-benchmark-draft', body: { name: 'Actual artifact verification', plan: {
+    ...selection, mode: 'benchmark', dataset: datasetRef, adapterKey: dataset.benchmark.adapterKey, evaluatorKey: dataset.benchmark.evaluatorKey,
+    environment: { taskId: preparation.taskId, contextDigest: preparation.contextDigest },
+  } } };
+  const [job, duplicate] = await Promise.all([api(a, evaluation + '/experiments', 201, create), api(b, evaluation + '/experiments', 201, create)]);
+  assert.equal(job.id, duplicate.id);
+  const run = { method: 'POST', key: 'native-benchmark-run' };
+  const uri = evaluation + '/experiments/' + job.id + '/runs';
+  const runA = await api(a, uri, 202, run);
+  assert.deepEqual(await api(b, uri, 202, run), runA);
+  const reportPath = benchmark + '/experiments/' + job.id;
+  const scored = await waitFor('Benchmark devices produce two evaluated cases', async () => {
+    const current = await api(b, reportPath, 200);
+    return current.progress.completed === 2 ? current : undefined;
+  }, [first, second, scorer, worker]);
+  assert.deepEqual(await api(a, reportPath, 200), scored);
+  const cases = new Map(scored.cases.map(row => [row.caseId, row]));
+  for (const [id, score, outcome, output] of [['correct', 100, 'pass', 'Shipped'], ['wrong', 0, 'fail', 'Delayed']]) {
+    const row = cases.get(id);
+    assert.equal(row.runStatus, 'evaluated', JSON.stringify(row.failure));
+    assert.equal(row.score, score);
+    assert.equal(row.outcome, outcome);
+    assert.equal(row.submissions[0].sha256, hash(output));
+    const artifact = benchmark + '/artifacts/' + row.submissions[0].artifactId + '/content';
+    assert.equal(await api(a, artifact, 200), output);
+    await api(b, artifact, 401, { token: null });
+  }
+  assert.equal(scored.metrics.averageScore.value, 50);
+  assert.equal(scored.progress.coverageRate, 100);
+  const diagnosis = projectPath + '/diagnosis/experiments/' + job.id + '/cases/wrong/diagnoses';
+  const listed = await api(a, diagnosis, 200);
+  assert.equal(listed.candidates[0].score, 0);
+  const resultIds = [listed.candidates[0].id];
+  const preview = await api(b, diagnosis, 200, { method: 'POST', body: { preview: true, resultIds } });
+  assert.equal(preview.snapshot.actualOutput, 'Delayed');
+  assert.ok(preview.snapshot.artifacts.length);
+  const submit = { method: 'POST', key: 'benchmark-case-diagnosis', body: { resultIds, expectedInputHash: preview.inputHash } };
+  const diagnosed = await api(a, diagnosis, 202, submit);
+  assert.deepEqual(await api(b, diagnosis, 202, submit), diagnosed);
+  assert.equal((await api(b, diagnosis, 200)).runs[0].id, diagnosed.id);
+  const findings = await api(b, projectPath + '/diagnosis/runs/' + diagnosed.id, 200);
+  assert.ok(findings.findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation.endsWith(': 0.')));
+  assert.ok(findings.report.digest.startsWith('sha256:'));
+  const wrongProject = await api(b, reportPath.replace(projectPath, '/v1/projects/unrelated'), 403);
+  assert.equal(wrongProject.code, 'PROJECT_FORBIDDEN');
+  await second.stop();
+  const restarted = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(bPort) });
+  await waitFor('Restarted platform exposes its health endpoint', () => health(b), [restarted], 80);
+  assert.deepEqual(await api(b, reportPath, 200), scored);
+});

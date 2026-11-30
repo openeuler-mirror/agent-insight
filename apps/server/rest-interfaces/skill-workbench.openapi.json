@@ -1,0 +1,533 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 工作台会话 API",
+    "version": "0.1.0",
+    "description": "会话详情、页签和任务登记。历史列表复用工作流 API 的会话列表，kind=workbench。"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}": {
+      "get": {
+        "operationId": "getWorkbenchSession",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 工作台会话。",
+        "description": "读取当前项目下有权访问的工作台会话及文件、消息。session.tasks 按创建时间升序返回该会话完整任务列表，含进度、结果引用和错误；工作台直接从此读取任务。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session"
+                  ],
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/WorkbenchSession"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "分类错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-legacy-operations": [
+          "GET /api/skill-workbench/sessions/[id]",
+          "GET /api/skill-workbench/sessions/[id]/tasks"
+        ],
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按项目、工作区和调用者保存在事务数据库，可跨实例读取。"
+      },
+      "patch": {
+        "operationId": "updateWorkbenchSessionView",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 工作台会话的视图切换。",
+        "summary": "保存工作台会话当前页签",
+        "x-legacy-operation": "PATCH /api/skill-workbench/sessions/[id]",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "activeView": {
+                    "type": "string",
+                    "enum": [
+                      "detail",
+                      "evaluation",
+                      "experiment",
+                      "optimization"
+                    ]
+                  }
+                },
+                "required": [
+                  "activeView"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/WorkbenchSession"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按项目、工作区和调用者保存在事务数据库，可跨实例读取。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/tasks": {
+      "post": {
+        "operationId": "registerWorkbenchTask",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1，保存工作台会话的任务登记与状态。",
+        "summary": "登记或复用工作台会话任务",
+        "description": "按会话、任务类型、Skill、版本和目标关联任务记录。同类型任务在处理时，原子地返回已有任务。调用具体业务接口执行评测、优化或发布。",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions/[id]/tasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "generation",
+                      "evaluation",
+                      "experiment",
+                      "optimization",
+                      "retest",
+                      "publish"
+                    ]
+                  },
+                  "skillName": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Skill 版本号，允许初始版本 0。",
+                    "nullable": true
+                  },
+                  "targetRef": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "复用已有任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/WorkbenchTask"
+                    },
+                    "reused": {
+                      "type": "boolean"
+                    },
+                    "blocked": {
+                      "type": "boolean",
+                      "description": "同类型正在处理且目标不同，返回现有任务。"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "reused",
+                    "blocked"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误及日志定位编号",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "创建任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/WorkbenchTask"
+                    },
+                    "reused": {
+                      "type": "boolean"
+                    },
+                    "blocked": {
+                      "type": "boolean",
+                      "description": "同类型正在处理且目标不同，返回现有任务。"
+                    }
+                  },
+                  "required": [
+                    "task",
+                    "reused",
+                    "blocked"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-native-scope": "按项目、工作区和调用者保存在事务数据库，可跨实例读取。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "WorkbenchSessionSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "skillName",
+          "workVersion",
+          "source",
+          "stage",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string",
+            "nullable": true
+          },
+          "workVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "generated",
+              "uploaded",
+              "management",
+              null
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "empty",
+              "preparing",
+              "ready",
+              "busy"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WorkbenchSession": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WorkbenchSessionSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "files",
+              "messages",
+              "tasks"
+            ],
+            "properties": {
+              "generatorSessionId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "工作台已关联的 Skill 生成会话编号。未关联时省略。"
+              },
+              "optSessionId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "工作台已关联的 Skill 优化会话编号。未关联时省略。"
+              },
+              "files": {
+                "type": "object",
+                "description": "会话已保存的文本文件快照，键为相对路径。",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkbenchMessage"
+                }
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkbenchTask"
+                }
+              },
+              "activeView": {
+                "type": "string",
+                "enum": [
+                  "detail",
+                  "evaluation",
+                  "experiment",
+                  "optimization"
+                ],
+                "description": "访问会话时打开的页签。尚未保存时默认 detail。"
+              }
+            }
+          }
+        ]
+      },
+      "WorkbenchMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "content"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkbenchTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "generation",
+              "evaluation",
+              "experiment",
+              "optimization",
+              "retest",
+              "publish"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "type": "string"
+              },
+              "percent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "description": "按任务类型变化的进度数据，含通用阶段及百分比。",
+            "additionalProperties": true
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorId": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetRef": {
+            "type": "string",
+            "nullable": true
+          },
+          "resultType": {
+            "type": "string",
+            "nullable": true
+          },
+          "resultId": {
+            "type": "string",
+            "nullable": true
+          },
+          "errorMessage": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skill 版本号，允许初始版本 0。",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,2003 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight Agent 总览与观测仪表盘 REST 契约",
+    "version": "1.0.0-draft"
+  },
+  "x-implementation-status": "contract-only",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/agents": {
+      "get": {
+        "operationId": "listObservedAgents",
+        "x-implementation-status": "implemented",
+        "summary": "查询 Agent 总览",
+        "description": "根据已验证身份查询项目内可见的 Agent。按所选顺序和 Agent 编号稳定排序。游标只用于生成它时的筛选和排序组合。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "agentType",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "subagent"
+              ]
+            }
+          },
+          {
+            "name": "agentOwnership",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "system",
+                "user"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "最近执行时间下界（含）"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "最近执行时间上界（不含）。与 from 同时出现时必须晚于 from。"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "lastExecutedDesc",
+                "lastExecutedAsc",
+                "platformAsc",
+                "nameAsc"
+              ],
+              "default": "lastExecutedDesc"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/agents/{id}": {
+      "delete": {
+        "operationId": "deleteObservedAgent",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按当前身份校验所有关联 Trace 的所有权。删除后的查询和原始回执不再公开该数据，分析库执行可接管的 Span 清理。",
+        "x-mock-scope": "OBSERVATION_BROWSER_MOCK=1；基于示例执行和已有 Trace 汇总；删除仅作用于示例执行。",
+        "summary": "删除用户 Agent 及其关联 Trace",
+        "description": "只允许有删除权限的调用者删除项目内的用户 Agent 和关联 Trace。系统 Agent 受保护。成功表示关联数据清理已完成。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDeletionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/fleet/trends": {
+      "get": {
+        "operationId": "getFleetTrends",
+        "x-implementation-status": "implemented",
+        "summary": "查询项目系统指标与趋势",
+        "description": "基于调用者可见的项目 Trace 聚合。1d 使用小时分桶，1w 和 1m 使用天分桶。previous 为紧邻当前窗口的上一等长时段。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1d",
+                "1w",
+                "1m"
+              ],
+              "default": "1w"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetTrends"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/fleet/breakdowns": {
+      "get": {
+        "operationId": "getFleetBreakdowns",
+        "x-implementation-status": "implemented",
+        "summary": "查询性能、模型、工具、Agent 及编排分布",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1d",
+                "1w",
+                "1m"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询性能、模型、工具、Agent 及编排分布",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetBreakdowns"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/fleet/reliability": {
+      "get": {
+        "operationId": "getFleetReliability",
+        "x-implementation-status": "implemented",
+        "summary": "查询可靠性指标和异常 Trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1d",
+                "1w",
+                "1m"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询可靠性指标和异常 Trace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetReliability"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/fleet/agent": {
+      "get": {
+        "operationId": "getFleetAgent",
+        "x-implementation-status": "implemented",
+        "summary": "查询指定 Agent 运行指标和近期慢 Trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1d",
+                "1w",
+                "1m"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询指定 Agent 运行指标和近期慢 Trace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetAgent"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      }
+    },
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "请求参数有误",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "凭据无效",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "权限不足",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不可见或不存在",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "状态冲突",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "观测服务暂不可用",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Failure": {
+        "description": "分类错误和日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AgentSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "agentType",
+          "agentOwnership",
+          "todayCalls",
+          "lastExecutedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "agentType": {
+            "type": "string",
+            "enum": [
+              "main",
+              "subagent"
+            ]
+          },
+          "agentOwnership": {
+            "type": "string",
+            "enum": [
+              "system",
+              "user"
+            ]
+          },
+          "todayCalls": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "项目时区自然日内的调用数"
+          },
+          "lastExecutedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "从未执行时为 null"
+          }
+        }
+      },
+      "AgentPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSummary"
+            }
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentDeletionResult": {
+        "type": "object",
+        "required": [
+          "deletedTraces"
+        ],
+        "properties": {
+          "deletedTraces": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "FleetMetrics": {
+        "type": "object",
+        "required": [
+          "traces",
+          "successRate",
+          "p95Latency",
+          "activeAgents",
+          "activeModels",
+          "toolCalls",
+          "toolErrorRate",
+          "llmCalls",
+          "totalTokens",
+          "inputTokens",
+          "outputTokens",
+          "totalCost",
+          "cacheHitRate",
+          "cacheSavedUsd"
+        ],
+        "properties": {
+          "traces": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "successRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "百分数，数值范围 0 至 100"
+          },
+          "p95Latency": {
+            "type": "number",
+            "minimum": 0,
+            "description": "秒"
+          },
+          "activeAgents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activeModels": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolErrorRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "百分数，数值范围 0 至 100"
+          },
+          "llmCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cacheHitRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "百分数，数值范围 0 至 100"
+          },
+          "cacheSavedUsd": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "FleetTrendBucket": {
+        "type": "object",
+        "required": [
+          "ts",
+          "label",
+          "traces",
+          "success",
+          "fail",
+          "errorRate",
+          "latencyP50",
+          "latencyP95",
+          "latencyP99",
+          "totalTokens",
+          "cost"
+        ],
+        "properties": {
+          "ts": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "label": {
+            "type": "string"
+          },
+          "traces": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "success": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fail": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "百分数，数值范围 0 至 100"
+          },
+          "latencyP50": {
+            "type": "number",
+            "minimum": 0,
+            "description": "秒"
+          },
+          "latencyP95": {
+            "type": "number",
+            "minimum": 0,
+            "description": "秒"
+          },
+          "latencyP99": {
+            "type": "number",
+            "minimum": 0,
+            "description": "秒"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avgTokens": {
+            "type": "number",
+            "minimum": 0
+          },
+          "avgCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "modelTimeP50": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "modelTimeP95": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "modelTimeP99": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "overheadP50": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "overheadP95": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "overheadP99": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true,
+            "description": "秒。缺少计时数据时为 null。"
+          },
+          "concurrencyPeak": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "concurrencyAvg": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          }
+        }
+      },
+      "FleetTrends": {
+        "type": "object",
+        "required": [
+          "window",
+          "granularity",
+          "currency",
+          "pricingMissingModels",
+          "kpi",
+          "buckets"
+        ],
+        "properties": {
+          "window": {
+            "type": "string",
+            "enum": [
+              "1d",
+              "1w",
+              "1m"
+            ]
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "hour",
+              "day"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ]
+          },
+          "pricingMissingModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kpi": {
+            "type": "object",
+            "required": [
+              "current",
+              "previous"
+            ],
+            "properties": {
+              "current": {
+                "$ref": "#/components/schemas/FleetMetrics"
+              },
+              "previous": {
+                "$ref": "#/components/schemas/FleetMetrics"
+              }
+            }
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetTrendBucket"
+            }
+          },
+          "errorThreshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "错误率参考线，单位为百分数"
+          }
+        }
+      },
+      "FleetBreakdowns": {
+        "type": "object",
+        "properties": {
+          "performance": {
+            "type": "object",
+            "properties": {
+              "latHist": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "count"
+                  ]
+                }
+              },
+              "latP50": {
+                "type": "number"
+              },
+              "latP95": {
+                "type": "number"
+              },
+              "ctxHist": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "count"
+                  ]
+                }
+              },
+              "slowTraces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    },
+                    "executionId": {
+                      "type": "string"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "latency": {
+                      "type": "number"
+                    },
+                    "avgLlmMs": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "query",
+                    "latency",
+                    "avgLlmMs",
+                    "ok"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "latHist",
+              "latP50",
+              "latP95",
+              "ctxHist",
+              "slowTraces"
+            ]
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "callRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "calls": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "calls"
+                  ]
+                }
+              },
+              "tokenComp": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "input": {
+                      "type": "number"
+                    },
+                    "output": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "input",
+                    "output"
+                  ]
+                }
+              },
+              "costRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "cost": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "cost"
+                  ]
+                }
+              },
+              "latRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "calls": {
+                      "type": "number"
+                    },
+                    "coveredN": {
+                      "type": "number"
+                    },
+                    "avgMs": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p50Ms": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p95Ms": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p99Ms": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "calls",
+                    "coveredN",
+                    "avgMs",
+                    "p50Ms",
+                    "p95Ms",
+                    "p99Ms"
+                  ]
+                }
+              },
+              "box": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "p10": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p25": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p50": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p75": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p90": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "model",
+                    "p10",
+                    "p25",
+                    "p50",
+                    "p75",
+                    "p90"
+                  ]
+                }
+              },
+              "trend": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "avgMs": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "tokPerSec": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "avgMs",
+                    "tokPerSec"
+                  ]
+                }
+              },
+              "pricingMissingModels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "callRank",
+              "tokenComp",
+              "costRank",
+              "latRank",
+              "box",
+              "trend",
+              "pricingMissingModels"
+            ]
+          },
+          "tool": {
+            "type": "object",
+            "properties": {
+              "trend": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "calls": {
+                      "type": "number"
+                    },
+                    "successRate": {
+                      "type": "number"
+                    },
+                    "avgMs": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "calls",
+                    "successRate",
+                    "avgMs"
+                  ]
+                }
+              },
+              "rank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tool": {
+                      "type": "string"
+                    },
+                    "calls": {
+                      "type": "number"
+                    },
+                    "coveredN": {
+                      "type": "number"
+                    },
+                    "successRate": {
+                      "type": "number"
+                    },
+                    "avgMs": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p50Ms": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p95Ms": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "p99Ms": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "calls",
+                    "coveredN",
+                    "successRate",
+                    "avgMs",
+                    "p50Ms",
+                    "p95Ms",
+                    "p99Ms"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "trend",
+              "rank"
+            ]
+          },
+          "agent": {
+            "type": "object",
+            "properties": {
+              "trend": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "avgTools": {
+                      "type": "number"
+                    },
+                    "avgModels": {
+                      "type": "number"
+                    },
+                    "avgSteps": {
+                      "type": "number",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "avgTools",
+                    "avgModels",
+                    "avgSteps"
+                  ]
+                }
+              },
+              "tokenRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "tokens": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "tokens"
+                  ]
+                }
+              },
+              "callRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "traces": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "traces"
+                  ]
+                }
+              },
+              "unitTokenRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "traces": {
+                      "type": "number"
+                    },
+                    "avgTokens": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "traces",
+                    "avgTokens"
+                  ]
+                }
+              },
+              "skillRank": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "skill": {
+                      "type": "string"
+                    },
+                    "calls": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "skill",
+                    "calls"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "trend",
+              "tokenRank",
+              "callRank",
+              "unitTokenRank",
+              "skillRank"
+            ]
+          },
+          "orchestration": {
+            "type": "object",
+            "properties": {
+              "complexityHist": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "count"
+                  ]
+                }
+              },
+              "collab": {
+                "type": "object",
+                "properties": {
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "degree": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "degree"
+                      ]
+                    }
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        },
+                        "weight": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "weight"
+                      ]
+                    }
+                  },
+                  "traceCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "nodes",
+                  "edges",
+                  "traceCount",
+                  "truncated"
+                ]
+              }
+            },
+            "required": [
+              "complexityHist",
+              "collab"
+            ]
+          }
+        },
+        "required": [
+          "performance",
+          "model",
+          "tool",
+          "agent",
+          "orchestration"
+        ]
+      },
+      "FleetReliability": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "object",
+            "properties": {
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "platforms",
+              "agents"
+            ]
+          },
+          "kpi": {
+            "type": "object",
+            "properties": {
+              "totalTraces": {
+                "type": "number"
+              },
+              "faultTraces": {
+                "type": "number"
+              },
+              "faultRate": {
+                "type": "number"
+              },
+              "recoveredTraces": {
+                "type": "number"
+              },
+              "recoveryRate": {
+                "type": "number"
+              },
+              "unrecoveredTraces": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "totalTraces",
+              "faultTraces",
+              "faultRate",
+              "recoveredTraces",
+              "recoveryRate",
+              "unrecoveredTraces"
+            ]
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "faults": {
+                  "type": "number"
+                },
+                "recovered": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "label",
+                "faults",
+                "recovered"
+              ]
+            }
+          },
+          "severity": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "label",
+                "count"
+              ]
+            }
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "recovered": {
+                  "type": "number"
+                },
+                "unrecovered": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "total",
+                "recovered",
+                "unrecovered"
+              ]
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "traces": {
+                  "type": "number"
+                },
+                "faults": {
+                  "type": "number"
+                },
+                "faultRate": {
+                  "type": "number"
+                },
+                "recoveryRate": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "platform",
+                "traces",
+                "faults",
+                "faultRate",
+                "recoveryRate"
+              ]
+            }
+          },
+          "failureSupplement": {
+            "type": "object",
+            "properties": {
+              "failAgents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "number"
+                    },
+                    "fail": {
+                      "type": "number"
+                    },
+                    "errorRate": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "total",
+                    "fail",
+                    "errorRate"
+                  ]
+                }
+              },
+              "errTypes": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "count"
+                      ]
+                    }
+                  },
+                  "judge": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "count"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "tool",
+                  "judge"
+                ]
+              }
+            },
+            "required": [
+              "failAgents",
+              "errTypes"
+            ]
+          },
+          "recentFaultTraces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "executionId": {
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "faultMode": {
+                  "type": "string"
+                },
+                "recoveryStatus": {
+                  "type": "string",
+                  "enum": [
+                    "recovered",
+                    "unrecovered"
+                  ]
+                },
+                "ts": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "taskId",
+                "executionId",
+                "agent",
+                "platform",
+                "faultMode",
+                "recoveryStatus",
+                "ts"
+              ]
+            }
+          }
+        },
+        "required": [
+          "filters",
+          "kpi",
+          "trend",
+          "severity",
+          "modes",
+          "agents",
+          "failureSupplement",
+          "recentFaultTraces"
+        ]
+      },
+      "FleetAgent": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "traces": {
+                "type": "number"
+              },
+              "successRate": {
+                "type": "number"
+              },
+              "totalTokens": {
+                "type": "number"
+              },
+              "p95Latency": {
+                "type": "number"
+              },
+              "cost": {
+                "type": "number"
+              },
+              "toolCalls": {
+                "type": "number"
+              },
+              "toolErrorRate": {
+                "type": "number"
+              },
+              "llmCalls": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "traces",
+              "successRate",
+              "totalTokens",
+              "p95Latency",
+              "cost",
+              "toolCalls",
+              "toolErrorRate",
+              "llmCalls"
+            ]
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "number"
+                },
+                "tokens": {
+                  "type": "number"
+                },
+                "latencyP95": {
+                  "type": "number"
+                },
+                "cost": {
+                  "type": "number"
+                },
+                "avgTools": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "avgModels": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "avgSteps": {
+                  "type": "number",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "label",
+                "calls",
+                "tokens",
+                "latencyP95",
+                "cost",
+                "avgTools",
+                "avgModels",
+                "avgSteps"
+              ]
+            }
+          },
+          "topModels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "number"
+                },
+                "tokens": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "model",
+                "calls",
+                "tokens"
+              ]
+            }
+          },
+          "toolMix": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "number"
+                },
+                "errN": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "tool",
+                "calls",
+                "errN"
+              ]
+            }
+          },
+          "errTypes": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "count"
+                  ]
+                }
+              },
+              "judge": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "count"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "tool",
+              "judge"
+            ]
+          },
+          "slowTraces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                },
+                "executionId": {
+                  "type": "string"
+                },
+                "query": {
+                  "type": "string"
+                },
+                "latency": {
+                  "type": "number"
+                },
+                "avgLlmMs": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "taskId",
+                "query",
+                "latency",
+                "avgLlmMs",
+                "ok"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "found",
+          "currency",
+          "stats",
+          "trend",
+          "topModels",
+          "toolMix",
+          "errTypes",
+          "slowTraces"
+        ]
+      }
+    }
+  }
+}

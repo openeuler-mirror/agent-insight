@@ -1,0 +1,69 @@
+import type { CallContext } from '../common/context/call-context';
+import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../task-model/task-model-service';
+
+export interface ModelConnection {
+  provider: string;
+  model: string;
+  protocol: 'openai-compatible' | 'anthropic';
+  testTimeoutMs: number;
+  baseUrl?: string;
+  apiKey?: string | null;
+  headers?: Record<string, string> | null;
+}
+
+export type SearchProvider = 'tavily' | 'none';
+export type ModelSettingsChange =
+  | { action: 'saveModel'; configId?: string; config: ModelConnection & { name: string } }
+  | { action: 'deleteModel'; configId: string }
+  | { action: 'activateModel'; configId: string }
+  | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
+
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs'> {
+  id: string;
+  name: string;
+  credentialConfigured: boolean;
+}
+
+export interface ModelSettings {
+  configs: ModelSummary[];
+  activeConfigId: string | null;
+  searchProvider: SearchProvider;
+  searchCredentialConfigured: boolean;
+}
+
+export interface ModelPrice {
+  key: string;
+  inputTokenPrice: number;
+  outputTokenPrice: number;
+  cacheReadInputTokenPrice: number | null;
+  cacheCreationInputTokenPrice: number | null;
+  contextWindow: number | null;
+}
+
+export interface ModelPricing {
+  currency: string;
+  isAdmin: boolean;
+  builtin: ModelPrice[];
+  custom: ModelPrice[];
+  observed: { model: string; hasPricing: boolean; source: 'default' | 'custom' | null }[];
+}
+
+export interface ModelConfigurationService {
+  readSettings(context: CallContext): Promise<ModelSettings>;
+  updateSettings(context: CallContext, change: ModelSettingsChange): Promise<ModelSettings>;
+  testConnection(context: CallContext, input: { configId?: string; config?: ModelConnection }): Promise<{
+    success: true; elapsedMs: number; timeoutMs: number;
+  }>;
+  readPricing(context: CallContext): Promise<ModelPricing>;
+  replacePricing(context: CallContext, prices: ModelPrice[]): Promise<{ ok: true; count: number }>;
+}
+
+export interface ModelGenerationService {
+  completeText(context: CallContext, configId: string, prompt: string): Promise<string>;
+  search(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
+}
+
+export interface ModelRequestForwarder {
+  forwardRequest(context: CallContext, configId: string, path: ModelProtocolPath, input: TaskModelRequest,
+    onComplete?: (summary: ModelProxySummary) => Promise<void>): Promise<ModelProxyReply>;
+}

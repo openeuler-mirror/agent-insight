@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { createServer as createSocketServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,8 +12,15 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import 'tsx';
+import { gzipSync } from 'node:zlib';
+import protobuf from 'protobufjs';
+import otlpSchema from '../../packages/core/observation/application/otlp-schema.json' with { type: 'json' };
+
+const otlp = protobuf.Root.fromJSON(otlpSchema);
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
+const require = createRequire(import.meta.url);
 const basePath = '/v1/projects/acceptance/observation';
 const token = 'observation-' + randomUUID();
 const leaseMs = 1800;
@@ -232,11 +240,54 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       OBS_LOG_LEVEL: 'warn',
       OBS_HOST: '127.0.0.1',
     };
+    const unmigrated = await launch(t, 'unmigrated', env, dir);
+    assert.equal((await fetch(unmigrated.base + '/health')).status, 200);
+    const beforeMigration = await json(await fetch(unmigrated.base + '/ready'), 503);
+    errorContract(beforeMigration);
+    assert.equal(beforeMigration.code, 'PLATFORM_STORAGE_NOT_READY');
+    unmigrated.signal('SIGTERM');
     execFileSync('npm', ['run', 'observation:migrate'], {
       cwd: repo, env: { ...process.env, ...env }, timeout: 40_000,
     });
     const apiA = await launch(t, 'instance-a', env, dir);
     const apiB = await launch(t, 'instance-b', env, dir);
+    assert.equal((await json(await fetch(apiA.base + '/ready'), 200)).status, 'ready');
+    assert.equal((await json(await fetch(apiB.base + '/ready'), 200)).status, 'ready');
+
+    await t.test('unchanged migrations can be replayed and the exclusive schema lock pauses business writes',
+      { skip: transactionEngine !== 'postgresql' }, async () => {
+        const { schemaMigrationLock } = require('../../packages/core/foundation/storage/adapters/transactional/postgresql/schema-guard.ts');
+        const db = new pg.Client({ connectionString: env.OBS_DATABASE_URL, connectionTimeoutMillis: 2500 });
+        await db.connect();
+        let pending;
+        try {
+          const historySql = 'SELECT version, checksum, xmin::text AS inserted_by FROM agent_insight_schema_migrations ORDER BY version';
+          const before = (await db.query(historySql)).rows;
+          assert.ok(before.length > 0);
+          execFileSync('npm', ['run', 'observation:migrate'], {
+            cwd: repo, env: { ...process.env, ...env }, timeout: 40_000,
+          });
+          assert.deepEqual((await db.query(historySql)).rows, before);
+
+          await db.query('SELECT pg_advisory_lock($1::bigint)', [schemaMigrationLock]);
+          let finished = false;
+          const bytes = packet([span(randomUUID().replaceAll('-', ''), 'e'.repeat(16))]);
+          pending = accept(apiB.base, 'pause-write-during-migration', bytes).finally(() => { finished = true; });
+          pending.catch(() => undefined);
+          await eventually('business transaction waits for the migration lock', async () =>
+            (await db.query(`SELECT 1 FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT pg_advisory_xact_lock_shared%'`)).rowCount > 0, 4_000);
+          await delay(200);
+          assert.equal(finished, false);
+          assert.equal((await db.query('SELECT 1 FROM observation_batches WHERE receipt_key=$1',
+            ['pause-write-during-migration'])).rowCount, 0);
+          await db.query('SELECT pg_advisory_unlock($1::bigint)', [schemaMigrationLock]);
+          await waitIndexed(apiB.base, await pending);
+        } finally {
+          await db.end();
+          await pending?.catch(() => undefined);
+        }
+      });
 
     await t.test('the same credential binds identity to the authorized project on both instances', async () => {
       const headers = { authorization: 'Bearer ' + token };
@@ -249,6 +300,28 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       const refused = await json(await fetch(apiB.base + '/v1/projects/other/access/identity', { headers }), 403);
       assert.equal(refused.code, 'PROJECT_FORBIDDEN');
       errorContract(refused);
+    });
+
+    await t.test('gzipped Protobuf Trace preserves original bytes and native nanos across instances', async () => {
+      const id = randomUUID().replaceAll('-', '');
+      const wireSpan = span(id, 'b5c0000000000003');
+      const message = otlp.lookupType('opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest');
+      const binary = message.encode(message.fromObject({ resourceSpans: [{ scopeSpans: [{
+        spans: [{ ...wireSpan, traceId: Buffer.from(id, 'hex'), spanId: Buffer.from(wireSpan.spanId, 'hex'),
+          attributes: [{ key: 'large', value: { intValue: '9007199254740993' } }] }],
+      }] }] })).finish();
+      const raw = gzipSync(binary);
+      const upload = await fetch(apiA.base + basePath + '/traces', {
+        method: 'POST', headers: { 'content-type': 'application/x-protobuf', 'content-encoding': 'gzip',
+          'authorization': 'Bearer ' + token, 'idempotency-key': 'gzipped-binary' }, body: raw,
+      });
+      const receipt = await json(upload, 202);
+      assert.equal(receipt.sha256, sha256(raw));
+      await waitIndexed(apiB.base, receipt);
+      await assertRaw(apiB.base, receipt, raw);
+      const detail = await json(await request(apiB.base, '/traces/' + id), 200);
+      assert.equal(detail.spans[0].startTimeUnixNano, wireSpan.startTimeUnixNano);
+      assert.equal(detail.spans[0].attributes.large, '9007199254740993');
     });
 
     await t.test('Trace evidence captures the selected revision and replays the original reference after a later update', async () => {
@@ -435,6 +508,11 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
     await t.test('ClickHouse unavailable, durable acceptance, and takeover after killing A', async () => {
       apiB.signal('SIGSTOP');
       compose('stop', '-t', '2', 'clickhouse');
+      await eventually('ClickHouse outage observed by readiness', async () => {
+        const reply = await fetch(apiA.base + '/ready');
+        return reply.status === 503 && (await reply.json()).code === 'PLATFORM_ANALYTICAL_NOT_READY';
+      });
+      assert.equal((await fetch(apiA.base + '/health')).status, 200);
       const id = '2'.repeat(32);
       const bytes = packet([span(id, 'a'.repeat(16))]);
       const receipt = await accept(apiA.base, 'analytics-outage', bytes);
@@ -452,6 +530,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       apiA.signal('SIGKILL');
       compose('up', '-d', '--wait', '--wait-timeout', '40', 'clickhouse');
       apiB.signal('SIGCONT');
+      await eventually('ClickHouse recovery restores readiness', async () => (await fetch(apiB.base + '/ready')).ok);
       await waitIndexed(apiB.base, receipt);
       await assertRaw(apiB.base, receipt, bytes);
       const detail = await json(await request(apiB.base, '/traces/' + id), 200);
@@ -539,7 +618,12 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       }
       errorContract(failed);
       assert.equal(failed.retryable, true);
+      await eventually('transaction outage observed by readiness', async () => {
+        const reply = await fetch(apiB.base + '/ready');
+        return reply.status === 503 && (await reply.json()).code === 'PLATFORM_TRANSACTIONAL_NOT_READY';
+      });
       compose('up', '-d', '--wait', '--wait-timeout', '45', transactionEngine);
+      await eventually('transaction recovery restores readiness', async () => (await fetch(apiB.base + '/ready')).ok);
       const receipt = await eventually('transaction engine available to B', () => accept(apiB.base, 'tx-outage', bytes));
       await waitIndexed(apiB.base, receipt);
       await assertRaw(apiB.base, receipt, bytes);

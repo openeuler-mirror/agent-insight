@@ -1,0 +1,713 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "info": {
+    "title": "Agent Insight RAS 能力与集中配置",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/platform/agent-ras/catalog": {
+      "get": {
+        "operationId": "RasCapabilityService_catalog",
+        "x-implementation-status": "implemented",
+        "summary": "读取 RAS 检测与恢复能力目录",
+        "parameters": [
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
+            },
+            "description": "设为 1 时重新读取目录。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取 RAS 检测与恢复能力目录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "catalog": {
+                      "$ref": "#/components/schemas/RasCatalog"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "catalog"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/agent-ras/config": {
+      "get": {
+        "operationId": "RasCapabilityService_readConfig",
+        "x-implementation-status": "implemented",
+        "summary": "读取或导出账号的 RAS 集中配置",
+        "description": "无 format 时返回配置和版本。按 format 可下载 YAML 或可导入的 JSON 文件。",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opencode",
+                "openjiuwen",
+                "xiaoo"
+              ]
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "yaml",
+                "json-export"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取或导出账号的 RAS 集中配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ok"
+                          ]
+                        },
+                        "envelope": {
+                          "$ref": "#/components/schemas/RasCapabilityEnvelope"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "envelope"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/RasCapabilityEnvelope"
+                    }
+                  ]
+                }
+              },
+              "text/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "RasCapabilityService_saveConfig",
+        "x-implementation-status": "implemented",
+        "summary": "保存账号的 RAS 集中配置",
+        "description": "按平台分开保存。设备主动拉取集中配置，本机明确设置的字段优先。",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opencode",
+                "openjiuwen",
+                "xiaoo"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "syncEnabled": {
+                    "type": "boolean"
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/RasCapabilityConfig"
+                  },
+                  "platformExtras": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "minProperties": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "保存账号的 RAS 集中配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "envelope": {
+                      "$ref": "#/components/schemas/RasCapabilityEnvelope"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "envelope"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/ras-config": {
+      "get": {
+        "operationId": "RasCapabilityService_readCollectorConfig",
+        "x-implementation-status": "implemented",
+        "summary": "领取项目对应的 RAS 集中配置",
+        "description": "未启用集中同步或该平台不支持同步时 config 为 null。本机继续使用已配置的策略。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opencode",
+                "openjiuwen",
+                "xiaoo"
+              ],
+              "default": "opencode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "领取项目对应的 RAS 集中配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    },
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "opencode",
+                        "openjiuwen",
+                        "xiaoo"
+                      ]
+                    },
+                    "syncEnabled": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "config": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/RasCapabilityConfig"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "platform",
+                    "syncEnabled",
+                    "revision",
+                    "updatedAt",
+                    "config"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "绑定到当前项目和设备的凭据。"
+      },
+      "InternalControl": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅用于受信的平台内部控制服务。"
+      }
+    },
+    "schemas": {
+      "RasSubmode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "domainId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
+          },
+          "subMode": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
+          },
+          "anomalyKind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "detects": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
+          },
+          "recoverySummary": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
+          },
+          "recoveryActions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "runtimeKeys": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "prompts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "severityBand": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "object",
+                  "properties": {
+                    "zh": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "templateZh": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "templateEn": {
+                  "type": "string",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "key",
+                "role"
+              ]
+            }
+          },
+          "primaryFaults": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "parentId",
+          "anomalyKind"
+        ]
+      },
+      "RasCatalog": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kinds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "anchor": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "priority": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "detectionSkill": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "reviewSkill": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "streamKinds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "kindOverrides": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "configSchema": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "configDefaults": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "label": {
+                  "type": "object",
+                  "properties": {
+                    "zh": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "submodes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RasSubmode"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "kinds",
+                "configSchema",
+                "configDefaults",
+                "submodes"
+              ]
+            }
+          },
+          "submodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RasSubmode"
+            }
+          },
+          "recovery": {
+            "type": "object",
+            "properties": {
+              "global": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "global"
+            ]
+          },
+          "kindLabels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "zh": {
+                  "type": "string"
+                },
+                "en": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "version",
+          "domains",
+          "submodes",
+          "recovery",
+          "kindLabels"
+        ]
+      },
+      "RasCapabilityConfig": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "detectors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "recovery": {
+            "type": "object",
+            "properties": {
+              "notify_user_on_warning": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "notify_user_on_warning"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "detectors",
+          "recovery"
+        ]
+      },
+      "RasCapabilityEnvelope": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "opencode",
+              "openjiuwen",
+              "xiaoo"
+            ]
+          },
+          "syncEnabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "$ref": "#/components/schemas/RasCapabilityConfig"
+          },
+          "platformExtras": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "platform",
+          "syncEnabled",
+          "revision",
+          "updatedAt",
+          "config"
+        ]
+      }
+    }
+  }
+}

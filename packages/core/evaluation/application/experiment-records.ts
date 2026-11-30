@@ -15,12 +15,15 @@ export interface ExperimentRecords {
   findCreate(context: WorkspaceContext, key: string): Promise<{ experiment: Experiment; requestDigest: string } | undefined>;
   list(context: WorkspaceContext): Promise<Experiment[]>;
   report(context: WorkspaceContext, id: string): Promise<ExperimentReport | undefined>;
+  rename(context: WorkspaceContext, id: string, name: string): Promise<Experiment | undefined>;
   start(context: WorkspaceContext, id: string, input: { runId: string; key: string }): Promise<{ id: string }>;
+  copyAndStart(context: WorkspaceContext, id: string, input: { copyId: string; name: string; createdAt: string; runId: string; key: string; requestDigest: string }):
+    Promise<{ id: string; runId: string }>;
   cancel(context: WorkspaceContext, id: string): Promise<ExperimentReport | undefined>;
-  claim(context: WorkspaceContext, leaseToken: string, leaseMs: number, runtime?: {
+  claim(context: WorkspaceContext, leaseToken: string, leaseMs: number, runtimes: readonly {
     key: string;
     version: string;
-  }): Promise<{
+  }[]): Promise<{
     experiment: Experiment;
     plan: FrozenExperimentPlan;
     jobId: string;

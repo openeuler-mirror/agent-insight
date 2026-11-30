@@ -1,16 +1,15 @@
 import type { CallContext, WorkspaceContext } from '../foundation/common/context/call-context';
 import type { ArtifactRef } from '../foundation/common/shared-interfaces/artifact-ref';
 import type { Page, PageRequest } from '../foundation/common/shared-interfaces/pagination';
+import type { ExecutionArchiveEntry } from './execution-archive-service';
+import type { NativeTraceCollaborationService } from './observation-relationships-service';
 
 export interface TraceBatch {
   readonly source: string;
   readonly batch: ArtifactRef;
 }
 
-export interface Receipt {
-  readonly receiptId: string;
-  readonly state: 'accepted' | 'indexed';
-}
+export type Receipt = TraceBatchReceipt;
 
 export interface TraceEvidence {
   readonly traceId: string;
@@ -22,22 +21,7 @@ export interface TraceEvidenceService {
   freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string }, key: string): Promise<TraceEvidence>;
 }
 
-export type TraceStatus = 'running' | 'success' | 'failed' | 'timed_out';
-
-export interface TraceFilter {
-  readonly search?: string;
-  readonly agent?: string;
-  readonly status?: TraceStatus;
-  readonly tagIds?: readonly string[];
-  readonly timeFrom?: string;
-  readonly timeTo?: string;
-}
-
-export interface TraceQuery extends PageRequest {
-  readonly filter?: TraceFilter;
-  readonly sortBy?: 'timestamp' | 'agent' | 'status' | 'latency' | 'tokens' | 'cost';
-  readonly direction?: 'asc' | 'desc';
-}
+export type TraceStatus = 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
 
 export interface TraceSummary {
   readonly id: string;
@@ -46,13 +30,6 @@ export interface TraceSummary {
   readonly status: TraceStatus;
   readonly timestamp: string;
   readonly agentName?: string;
-}
-
-export interface TraceStatistics {
-  readonly total: number;
-  readonly failedCount: number;
-  readonly avgLatencyMs: number;
-  readonly toolErrorRate: number;
 }
 
 export interface InteractionSummary {
@@ -66,16 +43,7 @@ export interface TraceDetail {
   readonly interactions: Page<InteractionSummary>;
 }
 
-export interface TraceService {
-  /** 原文已持久化。相同来源、幂等键和内容返回原回执，内容冲突则失败。 */
-  accept(context: CallContext, input: TraceBatch, key: string): Promise<Receipt>;
-  listTraces(context: CallContext, query?: TraceQuery): Promise<Page<TraceSummary>>;
-  getStatistics(context: CallContext, filter?: TraceFilter): Promise<TraceStatistics>;
-  getTraceDetail(context: CallContext, traceId: string, page?: PageRequest): Promise<TraceDetail>;
-  getInteractionDetail(context: CallContext, traceId: string, interactionId: string): Promise<ArtifactRef>;
-  /** 评测和诊断按不可变引用读取所选修订。 */
-  freeze(context: CallContext, traceId: string, input: { readonly revision: string }, key: string): Promise<TraceEvidence>;
-}
+export type TraceService = ObservationService;
 
 interface LegacyTraceImportResult {
   readonly rootExecutionId: string;
@@ -114,19 +82,56 @@ export interface ObservationTraceSummary extends TraceSummary {
 
 export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDetail {
   readonly spans: readonly ObservationSpan[];
+  readonly indexing?: boolean;
+  readonly sourceKind?: string;
 }
 
-export interface ObservationService extends TraceTransferService, TraceEvidenceService {
-  acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string): Promise<TraceBatchReceipt>;
+export interface OtlpWireFormat {
+  readonly media: 'json' | 'protobuf';
+  readonly compression: 'identity' | 'gzip';
+  readonly maxBytes: number;
+}
+
+export interface ObservationService extends TraceTransferService, TraceEvidenceService, NativeTraceCollaborationService {
+  getFrozenSnapshot(context: WorkspaceContext, traceId: string | undefined, artifact: Pick<ArtifactRef, 'id' | 'revision' | 'digest'>): Promise<TraceEvidence>;
+  acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string, wire?: OtlpWireFormat): Promise<TraceBatchReceipt>;
   getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
   getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
   listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }
 
+export type TraceTagKind = 'version' | 'business';
+
+export interface TraceTagDraft {
+  readonly name: string;
+  readonly description: string | null;
+  readonly kind: TraceTagKind;
+  readonly color: string;
+}
+
+export interface TraceTag extends TraceTagDraft {
+  readonly id: string;
+  readonly usageCount: number;
+}
+
+export type ExecutionTag = Pick<TraceTag, 'id' | 'name' | 'kind' | 'color'>;
+
+export interface TaggedTraceExecution extends ExecutionArchiveEntry {
+  readonly traceId: string;
+  readonly tags: readonly ExecutionTag[];
+}
+
 export interface TraceTagService {
-  attachTag(context: CallContext, traceId: string, tagId: string): Promise<void>;
-  removeTag(context: CallContext, traceId: string, tagId: string): Promise<void>;
+  listTags(context: WorkspaceContext): Promise<readonly TraceTag[]>;
+  createTag(context: WorkspaceContext, draft: TraceTagDraft): Promise<TraceTag>;
+  updateTag(context: WorkspaceContext, tagId: string, draft: TraceTagDraft): Promise<TraceTag>;
+  deleteTag(context: WorkspaceContext, tagId: string): Promise<void>;
+  findExecutionForTrace(context: WorkspaceContext, traceId: string): Promise<TaggedTraceExecution | undefined>;
+  listExecutionTags(context: WorkspaceContext, executionId: string): Promise<readonly ExecutionTag[]>;
+  addExecutionTags(context: WorkspaceContext, executionId: string, tagIds: readonly string[]): Promise<readonly ExecutionTag[]>;
+  replaceExecutionTags(context: WorkspaceContext, executionId: string, tagIds: readonly string[]): Promise<readonly ExecutionTag[]>;
+  removeExecutionTag(context: WorkspaceContext, executionId: string, tagId: string): Promise<readonly ExecutionTag[]>;
 }
 
 /** 标准化后的单个 Span。时间是以字符串表示的 Unix 纳秒，避免数值精度损失。 */

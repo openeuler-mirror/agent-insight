@@ -25,6 +25,7 @@ function storage(): DatasetPersistence {
       createdAt: input.timestamp, updatedAt: input.timestamp, caseCount: input.document.cases.length,
     }),
     replace: async () => { throw new Error('not expected'); },
+    remove: async () => false,
   };
 }
 
@@ -48,6 +49,46 @@ test('validation rejects custom values with wrong type and unsupported specializ
     cases: [{ id: 'case-1', input: 'query', expectedOutput: 'answer', values: { safe: 'yes' } }],
   }, 'wrong'), errorCode('DATASET_INVALID_CASE'));
   await assert.rejects(datasets.create(context, { name: 'SWE', datasetKind: 'benchmark' } as unknown as DatasetDraft, 'specialized'), errorCode('DATASET_KIND_UNSUPPORTED'));
+});
+
+const reliabilityDataset = {
+  name: 'Reliability cases',
+  datasetKind: 'reliability' as const,
+  cases: [{ id: 'delay', input: 'Read order status', values: { fault_injection_type: 'delay', submode: 'slow', delayMs: 100 } }],
+};
+
+test('reliability cases use the fault catalog and keep their normalized values', async () => {
+  let registryReads = 0;
+  const datasets = createDatasetService(storage(), {
+    async listFaultModes(scope) {
+      assert.equal(scope, context);
+      registryReads++;
+      return [{
+        id: 'delay', name: 'Delay', description: '', supportedPlatforms: ['opencode'],
+        submodes: [{ id: 'slow', name: 'Slow', description: '' }],
+        parameters: [{ key: 'delayMs', label: 'Delay', type: 'integer', min: 0, max: 1000, required: true }],
+      }];
+    },
+  });
+  const [{ values }] = (await datasets.create(context, reliabilityDataset, 'reliability')).cases;
+  assert.deepEqual(values, reliabilityDataset.cases[0].values);
+  assert.equal(registryReads, 1);
+  const save = (values: Record<string, string | number>) => datasets.create(context, {
+    ...reliabilityDataset, cases: [{ ...reliabilityDataset.cases[0], values }],
+  }, 'invalid-reliability');
+  await assert.rejects(save({}), errorCode('DATASET_FAULT_MODE_REQUIRED'));
+  await assert.rejects(save({ fault_injection_type: 'unknown' }), errorCode('DATASET_FAULT_MODE_UNKNOWN'));
+  await assert.rejects(save({ ...values, submode: 'unknown' } as Record<string, string | number>), errorCode('DATASET_FAULT_SUBMODE_INVALID'));
+  await assert.rejects(save({ fault_injection_type: 'delay' }), errorCode('DATASET_FAULT_PARAMETER_INVALID'));
+  await assert.rejects(save({ fault_injection_type: 'delay', delayMs: 1001 }), errorCode('DATASET_FAULT_PARAMETER_INVALID'));
+  await assert.rejects(save({ fault_injection_type: 'delay', delayMs: 1.5 }), errorCode('DATASET_FAULT_PARAMETER_INVALID'));
+  await assert.rejects(save({ fault_injection_type: 'delay', delayMs: '100' }), errorCode('DATASET_FAULT_PARAMETER_INVALID'));
+});
+
+test('reliability cases require a configured fault catalog', async () => {
+  const datasets = createDatasetService(storage());
+  await assert.rejects(datasets.create(context, reliabilityDataset, 'reliability-no-catalog'),
+    errorCode('DATASET_FAULT_REGISTRY_UNAVAILABLE'));
 });
 
 test('detail resolves workspace-scoped immutable revisions and reports missing IDs', async () => {

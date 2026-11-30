@@ -1,0 +1,915 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 执行记录与诊断历史 REST 契约",
+    "version": "1.0.0-draft",
+    "description": "联调目标，REST 路由待实现。"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/observation-data": {
+      "get": {
+        "operationId": "Observation_listExecutions",
+        "x-implementation-status": "implemented",
+        "summary": "读取项目内的执行记录",
+        "description": "项目授权后按给定筛选条件查询运行记录。executionId、taskId、traceId 是互斥的精确查询参数。traceId 精确查询返回该 Trace 的根执行记录或空列表。默认按执行时间倒序，排序相同的执行按 executionId 稳定排序。游标与本次筛选及排序绑定。fields=light 省略完整输出与证据。 view=experiment 使用相同项目可见范围，返回可关联实验的根 Trace，并按授权返回输出内容。缺少 canonical Trace 关联时不作为评分输入。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "light"
+              ]
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "query",
+            "description": "与 Canonical Trace 关联的根执行查询。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "搜索任务标识、输入摘要和执行标识。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "timeFrom",
+            "in": "query",
+            "description": "执行开始时间下界，包含边界。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "timeTo",
+            "in": "query",
+            "description": "执行开始时间上界，不含边界。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "tagIds",
+            "in": "query",
+            "description": "逗号分隔的版本或业务标签编号。必须包含所选标签。",
+            "schema": {
+              "type": "string",
+              "maxLength": 1500
+            }
+          },
+          {
+            "name": "framework",
+            "in": "query",
+            "description": "框架或平台。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "agentName",
+            "in": "query",
+            "description": "Agent 名称。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "sourceKind",
+            "in": "query",
+            "description": "上报来源类型。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "traceUser",
+            "in": "query",
+            "description": "Trace 记录中的上报用户，用于过滤调用者本就有权看到的数据。",
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          {
+            "name": "ownership",
+            "in": "query",
+            "description": "执行归属。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "system"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "筛选主 Agent 或子 Agent。all 包含两种层级。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main",
+                "subagent",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Trace 执行状态。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "success",
+                "failed",
+                "interrupted",
+                "timed_out"
+              ]
+            }
+          },
+          {
+            "name": "anomaly",
+            "in": "query",
+            "description": "可靠性异常类型。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "abnormal",
+                "detecting",
+                "normal"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "排序字段。默认 timestamp。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "status",
+                "tokens",
+                "timestamp"
+              ]
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "排序方向。默认 desc。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "filters",
+            "in": "query",
+            "description": "JSON 高级过滤器。按 AND 组合，字段、运算符和取值类型须符合列定义。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TraceFilterClause"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "experiment"
+              ]
+            },
+            "description": "用于选实验 Trace，补充执行结果和当前可读取的 Trace 版本。"
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "按执行模型筛选。"
+          },
+          {
+            "name": "ok",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "按记录中的执行健康状态筛选。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "可见的执行记录；没有匹配项时 items 为空。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "查询参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效的项目凭据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前身份无权访问项目资源。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/diagnosis/sessions": {
+      "get": {
+        "operationId": "Diagnosis_getConversation",
+        "x-mock-scope": "DIAGNOSIS_WORKSPACE_MOCK=1；示例执行的诊断会话。",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按可访问的归档 Trace 创建和查询调用者的诊断会话，复用跨实例保存的对话。",
+        "summary": "读取指定执行已保存的诊断对话",
+        "description": "先校验调用者是否有权读取项目中该执行的诊断数据，再返回会话及按时间排序的消息。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "没有已保存会话时返回 session: null 与空消息。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosisConversation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "查询参数无效。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效的项目凭据。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前身份无权访问项目资源。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "执行记录不存在或不可见。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "upsertDiagnosisConversation",
+        "x-mock-scope": "DIAGNOSIS_WORKSPACE_MOCK=1；示例执行的诊断会话。",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按可访问的归档 Trace 创建和查询调用者的诊断会话，复用跨实例保存的对话。",
+        "summary": "创建或更新诊断会话",
+        "description": "先校验调用者有权查看本项目的执行记录。按执行记录创建或取回已有会话，重复提交返回同一会话。受信的运行时调用方可更新运行时会话标识。",
+        "x-legacy-operation": "POST /api/fault/diagnosis/session",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "runtimeSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "仅受信的运行时调用方可写。"
+                  }
+                },
+                "required": [
+                  "executionId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建或更新诊断会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/DiagnosisSession"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "执行记录已有会话。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/DiagnosisSession"
+                    }
+                  },
+                  "required": [
+                    "session"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ]
+      },
+      "ObservationHistory": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedExecution"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ObservedExecution": {
+        "type": "object",
+        "required": [
+          "executionId",
+          "timestamp",
+          "status"
+        ],
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "evaluating",
+              "passed",
+              "failed",
+              "unscored"
+            ]
+          },
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "可跳转到新版 Trace 的编号；没有映射时省略。"
+          },
+          "taskId": {
+            "type": "string",
+            "nullable": true
+          },
+          "platform": {
+            "type": "string"
+          },
+          "agentName": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "user",
+              "system"
+            ]
+          },
+          "latencyMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "answerScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "isAnswerCorrect": {
+            "type": "boolean"
+          },
+          "rejudgeJobId": {
+            "type": "string"
+          },
+          "rejudgeState": {
+            "type": "string",
+            "enum": ["queued", "running", "succeeded", "failed", "cancelled"]
+          },
+          "rejudgeError": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "toolCallErrorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "description"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "execution-tags.openapi.json#/components/schemas/ExecutionTag"
+            }
+          },
+          "traceStatus": {
+            "type": "string",
+            "enum": [
+              "running",
+              "success",
+              "failed",
+              "interrupted",
+              "timed_out"
+            ]
+          },
+          "traceRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "spanCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "skillName": {
+            "type": "string"
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiagnosisConversation": {
+        "type": "object",
+        "required": [
+          "session",
+          "messages"
+        ],
+        "properties": {
+          "session": {
+            "type": "object",
+            "required": [
+              "id",
+              "executionId",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "executionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "nullable": true
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "role",
+                "content",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "TraceFilterClause": {
+        "type": "object",
+        "required": [
+          "column",
+          "operator"
+        ],
+        "properties": {
+          "column": {
+            "type": "string",
+            "enum": [
+              "query",
+              "finalResult",
+              "agentName",
+              "subagentName",
+              "model",
+              "label",
+              "framework",
+              "sourceKind",
+              "subagentType",
+              "latency",
+              "tokens",
+              "inputTokens",
+              "outputTokens",
+              "cost",
+              "toolCallCount",
+              "toolCallErrorCount",
+              "answerScore",
+              "skillScore",
+              "skillTriggerRate",
+              "timestamp",
+              "isAnswerCorrect",
+              "isSubagent",
+              "agents",
+              "skill",
+              "status",
+              "ownership"
+            ]
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "=",
+              "contains",
+              "does not contain",
+              "starts with",
+              "ends with",
+              ">",
+              "<",
+              ">=",
+              "<=",
+              "any of",
+              "none of",
+              "all of",
+              "is null",
+              "is not null"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "DiagnosisSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "executionId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,825 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 工作台会话和生成操作 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions": {
+      "post": {
+        "operationId": "createWorkbenchSession",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；按调用者创建模拟工作台会话。",
+        "summary": "创建工作台会话",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "新工作台会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSession"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/context": {
+      "put": {
+        "operationId": "bindWorkbenchSkillVersion",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1 绑定内置 Skill；与 OPTIMIZATION_WORKSPACE_MOCK=1 一起启用时可绑定同一模拟目录中的其他版本。",
+        "summary": "绑定正式 Skill 版本",
+        "x-legacy-operation": "PUT /api/skill-workbench/sessions/[id]/context",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新后的工作台会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindSession"
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented",
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/upload": {
+      "post": {
+        "operationId": "uploadWorkbenchSkillSnapshot",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 和 EVALUATION_WORKBENCH_MOCK=1；使用同一模拟目录和生成工作区。",
+        "summary": "将文件夹保存为工作台草稿",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions/[id]/upload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新后的工作台会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotDirectory"
+              }
+            }
+          }
+        },
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/publish": {
+      "post": {
+        "operationId": "publishWorkbenchSkillSnapshot",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 和 EVALUATION_WORKBENCH_MOCK=1；使用同一模拟目录和生成工作区。",
+        "summary": "发布工作台草稿并激活新版本",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions/[id]/publish",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已发布版本和工作台会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishSession"
+              }
+            }
+          }
+        },
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/generation": {
+      "get": {
+        "operationId": "getWorkbenchGenerator",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 和 EVALUATION_WORKBENCH_MOCK=1；使用同一模拟目录和生成工作区。",
+        "summary": "读取和工作台关联的 Skill 生成会话",
+        "x-legacy-operation": "GET /api/skill-workbench/sessions/[id]/generation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "关联的生成会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      },
+      "post": {
+        "operationId": "changeWorkbenchGenerator",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 和 EVALUATION_WORKBENCH_MOCK=1；使用同一模拟目录和生成工作区。",
+        "summary": "开始或同步工作台生成会话",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions/[id]/generation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "关联生成会话或同步草稿结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GenerationStart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GenerationSync"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerationCommand"
+              }
+            }
+          }
+        },
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/optimization": {
+      "get": {
+        "operationId": "getWorkbenchOptimization",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1 读取静态质量修复会话；与 OPTIMIZATION_WORKSPACE_MOCK=1 一起启用时可读取当前工作台绑定的独立优化会话。",
+        "summary": "读取工作台关联的优化会话",
+        "x-legacy-operation": "GET /api/skill-workbench/sessions/[id]/optimization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取工作台关联的优化会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizationEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+      },
+      "post": {
+        "operationId": "changeWorkbenchOptimization",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1 支持静态质量修复与取消。与 OPTIMIZATION_WORKSPACE_MOCK=1 一起启用时可启动独立优化及同步已保存草稿。",
+        "summary": "开始、同步或取消工作台优化",
+        "x-legacy-operation": "POST /api/skill-workbench/sessions/[id]/optimization",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "description": "发起静态质量修复时必填，同一请求重试复用。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "开始、同步或取消工作台优化",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OptimizationStart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OptimizationSync"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OptimizationCancel"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已提交或复用静态质量修复任务",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticQualityRepairAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizationCommand"
+              }
+            }
+          }
+        },
+        "description": "创建、同步或停止现有优化会话。repair-static-quality 校验本次评测、已绑定版本和当前工作快照，使用高风险问题启动优化并复验生成的候选。候选由用户审核、另行发布。执行修复时必须提供 Idempotency-Key。",
+        "x-native-scope": "支持静态修复、取消、发起独立优化及将已保存的草稿同步为待复测候选。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "in": "path",
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "SessionId": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "$ref": "./skill-library.openapi.json#/components/responses/Problem"
+      }
+    },
+    "schemas": {
+      "SessionEnvelope": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          }
+        }
+      },
+      "CreateSession": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "additionalProperties": false
+      },
+      "BindSession": {
+        "type": "object",
+        "required": [
+          "skillName",
+          "version"
+        ],
+        "properties": {
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotDirectory": {
+        "type": "object",
+        "required": [
+          "files",
+          "paths"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "与 files 顺序一致，同一相对根目录必须包含 SKILL.md。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublishSession": {
+        "type": "object",
+        "required": [
+          "confirmed"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "description": "上传草稿发布要求为 true。生成草稿由服务端校验静态质量门禁。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Publication": {
+        "type": "object",
+        "required": [
+          "skill",
+          "version",
+          "session"
+        ],
+        "properties": {
+          "skill": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "version": {
+            "type": "object",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          }
+        }
+      },
+      "GenerationEnvelope": {
+        "type": "object",
+        "required": [
+          "generation"
+        ],
+        "properties": {
+          "generation": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "GenerationCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "sync"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GenerationStart": {
+        "type": "object",
+        "required": [
+          "generatorSessionId",
+          "reused",
+          "session"
+        ],
+        "properties": {
+          "generatorSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          }
+        }
+      },
+      "GenerationSync": {
+        "type": "object",
+        "required": [
+          "kind",
+          "session",
+          "candidateVersion",
+          "targetExists"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ]
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          },
+          "candidateVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "targetExists": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OptimizationEnvelope": {
+        "type": "object",
+        "required": [
+          "optimization"
+        ],
+        "properties": {
+          "optimization": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "OptimizationCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "sourceKind"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "sync"
+                ]
+              },
+              "sourceKind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "experiment",
+                  "evaluation"
+                ]
+              },
+              "sourceExperimentId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "taskId"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "taskId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "staticEvaluationId"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "repair-static-quality"
+                ]
+              },
+              "staticEvaluationId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
+      "OptimizationStart": {
+        "type": "object",
+        "required": [
+          "optSessionId",
+          "reused",
+          "session"
+        ],
+        "properties": {
+          "optSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          }
+        }
+      },
+      "OptimizationSync": {
+        "type": "object",
+        "required": [
+          "kind",
+          "record",
+          "session"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pending_retest",
+              "optimization_failed"
+            ]
+          },
+          "record": {
+            "$ref": "./skill-candidates.openapi.json#/components/schemas/Candidate"
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          }
+        }
+      },
+      "OptimizationCancel": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cancelling"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "status"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "settled"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "failed",
+                  "cancelled"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "StaticQualityRepairAccepted": {
+        "type": "object",
+        "required": [
+          "optSessionId",
+          "session",
+          "task",
+          "reused"
+        ],
+        "properties": {
+          "optSessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "session": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchSession"
+          },
+          "task": {
+            "$ref": "./skill-workbench.openapi.json#/components/schemas/WorkbenchTask"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,931 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 目录和版本操作 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skills": {
+      "delete": {
+        "operationId": "removeSkill",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认读写当前项目调用者的 Skill 版本记录，ZIP 由已保存文件生成。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "删除当前调用者可管理的 Skill 及版本",
+        "x-legacy-operation": "DELETE /api/skills",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/QueryName"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除 Skill"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/upload": {
+      "post": {
+        "operationId": "uploadSkillDirectory",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认保存到事务库。可提交 Idempotency-Key 重试同一写入，跨实例沿用原版本编号。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "导入 Skill 文件夹或为已有 Skill 上传新版本",
+        "x-legacy-operation": "POST /api/skills/upload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "已创建版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillDirectory"
+              }
+            }
+          }
+        },
+        "description": "自动化调用方从本机目录读取文件，按相对路径上传。activate=true 时在创建版本的同时激活，用于自动导入。",
+        "x-legacy-operations": [
+          "POST /api/skills/upload",
+          "POST /api/skills/automation/import"
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/activate": {
+      "post": {
+        "operationId": "activateSkillVersion",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认持久化验证和激活状态。待验证或验证失败的版本不能激活。部署同步需独立提供。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；工作区内激活已登记版本；联动外部同步暂不可用。",
+        "summary": "激活指定 Skill 版本；服务端校验发布条件",
+        "x-legacy-operation": "POST /api/skills/[id]/activate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已激活版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateVersion"
+              }
+            }
+          }
+        },
+        "description": "在一次写入中激活并可选标记同步。自动推送省略 version 时激活最新版本并设置 sync=true；外部验证未通过时返回 409。",
+        "x-legacy-operations": [
+          "POST /api/skills/[id]/activate",
+          "POST /api/skills/automation/push"
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/toggle": {
+      "post": {
+        "operationId": "toggleSkillUploadStatus",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认读写当前项目调用者的 Skill 版本记录，ZIP 由已保存文件生成。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "更新 Skill 的启用标记",
+        "x-legacy-operation": "POST /api/skills/[id]/toggle",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已更新启用标记"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToggleStatus"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions": {
+      "post": {
+        "operationId": "createSkillContentVersion",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认保存到事务库。可提交 Idempotency-Key 重试同一写入，跨实例沿用原版本编号。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "使用 SKILL.md 文本创建新版本",
+        "x-legacy-operation": "POST /api/skills/[id]/versions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "已创建版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVersion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}": {
+      "delete": {
+        "operationId": "removeSkillVersion",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认读写当前项目调用者的 Skill 版本记录，ZIP 由已保存文件生成。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "删除指定版本；若是激活版本，服务端判断能否切换到有效版本",
+        "x-legacy-operation": "DELETE /api/skills/[id]/versions/[version]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "指定版本已删除"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}/verification": {
+      "post": {
+        "operationId": "recordSkillVersionExternalVerification",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认持久化验证和激活状态。待验证或验证失败的版本不能激活。部署同步需独立提供。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "登记候选版本的外部验证结果",
+        "description": "发布候选后可登记通过或失败，可修改未激活版本的结果。激活是独立操作。版本已激活时，需先切换到其他版本，才能登记失败。",
+        "x-legacy-operation": "POST /api/skills/by-name/[name]/versions/[version]/verification",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "passed",
+                      "failed"
+                    ]
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已登记结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/SkillVersionSummary"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}/download": {
+      "get": {
+        "operationId": "downloadSkillVersion",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认读写当前项目调用者的 Skill 版本记录，ZIP 由已保存文件生成。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "下载指定 Skill 版本",
+        "x-legacy-operation": "GET /api/skills/[id]/versions/[version]/download",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "指定版本的 ZIP 包，包含 SKILL.md 和版本文件。",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}/parse-flow": {
+      "get": {
+        "operationId": "readSkillVersionFlow",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认解析 SKILL.md 的有序步骤并保存到版本记录。不推断分支或执行文档命令。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-legacy-operation": "GET /api/skills/[id]/versions/[version]/parse-flow",
+        "summary": "读取指定版本的流程解析状态和缓存结果",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取指定版本的流程解析状态和缓存结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowState"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "parseSkillVersionFlow",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认解析 SKILL.md 的有序步骤并保存到版本记录。不推断分支或执行文档命令。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-legacy-operation": "POST /api/skills/[id]/versions/[version]/parse-flow",
+        "summary": "重新解析指定版本的 Skill 流程",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Name"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "重新解析指定版本的 Skill 流程",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParsedFlow"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/publish": {
+      "post": {
+        "operationId": "publishGeneratedSkill",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "将当前会话快照保存为正式 Skill。重复提交同一个快照返回原始版本。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-legacy-operation": "POST /api/skills/publish",
+        "summary": "将生成会话中的 Skill 文件发布为新版本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "将生成会话中的 Skill 文件发布为新版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedPublication"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeneratedPublishRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/sync-enterprise": {
+      "get": {
+        "operationId": "readEnterpriseSkillSync",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "没有配置企业来源时返回 enabled=false。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；读取工作区中的示例企业库导入状态。",
+        "x-legacy-operation": "GET /api/skills/sync-enterprise",
+        "summary": "读取当前项目的企业同步配置与状态",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取当前项目的企业同步配置与状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSyncStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "x-native-scope": "调用受管企业 Skill API，从允许的来源下载 ZIP。重复同步相同源版本和内容会复用已保存的版本。"
+      },
+      "post": {
+        "operationId": "syncEnterpriseSkills",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；导入固定示例并读回版本，重复导入复用同一份内容，不请求外部服务。",
+        "x-legacy-operation": "POST /api/skills/sync-enterprise",
+        "summary": "同步项目绑定的企业 Skill；凭据由服务端确定",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同步项目绑定的企业 Skill；凭据由服务端确定",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnterpriseSyncResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "x-native-scope": "调用受管企业 Skill API，从允许的来源下载 ZIP。重复同步相同源版本和内容会复用已保存的版本。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "$ref": "./skill-library.openapi.json#/components/parameters/ProjectId"
+      },
+      "Name": {
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "QueryName": {
+        "in": "query",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "Version": {
+        "in": "path",
+        "name": "version",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "$ref": "./skill-library.openapi.json#/components/responses/Problem"
+      }
+    },
+    "schemas": {
+      "SkillDirectory": {
+        "type": "object",
+        "required": [
+          "files",
+          "paths"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "与 files 一一对应。所有路径来自同一个相对根目录，无重复路径，包含根目录下的 SKILL.md。"
+          },
+          "targetSkillName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "更新已有 Skill 时使用其名称；上传包中的名称必须匹配。省略时创建新 Skill。"
+          },
+          "activate": {
+            "type": "boolean",
+            "description": "同一次写入激活导入的版本；默认沿用普通上传规则。"
+          }
+        }
+      },
+      "SkillVersionRef": {
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "isUploaded": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ActivateVersion": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "省略时选择当前最新版本。填 0 表示初始版本。"
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "是否同时标记该 Skill 为启用并同步。"
+          }
+        }
+      },
+      "ToggleStatus": {
+        "type": "object",
+        "required": [
+          "isUploaded"
+        ],
+        "properties": {
+          "isUploaded": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CreateVersion": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1
+          },
+          "changeLog": {
+            "type": "string"
+          }
+        }
+      },
+      "GeneratedPublishRequest": {
+        "type": "object",
+        "required": [
+          "sessionId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "GeneratedPublication": {
+        "type": "object",
+        "required": [
+          "skill",
+          "version",
+          "isNewSkill"
+        ],
+        "properties": {
+          "skill": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "version": {
+            "type": "object",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "isNewSkill": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FlowState": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "parsed"
+            ],
+            "properties": {
+              "parsed": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/ParsedFlow"
+          }
+        ]
+      },
+      "ParsedFlow": {
+        "type": "object",
+        "required": [
+          "parsed",
+          "flow"
+        ],
+        "properties": {
+          "parsed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "flow": {
+            "type": "object",
+            "required": [
+              "steps"
+            ],
+            "properties": {
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "description",
+                    "type"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "action",
+                        "decision",
+                        "output"
+                      ]
+                    },
+                    "controlFlowType": {
+                      "type": "string",
+                      "enum": [
+                        "required",
+                        "conditional",
+                        "loop",
+                        "optional",
+                        "handoff"
+                      ]
+                    }
+                  }
+                }
+              },
+              "branches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "condition",
+                    "trueStepId",
+                    "falseStepId"
+                  ],
+                  "properties": {
+                    "condition": {
+                      "type": "string"
+                    },
+                    "trueStepId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "falseStepId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "summary": {
+                "type": "string"
+              }
+            }
+          },
+          "parsedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mermaidCode": {
+            "type": "string"
+          }
+        }
+      },
+      "EnterpriseSyncStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "isSyncing"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "isSyncing": {
+            "type": "boolean"
+          },
+          "lastResult": {
+            "$ref": "#/components/schemas/EnterpriseSyncResult"
+          }
+        }
+      },
+      "EnterpriseSyncResult": {
+        "type": "object",
+        "required": [
+          "totalSkills",
+          "successCount",
+          "failedCount",
+          "results"
+        ],
+        "properties": {
+          "totalSkills": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "successCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "skillName",
+                "success"
+              ],
+              "properties": {
+                "skillName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "success": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "error": {
+                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

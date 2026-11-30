@@ -1,5 +1,4 @@
-import type { LoggingPolicy } from '../../../../packages/core/foundation/common/logging/rotation';
-import type { LogLevel } from '../../../../packages/core/foundation/common/logging/logger';
+export { loggingConfig } from '../../../../packages/core/foundation/common/logging/config';
 
 export function required(name: string): string {
   const value = process.env[name];
@@ -24,12 +23,11 @@ export function databaseConfig() {
     clickhouseDatabase, clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };
 }
 
-export function loggingConfig(): LoggingPolicy {
-  const minLevel = process.env.OBS_LOG_LEVEL ?? 'warn';
-  if (!['debug', 'info', 'warn', 'error'].includes(minLevel)) throw new Error('Invalid OBS_LOG_LEVEL');
-  const directory = process.env.OBS_LOG_DIRECTORY;
-  return { minLevel: minLevel as LogLevel, destination: directory ? {
-    kind: 'file', directory, maxFileBytes: positiveInt('OBS_LOG_MAX_FILE_BYTES', 8 * 1024 ** 2, 1024),
-    maxTotalBytes: positiveInt('OBS_LOG_MAX_TOTAL_BYTES', 128 * 1024 ** 2), retentionDays: positiveInt('OBS_LOG_RETENTION_DAYS', 7),
-  } : { kind: 'stdout' } };
+export function storageAdapters() {
+  return {
+    transactional: process.env.OBS_TRANSACTIONAL_ADAPTER,
+    analytical: process.env.OBS_ANALYTICAL_ADAPTER,
+    artifacts: process.env.OBS_ARTIFACT_ADAPTER,
+    cache: process.env.OBS_CACHE_ADAPTER,
+  };
 }

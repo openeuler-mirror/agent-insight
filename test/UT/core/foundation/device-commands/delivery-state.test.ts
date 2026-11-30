@@ -45,3 +45,17 @@ test('results require receipt, exact terminal retries replay, and changed or for
   assert.equal(acknowledgeDelivery(processed, ack), processed);
   assert.throws(() => finishDelivery(processed, { ...result, result: { ...result.result, revision: '2' } }));
 });
+
+test('fences acknowledgment and result updates to the current delivery attempt', () => {
+  const queued = { envelope, attempt: 2, state: 'queued' } as const;
+  const result = { messageId: envelope.messageId, outcome: 'processed', result: envelope.payload } as const;
+  const stale = (error: unknown) => (error as { definition?: { code: string } }).definition?.code === 'DEVICE_COMMAND_ATTEMPT_STALE';
+  assert.throws(() => acknowledgeDelivery(queued, { ...ack, attempt: 1 }), stale);
+  assert.throws(() => acknowledgeDelivery(queued, { ...ack, attempt: 0 }),
+    (error: unknown) => (error as { definition?: { code: string } }).definition?.code === 'INVALID_DEVICE_COMMAND_ATTEMPT');
+  const received = acknowledgeDelivery(queued, { ...ack, attempt: 2 });
+  assert.throws(() => finishDelivery(received, { ...result, attempt: 1 }), stale);
+  const processed = finishDelivery(received, { ...result, attempt: 2 });
+  assert.equal(finishDelivery(processed, { ...result, attempt: 2 }), processed);
+  assert.throws(() => finishDelivery(processed, { ...result, attempt: 1 }), stale);
+});

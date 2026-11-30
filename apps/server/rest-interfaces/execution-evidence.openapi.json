@@ -1,0 +1,296 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 执行证据 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/observation/session": {
+      "get": {
+        "operationId": "getObservationSession",
+        "x-implementation-status": "implemented",
+        "summary": "查询执行会话和线程关系",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询执行会话和线程关系",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/executions/{executionId}/reliability": {
+      "get": {
+        "operationId": "getExecutionReliability",
+        "x-implementation-status": "implemented",
+        "summary": "查询执行的可靠性事件与处置时间线",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "executionId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询执行的可靠性事件与处置时间线",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionReliability"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "ExecutionSession": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "traceNodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "thread": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "previousExecutionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nextExecutionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            },
+            "required": [
+              "id",
+              "events"
+            ]
+          }
+        },
+        "required": [
+          "executionId",
+          "interactions",
+          "traceNodes"
+        ]
+      },
+      "ExecutionReliability": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lifecycleStatus": {
+            "type": "string"
+          },
+          "anomalyStatus": {
+            "type": "string"
+          },
+          "anomalyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "faultDetected": {
+                "type": "boolean"
+              },
+              "mitigationTriggered": {
+                "type": "boolean"
+              },
+              "recovered": {
+                "type": "boolean"
+              },
+              "finalOutcome": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "faultDetected",
+              "mitigationTriggered",
+              "recovered",
+              "finalOutcome"
+            ]
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "faultType": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "firstOccurredAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "timeline": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "phase": {
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "occurredAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "actions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "phase",
+                      "eventId",
+                      "occurredAt"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "faultType",
+                "severity",
+                "summary",
+                "firstOccurredAt",
+                "timeline"
+              ]
+            }
+          }
+        },
+        "required": [
+          "executionId",
+          "lifecycleStatus",
+          "anomalyStatus",
+          "anomalyCount",
+          "summary",
+          "faults"
+        ]
+      }
+    }
+  }
+}

@@ -11,6 +11,5 @@
 | `deploy/`、`scripts/` | 镜像、部署配置与开发脚本的目标位置 |
 | `test/UT/`、`test/ST/` | 模块单测与端到端场景 |
 | `design/`、`docs/` | 设计方案与开发指南 |
-| [legacy/](legacy/) | 分支起点的完整旧项目，供查找原逻辑、测试和迁移依据。原项目的路径从此目录起算。 |
 
-本阶段交付目录和 TypeScript 契约。空目录用 `.gitkeep` 纳入版本控制，页面、服务启动和部署文件随对应功能迁入。使用 TypeScript 5.9.3 在仓库根目录执行 `tsc -p tsconfig.contracts.json` 可验证当前接口。
+在仓库根目录运行 `npm test` 执行分模块单测，运行 `npm run check:types` 检查 TypeScript 契约。隔离 PostgreSQL 和 ClickHouse 的系统验收命令见开发规则。

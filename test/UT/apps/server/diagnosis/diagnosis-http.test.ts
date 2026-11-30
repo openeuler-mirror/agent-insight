@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { createDiagnosisController } from '../../../../../apps/server/src/controllers/diagnosis';
+import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
+import { createDiagnosisMock } from '../../../../../packages/core/diagnosis/adapters/diagnosis-mock';
+import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
+import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/diagnosis';
+import { createDiagnosisConversationApi } from '../../../../../apps/web/src/lib/api/diagnosis-conversation';
+import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/fault-history';
+
+test('diagnosis Mock follows run lifecycle and persists idempotent conversation replies through existing REST clients', async () => {
+  const projectId = 'diagnosis-mock-test';
+  const token = 'diagnosis-test-private-token';
+  const executionId = 'mock-agent-debug-execution';
+  const spanId = 'aaaaaaaaaaaaaaaa';
+  let now = 1_700_000_000_000;
+  const service = createDiagnosisMock({ executionId, spanIds: [spanId], now: () => now, delayMs: 300 });
+  const authorize = createProjectAccess(createBootstrapAccess({ projectId, token, principalId: 'mock-principal' }));
+  const controller = createDiagnosisController(service, authorize, 1024);
+  const reporter = createErrorReporter({ log() {} });
+  const server = createServer((req, res) => {
+    const requestId = 'diagnosis-test-request';
+    void controller(req, res, new URL(req.url ?? '/', 'http://localhost'), requestId).then(handled => {
+      if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
+    }).catch(error => {
+      const { category, response } = reporter.capture(error, { requestId, module: 'diagnosis', instanceId: 'test' });
+      json(res, httpStatusForError(category), response);
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const transport: typeof fetch = (path, init) => fetch('http://127.0.0.1:' + address.port + path, {
+    ...init, headers: { Authorization: 'Bearer ' + token, ...init?.headers },
+  });
+  function post(path: string, data: unknown, key?: string, project = projectId) {
+    return transport('/v1/projects/' + project + '/diagnosis/' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
+      body: JSON.stringify(data),
+    });
+  }
+
+  try {
+    const evidence = { artifact: { id: 'trace-snapshot', revision: 'v1', digest: 'sha256:fixture' }, traceId: 'fixture-trace' };
+    const accepted = await post('runs', { evidence: [evidence] }, 'run');
+    assert.equal(accepted.status, 202);
+    const { id } = await accepted.json();
+    assert.equal((await (await post('runs', { evidence: [evidence] }, 'run')).json()).id, id);
+    assert.equal((await post('runs', { evidence: [{ ...evidence, traceId: 'different-trace' }] }, 'run')).status, 409);
+    const diagnosis = createDiagnosisClient(transport);
+    assert.equal((await diagnosis.getRun(projectId, id)).state, 'queued');
+    now += 120;
+    assert.equal((await diagnosis.getRun(projectId, id)).state, 'running');
+    now += 210;
+    const report = await diagnosis.getRun(projectId, id);
+    assert.equal(report.state, 'completed');
+    assert.deepEqual(report.evidence, [evidence]);
+    assert.ok(report.report?.digest.startsWith('sha256:'));
+    assert.equal((await transport('/v1/projects/' + projectId + '/diagnosis/runs/mock-agent-debug-owned')).status, 404);
+    assert.equal((await post('runs/from-trace', {})).status, 404);
+    assert.equal((await post('runs', { evidence: [evidence] }, 'run', 'wrong-project')).status, 403);
+
+    const history = createFaultHistoryClient(transport);
+    assert.deepEqual(await history.session(projectId, executionId), { session: null, messages: [] });
+    const session = await history.ensureSession(projectId, executionId);
+    assert.equal((await history.ensureSession(projectId, executionId)).id, session.id);
+    assert.equal((await post('sessions', { executionId, runtimeSessionId: 'external' })).status, 403);
+    const conversation = createDiagnosisConversationApi(transport);
+    const question = { executionId, sessionId: session.id, message: 'What happened?', spanIds: [spanId] };
+    const parts: string[] = [];
+    assert.equal(await conversation.ask(projectId, question, 'ask', part => parts.push(part)), session.id);
+    assert.ok(parts.length > 1);
+    const replayed: string[] = [];
+    await conversation.ask(projectId, question, 'ask', part => replayed.push(part));
+    assert.deepEqual(replayed, parts);
+    assert.equal((await post('streams', { ...question, message: 'different' }, 'ask')).status, 409);
+    assert.equal((await post('streams', { ...question, spanIds: ['foreign-span'] }, 'bad-span')).status, 404);
+    assert.equal((await post('streams', { ...question, sessionId: 'foreign-session' }, 'bad-session')).status, 404);
+    await conversation.ask(projectId, { ...question, message: 'How can I verify it?' }, 'next', () => {});
+    const stored = await history.session(projectId, executionId);
+    assert.equal(stored.messages.length, 4);
+    assert.deepEqual(stored.messages.map(message => message.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.equal(stored.messages[1].content, parts.join(''));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});

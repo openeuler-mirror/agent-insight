@@ -1,18 +1,15 @@
+import { createRequire } from 'node:module';
 import { createEvaluatorRegistry } from '../../../packages/core/evaluation/application/evaluator-registry';
 import type { Evaluator } from '../../../packages/core/evaluation/evaluation-service';
-import { rouge } from './rouge';
-import { exactMatch } from './exact-match';
-import { entityF1 } from './entity-f1';
 import manifest from './registry.json';
 
-const entries = new Map<string, Evaluator>([
-  ['rouge', rouge], ['exact-match', exactMatch], ['entity-f1', entityF1],
-]);
+const load = createRequire(import.meta.url);
 
 export function createBuiltinEvaluatorRegistry() {
   return createEvaluatorRegistry(manifest.map(({ entry, key, version, required }) => {
-    const evaluator = entries.get(entry);
-    if (!evaluator || evaluator.key !== key || evaluator.version !== version ||
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry)) throw new Error('Invalid evaluator directory in registry');
+    const evaluator = (load('./' + entry + '/index') as { default?: Evaluator }).default;
+    if (!evaluator || typeof evaluator.evaluate !== 'function' || !Array.isArray(evaluator.required) || evaluator.key !== key || evaluator.version !== version ||
        evaluator.required.length !== required.length || !evaluator.required.every((kind, index) => kind === required[index])) {
       throw new Error(`Invalid builtin evaluator registration: ${entry}`);
     }

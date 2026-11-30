@@ -1,0 +1,801 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 平台 Agent 执行与任务状态 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectBearer": []
+    },
+    {
+      "ProjectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/platform/agent/run": {
+      "post": {
+        "operationId": "runPlatformAgent",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "接入服务端配置的 OpenCode。只读输入和固定模型；SSE 返回实际完成文本、安全错误及终态。会话及作业在事务库保存。",
+        "x-mock-scope": "PLATFORM_AGENT_RUNTIME_MOCK=1；执行确定性的进程内样例，可继续本人会话。没有模型调用、Skill 文件加载或工具执行。",
+        "summary": "同步执行平台 Agent",
+        "x-legacy-operation": "POST /api/agent/run",
+        "description": "使用调用者已获授权的项目运行 Agent。可提供已有会话、可见 Skill 或系统指令、运行时类型、模型与超时。同步模式只支持自动允许或自动拒绝交互，人工交互走流式执行。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SynchronousDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "同步执行平台 Agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRuntimeResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/agent/stream": {
+      "post": {
+        "operationId": "streamPlatformAgent",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "接入服务端配置的 OpenCode。只读输入和固定模型；SSE 返回实际完成文本、安全错误及终态。会话及作业在事务库保存。",
+        "x-mock-scope": "PLATFORM_AGENT_RUNTIME_MOCK=1；发送 ready、问答或授权、超时和终态事件。样例等待本次互动回复。",
+        "summary": "流式执行平台 Agent",
+        "x-legacy-operation": "POST /api/agent/stream",
+        "description": "流式模式支持人工交互。ready 给出 streamId，permission 和 question 给出 requestId。通过 POST /v1/platform/agent/respond 应答，scope.kind 为 agent-stream，scope.streamId 为此流给出的 ID。断开流时取消尚未答复的请求。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamingDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "使用 SSE 传输，每条 data 为 JSON。事件包括 ready{streamId}、text{delta,fullText}、reasoning{delta}、tool、subagent、todo、file_edited、permission、question、interaction_timeout{requestId,error}、done{sessionId,output,...} 和 error{ApiError}。收到 done 或 error 后结束。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/agent/respond": {
+      "post": {
+        "operationId": "respondToPlatformAgent",
+        "x-implementation-status": "implemented",
+        "summary": "回复 Agent 提问或授权请求",
+        "x-legacy-operation": "POST /api/agent/respond",
+        "description": "接入隔离的 OpenCode V1 服务后，可回复通用 Agent 流及 Skill 生成会话中的提问或权限请求。平台按项目、调用者、scope 和 requestId 匹配待答请求，授权范围限于本会话。数据库保存答复回执，支持跨平台实例回复。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InteractionReply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "回复 Agent 提问或授权请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/background-tasks": {
+      "get": {
+        "operationId": "listPlatformBackgroundTasks",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "读取当前项目调用者的最近作业、状态和运行额度。",
+        "x-mock-scope": "PLATFORM_AGENT_RUNTIME_MOCK=1；读取本人的样例运行状态和计数。",
+        "summary": "查询后台任务状态",
+        "x-legacy-operation": "GET /api/background-tasks",
+        "description": "按当前项目与操作者读取任务及排队、运行、完成、失败计数。可按 Skill、版本、任务类型过滤。近期终态保留 5 分钟。容量快照仅对获授权的维护人员返回，任务错误使用统一错误结构。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "skill",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "taskType",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询后台任务状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundTasks"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "统一错误响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "schemas": {
+      "SynchronousDraft": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "system": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionTitle": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modelConfigId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "modelID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "apiKey": {
+                "type": "string",
+                "writeOnly": true
+              },
+              "baseURL": {
+                "type": "string",
+                "format": "uri"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "writeOnly": true
+              }
+            },
+            "required": [
+              "modelID"
+            ]
+          },
+          "modelOptions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          },
+          "interactionPolicy": {
+            "type": "string",
+            "enum": [
+              "auto-allow",
+              "auto-deny"
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "query"
+        ]
+      },
+      "StreamingDraft": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "system": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionTitle": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modelConfigId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "modelID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "apiKey": {
+                "type": "string",
+                "writeOnly": true
+              },
+              "baseURL": {
+                "type": "string",
+                "format": "uri"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "writeOnly": true
+              }
+            },
+            "required": [
+              "modelID"
+            ]
+          },
+          "modelOptions": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300000
+          },
+          "interactionTimeoutMs": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "projectId",
+          "query"
+        ]
+      },
+      "AgentRuntimeResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workspaceDir": {
+            "type": "string",
+            "description": "当前会话中可访问的工作区路径。"
+          },
+          "skillResolved": {
+            "type": "boolean"
+          },
+          "skillMeta": {
+            "type": "object",
+            "additionalProperties": true,
+            "nullable": true
+          },
+          "output": {
+            "type": "string"
+          },
+          "interactions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "sessionId",
+          "output"
+        ]
+      },
+      "InteractionReply": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scope": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "agent-stream"
+                        ]
+                      },
+                      "streamId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "streamId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "generator"
+                        ]
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sessionId"
+                    ]
+                  }
+                ]
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "permission"
+                ]
+              },
+              "reply": {
+                "type": "string",
+                "enum": [
+                  "once",
+                  "always",
+                  "reject"
+                ]
+              }
+            },
+            "required": [
+              "projectId",
+              "scope",
+              "requestId",
+              "kind",
+              "reply"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scope": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "agent-stream"
+                        ]
+                      },
+                      "streamId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "streamId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "generator"
+                        ]
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sessionId"
+                    ]
+                  }
+                ]
+              },
+              "requestId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "question"
+                ]
+              },
+              "reply": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "nullable": true
+              }
+            },
+            "required": [
+              "projectId",
+              "scope",
+              "requestId",
+              "kind",
+              "reply"
+            ]
+          }
+        ]
+      },
+      "BackgroundTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "taskType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skill": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "queuedAt": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "minimum": 0
+          },
+          "endedAt": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "minimum": 0
+          },
+          "error": {
+            "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+          }
+        },
+        "required": [
+          "id",
+          "taskType",
+          "status",
+          "queuedAt",
+          "startedAt",
+          "endedAt"
+        ]
+      },
+      "BackgroundTasks": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "type": "object",
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "running": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "done": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackgroundTask"
+            }
+          },
+          "snapshot": {
+            "type": "object",
+            "properties": {
+              "max": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "permitsLeft": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalAcquired": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalReleased": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalQueuedWait": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "max",
+              "permitsLeft",
+              "active",
+              "waiting"
+            ]
+          }
+        },
+        "required": [
+          "counts",
+          "tasks"
+        ]
+      }
+    }
+  }
+}

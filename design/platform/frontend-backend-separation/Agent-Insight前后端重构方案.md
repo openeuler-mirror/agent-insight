@@ -87,7 +87,7 @@ flowchart TB
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 接收本机管理命令，两种入口共用 `src/capabilities/` 中的业务能力。 |
 | `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。模块的 `*-service.ts` 集中定义供其他模块调用的接口和供扩展作者实现的接口，`application/` 实现业务流程及其内部规则。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
-| `packages/core/foundation/` | 下设 device-commands、device-protocol、agent-runtime、storage 和 common。common 集中提供上下文、分页、产物引用、错误与日志。 |
+| `packages/core/foundation/` | 下设 device-commands、device-protocol、agent-runtime、quickstart、storage 和 common。common 集中提供上下文、分页、产物引用、错误与日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。 |
 | [`example/`](../../../example/) | 面向用户和开发者的示例应用。每个应用单独放一个子目录，说明如何运行，以及在平台上能看到什么。 |
 | `deploy/`、`docs/`、`design/` | 部署文件、公开指南、仓内需求与设计。 |
@@ -97,6 +97,7 @@ flowchart TB
 | 开发时要判断什么 | 放置规则 |
 | --- | --- |
 | 页面跨模块 | 按主要操作归组。实验详情归评测；Trace 共用组件放 `apps/web/src/components/`。括号路由组保留原 URL。 |
+| 界面语言 | 登录页和主导航共用语言切换。前端 i18n 从 `apps/web/src/i18n/` 下的中英文 JSON 读取文案，并在浏览器中保留选择。词典随前端构建发布。 |
 | UT 与 ST | 单元测试放在 `test/UT/<模块>/`。系统测试直接放在 `test/ST/`，每个用例验证一条完整流程，例如采集器上报 Trace 后用户能在页面查到。Benchmark 发布的 Case 随业务资产交付。 |
 | foundation 的依赖 | 业务模块按需引用 foundation；其子模块内部单向依赖。客户端按需引用 device-protocol 的共享代码，交付时核对依赖。 |
 | 谁启动评测 | 启动实验由 Controller 调用 ExperimentService.start；直接提交评测作业则调用 EvaluationScheduler.submit。服务启动时由 `composition.ts` 注入本地评测实现，评测模块负责执行、记录进度和返回结果。 |
@@ -115,7 +116,7 @@ flowchart TB
 
 ### 2.5 完整项目目录树
 
-下图描述功能迁入后的目标结构。分支先登记目录和首批接口，具体页面、启动脚本、数据库驱动及部署文件由对应模块补齐。迁移期间，旧项目按原布局暂存在仓根 [legacy/](../../../legacy/)。
+下图描述功能迁入后的目标结构。分支先登记目录和首批接口，具体页面、启动脚本、数据库驱动及部署文件由对应模块补齐。旧实现和历史迁移基线可在 Git 历史中查阅。
 
 <details><summary>展开完整目标目录（含各模块文件）</summary>
 
@@ -205,6 +206,8 @@ agent-insight/
 │       │       ├── list-members.ts       # 检查访问权限后列出项目成员
 │       │       └── credential-verifier.ts # 内部接口，由 adapters/credentials/ 实现
 │       └── foundation/                 # 平台通用能力，子模块独立引用
+│           ├── quickstart/                # 当前调用者的快速开始进度
+│           │   └── quickstart-guide-service.ts
 │           ├── device-commands/            # E4 设备任务下发、投递状态和回执
 │           │   ├── device-command-service.ts # 对其他模块提供下发命令、查询回执的接口
 │           │   └── application/
@@ -286,7 +289,7 @@ agent-insight/
     │   ├── apps/{web,server}/
     │   ├── apps/client/{cli,src}/
     │   ├── core/{observation,evaluation,diagnosis,optimization,project-auth}/
-    │   ├── core/foundation/{device-commands,device-protocol,agent-runtime,storage,common}/
+    │   ├── core/foundation/{device-commands,device-protocol,agent-runtime,quickstart,storage,common}/
     │   └── extensions/<模块>/<类型>/<实现名>/
     └── ST/                         # 系统测试，用例直接放在此目录，按端到端场景命名
 ```
@@ -309,12 +312,12 @@ agent-insight/
 
 A、B、D 取自现有观测页，表中服务和函数名是重构建议。C 使用后文的工具调用顺序评估器作为扩展示例。
 
-| 设计步骤 | A．导入 Trace 文件 | B．把已有 Trace 加入评测集 | C．客户自定义评分规则 | D．列表和统计共用筛选规则 |
+| 设计步骤 | A．导入 Trace 文件 | B．把已有 Trace 加入评测集 | C．客户自定义评分规则 | D．列表和看板共用 Trace 读取范围 |
 | --- | --- | --- | --- | --- |
-| **1. 找到调用者：谁要完成什么事？** | 用户在观测页选取同事发来的 Trace 文件，想把它保存到项目里供团队查看。 | 用户勾选项目里已有的 Trace，想把它们整理成评测用例。 | 用户为实验选定评估器。评测模块执行用例时，请它判断 Agent 是否先查询工单再更新工单。 | 用户在观测页筛选失败的 Trace。页面既要列出当前页的记录，也要显示全部匹配记录的数量。 |
-| **2. 说清成功结果：调用者在等什么？** | Trace 已保存，页面拿到导入结果即可提示成功。 | 用户先拿到可编辑的草稿，也可以放弃。只有确认保存后，才看到新增和跳过的用例数。 | 评测模块拿到单条用例的分数和理由，随后保存结果、更新实验进度。 | 列表和统计按同一条件筛选。用户翻页时，记录随页码变化，匹配总数保持一致。 |
-| **3. 决定方法粒度：调用几次才能得到这个结果？** | 调用一次 `importTrace()`。观测模块在一次调用内完成权限检查、文件校验和保存。 | 分两次调用。先用 `prepareCaseFromTrace()` 生成草稿，等用户确认后再用 `saveCasesToDataset()` 写入评测集。 | 每条用例调用选定评估器的 `evaluate()` 一次。客户可以更换判分算法，平台沿用同一套实验执行流程。 | 列表和统计各有一个查询方法。两者在内部调用普通函数 `buildTraceFilter()` 生成查询条件，页面只取查询结果。 |
-| **4. 确定归属：谁定义、谁实现、谁调用？** | **定义**　观测模块定义 `TraceTransferService.importTrace()`。<br>**实现**　观测模块的 `application/` 实现导入流程。<br>**调用**　观测页发起导入请求，由平台的 Trace 导入 Controller 调用该方法。 | **定义**　评测模块定义 `DatasetService.prepareCaseFromTrace()` 和 `DatasetService.saveCasesToDataset()`。<br>**实现**　评测模块的 `application/` 分别实现草稿生成和用例保存。<br>**调用**　观测页请求预览时，评测集 Controller 调用前者。用户确认加入后，Controller 再调用后者。 | **定义**　评测模块在 `evaluation-service.ts` 定义 `Evaluator.evaluate()`。<br>**实现**　客户在 `extensions/evaluation/evaluators/tool-order/` 实现算法，并在评估器目录的 `registry.json` 登记。<br>**调用**　评测模块的 `application/run-evaluation.ts` 按实验选定的版本调用该实现。 | **定义**　观测模块定义 `TraceService.listTraces()` 和 `TraceService.getStatistics()`。<br>**实现**　观测模块的 `application/` 实现两个查询，并在内部定义和实现 `buildTraceFilter()`。<br>**调用**　观测页通过 Controller 调用两个查询方法。直接调用筛选函数的是这两个方法的实现。 |
+| **1. 找到调用者：谁要完成什么事？** | 用户在观测页选取同事发来的 Trace 文件，想把它保存到项目里供团队查看。 | 用户勾选项目里已有的 Trace，想把它们整理成评测用例。 | 用户为实验选定评估器。评测模块执行用例时，请它判断 Agent 是否先查询工单再更新工单。 | 用户打开 Trace 列表和观测看板，希望两处都按本人的权限读取数据。 |
+| **2. 说清成功结果：调用者在等什么？** | Trace 已保存，页面拿到导入结果即可提示成功。 | 用户先拿到可编辑的草稿，也可以放弃。只有确认保存后，才看到新增和跳过的用例数。 | 评测模块拿到单条用例的分数和理由，随后保存结果、更新实验进度。 | 列表返回一页可见记录，看板显示同一权限范围内的汇总。用户翻页只重查列表。 |
+| **3. 决定方法粒度：调用几次才能得到这个结果？** | 调用一次 `importTrace()`。观测模块在一次调用内完成权限检查、文件校验和保存。 | 分两次调用。先用 `prepareCaseFromTrace()` 生成草稿，等用户确认后再用 `saveCasesToDataset()` 写入评测集。 | 每条用例调用选定评估器的 `evaluate()` 一次。客户可以更换判分算法，平台沿用同一套实验执行流程。 | 列表和看板各有一个查询方法。两个实现都先确定调用者可读的批次，再分别分页或汇总。 |
+| **4. 确定归属：谁定义、谁实现、谁调用？** | **定义**　观测模块定义 `TraceTransferService.importTrace()`。<br>**实现**　观测模块的 `application/` 实现导入流程。<br>**调用**　观测页发起导入请求，由平台的 Trace 导入 Controller 调用该方法。 | **定义**　评测模块定义 `DatasetService.prepareCaseFromTrace()` 和 `DatasetService.saveCasesToDataset()`。<br>**实现**　评测模块的 `application/` 分别实现草稿生成和用例保存。<br>**调用**　观测页请求预览时，评测集 Controller 调用前者。用户确认加入后，Controller 再调用后者。 | **定义**　评测模块在 `evaluation-service.ts` 定义 `Evaluator.evaluate()`。<br>**实现**　客户在 `extensions/evaluation/evaluators/tool-order/` 实现算法，并在评估器目录的 `registry.json` 登记。<br>**调用**　评测模块的 `application/run-evaluation.ts` 按实验选定的版本调用该实现。 | **定义**　观测模块定义 `ObservationBrowserService.listExecutions()` 和 `ObservationBrowserService.getDashboard()`。<br>**实现**　观测模块的 `application/` 调用 ClickHouse 查询适配器。适配器内部的 `requestScope()` 负责取得可读范围。<br>**调用**　观测页通过 Controller 调用两个服务方法。查询适配器的列表和看板实现调用 `requestScope()`。 |
 
 现有实现可核对 [Trace 文件导入](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/traces/import/route.ts#L46)、[观测页的加入评测数据集按钮](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L1264)、[从 Trace 生成草稿](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/agent-datasets/trace-drafts/route.ts#L70) 和 [确认后保存用例并显示结果](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/observe/TraceBackflowDialog.tsx#L388)。[现有 Trace 列表与统计如何使用同一批筛选结果](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/data/route.ts#L618)
 
@@ -332,18 +335,18 @@ A、B、D 取自现有观测页，表中服务和函数名是重构建议。C �
 
 ### 3.3 Trace 页面上的操作分别调用什么方法？
 
-下面用现有页面举例。中列是**建议的方法名**，便于讨论。已定义的观测接口见[观测模块服务契约](../../../packages/core/observation/trace-service.ts)。[Trace 页面实现](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L835) · [SDK 草案](Agent-Insight平台SDK.d.ts)
+下面用新版页面和已经定义的服务方法举例。列表和看板使用[观测浏览服务契约](../../../packages/core/observation/observation-browser-service.ts)，详情、导入和导出使用 [Trace 服务契约](../../../packages/core/observation/trace-service.ts)。[Trace 页面实现](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L835) · [SDK 草案](Agent-Insight平台SDK.d.ts)
 
-| 用户做什么 | 后端提供什么方法（建议） | 为什么这样分 |
+| 用户做什么 | 后端提供什么方法 | 为什么这样分 |
 | --- | --- | --- |
-| 打开列表、搜索、筛选、排序或翻页 | `TraceService.listTraces(query)` | 都是要查一页 Trace，变化的只是查询条件。 |
-| 看总数和失败数 | `TraceService.getStatistics(filter)` | 数字要统计所有符合条件的记录。翻到第二页时，只需重新查列表。 |
-| 打开一条 Trace，再点开一次交互的正文 | `TraceService.getTraceDetail(id)`、`getInteractionDetail(...)` | 先取概览，点开交互时再取正文。用户只看概览时可以少加载数据。 |
+| 打开列表、搜索、筛选、排序或翻页 | `ObservationBrowserService.listExecutions(context, query)` | 都是要查一页运行记录，变化的只是查询条件。 |
+| 看观测看板 | `ObservationBrowserService.getDashboard(context, filters)` | ClickHouse 按看板筛选条件统计所有符合权限的记录。列表翻页时只查列表。 |
+| 打开一条 Trace 并检查 Span | `ObservationService.getTraceDetail(context, id)` | 一次读取当前账号能看到的 Trace 详情及 Span，供页面展开检查。 |
 | 导入文件、导出 Trace | `TraceTransferService.importTrace(input)`、`exportTrace(selection)` | 导入返回保存结果；导出返回可下载的文件。 |
-| 添加或移除标签 | `TraceTagService.attachTag(traceId, tagId)`、`removeTag(traceId, tagId)` | 用户要改变某条 Trace 上的标签，操作成功后就能看到更新后的标签。 |
+| 添加或移除标签 | `TraceTagService.addExecutionTags(executionId, tagIds)`、`removeExecutionTag(executionId, tagId)` | 用户要改变某条 Trace 上的标签，操作成功后就能看到更新后的标签。 |
 | 勾选几行，再清空选择 | 页面保存选中项 | 勾选只改变本页状态。等用户点击导出，再调用后端。 |
 
-还要检查页面之外的调用者。例如采集器向平台上报 Span，平台保存原始数据后用 `TraceService.accept()` 登记这批数据。评测和诊断则调用 `TraceService.freeze()` 选定一个版本，之后读取的始终是选定时的那份 Trace。[SDK 草案](Agent-Insight平台SDK.d.ts)
+还要检查页面之外的调用者。例如采集器向平台上报 Span，Controller 调用 `ObservationService.acceptOtlp()` 保存原文并登记该批数据。评测和诊断则调用 `TraceEvidenceService.freeze()` 选定一个版本，之后读取的始终是选定时的那份 Trace。[SDK 草案](Agent-Insight平台SDK.d.ts)
 
 ### 3.4 导入 Trace 时，后端做到哪一步？
 
@@ -685,6 +688,10 @@ sequenceDiagram
 | 原文、制品、可重算缓存 | ArtifactStore 流式保存和读取不可变引用，CacheStore 按授权范围读写和过期 | 原件按摘要校验。关系库提交不能撤回已写文件或 CH 数据，可靠投递沿用 outbox、版本和回执。 |
 | 就绪检查、空库初始化、升级、旧库搬迁 | 部署进程注入 StorageMaintenance；搬迁工具使用各自源快照、受控批次和检查点 | schema 版本、历史迁移校验和、备份凭证、回滚与在线业务隔离由数据库专项维护。 |
 
+当前平台由 foundation 根据配置选择事务、分析、产物和缓存实现。业务适配器在装配时登记具名快照、事务和分析操作。观测批次、Span 投影和评测集版本使用类型化操作目录，其余适配器用同一宿主绑定现有类型化处理器。跨模块的原子写入登记为一个组合操作，在同一事务使用两个模块的写入实现。接入新的数据库引擎时，在存储和对应业务适配器中提供 SQL 绑定、表结构与迁移实现，`application/` 继续使用原有接口。
+
+PostgreSQL 和 ClickHouse 各自记录已运行的迁移版本和校验和。PostgreSQL 在迁移期间持有排他锁，正常业务事务使用兼容的共享锁，可同时写不同业务资源。升级时旧版本的写入进程也要纳入部署协调。
+
 本次映射以 dev 提交 `c6ef915e8` 为基线。核对入口包括事务内单条与批量 SQL、条件更新、快照查询和 ClickHouse 读写。按下表找实际调用方，再为其登记具体操作。新基础接口覆盖的是操作种类，每个业务操作的输入、绑定、授权和真实后端验收随该能力迁移。
 
 | dev 源码（`services/storage/`） | 迁移时必须一起覆盖的写者或读取者 |
@@ -716,7 +723,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 `deploy/images/` 和 `deploy/compose/` 统一管理。同一发布标签支持 AMD64 / ARM64；后续 Kubernetes 放 `deploy/kubernetes/base/`，OpenShift 差异放 `overlays/openshift/`。
 
-集群中各平台副本连接同一事务库，并能读取同一份原始 Trace、附件和报告。部署时单独完成数据库升级和首次管理员初始化。新增副本只检查依赖与数据库版本，再开始接收请求。已有任务按第 3.6 节的领取有效期判断是否接管。（见部署专项《Agent Insight 多实例部署改造分析》）
+集群中各平台副本连接同一事务库，并能读取同一份原始 Trace、附件和报告。部署时由单个进程执行迁移，再完成首次管理员初始化。新增副本以 `GET /health` 检查进程，以 `GET /ready` 检查两库及必要表是否可读，再接收业务流量。已有任务按第 3.6 节的领取有效期判断是否接管。（见部署专项《Agent Insight 多实例部署改造分析》）
 
 ## 6. REST 契约、迁移与验收
 
@@ -748,14 +755,68 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 服务入口捕获异常，响应携带错误码、`error_id` 和 `request_id`。页面展示错误码和本次错误的 `error_id`，运维可以据此找到日志，再用 `request_id` 查看同一次请求的记录。生产默认记录 WARN 及以上级别。宿主按 LoggingPolicy 选择 stdout 或文件；文件轮转按单文件上限、总量上限及保留天数配置。ErrorReporter 在入口捕获一次，已知错误沿用模块定义的稳定错误码（如 TRACE_INDEXING），未知异常使用安全通用码。响应通过 ApiError 返回，原因和堆栈由 LogRedactor 过滤后记入受控日志。
 
-### 6.4 各阶段如何验收
+### 6.4 迁移顺序与验收
 
-| 实施顺序 | 验收结果 |
-| --- | --- |
-| 1. 接通已有 Trace 评分 | 页面经真实 REST 启动实验，使用提交时选定的测试数据和评估器版本完成评分；跨项目请求被拒绝，重复提交只受理一次。 |
-| 2. 接通设备执行与后台恢复 | 客户端生成 Trace 后完成评分；断线、ACK 丢失、取消或进程重启后，能核对状态和产物，避免重复执行。 |
-| 3. 验证扩展和存储边界 | 新增评估器并登记，用户能在界面选用并核对报告；同类存储实现通过相同契约测试；用一次页面报错验证上面的日志定位步骤。 |
-| 4. 迁移其余页面并成套发布 | 按接口总表逐模块覆盖权限、错误和完整用户操作；验证多架构镜像、部署与配套版本回滚。 |
+| 阶段 | 工作 | 通过条件 |
+| --- | --- | --- |
+| 1. 迁页面与定义 REST | 按模块迁入页面、导航和操作，并在 OpenAPI 中定义对应请求、响应、鉴权和错误。对照旧页面与旧 API，逐项记录入口和操作的去向。 | 前端可以构建，界面的请求有对应契约。所有旧页面和操作均有迁移记录。 |
+| 2. 定义模块接口并接入 Mock | 由各模块负责人定义服务方法、输入输出及调用关系。联调使用可读写的 Mock 实现，通过相同的 Controller 和 REST 契约调用。 | Mock 能演示页面所需的查询、编辑、异步状态和失败响应。错误码与定位编号沿用统一格式。 |
+| 3. 用 Mock 验证界面能力 | 按模块验证主要用户操作、重要边界和跨页面跳转，并按对照表记录结果。 | 旧版能力在新版界面有可走通的操作路径，交互和异常状态符合契约。 |
+| 4. 迁入真实实现 | 按依赖顺序接通真实业务、鉴权和存储，处理并发、重试、日志与异常，并用真实数据跑主要流程。 | 主要流程能用真实依赖完成。实验、Trace 和 IAM 的跨实例场景按下节验收。 |
+
+每个模块批次跑针对性检查，每个阶段结束时集中验证并汇报已覆盖、待完成和有阻塞的范围。已有 Trace 导入、实验评分及设备执行链路作为真实回归基线。
+
+#### 第 2 步首批联调
+
+独立轨迹评测使用 [TrajectoryEvaluationService](../../../packages/core/evaluation/trajectory-evaluation-service.ts) 作为模块入口。REST 接口层校验项目身份、请求字段和幂等键，再调用相应的服务方法。启动平台时用 EVALUATION_TRAJECTORY_MOCK=1 显式装配内存实现，从 Skill 评测进入「独立轨迹批次」。该实现支持建立及追加批次、查询评分进度和结果、更新自动观测设置、删除批次和结果。它按项目和调用者隔离，重启后清空。评分结果由 Mock 生成。
+
+#### 第 2 步优先能力联调
+
+平台启动时将需要的开关设为 1。Controller 使用原有 REST 路径、鉴权和错误响应。共享入口按模拟资源编号或显式请求模式匹配，普通资源继续由原服务处理。Mock 按调用者范围保存数据，数据随平台进程重启清空。
+
+| 能力 | 启动开关 | 已接入的操作 | 首批联调入口 |
+| --- | --- | --- | --- |
+| Benchmark | EVALUATION_BENCHMARK_MOCK | 示例评测集和目标、环境准备及进度、实验创建和启动、报告、提交物和证据下载、复制和取消、Skill 样本生成、故障模式查询。配置回调密钥后，支持执行端和评估端各自上报进度、上传产物及提交终态 | /experiments/new?datasetId=benchmark-mock-dataset&amp;revision=1 |
+| 实验式轨迹评测 | EVALUATION_EXPERIMENT_TRAJECTORY_MOCK | 按任务或用例配对创建、空批次和追加、批次与结果查询、取消和重评、移除、实验报告及用例读回 | /skill-eval/trajectory?backend=experiment；可输入示例任务编号 mock-agent-debug-task |
+| Skill 生成 | OPTIMIZATION_WORKSPACE_MOCK；模型选项依赖 PLATFORM_MODEL_CONFIG_MOCK | 生成会话可选模型、通用或运维场景；Tavily 配置后可启用联网搜索。Mock 保存会话设置 | 开启 PLATFORM_AGENT_RUNTIME_MOCK 后，以 `[mock:question]` 或 `[mock:permission]` 开头的消息可验证追问与权限应答 |
+| 工作台内嵌评测 | EVALUATION_WORKBENCH_MOCK | 静态评测、生成触发评测集、创建与执行嵌入实验、查看报告及复用配置。失败时可发起 AI 修复、复测并发布候选版本。发布后待外部验证，登记通过后才能激活；Watch Mode 可追加一条模拟 Trace 并手动停止 | 通过样例 /skill-workbench?sessionId=workbench-mock-session-example；失败样例 /skill-workbench?sessionId=workbench-mock-session-static-repair |
+| Agent 调试 | DIAGNOSIS_AGENT_DEBUG_MOCK | 报告提交、进度、重跑和删除，Skills 核验，两类流程对齐，以及导入为诊断报告 | /fault?executionId=mock-agent-debug-execution |
+
+手工维护的可靠性评测集与其他普通评测集共用事务存储和版本历史。创建或修改时，服务按故障模式目录校验每条用例的模式、子模式和参数。联调用 `EVALUATION_BENCHMARK_MOCK=1` 提供示例故障目录，评测集本身仍写入数据库。
+
+补充联调开关包括 `OBSERVATION_EXECUTION_ARCHIVE_MOCK`（示例执行选择、会话和可靠性证据）、`DIAGNOSIS_WORKSPACE_MOCK`（诊断运行、会话和 SSE）和 `EVALUATION_CUSTOM_EVALUATOR_MOCK`（自定义评估器目录、版本和发布）。[启动和回调说明](../../../docs/zh/how-to/platform/refactor-module-boundaries.md#联调-benchmark实验轨迹工作台及-agent-调试)
+
+按页面操作核对 REST、Controller、Core 方法和装配状态后，再安排浏览器验收。真实实现和 Mock 使用同一业务契约。[业务流程与接口覆盖总表](目标REST接口总表与存量行为覆盖.md#按业务流程核对-core)
+
+第 2 步按 REST 操作核对 348 项，27 项复用真实实现，其余项通过启动参数装配联调用实现。各模块的运行条件和第三方格式范围见[接口总表](目标REST接口总表与存量行为覆盖.md#第-2-步集中验证与范围)及[开发联调说明](../../../docs/zh/how-to/platform/refactor-module-boundaries.md#完整模块联调)。
+
+#### 第 3 步浏览器验收
+
+对照旧版源码逐模块操作新版页面。可靠性评测集、Benchmark 子用例诊断、观测时间线和图表、Skill 生成设置与外部验证通过双语浏览器复验。关闭 Mock 后已检查 Trace、普通实验与已保存的可靠性数据。[浏览器结果及第 4 步基线](目标REST接口总表与存量行为覆盖.md#第-3-步浏览器验收记录)
+
+#### 第 4 步真实实现迁移
+
+保留页面现有 REST 契约。可复用旧版业务时迁入所属模块；依赖外部系统时通过模块接口装配对应实现。未接通的环节在联调表标明实际能力和错误响应。
+
+平台设置按项目、身份及设置键保存，价格按项目保存。并发更新仅锁定对应设置记录。模型密钥和自定义请求头加密后写入，API 只返回配置摘要。连接测试仅向部署开通的服务地址发起请求。
+
+普通实验的评论和人工分按项目、工作区、所有者及实验保存，人工分作为结果附加信息读取。自定义评估器采用目录版本处理并发写入，发布版本关联不可变 Skill 文件。评测配置保存手工要点和上传原文。重新解析通过持久化作业调用已配置的模型，实例退出后可由其他实例接管。路由补齐保留逐条结果和失败编号。Trace 回流先按幂等键保存选定版本和拟写入内容，再通过评测集版本接口保存用例。两个步骤中断后可以按原请求续做。
+
+普通实验可以按原来保存的评测集版本、Trace 和评估器复测。新实验及运行保留独立编号。用例规则诊断保存指定版本的 Trace 快照及所选评分。
+
+已有 Trace 的批量评测保存选定版本、参考答案及运行回执。执行方领取任务并按注册版本调用结果评估器，另一实例可在租约过期后继续处理。依赖参考答案的评估器缺少答案时记录用例错误。零分仍表示评分过程正常完成。数据集下发执行属于另外的评测流程。
+
+安装令牌和设备凭据只存摘要。设备登记在一个事务内消耗安装令牌并创建身份，心跳和能力版本更新锁定对应设备。设备列表按认证用户读取。故障模式目录从旧版定义迁入，保存可靠性评测集时与界面采用同一个目录。设备心跳可领取自己的待同步 RAS 配置。平台保存配置校验和、版本和投递状态，设备写入文件与运行时加载分别确认。
+
+Benchmark 将执行用例和评分输入在平台侧分别保存。设备使用登记身份领取任务，以当前运行的凭据上报进度和产物。评分进程只领取评分输入及指定运行的产物，按实际内容计算结果。平台实例共用任务及回执，报告可跨实例读取。
+
+独立轨迹评测和实验式轨迹评测共用 Trace 证据和模型评分。实验式评测在提交时保存配对用例的评测集版本。任务领取、评分结果与取消状态保存在事务库，Trace 数据读自 ClickHouse。
+
+工作台保存本次评测使用的 Skill 版本、静态问题和模型产生的候选。候选用相同静态规则复测，通过后可写入待外部验证版本。内嵌用例评测使用已登记的评估器。Watch Mode 按账号、Skill 版本和用例输入匹配已索引 Trace，停止后保留已保存的结果。
+
+Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产物引用供其他实例读取。模型的诊断结论须引用实际证据。调试工作台的试运行由已配置的 Agent 执行。
+
+[真实实现迁移和剩余依赖](目标REST接口总表与存量行为覆盖.md#第-4-步真实实现迁移记录)
 
 ### 6.5 跨实例验收场景
 
@@ -780,15 +841,17 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 文件导入和上报沿用同一受理与索引流程。首轮使用隔离验证数据库，存储迁移与现网数据搬迁在数据库专项中演进。验收的存储命名和业务字段可以参照本轮 REST 契约及迁移。
 
+普通账号仅可读取归属于自己的 Trace 数据和原始回执，项目管理员可以读取项目内全部数据。同一个 Trace ID 下存在多名提交者时，详情、导出和版本证据只纳入调用者有权读取的 Span。浏览列表和看板向 ClickHouse 提供 PostgreSQL 中已索引、可读取的批次范围。ClickHouse 完成搜索、排序、分页和看板汇总。
+
 首轮 PostgreSQL 验收在真实 PostgreSQL 和 ClickHouse 上运行。验收脚本从 `schema/transactional/opengauss/upgrades/001-observation.sql` 读取两库都能执行的 SQL，在选定的事务库建立 `observation_batches`（批次回执和租约）和 `observation_trace_batches`（Trace 与批次的关联）。ClickHouse 保存 Span。该验收覆盖观测链路，PostgreSQL 专属建表和升级脚本仍待迁入。
 
 ### 6.7 按功能迁移页面和后端
 
-从 `apps/web/migration/src/app/` 上的实际页面操作出发，对照[新版 REST 总表](目标REST接口总表与存量行为覆盖.md)，逐项核对旧实现和实际数据来源。迁入一项功能时，在 `packages/core/<模块>/` 定义服务和实现，由 `apps/server/` 提供 REST，再接入 `apps/web/src/app/`。通过鉴权、真实数据读写、失败和重试验证后，把对应入口加入导航。数据验收使用隔离库。历史数据迁移由数据库专项负责。
+以旧版页面和 API 行为为对照，按[页面迁移进度和 REST 总表](目标REST接口总表与存量行为覆盖.md#页面迁移进度)核对入口、操作和数据来源。先在 `apps/web/src/app/` 接入页面与新版 REST，再完成服务接口和 Mock。真实实现、跨实例和存储验收按 6.4 的顺序推进。历史数据迁移由数据库专项负责。
 
 | 模块 | 本轮已接入或抽出的能力 | 后续迁入顺序 | 到哪个结果算迁完 |
 | --- | --- | --- | --- |
-| E0 观测 | Trace 页面支持导入、列表、详情与导出。评测和诊断可通过 Trace 版本与操作编号保存不可变证据引用。 | 补稳定分页，再接 Agent 概览、协作关系、推理基础设施、质量和任务观测。 | 页面能按实际筛选读取和导出数据。实验与诊断使用同一版本证据。跨实例读回保持一致。 |
+| E0 观测 | Trace 页面支持导入、列表、详情与导出。评测和诊断可通过 Trace 版本与操作编号保存不可变证据引用。 | 补稳定分页，再接 Agent 概览、协作关系、质量和任务观测。 | 页面能按实际筛选读取和导出数据。实验与诊断使用同一版本证据。跨实例读回保持一致。 |
 | E1 评测 | 普通评测集、ROUGE、完全匹配与实体 F1、实验列表、创建与报告已接入。实验可使用已有 Trace 评分，也可通过配置的 OpenCode 运行后评分。 | 迁入专用评测集、生成、自定义与模型评估器、Benchmark、设备执行和逐用例续跑。 | 评测输入版本可核对，取消后拒绝迟到结果。 |
 | E2 诊断 | `InfrastructureDiagnosisService` 可分析 vLLM 采样窗口。 | 将真实采样接入该服务，再迁基于 Trace 的诊断提交、进度、报告和会话。 | 从页面提交诊断能定位输入版本，重启后能查到任务或报告。 |
 | E3 优化 | `VerificationService` 可汇总候选版本复测结果。 | 接入 E1 的实验复测结果，迁候选生成、工作台、验证、版本和发布。 | 候选版本可以复测，结果能查到固定的用例和版本。仅在发布后切换生效版本。 |
@@ -802,6 +865,12 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 - 创建实验时核对评测集版本、摘要和评估器版本。使用已有 Trace 时，为用例选定 Trace 的版本和包含输出的 Span，并保存快照引用及输出。执行后评分使用平台登记的运行时和固定的用例输入。评估器读取固定的参考答案。
 - 启动请求在事务库登记一次运行。平台实例领取带有效期的执行权，执行期间续期。失效实例无法写回。取消使当前租约失效，后台检测后中止执行。首轮在同一事务发布整份评分，实例退出时接管方从头执行该运行。
 - 页面通过实验列表、创建、启动、取消和报告接口访问。验收同时覆盖复用已有 Trace、用 OpenCode 执行后评分、重复启动、跨实例读回和跨项目拒绝。
-- 当前实验报告提供每个用例与评估器的得分或未评分原因。OpenCode 执行端禁用工具，执行过程的 Trace 归档和设备执行端随对应适配迁入。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)
+- 当前实验报告提供每个用例与评估器的得分或未评分原因。OpenCode 执行端禁用工具。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)
+
+#### 设备执行与 Trace 归档
+
+实验按运行和用例生成稳定的命令编号及 Trace ID。设备使用独立凭据领取命令，持久保存后确认收件，再运行 OpenCode。设备保存包含实际起止时间和回答的 OTLP Span，并通过设备入口回传。平台核对命令编号、投递次数和 Trace 标识，受理归档后保存结果引用。评测模块等到指定回执索引完成，再从该回执的原始批次取输出评分。同一 Trace 新增的其他上报不会改变已选定的评分输入。报告从用例结果链接到 Trace 详情。
+
+设备使用本地记录恢复已确认但未回传结果的命令。重放同一结果复用原归档回执。当前部署通过配置绑定一台设备，取消实验会停止等待并阻止其评分发布。设备本地记录丢失时，平台无法自动把已确认的命令重投给另一台设备。
 
 已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。

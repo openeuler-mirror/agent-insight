@@ -1,0 +1,49 @@
+import type { InstallerPlatform, InstallerSelection, InstallerVariant } from './client-install-download-service';
+import { deviceManagementError } from './device-management-input';
+
+const variants: readonly InstallerVariant[] = [
+  'standard', 'auto', 'codex', 'deepseek-harness', 'goal-plus', 'mcts-xgovernor', 'pi-agent', 'ras-client',
+];
+const windowsVariants: readonly InstallerVariant[] = ['standard', 'auto', 'codex', 'goal-plus', 'pi-agent'];
+const platforms: readonly InstallerPlatform[] = ['linux', 'macos', 'windows'];
+const frameworks = new Set([
+  'opencode', 'openclaw', 'claude', 'codeagent', 'hermes', 'xiaoo', 'jiuwen', 'llamaindex', 'qoder',
+  'trae', 'actrail', 'pi-agent', 'qwencode', 'codex', 'deepseek-harness', 'qwenpaw', 'mcts-xgovernor', 'workbuddy', 'dify',
+]);
+
+function invalid(code: string, message: string): never {
+  throw deviceManagementError(code, 'invalid-input', message);
+}
+
+export function installerIdentifier(segment: string) {
+  let value: string;
+  try { value = decodeURIComponent(segment); }
+  catch { return invalid('INSTALL_DOWNLOAD_INVALID_KEY', 'Invalid download identifier.'); }
+  if (!/^[a-z][a-z0-9_.-]{0,127}$/.test(value)) {
+    invalid('INSTALL_DOWNLOAD_INVALID_KEY', 'Invalid download identifier.');
+  }
+  return value;
+}
+
+export function parseInstallerSelection(variantInput: string, platformInput: string | undefined, frameworkInput?: string): InstallerSelection {
+  const variant = variants.find(item => item === variantInput);
+  const platform = platforms.find(item => item === platformInput);
+  if (!variant || !platform || (platform === 'windows' && !windowsVariants.includes(variant))) {
+    invalid('INSTALLER_UNSUPPORTED', 'Installer or platform is not supported by this endpoint.');
+  }
+  if (variant !== 'standard' && variant !== 'auto') return { variant, platform, frameworks: [] };
+  const selected = frameworkInput === undefined ? [] : frameworkInput.split(',');
+  if ((variant === 'standard' && !selected.length) || selected.some(key => !frameworks.has(key)) ||
+      new Set(selected).size !== selected.length ||
+      (platform === 'windows' && selected.some(key => key === 'dify' || key === 'mcts-xgovernor'))) {
+    invalid('INSTALLER_FRAMEWORKS_INVALID', 'Select a unique set of supported frameworks for this platform.');
+  }
+  return { variant, platform, frameworks: selected };
+}
+
+export function installAssetFile(file: string | undefined) {
+  if (file !== undefined && !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(file)) {
+    invalid('INSTALL_ASSET_INVALID_FILE', 'An asset file must be a registered identifier.');
+  }
+  return file;
+}

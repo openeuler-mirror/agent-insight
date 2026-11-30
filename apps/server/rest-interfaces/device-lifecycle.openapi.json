@@ -1,0 +1,1393 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 设备登记与控制协议 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "DeviceBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/platform/reliability/clients/register": {
+      "post": {
+        "operationId": "registerDeviceFromInstallToken",
+        "summary": "一次性令牌换取设备身份",
+        "description": "一次性令牌绑定项目。设备凭据仅在成功注册时返回，不写入日志。设备名称和声明地址属于设备上报元数据。",
+        "security": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "一次性令牌换取设备身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredDevice"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/heartbeat": {
+      "post": {
+        "operationId": "recordDeviceHeartbeat",
+        "summary": "记录设备在线时间和运行状态",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Heartbeat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "记录设备在线时间和运行状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "serverTime": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "nextHeartbeatSeconds": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "refreshCapabilities": {
+                      "type": "boolean"
+                    },
+                    "pendingConfigs": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "description": "当前设备可领取的 RAS 配置。未领取或未确认写入的配置会随心跳重复返回，直到过期。",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "platform": {
+                            "type": "string",
+                            "enum": [
+                              "opencode",
+                              "openjiuwen",
+                              "xiaoo"
+                            ]
+                          },
+                          "configRef": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "configVersion": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "checksum": {
+                            "type": "string",
+                            "pattern": "^sha256:[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "platform",
+                          "configRef",
+                          "configVersion",
+                          "checksum"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "serverTime",
+                    "nextHeartbeatSeconds",
+                    "refreshCapabilities"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/capabilities": {
+      "put": {
+        "operationId": "recordDeviceCapabilities",
+        "summary": "登记设备的运行时平台和能力版本",
+        "description": "已认证设备身份与项目绑定。相同 revision 重放。partial 只更新提交的能力。连接来源由平台记录。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登记设备的运行时平台和能力版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acceptedRevision": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "serverTime": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "acceptedRevision",
+                    "serverTime"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/config-loads": {
+      "post": {
+        "operationId": "recordDeviceConfigLoad",
+        "x-implementation-status": "implemented",
+        "summary": "确认设备加载的 RAS 配置结果",
+        "description": "设备凭据决定目标设备。成功加载的版本与当前投递不一致时返回 409。",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigLoad"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "接受配置已写入设备、已被运行时加载或加载失败的回执。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "deliveryStatus": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "deliveryStatus"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/config-snapshots/{configRef}": {
+      "get": {
+        "operationId": "readDeviceConfigSnapshot",
+        "x-implementation-status": "implemented",
+        "summary": "读取仅对当前设备可用的配置快照",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "configRef",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取仅对当前设备可用的配置快照",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "配置校验值未改变",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/control-auth": {
+      "post": {
+        "operationId": "authenticateControlConnection",
+        "summary": "内部控制服务验证客户端连接身份",
+        "description": "只接受受信控制服务并再次验证凭据绑定的设备和项目。服务端不记录凭据。",
+        "security": [
+          {
+            "InternalControl": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "authorization": {
+                    "type": "string",
+                    "minLength": 1,
+                    "format": "password",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "clientId",
+                  "authorization"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "内部控制服务验证客户端连接身份",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "clientId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "user": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "clientId",
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/platform/reliability/clients/control-presence": {
+      "post": {
+        "operationId": "recordControlPresence",
+        "summary": "内部控制服务记录客户端连接状态",
+        "security": [
+          {
+            "InternalControl": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "connected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "clientId",
+                  "connected"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "内部控制服务记录客户端连接状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/clients/{clientId}/commands": {
+      "post": {
+        "operationId": "enqueueDeviceCommand",
+        "summary": "登记投递给指定设备的命令",
+        "description": "调用者须拥有该设备与命令类型的下发权限。相同幂等键与内容返回同一命令。投递代次由服务维护。",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "ProjectSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandEnvelope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "登记投递给指定设备的命令",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/clients/{clientId}/messages/{messageId}": {
+      "get": {
+        "operationId": "getDeviceCommandReceipt",
+        "summary": "查询设备消息状态",
+        "security": [
+          {
+            "ProjectBearer": []
+          },
+          {
+            "ProjectSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "messageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询设备消息状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "device-execution.openapi.json#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "DeviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "绑定到当前项目和设备的凭据。"
+      },
+      "InternalControl": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅用于受信的平台内部控制服务。"
+      }
+    },
+    "schemas": {
+      "HostInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "agentVersion": {
+            "type": "string"
+          },
+          "supervisor": {
+            "type": "string"
+          },
+          "machineId": {
+            "type": "string"
+          }
+        }
+      },
+      "ExecutionCapability": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "returnsTraceId": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "unavailableReason": {
+            "type": "string"
+          },
+          "skillSnapshotVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "multiTurn": {
+            "type": "boolean"
+          },
+          "sessionContinuation": {
+            "type": "boolean"
+          },
+          "conversationVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "version",
+          "returnsTraceId"
+        ]
+      },
+      "PlatformCapability": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "agentCatalog": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "unavailableReason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "models",
+                "ready"
+              ]
+            }
+          },
+          "skillDeployment": {
+            "type": "object",
+            "properties": {
+              "protocolVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "modes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "execution_origin",
+                    "framework_global"
+                  ]
+                }
+              },
+              "backup": {
+                "type": "string",
+                "enum": [
+                  "retained"
+                ]
+              },
+              "reload": {
+                "type": "string",
+                "enum": [
+                  "restart_required"
+                ]
+              }
+            },
+            "required": [
+              "protocolVersion",
+              "ready",
+              "modes"
+            ]
+          },
+          "runExperimentCase": {
+            "$ref": "#/components/schemas/ExecutionCapability"
+          },
+          "runBenchmarkCase": {
+            "$ref": "#/components/schemas/ExecutionCapability"
+          },
+          "parameterDefinitions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "enum"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "default": {},
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "type"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Capabilities": {
+        "type": "object",
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformCapability"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "components": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "executionProfiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "environment": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "executionBindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "benchmarks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "platforms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "profile": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "benchmarks",
+                "platforms",
+                "profile"
+              ]
+            }
+          },
+          "faultInjection": {
+            "type": "object",
+            "properties": {
+              "ready": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              },
+              "maxParallel": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "ready"
+            ]
+          }
+        },
+        "required": [
+          "platforms"
+        ]
+      },
+      "CapabilityReport": {
+        "type": "object",
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformCapability"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "components": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "executionProfiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "environment": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "executionBindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "benchmarks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "platforms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "profile": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "benchmarks",
+                "platforms",
+                "profile"
+              ]
+            }
+          },
+          "faultInjection": {
+            "type": "object",
+            "properties": {
+              "ready": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              },
+              "maxParallel": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "ready"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "reportedIp": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "platforms"
+        ]
+      },
+      "DeviceRegistration": {
+        "type": "object",
+        "properties": {
+          "installToken": {
+            "type": "string",
+            "minLength": 1,
+            "format": "password",
+            "writeOnly": true
+          },
+          "client": {
+            "$ref": "#/components/schemas/HostInfo"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "previousClientId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "installToken",
+          "client"
+        ]
+      },
+      "RegisteredDevice": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "user": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deviceCredential": {
+            "type": "string",
+            "format": "password",
+            "readOnly": true
+          },
+          "unboundPrevious": {
+            "type": "boolean"
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "control": {
+            "type": "object",
+            "nullable": true,
+            "description": "使用 Mock 时返回 null。",
+            "properties": {
+              "websocketUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "pollUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "heartbeatIntervalSeconds": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ackTimeoutSeconds": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "websocketUrl",
+              "pollUrl",
+              "heartbeatIntervalSeconds",
+              "ackTimeoutSeconds"
+            ]
+          }
+        },
+        "required": [
+          "clientId",
+          "user",
+          "deviceCredential",
+          "unboundPrevious",
+          "reused",
+          "control"
+        ]
+      },
+      "Heartbeat": {
+        "type": "object",
+        "properties": {
+          "agentVersion": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "degraded",
+              "offline"
+            ]
+          },
+          "service": {
+            "type": "object",
+            "properties": {
+              "health": {
+                "type": "string",
+                "enum": [
+                  "healthy",
+                  "degraded",
+                  "unknown"
+                ]
+              },
+              "supervisor": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "restartCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "health"
+            ]
+          }
+        }
+      },
+      "ConfigLoad": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "configVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "written",
+              "loaded",
+              "failed",
+              "version_mismatch"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "checksum": {
+            "type": "string"
+          },
+          "rasProcessId": {
+            "type": "string"
+          },
+          "loadedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+          }
+        },
+        "required": [
+          "platform",
+          "configVersion",
+          "status"
+        ]
+      },
+      "ConfigSnapshot": {
+        "type": "object",
+        "properties": {
+          "configRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "configVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "checksum": {
+            "type": "string",
+            "minLength": 1
+          },
+          "correlation": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "configRef",
+          "clientId",
+          "platform",
+          "scope",
+          "schemaVersion",
+          "configVersion",
+          "checksum",
+          "correlation",
+          "expiresAt",
+          "config"
+        ]
+      },
+      "CommandEnvelope": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "correlationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "messageId",
+          "type",
+          "version",
+          "correlationId",
+          "payload"
+        ]
+      }
+    }
+  }
+}

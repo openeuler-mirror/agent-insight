@@ -29,8 +29,16 @@ Visit `/trace`, import a supported JSON fixture, and open the returned root Trac
 
 Visit `/experiments/new` and select a dataset version and evaluator. For Trace scoring, associate at least one case with an indexed output Span. If an execution target is configured, select it to run the dataset inputs and score the resulting outputs. After saving, start the experiment from its detail page and read the status and case scores there.
 
-## Preserved frontend source
+## Interface language
 
-`migration/src/` preserves the previous frontend's page, component, hook, provider and locale sources. Its page files are deliberately outside Next's `src/app` router and outside the active TypeScript build. Old API handlers and callback server routes are excluded. These sources still describe the previous API and have not all been adapted to new contracts; their presence is not a claim that their pages run.
+Choose Chinese or English from the sign-in page or the main navigation. The browser keeps the selection across pages and reloads. The frontend also reads the language preference saved by the previous interface.
 
-The active app reuses the previous design tokens in `src/app/globals.css`, public assets, PageContainer, Button, Input, EmptyState, utilities and theme provider. New active code depends only on files owned by this package and its declared dependencies. Bring further pages and their required frontend helpers into the active tree together with their new REST contracts and verification.
+Edit existing UI copy in [zh.json](src/i18n/zh.json) and [en.json](src/i18n/en.json). Keep the same key and interpolation parameters (for example, {{count}}) in both files. The words can change independently of page components and API contracts. The dictionaries ship with the web build, so publish a new web build to deliver copy changes. Trace content, user-entered text and server-provided details are displayed as received.
+
+## Migration status
+
+The [page and REST coverage table](../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#页面迁移进度) tracks migrated pages, current operations, and legacy capabilities still to migrate. Specifications marked `contract-only` under [REST interfaces](../server/rest-interfaces) describe endpoints awaiting service wiring. Pages keep the platform's error and request identifiers when those endpoints return a coded failure.
+
+Benchmark environment preparation is available from the new experiment form. The experiment detail starts the run and links to the report and downloadable artifacts. Skill evaluation links to the trajectory workspace, which supports independent batches and experiment-backed batches. The Skill workbench exposes static and experiment evaluation, and Trace evidence includes Agent debugging and Skills analysis.
+
+Web unit tests live under `test/UT/apps/web/`, grouped by module. Run `npm test` from this package for the Web subset, or from the repository root for the full unit suite.

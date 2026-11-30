@@ -28,3 +28,5 @@ export const entityF1 = resultMetric('preset-text-entity-f1', ({ output, referen
     },
   };
 });
+
+export default entityF1;

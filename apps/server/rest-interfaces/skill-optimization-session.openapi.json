@@ -1,0 +1,1064 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight Skill 优化会话与计划 API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions": {
+      "post": {
+        "operationId": "createSkillOptimizationSession",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "以所选版本新建优化会话",
+        "x-legacy-operation": "POST /api/skill-opt/sessions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "已创建会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSession"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions/{id}": {
+      "get": {
+        "operationId": "getSkillOptimizationSession",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限由 Mock 静态质量修复生成的会话。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "查看优化会话、消息和草稿",
+        "x-legacy-operation": "GET /api/skill-opt/sessions/[id]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "优化会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "editSkillOptimizationSession",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "修改优化会话名称",
+        "x-legacy-operation": "PATCH /api/skill-opt/sessions/[id]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "优化会话",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameSession"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSkillOptimizationSession",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "删除优化会话、关联草稿和对话",
+        "x-legacy-operation": "DELETE /api/skill-opt/sessions/[id]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已删除"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/plan": {
+      "get": {
+        "operationId": "readSkillOptimizationPlan",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限由 Mock 静态质量修复生成的会话。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "查看归并计划及状态",
+        "x-legacy-operation": "GET /api/skill-opt/plan",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/PlanSession"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "计划及条目，未归并时为 null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "generateSkillOptimizationPlan",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "异步归并未解决优化点，已有处理中计划时复用",
+        "x-legacy-operation": "POST /api/skill-opt/plan",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "计划及条目，未归并时为 null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEnvelope"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已受理，按会话编号查询状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlan"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/plan/items/{id}": {
+      "patch": {
+        "operationId": "updateSkillOptimizationPlanItem",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "调整计划条目去向、状态或仲裁说明",
+        "x-legacy-operation": "PATCH /api/skill-opt/plan/items/[id]",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ItemId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新后的条目",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemChanges"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/chat": {
+      "post": {
+        "operationId": "chatSkillOptimization",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；由本地会话和反馈生成可审阅的模拟草稿。",
+        "summary": "执行当前优化会话的反馈或归并计划",
+        "x-legacy-operation": "POST /api/skill-opt/chat",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "事件模式为 text、done、cancelled 或 error。done 可携带草稿，error 返回标准错误码和编号。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-schema": {
+                  "$ref": "#/components/schemas/ChatEvent"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions/{id}/iterations": {
+      "post": {
+        "operationId": "saveSkillOptimizationDraft",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "将优化结果存为会话草稿",
+        "x-legacy-operation": "POST /api/skill-opt/sessions/[id]/iterations",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "已保存的草稿编号和可回标的优化点",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IterationEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Draft"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions/{id}/iterations/{draftNumber}/apply": {
+      "post": {
+        "operationId": "applySkillOptimizationDraft",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "采纳指定草稿，创建并激活 Skill 新版本",
+        "x-legacy-operation": "POST /api/skill-opt/sessions/[id]/iterations/[draftNumber]/apply",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/DraftNumber"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已激活版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-library/{name}/optimization-points/resolve": {
+      "patch": {
+        "operationId": "resolveSkillOptimizationPoints",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "优化会话、计划与草稿持久化。AI 对话使用已配置的模型，优化点读取固定版本的静态检查结果。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "标记此会话已完成的优化点",
+        "x-legacy-operation": "PATCH /api/skills/by-name/[name]/optimization-points/resolve",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本次更新的优化点数量",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedCount"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePoints"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "in": "path",
+        "name": "projectId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "SessionId": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "PlanSession": {
+        "in": "query",
+        "name": "sessionId",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "ItemId": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "DraftNumber": {
+        "in": "path",
+        "name": "draftNumber",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "SkillName": {
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "$ref": "./skill-library.openapi.json#/components/responses/Problem"
+      }
+    },
+    "schemas": {
+      "OptimizationSessionSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "updatedAt",
+          "skillName",
+          "baseVersion"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SessionEnvelope": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationSessionSummary"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "messages",
+                  "iterations"
+                ],
+                "properties": {
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "role",
+                        "content"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "agent"
+                          ]
+                        },
+                        "content": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "iterations": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Iteration"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "CreateSession": {
+        "type": "object",
+        "required": [
+          "skillName",
+          "baseVersion"
+        ],
+        "properties": {
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "RenameSession": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreatePlan": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "skillName",
+          "baseVersion"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlanEnvelope": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "plan": {
+            "type": "object",
+            "required": [
+              "id",
+              "status",
+              "items"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "draft",
+                  "failed",
+                  "confirmed",
+                  "applied"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlanItem"
+                }
+              },
+              "error": {
+                "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "PlanItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "rank",
+          "title",
+          "route",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "conflictNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetFile": {
+            "type": "string",
+            "nullable": true
+          },
+          "route": {
+            "type": "string",
+            "enum": [
+              "core",
+              "reference",
+              "backlog"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "dismissed",
+              "deferred",
+              "conflict",
+              "applied"
+            ]
+          }
+        }
+      },
+      "ItemEnvelope": {
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/PlanItem"
+          }
+        }
+      },
+      "ItemChanges": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "type": "string",
+            "enum": [
+              "core",
+              "reference",
+              "backlog"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "dismissed",
+              "deferred"
+            ]
+          },
+          "conflictResolution": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "ChatRequest": {
+        "type": "object",
+        "required": [
+          "threadId",
+          "skillName",
+          "baseVersion",
+          "userFeedback"
+        ],
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skillName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "userFeedback": {
+            "type": "string",
+            "maxLength": 8192,
+            "description": "Instructions for the optimization. Use an empty string to execute an existing plan without additional feedback."
+          },
+          "planId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChatEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "mode",
+              "payload"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "payload": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "draft": {
+                    "$ref": "#/components/schemas/Draft"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode",
+              "payload"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              },
+              "payload": {
+                "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+              }
+            }
+          }
+        ]
+      },
+      "Draft": {
+        "type": "object",
+        "required": [
+          "summary",
+          "files"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "resolvedIssueIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "appliedPlanItemIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Iteration": {
+        "type": "object",
+        "required": [
+          "draftNumber",
+          "summary",
+          "files"
+        ],
+        "properties": {
+          "draftNumber": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "resolvedIssueIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "appliedPlanItemIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "IterationEnvelope": {
+        "type": "object",
+        "required": [
+          "iteration"
+        ],
+        "properties": {
+          "iteration": {
+            "$ref": "#/components/schemas/Iteration"
+          }
+        }
+      },
+      "Publication": {
+        "type": "object",
+        "required": [
+          "skill",
+          "version"
+        ],
+        "properties": {
+          "skill": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "version": {
+            "type": "object",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "ResolvePoints": {
+        "type": "object",
+        "required": [
+          "ids",
+          "threadId"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResolvedCount": {
+        "type": "object",
+        "required": [
+          "resolvedCount"
+        ],
+        "properties": {
+          "resolvedCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

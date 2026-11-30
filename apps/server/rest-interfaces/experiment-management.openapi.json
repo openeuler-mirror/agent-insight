@@ -1,0 +1,1323 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 实验操作 API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getExperimentManagement",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验复用真实报告和指定评测集版本。示例实验仍由对应 Mock 提供。",
+        "summary": "读取实验用例及评分管理信息",
+        "responses": {
+          "200": {
+            "description": "读取实验用例及评分管理信息",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Management"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "description": "读取固定资产和历史状态；指定 caseId 时精确返回这个用例及其结果，不受列表分页限制。",
+        "x-native-scope": "wb-native-exp- 工作台实验支持真实结果查询、重命名、停止 Watch Mode、追加和补扫 Trace 等操作。"
+      },
+      "patch": {
+        "operationId": "updateExperimentMetadata",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验原生支持重命名。停止持续评测仅适用于 EVALUATION_WORKBENCH_MOCK=1 下的工作台模拟实验。",
+        "summary": "重命名实验或停止自动跟踪",
+        "responses": {
+          "200": {
+            "description": "重命名实验或停止自动跟踪",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "watchMode": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        }
+                      },
+                      "required": [
+                        "watchMode"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "watchMode": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
+                      }
+                    },
+                    "required": [
+                      "watchMode"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "x-native-scope": "wb-native-exp- 工作台实验支持真实结果查询、重命名、停止 Watch Mode、追加和补扫 Trace 等操作。"
+      },
+      "delete": {
+        "operationId": "deleteManagedExperiment",
+        "x-native-scope": "普通实验原子撤销活动执行租约并从列表移除。工作台和实验式轨迹按各自任务规则清理。",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1 或 EVALUATION_WORKBENCH_MOCK=1；仅删除调用者拥有的模拟实验。",
+        "summary": "删除实验",
+        "responses": {
+          "200": {
+            "description": "删除实验",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "cancellationPending": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "cancellationPending"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "等待取消活动任务后删除",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "cancellationPending": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "cancellationPending"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "先取消活动任务，保留清理所需的运行记录，完成后从实验列表移除。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/copies": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "copyExperimentAndStart",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验默认复用已保存的同版本评测计划并启动独立运行。工作台或 Benchmark 实验仍使用各自的联调实现。",
+        "summary": "以相同配置发起独立实验运行",
+        "responses": {
+          "202": {
+            "description": "以相同配置发起独立实验运行",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "runId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "runId"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "复制源实验创建时固定的评测集、评估器、运行参数、Trace 来源和已选用例。生成独立实验名称和运行编号，普通实验不传请求体。工作进程按原执行端及版本领取；Benchmark 执行环境按其合同准备。同一幂等键重放原实验副本编号与运行编号。",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "environment"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "environment": {
+                    "$ref": "./benchmark.openapi.json#/components/schemas/PreparationReference"
+                  }
+                },
+                "description": "需要准备执行环境时，引用同一源实验的成功检查结果。仅使用已有 Trace 的实验无需传入。"
+              }
+            }
+          }
+        },
+        "x-native-scope": "wb-native-exp- 工作台实验支持真实结果查询、重命名、停止 Watch Mode、追加和补扫 Trace 等操作。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/rescan": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "rescanExperimentTraces",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；使用调用者的工作台模拟实验；追加和补扫限已有 Trace 评分实验。",
+        "summary": "按实验配置补扫 Trace",
+        "responses": {
+          "200": {
+            "description": "按实验配置补扫 Trace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "added": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "reused": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "added",
+                    "reused"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "重新发现符合原实验约定的 Trace，已存在的记录复用，运行中返回 409。",
+        "x-native-scope": "普通 Trace 评分实验根据固定评测集的用例输入，从本人归档查找新 Trace。工作台使用其已保存的选择条件。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/cases": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "appendExperimentCases",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；使用调用者的工作台模拟实验；追加和补扫限已有 Trace 评分实验。",
+        "summary": "从已有 Trace 追加用例",
+        "responses": {
+          "201": {
+            "description": "从已有 Trace 追加用例",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "added": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "reused": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "evaluating": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "added",
+                    "reused",
+                    "evaluating"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cases": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AppendCase"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "cases"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "服务端按固定评测集版本校验 caseId 与 Trace 对应输入。评分从指定版本与 Span 读取实际输出。未传 referenceOutput 时沿用固定评测集参考答案，重放相同选择复用原用例。",
+        "x-native-scope": "普通 Trace 评分实验验证固定版本、Case 输入及 Trace 证据，已有结果保留。工作台同样支持向已有 Trace 评分实验追加。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/cases/{caseId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "caseId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteExperimentCase",
+        "x-native-scope": "普通和实验式轨迹实验支持删除未运行的用例及其关联评分。删除最后一条用例时移除实验。",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1；仅删除实验式轨迹 Mock 的用例。",
+        "summary": "从实验中移除用例",
+        "responses": {
+          "200": {
+            "description": "从实验中移除用例",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "experimentDeleted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deleted",
+                    "experimentDeleted"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "同时停止该用例后续工作并清理它的结果。移除最后一条用例时实验一并删除。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/cases/{caseId}/retry": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "caseId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "retryExperimentCase",
+        "x-native-scope": "普通实验结束后按原计划重试未评分项，或用原执行器版本重新执行用例。已取消的普通实验须新建运行。实验式轨迹支持重试失败或已取消的用例。工作台 A/B 使用固定的 Skill 版本和输入重新运行指定组。",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1；仅重试实验式轨迹 Mock 的用例。",
+        "summary": "按原配置重跑用例或重试失败评分",
+        "responses": {
+          "202": {
+            "description": "按原配置重跑用例或重试失败评分",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acceptance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "沿用已保存的评测计划与执行端版本。原实验仍在运行或没有可重试的评分时返回 409。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/results/{resultId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "resultId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "updateExperimentHumanScore",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验使用真实持久化。EVALUATION_EXPERIMENT_FEEDBACK_MOCK=1 时，工作台和实验式轨迹 Mock 可另行演示反馈。",
+        "summary": "设置或撤销人工修正",
+        "responses": {
+          "200": {
+            "description": "设置或撤销人工修正",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "humanScore": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "humanReason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      }
+                    },
+                    "required": [
+                      "humanScore",
+                      "humanReason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "humanScore": {
+                        "type": "number",
+                        "nullable": true,
+                        "enum": [
+                          null
+                        ]
+                      }
+                    },
+                    "required": [
+                      "humanScore"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "description": "仅修改已经评分的结果。机器分保留，人工分范围 0–100，保留一位小数。撤销时同时清理理由、作者和时间。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/results/{resultId}/retry": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "resultId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "retryExperimentResult",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；使用调用者的工作台模拟实验；追加和补扫限已有 Trace 评分实验。",
+        "summary": "重跑指定结果的评估器",
+        "responses": {
+          "202": {
+            "description": "重跑指定结果的评估器",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Acceptance"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "description": "使用已保存的输入、参考答案和原评估器版本重新评分。成功后仅替换指定机器评分并清理其人工调整。",
+        "x-native-scope": "普通 Trace 评分实验使用原输出和指定评估器重评。生成 Trace 的普通实验支持重跑用例。工作台实验使用原用例及评估器重评。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/comments": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listExperimentComments",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验使用真实持久化。EVALUATION_EXPERIMENT_FEEDBACK_MOCK=1 时，工作台和实验式轨迹 Mock 可另行演示反馈。",
+        "summary": "读取实验、用例或结果评论",
+        "responses": {
+          "200": {
+            "description": "读取实验、用例或结果评论",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Comment"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "resultId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "description": "省略两个参数读取实验级评论，指定一个参数只返回对应范围。"
+      },
+      "post": {
+        "operationId": "createExperimentComment",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验使用真实持久化。EVALUATION_EXPERIMENT_FEEDBACK_MOCK=1 时，工作台和实验式轨迹 Mock 可另行演示反馈。",
+        "summary": "发表指定范围评论",
+        "responses": {
+          "201": {
+            "description": "发表指定范围评论",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      }
+                    },
+                    "required": [
+                      "body"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "caseId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "body",
+                      "caseId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "resultId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "body",
+                      "resultId"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "description": "由会话识别作者，校验用例或结果归属，评论独立于评分。"
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/comments/{commentId}": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "experimentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "commentId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteExperimentComment",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "普通实验使用真实持久化。EVALUATION_EXPERIMENT_FEEDBACK_MOCK=1 时，工作台和实验式轨迹 Mock 可另行演示反馈。",
+        "summary": "删除本人评论",
+        "responses": {
+          "204": {
+            "description": "删除本人评论"
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Management": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "watchMode": {
+            "type": "boolean"
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaseRow"
+            }
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManagedResult"
+            }
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "watchMode",
+          "cases",
+          "results"
+        ]
+      },
+      "CaseRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "expectedOutput": {
+            "type": "string"
+          },
+          "actualOutput": {
+            "type": "string"
+          },
+          "comparisonSide": {
+            "type": "string",
+            "enum": ["a", "b"],
+            "description": "该用例结果所属的工作台 A/B 组。"
+          },
+          "comparisonVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "该组执行时固定的 Skill 版本。"
+          },
+          "comparisonCaseId": {
+            "type": "string",
+            "description": "A/B 两组共用的输入用例编号。"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "retry": {
+            "type": "object",
+            "description": "同一普通实验用例最近一次重试的当前状态。",
+            "required": ["id", "state"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "state": { "type": "string", "enum": ["queued", "running", "completed", "failed"] },
+              "error": { "$ref": "./evaluation.openapi.json#/components/schemas/ApiError" }
+            }
+          },
+          "traceRevision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "input",
+          "state"
+        ]
+      },
+      "ManagedResult": {
+        "allOf": [
+          {
+            "$ref": "./evaluation.openapi.json#/components/schemas/ExperimentCaseResult"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "humanScore": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "maximum": 100
+              },
+              "humanReason": {
+                "type": "string",
+                "nullable": true
+              },
+              "humanBy": {
+                "type": "string",
+                "nullable": true
+              },
+              "humanAt": {
+                "type": "string",
+                "nullable": true,
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "humanScore",
+              "humanReason",
+              "humanBy",
+              "humanAt"
+            ]
+          }
+        ]
+      },
+      "AppendCase": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "traceId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "spanId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+          },
+          "referenceOutput": {
+            "type": "string",
+            "maxLength": 200000
+          }
+        },
+        "required": [
+          "caseId",
+          "traceId",
+          "revision",
+          "spanId"
+        ],
+        "additionalProperties": false
+      },
+      "Acceptance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ]
+      },
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "author": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "canDelete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "body",
+          "author",
+          "createdAt",
+          "canDelete"
+        ]
+      }
+    }
+  },
+  "x-implementation-status": "contract-only"
+}

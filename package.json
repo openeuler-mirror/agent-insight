@@ -4,12 +4,14 @@
   "private": true,
   "scripts": {
     "check:types": "tsc -p tsconfig.contracts.json",
-    "test": "tsx --test test/UT/**/*.test.ts",
+    "test": "tsx --test \"test/UT/**/*.test.ts\"",
     "observation:migrate": "tsx apps/server/src/bootstrap/migrate-observation.ts",
     "observation:start": "tsx apps/server/src/bootstrap/http.ts"
   },
   "dependencies": {
-    "pg": "8.22.0"
+    "pdfjs-dist": "5.4.624",
+    "pg": "8.22.0",
+    "protobufjs": "8.8.1"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

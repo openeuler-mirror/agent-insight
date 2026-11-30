@@ -1,0 +1,757 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 模型配置与单价 API",
+    "version": "0.1.0",
+    "description": "模型注册、连通性测试、联网搜索和模型单价的前端契约。"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    },
+    {
+      "AccountSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/evaluation/settings": {
+      "get": {
+        "operationId": "getProjectModelSettings",
+        "description": "依项目及已认证调用者读取模型注册和搜索配置摘要。返回凭据配置状态，服务端保管密钥、认证请求头和连接配置。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "模型注册和搜索配置摘要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateProjectModelSettings",
+        "summary": "注册、编辑、移除模型，设置默认模型或修改联网搜索",
+        "description": "按操作只写对应配置。账号从会话解析。读取和写入响应只提供凭据是否存在，不返回服务地址、密钥或请求头。删除默认模型时选取首个可用的已保存模型，没有剩余模型时返回 null。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelSettingsChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的设置摘要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/platform/modelconfig/pricing": {
+      "get": {
+        "operationId": "getPlatformModelPricing",
+        "description": "读取平台模型单价和调用者有权查看的已观测模型。单价用于成本计算。",
+        "responses": {
+          "200": {
+            "description": "内置、自定义单价和模型匹配状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPricing"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePlatformModelPricing",
+        "summary": "管理员批量替换自定义模型单价",
+        "description": "内置单价保留。模型匹配规则均须唯一，货币单位沿用平台读接口。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateModelPrices"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新成功及自定义条数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/settings/test": {
+      "post": {
+        "operationId": "testProjectModelConnection",
+        "summary": "测试已保存的模型或表单中的连接参数",
+        "description": "仅从认证账号的项目配置查找 configId。表单传的参数覆盖已保存值，当目标地址、供应商和协议均保持一致时，省略密钥和请求头则沿用存量。目标变化时只使用新请求提供的凭据。错误响应不含密钥、请求头值或原始上游响应。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestModelConnection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "连通并返回计时",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelConnectionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "AccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session",
+        "description": "已登录的账号会话。服务端验证账号属于请求的部署范围。"
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "分类错误及日志定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModelSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configs",
+          "activeConfigId",
+          "searchProvider",
+          "searchCredentialConfigured"
+        ],
+        "properties": {
+          "configs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelSummary"
+            }
+          },
+          "activeConfigId": {
+            "type": "string",
+            "nullable": true
+          },
+          "searchProvider": {
+            "type": "string",
+            "enum": [
+              "none",
+              "tavily"
+            ]
+          },
+          "searchCredentialConfigured": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModelSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "credentialConfigured"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "credentialConfigured": {
+            "type": "boolean",
+            "description": "已保存凭据。连通性由单独的连接测试提供。"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai-compatible",
+              "anthropic"
+            ]
+          },
+          "testTimeoutMs": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 300000
+          }
+        }
+      },
+      "ModelPricing": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "builtin",
+          "custom",
+          "observed",
+          "isAdmin"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "builtin": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPrice"
+            }
+          },
+          "custom": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPrice"
+            }
+          },
+          "observed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedModel"
+            }
+          },
+          "isAdmin": {
+            "type": "boolean",
+            "description": "当前认证调用者可管理平台单价。"
+          }
+        }
+      },
+      "ModelPrice": {
+        "type": "object",
+        "required": [
+          "key",
+          "inputTokenPrice",
+          "outputTokenPrice",
+          "cacheReadInputTokenPrice",
+          "cacheCreationInputTokenPrice",
+          "contextWindow"
+        ],
+        "description": "各项单价按百万 Token 计价，上下文窗口用 Token 数表示。",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "模型名或模型名前缀"
+          },
+          "inputTokenPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "outputTokenPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cacheReadInputTokenPrice": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "cacheCreationInputTokenPrice": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          }
+        }
+      },
+      "ObservedModel": {
+        "type": "object",
+        "required": [
+          "model",
+          "hasPricing",
+          "source"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "hasPricing": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "default",
+              "custom",
+              null
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ModelConnectionInput": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai-compatible",
+              "anthropic"
+            ]
+          },
+          "testTimeoutMs": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 300000
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://",
+            "maxLength": 2000,
+            "description": "HTTP(S) 服务地址。原供应商编辑时省略沿用，创建或更换供应商时省略使用供应商默认值。禁止 URL 中的用户名、密码或片段。"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "只写。省略保留现有凭据，null 清除，文本设置或替换。"
+          },
+          "headers": {
+            "type": "object",
+            "writeOnly": true,
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\r\\n]+$"
+            },
+            "description": "只写。省略保留现有请求头，null 清除，对象整体替换。服务器验证请求头名称并拒绝传输层保留字段及重复名称。"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "provider",
+          "model",
+          "protocol",
+          "testTimeoutMs"
+        ]
+      },
+      "ModelRegistration": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai-compatible",
+              "anthropic"
+            ]
+          },
+          "testTimeoutMs": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 300000
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://",
+            "maxLength": 2000,
+            "description": "HTTP(S) 服务地址。原供应商编辑时省略沿用，创建或更换供应商时省略使用供应商默认值。禁止 URL 中的用户名、密码或片段。"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "只写。省略保留现有凭据，null 清除，文本设置或替换。"
+          },
+          "headers": {
+            "type": "object",
+            "writeOnly": true,
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\r\\n]+$"
+            },
+            "description": "只写。省略保留现有请求头，null 清除，对象整体替换。服务器验证请求头名称并拒绝传输层保留字段及重复名称。"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "provider",
+          "model",
+          "protocol",
+          "testTimeoutMs"
+        ]
+      },
+      "ModelSettingsChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "saveModel"
+                ]
+              },
+              "configId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "config": {
+                "$ref": "#/components/schemas/ModelRegistration"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "config"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "activateModel",
+                  "deleteModel"
+                ]
+              },
+              "configId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "configId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "setSearch"
+                ]
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "tavily"
+                ]
+              },
+              "apiKey": {
+                "type": "string",
+                "writeOnly": true,
+                "nullable": true,
+                "minLength": 1,
+                "maxLength": 16384,
+                "description": "只写。省略保留现有凭据，null 清除，文本设置或替换。"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "provider"
+            ]
+          }
+        ]
+      },
+      "TestModelConnection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "configId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "configId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "config": {
+                "$ref": "#/components/schemas/ModelConnectionInput"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "config"
+            ]
+          }
+        ]
+      },
+      "ModelConnectionResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 300000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "success",
+          "elapsedMs",
+          "timeoutMs"
+        ]
+      },
+      "ModelPriceInput": {
+        "type": "object",
+        "properties": {
+          "inputTokenPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "outputTokenPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cacheReadInputTokenPrice": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "cacheCreationInputTokenPrice": {
+            "type": "number",
+            "minimum": 0,
+            "nullable": true
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "inputTokenPrice",
+          "outputTokenPrice"
+        ]
+      },
+      "UpdateModelPrices": {
+        "type": "object",
+        "properties": {
+          "custom": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelPriceInput"
+            },
+            "description": "以模型匹配规则为键的完整自定义单价集。空对象清除自定义项。"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "custom"
+        ]
+      }
+    }
+  }
+}

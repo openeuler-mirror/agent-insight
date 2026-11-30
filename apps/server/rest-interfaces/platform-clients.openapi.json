@@ -1,0 +1,957 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Agent Insight 客户端管理 API",
+    "version": "0.1.0"
+  },
+  "x-implementation-status": "implemented",
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    },
+    {
+      "AccountSession": []
+    }
+  ],
+  "paths": {
+    "/v1/platform/reliability/clients": {
+      "get": {
+        "operationId": "listPlatformClients",
+        "summary": "查询调用者有权查看的客户端",
+        "description": "根据已验证身份确定可见范围，按最近上报时间降序排列，同时间按客户端编号排序。",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "description": "按客户端名称或主机名搜索",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "按在线状态筛选",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "online",
+                "offline",
+                "unbound"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "页码从 1 开始",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "每页条数",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "客户端分页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/reliability/config-schemas/{platform}": {
+      "get": {
+        "operationId": "getClientRasSchema",
+        "x-implementation-status": "implemented",
+        "summary": "读取平台内置 RAS 配置 Schema",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasPlatform"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "可编辑字段、分组和平台默认值",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasSchema"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/reliability/clients/{clientId}/config": {
+      "parameters": [
+        {
+          "name": "clientId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "name": "platform",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/RasPlatform"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getClientRasConfig",
+        "x-implementation-status": "implemented",
+        "summary": "读取客户端当前生效配置及投递状态",
+        "responses": {
+          "200": {
+            "description": "配置、来源和同步状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveClientRasConfig",
+        "x-implementation-status": "implemented",
+        "summary": "保存客户端的平台覆盖设置",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRasConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已保存，或已保存且通知失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasConfigMutation"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已保存并提交设备同步",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasConfigMutation"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "配置已更新，请重新读取最新版本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "resetClientRasConfig",
+        "x-implementation-status": "implemented",
+        "summary": "移除平台配置覆盖并恢复默认",
+        "parameters": [
+          {
+            "name": "expectedRevision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "从当前配置读取的修订号。"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "指定时只清除一个字段的覆盖。"
+          },
+          {
+            "name": "sync",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已删除指定覆盖",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasConfigMutation"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "已移除覆盖并提交设备同步",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasConfigMutation"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "配置已更新，请重新读取最新版本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/platform/reliability/clients/{clientId}/config/sync": {
+      "post": {
+        "operationId": "syncClientRasConfig",
+        "x-implementation-status": "implemented",
+        "summary": "通知设备同步已保存的平台配置",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RasPlatform"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RasSyncRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已提交同步，实际状态可从配置接口读取。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RasSyncResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "AccountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session",
+        "description": "已登录的账号会话。服务端验证账号属于请求的部署范围。"
+      }
+    },
+    "schemas": {
+      "ClientPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Client"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Client": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "hostname",
+          "status",
+          "lastSeenAt",
+          "platforms"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "online",
+              "offline",
+              "unbound"
+            ]
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "agentVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "legacy": {
+            "type": "boolean"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "error_id",
+          "request_id",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RasPlatform": {
+        "type": "string",
+        "enum": [
+          "opencode",
+          "openjiuwen",
+          "xiaoo"
+        ]
+      },
+      "RasScalar": {
+        "description": "配置字段支持布尔、数字、文本和空值。",
+        "oneOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string",
+            "nullable": true
+          }
+        ]
+      },
+      "RasField": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "enum"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "http-url"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labelZh": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "label",
+          "type"
+        ]
+      },
+      "RasSection": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabledField": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RasField"
+            }
+          },
+          "titleZh": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "title",
+          "fields"
+        ]
+      },
+      "RasSchema": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/RasPlatform"
+          },
+          "schemaVersion": {
+            "type": "string"
+          },
+          "configVersion": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "defaults": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RasScalar"
+            }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RasSection"
+            }
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "platform",
+          "configVersion",
+          "title",
+          "defaults",
+          "sections"
+        ]
+      },
+      "RasDeliveryError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "RasDelivery": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "sync_pending",
+              "sync_notified",
+              "pulling",
+              "written",
+              "ras_loaded",
+              "notify_failed",
+              "pull_failed",
+              "write_failed",
+              "load_failed",
+              "version_mismatch"
+            ]
+          },
+          "configRef": {
+            "type": "string",
+            "nullable": true
+          },
+          "configVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "checksum": {
+            "type": "string",
+            "nullable": true
+          },
+          "commandId": {
+            "type": "string",
+            "nullable": true
+          },
+          "deliveryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "pulledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "writtenAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "loadedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "error": {
+            "type": "object",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RasDeliveryError"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ]
+      },
+      "RasConfig": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/RasPlatform"
+          },
+          "schemaVersion": {
+            "type": "string"
+          },
+          "builtinConfigVersion": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "overrideDiff": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RasScalar"
+            }
+          },
+          "effectiveConfig": {
+            "type": "object",
+            "description": "按字段路径展开为嵌套对象。",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/RasScalar"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              ]
+            }
+          },
+          "fieldSources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "builtin",
+                "client_override"
+              ]
+            }
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/RasDelivery"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "clientId",
+          "platform",
+          "revision",
+          "effectiveConfig",
+          "fieldSources",
+          "delivery"
+        ]
+      },
+      "SaveRasConfig": {
+        "type": "object",
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "读取到的修订号。保存前若已有更新，返回 409。"
+          },
+          "overrideDiff": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RasScalar"
+            },
+            "description": "按内置 Schema 允许的扁平字段，提交全部覆盖值。"
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "保存后发布配置并通知设备。"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "expectedRevision",
+          "overrideDiff",
+          "sync"
+        ]
+      },
+      "RasConfigMutation": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "sync_pending",
+              "sync_notified",
+              "pulling",
+              "written",
+              "ras_loaded",
+              "notify_failed",
+              "pull_failed",
+              "write_failed",
+              "load_failed",
+              "version_mismatch"
+            ]
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "configRef": {
+            "type": "string"
+          },
+          "configVersion": {
+            "type": "string"
+          },
+          "checksum": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": "string",
+            "nullable": true
+          },
+          "deliveryId": {
+            "type": "string"
+          },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "error": {
+                "$ref": "#/components/schemas/RasDeliveryError"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "error"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "status"
+        ]
+      },
+      "RasSyncRequest": {
+        "type": "object",
+        "properties": {
+          "configRef": {
+            "type": "string",
+            "description": "同步属于该客户端与平台的指定快照。省略时取当前已保存配置。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RasSyncResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "sync_pending",
+              "sync_notified",
+              "pulling",
+              "written",
+              "ras_loaded",
+              "notify_failed",
+              "pull_failed",
+              "write_failed",
+              "load_failed",
+              "version_mismatch"
+            ]
+          },
+          "deliveryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "commandId": {
+            "type": "string",
+            "nullable": true
+          },
+          "configRef": {
+            "type": "string"
+          },
+          "configVersion": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ]
+      }
+    }
+  }
+}

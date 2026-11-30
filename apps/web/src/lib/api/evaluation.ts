@@ -1,7 +1,11 @@
+import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError } from './observation';
 import type { ApiError } from './observation';
+import type { DeviceSelection } from './evaluation-requests';
+import type { BenchmarkDataset, BenchmarkPlan } from './benchmark';
 
-type DatasetKind = 'ideal_output' | 'trajectory';
+type WritableDatasetKind = 'ideal_output' | 'trajectory' | 'reliability';
+type DatasetKind = WritableDatasetKind | 'benchmark';
 
 export interface DatasetSummary {
   id: string;
@@ -13,6 +17,10 @@ export interface DatasetSummary {
   targetSkill: string;
   tags: string[];
   datasetKind: DatasetKind;
+  readOnly?: boolean;
+  benchmark?: BenchmarkDataset;
+  generationSource?: 'manual' | 'trace';
+  generationStatus?: 'generating' | 'failed' | 'published';
   caseCount: number;
   createdAt: string;
   updatedAt: string;
@@ -23,6 +31,7 @@ export interface DatasetVersion extends DatasetSummary {
   cases: {
     id: string;
     input: string;
+    externalCaseId?: string;
     expectedOutput: string;
     evaluationFocus: string;
     tags: string[];
@@ -37,7 +46,7 @@ export interface DatasetDraft {
   targetAgent?: string;
   targetSkill?: string;
   tags?: string[];
-  datasetKind?: DatasetKind;
+  datasetKind?: WritableDatasetKind;
   fields?: unknown[];
   cases?: unknown[];
 }
@@ -65,10 +74,11 @@ interface ExperimentPlanBase {
   evaluators: EvaluatorRef[];
 }
 
-export type ExperimentPlan = ExperimentPlanBase & (
+export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | { mode: 'score_only'; evidence: ExperimentEvidence[] }
   | { mode: 'execute_then_score'; executionTarget: string }
-);
+  | { mode: 'device_execute_then_score'; executionTarget: string; deviceSelection: DeviceSelection }
+));
 
 export interface ExperimentDraft {
   name: string;
@@ -96,6 +106,7 @@ interface ExperimentResultBase {
   caseId: string;
   evaluator: EvaluatorRef;
   evidence?: Record<string, unknown>;
+  traceId?: string;
 }
 
 export type ExperimentResult = ExperimentResultBase & (
@@ -121,7 +132,7 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
       response = await transport(path, { ...init, credentials: 'same-origin', cache: 'no-store' });
     } catch (error) {
       if (init.signal?.aborted) throw error;
-      throw new Error('连接服务失败，请检查网络后重试。 · WEB_NETWORK_UNAVAILABLE');
+      throw createUiError("web.errors.evaluation.networkUnavailable", "WEB_NETWORK_UNAVAILABLE");
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -130,9 +141,9 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
           typeof details.request_id === 'string' && typeof details.message === 'string') {
         throw new ApiRequestError(response.status, details as ApiError);
       }
-      throw new Error(`评测服务请求失败（HTTP ${response.status}）。 · WEB_API_RESPONSE_ERROR`);
+      throw createUiError("web.errors.evaluation.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
     }
-    if (!body || typeof body !== 'object') throw new Error('无法读取评测数据。 · WEB_API_RESPONSE_ERROR');
+    if (!body || typeof body !== 'object') throw createUiError("web.errors.evaluation.apiResponseError.3", "WEB_API_RESPONSE_ERROR");
     return body as T;
   }
 
@@ -185,6 +196,12 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
       return request<DatasetVersion>(base(projectId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
         body: JSON.stringify(draft), signal,
+      });
+    },
+    importDataset(projectId: string, file: File, key: string, signal?: AbortSignal) {
+      return request<DatasetVersion>(base(projectId), {
+        method: 'POST', headers: { 'Content-Type': 'application/x-ndjson', 'Idempotency-Key': key },
+        body: file, signal,
       });
     },
     replace(projectId: string, id: string, revision: string, draft: DatasetDraft, key: string, signal?: AbortSignal) {

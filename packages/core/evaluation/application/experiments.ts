@@ -1,82 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { AppError, ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ErrorCategory } from '../../foundation/common/errors/error-code';
-import { ApplicationError } from '../../foundation/common/errors/runtime';
+import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DatasetService } from '../dataset-service';
-import type { EvaluatorRegistry, EvaluationValue, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection, ExperimentCase, ExperimentDraft, ExperimentService, FrozenExperimentPlan } from '../experiment-service';
+import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationValue } from '../evaluation-service';
+import type { CaseResult, CaseTraceSelection, ExperimentCase, ExperimentDeviceSelection, ExperimentDraft, ExperimentExecutor, ExperimentService, FrozenExperimentPlan } from '../experiment-service';
 import type { ExperimentRecords } from './experiment-records';
+import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft } from '../experiment-input';
 
-const caseLimit = 100;
-const evaluatorLimit = 3;
-const traceIdPattern = /^[0-9a-f]{32}$/;
-const revisionPattern = /^[0-9a-f]{64}$/;
-const datasetRevision = /^[1-9][0-9]{0,18}$/;
-const digestPattern = /^sha256:[0-9a-f]{64}$/;
-const evaluatorPart = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-
-export function experimentError(code: string, category: ErrorCategory, safeMessage: string, retryable = false, cause?: unknown): AppError {
-  return new ApplicationError({ code, category, safeMessage, retryable }, { cause });
-}
-
-const invalid = () => experimentError('EXPERIMENT_INVALID_PLAN', 'invalid-input', '请检查实验名称、数据版本、评估器和用例映射。');
 const missing = () => experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
-
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
-  return value as Record<string, unknown>;
-}
-
-function match(value: unknown, pattern: RegExp): string {
-  if (typeof value !== 'string' || !pattern.test(value)) throw invalid();
-  return value;
-}
-
-export function parseExperimentDraft(value: unknown): ExperimentDraft {
-  const body = object(value);
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
-  if (!name || name.length > 100 || name.includes('\0')) throw invalid();
-  const plan = object(body.plan);
-  const dataset = object(plan.dataset);
-  const assets = {
-    dataset: {
-      id: match(dataset.id, idPattern), revision: match(dataset.revision, datasetRevision), digest: match(dataset.digest, digestPattern),
-    },
-    evaluators: [] as { key: string; version: string }[],
-  };
-  if (!Array.isArray(plan.evaluators) || !plan.evaluators.length || plan.evaluators.length > evaluatorLimit) throw invalid();
-  const selected = new Set<string>();
-  for (const item of plan.evaluators) {
-    const evaluator = object(item);
-    const key = match(evaluator.key, evaluatorPart);
-    const version = match(evaluator.version, evaluatorPart);
-    const id = `${key}@${version}`;
-    if (selected.has(id)) throw invalid();
-    selected.add(id);
-    assets.evaluators.push({ key, version });
-  }
-  if (plan.mode === 'execute_then_score') {
-    return { name, plan: { ...assets, mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart) } };
-  }
-  if (plan.mode !== 'score_only' || !Array.isArray(plan.evidence) || !plan.evidence.length || plan.evidence.length > caseLimit) throw invalid();
-  const caseIds = new Set<string>();
-  const evidence: CaseTraceSelection[] = plan.evidence.map(item => {
-    const selection = object(item);
-    const caseId = match(selection.caseId, /^[^\u0000-\u001f]{1,128}$/);
-    if (caseIds.has(caseId)) throw invalid();
-    caseIds.add(caseId);
-    return {
-      caseId, traceId: match(selection.traceId, traceIdPattern), revision: match(selection.revision, revisionPattern),
-      spanId: match(selection.spanId, /^[0-9a-f]{16}$/),
-    };
-  });
-  return { name, plan: { ...assets, mode: plan.mode, evidence } };
-}
 
 export interface ExperimentEvidence {
   readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision'>, key: string):
@@ -88,10 +21,16 @@ interface Dependencies {
   datasets: DatasetService;
   evaluators: EvaluatorRegistry;
   evidence: ExperimentEvidence;
-  runtime?: AgentRuntimeProvider;
+  runtimes: readonly ExperimentExecutor[];
+  listDeviceExecutionTargets?: ExperimentService['listDeviceExecutionTargets'];
   reporter: ErrorReporter;
   instanceId: string;
   leaseMs: number;
+}
+
+function defaultExperimentName(now: Date) {
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `Agent 评测 ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
 function checkKey(key: string) {
@@ -104,20 +43,43 @@ const noTrajectory = {
   },
 };
 
-export function createExperimentService({ records, datasets, evaluators, evidence, runtime, reporter, instanceId, leaseMs }: Dependencies):
-  ExperimentService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
-  function getEvaluators(plan: FrozenExperimentPlan | ExperimentDraft['plan']) {
-    return plan.evaluators.map(ref => {
-      const evaluator = evaluators.get(ref);
-      if (!evaluator || evaluator.required.includes('trajectory')) {
-        throw experimentError('EXPERIMENT_EVALUATOR_UNAVAILABLE', 'invalid-input', '指定的结果评估器版本未注册。');
-      }
-      return evaluator;
-    });
-  }
+export function getExperimentEvaluators(evaluators: EvaluatorRegistry, refs: readonly EvaluatorRef[]) {
+  return refs.map(ref => {
+    const evaluator = evaluators.get(ref);
+    if (!evaluator || evaluator.required.includes('trajectory')) {
+      throw experimentError('EXPERIMENT_EVALUATOR_UNAVAILABLE', 'invalid-input', '指定的结果评估器版本未注册。');
+    }
+    return evaluator;
+  });
+}
 
+export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
+  scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection): Promise<CaseResult[]> {
+  context.signal?.throwIfAborted();
+  let output: EvaluationValue | undefined = item.output;
+  let traceId = item.traceId;
+  if (runtime) {
+    const executed = await runtime.executeCase(context, { runId, caseId: item.id, prompt: item.input, timeoutMs: 120_000, deviceSelection });
+    output = executed.text;
+    traceId = executed.traceId;
+  }
+  const results: CaseResult[] = [];
+  for (const evaluator of scorers) {
+    context.signal?.throwIfAborted();
+    const result = await evaluator.evaluate(context, { caseId: item.id, output, reference: item.reference }, noTrajectory);
+    results.push({ ...result, traceId });
+  }
+  return results;
+}
+
+export function createExperimentService({
+  records, datasets, evaluators, evidence, runtimes, listDeviceExecutionTargets = async () => ({ agents: [] }),
+  reporter, instanceId, leaseMs,
+}: Dependencies):
+  ExperimentService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   function getRuntime(target: string, version?: string) {
-    if (!runtime || runtime.key !== target || (version !== undefined && runtime.version !== version)) {
+    const runtime = runtimes.find(candidate => candidate.key === target && (version === undefined || version === candidate.version));
+    if (!runtime) {
       throw experimentError('EXPERIMENT_RUNTIME_UNAVAILABLE', 'unavailable', '该实验执行端或版本当前未配置。');
     }
     return runtime;
@@ -129,10 +91,22 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
     if (dataset.digest !== plan.dataset.digest) {
       throw experimentError('EXPERIMENT_DATASET_CHANGED', 'conflict', '评测集摘要与指定版本不一致。');
     }
-    getEvaluators(plan);
-    if (plan.mode === 'execute_then_score') {
+    getExperimentEvaluators(evaluators, plan.evaluators);
+    if (plan.mode !== 'score_only') {
       const provider = getRuntime(plan.executionTarget);
-      if (!dataset.cases.length || dataset.cases.length > caseLimit) throw invalid();
+      if (plan.mode === 'device_execute_then_score') {
+        const { clientId, platform, agent, model } = plan.deviceSelection;
+        const { agents } = await listDeviceExecutionTargets(context);
+        const target = agents.flatMap(entry => entry.targets).find(item => item.targetKey === plan.executionTarget &&
+          item.clientId === clientId && item.platform === platform && item.agent === agent);
+        if (!target?.supportsGenericTrace || (dataset.datasetKind === 'reliability' && !target.supportsFaultInjection) ||
+            (model && !target.models.some(item => item.id === model))) {
+          throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
+        }
+      } else if (provider.requiresDeviceSelection) {
+        throw invalidExperimentPlan();
+      }
+      if (!dataset.cases.length || dataset.cases.length > maxExperimentCases) throw invalidExperimentPlan();
       return {
         ...plan, runtimeVersion: provider.version,
         cases: dataset.cases.map(item => ({ id: item.id, input: item.input, reference: item.expectedOutput })),
@@ -141,7 +115,7 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
     const byCaseId = new Map(dataset.cases.map(item => [item.id, item]));
     const groups = new Map<string, CaseTraceSelection[]>();
     for (const selection of plan.evidence) {
-      if (!byCaseId.has(selection.caseId)) throw invalid();
+      if (!byCaseId.has(selection.caseId)) throw invalidExperimentPlan();
       const snapshotKey = 'experiment:' + hash(JSON.stringify([key, selection.traceId, selection.revision]));
       const group = groups.get(snapshotKey);
       if (group) group.push(selection);
@@ -151,13 +125,13 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
     let storedBytes = 0;
     for (const [snapshotKey, selections] of groups) {
       const snapshot = await evidence.readOutputs(context, selections[0], snapshotKey);
-      for (const { caseId, spanId } of selections) {
+      for (const { caseId, spanId, traceId } of selections) {
         const item = byCaseId.get(caseId)!;
         const output = snapshot.outputs.get(spanId);
         if (output === undefined || output === null) {
           throw experimentError('EXPERIMENT_TRACE_OUTPUT_MISSING', 'invalid-input', '所选 Span 没有可评分的输出。');
         }
-        const pinned = { id: item.id, input: item.input, reference: item.expectedOutput, output, artifact: snapshot.artifact };
+        const pinned = { id: item.id, input: item.input, reference: item.expectedOutput, output, artifact: snapshot.artifact, traceId };
         storedBytes += Buffer.byteLength(JSON.stringify(pinned));
         if (storedBytes > 4 * 1024 ** 2) {
           throw experimentError('EXPERIMENT_PLAN_TOO_LARGE', 'payload-too-large', '固定后的实验数据超过大小限制。');
@@ -168,18 +142,13 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
     return { ...plan, cases: plan.evidence.map(({ caseId }) => pinnedCases.get(caseId)!) };
   }
 
-  async function run(context: WorkspaceContext, plan: FrozenExperimentPlan): Promise<EvaluatorResult[]> {
-    const scorers = getEvaluators(plan);
-    const provider = plan.mode === 'execute_then_score' ? getRuntime(plan.executionTarget, plan.runtimeVersion) : undefined;
-    const results: EvaluatorResult[] = [];
+  async function run(context: WorkspaceContext, runId: string, plan: FrozenExperimentPlan): Promise<CaseResult[]> {
+    const scorers = getExperimentEvaluators(evaluators, plan.evaluators);
+    const provider = plan.mode !== 'score_only' ? getRuntime(plan.executionTarget, plan.runtimeVersion) : undefined;
+    const selection = plan.mode === 'device_execute_then_score' ? plan.deviceSelection : undefined;
+    const results: CaseResult[] = [];
     for (const item of plan.cases) {
-      context.signal?.throwIfAborted();
-      let output: EvaluationValue | undefined = item.output;
-      if (provider) output = (await provider.run(context, { agentKey: provider.key, prompt: item.input, timeoutMs: 120_000 })).text;
-      for (const evaluator of scorers) {
-        context.signal?.throwIfAborted();
-        results.push(await evaluator.evaluate(context, { caseId: item.id, output, reference: item.reference }, noTrajectory));
-      }
+      results.push(...await evaluateExperimentCase(context, runId, item, scorers, provider, selection));
     }
     return results;
   }
@@ -206,25 +175,41 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
     },
     async start(context, id, key) {
       checkKey(key);
-      if (!idPattern.test(id)) throw missing();
+      if (!isOrdinaryExperimentId(id)) throw missing();
       return records.start(context, id, { runId: randomUUID(), key });
     },
+    async copyAndStart(context, id, key) {
+      checkKey(key);
+      if (key.length > 128) throw experimentError('EXPERIMENT_INVALID_KEY', 'invalid-input', '请提供有效的 Idempotency-Key。');
+      if (!isOrdinaryExperimentId(id)) throw missing();
+      const now = new Date();
+      return records.copyAndStart(context, id, {
+        copyId: randomUUID(), name: defaultExperimentName(now), createdAt: now.toISOString(),
+        runId: randomUUID(), key, requestDigest: hash(JSON.stringify(['copy', id])),
+      });
+    },
     async report(context, id) {
-      const report = idPattern.test(id) ? await records.report(context, id) : undefined;
+      const report = isOrdinaryExperimentId(id) ? await records.report(context, id) : undefined;
       if (!report) throw missing();
       return report;
     },
+    async rename(context, id, name) {
+      const renamed = isOrdinaryExperimentId(id) ? await records.rename(context, id, experimentName(name)) : undefined;
+      if (!renamed) throw missing();
+      return renamed;
+    },
     async cancel(context, id) {
-      const report = idPattern.test(id) ? await records.cancel(context, id) : undefined;
+      const report = isOrdinaryExperimentId(id) ? await records.cancel(context, id) : undefined;
       if (!report) throw missing();
       return report;
     },
     listExecutionTargets() {
-      return runtime ? [{ key: runtime.key, version: runtime.version }] : [];
+      return runtimes.filter(runtime => !runtime.requiresDeviceSelection).map(({ key, version }) => ({ key, version }));
     },
+    listDeviceExecutionTargets,
     async workOnce(context) {
       const lease = randomUUID();
-      const claimed = await records.claim(context, lease, leaseMs, runtime);
+      const claimed = await records.claim(context, lease, leaseMs, runtimes);
       if (!claimed) return false;
       const { jobId, plan } = claimed;
       const controller = new AbortController();
@@ -236,9 +221,9 @@ export function createExperimentService({ records, datasets, evaluators, evidenc
           if (!active) controller.abort();
         }).catch(() => controller.abort()).finally(() => { renewing = undefined; });
       }, Math.max(1, Math.floor(leaseMs / 3)));
-      let outcome: { results: EvaluatorResult[]; errorId?: string; errorCode?: string };
+      let outcome: { results: CaseResult[]; errorId?: string; errorCode?: string };
       try {
-        outcome = { results: await run({ ...context, signal }, plan) };
+        outcome = { results: await run({ ...context, signal }, jobId, plan) };
       } catch (error) {
         if (signal.aborted) return true;
         const { response } = reporter.capture(error, { requestId: context.requestId, module: 'evaluation', instanceId, jobId });

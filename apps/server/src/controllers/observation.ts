@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { observationError } from '../../../../packages/core/observation/application/observation';
+import { observationError } from '../../../../packages/core/observation/observation-errors';
 import type { ObservationService } from '../../../../packages/core/observation/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
+import { readOtlpPayload } from '../http/otlp-json';
 
 type Options = { authorize: ProjectRequest; maxBodyBytes: number };
 
@@ -12,6 +13,15 @@ const payload = (req: IncomingMessage, maxBytes: number) => readJsonPayload(req,
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hexTrace = /^[0-9a-f]{32}$/;
+
+function nativeGraphPage(params: URLSearchParams) {
+  const offset = Number(params.get('offset') ?? 0);
+  const limit = Number(params.get('limit') ?? 100);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw observationError('TRACE_INVALID_PAGE', 'invalid-input', '分页参数格式错误。');
+  }
+  return { offset, limit };
+}
 
 export function createObservationController(app: ObservationService, config: Options) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
@@ -24,7 +34,10 @@ export function createObservationController(app: ObservationService, config: Opt
       if (key !== undefined && (typeof key !== 'string' || !/^[!-~]{1,512}$/.test(key))) {
         throw observationError('TRACE_INVALID_RECEIPT_KEY', 'invalid-input', '上报编号格式错误。');
       }
-      return json(res, 202, await app.acceptOtlp(context, await payload(req, config.maxBodyBytes), key));
+      const { bytes, wire } = await readOtlpPayload(req, config.maxBodyBytes, 'TRACE', {
+        protobuf: true, mediaCode: 'TRACE_UNSUPPORTED_MEDIA', sizeCode: 'TRACE_PAYLOAD_TOO_LARGE',
+      });
+      return json(res, 202, await app.acceptOtlp(context, bytes, key, wire));
     }
     if (req.method === 'POST' && route === 'traces/imports') {
       return json(res, 201, await app.importTrace(context, await payload(req, config.maxBodyBytes)));
@@ -57,6 +70,9 @@ export function createObservationController(app: ObservationService, config: Opt
       const [type, id, suffix, extra] = parts;
       if (type === 'traces' && id && hexTrace.test(id)) {
         if (!suffix && !extra) return json(res, 200, await app.getTraceDetail(context, id));
+        if (parts.length === 3 && suffix === 'collaboration') {
+          return json(res, 200, await app.getNativeCollaboration(context, id, nativeGraphPage(url.searchParams)));
+        }
         if (parts.length === 3 && suffix === 'export') {
           const bundle = await app.exportTrace(context, id);
           if (bundle.byteLength > config.maxBodyBytes) {

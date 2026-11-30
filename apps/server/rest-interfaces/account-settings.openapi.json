@@ -1,0 +1,559 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "implemented",
+  "info": {
+    "title": "Agent Insight 账号与密码设置 API",
+    "version": "0.1.0",
+    "description": "独立登录模式的本地账号管理与密码设置。通过 PLATFORM_LOCAL_ACCOUNT=1 启用，账号、会话和限流状态写入 PostgreSQL。HTTPS 同源会话承载凭据，服务端拒绝跨源写入。密码请求体、凭据响应体及会话响应头不得写入日志。"
+  },
+  "security": [
+    {
+      "accountSession": []
+    }
+  ],
+  "paths": {
+    "/v1/access/admin/accounts": {
+      "get": {
+        "operationId": "listPlatformAccounts",
+        "x-implementation-status": "implemented",
+        "description": "独立登录模式的平台管理员查看本地账号及状态。返回结果须禁止缓存。",
+        "responses": {
+          "200": {
+            "description": "账号摘要和当前管理员账号",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountList"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPlatformAccount",
+        "x-implementation-status": "implemented",
+        "summary": "平台管理员新建一个待激活的本地账号",
+        "description": "可选初始密码。省略时生成一次性激活密码。账号已存在时返回 409，部署管理员账号未经确认时返回 ADMIN_CONFIRMATION_REQUIRED。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountCreation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新建账号及一次性激活密码",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAccount"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/access/admin/accounts/{username}": {
+      "delete": {
+        "operationId": "disablePlatformAccount",
+        "x-implementation-status": "implemented",
+        "description": "平台管理员停用其他账号并撤销登录凭据，保留用户名与历史业务归属。禁止停用自身。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/access/admin/accounts/{username}/reset-password": {
+      "post": {
+        "operationId": "resetPlatformAccountPassword",
+        "x-implementation-status": "implemented",
+        "description": "平台管理员设置临时密码。旧凭据失效，账号下次登录后需修改密码。已停用账号不可重置。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "$ref": "#/components/schemas/NewPassword"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/auth/password": {
+      "get": {
+        "operationId": "getPasswordChangeMode",
+        "x-implementation-status": "implemented",
+        "description": "根据当前已认证会话返回改密或首次设置模式。账号身份取自会话。首次设置会话仅能用于改密。",
+        "security": [
+          {
+            "accountSession": []
+          },
+          {
+            "passwordSetupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "该会话允许的操作模式",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "mode"
+                  ],
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "change",
+                        "setup"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeOwnPassword",
+        "x-implementation-status": "implemented",
+        "description": "使用账号会话时须验证当前密码。使用有效的一次性首次设置会话时只提交新密码。成功时更新会话 Cookie 并使首次设置会话失效，响应体为空。",
+        "security": [
+          {
+            "accountSession": []
+          },
+          {
+            "passwordSetupSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContent"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/access/admin/accounts/batch": {
+      "post": {
+        "operationId": "importPlatformAccounts",
+        "x-implementation-status": "implemented",
+        "summary": "平台管理员批量创建待激活本地账号",
+        "description": "逐账号验证并创建。记录已存在、格式错误或需管理员确认的账号。返回新建账号的一次性激活密码。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountBatchCreation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "逐账号创建与跳过结果",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountBatchResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "accountSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_account_session",
+        "description": "账号登录会话。Cookie 使用 Secure、HttpOnly、SameSite=Strict，JSON 请求不传会话值。"
+      },
+      "passwordSetupSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ai_password_setup",
+        "description": "临时密码验证通过后授予的短时单次会话，Cookie 使用 Secure、HttpOnly、SameSite=Strict，作用域为 /v1/auth/password。"
+      }
+    },
+    "parameters": {
+      "Username": {
+        "in": "path",
+        "name": "username",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
+      }
+    },
+    "responses": {
+      "NoContent": {
+        "description": "操作成功，响应不含密码或凭据。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "Problem": {
+        "description": "分类错误及日志定位编号。改密错误可用 CURRENT_PASSWORD_INVALID 定位当前密码验证失败。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccountList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accounts",
+          "currentUsername"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Account"
+            }
+          },
+          "currentUsername": {
+            "type": "string"
+          }
+        }
+      },
+      "Account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "username",
+          "isAdmin",
+          "hasPassword",
+          "disabled",
+          "createdAt",
+          "passwordUpdatedAt"
+        ],
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "isAdmin": {
+            "type": "boolean"
+          },
+          "hasPassword": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "passwordUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "PasswordChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true
+          },
+          "newPassword": {
+            "$ref": "#/components/schemas/NewPassword"
+          }
+        }
+      },
+      "NewPassword": {
+        "type": "string",
+        "format": "password",
+        "minLength": 8,
+        "maxLength": 128,
+        "writeOnly": true,
+        "description": "不可与该账号用户名相同。"
+      },
+      "AccountCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "独立登录账号。服务端去空白、转小写并校验账号或邮箱格式。"
+          },
+          "password": {
+            "$ref": "#/components/schemas/NewPassword"
+          },
+          "acknowledgeAdmin": {
+            "type": "boolean",
+            "default": false,
+            "description": "确认部署配置列为管理员的账号。未经确认，单个创建返回 409，批量创建跳过对应账号。"
+          }
+        },
+        "required": [
+          "username"
+        ]
+      },
+      "CreatedAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "独立登录账号。服务端去空白、转小写并校验账号或邮箱格式。"
+          },
+          "adminGranted": {
+            "type": "boolean"
+          },
+          "initialPassword": {
+            "type": "string",
+            "minLength": 1,
+            "description": "一次性激活密码，仅创建响应返回。账号首次登录必须修改密码。"
+          }
+        },
+        "required": [
+          "username",
+          "adminGranted",
+          "initialPassword"
+        ]
+      },
+      "AccountBatchCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "uniqueItems": true
+          },
+          "acknowledgeAdmin": {
+            "type": "boolean",
+            "default": false,
+            "description": "确认部署配置列为管理员的账号。未经确认，单个创建返回 409，批量创建跳过对应账号。"
+          }
+        },
+        "required": [
+          "usernames"
+        ]
+      },
+      "AccountBatchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "username": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "独立登录账号。服务端去空白、转小写并校验账号或邮箱格式。"
+                },
+                "initialPassword": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "一次性激活密码，仅创建响应返回。账号首次登录必须修改密码。"
+                }
+              },
+              "required": [
+                "username",
+                "initialPassword"
+              ]
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "username": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "invalid",
+                    "exists",
+                    "admin_confirmation_required"
+                  ]
+                }
+              },
+              "required": [
+                "username",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "created",
+          "skipped"
+        ]
+      }
+    }
+  }
+}

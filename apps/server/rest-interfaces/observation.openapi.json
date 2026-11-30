@@ -13,6 +13,51 @@
     }
   ],
   "paths": {
+    "/ready": {
+      "get": {
+        "operationId": "getPlatformReadiness",
+        "summary": "检查平台数据依赖就绪状态",
+        "security": [],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "两类数据库及探测所需表可访问。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "instanceId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ready"
+                      ]
+                    },
+                    "instanceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "至少一种数据库或所需表不可用。返回可追踪的错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "evaluation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects/{projectId}/observation/traces": {
       "post": {
         "operationId": "Observation_acceptOtlp",
@@ -88,24 +133,10 @@
             }
           },
           "413": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
+            "description": "请求体或解压内容超过大小限制。"
           },
           "415": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
+            "description": "不支持请求媒体类型或压缩方式。"
           },
           "503": {
             "description": "错误响应",
@@ -133,22 +164,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "resourceSpans"
-                ],
-                "properties": {
-                  "resourceSpans": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
-                    }
-                  }
-                }
+                "type": "object"
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
-        }
+        },
+        "description": "接收 OTLP JSON 或 Protobuf。支持 gzip 和未压缩内容，保留调用者实际提交的原始字节。"
       },
       "get": {
         "operationId": "Observation_listTraces",
@@ -451,6 +484,7 @@
     "/v1/projects/{projectId}/observation/traces/{traceId}": {
       "get": {
         "operationId": "Observation_getTraceDetail",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1 时也能读取持续评测产生的样例 Trace。",
         "parameters": [
           {
             "name": "projectId",
@@ -495,6 +529,10 @@
                         },
                         "interactions": {
                           "type": "object"
+                        },
+                        "indexing": {
+                          "type": "boolean",
+                          "description": "该 Trace 还有批次在建立索引。"
                         }
                       },
                       "required": [
@@ -950,6 +988,123 @@
           }
         }
       }
+    },
+    "/v1/projects/{projectId}/observation/traces/{traceId}/collaboration": {
+      "get": {
+        "operationId": "Observation_getNativeCollaboration",
+        "summary": "读取该 Trace 中可直接确认的 Agent 调用关系",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trace 中记录的 Agent 调用及触发步骤。没有唯一匹配的目标保留为未关联节点。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeCollaboration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "其他错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1080,7 +1235,14 @@
             "minimum": 0
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "running",
+              "success",
+              "failed",
+              "interrupted",
+              "timed_out"
+            ]
           },
           "rootSpanId": {
             "type": "string",
@@ -1175,6 +1337,175 @@
                 "minimum": 1
               }
             }
+          }
+        }
+      },
+      "NativeCollaboration": {
+        "type": "object",
+        "required": [
+          "collaborationId",
+          "nodes",
+          "events",
+          "automaticEvents",
+          "total",
+          "nextOffset",
+          "resolutionComplete"
+        ],
+        "properties": {
+          "collaborationId": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "sessionId",
+                "name",
+                "traceResolution"
+              ],
+              "properties": {
+                "sessionId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "traceResolution": {
+                  "type": "string",
+                  "enum": [
+                    "resolved",
+                    "unresolved"
+                  ]
+                },
+                "traceId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                },
+                "spanId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                }
+              }
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "eventId",
+                "fromSessionId",
+                "toSessionId",
+                "description",
+                "sources",
+                "fromAnchor"
+              ],
+              "properties": {
+                "eventId": {
+                  "type": "string"
+                },
+                "fromSessionId": {
+                  "type": "string"
+                },
+                "toSessionId": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "fromAnchor": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "spanId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "confirmed"
+                      ]
+                    },
+                    "spanId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{16}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "automaticEvents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "eventId",
+                "fromSessionId",
+                "toSessionId",
+                "description",
+                "sources",
+                "fromAnchor"
+              ],
+              "properties": {
+                "eventId": {
+                  "type": "string"
+                },
+                "fromSessionId": {
+                  "type": "string"
+                },
+                "toSessionId": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "fromAnchor": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "spanId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "confirmed"
+                      ]
+                    },
+                    "spanId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{16}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "nextOffset": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "resolutionComplete": {
+            "type": "boolean"
           }
         }
       }

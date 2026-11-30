@@ -4,6 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ExperimentAdvancedTarget } from './ExperimentAdvancedTarget';
+import { ExperimentTraceFilter, type ExperimentTraceFilters } from './ExperimentTraceFilter';
+import { createEvaluationRequests, type DeviceSelection } from '@/lib/api/evaluation-requests';
+import { BenchmarkExperimentForm } from './BenchmarkExperimentForm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient } from '@/lib/api/evaluation';
@@ -13,9 +17,11 @@ import type {
 } from '@/lib/api/evaluation';
 import { createObservationClient, errorMessage } from '@/lib/api/observation';
 import type { ObservationSpan, TraceDetail, TraceSummary } from '@/lib/api/observation';
+import { useI18n } from '@/i18n/provider';
 
 const api = createEvaluationClient();
 const observation = createObservationClient();
+const requests = createEvaluationRequests();
 const selectStyle = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
 function outputOf(span: ObservationSpan): unknown {
@@ -25,12 +31,13 @@ function outputOf(span: ObservationSpan): unknown {
   return undefined;
 }
 
-function SpanPicker({ projectId, item, traces, onChange }: {
+export function SpanPicker({ projectId, item, traces, onChange }: {
   projectId: string;
   item: DatasetVersion['cases'][number];
   traces: TraceSummary[];
   onChange: (evidence?: ExperimentEvidence) => void;
 }) {
+  const { t } = useI18n();
   const [traceId, setTraceId] = useState('');
   const [detail, setDetail] = useState<TraceDetail>();
   const [spanId, setSpanId] = useState('');
@@ -73,30 +80,34 @@ function SpanPicker({ projectId, item, traces, onChange }: {
             setLoading(Boolean(event.target.value));
             onChange();
           }}>
-            <option value="">不关联</option>
+            <option value="">{t('evaluation.experimentForm.noTrace')}</option>
             {traces.map(trace => <option key={trace.traceId} value={trace.traceId}>{trace.name} · {trace.traceId}</option>)}
           </select>
         </div>
         <div className="space-y-1 text-sm">
-          <label htmlFor={spanInputId}>输出 Span</label>
+          <label htmlFor={spanInputId}>{t('evaluation.experimentForm.outputSpan')}</label>
           <select id={spanInputId} className={selectStyle} value={spanId} disabled={!spans.length} onChange={event => {
             const id = event.target.value;
             setSpanId(id);
             onChange(id && detail ? { caseId: item.id, traceId, revision: detail.revision, spanId: id } : undefined);
           }}>
-            <option value="">{loading ? '正在读取…' : '选择输出'}</option>
+            <option value="">{loading ? t('evaluation.experimentForm.loading') : t('evaluation.experimentForm.selectAnOutput')}</option>
             {spans.map(span => <option key={span.spanId} value={span.spanId}>{span.name} · {span.spanId}</option>)}
           </select>
         </div>
       </div>
       {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
-      {detail && !spans.length && <p className="text-xs text-foreground-muted">该 Trace 没有可用于评分的输出 Span。</p>}
+      {detail && !spans.length && <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.thisTraceHasNoOutputSpans')}</p>}
       {preview !== undefined && <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-background-secondary p-2 text-xs">{preview}</pre>}
     </li>
   );
 }
 
-export function ExperimentForm({ projectId }: { projectId: string }) {
+export function ExperimentForm({ projectId, initialDataset }: {
+  projectId: string;
+  initialDataset?: { id: string; revision?: string };
+}) {
+  const { t } = useI18n();
   const router = useRouter();
   const [assets, setAssets] = useState<{
     datasets: DatasetSummary[];
@@ -104,11 +115,14 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
     evaluators: EvaluatorDescriptor[];
     targets: ExecutionTarget[];
   }>();
-  const [datasetId, setDatasetId] = useState('');
+  const [datasetId, setDatasetId] = useState(initialDataset?.id ?? '');
+  const [pinnedRevision, setPinnedRevision] = useState(initialDataset?.revision);
   const [dataset, setDataset] = useState<DatasetVersion>();
-  const [mode, setMode] = useState<ExperimentPlan['mode']>('score_only');
+  const [mode, setMode] = useState<'score_only' | 'execute_then_score'>('score_only');
   const [refs, setRefs] = useState<EvaluatorRef[]>([]);
   const [target, setTarget] = useState('');
+  const [advancedTarget, setAdvancedTarget] = useState<{ targetKey: string; selection: DeviceSelection }>();
+  const [traceFilters, setTraceFilters] = useState<ExperimentTraceFilters>();
   const [tracePage, setTracePage] = useState<{ items: TraceSummary[]; nextCursor?: string }>();
   const [traceError, setTraceError] = useState('');
   const [loadingTraces, setLoadingTraces] = useState(false);
@@ -142,9 +156,9 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
     };
   }, [projectId]);
 
-  const revision = assets?.datasets.find(item => item.id === datasetId)?.revision;
+  const revision = pinnedRevision ?? assets?.datasets.find(item => item.id === datasetId)?.revision;
   useEffect(() => {
-    if (!datasetId || !revision) return;
+    if (!datasetId) return;
     const active = new AbortController();
     api.get(projectId, datasetId, revision, active.signal).then(item => {
       if (!active.signal.aborted) setDataset(item);
@@ -157,7 +171,8 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
     const active = new AbortController();
     setLoadingTraces(true);
     setTraceError('');
-    observation.list(projectId, active.signal).then(page => {
+    const source = traceFilters ? requests.traces(projectId, traceFilters, undefined, active.signal) : observation.list(projectId, active.signal);
+    source.then(page => {
       if (!active.signal.aborted) setTracePage(page);
     }).catch(failure => {
       if (!active.signal.aborted) setTraceError(errorMessage(failure));
@@ -168,7 +183,7 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
       active.abort();
       tracesRequest.current?.abort();
     };
-  }, [projectId, mode]);
+  }, [projectId, mode, traceFilters]);
 
   async function loadMoreDatasets() {
     const cursor = assets?.nextDatasetCursor;
@@ -199,7 +214,9 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
     setLoadingTraces(true);
     setTraceError('');
     try {
-      const page = await observation.list(projectId, active.signal, cursor);
+      const page = traceFilters
+        ? await requests.traces(projectId, traceFilters, cursor, active.signal)
+        : await observation.list(projectId, active.signal, cursor);
       if (!active.signal.aborted) setTracePage(previous => ({
         items: [...(previous?.items ?? []), ...page.items],
         nextCursor: page.nextCursor,
@@ -215,8 +232,8 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
     event.preventDefault();
     if (pending.current) return;
     setError('');
-    if (!dataset || dataset.id !== datasetId || !refs.length) {
-      setError('请选择评测集和评估器。');
+    if (!dataset || dataset.id !== datasetId || dataset.datasetKind === 'benchmark' || !refs.length) {
+      setError(t('evaluation.experimentForm.selectADatasetAndAtLeast'));
       return;
     }
     const evidence = dataset.cases.flatMap(item => {
@@ -224,22 +241,24 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
       return selected ? [selected] : [];
     });
     if (mode === 'score_only' && (evidence.length < 1 || evidence.length > 100)) {
-      setError('请为 1 至 100 个用例选择 Trace 输出。');
+      setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
       return;
     }
-    if (mode === 'execute_then_score' && (!target || dataset.caseCount < 1 || dataset.caseCount > 100)) {
-      setError('请选择执行目标，并使用包含 1 至 100 个用例的评测集。');
+    if (mode === 'execute_then_score' && ((!target && !advancedTarget) || dataset.caseCount < 1 || dataset.caseCount > 100)) {
+      setError(t('evaluation.experimentForm.selectAnExecutionTargetAndA'));
       return;
     }
     const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
     if (!name) {
-      setError('请输入实验名称。');
+      setError(t('evaluation.experimentForm.enterAnExperimentName'));
       return;
     }
     const base = { dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, evaluators: refs };
     const plan: ExperimentPlan = mode === 'score_only'
       ? { ...base, mode, evidence }
-      : { ...base, mode, executionTarget: target };
+      : advancedTarget
+        ? { ...base, mode: 'device_execute_then_score', executionTarget: advancedTarget.targetKey, deviceSelection: advancedTarget.selection }
+        : { ...base, mode, executionTarget: target };
     const draft: ExperimentDraft = { name, plan };
     const content = JSON.stringify(draft);
     if (creation.current?.content !== content) creation.current = { content, key: crypto.randomUUID() };
@@ -259,32 +278,47 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
 
   if (!assets) {
     return error ? <p role="alert" className="break-words text-sm text-error">{error}</p>
-      : <p role="status" className="text-sm text-foreground-muted">正在加载实验配置…</p>;
+      : <p role="status" className="text-sm text-foreground-muted">{t('evaluation.experimentForm.loadingExperimentConfiguration')}</p>;
+  }
+
+  const selectedDataset = assets.datasets.find(item => item.id === datasetId);
+  const datasetFields = <>
+    <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.datasetVersion')}
+      <select className={selectStyle} value={datasetId} onChange={event => {
+        setDataset(undefined);
+        setDatasetError('');
+        setMappings(new Map());
+        setAdvancedTarget(undefined);
+        setPinnedRevision(undefined);
+        setDatasetId(event.target.value);
+      }} required>
+        <option value="">{t('evaluation.experimentForm.selectADataset')}</option>
+        {datasetId && !selectedDataset && <option value={datasetId}>{dataset?.name ?? datasetId} · v{dataset?.revision ?? revision ?? t('evaluation.experimentForm.latest')}</option>}
+        {assets.datasets.map(item => <option key={item.id} value={item.id}>
+          {item.name} · v{item.id === datasetId && pinnedRevision ? pinnedRevision : item.revision}{item.datasetKind === 'benchmark' ? ' · Benchmark' : ''}
+        </option>)}
+      </select>
+    </label>
+    {!assets.datasets.length && <Link href="/dataset/new" className="text-sm text-primary hover:underline">{t('evaluation.experimentForm.createDataset')}</Link>}
+    {assets.nextDatasetCursor && <Button type="button" variant="outline" size="sm" disabled={loadingDatasets}
+      onClick={() => void loadMoreDatasets()}>{t('evaluation.experimentForm.loadMoreDatasets')}</Button>}
+    {datasetError && <p role="alert" className="break-words text-sm text-error">{datasetError}</p>}
+  </>;
+  if (dataset?.datasetKind === 'benchmark' && dataset.id === datasetId) {
+    return <BenchmarkExperimentForm key={dataset.id + '@' + dataset.revision} projectId={projectId} dataset={dataset} evaluators={assets.evaluators}>
+      {datasetFields}
+    </BenchmarkExperimentForm>;
   }
 
   return (
     <form className="max-w-4xl space-y-4 rounded-lg border border-border bg-background p-5" onSubmit={submit}>
       <fieldset disabled={saving} className="space-y-4">
-        <label className="block space-y-1 text-sm">实验名称
+        <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.experimentName')}
           <Input name="name" required maxLength={100} />
         </label>
-        <label className="block space-y-1 text-sm">评测集版本
-          <select className={selectStyle} value={datasetId} onChange={event => {
-            setDataset(undefined);
-            setDatasetError('');
-            setMappings(new Map());
-            setDatasetId(event.target.value);
-          }} required>
-            <option value="">选择评测集</option>
-            {assets.datasets.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision} · {item.caseCount} 个用例</option>)}
-          </select>
-        </label>
-        {!assets.datasets.length && <Link href="/dataset/new" className="text-sm text-primary hover:underline">创建评测集</Link>}
-        {assets.nextDatasetCursor && <Button type="button" variant="outline" size="sm" disabled={loadingDatasets}
-          onClick={() => void loadMoreDatasets()}>加载更多评测集</Button>}
-        {datasetError && <p role="alert" className="break-words text-sm text-error">{datasetError}</p>}
+        {datasetFields}
         <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">评估器（最多 3 项）</legend>
+          <legend className="text-sm font-medium">{t('evaluation.experimentForm.evaluatorsUpTo')}</legend>
           {assets.evaluators.map(({ key, version }) => {
             const checked = refs.some(ref => ref.key === key && ref.version === version);
             return (
@@ -300,32 +334,41 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
             );
           })}
         </fieldset>
-        <label className="block space-y-1 text-sm">运行模式
+        <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.runMode')}
           <select className={selectStyle} value={mode} onChange={event => {
             setMappings(new Map());
+            setAdvancedTarget(undefined);
             setMode(event.target.value === 'execute_then_score' ? 'execute_then_score' : 'score_only');
           }}>
-            <option value="score_only">已有 Trace 评分</option>
-            <option value="execute_then_score" disabled={!assets.targets.length}>执行后评分</option>
+            <option value="score_only">{t('evaluation.experimentForm.scoreExistingTraces')}</option>
+            <option value="execute_then_score">{t('evaluation.experimentForm.runAndScore')}</option>
           </select>
         </label>
-        {!assets.targets.length && <p className="text-xs text-foreground-muted">平台当前未配置实验执行目标。</p>}
-        {mode === 'execute_then_score' && (
-          <label className="block space-y-1 text-sm">执行目标
-            <select className={selectStyle} value={target} onChange={event => setTarget(event.target.value)} required>
-              <option value="">选择执行目标</option>
-              {assets.targets.map(item => <option key={item.key} value={item.key}>{item.key} · {item.version}</option>)}
+        {mode === 'execute_then_score' && !assets.targets.length && <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.noExecutionTargetsAreConfiguredFor')}</p>}
+        {mode === 'execute_then_score' && <>
+          <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.executionTarget')}
+            <select className={selectStyle} value={target} onChange={event => setTarget(event.target.value)} required={!advancedTarget}>
+              <option value="">{t('evaluation.experimentForm.selectAnExecutionTarget')}</option>
+              {assets.targets.map(item => <option key={item.key} value={item.key}>
+                {item.key === 'device' ? t('evaluation.experimentForm.deviceOpencode') : item.key} · {item.version}
+              </option>)}
             </select>
           </label>
-        )}
+          <ExperimentAdvancedTarget key={dataset?.datasetKind ?? 'default'} projectId={projectId}
+            reliability={dataset?.datasetKind === 'reliability'} onChange={value => {
+              setAdvancedTarget(value);
+              if (value) setTarget('');
+            }} />
+        </>}
         {mode === 'score_only' && dataset && (
-          <section className="space-y-2" aria-label="为用例选择 Trace 输出">
-            <h2 className="text-sm font-medium">用例与 Trace 输出</h2>
-            <p className="text-xs text-foreground-muted">关联 1 至 100 个用例。评分使用所选 Span 的固定版本输出。</p>
+          <section className="space-y-2" aria-label={t('evaluation.experimentForm.selectTraceOutputsForCases')}>
+            <h2 className="text-sm font-medium">{t('evaluation.experimentForm.casesAndTraceOutputs')}</h2>
+            <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.linkToCasesScoringUsesThe')}</p>
+            <ExperimentTraceFilter loading={loadingTraces} onApply={setTraceFilters} />
             {traceError && <p role="alert" className="break-words text-sm text-error">{traceError}</p>}
-            {loadingTraces && <p role="status" className="text-xs text-foreground-muted">正在加载 Trace…</p>}
+            {loadingTraces && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.experimentForm.loadingTraces')}</p>}
             {!loadingTraces && tracePage?.items.length === 0 &&
-              <Link className="text-sm text-primary hover:underline" href="/trace">先导入 Trace</Link>}
+              <Link className="text-sm text-primary hover:underline" href="/trace">{t('evaluation.experimentForm.importATraceFirst')}</Link>}
             <ul className="space-y-2">
               {dataset.cases.map(item => <SpanPicker key={dataset.id + '@' + dataset.revision + ':' + item.id}
                 projectId={projectId} item={item} traces={tracePage?.items ?? []} onChange={value => setMappings(previous => {
@@ -336,11 +379,11 @@ export function ExperimentForm({ projectId }: { projectId: string }) {
                 })} />)}
             </ul>
             {tracePage?.nextCursor && <Button type="button" variant="outline" size="sm" disabled={loadingTraces}
-              onClick={() => void loadMoreTraces()}>加载更多 Trace</Button>}
+              onClick={() => void loadMoreTraces()}>{t('evaluation.experimentForm.loadMoreTraces')}</Button>}
           </section>
         )}
         {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
-        <Button type="submit" disabled={!dataset || !refs.length || saving}>{saving ? '正在创建…' : '创建实验'}</Button>
+        <Button type="submit" disabled={!dataset || !refs.length || saving}>{saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentForm.createExperiment')}</Button>
       </fieldset>
     </form>
   );

@@ -1,0 +1,1051 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 优化 API",
+    "version": "0.1.0",
+    "description": "重构阶段的页面接口契约，服务端待接入。"
+  },
+  "security": [
+    {
+      "projectBearer": []
+    },
+    {
+      "projectSession": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/optimization/skills": {
+      "get": {
+        "operationId": "listOptimizationSkills",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认查询当前项目调用者在事务库中保存的 Skill 和版本。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "description": "搜索名称或描述，按分类和来源筛选可见 Skill。使用 cursor 或历史列表的 page 和 pageSize 之一；按更新时间、名称及来源一致排序。",
+        "x-legacy-operations": [
+          "GET /api/skills",
+          "GET /api/skill-management/skills"
+        ],
+        "summary": "列出可优化的 Skill 及其版本",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的游标",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "uploaded",
+                "generated"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36,
+              "default": 9
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}": {
+      "get": {
+        "operationId": "getOptimizationSkillVersion",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认查询当前项目调用者在事务库中保存的 Skill 和版本。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 样例 Skill 的内置版本。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "读取指定版本的 SKILL.md、文件清单和修订引用",
+        "description": "管理页选择版本时可请求完整文件快照。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          },
+          {
+            "name": "includeFiles",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "为 true 时额外返回版本号、当前生效版本及完整的文本文件映射。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionFiles"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skills/{name}/versions/{version}/files/{path}": {
+      "get": {
+        "operationId": "getOptimizationSkillFile",
+        "x-implementation-status": "implemented",
+        "x-real-scope": "默认查询当前项目调用者在事务库中保存的 Skill 和版本。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-legacy-operations": [
+          "GET /api/skills/[id]/versions/[version]/files/[...path]",
+          "GET /api/skills/by-name/[name]/versions/[version]/files/[...path]"
+        ],
+        "summary": "预览选中版本的单个文件",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "description": "Skill 内相对路径，作为一个路径参数整体编码。服务端解码一次，拒绝空、点、父目录、反斜线和控制字符。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "sourceOwner",
+            "in": "query",
+            "allowEmptyValue": true,
+            "description": "明确选择 Skill 来源。空字符串表示公共来源。省略时按当前项目的默认规则解析。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillFile"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-library/{name}/optimization-points": {
+      "get": {
+        "operationId": "listSkillOptimizationPoints",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "按版本读取静态检查问题与当前调用者的处理记录。实验评测问题的聚合待接入。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 样例 Skill 的静态质量问题。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "summary": "查询指定 Skill 版本的优化点和证据",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/SkillName"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "description": "Skill 版本号",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "includeResolved",
+            "in": "query",
+            "required": false,
+            "description": "一并返回已优化的条目",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizationPoints"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/optimization/candidates": {
+      "post": {
+        "operationId": "OptimizationService_propose",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 和 DIAGNOSIS_WORKSPACE_MOCK=1；校验已完成诊断、调用者和固定 Skill 版本后保存模拟候选。",
+        "tags": [
+          "优化"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "example": {
+                  "id": "candidate-42"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Proposal"
+              },
+              "examples": {
+                "from_diagnosis": {
+                  "value": {
+                    "diagnosisId": "diag-42",
+                    "skill": {
+                      "id": "skill-1",
+                      "revision": "v3",
+                      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "创建优化候选",
+        "description": "根据已完成诊断及固定的 Skill 修订生成并保存候选。成功返回候选编号。",
+        "x-native-scope": "候选保存固定 Skill 文件和诊断来源。指定计划复测使用真实 Trace 对比输出或配置的 Skill 执行器及评估器。"
+      }
+    },
+    "/v1/projects/{projectId}/optimization/candidates/{candidateId}/retests": {
+      "post": {
+        "operationId": "OptimizationService_retest",
+        "x-implementation-status": "implemented",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；保存已登记候选的复验计划与模拟结果，可在候选列表读回，不发出真机任务。",
+        "tags": [
+          "优化"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ref"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Retest"
+              }
+            }
+          }
+        },
+        "summary": "按候选编号提交复测",
+        "x-native-scope": "候选保存固定 Skill 文件和诊断来源。指定计划复测使用真实 Trace 对比输出或配置的 Skill 执行器及评估器。"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "projectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "description": "所属项目编号",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "SkillName": {
+        "name": "name",
+        "in": "path",
+        "required": true,
+        "description": "Skill 名称",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "Version": {
+        "name": "version",
+        "in": "path",
+        "required": true,
+        "description": "Skill 版本号",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 0
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "分类错误及唯一定位编号",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SkillCatalog": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillSummary"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36
+          },
+          "pages": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "SkillSummary": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "activeVersion",
+          "versions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "sourceOwner": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activeVersion": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "canManage": {
+            "type": "boolean",
+            "description": "当前调用者是否能管理此 Skill。页面仅在值为 true 时开放变更操作。"
+          },
+          "isUploaded": {
+            "type": "boolean",
+            "description": "Skill 是否已标记为启用。"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillVersionSummary"
+            }
+          }
+        }
+      },
+      "SkillVersionSummary": {
+        "type": "object",
+        "required": [
+          "version",
+          "createdAt"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "semanticVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "changeLog": {
+            "type": "string"
+          },
+          "externalVerification": {
+            "$ref": "#/components/schemas/ExternalSkillVerification"
+          }
+        }
+      },
+      "ExternalSkillVerification": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "passed",
+              "failed"
+            ]
+          },
+          "verifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verifiedBy": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "description": "候选版本发布后立即进入 pending。普通 Skill 版本省略此外部验证信息。"
+      },
+      "SkillVersionFiles": {
+        "type": "object",
+        "required": [
+          "skill",
+          "content",
+          "files"
+        ],
+        "properties": {
+          "skill": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "content": {
+            "type": "string",
+            "description": "此版本的 SKILL.md 文本"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activeVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fileContents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SkillFile": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "isText",
+              "size",
+              "content",
+              "truncated"
+            ],
+            "properties": {
+              "isText": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "content": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "isText",
+              "size"
+            ],
+            "properties": {
+              "isText": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "OptimizationPoints": {
+        "type": "object",
+        "required": [
+          "issues"
+        ],
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OptimizationPoint"
+            }
+          }
+        }
+      },
+      "OptimizationPoint": {
+        "type": "object",
+        "required": [
+          "id",
+          "summary",
+          "severity",
+          "category"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "improvementSuggestion": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "description": "可选的站内资源路径"
+              }
+            }
+          },
+          "resolvedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "Ref": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "error_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "error_id",
+          "request_id",
+          "message",
+          "retryable"
+        ]
+      },
+      "Proposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "diagnosisId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skill": {
+            "$ref": "#/components/schemas/Asset"
+          }
+        },
+        "required": [
+          "diagnosisId",
+          "skill"
+        ]
+      },
+      "Asset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "digest"
+        ]
+      },
+      "Retest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/JobSpec"
+          }
+        },
+        "required": [
+          "plan"
+        ]
+      },
+      "JobSpec": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ScoreSpec"
+          },
+          {
+            "$ref": "#/components/schemas/ExecuteSpec"
+          }
+        ]
+      },
+      "ScoreSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "score_only"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaseEvidence"
+            },
+            "minItems": 1
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorRef"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "mode",
+          "dataset",
+          "evidence",
+          "evaluators"
+        ]
+      },
+      "CaseEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "caseId",
+          "evidence"
+        ],
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/Evidence"
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "traceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "artifact"
+        ]
+      },
+      "EvaluatorRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "config": {
+            "$ref": "#/components/schemas/Asset"
+          }
+        },
+        "required": [
+          "key",
+          "version"
+        ]
+      },
+      "ExecuteSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "execute_then_score"
+            ]
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/Asset"
+          },
+          "executionTarget": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorRef"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "mode",
+          "dataset",
+          "executionTarget",
+          "evaluators"
+        ]
+      }
+    }
+  }
+}

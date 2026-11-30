@@ -1,28 +1,31 @@
 import { Pool } from 'pg';
 import type { PoolClient, QueryResultRow } from 'pg';
 import type { RequestContext } from '../../../../common/context/call-context';
+import { ApplicationError } from '../../../../common/errors/runtime';
 import type { ReadSession, Statement, TransactionRunner, WriteSession } from '../../../storage-interfaces/transaction-session';
 
+import type { SchemaMigration } from '../../../schema-plan';
+import { readSqlBinding } from '../../../statements';
+import { normalizeStorageTransactionFailure, storageTransactionRolledBack } from '../../../transaction-failure';
+import { lockSchemaForWrite, requireSchema } from './schema-guard';
+
+export { defineStatement } from '../../../statements';
+
 type Kind = 'read' | 'lock' | 'write';
-interface Binding {
-  sql: string;
-  params(input: unknown): unknown[];
-}
-const bindings = new WeakMap<object, Binding>();
 
-export function defineStatement<K extends Kind, Input, Row>(kind: K, name: string, sql: string, params: (input: Input) => unknown[]): Statement<K, Input, Row> {
-  const statement = Object.freeze({ kind, name });
-  bindings.set(statement, { sql, params: value => params(value as Input) });
-  return statement as Statement<K, Input, Row>;
-}
-
-function createSession(client: PoolClient) {
+function createSession(client: PoolClient, signal?: AbortSignal) {
   let active = true;
   async function exec<P, R>(statement: Statement<Kind, P, R>, input: P, kind: Kind, suffix = '') {
-    const binding = bindings.get(statement);
+    const binding = readSqlBinding(statement);
     if (!active || !binding || kind !== statement.kind) throw new Error('Invalid storage statement or inactive session');
-    const result = await client.query<QueryResultRow>(binding.sql + suffix, binding.params(input));
-    return { rows: result.rows as R[], affectedRows: result.rowCount ?? 0 };
+    if (signal?.aborted) throw normalizeStorageTransactionFailure(signal.reason, 'work', true);
+    const params = binding.params(input);
+    try {
+      const result = await client.query<QueryResultRow>(binding.sql + suffix, params);
+      return { rows: result.rows as R[], affectedRows: result.rowCount ?? 0 };
+    } catch (error) {
+      throw normalizeStorageTransactionFailure(error, 'work', signal?.aborted);
+    }
   }
   const session: WriteSession & { invalidate(): void } = {
     invalidate() { active = false; },
@@ -49,22 +52,39 @@ function createSession(client: PoolClient) {
   return session;
 }
 
-export function createPostgresWireRunner<C extends RequestContext>(connectionString: string): TransactionRunner<C> & { close(): Promise<void> } {
+export function createPostgresWireRunner<C extends RequestContext>(
+  connectionString: string, schema?: readonly SchemaMigration[],
+): TransactionRunner<C> & { close(): Promise<void> } {
   const pool = new Pool({ connectionString, connectionTimeoutMillis: 2500, max: 12 });
   pool.on('error', () => {
     // pg has already removed the idle connection. An active call reports its own failure.
   });
-  async function run<T>(readonly: boolean, work: (session: WriteSession) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    const session = createSession(client);
+  async function run<T>(context: C, readOnly: boolean, work: (session: WriteSession) => Promise<T>): Promise<T> {
+    let client: PoolClient;
+    try {
+      context.signal?.throwIfAborted();
+      client = await pool.connect();
+    } catch (error) {
+      throw normalizeStorageTransactionFailure(error, 'connect', context.signal?.aborted);
+    }
+    const session = createSession(client, context.signal);
+    let phase: 'begin' | 'work' | 'commit' = 'begin';
     let broken = false;
     const markBroken = () => { broken = true; };
     // The pool handles socket errors only while a client is idle.
     client.on('error', markBroken);
     try {
-      await client.query(readonly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      await client.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
+      if (schema) {
+        if (!readOnly) await lockSchemaForWrite(client);
+        await requireSchema(client, schema);
+      }
+      phase = 'work';
       const value = await work(session);
-      await client.query('COMMIT');
+      if (context.signal?.aborted) throw normalizeStorageTransactionFailure(context.signal.reason, 'work', true);
+      phase = 'commit';
+      const result = await client.query('COMMIT');
+      if (result.command !== 'COMMIT') throw storageTransactionRolledBack();
       return value;
     } catch (error) {
       if (!broken) {
@@ -74,7 +94,10 @@ export function createPostgresWireRunner<C extends RequestContext>(connectionStr
           broken = true;
         }
       }
-      throw error;
+      if (phase === 'work' || error instanceof ApplicationError) throw error;
+      const failure = normalizeStorageTransactionFailure(error, readOnly && phase === 'commit' ? 'work' : phase, context.signal?.aborted);
+      if (failure.outcome === 'unknown') broken = true;
+      throw failure;
     } finally {
       session.invalidate();
       client.release(broken);
@@ -82,8 +105,8 @@ export function createPostgresWireRunner<C extends RequestContext>(connectionStr
     }
   }
   return {
-    read<T>(_context: C, work: (session: ReadSession) => Promise<T>) { return run(true, work); },
-    transaction: (_context, work) => run(false, work),
+    read<T>(context: C, work: (session: ReadSession) => Promise<T>) { return run(context, true, work); },
+    transaction: (context, work) => run(context, false, work),
     close: () => pool.end(),
   };
 }

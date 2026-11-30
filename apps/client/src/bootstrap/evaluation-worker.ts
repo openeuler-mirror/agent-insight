@@ -1,0 +1,47 @@
+import type { DeviceEvaluationCommand, DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { DeviceRequestError, type EvaluationChannel } from '../communication/evaluation-channel';
+import type { EvaluationSpool, StoredEvaluation } from '../communication/evaluation-spool';
+
+type Execute = (command: DeviceEvaluationCommand, signal?: AbortSignal) => Promise<DeviceEvaluationResult>;
+
+export function createEvaluationWorker(spool: EvaluationSpool, channel: EvaluationChannel, execute: Execute) {
+  async function process(record: StoredEvaluation, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
+    try {
+      await channel.ack(record.command, signal);
+      const result = record.result ?? await execute(record.command, signal);
+      if (!record.result) await spool.save({ ...record, result });
+      await channel.upload(result, signal);
+      await spool.remove(record.command.messageId);
+      return true;
+    } catch (error) {
+      if (error instanceof DeviceRequestError && error.code === 'DEVICE_COMMAND_ATTEMPT_STALE') return false;
+      if (error instanceof DeviceRequestError && error.code === 'DEVICE_COMMAND_RESULT_CONFLICT') {
+        await spool.remove(record.command.messageId);
+      }
+      throw error;
+    }
+  }
+
+  return {
+    async work(signal?: AbortSignal) {
+      for (const record of await spool.pending()) {
+        if (await process(record, signal)) return true;
+      }
+      for (const command of await channel.poll(signal)) {
+        const previous = await spool.read(command.messageId);
+        if (previous && previous.command.payload.digest !== command.payload.digest) {
+          throw new Error('DEVICE_COMMAND_DIGEST_MISMATCH');
+        }
+        if (previous && previous.command.attempt > command.attempt) continue;
+        const record: StoredEvaluation = {
+          command,
+          result: previous?.result ? { ...previous.result, attempt: command.attempt } : undefined,
+        };
+        await spool.save(record);
+        if (await process(record, signal)) return true;
+      }
+      return false;
+    },
+  };
+}

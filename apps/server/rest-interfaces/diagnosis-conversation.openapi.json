@@ -1,0 +1,173 @@
+{
+  "openapi": "3.0.3",
+  "x-implementation-status": "contract-only",
+  "info": {
+    "title": "Agent Insight 执行诊断对话 REST",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ProjectSession": []
+    },
+    {
+      "ProjectBearer": []
+    }
+  ],
+  "paths": {
+    "/v1/projects/{projectId}/diagnosis/streams": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      ],
+      "post": {
+        "operationId": "streamExecutionDiagnosis",
+        "x-mock-scope": "DIAGNOSIS_WORKSPACE_MOCK=1；示例诊断会话。",
+        "x-implementation-status": "implemented",
+        "x-native-scope": "使用当前配置模型分析已授权的 Trace 和选定的 Span。模型回复持久化后通过 SSE 返回，保留跨实例重放和会话隔离。",
+        "summary": "为已有执行发起或继续一次诊断对话",
+        "description": "服务读取已授权的执行证据与诊断历史。首次发送时按执行创建会话，对已有会话继续追问时按 sessionId 和 executionId 同时核验。只有落库后才发送 done。幂等键绑定项目、执行、会话、消息和引用；相同请求重放已受理的结果，参数改变返回冲突。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosisQuestion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSE。text 携带 delta。done 携带平台 sessionId 和可选完整 output。error 携带标准错误体，服务错误码和定位编号用于日志联查。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: text\ndata: {\"delta\":\"发现工具调用超时。\"}\n\nevent: done\ndata: {\"sessionId\":\"diag-session-1\"}\n\n"
+              }
+            },
+            "x-events": {
+              "text": {
+                "$ref": "#/components/schemas/DiagnosisDelta"
+              },
+              "done": {
+                "$ref": "#/components/schemas/DiagnosisDone"
+              },
+              "error": {
+                "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+              }
+            }
+          },
+          "default": {
+            "description": "建立事件流前失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
+      },
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "DiagnosisQuestion": {
+        "type": "object",
+        "properties": {
+          "executionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "spanIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "description": "服务验证所有 Span 属于此次执行的 Trace。"
+          }
+        },
+        "required": [
+          "executionId",
+          "message"
+        ]
+      },
+      "DiagnosisDelta": {
+        "type": "object",
+        "properties": {
+          "delta": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "delta"
+        ]
+      },
+      "DiagnosisDone": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,138 @@
+import { randomUUID } from 'node:crypto';
+import type { CallContext } from '../../common/context/call-context';
+import { createCredentialCipher } from '../../settings/credential-cipher';
+import { createSettingDocument } from '../../settings/adapters/setting-transactions';
+import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
+import { modelConfigError } from '../model-configuration-input';
+import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import { createTavilySearch } from './tavily';
+import { createModelConnectionProbe } from './model-connection-probe';
+
+interface SavedModel extends Omit<ModelConnection, 'apiKey' | 'headers'> {
+  id: string;
+  name: string;
+  key?: string;
+  headerValues?: string;
+}
+
+interface Configuration {
+  models: SavedModel[];
+  active: string | null;
+  searchProvider: SearchProvider;
+  searchKey?: string;
+}
+
+
+function publicSettings(state: Configuration): ModelSettings {
+  return {
+    configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, key, headerValues }) =>
+      ({ id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: Boolean(key || headerValues) })),
+    activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
+  };
+}
+
+function requireModel(state: Configuration, id: string) {
+  const model = state.models.find(item => item.id === id);
+  if (!model) throw modelConfigError('MODEL_CONFIGURATION_NOT_FOUND', 'not-found', 'Model configuration not found.');
+  return model;
+}
+
+function sameProvider(before: SavedModel | undefined, input: ModelConnection) {
+  return before?.protocol === input.protocol && before.provider === input.provider;
+}
+
+export function createStoredModelConfiguration(runner: TransactionRunner<CallContext>, options: {
+  canWritePrices(context: CallContext): boolean;
+  encryptionKey?: string;
+  allowedOrigins?: string[];
+  modelTransport?: typeof fetch;
+  searchTransport?: typeof fetch;
+}): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder {
+  const state = createSettingDocument<Configuration>(runner, 'model-settings', 'principal',
+    () => ({ models: [], active: null, searchProvider: 'none' }));
+  const prices = createSettingDocument<ModelPrice[]>(runner, 'model-pricing', 'project', () => []);
+  const cipher = createCredentialCipher(options.encryptionKey, () => modelConfigError('MODEL_CREDENTIAL_STORAGE_UNAVAILABLE',
+    'unavailable', 'Model credential storage is unavailable.'));
+  const probe = createModelConnectionProbe(options.allowedOrigins, options.modelTransport);
+  const search = createTavilySearch(options.searchTransport);
+  async function configured(context: CallContext, configId: string) {
+    const model = requireModel(await state.read(context), configId);
+    return {
+      ...model, apiKey: cipher.reveal<string>(context, model.id + '/api-key', model.key),
+      headers: cipher.reveal<Record<string, string>>(context, model.id + '/headers', model.headerValues),
+    };
+  }
+  return {
+    async forwardRequest(context, configId, path, input, onComplete) {
+      return probe.forward(await configured(context, configId), path, input, context.signal, onComplete);
+    },
+    async completeText(context, configId, prompt) {
+      return probe.complete(await configured(context, configId), prompt, context.signal);
+    },
+    async search(context, query) {
+      const config = await state.read(context);
+      const key = config.searchProvider === 'tavily' ? cipher.reveal<string>(context, 'tavily', config.searchKey) : undefined;
+      if (!key) throw modelConfigError('MODEL_WEB_SEARCH_UNAVAILABLE', 'unavailable', 'Configure Tavily before enabling web search.');
+      return search(context, query, key);
+    },
+    async readSettings(context) { return publicSettings(await state.read(context)); },
+    async updateSettings(context, change) {
+      return publicSettings(await state.update(context, current => {
+        if (change.action === 'setSearch') {
+          const searchKey = change.apiKey === undefined ? current.searchKey :
+            change.apiKey ? cipher.seal(context, 'tavily', change.apiKey) : undefined;
+          return { ...current, searchProvider: change.provider, searchKey };
+        }
+        const before = change.configId === undefined ? undefined : requireModel(current, change.configId);
+        if (change.action === 'activateModel') return { ...current, active: change.configId };
+        if (change.action === 'deleteModel') {
+          const models = current.models.filter(model => model.id !== change.configId);
+          return { ...current, models, active: current.active === change.configId ? models[0]?.id ?? null : current.active };
+        }
+        const { apiKey, headers, ...config } = change.config;
+        const id = before?.id ?? randomUUID();
+        const baseUrl = config.baseUrl ?? (sameProvider(before, config) ? before?.baseUrl : undefined);
+        probe.target({ ...config, baseUrl });
+        const retain = sameProvider(before, config) && baseUrl === before?.baseUrl;
+        const model: SavedModel = {
+          ...config, id, baseUrl,
+          key: apiKey === undefined ? retain ? before?.key : undefined : apiKey ? cipher.seal(context, id + '/api-key', apiKey) : undefined,
+          headerValues: headers === undefined ? retain ? before?.headerValues : undefined :
+            headers && Object.keys(headers).length ? cipher.seal(context, id + '/headers', headers) : undefined,
+        };
+        const models = before ? current.models.map(item => item.id === id ? model : item) : [...current.models, model];
+        return { ...current, models, active: current.active ?? id };
+      }));
+    },
+    async testConnection(context, { configId, config }) {
+      const before = configId === undefined ? undefined : requireModel(await state.read(context), configId);
+      const draft: ModelConnection | undefined = config ?? before;
+      if (!draft) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'Select a model to test.');
+      const baseUrl = draft.baseUrl ?? (sameProvider(before, draft) ? before?.baseUrl : undefined);
+      probe.target({ ...draft, baseUrl });
+      const retain = before && sameProvider(before, draft) && baseUrl === before.baseUrl;
+      return probe.test({
+        ...draft, baseUrl,
+        apiKey: draft.apiKey === undefined && retain ? cipher.reveal<string>(context, before.id + '/api-key', before.key) : draft.apiKey,
+        headers: draft.headers === undefined && retain ? cipher.reveal<Record<string, string>>(context, before.id + '/headers', before.headerValues) : draft.headers,
+      }, context.signal);
+    },
+    async readPricing(context) {
+      const [current, custom] = await Promise.all([state.read(context), prices.read(context)]);
+      const configured = new Set(custom.map(item => item.key.toLowerCase()));
+      return {
+        currency: 'USD', isAdmin: options.canWritePrices(context), builtin: [], custom,
+        observed: [...new Set(current.models.map(item => item.model))].map(model => ({
+          model, hasPricing: configured.has(model.toLowerCase()), source: configured.has(model.toLowerCase()) ? 'custom' : null,
+        })),
+      };
+    },
+    async replacePricing(context, custom) {
+      if (!options.canWritePrices(context)) {
+        throw modelConfigError('MODEL_PRICING_FORBIDDEN', 'forbidden', 'Model pricing write permission is required.');
+      }
+      await prices.update(context, () => custom);
+      return { ok: true, count: custom.length };
+    },
+  };
+}

@@ -1,0 +1,124 @@
+import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { createHash, randomUUID } from 'node:crypto';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import { registerTransactions } from '../../foundation/storage/operation-host';
+import { defineStatement as statement } from '../../foundation/storage/statements';
+import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../diagnosis-service';
+import { createTraceDiagnostics, traceDiagnosticsAnalyzer } from '../application/analyze-trace';
+import { diagnosisError } from '../diagnosis-input';
+import type { CaseDiagnosisSubject } from '../case-diagnosis-service';
+
+interface Selector { projectId: string; workspaceId: string; ownerId: string; value: string }
+interface Row { input_digest: string; report_json: string; experiment_id?: string | null; case_id?: string | null }
+interface CaseIdentity { experimentId: string; caseId: string }
+const fields = (row: Selector) => [row.projectId, row.workspaceId, row.ownerId, row.value];
+const scope = 'WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3';
+const readOperation = statement<'read', Selector, Row>('read', 'diagnosis.read-trace-operation',
+  'SELECT input_digest, report_json FROM diagnosis_trace_runs ' + scope + ' AND operation_key=$4', fields);
+const readRun = statement<'read', Selector, Row>('read', 'diagnosis.read-trace-run',
+  'SELECT input_digest, report_json, experiment_id, case_id FROM diagnosis_trace_runs ' + scope + ' AND run_id=$4', fields);
+const listCaseRuns = statement<'read', Omit<Selector, 'value'> & CaseIdentity, { run_id: string; created_at: Date | string }>('read',
+  'diagnosis.list-case-runs', 'SELECT run_id, created_at FROM diagnosis_trace_runs ' + scope +
+  ' AND experiment_id=$4 AND case_id=$5 ORDER BY created_at DESC, run_id DESC LIMIT 10',
+  input => [input.projectId, input.workspaceId, input.ownerId, input.experimentId, input.caseId]);
+const saveRun = statement<'write', Selector & { digest: string; run: DiagnosisRun; subject?: CaseIdentity }, never>('write', 'diagnosis.save-trace-run',
+  `INSERT INTO diagnosis_trace_runs (project_id, workspace_id, owner_id, operation_key, input_digest, run_id, report_json, created_at, experiment_id, case_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,CURRENT_TIMESTAMP,$8,$9)`,
+  input => [...fields(input), input.digest, input.run.id, JSON.stringify(input.run), input.subject?.experimentId ?? null, input.subject?.caseId ?? null]);
+const runPrefix = 'diagnosis-run-';
+
+export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string,
+  analyze: ReturnType<typeof createTraceDiagnostics>) {
+  const operations = registerTransactions(runner, 'workspace', 'diagnosis.trace-runs');
+  const runReplay = operations.snapshot('replay', async (db, _context, operation: Selector) => (await db.query(readOperation, operation)).at(0));
+  const runStartRun = operations.transaction('start-run', async (
+    db, _context, operation: Selector, fingerprint: string, run: DiagnosisRun,
+    subject: CaseDiagnosisSubject | undefined,
+  ) => { await db.execute(saveRun, { ...operation, digest: fingerprint, run, subject }); });
+  const runGetRun = operations.snapshot('get-run', async (db, _context, lookup: Selector) => (await db.query(readRun, lookup)).at(0));
+  const runReadOptimizationSource = operations.snapshot('read-optimization-source', async (
+    db, context, id: string,
+  ) => (await db.query(readRun, selector(context, id)))[0]);
+  const runListCaseRuns = operations.snapshot('list-case-runs', (
+    db, context, subject: CaseIdentity,
+  ) => db.query(listCaseRuns, { ...selector(context, ''), ...subject }));
+
+  function selector(context: WorkspaceContext, value: string) {
+    if (context.projectId !== projectId || context.workspaceId !== projectId || !context.principalId) {
+      throw diagnosisError('PROJECT_FORBIDDEN', 'forbidden', '没有该项目的诊断访问权限。');
+    }
+    return { projectId, workspaceId: context.workspaceId, ownerId: context.principalId, value };
+  }
+
+  async function startRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject?: CaseDiagnosisSubject) {
+    const operation = selector(context, subject ? 'case:' + createHash('sha256')
+      .update(JSON.stringify([subject.experimentId, subject.caseId, key])).digest('hex') : key);
+    const analyzer = input.analyzer ?? traceDiagnosticsAnalyzer;
+    if (analyzer.key !== traceDiagnosticsAnalyzer.key || analyzer.version !== traceDiagnosticsAnalyzer.version) {
+      throw diagnosisError('DIAGNOSIS_ANALYZER_UNAVAILABLE', 'unsupported-operation', '不支持指定的诊断器版本。');
+    }
+    const fingerprint = createHash('sha256').update(JSON.stringify([
+      analyzer.key, analyzer.version, input.evidence.map(({ traceId, artifact }) => [traceId, artifact.id, artifact.revision, artifact.digest]),
+      ...(subject ? [subject.inputHash] : []),
+    ])).digest('hex');
+    async function replay() {
+      const row = await runReplay(context, operation);
+      if (!row) return undefined;
+      if (row.input_digest !== fingerprint) {
+        throw diagnosisError('DIAGNOSIS_IDEMPOTENCY_CONFLICT', 'conflict', '此操作编号已用于其他诊断输入。');
+      }
+      return { id: (JSON.parse(row.report_json) as DiagnosisRun).id };
+    }
+    const prior = await replay();
+    if (prior) return prior;
+    const scoreFindings = subject?.results.flatMap(result => result.score === null ? [] : [{
+      code: 'CASE_DIAGNOSIS_RECORDED_SCORE',
+      explanation: `Recorded score from ${result.evaluator} (${result.version ?? 'unknown version'}): ${result.score}.`,
+      evidence: input.evidence,
+    }]);
+    const { findings, report } = await analyze(context, input.evidence, scoreFindings, subject?.benchmarkSnapshot);
+    const run: DiagnosisRun = {
+      id: runPrefix + randomUUID(), state: 'completed', analyzer, findings, report, evidence: input.evidence,
+    };
+    try {
+      await runStartRun(context, operation, fingerprint, run, subject);
+    } catch (error) {
+      if (!hasStorageUniqueConflict(error)) throw error;
+      const duplicate = await replay();
+      if (!duplicate) throw error;
+      return duplicate;
+    }
+    return { id: run.id };
+  }
+
+  const reportService: DiagnosisRunService & { matchesRunId(id: string): boolean } = {
+    matchesRunId: id => id.startsWith(runPrefix),
+    startRun: (context, input, key) => startRun(context, input, key),
+    async getRun(context, id) {
+      const lookup = selector(context, id);
+      const row = await runGetRun(context, lookup);
+      if (!row) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', '找不到诊断记录。');
+      return JSON.parse(row.report_json) as DiagnosisRun;
+    },
+  };
+  return {
+    ...reportService,
+    async readOptimizationSource(context: WorkspaceContext, id: string) {
+      const row = await runReadOptimizationSource(context, id);
+      if (!row) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', '找不到诊断记录。');
+      const result = JSON.parse(row.report_json) as DiagnosisRun;
+      return { findings: result.state === 'completed' ? result.findings?.map(finding => finding.explanation) ?? [] : [],
+        sourceExperimentId: row.experiment_id ?? undefined };
+    },
+    startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject: CaseDiagnosisSubject) {
+      return startRun(context, input, key, subject);
+    },
+    async listCaseRuns(context: WorkspaceContext, subject: CaseIdentity) {
+      const rows = await runListCaseRuns(context, subject);
+      return rows.map(row => ({
+        id: row.run_id, createdAt: new Date(row.created_at).toISOString(), state: 'completed' as const,
+      }));
+    },
+  };
+}

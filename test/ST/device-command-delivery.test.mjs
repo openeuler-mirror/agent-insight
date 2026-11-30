@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import 'tsx';
 
 const require = createRequire(import.meta.url);
 const { createDeviceCommandRecords } = require('../../packages/core/foundation/device-commands/adapters/command-records.ts');
@@ -100,21 +101,31 @@ test('device command lifecycle across two services and real ' + engine, { timeou
       const claims = (await Promise.all([first.claimNext(context, 'device-A'), second.claimNext(context, 'device-A')])).filter(Boolean);
       assert.deepEqual(claims, [{ ...message, attempt: 1 }]);
       await delay(leaseMs + 100);
+      await assert.rejects(first.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 1 }),
+        errorCode('DEVICE_COMMAND_ATTEMPT_STALE'));
       assert.deepEqual(await second.claimNext(context, 'device-A'), { ...message, attempt: 2 });
+      assert.deepEqual(await first.getCommand(context, 'device-A', message.messageId), { ...message, attempt: 2 });
+      await assert.rejects(first.getCommand(context, 'device-B', message.messageId), /Unverified device identity/);
+      await assert.rejects(first.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 1 }),
+        errorCode('DEVICE_COMMAND_ATTEMPT_STALE'));
       await assert.rejects(second.complete(context, 'device-A', message.messageId, outcome), errorCode('DEVICE_COMMAND_NOT_RECEIVED'));
       await assert.rejects(second.acknowledge(context, 'device-A', message.messageId, { ...ack, receivedDigest: 'different' }),
         errorCode('DEVICE_COMMAND_ACK_CONFLICT'));
       assert.equal((await first.acknowledge(context, 'device-A', message.messageId, ack)).state, 'received');
+      assert.equal((await second.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 2 })).state, 'received');
       assert.equal(await second.claimNext(context, 'device-A'), null);
     });
 
     await t.test('persists a terminal result and rejects a different retry', async () => {
-      assert.equal((await second.complete(context, 'device-A', message.messageId, outcome)).state, 'processed');
-      assert.equal((await first.complete(context, 'device-A', message.messageId, outcome)).state, 'processed');
+      await assert.rejects(first.complete(context, 'device-A', message.messageId, { ...outcome, attempt: 1 }),
+        errorCode('DEVICE_COMMAND_ATTEMPT_STALE'));
+      const receipt = { messageId: message.messageId, state: 'processed', result: outcome.result };
+      assert.deepEqual(await second.complete(context, 'device-A', message.messageId, { ...outcome, attempt: 2 }), receipt);
+      assert.deepEqual(await first.complete(context, 'device-A', message.messageId, outcome), receipt);
       await assert.rejects(first.complete(context, 'device-A', message.messageId, {
         ...outcome, result: { ...message.payload, revision: '2' },
       }), errorCode('DEVICE_COMMAND_RESULT_CONFLICT'));
-      assert.equal((await first.getReceipt(context, 'device-A', message.messageId)).state, 'processed');
+      assert.deepEqual(await first.getReceipt(context, 'device-A', message.messageId), receipt);
     });
   } finally {
     await Promise.all([firstRunner.close(), secondRunner.close()]);

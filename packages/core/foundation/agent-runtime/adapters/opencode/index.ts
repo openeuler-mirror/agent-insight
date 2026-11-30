@@ -201,6 +201,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
   return {
     key: 'opencode',
     version: '1.0.0',
+    maximumTimeoutMs,
     async run(context, input) {
       const timeout = input.timeoutMs ?? defaultTimeoutMs;
       if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
@@ -209,6 +210,8 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
         throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
       }
       if (context.signal?.aborted) throw cancelled();
+      const model = input.model ?? options.model;
+      const executionConfig = model === options.model ? config : isolatedConfig({ ...options, model });
       const deadline = Date.now() + timeout;
       const temp = await mkdtemp(join(tmpdir(), 'insight-opencode-'));
       try {
@@ -218,7 +221,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
         const temporary = join(root, 'tmp');
         const configPath = join(configDirectory, 'opencode.json');
         await Promise.all([cwd, configDirectory, temporary].map(directory => mkdir(directory, { mode: 0o700 })));
-        await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+        await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
         const environment: ExecutionEnvironment = {
           binary: options.binary, cwd, deadline, signal: context.signal,
           env: {
@@ -244,7 +247,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
         };
         verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
         const output = await runStandalone([
-          'run', '--standalone', '--format', 'json', '--model', options.model, '--agent', 'build', '--title', 'Evaluation case',
+          'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build', '--title', 'Evaluation case',
         ], environment, input.prompt);
         return { text: assistantText(output), artifacts: [] };
       } finally {

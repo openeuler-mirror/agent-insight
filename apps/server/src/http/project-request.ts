@@ -7,14 +7,19 @@ export function json(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-function tokenOf(req: IncomingMessage) {
-  if (req.headers.authorization !== undefined) return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1];
-  const session = req.headers.cookie?.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith('obs_session='))?.slice(12);
+export function readSessionCookie(req: IncomingMessage, name: string) {
+  const prefix = name + '=';
+  const session = req.headers.cookie?.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith(prefix))?.slice(prefix.length);
   try {
     return session ? decodeURIComponent(session) : undefined;
   } catch {
     return undefined;
   }
+}
+
+function tokenOf(req: IncomingMessage) {
+  if (req.headers.authorization !== undefined) return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1];
+  return readSessionCookie(req, 'obs_session') ?? readSessionCookie(req, 'ai_account_session');
 }
 
 export function createProjectAccess(access: AccessService) {
@@ -39,13 +44,38 @@ export async function readJsonPayload(req: IncomingMessage, maxBytes: number, er
     (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) {
     throw errors.unsupportedMedia();
   }
-  if (Number(req.headers['content-length']) > maxBytes) throw errors.tooLarge();
+  return readPayload(req, maxBytes, errors.tooLarge);
+}
+
+export async function readPayload(req: IncomingMessage, maxBytes: number, tooLarge: () => Error): Promise<Buffer> {
+  if (Number(req.headers['content-length']) > maxBytes) throw tooLarge();
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes > maxBytes) throw errors.tooLarge();
+    if (bytes > maxBytes) throw tooLarge();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+export async function readJsonBody(req: IncomingMessage, maxBytes: number, codePrefix: string): Promise<unknown> {
+  const bytes = await readJsonPayload(req, maxBytes, {
+    unsupportedMedia: () => new ApplicationError({
+      code: codePrefix + '_MEDIA_UNSUPPORTED', category: 'unsupported-media',
+      safeMessage: 'Provide a JSON request body.', retryable: false,
+    }),
+    tooLarge: () => new ApplicationError({
+      code: codePrefix + '_PAYLOAD_TOO_LARGE', category: 'payload-too-large',
+      safeMessage: 'The JSON request exceeds the size limit.', retryable: false,
+    }),
+  });
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+  } catch {
+    throw new ApplicationError({
+      code: codePrefix + '_INVALID_JSON', category: 'invalid-input',
+      safeMessage: 'Invalid JSON request body.', retryable: false,
+    });
+  }
 }

@@ -1,0 +1,128 @@
+import { modelConfigError } from '../model-configuration-input';
+import type { ModelProtocolPath, ModelProxyReply, ModelProxySummary, TaskModelRequest } from '../../task-model/task-model-service';
+import type { ModelConnection } from '../model-configuration-service';
+
+type ObjectValue = Record<string, unknown>;
+const object = (value: unknown): ObjectValue | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as ObjectValue : undefined;
+const maxResponseBytes = 4 * 1024 * 1024;
+const capTokens = 4096;
+const failure = () => modelConfigError('MODEL_PROXY_UPSTREAM_FAILED', 'upstream-failure', 'The configured provider returned an invalid response.');
+const invalid = () => modelConfigError('MODEL_PROXY_REQUEST_INVALID', 'invalid-input', 'The model request exceeds its permitted bounds.');
+
+function payloadFor(config: ModelConnection, input: TaskModelRequest) {
+  const { model: _model, max_tokens, max_completion_tokens, n, ...rest } = input.payload;
+  const chosenLimit = max_tokens ?? max_completion_tokens ?? capTokens;
+  if (n !== undefined && n !== 1 || max_tokens !== undefined && max_completion_tokens !== undefined ||
+      typeof chosenLimit !== 'number' || !Number.isSafeInteger(chosenLimit) || chosenLimit < 1 || chosenLimit > capTokens) throw invalid();
+  const completionLimit = max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
+  const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
+  if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
+  return body;
+}
+
+function counts(value: unknown, current: ModelProxySummary) {
+  const usage = object(value);
+  const number = (input: unknown, fallback: number) =>
+    typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 ? input : fallback;
+  if (!usage) return;
+  current.inputTokens = number(usage.prompt_tokens ?? usage.input_tokens, current.inputTokens);
+  current.outputTokens = number(usage.completion_tokens ?? usage.output_tokens, current.outputTokens);
+  current.totalTokens = number(usage.total_tokens, current.inputTokens + current.outputTokens);
+}
+
+function outputs(value: ObjectValue, summary: ModelProxySummary) {
+  counts(value.usage, summary);
+  counts(object(value.message)?.usage, summary);
+  const choices = Array.isArray(value.choices) ? value.choices : [];
+  const choice = object(choices[0]);
+  const message = object(choice?.message) ?? object(choice?.delta);
+  const anthropic = Array.isArray(value.content) ? value.content.map(part => object(part)?.text)
+    : [object(value.delta)?.text];
+  const text = [message?.content, ...anthropic].filter((item): item is string => typeof item === 'string').join('');
+  summary.text = (summary.text + text).slice(0, 65_536);
+}
+
+async function* chunks(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  let received = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      received += value.byteLength;
+      if (received > maxResponseBytes) throw failure();
+      yield value;
+    }
+  } catch {
+    throw failure();
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function collectEvents(summary: ModelProxySummary) {
+  const decoder = new TextDecoder();
+  let pending = '';
+  let ended = false;
+  return {
+    consume(chunk?: Uint8Array) {
+      pending += decoder.decode(chunk, { stream: chunk !== undefined });
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? '';
+      if (chunk === undefined && pending) lines.push(pending);
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const text = line.slice(5).trim();
+        if (text === '[DONE]') {
+          ended = true;
+          continue;
+        }
+        let event: ObjectValue | undefined;
+        try { event = object(JSON.parse(text)); } catch { throw failure(); }
+        if (!event) throw failure();
+        if (event.type === 'error' || event.error !== undefined) throw failure();
+        ended ||= event.type === 'message_stop';
+        outputs(event, summary);
+      }
+    },
+    finished: () => ended,
+  };
+}
+
+export async function forwardModelRequest(config: ModelConnection, path: ModelProtocolPath, input: TaskModelRequest,
+  request: (body: string) => Promise<Response>, onComplete?: (summary: ModelProxySummary) => Promise<void>): Promise<ModelProxyReply> {
+  const nativePath = config.protocol === 'anthropic' ? 'v1/messages' : 'v1/chat/completions';
+  if (path !== nativePath) throw modelConfigError('MODEL_PROXY_PROTOCOL_MISMATCH', 'invalid-input', 'The requested protocol does not match the configured provider.');
+  const body = payloadFor(config, input);
+  let response: Response;
+  try { response = await request(body); } catch { throw failure(); }
+  const mediaType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase();
+  if (!response.ok || !response.body || mediaType !== (input.stream ? 'text/event-stream' : 'application/json')) {
+    await response.body?.cancel();
+    throw failure();
+  }
+  const summary: ModelProxySummary = { text: '', inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  if (input.stream) {
+    const upstream = response.body;
+    return { kind: 'stream', chunks: (async function* () {
+      const events = collectEvents(summary);
+      for await (const chunk of chunks(upstream)) {
+        events.consume(chunk);
+        yield chunk;
+      }
+      events.consume();
+      if (!events.finished()) throw failure();
+      await onComplete?.(summary);
+    })() };
+  }
+  const raw: Uint8Array[] = [];
+  for await (const chunk of chunks(response.body)) raw.push(chunk);
+  let json: ObjectValue | undefined;
+  try { json = object(JSON.parse(Buffer.concat(raw).toString('utf8'))); } catch { throw failure(); }
+  if (!json || json.error !== undefined || !(path === 'v1/messages' ? Array.isArray(json.content) : Array.isArray(json.choices))) throw failure();
+  outputs(json, summary);
+  await onComplete?.(summary);
+  return { kind: 'json', body: json, totalTokens: summary.totalTokens };
+}

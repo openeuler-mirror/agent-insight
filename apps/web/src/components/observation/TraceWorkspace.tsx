@@ -3,23 +3,36 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, ChevronRight, Download, FileJson, LogIn, Moon, RefreshCw, Sun, Upload, X } from 'lucide-react';
+import { Activity, ArrowLeft, ChevronRight, Download, FileJson, LogIn, Moon, RefreshCw, Sun, Upload } from 'lucide-react';
+import { TraceRejudgePanel } from '@/components/evaluation/TraceRejudgePanel';
+import { TraceDatasetBackflow } from '@/components/evaluation/TraceDatasetBackflow';
+import { ExecutionEvidence } from './ExecutionEvidence';
+import { TraceTagEditor } from './TraceTagEditor';
+import { TraceImportDialog } from './TraceImportDialog';
+import { TraceTimeline } from './TraceTimeline';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
 import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
-import { ApiRequestError, createObservationClient, errorMessage, type TraceDetail, type TraceSummary } from '@/lib/api/observation';
+import { ApiRequestError, createObservationClient, errorMessage, type TraceDetail, type TraceImportResult, type TraceSummary } from '@/lib/api/observation';
 import { useTheme } from '@/lib/client/theme-context';
+import { useI18n } from '@/i18n/provider';
 
 const api = createObservationClient();
-const formatTime = (value: string) => {
+const formatTime = (localeTag: string, value: string) => {
   const time = new Date(value);
-  return Number.isNaN(time.valueOf()) ? value : time.toLocaleString('zh-CN', { hour12: false });
+  return Number.isNaN(time.valueOf()) ? value : time.toLocaleString(localeTag, { hour12: false });
 };
 
-export function TraceWorkspace({ projectId, initialTraceId }: { projectId: string; initialTraceId?: string }) {
+export function TraceWorkspace({ projectId, initialTraceId, initialSpanId }: {
+  projectId: string;
+  initialTraceId?: string;
+  initialSpanId?: string;
+}) {
+  const { t: translate, localeTag } = useI18n();
   const router = useRouter();
   const { isDark, toggleTheme } = useTheme();
+  const [backflowSelection, setBackflowSelection] = useState<string[]>([]);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -27,16 +40,16 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
   const [needsLogin, setNeedsLogin] = useState(false);
   const [detail, setDetail] = useState<TraceDetail>();
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string>();
+  const [detailError, setDetailError] = useState<unknown>();
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [refreshInterval, setRefreshInterval] = useState(5);
+  const [lastRefreshed, setLastRefreshed] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
-  const [file, setFile] = useState<File>();
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const listRequest = useRef<AbortController | undefined>(undefined);
-  const importRequest = useRef<AbortController | undefined>(undefined);
+  const detailRequest = useRef<AbortController | undefined>(undefined);
   const exportRequest = useRef<AbortController | undefined>(undefined);
 
   const load = useCallback(async (cursor?: string) => {
@@ -57,39 +70,62 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
 
   useEffect(() => {
     void load();
-    return () => { listRequest.current?.abort(); importRequest.current?.abort(); };
+    return () => listRequest.current?.abort();
   }, [load]);
 
-  useEffect(() => {
-    setDetail(undefined); setDetailError(undefined);
-    setExporting(false); setExportError(undefined);
-    if (!initialTraceId) { setDetailLoading(false); return; }
-    const controller = new AbortController();
+  const refreshDetail = useCallback(async () => {
+    if (!initialTraceId || detailRequest.current) return;
+    const controller = detailRequest.current = new AbortController();
     setDetailLoading(true);
-    api.detail(projectId, initialTraceId, controller.signal).then(value => {
-      if (!controller.signal.aborted) setDetail(value);
-    }).catch(failure => {
-      if (!controller.signal.aborted) setDetailError(errorMessage(failure));
-    }).finally(() => { if (!controller.signal.aborted) setDetailLoading(false); });
-    return () => { controller.abort(); exportRequest.current?.abort(); };
+    try {
+      const value = await api.detail(projectId, initialTraceId, controller.signal);
+      if (controller.signal.aborted) return;
+      setDetail(previous => previous?.revision === value.revision && previous.indexing === value.indexing ? previous : value);
+      setDetailError(undefined);
+      setLastRefreshed(new Date().toISOString());
+    } catch (failure) {
+      if (!controller.signal.aborted) setDetailError(failure);
+    } finally {
+      if (detailRequest.current === controller) detailRequest.current = undefined;
+      if (!controller.signal.aborted) setDetailLoading(false);
+    }
   }, [projectId, initialTraceId]);
 
-  async function importFile() {
-    if (!file || importing) return;
-    const controller = importRequest.current = new AbortController();
-    setImporting(true); setImportError(undefined); setNotice(undefined);
-    try {
-      const result = await api.importTrace(projectId, await file.arrayBuffer(), controller.signal);
-      if (controller.signal.aborted) return;
-      setImportOpen(false); setFile(undefined);
-      setNotice(result.spanCount === undefined
-        ? `导入完成：${result.executionCount} 条执行记录，${result.subagentCount} 个子 Agent。`
-        : `导入完成：${result.spanCount} 个 Span。`);
-      await load();
-      router.push(`/trace/${encodeURIComponent(result.rootExecutionId)}`);
-    } catch (failure) {
-      if (!controller.signal.aborted) setImportError(errorMessage(failure));
-    } finally { if (!controller.signal.aborted) setImporting(false); }
+  useEffect(() => {
+    setDetail(undefined);
+    setDetailError(undefined);
+    setLastRefreshed(undefined);
+    setExporting(false); setExportError(undefined);
+    void refreshDetail();
+    return () => {
+      detailRequest.current?.abort(); detailRequest.current = undefined;
+      exportRequest.current?.abort();
+    };
+  }, [refreshDetail]);
+
+  const waitingForIndex = detailError instanceof ApiRequestError && detailError.details.code === 'TRACE_INDEXING';
+  const canAutoRefresh = waitingForIndex || detail?.indexing || detail?.status === 'running' || detail?.status === 'timed_out';
+  useEffect(() => {
+    if (!autoRefresh || !canAutoRefresh) return;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshDetail();
+    };
+    const timer = window.setInterval(refreshWhenVisible, refreshInterval * 1000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [autoRefresh, canAutoRefresh, refreshDetail, refreshInterval]);
+
+  function refreshAfterImport(result?: TraceImportResult) {
+    void load();
+    if (!result) return;
+    setImportOpen(false);
+    setNotice(result.spanCount === undefined
+      ? translate('observation.trace-workspace.import-complete-execution-records-and-subagents', { executionCount: String(result.executionCount), subagentCount: String(result.subagentCount) })
+      : translate('observation.trace-workspace.import-complete-spans', { spanCount: String(result.spanCount) }));
+    router.push(`/trace/${encodeURIComponent(result.rootExecutionId)}`);
   }
 
   async function exportDetail(traceId: string) {
@@ -117,67 +153,92 @@ export function TraceWorkspace({ projectId, initialTraceId }: { projectId: strin
     <WorkspaceNavigation active="/trace" projectId={projectId} />
     <main className="flex min-w-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
-        <div className="flex items-center gap-2 text-sm"><span className="text-foreground-muted">观测</span><ChevronRight size={14} /><span>Trace</span></div>
+        <div className="flex items-center gap-2 text-sm"><span className="text-foreground-muted">{translate('observation.trace-workspace.observe')}</span><ChevronRight size={14} /><span>Trace</span></div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" aria-label={isDark ? '切换浅色主题' : '切换深色主题'} onClick={toggleTheme}>{isDark ? <Sun /> : <Moon />}</Button>
-          <Button variant="ghost" size="sm" asChild><Link href="/login"><LogIn />连接会话</Link></Button>
+          <Button variant="ghost" size="icon" aria-label={isDark ? translate('observation.trace-workspace.toggle-light-theme') : translate('observation.trace-workspace.toggle-dark-theme')} onClick={toggleTheme}>{isDark ? <Sun /> : <Moon />}</Button>
+          <Button variant="ghost" size="sm" asChild><Link href="/login"><LogIn />{translate('observation.trace-workspace.connect-session')}</Link></Button>
         </div>
       </header>
       <PageContainer>
-        <PageHeader title="Trace" description="导入 Agent 运行记录，查看 Trace 与 Span 的父子关系。" actions={<>
-          <Button variant="outline" disabled={loading} onClick={() => void load()}><RefreshCw className={loading ? 'animate-spin' : ''} />刷新</Button>
-          <Button onClick={() => { setImportOpen(true); setImportError(undefined); }}><Upload />导入 Trace</Button>
+        <PageHeader title="Trace" description={translate('observation.trace-workspace.import-agent-execution-records-and-inspect-the-trace')} actions={<>
+          <Button asChild variant="outline"><Link href="/trace?view=search">{translate('observation.trace-workspace.filter-records')}</Link></Button>
+          <Button variant="outline" disabled={loading} onClick={() => void load()}><RefreshCw className={loading ? 'animate-spin' : ''} />{translate('observation.trace-workspace.refresh')}</Button>
+          <Button onClick={() => { setNotice(undefined); setImportOpen(true); }}><Upload />{translate('observation.trace-workspace.import-trace')}</Button>
         </>} />
         {notice && <p role="status" className="mb-4 rounded-md border border-success-border bg-success-subtle p-3 text-sm text-success">{notice}</p>}
         {error && <div role="alert" className="mb-4 rounded-md border border-error-border bg-error-subtle p-4 text-sm text-error">
-          <p className="break-words">{error}</p>{needsLogin && <Link className="mt-2 inline-block underline" href="/login">连接会话后重试</Link>}
+          <p className="break-words">{error}</p>{needsLogin && <Link className="mt-2 inline-block underline" href="/login">{translate('observation.trace-workspace.connect-a-session-and-try-again')}</Link>}
         </div>}
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(330px,0.9fr)_minmax(0,1.3fr)]">
-          <section aria-label="Trace 列表" className="overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3 text-sm"><h2 className="font-medium">运行记录</h2><span className="text-foreground-muted">已加载 {traces.length} 条</span></div>
-            {loading && traces.length === 0 ? <p role="status" className="p-8 text-sm text-foreground-muted">正在加载 Trace…</p> : traces.length === 0 ?
-              <EmptyState icon={FileJson} title={error ? '运行记录暂不可用' : '还没有 Trace'} description={error ? '修复上方错误后刷新列表。' : '导入已有 Trace 文件后，可在这里查看运行记录。'} /> :
-              <div className="divide-y divide-border">{traces.map(trace => <Link key={trace.traceId} href={`/trace/${encodeURIComponent(trace.traceId)}`} aria-current={initialTraceId === trace.traceId ? 'true' : undefined} className={`block p-4 transition-colors hover:bg-background-secondary ${initialTraceId === trace.traceId ? 'bg-primary-subtle' : ''}`}>
-                <div className="mb-2 flex items-start justify-between gap-3"><span className="break-words text-sm font-medium">{trace.name || '未命名 Trace'}</span><span className="shrink-0 text-xs text-foreground-muted">{trace.spanCount} Spans</span></div>
-                <code className="block break-all text-xs text-foreground-secondary">{trace.traceId}</code><time className="mt-2 block text-xs text-foreground-muted">{formatTime(trace.startedAt)}</time>
-              </Link>)}</div>}
-            {nextCursor && <div className="border-t border-border p-3"><Button variant="outline" className="w-full" disabled={loading} onClick={() => void load(nextCursor)}>{loading ? '正在加载…' : '加载更多'}</Button></div>}
+          <section aria-label={translate('observation.trace-workspace.trace-list')} className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3 text-sm"><h2 className="font-medium">{translate('observation.trace-workspace.execution-records')}</h2><span className="text-foreground-muted">{translate('observation.trace-workspace.loaded')}{" "}{traces.length}{" "}{translate('observation.trace-workspace.records')}</span></div>
+            {loading && traces.length === 0 ? <p role="status" className="p-8 text-sm text-foreground-muted">{translate('observation.trace-workspace.loading-trace')}</p> : traces.length === 0 ?
+              <EmptyState icon={FileJson} title={error ? translate('observation.trace-workspace.execution-records-are-unavailable') : translate('observation.trace-workspace.no-traces-yet')} description={error ? translate('observation.trace-workspace.resolve-the-error-above-then-refresh-the-list') : translate('observation.trace-workspace.import-a-trace-file-to-view-its-execution')} /> :
+              <div className="divide-y divide-border">{traces.map(trace => <div key={trace.traceId} className="flex items-center">
+                <input type="checkbox" className="ml-3" aria-label={translate('observation.trace-workspace.selected-trace') + trace.traceId} checked={backflowSelection.includes(trace.traceId)} onChange={event => {
+                  const checked = event.target.checked;
+                  setBackflowSelection(previous => checked ? [...previous, trace.traceId] : previous.filter(id => id !== trace.traceId));
+                }} />
+                <Link href={`/trace/${encodeURIComponent(trace.traceId)}`} aria-current={initialTraceId === trace.traceId ? 'true' : undefined} className={`block min-w-0 flex-1 p-4 transition-colors hover:bg-background-secondary ${initialTraceId === trace.traceId ? 'bg-primary-subtle' : ''}`}>
+                <div className="mb-2 flex items-start justify-between gap-3"><span className="break-words text-sm font-medium">{trace.name || translate('observation.trace-workspace.untitled-trace')}</span><span className="shrink-0 text-xs text-foreground-muted">{trace.spanCount} Spans</span></div>
+                <code className="block break-all text-xs text-foreground-secondary">{trace.traceId}</code><time className="mt-2 block text-xs text-foreground-muted">{formatTime(localeTag, trace.startedAt)}</time>
+              </Link></div>)}</div>}
+            {!!backflowSelection.length && <div className="border-t border-border p-3">
+              <TraceDatasetBackflow key={backflowSelection.join(',')} projectId={projectId} sources={backflowSelection.map(traceId => ({ traceId }))} />
+            </div>}
+            {nextCursor && <div className="border-t border-border p-3"><Button variant="outline" className="w-full" disabled={loading} onClick={() => void load(nextCursor)}>{loading ? translate('observation.trace-workspace.loading') : translate('observation.trace-workspace.load-more')}</Button></div>}
           </section>
-          <section aria-label="Trace 详情" className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-              <h2 className="text-sm font-medium">Trace 详情</h2>
-              <div className="ml-auto flex items-center gap-3">
+          <section aria-label={translate('observation.trace-workspace.trace-details')} className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
+              <h2 className="text-sm font-medium">{translate('observation.trace-workspace.trace-details')}</h2>
+              <div className="ml-auto flex flex-wrap items-center gap-3">
                 {detail && detail.traceId === initialTraceId && <Button variant="outline" size="sm" disabled={exporting} onClick={() => void exportDetail(detail.traceId)}>
-                  <Download />{exporting ? '正在导出…' : '导出 Trace'}
+                  <Download />{exporting ? translate('observation.trace-workspace.exporting') : translate('observation.trace-workspace.export-trace')}
                 </Button>}
-                {initialTraceId && <Link className="inline-flex items-center gap-1 text-xs text-foreground-muted hover:text-primary" href="/trace"><ArrowLeft size={13} />取消选择</Link>}
+                {detail && <Button variant="outline" size="sm" asChild>
+                  <Link href={`/diagnosis-runs/new?${new URLSearchParams({ traceId: detail.traceId })}`}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
+                </Button>}
+                {detail && <Button variant="outline" size="sm" asChild>
+                  <Link href={`/observe/collaborations?${new URLSearchParams({ traceId: detail.traceId })}`}>{translate('observation.trace-workspace.native-call-graph')}</Link>
+                </Button>}
+                {initialTraceId && <Link className="inline-flex items-center gap-1 text-xs text-foreground-muted hover:text-primary" href="/trace"><ArrowLeft size={13} />{translate('observation.trace-workspace.clear-selection')}</Link>}
               </div>
             </div>
+            {initialTraceId && <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-xs">
+              <Button size="sm" variant="outline" disabled={detailLoading} onClick={() => void refreshDetail()}>
+                {translate('observation.trace-workspace.refresh-detail')}
+              </Button>
+              {canAutoRefresh && <>
+                <Button size="sm" variant="outline" aria-pressed={autoRefresh} onClick={() => setAutoRefresh(value => !value)}>
+                  {translate('observation.trace-workspace.auto-refresh')}
+                </Button>
+                <select className="h-8 rounded-md border border-input bg-background px-2" aria-label={translate('observation.trace-workspace.refresh-interval')}
+                  value={refreshInterval} onChange={event => setRefreshInterval(Number(event.target.value))}>
+                  {[3, 5, 10, 30].map(seconds => <option key={seconds} value={seconds}>{translate('observation.trace-workspace.refresh-seconds', { seconds })}</option>)}
+                </select>
+                {!autoRefresh && <span className="text-foreground-muted">{translate('observation.trace-workspace.auto-refresh-paused')}</span>}
+              </>}
+              {lastRefreshed && <span className="text-foreground-muted">{translate('observation.trace-workspace.last-refreshed', { time: formatTime(localeTag, lastRefreshed) })}</span>}
+            </div>}
             {exportError && <p role="alert" className="break-words px-4 pb-2 pt-3 text-sm text-error">{exportError}</p>}
-            {detailLoading ? <p role="status" className="p-8 text-sm text-foreground-muted">正在加载详情…</p> : detailError ? <p role="alert" className="break-words p-5 text-sm text-error">{detailError}</p> : detail ? <>
-              <div className="border-b border-border p-4"><code className="break-all text-xs">{detail.traceId}</code><p className="mt-2 text-xs text-foreground-muted">{detail.spans.length} Spans · 纳秒时间保持原始精度</p></div>
-              <div className="divide-y divide-border">{detail.spans.map(span => <details key={span.spanId} className="group px-4 py-3" open={detail.spans.length === 1}>
-                <summary className="cursor-pointer text-sm font-medium"><span className="ml-1">{span.name || '未命名 Span'}</span></summary>
-                <dl className="mt-3 space-y-2 text-xs"><div><dt className="text-foreground-muted">Span ID</dt><dd className="break-all font-mono">{span.spanId}</dd></div>
-                  <div><dt className="text-foreground-muted">父 Span ID</dt><dd className="break-all font-mono">{span.parentSpanId || '根 Span'}</dd></div>
-                  <div><dt className="text-foreground-muted">开始时间（Unix 纳秒）</dt><dd className="break-all font-mono">{span.startTimeUnixNano}</dd></div>
-                  <div><dt className="text-foreground-muted">结束时间（Unix 纳秒）</dt><dd className="break-all font-mono">{span.endTimeUnixNano ?? '尚未结束'}</dd></div>
-                </dl><pre className="mt-3 max-h-72 overflow-auto rounded-md bg-background-secondary p-3 text-xs">{JSON.stringify(span.attributes, null, 2)}</pre>
-              </details>)}</div>
-            </> : <EmptyState icon={Activity} title="选择一条 Trace" description="从左侧列表打开运行记录，查看 Span 和调用关系。" />}
+            {detailError !== undefined && <p role="alert" className="break-words p-5 text-sm text-error">{errorMessage(detailError)}</p>}
+            {detail ? <>
+              <div className="border-b border-border p-4"><code className="break-all text-xs">{detail.traceId}</code><p className="mt-2 text-xs text-foreground-muted">{detail.spans.length}{" "}{translate('observation.trace-workspace.spans-original-nanosecond-precision')}</p></div>
+              <div className="border-b border-border p-3">
+                <TraceDatasetBackflow key={detail.traceId + ':' + detail.revision} projectId={projectId}
+                  sources={[{ traceId: detail.traceId, revision: detail.revision }]} />
+              </div>
+              <div className="border-b border-border p-3"><TraceRejudgePanel key={detail.traceId + ':' + detail.revision}
+                projectId={projectId} trace={{ traceId: detail.traceId, revision: detail.revision }} /></div>
+              <TraceTagEditor key={detail.traceId} projectId={projectId} traceId={detail.traceId} />
+              <div className="p-3"><ExecutionEvidence key={detail.traceId} projectId={projectId} traceId={detail.traceId} /></div>
+              <TraceTimeline spans={detail.spans} initialSpanId={initialSpanId} />
+            </> : detailLoading ? <p role="status" className="p-8 text-sm text-foreground-muted">{translate('observation.trace-workspace.loading-details')}</p>
+              : detailError === undefined && <EmptyState icon={Activity} title={translate('observation.trace-workspace.select-a-trace')} description={translate('observation.trace-workspace.open-an-execution-from-the-list-to-inspect')} />}
           </section>
         </div>
       </PageContainer>
     </main>
-    {importOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <section role="dialog" aria-modal="true" aria-labelledby="import-title" className="w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between"><h2 id="import-title" className="text-lg font-semibold">导入 Trace</h2><Button variant="ghost" size="icon" aria-label="关闭导入" disabled={importing} onClick={() => setImportOpen(false)}><X /></Button></div>
-        <p className="mb-5 text-sm text-foreground-muted">选择导出的 JSON Trace 文件。导入到当前项目：<span className="font-mono text-foreground">{projectId}</span></p>
-        <label className="block rounded-lg border border-dashed border-border p-6"><span className="mb-3 flex items-center gap-2 text-sm"><FileJson size={18} />选择 JSON 文件</span><input type="file" accept=".json,application/json" disabled={importing} onChange={event => { setFile(event.target.files?.[0]); setImportError(undefined); }} className="w-full text-sm" /></label>
-        {file && <p className="mt-3 text-xs text-foreground-secondary">{file.name} · {file.size.toLocaleString()} 字节</p>}
-        {importError && <p role="alert" className="mt-4 break-words rounded-md bg-error-subtle p-3 text-sm text-error">{importError}</p>}
-        <div className="mt-6 flex justify-end gap-2"><Button variant="outline" disabled={importing} onClick={() => setImportOpen(false)}>取消</Button><Button disabled={!file || importing} onClick={() => void importFile()}>{importing ? '正在导入…' : '开始导入'}</Button></div>
-      </section>
-    </div>}
+    {importOpen && <TraceImportDialog projectId={projectId} onClose={() => setImportOpen(false)} onImported={refreshAfterImport} />}
   </div>;
 }

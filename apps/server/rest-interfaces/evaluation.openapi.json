@@ -95,8 +95,8 @@
       },
       "post": {
         "operationId": "createDataset",
-        "summary": "创建理想输出或轨迹评测集",
-        "description": "在同一事务保存版本和操作回执。同键同内容重复提交返回原结果。",
+        "summary": "创建理想输出、轨迹或可靠性评测集",
+        "description": "在同一事务保存版本和操作回执。同键同内容重复提交返回原结果。可靠性用例按当前部署的故障模式目录校验。",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -115,6 +115,22 @@
               "schema": {
                 "$ref": "#/components/schemas/DatasetDraft"
               }
+            },
+            "application/x-ndjson": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "多轮评测集 JSONL。首个非空行为 MultiturnDatasetHeader，随后每个非空行为 MultiturnDatasetLine；首行声明数据集，后续行各含 2 至 20 轮对话。"
+              },
+              "x-line-schemas": [
+                {
+                  "$ref": "#/components/schemas/MultiturnDatasetHeader"
+                },
+                {
+                  "$ref": "#/components/schemas/MultiturnDatasetLine"
+                }
+              ],
+              "x-implementation-status": "contract-only"
             }
           }
         },
@@ -198,7 +214,33 @@
             }
           },
           "422": {
-            "description": "评测集定义无效",
+            "description": "评测集定义无效、JSONL 的某行或字段校验失败，或可靠性用例触发 DATASET_FAULT_MODE_REQUIRED、DATASET_FAULT_MODE_UNKNOWN、DATASET_FAULT_SUBMODE_INVALID、DATASET_FAULT_PARAMETER_INVALID。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "line": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "field": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "故障模式目录不可用（DATASET_FAULT_REGISTRY_UNAVAILABLE）。",
             "content": {
               "application/json": {
                 "schema": {
@@ -309,7 +351,7 @@
       "patch": {
         "operationId": "replaceDataset",
         "summary": "保存评测集的新版本",
-        "description": "提交完整的可编辑评测集文档，并通过 If-Match 指明编辑所基于的版本。",
+        "description": "提交完整的可编辑评测集文档，并通过 If-Match 指明编辑所基于的版本。编辑器读取目前版本、在界面修改所需字段，再提交完整内容和 If-Match，未改字段保留。可靠性用例按当前部署的故障模式目录校验，目录不可用返回 DATASET_FAULT_REGISTRY_UNAVAILABLE（503）。",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -430,7 +472,17 @@
             }
           },
           "422": {
-            "description": "评测集定义无效",
+            "description": "评测集定义无效，或可靠性用例触发 DATASET_FAULT_MODE_REQUIRED、DATASET_FAULT_MODE_UNKNOWN、DATASET_FAULT_SUBMODE_INVALID、DATASET_FAULT_PARAMETER_INVALID。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "故障模式目录不可用（DATASET_FAULT_REGISTRY_UNAVAILABLE）。",
             "content": {
               "application/json": {
                 "schema": {
@@ -606,7 +658,8 @@
               }
             }
           }
-        }
+        },
+        "x-native-scope": "支持普通实验、配置了执行和评分服务的 Benchmark，以及在线设备的 OpenCode 实验。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/runs": {
@@ -675,7 +728,8 @@
               }
             }
           }
-        }
+        },
+        "x-native-scope": "支持已配置执行和评分服务的 Benchmark，以及普通或指定设备的实验。"
       }
     },
     "/v1/projects/{projectId}/evaluation/experiments/{experimentId}/report": {
@@ -795,30 +849,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "required": [
-                          "key",
-                          "version"
-                        ],
-                        "properties": {
-                          "key": {
-                            "type": "string"
-                          },
-                          "version": {
-                            "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "key",
+                              "version"
+                            ],
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              }
+                            }
                           }
                         }
                       }
+                    },
+                    {
+                      "$ref": "#/components/schemas/ExperimentAgents"
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -833,7 +894,22 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agents"
+              ]
+            },
+            "description": "省略时返回默认执行端。agents 返回调用者有权使用的设备、支持的 Agent 和设备上报的模型。历史 Trace 数量在可用时返回。"
+          }
+        ],
+        "x-native-scope": "普通 Trace 执行当前支持配置了客户端执行器的 OpenCode 设备。"
       }
     }
   },
@@ -917,6 +993,15 @@
             "type": "object",
             "additionalProperties": true,
             "description": "键与自定义字段定义一致"
+          },
+          "turns": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/ConversationTurn"
+            },
+            "x-implementation-status": "contract-only"
           }
         },
         "additionalProperties": false
@@ -955,8 +1040,10 @@
             "type": "string",
             "enum": [
               "ideal_output",
-              "trajectory"
-            ]
+              "trajectory",
+              "reliability"
+            ],
+            "description": "可靠性用例须在 values.fault_injection_type 提供故障模式 ID，可依模式目录提供 submode 和参数。模式目录见 GET /v1/platform/reliability/fault-modes。"
           },
           "fields": {
             "type": "array",
@@ -1006,8 +1093,11 @@
             "type": "string",
             "enum": [
               "ideal_output",
-              "trajectory"
-            ]
+              "trajectory",
+              "reliability",
+              "benchmark"
+            ],
+            "x-contract-only-values": ["benchmark"]
           },
           "id": {
             "type": "string",
@@ -1032,6 +1122,28 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "generationSource": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "trace"
+            ]
+          },
+          "generationStatus": {
+            "type": "string",
+            "enum": [
+              "generating",
+              "failed",
+              "published"
+            ]
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "已接入的 Benchmark 和从 Trace 生成的评测集只读。"
+          },
+          "benchmark": {
+            "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkDataset"
           }
         },
         "required": [
@@ -1071,7 +1183,14 @@
               "cases": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/DatasetCase"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DatasetCase"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BenchmarkDatasetCase"
+                    }
+                  ]
                 },
                 "maxItems": 2000
               }
@@ -1277,6 +1396,103 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkPlan"
+          },
+          {
+            "type": "object",
+            "required": [
+              "dataset",
+              "evaluators",
+              "mode",
+              "executionTarget",
+              "deviceSelection"
+            ],
+            "properties": {
+              "dataset": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "revision",
+                  "digest"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "evaluators": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "version"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "minItems": 1,
+                "maxItems": 3
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "device_execute_then_score"
+                ]
+              },
+              "executionTarget": {
+                "type": "string"
+              },
+              "deviceSelection": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "platform": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "agent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "model": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "description": "省略或留空使用设备默认模型。填写时必须是该设备上报的模型。当前不接收任意运行参数。"
+                  }
+                },
+                "required": [
+                  "clientId",
+                  "platform",
+                  "agent"
+                ],
+                "additionalProperties": false
+              }
+            }
           }
         ]
       },
@@ -1385,6 +1601,11 @@
               },
               "maximum": {
                 "type": "number"
+              },
+              "traceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$",
+                "description": "本用例评分所用的 Trace，可打开详情。"
               }
             }
           },
@@ -1427,6 +1648,11 @@
               },
               "reason": {
                 "type": "string"
+              },
+              "traceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$",
+                "description": "本用例评分所用的 Trace，可打开详情。"
               }
             }
           }
@@ -1489,6 +1715,477 @@
             }
           }
         }
+      },
+      "BenchmarkDatasetCase": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "externalCaseId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "input": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "externalCaseId",
+          "input",
+          "values"
+        ],
+        "additionalProperties": false,
+        "description": "只返回适配器公开的 Case 字段，参考答案和评测密钥不返回。",
+        "x-implementation-status": "contract-only"
+      },
+      "ExperimentAgents": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "label": {
+                  "type": "string"
+                },
+                "traces": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "frameworks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "executable": {
+                  "type": "boolean"
+                },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "targetKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "hostname": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "platform": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "agent": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "models": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "lastSeenAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "supportsGenericTrace": {
+                        "type": "boolean"
+                      },
+                      "supportsSkillSnapshot": {
+                        "type": "boolean"
+                      },
+                      "supportsTriggerRouting": {
+                        "type": "boolean"
+                      },
+                      "supportsMultiTurn": {
+                        "type": "boolean"
+                      },
+                      "supportsFaultInjection": {
+                        "type": "boolean"
+                      },
+                      "supportsBenchmark": {
+                        "type": "boolean"
+                      },
+                      "benchmarkKeys": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        }
+                      },
+                      "preparableBenchmarkKeys": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        }
+                      },
+                      "supportsEnvironmentPreparation": {
+                        "type": "boolean"
+                      },
+                      "benchmarkUnavailableReason": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "benchmarkUnavailableReasons": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "parameterDefinitions": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "./benchmark.openapi.json#/components/schemas/RuntimeDefinition"
+                        }
+                      },
+                      "benchmarkEnvironments": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "profile": {
+                              "$ref": "./benchmark.openapi.json#/components/schemas/ExecutionProfile"
+                            },
+                            "models": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "profile",
+                            "models"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "targetKey",
+                      "clientId",
+                      "platform",
+                      "agent",
+                      "models",
+                      "supportsGenericTrace"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "frameworks",
+                "executable",
+                "targets"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "traceGenerationDiagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "message": {
+                  "type": "string"
+                },
+                "clientId": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "additionalProperties": false
+      },
+      "ConversationTurn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1
+          },
+          "expectedOutput": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "expectation": {
+            "$ref": "#/components/schemas/ConversationTurnExpectation"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "additionalProperties": false
+      },
+      "ConversationTurnExpectation": {
+        "type": "object",
+        "properties": {
+          "outputMatch": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "contains"
+            ]
+          },
+          "contains": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "pattern": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "expectedSkill": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "requiredTools": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "arguments": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "forbiddenTools": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            }
+          },
+          "toolOrder": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            }
+          },
+          "fields": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "minLength": 1
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array",
+                    "object"
+                  ]
+                },
+                "required": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "equals": {},
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "enum": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {}
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "blocking": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "MultiturnDatasetHeader": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "type",
+          "schemaVersion",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "MultiturnDatasetLine": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "case"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "turns": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/ConversationTurn"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "turns"
+        ],
+        "additionalProperties": false
       }
     }
   }

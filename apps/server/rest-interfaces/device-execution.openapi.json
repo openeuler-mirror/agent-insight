@@ -1,0 +1,191 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Agent Insight 设备执行 API", "version": "1.0.0" },
+  "security": [{ "DeviceBearer": [] }],
+  "paths": {
+    "/v1/projects/{projectId}/clients/{clientId}/commands": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Project" },
+        { "$ref": "#/components/parameters/Client" }
+      ],
+      "get": {
+        "operationId": "claimDeviceEvaluation",
+        "summary": "领取一条待执行评测命令",
+        "responses": {
+          "200": {
+            "description": "当前投递的命令。没有待执行命令时返回空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": { "type": "array", "maxItems": 1, "items": { "$ref": "#/components/schemas/Command" } }
+                  }
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/clients/{clientId}/commands/{messageId}/ack": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Project" },
+        { "$ref": "#/components/parameters/Client" },
+        { "$ref": "#/components/parameters/Message" }
+      ],
+      "put": {
+        "operationId": "acknowledgeDeviceEvaluation",
+        "summary": "确认设备已经保存命令",
+        "description": "最大请求体 4 KiB。设备提交领取响应中的命令编号、投递次数和已保存输入的内容摘要。",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandAck" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Delivery" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/clients/{clientId}/inbox": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Project" },
+        { "$ref": "#/components/parameters/Client" }
+      ],
+      "post": {
+        "operationId": "finishDeviceEvaluation",
+        "summary": "回传设备执行结果及 Trace",
+        "description": "最大请求体 2 MiB。成功结果携带 OTLP JSON，Trace ID 和执行 Span ID 使用命令中分配的值。执行输出放在该 Span 的 output 属性中。",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ExecutionResult" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Delivery" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "DeviceBearer": { "type": "http", "scheme": "bearer", "description": "绑定到指定项目和设备的凭据。" }
+    },
+    "parameters": {
+      "Project": { "name": "projectId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } },
+      "Client": { "name": "clientId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } },
+      "Message": { "name": "messageId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Identifier" } }
+    },
+    "responses": {
+      "Delivery": {
+        "description": "当前命令状态",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Delivery" } } }
+      },
+      "ApiError": {
+        "description": "标准错误响应",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      }
+    },
+    "schemas": {
+      "Identifier": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+      "Attempt": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+      "Digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+      "Artifact": {
+        "type": "object",
+        "required": ["projectId", "id", "revision", "digest", "sizeBytes"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "id": { "type": "string" },
+          "revision": { "type": "string" },
+          "digest": { "$ref": "#/components/schemas/Digest" },
+          "sizeBytes": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ExecutionInput": {
+        "type": "object",
+        "required": ["runId", "caseId", "prompt", "timeoutMs", "traceId", "spanId"],
+        "properties": {
+          "runId": { "type": "string" },
+          "caseId": { "type": "string" },
+          "prompt": { "type": "string" },
+          "timeoutMs": { "type": "integer", "minimum": 1 },
+          "traceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "spanId": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+        }
+      },
+      "Command": {
+        "type": "object",
+        "required": ["messageId", "type", "version", "correlationId", "payload", "attempt", "input"],
+        "properties": {
+          "messageId": { "$ref": "#/components/schemas/Identifier" },
+          "type": { "type": "string", "enum": ["evaluation.execute"] },
+          "version": { "type": "string", "enum": ["1"] },
+          "correlationId": { "type": "string" },
+          "payload": { "$ref": "#/components/schemas/Artifact" },
+          "attempt": { "$ref": "#/components/schemas/Attempt" },
+          "input": { "$ref": "#/components/schemas/ExecutionInput" }
+        }
+      },
+      "CommandAck": {
+        "type": "object",
+        "required": ["messageId", "receivedDigest", "attempt"],
+        "properties": {
+          "messageId": { "$ref": "#/components/schemas/Identifier" },
+          "receivedDigest": { "$ref": "#/components/schemas/Digest" },
+          "attempt": { "$ref": "#/components/schemas/Attempt" }
+        }
+      },
+      "ExecutionResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "trace"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["processed"] },
+              "trace": {
+                "type": "object",
+                "required": ["resourceSpans"],
+                "properties": { "resourceSpans": { "type": "array", "items": { "type": "object" } } }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "error"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["failed"] },
+              "error": { "$ref": "#/components/schemas/ApiError" }
+            }
+          }
+        ]
+      },
+      "Delivery": {
+        "type": "object",
+        "required": ["messageId", "state"],
+        "properties": {
+          "messageId": { "$ref": "#/components/schemas/Identifier" },
+          "state": { "type": "string", "enum": ["queued", "received", "processed", "failed"] },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": ["code", "error_id", "request_id", "message", "retryable"],
+        "properties": {
+          "code": { "type": "string" },
+          "error_id": { "type": "string" },
+          "request_id": { "type": "string" },
+          "message": { "type": "string" },
+          "retryable": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

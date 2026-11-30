@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/application/datasets';
+import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/dataset-input';
 import type { DatasetDraft, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
+import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
 import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/evaluation-service';
 import { json, readJsonPayload } from '../http/project-request';
 import type { ProjectRequest } from '../http/project-request';
@@ -23,7 +24,7 @@ async function readDataset(req: IncomingMessage, maxBytes: number): Promise<Data
   }
 }
 
-function datasetResponse(res: ServerResponse, status: number, version: DatasetVersion) {
+function datasetResponse(res: ServerResponse, status: number, version: DatasetVersion | BenchmarkDataset) {
   res.setHeader('ETag', `"${version.revision}"`);
   return json(res, status, version);
 }
@@ -32,6 +33,7 @@ export function createEvaluationController(service: DatasetService, config: {
   authorize: ProjectRequest;
   maxBodyBytes: number;
   evaluators: EvaluatorRegistry;
+  benchmark?: BenchmarkService;
 }) {
   const maxBytes = Math.min(config.maxBodyBytes, maxDatasetBytes);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
@@ -44,11 +46,25 @@ export function createEvaluationController(service: DatasetService, config: {
       throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     }
     if (req.method === 'GET') {
-      if (id) return datasetResponse(res, 200, await service.get(context, id, url.searchParams.get('revision') ?? undefined));
-      return json(res, 200, await service.list(context, {
-        cursor: url.searchParams.get('cursor') ?? undefined,
-        limit: Number(url.searchParams.get('limit') ?? 50),
-      }));
+      const benchmark = config.benchmark;
+      if (id) {
+        const revision = url.searchParams.get('revision') ?? undefined;
+        const version = benchmark?.recognizesDataset(id) ? await benchmark.dataset(context, revision) : await service.get(context, id, revision);
+        return datasetResponse(res, 200, version);
+      }
+      const cursor = url.searchParams.get('cursor') ?? undefined;
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      if (!benchmark || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return json(res, 200, await service.list(context, { cursor, limit }));
+      }
+      if (cursor) {
+        return json(res, 200, await service.list(context, { cursor: benchmark.recognizesDataset(cursor) ? undefined : cursor, limit }));
+      }
+      const { cases: _cases, fields: _fields, ...fixture } = await benchmark.dataset(context);
+      const stored = await service.list(context, { limit: Math.max(limit - 1, 1) });
+      return json(res, 200, limit === 1
+        ? { items: [fixture], nextCursor: stored.items.length ? fixture.id : undefined }
+        : { items: [fixture, ...stored.items], nextCursor: stored.nextCursor });
     }
     if (req.method === 'POST' && !id) {
       const key = writeKey(req);
@@ -60,6 +76,13 @@ export function createEvaluationController(service: DatasetService, config: {
       const revision = typeof expected === 'string' && /^"([1-9][0-9]*)"$/.exec(expected)?.[1];
       if (!revision) throw datasetError('DATASET_INVALID_REVISION', 'invalid-input', '请在 If-Match 中提供当前版本。');
       return datasetResponse(res, 200, await service.replace(context, id, revision, await readDataset(req, maxBytes), key));
+    }
+    if (req.method === 'DELETE' && id) {
+      if (config.benchmark?.recognizesDataset(id)) {
+        throw datasetError('DATASET_READ_ONLY', 'forbidden', '此评测集仅供读取。');
+      }
+      await service.remove(context, id);
+      return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
     }
     throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
   };

@@ -1,4 +1,4 @@
-import type { ObservationSpan, TraceEvidence } from '../trace-service';
+import type { ObservationSpan, OtlpWireFormat, TraceEvidence } from '../trace-service';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { StorageOperation } from '../../foundation/storage';
 
@@ -6,7 +6,7 @@ export interface AcceptedBatch {
   receiptId: string;
   source: 'otlp' | 'bundle';
   key: string;
-  raw: ArtifactRef;
+  raw: ArtifactRef & { readonly otlpWire?: OtlpWireFormat };
   traceIds: readonly string[];
 }
 
@@ -27,7 +27,7 @@ type Write<I, O> = StorageOperation<'transaction', 'workspace', I, O>;
 
 export interface ObservationOperations {
   'observation.project-spans': StorageOperation<'analytical-append', 'workspace', {
-    receiptId: string; sequenceId: string; spans: readonly ObservationSpan[];
+    receiptId: string; sequenceId: string; contentDigest: string; spans: readonly ObservationSpan[];
   }, void>;
   'observation.read-spans': StorageOperation<'analytical-query', 'workspace', {
     traceIds: readonly string[]; receiptIds: readonly string[];
@@ -37,8 +37,11 @@ export interface ObservationOperations {
   'observation.renew': Write<{ id: string; token: string; leaseMs: number }, boolean>;
   'observation.finish': Write<{ id: string; token: string; errorId?: string; retryMs?: number }, boolean>;
   'observation.receipt': Read<{ id: string }, BatchRow | undefined>;
-  'observation.trace-batches': Read<{ traceId: string }, { receipt_id: string; state: BatchRow['state'] }[]>;
-  'observation.list': Read<{ after: string; limit: number }, { trace_id: string; receipt_id: string }[]>;
+  'observation.trace-batches': Read<{ traceId: string }, readonly { receipt_id: string; state: BatchRow['state'] }[]>;
+  'observation.list': Read<{ after: string; limit: number; principalId?: string }, readonly { trace_id: string; receipt_id: string }[]>;
+  'observation.deletion-masks': Read<{ traceIds: readonly string[] }, readonly { trace_id: string; span_id: string }[]>;
+  'observation.deleted-receipt': Read<{ receiptId: string }, boolean>;
   'observation.snapshot-get': Read<{ key: string }, TraceEvidence | undefined>;
+  'observation.snapshot-by-artifact': Read<{ traceId?: string; artifactId: string }, TraceEvidence | undefined>;
   'observation.snapshot-save': Write<{ key: string; evidence: TraceEvidence }, TraceEvidence>;
 }
