@@ -25,7 +25,7 @@ changefreq: "monthly"
 
 `GET /api/experiments/agents` 保留企业候选的 `jiuwen-ee-<hash>` 标识及独立执行目标，按映射名称统计历史主 Trace 数量。同一候选的多个客户端不会重复累加数量。
 
-`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。
+`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。映射缺失或冲突时，对比实验详情仍返回 `200` 和已保存的配对、输出与分数，`pairing.mappingWarning` 给出原因。创建、复用和重扫仍需有效映射。
 
 `traceAgentName` 是可选能力元数据，来源于 Manager 授权目录 `agent_name`，不从显示标签拆取。名称去除首尾空白后须为 1～128 个 Unicode 码点且不含控制字符，非法值视为缺失；按现有采集规范将 `default` 哨兵转为 `jiuwenswarm`。不改写 `Execution.agentName` 或实验执行 ID。
 

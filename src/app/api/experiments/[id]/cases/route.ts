@@ -21,6 +21,7 @@ import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { addEvalExperimentCase, evaluateEvalExperimentCase } from '@/lib/engine/experiment/run-experiment';
 import { assertExperimentActive } from '@/lib/engine/experiment/cancellation-context';
 import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
+import { ExperimentTraceAgentError } from '@/lib/engine/experiment/execution-targets';
 import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
 import { appendVersionedCases, frozenAppendDataset, type CaseInput } from '@/lib/evaluation-assets/append-experiment-cases';
 export const dynamic = 'force-dynamic';
@@ -160,6 +161,7 @@ export async function POST(
       evaluating: autoRun,
     });
   } catch (error) {
+    if (error instanceof ExperimentTraceAgentError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     console.error('[Experiment Cases POST Error]', error);
     return NextResponse.json({ error: 'Failed to add cases' }, { status: 500 });

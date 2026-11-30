@@ -181,8 +181,8 @@ export function createExperimentWatcher(options: {
             if (!resolvers.has(experiment.user)) resolvers.set(experiment.user, loadExperimentTraceAgentResolver(experiment.user));
             traceAgent = (await resolvers.get(experiment.user)!)(experiment.agentName);
           }
-          mappingFailures.delete(experiment.id);
           await scanExperiment(experiment, userOwnershipWhere, traceAgent);
+          mappingFailures.delete(experiment.id);
         } catch (error) {
           if (error instanceof ExperimentTraceAgentError) {
             if (mappingFailures.get(experiments[index].id) === error.code) continue;

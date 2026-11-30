@@ -191,8 +191,10 @@ test('enterprise frozen watch retries a mapping failure during append without sk
   const valid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
   await prisma.session.updateMany({ where: { taskId: valid.taskId }, data: { startTime: new Date(enabled.getTime() + 60_000) } });
   const original = prisma.reliabilityClient.findMany;
-  let reads = 0;
-  prisma.reliabilityClient.findMany = (args: Record<string, unknown>) => ++reads === 2 ? Promise.resolve([]) : original.call(prisma.reliabilityClient, args);
+  let rejectAppendMapping = true;
+  prisma.reliabilityClient.findMany = (args: { where: { capabilitiesJson?: { contains?: string } } }) =>
+    rejectAppendMapping && args.where.capabilitiesJson?.contains === exp.agentName
+      ? Promise.resolve([]) : original.call(prisma.reliabilityClient, args);
   t.after(() => { prisma.reliabilityClient.findMany = original; });
   const warning = t.mock.method(console, 'warn', () => {});
   const { createExperimentWatcher } = await import('@/lib/engine/experiment/experiment-watch');
@@ -202,6 +204,10 @@ test('enterprise frozen watch retries a mapping failure during append without sk
   assert.equal(warning.mock.callCount(), 1);
   const error = warning.mock.calls[0].arguments[1];
   assert.ok(error instanceof Error && 'code' in error && error.code === 'JIUWEN_TRACE_AGENT_NAME_MISSING');
+  await watcher.scan(); await watcher.waitForIdle();
+  assert.equal((await rows(exp.id)).length, 0);
+  assert.equal(warning.mock.callCount(), 1);
+  rejectAppendMapping = false;
   await watcher.scan(); await watcher.waitForIdle();
   assert.equal((await rows(exp.id)).length, 1);
 });

@@ -125,7 +125,7 @@ test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用�
   for (const model of ['glm', 'qwen']) {
     const base = { user: TEST_USER, agentName: name, model, framework: 'jiuwenswarm' };
     await prisma.execution.createMany({ data: [
-      { ...base, query: 'paired' }, { ...base, query: 'other framework', framework: 'opencode' },
+      { ...base, query: 'paired', finalResult: model + '-answer' }, { ...base, query: 'other framework', framework: 'opencode' },
       { ...base, query: 'child', isSubagent: true }, { ...base, query: 'other user', user: other },
     ] });
   }
@@ -136,6 +136,10 @@ test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用�
   const detail = () => getExperiment(testRequest(`${url}/${id}`, TEST_USER), params);
   const rescan = (user = TEST_USER) => rescanExperiment(testRequest(`${url}/${id}/rescan`, user, { method: 'POST' }), params);
   const clone = () => create({ createMode: 'same-config', sourceExperimentId: id });
+  const boundCases = await prisma.experimentCase.findMany({ where: { experimentId: id }, select: { id: true } });
+  await prisma.experimentEvalResult.createMany({ data: boundCases.map((item: { id: string }) => ({
+    experimentId: id, caseId: item.id, evaluatorId: CUSTOM_LLM_ID, status: 'done', score: 86,
+  })) });
   const result = await (await detail()).json();
   assert.equal(result.agentName, agent);
   assert.equal(result.caseTotal, 2);
@@ -147,12 +151,27 @@ test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用�
   await prisma.reliabilityClient.create({ data: {
     user: TEST_USER, clientId: 'cmp-conflict', name: 'conflicting client', lastSeenAt: new Date(0), capabilitiesJson: catalog('another-name'),
   } });
-  for (const response of [await create(payload), await detail(), await rescan(), await clone()]) {
+  for (const response of [await create(payload), await rescan(), await clone()]) {
     assert.equal(response.status, 409);
     assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
   }
   assert.equal(await count(), 2);
   assert.equal((await rescan(other)).status, 404);
+  async function checkSavedDetail(warning?: RegExp) {
+    const response = await detail();
+    assert.equal(response.status, 200);
+    const saved = await response.json();
+    assert.deepEqual(saved.pairing.items, result.pairing.items);
+    assert.equal(saved.pairing.items[0].a.actualOutput, 'glm-answer');
+    assert.equal(saved.pairing.items[0].b.actualOutput, 'qwen-answer');
+    assert.equal(saved.pairing.items[0].a.scores.overall, 86);
+    if (warning) assert.match(saved.pairing.mappingWarning, warning);
+  }
+  await checkSavedDetail(/不一致/);
+  await prisma.reliabilityClient.updateMany({ where: { user: TEST_USER }, data: { unboundAt: new Date() } });
+  await checkSavedDetail(/缺少/);
+  await prisma.reliabilityClient.update({ where: { clientId: 'cmp-conflict' }, data: { unboundAt: null } });
+  await checkSavedDetail();
 });
 
 test('AC-008: POST /api/experiments 某组无候选 trace → 400 + 指明哪组', async (t) => {

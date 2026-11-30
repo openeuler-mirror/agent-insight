@@ -28,7 +28,7 @@ import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/e
  */
 import { prisma } from '@/lib/storage/prisma';
 import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
-import { resolveExperimentTraceAgent } from './execution-targets';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, resolveExperimentTraceAgent } from './execution-targets';
 import type { Prisma } from '@prisma/client';
 import { getDimension, LLM_DIMENSION, type VariableDimension, type DimensionTrace, type TraceCandidate } from './variable-dimension';
 import {
@@ -100,6 +100,7 @@ export interface PairingEntry {
 }
 
 export interface PairingData {
+  mappingWarning?: string;
   items: PairingEntry[];
   total: number;
   comparableCount: number;
@@ -218,6 +219,7 @@ export async function computePairs(
 
 async function findGroupPairs(
   user: string, agentName: string, groups: Array<{ key: string; variableValue: string }>, dimension: VariableDimension,
+  requireCandidates = true,
 ): Promise<RawPair[]> {
   const candidatesByKey = new Map<string, TraceCandidate[]>();
   const agent = await resolveExperimentTraceAgent(user, agentName);
@@ -226,7 +228,7 @@ async function findGroupPairs(
     : undefined;
   for (const g of groups) {
     const traces = await dimension.queryCandidateTraces(agent.agentName, g.variableValue, user, scope);
-    if (traces.length === 0) {
+    if (requireCandidates && traces.length === 0) {
       throw new Error(`${g.key} 组无任何匹配 trace`);
     }
     candidatesByKey.set(g.key, traces);
@@ -504,15 +506,34 @@ export async function getComparisonDetail(
     });
   }
 
-  // 重算配对（取全部 pair + status + comparableRate）
-  const { pairs } = await computePairs(experimentId);
-
   // 为可比配对关联 case + 算 per-case 得分
   const casesByInputGroup: Map<string, Map<string, (typeof allCases)[number]>> = new Map();
   for (const c of allCases) {
     const input = c.input || '';
     if (!casesByInputGroup.has(input)) casesByInputGroup.set(input, new Map());
     if (c.groupId) casesByInputGroup.get(input)!.set(c.groupId, c);
+  }
+
+  const enterprise = isJiuwenEnterpriseAgent(experiment.agentName);
+  let mappingWarning: string | undefined;
+  let pairs: Array<Pick<RawPair, 'taskInput' | 'status' | 'reason'>> = [];
+  try {
+    const dimension = getDimension(experiment.type);
+    if (dimension && experiment.agentName) {
+      pairs = await findGroupPairs(experiment.user, experiment.agentName, experiment.groups, dimension, !enterprise);
+    }
+  } catch (error) {
+    if (!(error instanceof ExperimentTraceAgentError)) throw error;
+    mappingWarning = error.message;
+  }
+  if (enterprise) {
+    const liveInputs = new Set(pairs.map(pair => pair.taskInput));
+    const [groupA, groupB] = experiment.groups;
+    for (const [taskInput, saved] of casesByInputGroup) {
+      if (liveInputs.has(taskInput)) continue;
+      const comparable = saved.has(groupA?.id) && saved.has(groupB?.id);
+      pairs.push({ taskInput, status: comparable ? '可比' : '未配对', reason: comparable ? null : '仅一组有已保存的 Case' });
+    }
   }
 
   const pairingItems: PairingEntry[] = pairs.map((p) => {
@@ -573,7 +594,7 @@ export async function getComparisonDetail(
     casePage,
     casePageSize,
     groups,
-    pairing: { items: pagedItems, total, comparableCount, comparableRate, degraded },
+    pairing: { items: pagedItems, total, comparableCount, comparableRate, degraded, ...(mappingWarning && { mappingWarning }) },
   };
 }
 
