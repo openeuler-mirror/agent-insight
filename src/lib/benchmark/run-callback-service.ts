@@ -33,7 +33,7 @@ import { mergeTraceFacts, traceIdFromFacts } from '@/lib/trace-reference'
 
 import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
 import { prepareBenchmarkEvaluation } from './evaluation-preparation-service'
-import { failBenchmarkCaseResults } from './experiment-lifecycle'
+import { failBenchmarkCaseResults, linkLateBenchmarkTrace } from './experiment-lifecycle'
 
 const ACTIVE_STATUSES = new Set([
   'dispatching',
@@ -171,6 +171,8 @@ export async function recordBenchmarkRunProgress(input: {
   const harborTraceStatus = input.progress.progress?.harborTraceStatus
   if (harborTraceStatus !== undefined) {
     await bindRunTrace(run.id, { harborTraceStatus, traceId: input.progress.progress?.traceId })
+    // 链路晚于 Case 收尾到达时，收尾没能关联执行，这里补上。
+    if (harborTraceStatus === 'accepted') await linkLateBenchmarkTrace(run.id)
     return { accepted: true, desiredState: 'continue' }
   }
   if (!ACTIVE_STATUSES.has(run.status)) {

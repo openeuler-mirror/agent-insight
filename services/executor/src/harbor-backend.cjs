@@ -10,13 +10,23 @@ const { isHostOpenCodeAgent } = require('./environment/protocol.cjs')
 
 const { benchmarkDiagnostic } = require('./execution-protocol.cjs')
 
-async function trialException(clientRun) {
+/** The single Harbor trial directory of a run, or null. */
+async function trialDirectory(clientRun) {
   try {
     const directory = path.join(clientRun, 'job')
     const entries = await fs.readdir(directory, { withFileTypes: true })
     const trials = entries.filter(entry => entry.isDirectory())
-    if (trials.length !== 1) return null
-    const file = path.join(directory, trials[0].name, 'result.json')
+    return trials.length === 1 ? path.join(directory, trials[0].name) : null
+  } catch {
+    return null
+  }
+}
+
+async function trialException(clientRun) {
+  try {
+    const trial = await trialDirectory(clientRun)
+    if (!trial) return null
+    const file = path.join(trial, 'result.json')
     const stat = await fs.lstat(file)
     if (!stat.isFile() || stat.size > 4 * 1024 * 1024) return null
     return JSON.parse(await fs.readFile(file, 'utf8')).exception_info
@@ -103,10 +113,10 @@ class HarborExecutionBackend {
   async runAgent(handle, input, context) {
     const { work, runtime } = handle.opaque
     const clientRun = path.join(work, 'client', handle.runId)
-    const queueTrace = async agent => {
+    const queueTrace = async (agent, trajectory) => {
       const format = agent === 'jiuwenswarm' ? 'jiuwen' : agent === 'xiaoo' ? 'xiaoo' : 'atif'
       const source = format === 'atif' ? 'submission/trajectory.json' : `${format}-trace.otlp.json`
-      const harborTraceStatus = await this.traces?.enqueue(handle.runId, path.join(clientRun, source), format)
+      const harborTraceStatus = await this.traces?.enqueue(handle.runId, trajectory || path.join(clientRun, source), format)
       return harborTraceStatus ? { harborTraceStatus } : {}
     }
     try {
@@ -141,6 +151,12 @@ class HarborExecutionBackend {
     } catch (error) {
       if (error.code === 'PROCESS_FAILED') describeProcessFailure(error, 'execution', await trialException(clientRun))
       if (input.agent === 'jiuwenswarm') error.runFacts = await queueTrace(input.agent)
+      else if (!['xiaoo', 'jiuwenswarm-enterprise'].includes(input.agent)) {
+        // 作答被拒收时没有提交物，但 Harbor 仍写出了本次作答的 ATIF 轨迹；照常上传，便于查看失败前做了什么。
+        const trial = await trialDirectory(clientRun)
+        const trajectory = trial && path.join(trial, 'agent', 'trajectory.json')
+        if (trajectory && existsSync(trajectory)) error.runFacts = await queueTrace(input.agent, trajectory)
+      }
       throw error
     }
     const receipt = JSON.parse(await fs.readFile(path.join(clientRun, 'run.json'), 'utf8'))

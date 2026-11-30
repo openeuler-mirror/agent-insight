@@ -275,6 +275,31 @@ export async function finalizeBenchmarkCase(input: {
   return true
 }
 
+/**
+ * 链路在 Case 收尾之后才被接收时，补上 Case 与该次执行的关联。
+ *
+ * 收尾时链路仍在上传，Case 便没有关联任何执行，诊断等依赖 Case 链路的功能会认为缺少 Trace。
+ * 只填补尚未关联的 Case，不覆盖收尾已写入的结果；执行记录尚未入库时先记下链路 ID，读取时再解析。
+ */
+export async function linkLateBenchmarkTrace(caseRunId: string): Promise<void> {
+  const run = await prisma.benchmarkCaseRun.findUnique({
+    where: { id: caseRunId },
+    select: { id: true, status: true, experimentCaseId: true, runFactsJson: true, experiment: { select: { user: true } } },
+  })
+  if (!run || !TERMINAL_RUN_STATUSES.includes(run.status)) return
+  const facts = parsedObject(run.runFactsJson)
+  const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+  if (!traceId || facts.harborTraceStatus !== 'accepted') return
+  const execution = await findExecution(run.experiment.user, traceId)
+  await prisma.experimentCase.updateMany({
+    where: { id: run.experimentCaseId, executionId: null, taskId: null, benchmarkRuns: { none: { retryOfRunId: run.id } } },
+    data: execution
+      ? { executionId: execution.id, taskId: execution.taskId || traceId,
+        ...(execution.finalResult ? { actualOutput: execution.finalResult } : {}), traceGenerationError: null }
+      : { taskId: traceId },
+  })
+}
+
 export async function failBenchmarkCaseResults(caseRunId: string, message: string): Promise<void> {
   const run = await prisma.benchmarkCaseRun.findUnique({
     where: { id: caseRunId },

@@ -261,6 +261,45 @@ test('Benchmark 终态之后补根引用不更改阶段、完成时间或终态'
   assert.equal(JSON.parse(stored.runFactsJson!).traceId, 'late-terminal-root')
 })
 
+test('Harbor 链路晚于 Case 收尾才被接收时补上 Case 关联，不覆盖已有关联或已被重试替换的 Case', async () => {
+  const accepted = (runId: string) => recordBenchmarkRunProgress({ runId, clientId, progress: { kind: 'execution', stage: 'agent_running',
+    occurredAt: new Date().toISOString(), progress: { harborTraceStatus: 'accepted', traceId: `harbor:${runId}`, message: 'trace' } } })
+  const finished = async (status: string) => {
+    const f = await fixture('benchmark'), run = await benchmark(f)
+    await prisma.benchmarkCaseRun.update({ where: { id: run.id }, data: { status, finishedAt: new Date(),
+      runFactsJson: JSON.stringify({ harborTraceStatus: 'queued' }) } })
+    return { f, run }
+  }
+  const linked = async (caseId: string) => prisma.experimentCase.findUniqueOrThrow({ where: { id: caseId }, select: { executionId: true, taskId: true, actualOutput: true } })
+
+  // 执行记录已入库：关联执行并用其最终回复作为实际输出。
+  const ingested = await finished('evaluated')
+  const execution = await prisma.execution.create({ data: { user, taskId: `harbor:${ingested.run.id}`, agentName: 'build',
+    timestamp: new Date(), isSubagent: false, finalResult: 'The answer is 60.' } })
+  await accepted(ingested.run.id)
+  assert.deepEqual(await linked(ingested.f.caseId), { executionId: execution.id, taskId: `harbor:${ingested.run.id}`, actualOutput: 'The answer is 60.' })
+
+  // 执行记录尚未入库（含被拒收的作答）：先记下链路 ID。
+  const pending = await finished('execution_failed')
+  await accepted(pending.run.id)
+  assert.deepEqual(await linked(pending.f.caseId), { executionId: null, taskId: `harbor:${pending.run.id}`, actualOutput: '' })
+
+  // 收尾已关联的 Case 不被覆盖。
+  const settled = await finished('evaluated')
+  await prisma.experimentCase.update({ where: { id: settled.f.caseId }, data: { taskId: 'from-finalize' } })
+  await accepted(settled.run.id)
+  assert.equal((await linked(settled.f.caseId)).taskId, 'from-finalize')
+
+  // 仍在运行的 Run 交给收尾处理；已被重试替换的 Run 不再关联。
+  const running = await fixture('benchmark'), active = await benchmark(running)
+  await accepted(active.id)
+  assert.equal((await linked(running.caseId)).taskId, null)
+  const replaced = await finished('execution_failed')
+  await benchmark(replaced.f, replaced.run.id)
+  await accepted(replaced.run.id)
+  assert.equal((await linked(replaced.f.caseId)).taskId, null)
+})
+
 test('旧轮在重试开始后才首次上报，只能补自己的根，新轮不得复用', async () => {
   const f = await fixture(), old = await ordinary(f, 1)
   const next = await ordinary(f, 2)

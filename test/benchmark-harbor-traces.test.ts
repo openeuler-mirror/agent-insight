@@ -267,3 +267,33 @@ test('执行回调使用本次 trial 的具体错误，个人版失败仍保留�
   }
   assert.equal(uploads, 1)
 })
+
+test('作答被拒收时仍上传 Trial 中的 ATIF 轨迹，并带上作答起止时间', async t => {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'benchmark-rejected-trace-'))
+  t.after(() => fs.rm(work, { recursive: true, force: true }))
+  const { HarborExecutionBackend } = require('../services/executor/src/harbor-backend.cjs')
+  const { HarborTraceDelivery } = require('../services/executor/src/harbor-traces.cjs')
+  const backend = new HarborExecutionBackend(work, async () => {
+    throw Object.assign(new Error('process failed'), { code: 'PROCESS_FAILED', stderr: 'ValueError: Harbor trial incomplete: ApiRateLimitError' })
+  })
+  const runId = 'erun_rejected'
+  const trial = path.join(work, 'client', runId, 'job', 'trial-a')
+  await fs.mkdir(path.join(trial, 'agent'), { recursive: true })
+  await fs.writeFile(path.join(trial, 'agent', 'trajectory.json'), JSON.stringify({ steps: [] }))
+  await fs.writeFile(path.join(trial, 'result.json'), JSON.stringify({
+    exception_info: { exception_type: 'ApiRateLimitError', exception_message: 'rate limited' },
+    agent_execution: { started_at: '2026-11-30T02:49:37Z', finished_at: '2026-11-30T03:00:20Z' },
+  }))
+  const traces = new HarborTraceDelivery({ baseDir: work, script: 'unused', callback: {}, getApiKey: () => 'key', insightBaseUrl: 'http://127.0.0.1:1' })
+  traces.kick = () => {}
+  t.after(() => traces.close())
+  backend.traces = traces
+  const handle = { runId, opaque: { work, runtime: { cli: 'harbor', python: 'python' } } }
+  backend.openCodeConnections.set(handle, { hostOpenCode: { agent: 'build' } })
+  await assert.rejects(backend.runAgent(handle, { agent: 'opencode-host.build' }, {}),
+    (error: Error & { runFacts?: { harborTraceStatus: string } }) => error.runFacts?.harborTraceStatus === 'queued')
+  const queued = path.join(work, 'harbor-traces', runId)
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(queued, 'trajectory.json'), 'utf8')), { steps: [] })
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(queued, 'agent-execution.json'), 'utf8')),
+    { started_at: '2026-11-30T02:49:37Z', finished_at: '2026-11-30T03:00:20Z' })
+})

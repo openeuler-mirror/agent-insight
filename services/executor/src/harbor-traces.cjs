@@ -110,8 +110,10 @@ class HarborTraceDelivery {
       staging = await fs.mkdtemp(path.join(this.root, '.trace-'))
       await fs.copyFile(trajectoryFile, path.join(staging, native ? `${format}-trace.otlp.json` : 'trajectory.json'))
       if (!native) {
-        const resultPath = path.join(path.dirname(trajectoryFile), 'result.json')
-        if (existsSync(resultPath)) {
+        // 提交物中 result.json 与轨迹同目录；被拒收的作答直接取自 Trial，result.json 在 agent/ 的上一级。
+        const resultPath = [path.dirname(trajectoryFile), path.dirname(path.dirname(trajectoryFile))]
+          .map(directory => path.join(directory, 'result.json')).find(file => existsSync(file))
+        if (resultPath) {
           const { agent_execution: timing } = JSON.parse(await fs.readFile(resultPath, 'utf8'))
           if (timing) await fs.writeFile(path.join(staging, 'agent-execution.json'), JSON.stringify({
             started_at: timing.started_at, finished_at: timing.finished_at,
