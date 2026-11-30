@@ -214,7 +214,8 @@ test('received evidence is stored on the run and the result lists every slot wit
   assert.equal(summary.conditions.find((item: { name: string }) => item.name === 'tool-timeout').ratio, 0)
   assert.equal(summary.conditions.find((item: { name: string }) => item.name === 'empty-result').excluded.not_applied, 1)
   assert.equal(summary.robustness.FAULT.value, 0)
-  assert.equal(summary.robustness.STRUCT.reason, '未运行该类扰动')
+  // 鲁棒性只为选中的大类生成指标，未选中的 STRUCT 不出现。
+  assert.equal(summary.robustness.STRUCT, undefined)
   assert.equal(summary.consistency.OUTC.value, 1)
   assert.deepEqual(summary.reliability, { value: 0.5, usedDimensions: ['C', 'R'], partial: false })
   assert.equal('predictability' in summary, false)

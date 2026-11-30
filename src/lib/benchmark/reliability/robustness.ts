@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+//
+// 鲁棒性：不手写指标。冻结配置中的每个扰动大类自动成为一个指标，值为该类各有效小类的 r 按有效题数加权；
+// 新增扰动大类只需在客户端扰动注册表中登记，平台不需要改代码。
+import type { FrozenReliabilityConfig } from '../../../../packages/benchmark-protocol/src/contracts'
+import { result, type MetricDefinition } from './base'
+
+function classMetric(klass: string): MetricDefinition {
+  return {
+    name: klass, dimension: 'robustness', label: klass, aggregate: true,
+    help: `${klass} 大类扰动的严格保留率：该类各小类的 r = min(1, A/B)，按合格题数加权。`,
+    compute(context) {
+      const mine = context.conditions.filter(item => item.class === klass)
+      const candidates = new Set(context.records.filter(record => context.config.conditions[record.condition] === klass)
+        .map(record => record.datasetCaseId)).size
+      const valid = mine.filter(item => item.ratio !== null)
+      if (!valid.length) {
+        const reasons = [...new Set(mine.map(item => item.reason).filter(Boolean))].sort()
+        return result(null, 0, candidates, reasons.length ? reasons.join('；') : '未运行该类扰动')
+      }
+      const weight = valid.reduce((sum, item) => sum + item.tasks, 0)
+      return result(valid.reduce((sum, item) => sum + item.tasks * item.ratio!, 0) / weight, weight, candidates)
+    },
+  }
+}
+
+/** 按冻结配置中选中的大类生成指标，顺序与配置一致。 */
+export const metrics = (config: FrozenReliabilityConfig) => config.classes.map(classMetric)

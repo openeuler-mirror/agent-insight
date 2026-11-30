@@ -93,8 +93,11 @@ export type BenchmarkPresentation = {
   artifacts?: readonly BenchmarkArtifactPresentation[]
 }
 
-/** Robustness class of a reliability perturbation, as the client catalog declares it. */
-export type ReliabilityClass = 'FAULT' | 'STRUCT'
+/**
+ * Robustness class of a reliability perturbation, as the client catalog declares it (FAULT, STRUCT, …).
+ * Validated against the catalog when an evaluation is created, so a new class needs no platform type change.
+ */
+export type ReliabilityClass = string
 
 /** Reliability configuration frozen when a Harbor reliability evaluation is created. */
 export type FrozenReliabilityConfig = {

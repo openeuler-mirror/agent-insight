@@ -158,7 +158,20 @@ model BenchmarkCaseRun {
 
 ## 8. 指标计算
 
-新增 `src/lib/benchmark/reliability-metrics.ts`，在读取时计算，不落库。这样数据只有一份来源，口径调整后，旧实验也会自动按新口径计算。
+指标在读取时计算，不落库。这样数据只有一份来源，口径调整后，旧实验也会自动按新口径计算。实现按注册表组织在 `src/lib/benchmark/reliability/`，`reliability-metrics.ts` 只做转发：
+
+```text
+src/lib/benchmark/reliability/
+├── base.ts          SlotRecord、MetricValue、MetricDefinition、MetricContext、可用值平均等
+├── dimensions.ts    维度注册表：key、中文名、分数符号与指标名（C_AGG）、简写（C）、是否进入总体可靠性、是否在结果页列出
+├── consistency.ts   METRICS = OUTC、TRAJ_D、TRAJ_S（group: trajectory）、RES
+├── robustness.ts    按冻结配置中选中的大类生成指标，每类一个
+├── diagnostics.ts   PAIR_AGREEMENT、ALL_REPEATS_CORRECT，不进入汇总
+├── conditions.ts    按条件明细与不计入原因
+└── summary.ts       通用汇总：aggregate 指标同 group 先平均 → 维度分数 → 总体可靠性 = M(inReliability 维度分数)
+```
+
+每个指标是一项 `MetricDefinition`：`name`、`dimension`（`dimensions.ts` 的 key）、`label`、`help`（结果页悬浮说明）、`aggregate`（是否进入维度分数）、可选的 `group`，以及 `compute(context)`。新增指标只需在对应维度文件中加一项；新增维度在 `dimensions.ts` 登记并把维度文件加入 `summary.ts` 的 `PROVIDERS`。汇总、结果页和接口的通用结构都从注册表生成。
 
 **输入**：实验的全部可靠性用例。每个用例取它最新的一次 Run，也就是没有被重试取代的那次，判断方式与现有结果服务相同：
 
@@ -168,6 +181,7 @@ type SlotRecord = {
   condition: string                       // 'normal' | 小类名
   repeat: number
   accepted: boolean                       // Harbor 评测 completed
+  finished?: boolean                      // 运行已到终态；未结束的列为"未完成"
   correct: boolean | null                 // reward === 1（accepted 时有值）
   evidence: {
     strict: boolean; decided: number; applied: number; modelFeedbackConfirmed: number
@@ -181,25 +195,34 @@ type SlotRecord = {
 
 ```ts
 type MetricValue = { value: number | null; observed: number; required: number; reason: string | null }
+type MetricSummary = MetricValue & { name: string; label: string; help: string; aggregate: boolean; group: string | null }
 type ReliabilitySummary = {
   config: FrozenReliabilityConfig
   accuracy: { overall: number | null; byCondition: Record<string, number | null> }
-  consistency: { OUTC: MetricValue; TRAJ_D: MetricValue; TRAJ_S: MetricValue; RES: MetricValue; C_AGG: MetricValue }
-  robustness: { FAULT: MetricValue; STRUCT: MetricValue; R_AGG: MetricValue }
-  reliability: { value: number | null; usedDimensions: ('C' | 'R')[]; partial: boolean }
+  dimensions: Array<{                     // 按 dimensions.ts 的顺序
+    key: string; label: string; symbol: string | null; help: string; inReliability: boolean; listed: boolean
+    score: (MetricValue & { name: string }) | null   // 维度分数，如 C_AGG；诊断为 null
+    metrics: MetricSummary[]
+  }>
+  reliability: { value: number | null; usedDimensions: string[]; partial: boolean }
   conditions: Array<{
-    name: string; class: 'FAULT' | 'STRUCT' | null; slots: number; accepted: number; accuracy: number | null
+    name: string; class: string | null; slots: number; accepted: number; accuracy: number | null
     counted: number
-    excluded: Record<'not_accepted' | 'hook_failed' | 'not_applied' | 'feedback_unconfirmed', number>
+    excluded: Record<'pending' | 'not_accepted' | 'hook_failed' | 'not_applied' | 'feedback_unconfirmed', number>
     tasks: number; baseline: number | null; perturbed: number | null; ratio: number | null; reason: string | null
   }>
+  // 兼容旧接口，按名称索引，内容与 dimensions 相同；新代码读 dimensions
+  consistency: Record<string, MetricValue>          // OUTC、TRAJ_D、TRAJ_S、RES、C_AGG
+  robustness: Record<string, MetricValue>           // 选中的各大类、R_AGG
   diagnostics: { pairwiseAgreement: MetricValue; allRepeatsCorrect: MetricValue }
 }
 ```
 
 **说明**：
 
-- `RES` 中的 `required` 是正常运行计入的题数；没选的大类，值为 null，原因写"未运行该类扰动"。
+- `RES` 中的 `required` 是正常运行计入的题数。
+- 鲁棒性只为冻结配置中**选中的**大类生成指标；没选的大类不出现，R·AGG 的 `required` 为选中的大类数。大类类型 `ReliabilityClass` 为字符串，由扰动目录决定，创建时校验，新增大类不需要改平台代码。
+- 结果页（`ReliabilityPanel.tsx`）遍历 `dimensions` 渲染：顶部为总体可靠性、各 `inReliability` 维度分数与正确率；下拉中列出 `listed` 维度的全部指标，悬浮说明取自各指标的 `help`。
 - **不计入原因的判定顺序**：
   1. 未接纳；
   2. `failedChecks` 中有"bridge never lost the hook service"，记为 hook 失效；

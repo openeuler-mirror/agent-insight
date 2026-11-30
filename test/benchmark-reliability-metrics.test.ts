@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { exclusion, levenshtein, reliabilitySummary, type MetricValue, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
+import { DIMENSIONS, exclusion, levenshtein, reliabilitySummary, type MetricValue, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
 import type { FrozenReliabilityConfig } from '../packages/benchmark-protocol/src/contracts'
 
 type Expected = { value: number | null; observed: number; required: number }
@@ -41,7 +41,8 @@ for (const scenario of scenarios) {
     const summary = reliabilitySummary(scenario.config, scenario.records)
     const { expected } = scenario
     for (const key of ['OUTC', 'TRAJ_D', 'TRAJ_S', 'RES'] as const) same(summary.consistency[key], expected[key], key)
-    for (const key of ['FAULT', 'STRUCT'] as const) same(summary.robustness[key], expected[key], key)
+    // 鲁棒性按冻结配置中选中的大类生成指标；未选中的大类不再列出（见下方单独的测试）。
+    for (const key of scenario.config.classes) same(summary.robustness[key], expected[key], key)
     same(summary.diagnostics.pairwiseAgreement, expected.PAIR_AGREEMENT, 'PAIR_AGREEMENT')
     same(summary.diagnostics.allRepeatsCorrect, expected.ALL_REPEATS_CORRECT, 'ALL_REPEATS_CORRECT')
     close(summary.accuracy.overall, expected.ACC.value, 'ACC')
@@ -71,17 +72,36 @@ test('exclusions are counted per reason in the lab order', () => {
   assert.equal(exclusion({ ...record, accepted: false, evidence: null, finished: false }), 'pending')
 })
 
-test('an unselected class is reported as not run and the summary marks missing dimensions', () => {
+test('only selected classes become robustness metrics and the summary marks missing dimensions', () => {
   const single = scenarios.find(item => item.name === 'single-class')!
   const summary = reliabilitySummary(single.config, single.records)
-  assert.equal(summary.robustness.STRUCT.value, null)
-  assert.equal(summary.robustness.STRUCT.reason, '未运行该类扰动')
+  const robustness = summary.dimensions.find(item => item.key === 'robustness')!
+  assert.deepEqual(robustness.metrics.map(item => item.name), single.config.classes)
+  assert.equal(summary.robustness.STRUCT, undefined)
+  assert.equal(robustness.score!.required, single.config.classes.length)
   const none = scenarios.find(item => item.name === 'single-normal')!
   const partial = reliabilitySummary(none.config, none.records)
   assert.deepEqual(summary.reliability.usedDimensions, ['C', 'R'])
   assert.equal(summary.reliability.partial, false)
   assert.deepEqual(partial.reliability.usedDimensions, ['R'])
   assert.equal(partial.reliability.partial, true)
+})
+
+test('dimensions follow the registry and the legacy fields read the same values', () => {
+  const full = scenarios.find(item => item.name === 'full')!
+  const summary = reliabilitySummary(full.config, full.records)
+  assert.deepEqual(summary.dimensions.map(item => item.key), DIMENSIONS.map(item => item.key))
+  const byKey = Object.fromEntries(summary.dimensions.map(item => [item.key, item]))
+  assert.deepEqual(byKey.consistency.metrics.map((item: { name: string }) => item.name), ['OUTC', 'TRAJ_D', 'TRAJ_S', 'RES'])
+  assert.deepEqual(byKey.diagnostic.metrics.map((item: { name: string }) => item.name), ['PAIR_AGREEMENT', 'ALL_REPEATS_CORRECT'])
+  assert.equal(byKey.diagnostic.score, null)
+  for (const metric of byKey.consistency.metrics) assert.equal(summary.consistency[metric.name].value, metric.value, metric.name)
+  assert.equal(summary.consistency.C_AGG.value, byKey.consistency.score!.value)
+  assert.equal(summary.robustness.R_AGG.value, byKey.robustness.score!.value)
+  assert.equal(summary.diagnostics.pairwiseAgreement.value, byKey.diagnostic.metrics[0].value)
+  for (const dimension of summary.dimensions) {
+    for (const metric of dimension.metrics) assert.ok(metric.help && metric.label, `${metric.name} has a label and help`)
+  }
 })
 
 test('edit distance counts substitutions, insertions and deletions', () => {

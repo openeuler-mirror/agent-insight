@@ -79,18 +79,19 @@ test('the result panel shows every dimension and filters runs by condition', () 
   const html = renderToStaticMarkup(React.createElement(ReliabilityPanel, {
     summary: reliabilitySummary(config, records), filter: {}, onFilter: (next: unknown) => filters.push(next),
   }))
-  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT', 'STRUCT']) {
+  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT']) {
     assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
   }
   assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
   assert.match(html, /没有实际命中 1/)
-  assert.match(html, /未运行该类扰动/)
+  // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
+  assert.doesNotMatch(html, />STRUCT</)
   assert.match(html, /aria-label="按条件筛选"/)
   assert.match(html, /aria-label="按大类筛选"/)
   // 综合指标直接展示；各项指标和按条件明细收在默认折叠的下拉里。
   const folded = html.match(/<details aria-label="各项指标与按条件明细">([\s\S]*?)<\/details>/)
   assert.ok(folded && !/<details[^>]* open/.test(folded[0]), '明细默认折叠')
-  for (const part of ['OUTC', 'STRUCT', 'aria-label="按条件明细"', '没有实际命中 1']) assert.ok(folded[1].includes(part), part)
+  for (const part of ['OUTC', 'FAULT', 'aria-label="按条件明细"', '没有实际命中 1']) assert.ok(folded[1].includes(part), part)
   const shown = html.replace(folded[0], '')
   for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率']) assert.ok(shown.includes(label), label)
   assert.ok(!shown.includes('<table'), '按条件明细不直接展示')

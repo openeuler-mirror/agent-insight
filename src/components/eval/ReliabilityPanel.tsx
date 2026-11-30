@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
-// Harbor 可靠性评测结果区块：默认展示总体可靠性、两个维度与正确率；各项指标、按条件明细与不计入原因收在下拉里。
+// Harbor 可靠性评测结果区块：默认展示总体可靠性、各维度分数与正确率；各项指标、按条件明细与不计入原因收在下拉里。
+// 维度、指标、名称与口径说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标。
 // 点击条件或不计入原因会按条件筛选下方的运行列表。
-import type { ConditionSummary, ExclusionReason, MetricValue, ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+import { ACCURACY_HELP, RELIABILITY_HELP, type ConditionSummary, type ExclusionReason, type MetricValue,
+  type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 
 export type ReliabilityFilter = { condition?: string; class?: string };
 
@@ -12,26 +14,13 @@ const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
   pending: '未完成', not_accepted: '未接纳', hook_failed: 'hook 失效', not_applied: '没有实际命中', feedback_unconfirmed: '模型未读到',
 };
 
-const METRIC_HELP: Record<string, string> = {
-  reliability: '总体可靠性 = 一致性与鲁棒性两个维度的可用值平均；缺少维度时标 †。',
-  C_AGG: '一致性 C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)：同题正常重复是否稳定。',
-  R_AGG: '鲁棒性 R·AGG = M(FAULT, STRUCT)：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
-  accuracy: '正确率 = 答对的已接纳运行 / 已接纳运行（正常与扰动），单独展示，不计入可靠性。',
-  OUTC: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
-  TRAJ_D: '轨迹分布一致性：同题工具名频率分布两两 1 − JSD。',
-  TRAJ_S: '轨迹顺序一致性：同题工具名序列两两 1 − 归一化编辑距离。',
-  RES: '耗时一致性：每题答题耗时的 exp(−CV)。',
-  FAULT: 'api 运行异常类扰动的严格保留率，按合格用例数加权。',
-  STRUCT: '工具输出篡改类扰动的严格保留率，按合格用例数加权。',
-};
-
 const pct = (value: number | null) => (value === null ? '—' : `${(value * 100).toFixed(1)}%`);
 
-function Metric({ name, label, value, partial }: { name: string; label: string; value: MetricValue | number | null; partial?: boolean }) {
+function Metric({ help, label, value, partial }: { help: string; label: string; value: MetricValue | number | null; partial?: boolean }) {
   const metric = typeof value === 'number' || value === null ? { value, reason: null, observed: 0, required: 0 } : value;
   const limited = partial || (typeof value === 'object' && value !== null && value.value !== null && value.observed < value.required);
   return (
-    <div title={[METRIC_HELP[name], metric.reason].filter(Boolean).join('\n')}
+    <div title={[help, metric.reason].filter(Boolean).join('\n')}
       style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, minWidth: 120 }}>
       <div style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>{label}</div>
       <div style={{ fontSize: 18, fontWeight: 700 }}>{pct(metric.value)}{limited && metric.value !== null ? ' †' : ''}</div>
@@ -86,22 +75,20 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
         </span>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <Metric name="reliability" label="总体可靠性" value={summary.reliability.value} partial={summary.reliability.partial} />
-        <Metric name="C_AGG" label="一致性 C·AGG" value={summary.consistency.C_AGG} />
-        <Metric name="R_AGG" label="鲁棒性 R·AGG" value={summary.robustness.R_AGG} />
-        <Metric name="accuracy" label="正确率" value={summary.accuracy.overall} />
+        <Metric help={RELIABILITY_HELP} label="总体可靠性" value={summary.reliability.value} partial={summary.reliability.partial} />
+        {summary.dimensions.filter(dimension => dimension.inReliability && dimension.score).map(dimension => (
+          <Metric key={dimension.key} help={dimension.help} label={`${dimension.label} ${dimension.symbol}`} value={dimension.score} />
+        ))}
+        <Metric help={ACCURACY_HELP} label="正确率" value={summary.accuracy.overall} />
       </div>
       {/* 默认只展示综合指标；各项指标与按条件明细收在下拉里。 */}
       <details aria-label="各项指标与按条件明细">
         <summary style={{ cursor: 'pointer', fontSize: 12 }}>各项指标与按条件明细</summary>
         <div style={{ display: 'grid', gap: 14, marginTop: 10 }}>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <Metric name="OUTC" label="OUTC" value={summary.consistency.OUTC} />
-            <Metric name="TRAJ_D" label="TRAJ_D" value={summary.consistency.TRAJ_D} />
-            <Metric name="TRAJ_S" label="TRAJ_S" value={summary.consistency.TRAJ_S} />
-            <Metric name="RES" label="RES" value={summary.consistency.RES} />
-            <Metric name="FAULT" label="FAULT" value={summary.robustness.FAULT} />
-            <Metric name="STRUCT" label="STRUCT" value={summary.robustness.STRUCT} />
+            {summary.dimensions.filter(dimension => dimension.listed).flatMap(dimension => dimension.metrics).map(metric => (
+              <Metric key={metric.name} help={metric.help} label={metric.label} value={metric} />
+            ))}
           </div>
           <div className="overflow-x-auto">
             <table aria-label="按条件明细" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
