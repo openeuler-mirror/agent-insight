@@ -81,7 +81,7 @@ process.exit(Number(process.env.FIXTURE_EXIT || 0));
     check: (sel = selection) => checkModel(executable, sel, options) };
 }
 
-test('挂载模式允许以原生权限选择禁止编辑的 plan Agent', async t => {
+test('挂载模式保留 plan Agent 的原生权限与显式网页搜索配置', async t => {
   const f = fixture(t);
   const permissions = [{ action: 'edit', effect: 'deny' }];
   const agent = { mode: 'primary', system: 'Plan the task', permissions };
@@ -89,17 +89,23 @@ test('挂载模式允许以原生权限选择禁止编辑的 plan Agent', async 
     'agent.list': { data: [{ id: 'plan', ...agent }] },
     'model.list': { data: [{ providerID: 'test', id: 'model', enabled: true, package: '@opencode/ai/providers/openai-compatible',
       settings: { apiKey: 'test-key' } }] },
-    'config.get': { data: [{ type: 'document', path: f.configFile, info: { agents: { plan: agent } } }] },
   };
-  f.write(f.changeFile, `const replies = ${JSON.stringify(responses)};
+  for (const websearch of [undefined, false, { provider: 'local-search' }] as const) {
+    const info = { agents: { plan: agent }, ...(websearch === undefined ? {} : { websearch }) };
+    const configured = { ...responses, 'config.get': { data: [{ type: 'document', path: f.configFile, info }] } };
+    f.write(f.changeFile, `const replies = ${JSON.stringify(configured)};
 const result = replies[process.argv.at(-1)];
 if (!result) process.exit(1);
 console.log(JSON.stringify(result));
 process.exit(0);`);
-  const connection = await resolveHarborHostOpenCode(f.executable, '2.2.0', 'opencode-host.plan', 'test/model', f.options);
-  assert.equal(connection.hostOpenCode.agent, 'plan');
-  assert.equal(connection.hostOpenCode.definition.system, agent.system);
-  assert.deepEqual(connection.hostOpenCode.profile.settings.agents.plan.permissions, permissions);
+    const connection = await resolveHarborHostOpenCode(f.executable, '2.2.0', 'opencode-host.plan', 'test/model', f.options);
+    assert.equal(connection.hostOpenCode.agent, 'plan');
+    assert.equal(connection.hostOpenCode.definition.system, agent.system);
+    const { settings } = connection.hostOpenCode.profile;
+    assert.deepEqual(settings.agents.plan.permissions, permissions);
+    assert.equal(Object.hasOwn(settings, 'websearch'), websearch !== undefined);
+    assert.deepEqual(settings.websearch, websearch);
+  }
 });
 
 test('v2 共用同步与异步预检，执行前不会回退 v1 配置解析且保留错误分类', async t => {

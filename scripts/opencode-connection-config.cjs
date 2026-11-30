@@ -405,7 +405,8 @@ function harborOpenCodeAgentDefinition(agent) {
 
 function mountedOpenCodeConfiguration(configuration, cwd) {
   const { config, directories, documents } = configuration
-  const fields = ['agents', 'commands', 'permissions', 'instructions', 'skills', 'references', 'mcp']
+  // Each trial has a new data directory, so a provider chosen interactively is unavailable.
+  const fields = ['agents', 'commands', 'permissions', 'instructions', 'skills', 'references', 'mcp', 'websearch']
   const settings = Object.fromEntries(fields.filter(key => Object.hasOwn(config, key)).map(key => [key, config[key]]))
   const plugins = new Map()
   const mcpOrigins = Object.create(null)
