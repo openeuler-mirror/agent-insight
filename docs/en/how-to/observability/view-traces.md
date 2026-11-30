@@ -8,6 +8,8 @@ The trace list supports filtering by agent, framework, user tags, and keywords. 
 
 The **Agent** column shows `jiuwenswarm` for JiuwenSwarm root traces that report the default name `main_agent`. Custom Agent names appear as reported.
 
+If records fail to load, click the outlined **Retry** button above the list. It shows **Retrying…** and is temporarily disabled while the request is pending. Success restores the list; failure shows **Retry failed. Please try again later.** and enables another attempt. Automatic refresh remains in the background without showing the manual retry state.
+
 Opening traces from an Agent overview card selects that Agent and its matching scope: main Agents use root-only scope, while subagents use subagent-only scope.
 
 For xiaoO Benchmark runs, open the trace from the Case and select the first LLM node to read the recorded task instruction under **Input → Current input**.

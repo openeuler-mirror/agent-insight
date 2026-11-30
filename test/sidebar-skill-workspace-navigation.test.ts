@@ -36,7 +36,7 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
 
     assert.deepEqual(
         navigation.find(item => item.key === 'observe')?.children?.map(item => item.key),
-        ['agents', 'trace', 'task-insight', 'version-analysis', 'infra'],
+        ['agents', 'trace', 'task-insight', 'version-analysis'],
     );
     assert.deepEqual(
         navigation.find(item => item.key === 'evaluation')?.children?.map(item => item.key),
@@ -48,7 +48,7 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     );
     assert.deepEqual(
         navigation.find(item => item.key === 'config')?.children?.map(item => item.key),
-        ['skill-management', 'model-registry', 'agent-runtimes', 'web-search', 'access-install', 'access-client'],
+        ['skill-management', 'model-registry', 'web-search', 'access-install', 'access-client'],
     );
 
     const skillItem = navigation
@@ -79,10 +79,10 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     assert.equal(isSidebarItemActive(versionAnalysisItem, '/version-analysis'), true);
     assert.equal(isSidebarItemActive(versionAnalysisItem, '/version-management'), true);
 
-    const navigationForAdmin = getSidebarNavigation(true);
+    const navigationForAdmin = getSidebarNavigation(true, true);
     assert.deepEqual(
         navigationForAdmin.find(item => item.key === 'config')?.children?.map(item => item.key),
-        ['skill-management', 'model-registry', 'agent-runtimes', 'web-search', 'access-install', 'access-client', 'usage'],
+        ['skill-management', 'model-registry', 'web-search', 'access-install', 'access-client', 'accounts', 'usage'],
     );
 });
 
