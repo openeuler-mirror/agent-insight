@@ -171,6 +171,26 @@ async function backfillOptimizationLink(user: string, row: any, state: DemoState
   }
 }
 
+// 旧会话在诊断步骤只记录了执行，未冻结 diagnosisRunId：读取时按第 1 轮 Trace 补一次。
+async function backfillDiagnosisLink(user: string, row: any, state: DemoState, runs: any[]): Promise<DemoState> {
+  if (state.diagnosisRunId) return state;
+  const round1 = [...runs].reverse().find(run => run.step === 'round1' && run.executionId);
+  if (!round1?.executionId) return state;
+  try {
+    const diagnosis = await prisma.diagnosisRun.findFirst({
+      where: { user, executionId: round1.executionId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+    if (!diagnosis) return state;
+    const next: DemoState = { ...state, diagnosisRunId: diagnosis.id };
+    await saveState(row, next);
+    return next;
+  } catch {
+    return state;
+  }
+}
+
 export async function getDemoSessionView(user: string, sessionId: string): Promise<DemoSessionView> {
   const loaded = await loadDemoSession(user, sessionId);
   // Trace 入库可能晚于命令回执；读取会话时做一次惰性解析，顺便补示例标签。
@@ -183,7 +203,8 @@ export async function getDemoSessionView(user: string, sessionId: string): Promi
     await markDemoExecution(user, execution.id).catch(() => {});
   }
   const view = toSessionView(loaded.row, loaded.runs);
-  const state = await backfillOptimizationLink(user, loaded.row, view.state);
+  let state = await backfillOptimizationLink(user, loaded.row, view.state);
+  state = await backfillDiagnosisLink(user, loaded.row, state, loaded.runs);
   return state === view.state ? view : { ...view, state };
 }
 
@@ -195,7 +216,8 @@ export async function getCurrentDemoSession(user: string): Promise<DemoSessionVi
   if (!row) return null;
   const runs = await prisma.demoRun.findMany({ where: { sessionId: row.id, user }, orderBy: { startedAt: 'asc' } });
   const view = toSessionView(row, runs);
-  const state = await backfillOptimizationLink(user, row, view.state);
+  let state = await backfillOptimizationLink(user, row, view.state);
+  state = await backfillDiagnosisLink(user, row, state, runs);
   return state === view.state ? view : { ...view, state };
 }
 

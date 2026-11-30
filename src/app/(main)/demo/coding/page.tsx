@@ -97,6 +97,12 @@ const COPY = {
     noDiagnosis: '暂无诊断',
     findingsUnit: '项发现',
     acceptanceSymptoms: '验收 / 业务症状',
+    summaryRound1Title: '第 1 轮修复',
+    summaryRound2Title: '第 2 轮修复',
+    fixedOf: '已修复业务问题',
+    expandSkillCompare: '展开对比',
+    collapseSkillCompare: '收起对比',
+    skillCompareHint: '相比初始版本',
     create: '创建示例会话',
     run: '运行本步',
     rerun: '重新运行本步',
@@ -211,6 +217,12 @@ const COPY = {
     noDiagnosis: 'No diagnosis yet',
     findingsUnit: 'findings',
     acceptanceSymptoms: 'Acceptance / symptoms',
+    summaryRound1Title: 'Round 1',
+    summaryRound2Title: 'Round 2',
+    fixedOf: 'business issues fixed',
+    expandSkillCompare: 'Expand comparison',
+    collapseSkillCompare: 'Collapse comparison',
+    skillCompareHint: 'vs the initial version',
     create: 'Create demo session',
     run: 'Run step',
     rerun: 'Re-run step',
@@ -536,7 +548,7 @@ export default function CodingDemoPage() {
   }, [session, currentStep, compareToken, copy.compareFailed, copy.error]);
 
   useEffect(() => {
-    if (!session || currentStep !== 'optimize') return;
+    if (!session || (currentStep !== 'optimize' && currentStep !== 'compare')) return;
     apiFetch(`/api/demo/coding/sessions/${session.id}/suggestions`)
       .then(response => response.json())
       .then(payload => {
@@ -1037,16 +1049,6 @@ interface StepBodyProps {
   onOpenSkill: () => void;
 }
 
-function formatNumber(value: number | null | undefined, missing: string): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return missing;
-  return String(value);
-}
-
-function formatCost(value: number | null | undefined, missing: string): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return missing;
-  return `$${value.toFixed(4)}`;
-}
-
 function skillVersions(skill: DemoSkillComparison) {
   const initial = skill.versions.find(item => item.version === skill.initialVersion) || skill.versions[0] || null;
   const current = skill.versions.find(item => item.version === skill.currentVersion) || initial;
@@ -1230,6 +1232,82 @@ function SkillDiffModal({
           {zh ? '左侧为优化前，右侧为优化后；删除行标红，新增行标绿。' : 'Before on the left, after on the right; removed lines are red, added lines green.'}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SkillCompareCollapsible({
+  skill, skillError, copy, onOpen, workbenchId,
+}: {
+  skill: DemoSkillComparison | null;
+  skillError: string | null;
+  copy: typeof COPY.zh;
+  onOpen: () => void;
+  workbenchId: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  if (skillError) {
+    return <div className="rounded-lg border border-error-border bg-error-subtle p-3 text-xs text-error">{skillError}</div>;
+  }
+  if (!skill) return null;
+  const { initial, current, changed } = skillVersions(skill);
+  const split = buildSkillSplitDiff(initial?.content || '', current?.content || '');
+  return (
+    <div className="rounded-lg border border-border bg-background-secondary p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <Diff className="size-3.5 text-primary" />
+          {copy.summarySkill} · {copy.skillCompare} · {skill.skillName}
+        </p>
+        <span className="text-[11px] text-foreground-muted">
+          {initial ? `v${initial.version}` : copy.missing} → {current ? `v${current.version}` : copy.missing}
+          {changed ? ` · +${split.added} / -${split.removed}` : ` · ${copy.skillUnchanged}`}
+        </span>
+      </div>
+      {!changed && <p className="mt-1 text-xs text-foreground-secondary">{copy.skillNotOptimized}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {changed && (
+          <button
+            type="button"
+            onClick={() => setOpen(value => !value)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground"
+          >
+            <Diff className="size-3.5" />
+            {open ? copy.collapseSkillCompare : copy.expandSkillCompare}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onOpen}
+          disabled={!changed}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground disabled:opacity-50"
+        >
+          {copy.viewSkillDiff}
+        </button>
+        {workbenchId && (
+          <Link href={`/skills?sessionId=${encodeURIComponent(workbenchId)}`} className="inline-flex items-center gap-1 text-xs text-primary">
+            {copy.openSkillWorkbench} <ArrowRight className="size-3.5" />
+          </Link>
+        )}
+      </div>
+      {open && changed && (
+        <div className="mt-2 grid gap-2 lg:grid-cols-2">
+          <SkillSplitPane
+            title={`${copy.skillInitial} · ${initial ? `v${initial.version}` : copy.missing}`}
+            badge="SKILL.md"
+            lines={split.before}
+            emptyText={copy.missing}
+            tone="before"
+          />
+          <SkillSplitPane
+            title={`${copy.skillCurrent} · ${current ? `v${current.version}` : copy.missing}`}
+            badge="SKILL.md"
+            lines={split.after}
+            emptyText={copy.missing}
+            tone="after"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -1508,147 +1586,103 @@ function StepBody({
     const initialSkill = skill?.versions.find(item => item.version === skill.initialVersion) || null;
     const currentSkill = skill?.versions.find(item => item.version === skill.currentVersion) || initialSkill;
     const skillDiff = initialSkill && currentSkill ? buildSkillDiff(initialSkill.content, currentSkill.content) : null;
-    const passLabel = (column: typeof baseline) => !column || column.acceptance.passed === null
-      ? copy.missing
-      : column.acceptance.passed ? copy.passed : copy.failedAcceptance;
-    const symptomCount = (column: typeof baseline) => column ? column.acceptance.symptomIds.length : copy.missing;
+    const totalSymptoms = baseline?.acceptance.symptomIds.length ?? baseline?.acceptance.failedCount ?? 0;
+    const fixedCount = (column: typeof baseline) => {
+      if (!column || !baseline) return null;
+      return Math.max(0, totalSymptoms - column.acceptance.symptomIds.length);
+    };
+    const diagnosisLink = diagnosisRunId
+      ? `/fault?runId=${encodeURIComponent(diagnosisRunId)}`
+      : round1?.executionId
+        ? `/fault?taskId=${encodeURIComponent(round1.executionId)}`
+        : null;
+    const diagnosisCount = suggestions.length || v1?.findings.total || 0;
     return (
-      <div className="space-y-4">
-        <div className="grid gap-2 lg:grid-cols-3">
-          <div className="rounded-lg border border-border bg-background-secondary p-3">
-            <p className="text-xs font-semibold text-foreground">{copy.summaryTrace}</p>
-            <div className="mt-1.5 flex flex-col gap-1 text-[11px]">
-              {round1?.taskId ? (
-                <Link href={`/trace?taskId=${encodeURIComponent(round1.taskId)}`} className="truncate text-primary">
-                  {copy.summaryRound1} · {round1.taskId.slice(0, 14)}…
-                </Link>
-              ) : <span className="text-foreground-muted">{copy.noTrace}</span>}
-              {round2?.taskId && (
-                <Link href={`/trace?taskId=${encodeURIComponent(round2.taskId)}`} className="truncate text-primary">
-                  {copy.summaryRound2} · {round2.taskId.slice(0, 14)}…
-                </Link>
-              )}
+      <div className="space-y-3">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">{copy.summaryRound1Title}</p>
+              <span className={cn('rounded-full px-2 py-0.5 text-[10px]', v1?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
+                {v1?.acceptance.passed === null || !v1 ? copy.missing : v1.acceptance.passed ? copy.passed : copy.failedAcceptance}
+              </span>
             </div>
-          </div>
-          <div className="rounded-lg border border-border bg-background-secondary p-3">
-            <p className="text-xs font-semibold text-foreground">{copy.summaryDiagnosis}</p>
-            {diagnosisRunId ? (
-              <Link href={`/fault?runId=${encodeURIComponent(diagnosisRunId)}`} className="mt-1.5 inline-flex flex-wrap items-center gap-1 text-[11px] text-primary">
-                {copy.openDiagnosis}
-                <span className="text-foreground-muted">· {v1?.findings.total ?? copy.missing} {copy.findingsUnit}</span>
-                <ArrowRight className="size-3" />
+            <p className="mt-2 text-lg font-semibold text-foreground">
+              {fixedCount(v1) === null ? copy.missing : `${fixedCount(v1)}/${totalSymptoms}`}
+            </p>
+            <p className="text-[11px] text-foreground-muted">{copy.fixedOf}</p>
+            {round1?.taskId ? (
+              <Link href={`/trace?taskId=${encodeURIComponent(round1.taskId)}`} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
+                {copy.openTrace} <ArrowRight className="size-3" />
               </Link>
-            ) : <p className="mt-1.5 text-[11px] text-foreground-muted">{copy.noDiagnosis}</p>}
+            ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.noTrace}</span>}
           </div>
-          <div className="rounded-lg border border-border bg-background-secondary p-3">
-            <p className="text-xs font-semibold text-foreground">{copy.summarySkill}</p>
-            {skill ? (
-              <p className="mt-1.5 text-[11px] text-foreground-secondary">
-                v{skill.initialVersion ?? '—'} → v{skill.currentVersion ?? '—'}
-                {skillDiff ? ` · +${skillDiff.added} / -${skillDiff.removed}` : ''}
-              </p>
-            ) : <p className="mt-1.5 text-[11px] text-foreground-muted">{copy.missing}</p>}
-            {workbenchId && (
-              <Link href={`/skills?sessionId=${encodeURIComponent(workbenchId)}`} className="mt-1 inline-flex items-center gap-1 text-[11px] text-primary">
+
+          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">{copy.summaryDiagnosis}</p>
+              <span className="rounded-full bg-background-secondary px-2 py-0.5 text-[10px] text-foreground-muted">
+                {diagnosisLink ? `${diagnosisCount} ${copy.findingsUnit}` : copy.noDiagnosis}
+              </span>
+            </div>
+            <p className="mt-2 max-h-[3.75rem] overflow-hidden text-[11px] text-foreground-secondary">
+              {suggestions.length > 0
+                ? suggestions[0].summary
+                : (suggestionReason || copy.noSuggestions)}
+            </p>
+            {diagnosisLink ? (
+              <Link href={diagnosisLink} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
+                {copy.openDiagnosis} <ArrowRight className="size-3" />
+              </Link>
+            ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.noDiagnosis}</span>}
+          </div>
+
+          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">{copy.summarySkill}</p>
+              <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-[10px] text-primary">
+                {skill ? `v${skill.initialVersion ?? '—'} → v${skill.currentVersion ?? '—'}` : copy.missing}
+              </span>
+            </div>
+            <p className="mt-2 max-h-[3.75rem] overflow-hidden text-[11px] text-foreground-secondary">
+              {currentSkill?.changeLog || (skillDiff ? `+${skillDiff.added} / -${skillDiff.removed} · ${copy.skillCompareHint}` : copy.skillNotOptimized)}
+            </p>
+            {skillDiff && (
+              <p className="mt-0.5 text-[10px] text-foreground-muted">+{skillDiff.added} / -{skillDiff.removed} · {copy.skillCompareHint}</p>
+            )}
+            {workbenchId ? (
+              <Link href={`/skills?sessionId=${encodeURIComponent(workbenchId)}`} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
                 {copy.openSkillWorkbench} <ArrowRight className="size-3" />
               </Link>
-            )}
+            ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.missing}</span>}
+          </div>
+
+          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">{copy.summaryRound2Title}</p>
+              <span className={cn('rounded-full px-2 py-0.5 text-[10px]', v2?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
+                {v2?.acceptance.passed === null || !v2 ? copy.missing : v2.acceptance.passed ? copy.passed : copy.failedAcceptance}
+              </span>
+            </div>
+            <p className="mt-2 text-lg font-semibold text-foreground">
+              {fixedCount(v2) === null ? copy.missing : `${fixedCount(v2)}/${totalSymptoms}`}
+            </p>
+            <p className="text-[11px] text-foreground-muted">{copy.fixedOf}</p>
+            {round2?.taskId ? (
+              <Link href={`/trace?taskId=${encodeURIComponent(round2.taskId)}`} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
+                {copy.openTrace} <ArrowRight className="size-3" />
+              </Link>
+            ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.noTrace}</span>}
           </div>
         </div>
 
-        <div className="grid gap-2 sm:grid-cols-3">
-          <div className="rounded-lg border border-border px-3 py-2">
-            <p className="text-[11px] text-foreground-muted">{copy.symptoms}</p>
-            <p className="mt-0.5 text-sm font-semibold text-foreground">
-              {symptomCount(baseline)} → {symptomCount(v1)} → {symptomCount(v2)}
-            </p>
-          </div>
-            <div className="rounded-lg border border-border px-3 py-2">
-            <p className="text-[11px] text-foreground-muted">{copy.acceptance}</p>
-            <p className="mt-0.5 text-sm font-semibold text-foreground">
-              {passLabel(baseline)} → {passLabel(v1)} → {passLabel(v2)}
-            </p>
-          </div>
-          <div className="rounded-lg border border-border px-3 py-2">
-            <p className="text-[11px] text-foreground-muted">{copy.invalid}</p>
-            <p className="mt-0.5 text-sm font-semibold text-foreground">
-              {v1 ? `${formatNumber(v1.usage.invalidTokens, copy.missing)} / ${formatCost(v1.usage.invalidCost, copy.missing)}` : copy.missing}
-            </p>
-          </div>
-        </div>
-
-        <SkillCompareCard skill={skill} skillError={skillError} copy={copy} zh={zh} onOpen={onOpenSkill} />
-        <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-border text-left text-xs text-foreground-secondary">
-              <th className="py-2 pr-3 font-medium">{zh ? '指标' : 'Metric'}</th>
-              {comparison.columns.map(column => (
-                <th key={column.key} className="py-2 pr-3 font-medium">{column.label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="text-foreground">
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.acceptanceSymptoms}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">
-                  <span className={column.acceptance.passed === null ? '' : column.acceptance.passed ? 'text-primary' : 'text-error'}>
-                    {column.acceptance.passed === null ? copy.missing : column.acceptance.passed ? copy.passed : copy.failedAcceptance}
-                  </span>
-                  <span className="ml-1 text-xs text-foreground-muted">
-                    · {column.acceptance.symptomIds.length} {copy.symptoms}
-                    {column.acceptance.regressions.length > 0 ? ` (+${column.acceptance.regressions.length} ${copy.regressions})` : ''}
-                  </span>
-                </td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{zh ? '诊断发现' : 'Findings'}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">{formatNumber(column.findings.total, copy.missing)}</td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.tokens}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.tokens, copy.missing)}</td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.cost}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">{formatCost(column.usage.cost, copy.missing)}</td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.latency}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.latencyMs, copy.missing)}</td>
-              ))}
-            </tr>
-            <tr className="border-b border-border">
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.invalid}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">{formatNumber(column.usage.invalidTokens, copy.missing)} / {formatCost(column.usage.invalidCost, copy.missing)}</td>
-              ))}
-            </tr>
-            <tr>
-              <td className="py-2 pr-3 text-foreground-secondary">{copy.trace}</td>
-              {comparison.columns.map(column => (
-                <td key={column.key} className="py-2 pr-3">
-                  {column.trace.executionId ? (
-                    <Link href={`/trace?executionId=${encodeURIComponent(column.trace.executionId)}`} className="text-primary">
-                      {zh ? '查看' : 'Open'}
-                    </Link>
-                  ) : copy.missing}
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-        <p className="mt-3 text-xs text-foreground-secondary">{comparison.invalidConsumptionRule}</p>
-        </div>
+        <SkillCompareCollapsible
+          skill={skill}
+          skillError={skillError}
+          copy={copy}
+          onOpen={onOpenSkill}
+          workbenchId={workbenchId || null}
+        />
       </div>
     );
   }
