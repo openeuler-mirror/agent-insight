@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { prismaRaw } from '@/lib/storage/prisma';
 import { resolveFrameworkId } from '@/lib/ingest/adapters/registry';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { ExperimentTraceAgentError, resolveExperimentTraceAgent } from '@/lib/engine/experiment/execution-targets';
 import { serializeEvaluatorCaseContext } from '@/lib/evaluators/evaluator-case-context';
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { assertVersionBackend } from './service';
@@ -71,7 +72,15 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
   let declared: unknown;
   try { declared = typeof agent.businessId === 'string' ? JSON.parse(agent.businessId) : undefined; } catch { /* Invalid declarations are rejected below when no platform can be confirmed. */ }
   const pair = Array.isArray(declared) && declared.length === 2 && declared.every(value => typeof value === 'string') ? declared as string[] : null;
+  const traceAgent = await resolveExperimentTraceAgent(user, pair?.[1] || experiment.agentName).catch((error: unknown) => {
+    if (error instanceof ExperimentTraceAgentError) throw new EvaluationAssetError(error.message, 409, error.code);
+    throw error;
+  });
   let platform = resolveFrameworkId(pair?.[0] || String(target.platform || ''));
+  if (traceAgent.framework) {
+    if (platform && platform !== traceAgent.framework) throw new EvaluationAssetError('实验 Agent 与冻结的执行平台不一致', 422);
+    platform = traceAgent.framework;
+  }
   if (!platform) {
     const current = await prismaRaw.experimentCase.findMany({ where: { experimentId: experiment.id, deletedAt: null }, select: { executionId: true, taskId: true } });
     const facts = await prismaRaw.execution.findMany({ where: { user, isSubagent: false, OR: [
@@ -82,7 +91,7 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
     if (platforms.length !== 1) throw new EvaluationAssetError('无法确认原实验的执行平台，请复用配置创建新实验', 409);
     platform = platforms[0];
   }
-  const name = canonicalExperimentAgentName(platform, pair?.[1] || experiment.agentName);
+  const name = canonicalExperimentAgentName(platform, traceAgent.agentName);
   const prepared: Array<VersionedExperimentCase & { executionId: string; taskId: string; input: string; actualOutput: string; datasetCaseId: string }> = [];
   for (const raw of cases) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new EvaluationAssetError('数据项格式无效');

@@ -60,6 +60,8 @@ Benchmark 数据集分支使用其绑定、Case 选择和执行配置，成功�
 
 固定数据集版本的实验仅能追加该版本已有 Case；同输入多题须显式选择 Case，重复 Trace 不覆盖原答案、规则或结果。显式 `referenceOverride` 记录本次最终答案覆盖及原版本来源，不能改变冻结逐轮规则。版本接口及草稿 CAS 约束见 [资产版本契约](../platform/api-and-contracts.md#sqlite-评测资产版本与逐轮-case)。
 
+Jiuwen 企业 Agent 手动追加和监听追加都会在写入前核对当前目录映射。映射缺失或冲突时，手动追加返回上述 `409` 错误码，监听保留该 Trace 供下一轮重试。映射有效时，Trace 仍须属于 JiuwenSwarm 并符合实验冻结的平台与数据集 Case。
+
 ## 启动与终态
 
 `POST /api/experiments/:id/run` 启动已创建的实验。普通分支通常返回 `{ status: "running" }`；已经运行时返回 `alreadyRunning: true`。Benchmark 分支返回 `202`，可能带 `runId`；其他分支还可能包含执行生成或故障注入信息。HTTP 响应只是启动/受理结果，随后查询详情。

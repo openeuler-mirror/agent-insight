@@ -60,6 +60,8 @@ Native multi-turn generation requires explicit OpenCode v2 session-continuation 
 
 An experiment with a frozen dataset version can append only Cases from that version. Duplicate inputs require explicit Case selection, and a repeated Trace does not overwrite existing references, rules or results. An explicit `referenceOverride` records the experiment-only final reference change and its original version provenance; frozen turn rules stay unchanged. See the [asset version contract, Chinese](../../../zh/reference/platform/api-and-contracts.md#sqlite-评测资产版本与逐轮-case) for version endpoints and draft revision checks.
 
+For Jiuwen enterprise Agents, manual append and watch mode check the current directory mapping again before adding a Case. If the mapping is missing or conflicting, manual append returns the corresponding `409` code above and watch mode retries the Trace on a later scan. With a valid mapping, the Trace must still belong to JiuwenSwarm and match the frozen platform and dataset Case.
+
 ## Start and completion
 
 `POST /api/experiments/:id/run` starts an existing experiment. An ordinary response normally contains `{ status: "running" }`; an already-running task includes `alreadyRunning: true`. Benchmark returns `202` and can include `runId`. Other branches can include Trace-generation or fault-injection information. The response acknowledges start or acceptance; query details for progress.

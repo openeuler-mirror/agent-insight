@@ -47,10 +47,11 @@ LLM 对比的自动配对走独立查询链路，本轮不承诺修复；Skill �
 | [src/app/api/experiments/agents/route.ts](../../../src/app/api/experiments/agents/route.ts) | 企业候选项按映射名称和框架取得历史 Trace 数量，保留稳定 ID 与独立执行目标 |
 | [src/app/api/experiments/traces/route.ts](../../../src/app/api/experiments/traces/route.ts) | 查询前解析企业 ID，叠加名称、框架及现有筛选条件，返回明确的映射错误 |
 | [src/lib/engine/experiment/experiment-watch.ts](../../../src/lib/engine/experiment/experiment-watch.ts) | 监听复用相同解析及框架约束，保留生命周期、开启时间、用户归属和去重规则 |
+| [src/lib/evaluation-assets/append-experiment-cases.ts](../../../src/lib/evaluation-assets/append-experiment-cases.ts) | 手动或监听追加固定数据集版本的 Case 时，按映射名称和冻结平台校验实际 Trace |
 | [src/components/eval/ExperimentWizard.tsx](../../../src/components/eval/ExperimentWizard.tsx) | 小范围补充请求失败判断与错误展示；跨页全选遇到错误停止，不提交部分新增选择 |
 | [src/components/eval/AddExperimentCasesDialog.tsx](../../../src/components/eval/AddExperimentCasesDialog.tsx) | 复用已有错误区展示查询错误，不再把失败吞成正常的 0 条记录 |
 
-前六处是核心适配；最后两处只负责让映射缺失、冲突等错误可见。无需调整下拉框的实际值、增加 Trace Agent 选择器或修改实验创建与执行协议。
+向导和追加弹窗展示服务端返回的映射错误，下拉框继续提交企业执行 ID。
 
 ## 5. 实施顺序
 
@@ -96,7 +97,7 @@ LLM 对比的自动配对走独立查询链路，本轮不承诺修复；Skill �
 
 向导及追加 Case 请求检查非成功响应，展示接口给出的更新客户端或重新确认映射提示；正常空结果继续使用原空列表文案。新请求成功或筛选变化后清除过期错误，沿用已有请求序号保护，避免旧响应覆盖新选择。跨页全选失败时保留此前已选项，但不提交本轮只拉取了一部分的数据。
 
-追加 Case 继续调用同一 `traces` API，无需新增参数或独立解析。普通单组的配置复用保持既有企业 ID，通过当前保存目录解析；本轮不提供名称改动、目录删除或客户端解绑后的历史映射冻结能力。已有绑定 Case 的详情和结果不依赖重新解析。
+追加弹窗通过同一 `traces` API 列出候选。固定数据集版本的实验在写入 Case 前复用名称解析器，再核对实际 Trace 的平台、名称和输入。只冻结数据集且尚无 Case 时，企业目录映射可确定 JiuwenSwarm 平台。写入时缺少映射或映射冲突会返回带错误码的 `409`，监听保留当前 Trace 供下一轮重试。已绑定 Case 的详情和结果继续读取已保存的数据。
 
 ### P5：回归与文档
 
@@ -109,6 +110,7 @@ LLM 对比的自动配对走独立查询链路，本轮不承诺修复；Skill �
 | [experiment-agent-identity.test.ts](../../../test/experiment-agent-identity.test.ts) | 企业 ID 与落库名不同也能列出 Trace；数量不重复，同名候选的执行目标保持独立 |
 | [experiment-trace-filters.test.ts](../../../test/experiment-trace-filters.test.ts) | 搜索、时间、标签和普通 Agent 条件继续成立 |
 | [experiment-watch.test.ts](../../../test/experiment-watch.test.ts) | 企业 ID 映射、框架限制、完成状态、开始时间、晚到 Trace、去重与失败后恢复 |
+| [experiment-versioned-append.test.ts](../../../test/experiment-versioned-append.test.ts) | 固定版本的手动追加、空实验监听、映射错误恢复、冻结平台和 Case 来源校验 |
 | [experiment-agent-ownership.test.ts](../../../test/experiment-agent-ownership.test.ts) | 用户与系统 Agent 归属约束不被名称适配放宽 |
 | [jiuwen-experiment-runtime.test.ts](../../../test/jiuwen-experiment-runtime.test.ts) | 继续以稳定 ID 精确选择企业目标，原生成 Trace 链路无回归 |
 
