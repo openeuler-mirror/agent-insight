@@ -28,7 +28,12 @@ export async function freezeExperimentAssets(context:CoreExperimentContext,data:
  const evaluators:ObjectValue={};const releases:Record<string,string>={};
  for(const id of ids){
   const builtin=builtins.get(id);
-  if(builtin){const card=JSON.parse(JSON.stringify(builtin));evaluators[id]={card,origin:'builtin',definition_hash:createHash('sha256').update(JSON.stringify(card)).digest('hex'),implementation_version:'experiment-preset/v1'};}
+  if(builtin){
+   const ref=refs?.evaluators?.[id];
+   if(ref && ref.businessId!==id)throw Object.assign(new Error('Frozen preset identity changed'),{status:409});
+   const sealed=ref ? await resolveSealedAsset(context.actor.username,'evaluator',ref) : undefined;
+   if(sealed && sealed.card?.id!==id)throw Object.assign(new Error('Frozen preset release unavailable'),{status:409});
+   const card=sealed?.card ?? JSON.parse(JSON.stringify(builtin));evaluators[id]={card,origin:'builtin',definition_hash:createHash('sha256').update(JSON.stringify(card)).digest('hex'),implementation_version:'experiment-preset/v1'};}
   else{const release=frozen.releases.find(row=>row.evaluator_id===id)!;evaluators[id]={card:frozen.cards[id],...release,origin:'user'};releases['evaluator:'+id]=release.release_id;}
  }
  if(refs?.agent)releases.agent=(await resolveSealedAsset(context.actor.username,'agent',refs.agent)).release_id;

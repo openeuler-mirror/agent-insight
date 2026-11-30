@@ -502,20 +502,21 @@ export default function DatasetItemsPage() {
           ...(item.turns?{turns:item.turns}:{}),
         })),
       };
+      const writeHeaders=datasetWriteHeaders(snapshot,...sources);
       if(assetView&&apiKey){
         let draft:AssetVersionView['draft']=assetView.draft;
-        if(!draft)({draft}=await evaluationAssetRequest<{draft:NonNullable<AssetVersionView['draft']>}>(apiKey,{body:{action:'draft-create',kind:'dataset',businessId:dataset.id}}));
+        if(!draft)({draft}=await evaluationAssetRequest<{draft:NonNullable<AssetVersionView['draft']>}>(apiKey,{body:{action:'draft-create',kind:'dataset',businessId:dataset.id,expectedEtag:snapshot._storageEtag}}));
         const desired=new Map(payload.cases.map(item=>[item.id,item]));
         const ids=changedIds||[...new Set([...(draft!.content.cases as DatasetCase[]).map(item=>item.id),...desired.keys()])];
         for(const caseId of ids){
-          const next:{draft:NonNullable<AssetVersionView['draft']>}=await evaluationAssetRequest<{draft:NonNullable<AssetVersionView['draft']>}>(apiKey,{body:{action:'case-save',kind:'dataset',businessId:dataset.id,caseId,case:desired.get(caseId)||null,revision:draft!.revision}});
+          const next:{draft:NonNullable<AssetVersionView['draft']>}=await evaluationAssetRequest<{draft:NonNullable<AssetVersionView['draft']>}>(apiKey,{body:{action:'case-save',kind:'dataset',businessId:dataset.id,expectedEtag:snapshot._storageEtag,caseId,case:desired.get(caseId)||null,revision:draft!.revision}});
           draft=next.draft;setAssetView(view=>view?{...view,draft:next.draft}:view);setViewDraft(true);
         }
         setAssetView({...assetView,draft});setViewDraft(true);setVersionRevision(v=>v+1);setRowEditor(null);return true;
       }
       const res = await apiFetch('/api/agent-datasets', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...datasetWriteHeaders(snapshot, ...sources) },
+        headers: { 'Content-Type': 'application/json', ...writeHeaders },
         body: JSON.stringify(payload),
       });
       const result = await res.json();

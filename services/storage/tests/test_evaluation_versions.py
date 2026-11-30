@@ -42,3 +42,26 @@ class EvaluationVersionTests(unittest.TestCase):
         self.assertEqual(self.fixture.service().get(self.fixture.token,'w','dataset')['dataset']['cases'],edited['cases'])
         with self.assertRaises(Forbidden):
             self.versions.dispatch(self.fixture.bob,'w',dict(kind='dataset',businessId='dataset',action='view',user='bob'))
+
+    def test_first_view_after_three_native_saves_preserves_middle_version_and_archive(self):
+        fixture = self.fixture
+        releases = []
+        for number in range(3):
+            item = fixtures.record(name=f'edition-{number}')
+            saved = fixture.save(item,key=str(number),expected_revision=number or None)
+            releases.append(saved['release_id'])
+
+        def request(action, **params):
+            return self.versions.dispatch(fixture.token,'w',dict(kind='dataset',businessId='dataset',
+                user='alice',sourceRelease=releases[-1],action=action,**params))
+        self.assertEqual(request('history'),releases)
+        for number, release in enumerate(releases):
+            content = request('historical-content',historicalRelease=release)
+            self.assertEqual(content['name'],f'edition-{number}')
+            request('ensure',historicalRelease=release,version=version(content))
+        self.assertEqual(request('history'),[])
+        rows = request('view')['versions']
+        self.assertEqual(len(rows),3)
+        self.assertEqual(request('view',versionId=rows[1]['id'])['selectedVersion']['content']['name'],'edition-1')
+        fixture.service().remove(fixture.token,'w','dataset',operation_key='remove',expected_revision=3)
+        self.assertTrue(request('view')['head']['archived'])

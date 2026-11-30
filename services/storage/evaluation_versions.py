@@ -71,7 +71,7 @@ class EvaluationVersions:
         kind = body.get('kind')
         action = body.get('action')
         key = identifier(body.get('businessId'))
-        if kind not in {'agent','dataset','evaluator'} or action not in {'resolve','view','ensure','draft-create','draft-save','draft-discard','publish'}:
+        if kind not in {'agent','dataset','evaluator'} or action not in {'history','historical-content','resolve','view','ensure','draft-create','draft-save','draft-discard','publish'}:
             raise ValueError('Unsupported asset operation')
         user = identifier(body.get('user'))
         ds = DatasetStore(self.control)
@@ -93,36 +93,70 @@ class EvaluationVersions:
             actor = self.iam._scope(con, token)
             self.iam._workspace(actor, ws, 'read')
             if actor.principal_id != scope.principal_id: raise Forbidden('Account changed')
-            if action not in {'ensure','view','resolve'}: self.iam._workspace(actor,ws,'write')
+            reading = action in {'history','historical-content','ensure','view','resolve'}
+            if not reading: self.iam._workspace(actor,ws,'write')
             owner = actor.principal_id
             source = None
             native = None
+            family = None
+            inactive = False
             if kind == 'dataset':
                 meta = con.execute('SELECT state FROM dataset_compat_heads WHERE workspace_id=? AND dataset_id=?',(ws,key)).fetchone()
-                if meta and meta[0] == 'active':
-                    source = ds._get_tx(con,token,ws,key,write=action not in {'ensure','view','resolve'})
+                if meta:
+                    source = ds._get_tx(con,token,ws,key,write=not reading,include_deleted=reading)
+                    inactive = source['state'] != 'active'
+                    family = source['asset_id']
                     owner = source['created_by']
                     native = source['release_id']
-                    if action not in {'ensure','view','resolve'} and (source['read_only'] or owner!=actor.principal_id):
+                    if not reading and (source['read_only'] or owner!=actor.principal_id):
                         raise Forbidden('Cannot modify this Dataset')
-                    if action not in {'view','resolve'} and body.get('sourceRelease') != native:
+                    if action not in {'view','resolve'} and not inactive and body.get('sourceRelease') != native:
                         raise Conflict('Dataset release changed')
                 elif action not in {'view','resolve'}: raise DatasetNotFound('Dataset unavailable')
             elif kind=='evaluator' and key.startswith('custom-'):
                 family = ev._family(ws,owner,key)
                 alias = ev._alias(con,ws,family)
                 if alias:
-                    self.iam._authorize(con,token,ws,'read' if action in {'ensure','view','resolve'} else 'write','asset',family)
+                    self.iam._authorize(con,token,ws,'read' if reading else 'write','asset',family)
                     native = alias['release_id']
-                if action not in {'view','resolve'} and (not native or body.get('sourceRelease')!=native):
+                _,list_id,list_head = ev._head(con,token,ws)
+                members = ev._snapshot(list_id,list_head)['releases']
+                inactive = not any(row['evaluator_id']==key for row in members)
+                if not reading and inactive:raise Conflict('Evaluator unavailable')
+                if action not in {'view','resolve'} and not inactive and (not native or body.get('sourceRelease')!=native):
                     raise Conflict('Evaluator release changed')
             lookup = business_key(owner,kind,key)
             head = con.execute('SELECT * FROM evaluation_version_heads WHERE workspace_id=? AND business_key=?',(ws,lookup)).fetchone()
+            if family and reading and action in {'history','historical-content','ensure'}:
+                releases = con.execute('SELECT r.* FROM asset_releases r JOIN asset_release_seals s ON s.workspace_id=r.workspace_id AND s.release_id=r.release_id WHERE r.workspace_id=? AND r.asset_id=?',(ws,family)).fetchall()
+                releases = sorted((row for row in releases if row['version_label'].isdigit()),key=lambda row:int(row['version_label']))
+                indexed = set()
+                if head:
+                    indexed = {row[0] for row in con.execute('SELECT native_release_id FROM evaluation_versions WHERE workspace_id=? AND asset_id=?',(ws,head['id'])).fetchall()}
+                last = max((int(row['version_label']) for row in releases if row['release_id'] in indexed),default=0)
+                if action == 'history':
+                    return [row['release_id'] for row in releases if int(row['version_label'])>last]
+                chosen = body.get('historicalRelease')
+                if chosen is not None:
+                    prior = next((row for row in releases if row['release_id']==chosen),None)
+                    if prior is None:raise DatasetNotFound('Sealed asset release unavailable')
+                    if action == 'historical-content':
+                        if kind=='evaluator':return ev._load(prior['content_hash'],prior['manifest_ref'])['card']
+                        return ds._envelope({'hash':prior['content_hash'],'ref':prior['manifest_ref']},ds._meta(source,ds._owner(con,ws,family)))['dataset']
+                    if int(prior['version_label'])<=last:return self.head(head,user)
+                    native = chosen
+            if action in {'history','historical-content'}:raise DatasetNotFound('Asset history unavailable')
             if not head:
                 if action not in {'ensure','publish'} or not body.get('version'):raise DatasetNotFound('Asset version unavailable')
                 now = self.control.clock()
                 con.execute('INSERT INTO evaluation_version_heads VALUES(?,?,?,?,?,?,0,0,0,?,?)',(ws,str(uuid.uuid4()),owner,lookup,key,kind,now,now))
                 head = con.execute('SELECT * FROM evaluation_version_heads WHERE workspace_id=? AND business_key=?',(ws,lookup)).fetchone()
+            if family and action=='view' and bool(head['archived'])!=inactive:
+                con.execute('UPDATE evaluation_version_heads SET archived=? WHERE workspace_id=? AND id=?',(int(inactive),ws,head['id']))
+                head = con.execute('SELECT * FROM evaluation_version_heads WHERE workspace_id=? AND id=?',(ws,head['id'])).fetchone()
+            if family and action=='ensure' and head['archived'] and not inactive:
+                con.execute('UPDATE evaluation_version_heads SET archived=0 WHERE workspace_id=? AND id=?',(ws,head['id']))
+                head = con.execute('SELECT * FROM evaluation_version_heads WHERE workspace_id=? AND id=?',(ws,head['id'])).fetchone()
             asset = head['id']
             draft = con.execute('SELECT * FROM evaluation_version_drafts WHERE workspace_id=? AND asset_id=?',(ws,asset)).fetchone()
             if action == 'ensure':

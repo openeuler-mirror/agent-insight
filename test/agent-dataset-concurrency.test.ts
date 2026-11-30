@@ -50,20 +50,20 @@ test('case and field saves use their editing snapshot and reject mismatched full
  const helpersApi=await helpers();let seen:RequestInit|undefined;let message='';
  const old={id:'d',_storageEtag:'"v1"',fields:[],cases:[],datasetKind:'ideal_output'};
  const latest={...old,_storageEtag:'"v2"'};
- const base={dataset:latest,user:'alice',isReadOnly:false,...helpersApi,setSaving:()=>{},setError:(value:string)=>{message=value;},setFieldError:()=>{},
+ const base={dataset:latest,user:'alice',isReadOnly:false,assetView:null,...helpersApi,setSaving:()=>{},setError:(value:string)=>{message=value;},setFieldError:()=>{},
   fieldText:()=>'',withEvaluatorCatalogFields:(fields:unknown)=>fields,
   apiFetch:async(_url:string,options:RequestInit)=>{seen=options;return Response.json({error:'conflict'},{status:409});},
  };
  const cases=componentFunction('src/components/DatasetItemsPage.tsx','persistCases',base);
- assert.equal(await cases([],old,old),false);assert.equal(new Headers((seen as RequestInit | undefined)?.headers).get('if-match'),'"v1"');
- seen=undefined;message='';assert.equal(await cases([],old,latest),false);assert.equal(seen,undefined);assert.ok(message);
+ assert.equal(await cases([],old,[],old),false);assert.equal(new Headers((seen as RequestInit | undefined)?.headers).get('if-match'),'"v1"');
+ seen=undefined;message='';assert.equal(await cases([],old,[],latest),false);assert.equal(seen,undefined);assert.ok(message);
  const fields=componentFunction('src/components/DatasetItemsPage.tsx','persistFields',base);
  assert.equal(await fields([],old),false);assert.equal(new Headers((seen as RequestInit | undefined)?.headers).get('if-match'),'"v1"');
 });
 test('row and field editors capture versions when opened rather than after another save',async()=>{
  const helpersApi=await helpers();const dataset={id:'d',_storageEtag:'"v1"',fields:[],cases:[]};let rowEditor:Record<string,unknown>|null=null;
  const fieldEditorSnapshot:{current:unknown}={current:null};
- const base={dataset,isReadOnly:false,...helpersApi,createEmptyCase:()=>({id:'c'}),setRowEditor:(value:Record<string,unknown>)=>{rowEditor=value;},fieldEditorSnapshot,setFieldDraft:()=>{},setFieldError:()=>{},setFieldEditorOpen:()=>{}};
+ const base={dataset,isReadOnly:false,setToolCatalogValid:()=>{},setConversationValid:()=>{},...helpersApi,createEmptyCase:()=>({id:'c'}),setRowEditor:(value:Record<string,unknown>)=>{rowEditor=value;},fieldEditorSnapshot,setFieldDraft:()=>{},setFieldError:()=>{},setFieldEditorOpen:()=>{}};
  componentFunction('src/components/DatasetItemsPage.tsx','openAdd',base)();
  assert.equal((rowEditor as unknown as {snapshot:unknown}).snapshot,dataset);
  componentFunction('src/components/DatasetItemsPage.tsx','openFieldEditor',base)();assert.equal(fieldEditorSnapshot.current,dataset);
@@ -72,19 +72,19 @@ test('row and field editors capture versions when opened rather than after anoth
 test('row, deletion and batch operations carry every source snapshot to the final case write',async()=>{
  const old={id:'d',_storageEtag:'"v1"',fields:[],cases:[],datasetKind:'ideal_output'};
  const full={...old,cases:[{id:'old'}]};const seen:unknown[][]=[];
- const base={dataset:old,user:'alice',saving:false,isReadOnly:false,setError:()=>{},setSaving:()=>{},
+ const base={dataset:old,user:'alice',saving:false,conversationValid:true,toolCatalogValid:true,isReadOnly:false,setError:()=>{},setSaving:()=>{},
   loadFullDataset:async()=>full,persistCases:async(...args:unknown[])=>{seen.push(args);return true;},
  };
  await componentFunction('src/components/DatasetItemsPage.tsx','removeRow',base)('old');
- assert.equal(seen[0][1],old);assert.equal(seen[0][2],full);
+ assert.equal(seen[0][1],old);assert.equal((seen[0][2] as string[])[0],'old');assert.equal(seen[0][3],full);
  const rowEditor={mode:'add',row:{id:'new',values:{}},snapshot:old,_storageEtag:old._storageEtag};
  await componentFunction('src/components/DatasetItemsPage.tsx','saveRowFromModal',{
   ...base,rowEditor,hasMeaningfulDatasetCaseValue:()=>true,
- })();assert.equal(seen[1][1],old);assert.equal(seen[1][2],full);assert.equal(seen[1][3],rowEditor);
+ })();assert.equal(seen[1][1],old);assert.equal((seen[1][2] as string[])[0],'new');assert.equal(seen[1][3],full);assert.equal(seen[1][4],rowEditor);
  await componentFunction('src/components/DatasetItemsPage.tsx','runBatchImport',{
   ...base,dataset:{...old,_storageEtag:'"v2"'},batchSnapshot:{current:old},batchImportMethod:'paste',batchPasteText:'[]',
   setBatchModalError:()=>{},parseBatchAuto:()=>({cases:[{id:'import'}]}),closeBatchModal:()=>{},
- })();assert.equal(seen[2][1],old);assert.equal(seen[2][2],full);
+ })();assert.equal(seen[2][1],old);assert.equal((seen[2][2] as string[])[0],'import');assert.equal(seen[2][3],full);
 });
 test('delete uses its displayed record version while legacy deletes omit If-Match',async()=>{
  const {datasetWriteHeaders}=await helpers();let seen:RequestInit|undefined;

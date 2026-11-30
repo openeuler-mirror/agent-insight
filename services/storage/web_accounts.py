@@ -48,9 +48,10 @@ class WebAccounts:
         self.control = controls.control
 
     def account(self, con, name):
+        normalized = login_name(name)
         rows = con.execute("""SELECT r.*,p.status AS principal_status FROM platform_control_records r
             JOIN iam_principals p ON p.principal_id=r.owner_principal_id
-            WHERE r.kind='user' AND r.state='active' AND (p.normalized_login_name=? OR LOWER(r.legacy_username)=?)""", (name, name)).fetchall()
+            WHERE r.kind='user' AND r.state='active' AND (p.normalized_login_name=? OR LOWER(r.legacy_username)=? OR r.legacy_username=?)""", (normalized, normalized, name)).fetchall()
         if not rows:
             return None
         if len(rows) != 1:
@@ -81,7 +82,7 @@ class WebAccounts:
             administrators = [n.strip() for n in os.getenv('AGENT_INSIGHT_ADMIN_USERS', '').split(',') if n.strip()] or ['admin']
             if name not in administrators:
                 raise Forbidden('Account administrator required')
-            identity = self.account(con, login_name(name))
+            identity = self.account(con, name)
             if not identity or identity['username'] != name or identity['principal'] != actor.principal_id or identity['disabledAt']:
                 raise Forbidden('Administrator identity differs')
             if action == 'disable' and username == name:
@@ -104,7 +105,7 @@ class WebAccounts:
             with self.control.read_transaction() as con:
                 self.authorize(con, body, token)
                 if action == 'read':
-                    return self.account(con, login_name(body.get('username')))
+                    return self.account(con, body.get('username'))
                 names = con.execute("""SELECT DISTINCT p.normalized_login_name FROM iam_principals p
                     JOIN platform_control_records r ON p.principal_id=r.owner_principal_id
                     WHERE r.kind='user' AND r.state='active' ORDER BY p.normalized_login_name""").fetchall()
@@ -119,15 +120,15 @@ class WebAccounts:
         now = self.control.clock()
         with self.control.transaction(('bootstrap-login', name), ('platform',)) as con:
             self.authorize(con, body, token)
-            account = self.account(con, name)
+            account = self.account(con, username)
             if account:
                 self.control.lock_keys(con, ('principal', account['principal']))
-                account = self.account(con, name)
+                account = self.account(con, username)
             if action == 'create':
                 if account or (body['authority'] != 'bootstrap' and con.execute('SELECT 1 FROM iam_principals WHERE normalized_login_name=?', (name,)).fetchone()):
                     raise Conflict('Account already exists')
                 self.controls._bootstrap_login(con, username, name, now, None)
-                account = self.account(con, name)
+                account = self.account(con, username)
             elif not account or account['disabledAt']:
                 raise Forbidden('Active account required')
             principal = account['principal']
@@ -164,4 +165,4 @@ class WebAccounts:
                     con.execute('INSERT INTO iam_web_accounts(must_change_password,password_changed_ms,principal_id) VALUES(?,?,?)', (must_change, changed, principal))
                 if action != 'rehash':
                     con.execute('UPDATE iam_sessions SET revoked_at_ms=? WHERE principal_id=? AND revoked_at_ms IS NULL', (now, principal))
-            return self.account(con, name)
+            return self.account(con, username)

@@ -96,6 +96,10 @@ function normalizedDraftCase(value:unknown,caseId:string):Record<string,unknown>
   return {...normalized};
 }
 
+function publishedDatasetContent(record:AgentDatasetRecord) {
+  return datasetVersionContent({...record,fieldsJson:JSON.stringify(record.fields),casesJson:JSON.stringify(record.cases),tagsJson:JSON.stringify(record.tags)});
+}
+
 async function datasetSource(id:string) {
   const {actor,options}=requireCoreControlContext();
   const request=new Request('http://localhost/internal/asset-dataset',{headers:{authorization:'Bearer '+actor.token}});
@@ -105,7 +109,7 @@ async function datasetSource(id:string) {
     if(record.generationSource==='trace' && record.generationStatus!=='published')throw new EvaluationAssetError('数据集尚未完成生成发布',409);
     const release=requireCoreDatasetContext().snapshots.get(id)?.release_id;
     if(!release)throw new EvaluationAssetError('缺少数据集发布记录',409);
-    const content=datasetVersionContent({...record,fieldsJson:JSON.stringify(record.fields),casesJson:JSON.stringify(record.cases),tagsJson:JSON.stringify(record.tags)});
+    const content=publishedDatasetContent(record);
     return {record,release,content};
   },options);
 }
@@ -132,7 +136,27 @@ export async function assetVersionView(user:string,kind:AssetKind,businessId:str
     if(source.card)content=evaluatorVersionContent(source.card);
     release=source.release;
   }
-  if(content)await versionRpc('ensure',user,kind,businessId,{version:versionSpec(kind,content,'existing'),sourceRelease:release});
+  if(kind==='dataset'||(kind==='evaluator'&&businessId.startsWith('custom-'))){
+    let pending:string[];
+    try{
+      pending=await versionRpc<string[]>('history',user,kind,businessId,{sourceRelease:release});
+    }catch(error){
+      if(!(error instanceof EvaluationAssetError)||error.status!==404||content)throw error;
+      pending=[];
+    }
+    for(const historicalRelease of pending){
+      let definition=historicalRelease===release?content:undefined;
+      if(!definition){
+        const previous=await versionRpc<AgentDatasetRecord|EvaluatorCard>('historical-content',user,kind,businessId,{sourceRelease:release,historicalRelease});
+        if(kind==='dataset'){
+          const dataset=previous as AgentDatasetRecord;
+          if(dataset.generationSource==='trace'&&dataset.generationStatus!=='published')continue;
+          definition=publishedDatasetContent(dataset);
+        }else definition=evaluatorVersionContent(previous);
+      }
+      await versionRpc('ensure',user,kind,businessId,{sourceRelease:release,historicalRelease,version:versionSpec(kind,definition,'existing')});
+    }
+  }else if(content)await versionRpc('ensure',user,kind,businessId,{version:versionSpec(kind,content,'existing'),sourceRelease:release});
   return versionRpc<AssetView>('view',user,kind,businessId,{versionId});
 }
 
@@ -164,6 +188,7 @@ export async function mutateAsset(user:string,body:Record<string,unknown>) {
   if(!['draft-create','case-save','case-revert','draft-discard','dataset-publish'].includes(action))throw new EvaluationAssetError('不支持的资产操作');
   const source=await datasetSource(businessId);
   if(!source)throw new EvaluationAssetError('数据集不存在',404);
+  if(body.expectedEtag!==undefined && body.expectedEtag!==source.record._storageEtag)throw new EvaluationAssetError('数据集已变化，请刷新后重试',409,'ASSET_CONFLICT');
   const view=await assetVersionView(user,'dataset',businessId);
   if(view.readOnly)throw new EvaluationAssetError('数据集只读',403);
   const fields={sourceRelease:source.release,revision:Number(body.revision)};

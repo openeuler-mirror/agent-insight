@@ -15,26 +15,21 @@
  */
 
 import assert from 'node:assert/strict';
-import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-
-const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-auth-registration-'));
-process.env.AGENT_INSIGHT_HOME = testHome;
-const testDbPath = path.join(testHome, "witty_insight.db");
-fs.closeSync(fs.openSync(testDbPath, "w"));
-process.env.DATABASE_URL = "file:" + testDbPath;
-execFileSync(
-  process.execPath,
-  [path.resolve(__dirname, "../node_modules/prisma/build/index.js"), "db", "push", "--skip-generate"],
-  { cwd: path.resolve(__dirname, ".."), env: process.env, stdio: 'ignore' },
-);
+import {startIsolatedControlCore} from './helpers/isolated-control-core';
+import {createWebAccount, readWebAccount, writeWebPassword, disableWebAccount} from '@/lib/storage-core/web-accounts';
+import {hashCorePassword} from '@/lib/auth/password';
 
 let POST: (request: Request) => Promise<Response>;
-let prisma: typeof import('@/lib/storage/prisma').prisma;
-let hashPassword: typeof import('@/lib/auth/password').hashPassword;
+let fixture:Awaited<ReturnType<typeof startIsolatedControlCore>>;
+let adminRequest:Request;
+const keys:Record<string,string>={};
+async function seed(username:string, plain?:string, temporary=false){
+  const account=await createWebAccount('admin',username,undefined,adminRequest);
+  if(plain)await writeWebPassword('admin',account,await hashCorePassword(plain),temporary,adminRequest);
+  keys[username]=account.apiKey;
+  return account;
+}
 let resetLoginRateLimits: typeof import('@/lib/auth/login-rate-limit').resetLoginRateLimits;
 
 const suffix = `${Date.now()}-${process.pid}`;
@@ -88,68 +83,18 @@ async function withLoginMode<T>(mode: string, run: () => Promise<T>): Promise<T>
 }
 
 test.before(async () => {
-  const [routeModule, prismaModule, passwordModule, rateLimitModule] = await Promise.all([
-    import('@/app/api/auth/apikey/route'),
-    import('@/lib/storage/prisma'),
-    import('@/lib/auth/password'),
-    import('@/lib/auth/login-rate-limit'),
-  ]);
-  POST = routeModule.POST;
-  prisma = prismaModule.prisma;
-  hashPassword = passwordModule.hashPassword;
-  resetLoginRateLimits = rateLimitModule.resetLoginRateLimits;
-
-  await prisma.user.create({
-    data: {
-      username: usernames.active,
-      apiKey: `wi_active_${suffix}`,
-      passwordHash: await hashPassword(password),
-      passwordUpdatedAt: new Date(),
-    },
-  });
-  await prisma.user.create({
-    data: { username: usernames.uninitialized, apiKey: `wi_uninit_${suffix}` },
-  });
-  await prisma.user.create({
-    data: {
-      username: usernames.mustChange,
-      apiKey: `wi_must_change_${suffix}`,
-      passwordHash: await hashPassword(password),
-      passwordUpdatedAt: new Date(),
-      mustChangePassword: true,
-    },
-  });
-  await prisma.user.create({
-    data: {
-      username: usernames.disabled,
-      apiKey: `wi_disabled_${suffix}`,
-      passwordHash: await hashPassword(password),
-      disabledAt: new Date(),
-    },
-  });
+  fixture=await startIsolatedControlCore(['admin']);
+  const admin=await createWebAccount('bootstrap','admin');
+  adminRequest=new Request('http://localhost/api/admin/accounts',{headers:{'x-witty-api-key':admin.apiKey}});
+  POST=(await import('@/app/api/auth/apikey/route')).POST;
+  resetLoginRateLimits=(await import('@/lib/auth/login-rate-limit')).resetLoginRateLimits;
+  await seed(usernames.active,password);
+  await seed(usernames.uninitialized);
+  await seed(usernames.mustChange,password,true);
+  await seed(usernames.disabled,password);
+  await disableWebAccount(adminRequest,usernames.disabled);
 });
-
-test.after(async () => {
-  const candidates = [
-    usernames.active,
-    usernames.uninitialized,
-    usernames.mustChange,
-    usernames.disabled,
-    usernames.attempts,
-    usernames.organization,
-    `login-reset-${suffix}@example.com`,
-    idaasUsername,
-  ];
-
-  await prisma.session.deleteMany({ where: { user: { in: candidates } } });
-  await prisma.execution.deleteMany({ where: { user: { in: candidates } } });
-  await prisma.agentEvalDataset.deleteMany({ where: { user: { in: candidates } } });
-  await prisma.registeredAgent.deleteMany({ where: { user: { in: candidates } } });
-  await prisma.skill.deleteMany({ where: { user: { in: candidates } } });
-  await prisma.user.deleteMany({ where: { username: { in: candidates } } });
-  await prisma.$disconnect();
-  fs.rmSync(testHome, { recursive: true, force: true });
-});
+test.after(async()=>{await fixture?.dispose();});
 
 test.beforeEach(() => {
   resetLoginRateLimits();
@@ -159,8 +104,8 @@ test('缺少密码时不会为不存在的用户自动创建账号', async () =>
   const response = await login(`login-missing-${suffix}@example.com`);
   assert.equal(response.status, 401);
   assert.equal(
-    await prisma.user.count({ where: { username: `login-missing-${suffix}@example.com` } }),
-    0,
+    await readWebAccount(`login-missing-${suffix}@example.com`),
+    null,
   );
 });
 
@@ -189,7 +134,7 @@ test('正确密码返回身份、管理员标记与改密要求', async () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), {
     username: usernames.active,
-    apiKey: `wi_active_${suffix}`,
+    apiKey: keys[usernames.active],
     isAdmin: false,
     passwordChangeRequired: false,
     passwordInitialized: true,
@@ -200,7 +145,7 @@ test('未设置密码的账号仅凭用户名不能登录，凭已有 Key 只换
   const usernameOnly = await login(usernames.uninitialized);
   assert.equal(usernameOnly.status, 401);
 
-  const restored = await loginWithKey(usernames.uninitialized, `wi_uninit_${suffix}`);
+  const restored = await loginWithKey(usernames.uninitialized, keys[usernames.uninitialized]);
   assert.equal(restored.status, 200);
   assert.equal(restored.headers.get('cache-control'), 'no-store');
   const body = await restored.json();
@@ -226,17 +171,11 @@ test('停用账号不能登录，旧 Key 也不再有效', async () => {
   const response = await login(usernames.disabled, password);
   assert.equal(response.status, 401);
   const { db } = await import('@/lib/storage/prisma');
-  assert.equal(await db.findUserByApiKey(`wi_disabled_${suffix}`), null);
+  assert.equal(await db.findUserByApiKey(keys[usernames.disabled]), null);
 });
 
 test('连续失败达到阈值后返回 429', async () => {
-  await prisma.user.create({
-    data: {
-      username: usernames.attempts,
-      apiKey: `wi_attempts_${suffix}`,
-      passwordHash: await hashPassword(password),
-    },
-  });
+  await seed(usernames.attempts,password);
 
   for (let i = 0; i < 5; i += 1) {
     const response = await login(usernames.attempts, 'wrong-password');
@@ -253,13 +192,7 @@ test('连续失败达到阈值后返回 429', async () => {
 });
 
 test('成功登录会清零失败计数', async () => {
-  await prisma.user.create({
-    data: {
-      username: `login-reset-${suffix}@example.com`,
-      apiKey: `wi_reset_${suffix}`,
-      passwordHash: await hashPassword(password),
-    },
-  });
+  await seed(`login-reset-${suffix}@example.com`,password);
 
   for (let i = 0; i < 4; i += 1) {
     await login(`login-reset-${suffix}@example.com`, 'wrong-password');
@@ -295,10 +228,7 @@ test('organization 模式仍要求已有账号用原 API Key 恢复（#654）', 
 });
 
 test('IDaaS 恢复登录时保持 UUID 大小写并校验已有 API key', async () => {
-  const apiKey = `wi_idaas_restore_${suffix}`;
-  await prisma.user.create({
-    data: { username: idaasUsername, apiKey },
-  });
+  const {apiKey}=await seed(idaasUsername);
 
   const previousRegionAccessEnabled = process.env.IDAAS_REGION_ACCESS_ENABLED;
   process.env.IDAAS_REGION_ACCESS_ENABLED = "false";
