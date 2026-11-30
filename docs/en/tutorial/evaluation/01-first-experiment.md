@@ -7,21 +7,18 @@ changefreq: "monthly"
 
 There are two initial paths: score an existing Trace with one evaluator, or select a Benchmark dataset/Case, execute it through an Agent, and run its official judging workflow. UI names below include Chinese labels where useful.
 
-## Prerequisites
+## Run a Benchmark Case
 
-- A working model under **Settings → Model registration (配置 → 模型注册)**.
-- An installed Agent client that has reported at least one Trace.
-- Access to the chosen Agent and Trace from the current account.
+An administrator imports the dataset and prepares Docker and the target Agent on the execution host. For SWE-bench Verified, see the [dataset and mirror guide (Chinese)](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md).
 
-For a Benchmark such as SWE-bench, an administrator imports the dataset and prepares Docker on the execution host. Confirm the dataset is selectable and the execution client is online. [Benchmark deployment guide](../../../zh/how-to/evaluation/benchmarks/deploy-services.md)
+1. Create an experiment and choose a client-reported Agent and a Benchmark dataset.
+2. In **Configure answers**, select an online client, a model and one Case. Select **Next** to check the environment and follow preparation progress.
+3. Confirm the automatically bound dataset evaluator and start. The client runs the Agent and the Task verifier in one Harbor Trial.
+4. Open the Case to inspect its result evaluator, score and evidence. Execution progress links to the Trace when available. Retrying the Case invokes the Agent and verifier again.
 
-The administrator prepares the Harbor Task directory and any dataset-wide TOML settings. [SWE-bench import and run guide](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
+## Prerequisites for the ordinary experiment below
 
-For a first Benchmark run, open **Evaluation → Experiments (评估与实验 → 实验)**, create an experiment, select a Benchmark dataset and one Case, choose **Generate Trace (生成 Trace)**, select an online compatible Agent executor, confirm the automatically selected evaluator, and start. The experiment wizard, Case details, and **Evaluators → Preset evaluators** all show the evaluator by dataset name, for example **SWE-bench Verified Evaluator**. SWE-bench on ARM64 is suitable for workflow checks. Use the official Linux x86_64 image environment for formal results.
-
-A new Benchmark experiment starts with no Cases selected. Select Cases in the dataset list or use **Select all (全选)**. The selected count and **Clear selection (清空选择)** appear next to the list title. Select at least one Case to continue.
-
-If the client is marked **Needs preparation (待准备)**, choose the model and Cases, then click **Next**. The wizard shows the initial download and installation, then continues after verifying the environment.
+Use an account with access to the Agent and an existing Trace. If the evaluator uses a model, configure and test the default evaluation model under **Settings → Model registration**.
 
 ## Step 1: Create an ordinary experiment
 

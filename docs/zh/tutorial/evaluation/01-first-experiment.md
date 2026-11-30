@@ -11,39 +11,18 @@ changefreq: monthly
 - 普通评测：选择一条已有 Trace，使用一个评估器完成评分；
 - Benchmark 评测：选择 Benchmark 数据集和 Case，由 Agent 执行并运行官方评测。
 
-## 前置条件
+## 跑一次 Benchmark
 
-- 使用需调用模型的评估器时，已在 **配置 → 模型注册** 中添加模型、测试连接并设为默认；纯代码评估器无需平台评测模型；
-- 已安装 Agent 客户端，且目标 Agent 至少上报过一条 Trace；
-- 当前账号可以访问目标 Agent 和 Trace。
+管理员先导入题集，并在执行机准备 Docker 和目标 Agent。SWE-bench Verified 的镜像与依赖下载源由管理员配置。[Benchmark 运行环境](../../how-to/evaluation/benchmarks/deploy-services.md) · [SWE-bench Verified 下载源](../../how-to/evaluation/benchmarks/deploy-swe-bench.md#swe-bench-verified-下载源)
 
-### SWE-bench 等容器 Benchmark 的评测服务
+1. 在「评估与实验 → 实验」新建实验，选择客户端上报的 Agent 和 Benchmark 数据集。
+2. 在「配置作答」选择在线客户端、模型，勾选一道 Case。点击「下一步」检查环境，首次准备可在向导查看进度。
+3. 确认系统已绑定以题集命名的评估器，开始实验。客户端用一次 Harbor Trial 完成作答和包内 Verifier 评分。
+4. 在 Case 明细的「结果评测」中查看该评估器的判定、分数和评分证据。打开「执行进度」可查看本次作答已关联的 Trace。重跑本题会再次调用 Agent 并重新评分。
 
-容器 Benchmark 还需要管理员提前部署 Evaluator，并安装对应 Benchmark 数据集。部署、端口和镜像管理命令见 [Benchmark 服务安装指南](../../how-to/evaluation/benchmarks/deploy-services.md)。
+## 普通实验的前置条件
 
-用户只需在新建实验时确认：
-
-- Benchmark 数据集可以选择；
-- 目标 Agent 执行客户端在线；
-- 向导自动选中按所选 Benchmark 题集命名的评估器。在 **评估器 → 预置评估器** 和 Case 明细中可看到相同名称。
-
-### SWE-bench Case 仓库源码来源
-
-源码来源由 Agent 执行机管理员配置，普通实验用户无需设置。需要使用本地缓存或指定 Git 服务时，参见 [配置 SWE-bench Case 源码来源](../../how-to/evaluation/benchmarks/deploy-swe-bench.md#配置-case-源码来源)。
-
-### 首次运行 Benchmark 的额外前置条件
-
-首次运行 Benchmark 时：
-
-1. 进入 **评估与实验 → 实验**，点击 **新建实验**；
-2. 选择 Benchmark 数据集和要运行的 Case；
-3. Trace 来源选择 **生成 Trace**；
-4. 选择在线且支持该 Benchmark 的 Agent 执行端；
-5. 确认官方评估器已自动绑定，然后开始实验。
-
-若向导显示客户端「待准备」，在配置作答后点击「下一步」。首次下载和安装执行组件时，实验页面会显示进度，环境就绪后自动继续。
-
-首次建议只选择一个 Case。SWE-bench 的 ARM64 环境适合验证流程，正式成绩以 Linux x86_64 官方镜像为准。
+以下步骤使用已有 Trace。当前账号需要能访问目标 Agent 和至少一条已上报的 Trace。使用模型评估器时，在「配置 → 模型注册」中添加模型、测试连接并设为默认。
 
 ## 步骤一：新建普通实验
 

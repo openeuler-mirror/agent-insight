@@ -1,6 +1,6 @@
 # Benchmark 统一接入设计
 
-> 历史设计。本文记录 Harbor 迁移前的独立 Evaluator 架构。部署与配置请参阅[现行 Harbor 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。
+> 历史设计。本文保留 Harbor 迁移前的 Manifest、Adapter 和独立 Evaluator 方案。当前实现请参阅[架构与数据流](../../../docs/zh/explanation/evaluation/benchmarks/navigation.md)和[运行环境](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。
 
 本目录集中维护 Benchmark 从数据集接入、Agent 执行、官方评测到结果展示的设计。最后核对日期为 2026-09-15。
 
@@ -97,6 +97,6 @@ benchmarks/<key>/
 
 Adapter 实现五个业务 hook：Case 拆分、Agent Task 构造、提交物校验、EvaluationJob 构造和结果归一化；执行端环境模块独立实现检查和准备两个方法；Evaluator 实现统一文件协议，独立依赖放入实例 Dockerfile。`adapterKey` 与 `evaluatorKey` 不要求相等。只有现有通用能力无法表达需求时，才扩展执行器能力；不要在平台调度器、Runner 或 Controller 中增加具体 Benchmark 分支。这是统一开发规范，不是零代码、纯配置接入。
 
-环境准备的 Manifest 声明、上下文、返回值、进度与测试要求，以[接入开发规范第 5.5 节](../../../docs/zh/how-to/evaluation/benchmarks/develop-benchmark.md#55-执行环境准备协议)为准；流程设计见[实验执行环境准备](../experiment-environment-preparation/phase2-requirements-design.md)。
+环境准备的 Manifest 声明、上下文、返回值、进度与测试要求，属于历史协议；流程设计见[实验执行环境准备](../experiment-environment-preparation/phase2-requirements-design.md)。
 
 详细扩展约束见[开发者指南](../../../docs/zh/how-to/platform/conventions-and-extension.md)。

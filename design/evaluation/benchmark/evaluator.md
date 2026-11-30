@@ -323,7 +323,7 @@ test/benchmark-evaluator-api.test.ts
 
 ## 10. ZSoft 实例开发与对照验证
 
-本节供维护 ZSoft Evaluator、资产格式和验收工具时使用。常规安装与发布分别见 [ZSoft 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-zsoft.md)和[资产发布指南](../../../docs/zh/how-to/evaluation/benchmarks/release-zsoft-assets.md)。
+本节记录旧 ZSoft Evaluator 的资产格式和验收工具。现行 Task 的评分约定见[Harbor 评测协议](../../../docs/zh/reference/evaluation/benchmark-protocol.md)。
 
 ### 题目身份与冻结资产
 

@@ -9,9 +9,15 @@ changefreq: "monthly"
 
 平台保存完整 Harbor Task 快照，从 `task.toml` 的 `[task].name` 或任务目录名建立 Case 索引。实验按版本派发完整 Task，包括原始环境、指令和 Verifier。客户端核对摘要，使用所选 harness 和模型执行一次 `harbor run`，由 Task 定义决定作答与评分是否共享沙箱。当前派发通道支持压缩后不超过 640 KiB、解压后不超过 8 MiB 的单题包。
 
-客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。单题 `reward` 在 0 至 1 时按百分制显示。对于 SWE-bench Verified，评分日志确认依赖下载超时且未生成评分报告时，Case 显示「评分失败」和原因，保留日志并排除出均分。正常完成评分且判定未通过的结果计 0 分。 Case 列表按普通实验的口径展示综合、结果和轨迹得分。Benchmark 评估器归入结果类，已选的普通评估器使用本次作答的 Trace 按各自类别计分。补充评估可等待仍在上传的 Trace，直到入库或超过等待时限。
+客户端通过产物接口上传 `answer.zip`，其中包含本次 Trial 的 `result.json`、Verifier 输出、Harbor 收集的产物及可用的轨迹。完成回调关联 Run 和归档。平台检查摘要、Task、Agent、模型和 Trial 身份，保存数值奖励与证据。单题 `reward` 在 0 至 1 时按百分制显示。对于 SWE-bench Verified，评分日志确认依赖下载超时且未生成评分报告时，Case 显示「评分失败」和原因，保留日志并排除出均分。正常完成评分且判定未通过的结果计 0 分。Case 列表按普通实验的口径展示综合、结果和轨迹得分。Benchmark 评估器归入结果类，已选的普通评估器使用本次作答的 Trace 按各自类别计分。补充评估可等待仍在上传的 Trace，直到入库或超过等待时限。
 
 派题记录可以携带 Hub 来源，或本地 Verified 题集核对后的 `benchmarkKey`。执行客户端读取 `executor.yaml` 的公共下载源和对应题集的镜像规则。容器内 Verifier 通过 Harbor `--ve` 接收公共下载源设置。SWE-bench Verified 可以在准备阶段复用 SWR 镜像，并通过只读挂载加载 Verifier 的 GitCode Raw 下载规则。两条路径都保留原 Task 快照和摘要。
+
+### 下载源与并发配置
+
+执行客户端将 `executor.yaml` 中的 `mirrors.common` 配置传给下载工具。`pypiIndexUrl` 对应 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`，供 pip 和 uv 获取 Python 包；`uvReleaseBaseUrl` 对应 `UV_INSTALLER_GITHUB_BASE_URL`，供支持该设置的安装脚本获取 uv；`pythonInstallMirror` 对应 `UV_PYTHON_INSTALL_MIRROR`，供 uv 获取 CPython。
+
+单个实验的执行并发由实验向导指定。平台 `platform.local.yaml` 的 `benchmarks.scheduling.maxPendingEvaluations` 和 `maxPendingEvaluationsPerUser` 分别限制全平台和每用户可占用调度额度的 Case 数，默认值为 256 和 128。平台 `evaluator.local.yaml` 的 `maxConcurrency` 控制上传后同时核验的 Trial 结果数，默认值为 1。
 
 ## 提交物在线查看
 
@@ -23,11 +29,11 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 ## 单题重跑
 
-`POST /api/experiments/{id}/cases/{caseId}/retry` 为本题创建新的 Run 并关联前一次 Run。客户端从原快照重新作答和评分，每次执行分别保留 Trial、分数、证据和链路。
+`POST /api/experiments/{id}/cases/{caseId}/retry` 创建新 Run，关联前一次 Run。客户端从原快照重新调用 Agent 和 Verifier，每次分别保留 Trial、分数、证据和链路。单项结果重评接口 `POST /api/experiments/{id}/results/{resultId}/retry` 对 Benchmark 实验返回 HTTP 409，提示使用单题重跑。
 
 ### 客户端 harness 缓存
 
-客户端解包并核验 Task 后，在准备阶段按 harness、版本和沙箱架构查找缓存。目前提供 Claude Code 2.1.296和 OpenCode 2.2.0，支持本地单容器 Linux Docker 的 amd64 和 arm64。缓存未命中时，同版本同架构的请求共享一次下载。npm 安装包按固定的 SHA-512 校验。Harbor 通过本次作答的 `--mounts` 参数只读挂载程序，并以 `--ak version=...` 固定运行版本。该挂载只供本次 Trial 使用。
+客户端解包并核验 Task 后，在准备阶段按 harness、版本和沙箱架构查找缓存。目前提供 Claude Code 2.1.296 和 OpenCode 2.2.0，支持本地单容器 Linux Docker 的 amd64 和 arm64。缓存未命中时，同版本同架构的请求共享一次下载。npm 安装包按固定的 SHA-512 校验。Harbor 通过本次作答的 `--mounts` 参数只读挂载程序，并以 `--ak version=...` 固定运行版本。该挂载只供本次 Trial 使用。
 
 远程 Docker、自带 Compose 或无法确定架构的任务沿用原镜像。使用固定版本的 `opencode-v2` 适配时，该镜像须预装对应版本。Harbor 的内置 `opencode` 适配可供手动执行和历史配置使用。通过目录手动执行 `answer` 时，可传入 `--harness-cache <目录>` 启用相同的缓存。
 
@@ -35,7 +41,7 @@ Harbor 归档按 `submission/artifacts/manifest.json` 区分收集的作答文�
 
 ### 本机 xiaoO
 
-执行客户端将配置文件旁的 `llm_secrets.json` 只读挂载到本题沙箱配置旁，由 xiaoO CLI 自行鉴权。同一沙箱内的工具可以读取这份凭据库。仅通过环境变量配置模型凭据时，客户端按配置向本题进程传入对应的模型凭据。作答成功后，Case 提交物中的 `xiaoo-response.json` 保留 CLI 最终返回的原生回复事件。
+客户端从本地 `[llm]` 读取模型；配置了 profiles 时读取已启用的 `active_profile`。执行客户端将配置文件旁已有的 `llm_secrets.json` 只读挂载到本题沙箱配置旁，由 xiaoO CLI 自行鉴权。同一沙箱内的工具可以读取这份凭据库。仅通过环境变量配置模型凭据时，客户端按配置向本题进程传入对应的模型凭据。作答成功后，Case 提交物中的 `xiaoo-response.json` 保留 CLI 最终返回的原生回复事件。
 
 Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。准备阶段解析客户端安装路径和版本、核对模型选择。对于架构匹配的本地 Linux Docker，客户端将本机程序和本次任务的配置只读挂载到沙箱。在 macOS 或跨架构场景，挂载需要同版本且具备校验信息的 Linux 构建。目前随客户端登记的官方 RPM 是 0.3.0，其他版本可以在匹配的 Linux 执行机上直接使用本机程序。沙箱运行前会检查挂载程序的版本和 SHA-256。
 
@@ -104,7 +110,7 @@ sequenceDiagram
 
 ### 指标显示定义
 
-在 Task 或题集 TOML 配置的 `metadata.insight.metrics` 中按原始指标名声明显示规则。导入时将定义保存在题目公开引用中，与任务快照一起固定。
+在每道题的 `task.toml` 的 `metadata.insight.metrics` 中按原始指标名声明显示规则。导入时将定义保存在题目公开引用中，与任务快照一起固定。
 
 ```toml
 [metadata.insight.metrics.reward]

@@ -1,6 +1,6 @@
 ---
 title: "Benchmark 接入开发规范"
-description: "规定 Benchmark 接入包的目录、数据契约、适配器和验证流程，指导开发者实现可运行的评测集成。"
+description: "说明单步 Harbor Task 的目录、导入要求与客户端 Trial 验证流程。"
 keywords: ["Agent Insight", "Benchmark", "接入开发", "数据契约", "评测适配器"]
 changefreq: monthly
 ---

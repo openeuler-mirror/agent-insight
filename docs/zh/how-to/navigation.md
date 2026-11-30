@@ -50,7 +50,7 @@ changefreq: "monthly"
 - [Benchmark 通用服务部署指南](./evaluation/benchmarks/deploy-services.md)
 - [SWE-bench 部署指南](./evaluation/benchmarks/deploy-swe-bench.md)
 - [Benchmark 接入开发规范](./evaluation/benchmarks/develop-benchmark.md)
-- [自定义 Benchmark 接入指南](./evaluation/benchmarks/onboard-custom-benchmark.md)（含项目地址与 Benchmark 来源驱动的自动接入 Skill）
+- [自定义 Benchmark 接入指南](./evaluation/benchmarks/onboard-custom-benchmark.md)（最小 Task、目录导入与评分验证）
 - [评测数据集](./evaluation/datasets.md)
 - [评估器开发指南](./evaluation/develop-evaluator.md)
 - [评估器](./evaluation/evaluators.md)

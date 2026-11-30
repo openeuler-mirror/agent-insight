@@ -5,17 +5,23 @@ keywords: ["Agent Insight", "Benchmark", "Harbor", "evaluation protocol", "job d
 changefreq: "monthly"
 ---
 
-The Agent dropdown shows each Agent's name, Trace count, and number of available clients. Choosing a Benchmark dataset keeps the current selection. Below the dropdown, the wizard shows whether the selected Agent can run the selected dataset. If no client is ready, it shows the reason and lets the user retry or choose another Agent.
+The experiment wizard lists the Agents reported by clients. Choosing a Benchmark dataset keeps the selected Agent. After selecting a client, model and cases, continue to environment preparation to check whether that client can run the task.
 
-The wizard uses the same client-reported Agents and models for ordinary and Benchmark experiments, such as OpenCode's `build`. It mounts the compatible client executable or caches the matching Linux release. The selected Agent, user plugins, and local MCP servers run in the task sandbox with a separate session and writable state for each trial. The client converts the recorded ATIF trajectory for upload.
+For a client-reported OpenCode Agent such as `build`, the client mounts the compatible client executable or caches the matching Linux release. The selected Agent, user plugins, and local MCP servers run in the task sandbox with a separate session and writable state for each trial. The client converts the recorded ATIF trajectory for upload.
 
 For `opencode-v2`, the model dropdown lists enabled models from OpenCode on the selected client. Insight saves the `provider/model` ID. At execution time the client resolves that model's provider, endpoint, and API key locally and supplies the connection to the task sandbox. Custom endpoints must be reachable from the sandbox. Providers that depend on a host login session require a usable API key for sandbox execution.
 
-For `xiaoo`, the dropdown lists the model in the local `[llm]` configuration. The client uses its `api_base` and resolves the variable named by `api_key_env` in the client process. For personal `jiuwenswarm`, the client discovers uniquely named OpenAI-compatible or Anthropic models with an endpoint and a usable API key through the personal Gateway's `models.list`. Both clients resolve the chosen connection again before starting Harbor.
+For `xiaoo`, the client reads the model from the local `[llm]` configuration or its enabled active profile. It uses the configured endpoint and authenticates with the mounted credential store or the environment variable named by `api_key_env`. For personal `jiuwenswarm`, the client discovers uniquely named OpenAI-compatible or Anthropic models with an endpoint and a usable API key through the personal Gateway's `models.list`. Both clients resolve the chosen connection again before starting Harbor.
 
 The client runs the Agent and Verifier in one Harbor Trial. [Deployment requirements](../../../zh/how-to/evaluation/benchmarks/deploy-services.md)
 
 When a selected client needs preparation, clicking **Next** after configuring answers in the Benchmark experiment wizard starts the download. On a host with a reachable Docker engine, the client installs the pinned execution CLI into an isolated directory using `uv` or Python 3.12 or newer. The wizard shows progress, continues after verification, and explains how to retry if installation fails. Later experiments reuse the runtime.
+
+## Download mirrors and concurrency
+
+The execution client maps three `mirrors.common` settings in `executor.yaml` to download tools. `pypiIndexUrl` sets `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` for Python packages. `uvReleaseBaseUrl` sets `UV_INSTALLER_GITHUB_BASE_URL` for compatible uv installers. `pythonInstallMirror` sets `UV_PYTHON_INSTALL_MIRROR` for CPython downloads.
+
+The experiment wizard sets concurrency for a single experiment. In the platform’s `platform.local.yaml`, `benchmarks.scheduling.maxPendingEvaluations` and `maxPendingEvaluationsPerUser` limit the number of cases occupying scheduling slots across the platform and per user. Their defaults are 256 and 128. The platform’s `evaluator.local.yaml` sets `maxConcurrency` for validating uploaded Trial results, with a default of 1.
 
 ## Client trial and result delivery
 
@@ -75,7 +81,7 @@ The client records each tool result before posting it to the relay. A retry with
 
 Install the Insight observability extension on the enterprise AgentServer to export native spans via OTLP. The Harbor client reports the enterprise session ID and the formal answer request ID. Insight uses its session index to locate the completed root span for that request and user. The case detail links to the answer trace. The binding check creates no chat turn.
 
-Harbor experiment Case tables use five columns: Task ID, instruction, execution progress, scoring results and actions. Scoring results show named native verifier metrics, with the primary metric as a fallback. Submission downloads, evidence, Trace and additional evaluator scores remain available in Case details. The existing experiment detail response includes `benchmarkAdapterKey` and per-Case `benchmark.nativeMetrics`.
+The Case table shows overall, result and trajectory scores. The dataset evaluator contributes to the result score. Open its card for the verdict, native metrics and evidence. Supplemental evaluators contribute to their own category, and failed evaluations are excluded from averages. A Case retry creates a new Trial and invokes the Agent again. The individual result retry endpoint returns HTTP 409 for Benchmark experiments.
 
 Task metadata may define metric display rules under `metadata.insight.metrics.<metric-key>`. Each definition requires `label` and supports `format` (`number`, `boolean`, `percentage`), `scale`, `precision`, and `unit`. Boolean display requires distinct `trueValue` and `falseValue`, with optional `trueLabel` and `falseLabel`. Import freezes definitions in the public Task reference. Raw values remain available in Case details, and display mappings do not change stored scores or aggregates. Reimport to apply changed definitions to a new snapshot.
 
