@@ -86,7 +86,7 @@ Benchmark 继续使用原私有评分契约与冻结运行配置，不使用普�
 
 **选择 Trace** 直接评估目标 Agent 已经产生的执行记录，不会重新运行 Agent。
 
-JiuwenSwarm 企业账号选中的是稳定执行 ID，已有 Trace 按客户端上报的授权目录名称匹配。该名称须与 Trace 的 `gen_ai.agent.name` 经采集规范化后的名称一致；追加 Case 和监听沿用同一映射。下拉框的数量统计全部历史记录，第二步仍受当前时间、搜索和标签条件限制。若提示缺少映射，请更新并重启对应的 Insight 常驻客户端，等待能力刷新；若提示映射冲突，请刷新相关客户端的授权目录。同一 Insight 用户下，不同实例或群组的同名 JiuwenSwarm Agent 共享候选 Trace，执行目标仍各自独立。
+JiuwenSwarm 企业账号选中的是稳定执行 ID，已有 Trace 按客户端上报的授权目录名称匹配。该名称须与 Trace 的 `gen_ai.agent.name` 经采集规范化后的名称一致；追加 Case、监听和 LLM 对比实验自动配对都使用这个名称。对比实验按所选的两个模型，从当前用户的 JiuwenSwarm 主 Trace 中配对相同的任务输入。下拉框的数量统计全部历史记录，第二步仍受当前时间、搜索和标签条件限制。若提示缺少映射，请更新并重启对应的 Insight 常驻客户端，等待能力刷新；若提示映射冲突，请刷新相关客户端的授权目录。同一 Insight 用户下，不同实例或群组的同名 JiuwenSwarm Agent 共享候选 Trace，执行目标仍各自独立。
 
 <p align="center">
   <img src="../../../images/agent/evaluation/eval_experiment_trace_existing.png" alt="新建实验第二步，选择已有 Trace，包含监听模式、搜索、时间和标签筛选以及 Trace 列表" style="width: 100%; max-width: 1120px; height: auto; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff;" />

@@ -27,7 +27,10 @@ import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/e
  * 独立 Symbol.for key（T004）；终态谓词同款逻辑自实现（T004）。
  */
 import { prisma } from '@/lib/storage/prisma';
-import { getDimension, type VariableDimension, type DimensionTrace, type TraceCandidate } from './variable-dimension';
+import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
+import { resolveExperimentTraceAgent } from './execution-targets';
+import type { Prisma } from '@prisma/client';
+import { getDimension, LLM_DIMENSION, type VariableDimension, type DimensionTrace, type TraceCandidate } from './variable-dimension';
 import {
   deriveSettledExperimentStatus,
   normalizeTerminalExperimentStatus,
@@ -208,10 +211,21 @@ export async function computePairs(
   }
 
   const groupByKey = new Map<string, { group: { id: string; key: string; variableValue: string }; dimension: VariableDimension }>();
+  for (const group of experiment.groups) groupByKey.set(group.key, { group, dimension });
+  const pairs = await findGroupPairs(experiment.user, experiment.agentName, experiment.groups, dimension);
+  return { pairs, groupByKey };
+}
+
+async function findGroupPairs(
+  user: string, agentName: string, groups: Array<{ key: string; variableValue: string }>, dimension: VariableDimension,
+): Promise<RawPair[]> {
   const candidatesByKey = new Map<string, TraceCandidate[]>();
-  for (const g of experiment.groups) {
-    groupByKey.set(g.key, { group: g, dimension });
-    const traces = await dimension.queryCandidateTraces(experiment.agentName, g.variableValue, experiment.user);
+  const agent = await resolveExperimentTraceAgent(user, agentName);
+  const scope = agent.framework
+    ? { framework: agent.framework, isSubagent: false, AND: [await buildExecutionOwnershipWhere('user')] }
+    : undefined;
+  for (const g of groups) {
+    const traces = await dimension.queryCandidateTraces(agent.agentName, g.variableValue, user, scope);
     if (traces.length === 0) {
       throw new Error(`${g.key} 组无任何匹配 trace`);
     }
@@ -231,23 +245,19 @@ export async function computePairs(
   }
 
   // 取每组首个候选（queryCandidateTraces 已按 timestamp desc 排序 → 首个=最新）
-  const groupKeys = Array.from(groupByKey.keys());
-  const groupAKey = groupKeys[0];
-  const groupBKey = groupKeys[1] ?? groupKeys[0];
-  const groupA = groupByKey.get(groupAKey)!.group;
-  const groupB = groupByKey.get(groupBKey)!.group;
+  const [groupA, groupB = groupA] = groups;
 
   const pairs: RawPair[] = [];
   for (const [query, byGroup] of indexByQuery) {
-    const aList = byGroup.get(groupAKey) ?? [];
-    const bList = byGroup.get(groupBKey) ?? [];
+    const aList = byGroup.get(groupA.key) ?? [];
+    const bList = byGroup.get(groupB.key) ?? [];
     const a = aList[0] ?? null;
     const b = bList[0] ?? null;
     const result = judgeComparability(a, b, dimension, groupA.variableValue, groupB.variableValue);
     pairs.push({ taskInput: query, a, b, status: result.status, reason: result.reason });
   }
 
-  return { pairs, groupByKey };
+  return pairs;
 }
 
 // ─── createComparisonExperiment ─────────────────────────────────────────────
@@ -263,6 +273,8 @@ export interface CreateComparisonParams {
   evaluatorIds: string[];
   evaluatorConfigsJson?: string;
   watchMode?: boolean;
+  pairTraces?: boolean;
+  sourceExperimentId?: string;
 }
 
 /**
@@ -284,23 +296,30 @@ export async function createComparisonExperiment(params: CreateComparisonParams)
     throw new Error('对比实验不支持 watchMode');
   }
 
-  const experiment = await prisma.experiment.create({
-    data: {
-      user,
-      name,
-      agentName,
-      type: 'llm',
-      configSnapshotJson: JSON.stringify({ ...params.configSnapshot, customEvaluatorSnapshots: params.frozenCustomEvaluators ?? await freezeCustomEvaluators(user, evaluatorIds) }),
-      scope: '',
-      evaluatorIdsJson: JSON.stringify(evaluatorIds),
-      evaluatorConfigsJson: params.evaluatorConfigsJson ?? '{}',
-      status: 'draft',
-      groups: {
-        create: groups.map((g) => ({ key: g.key, variableValue: g.value })),
+  const groupData = groups.map(g => ({ key: g.key, variableValue: g.value }));
+  const pairs = params.pairTraces ? await findGroupPairs(user, agentName, groupData, LLM_DIMENSION) : [];
+  const configSnapshot = params.sourceExperimentId ? params.configSnapshot : {
+    ...params.configSnapshot,
+    customEvaluatorSnapshots: params.frozenCustomEvaluators ?? await freezeCustomEvaluators(user, evaluatorIds),
+  };
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const experiment = await tx.experiment.create({
+      data: {
+        user, name, agentName,
+        type: 'llm', scope: '', status: 'draft',
+        sourceExperimentId: params.sourceExperimentId,
+        configSnapshotJson: JSON.stringify(configSnapshot),
+        evaluatorIdsJson: JSON.stringify(evaluatorIds),
+        evaluatorConfigsJson: params.evaluatorConfigsJson ?? '{}',
+        groups: { create: groupData },
       },
-    },
+      select: { id: true, groups: { select: { key: true, id: true } } },
+    });
+    const idByKey = new Map(experiment.groups.map(group => [group.key, group.id]));
+    const cases = pairedCases(pairs, experiment.id, groups.map(group => idByKey.get(group.key)!));
+    if (cases.length) await tx.experimentCase.createMany({ data: cases });
+    return { id: experiment.id };
   });
-  return { id: experiment.id };
 }
 
 // ─── autoPairGroups ─────────────────────────────────────────────────────────
@@ -311,56 +330,27 @@ export async function createComparisonExperiment(params: CreateComparisonParams)
  */
 export async function autoPairGroups(experimentId: string): Promise<RawPair[]> {
   const { pairs, groupByKey } = await computePairs(experimentId);
-  const groupKeys = Array.from(groupByKey.keys());
-  const groupAKey = groupKeys[0];
-  const groupBKey = groupKeys[1] ?? groupKeys[0];
-  const groupA = groupByKey.get(groupAKey)!.group;
-  const groupB = groupByKey.get(groupBKey)!.group;
-
-  for (const p of pairs) {
-    if (p.status !== '可比') continue;
-    // A 侧 case
-    if (p.a) {
-      await prisma.experimentCase.upsert({
-        where: {
-          experimentId_taskId_groupId: {
-            experimentId,
-            taskId: p.a.taskId ?? p.a.id,
-            groupId: groupA.id,
-          },
-        },
-        update: { executionId: p.a.id, input: p.taskInput },
-        create: {
-          experimentId,
-          groupId: groupA.id,
-          executionId: p.a.id,
-          taskId: p.a.taskId ?? p.a.id,
-          input: p.taskInput,
-        },
-      });
-    }
-    // B 侧 case
-    if (p.b) {
-      await prisma.experimentCase.upsert({
-        where: {
-          experimentId_taskId_groupId: {
-            experimentId,
-            taskId: p.b.taskId ?? p.b.id,
-            groupId: groupB.id,
-          },
-        },
-        update: { executionId: p.b.id, input: p.taskInput },
-        create: {
-          experimentId,
-          groupId: groupB.id,
-          executionId: p.b.id,
-          taskId: p.b.taskId ?? p.b.id,
-          input: p.taskInput,
-        },
-      });
-    }
+  const groupIds = Array.from(groupByKey.values(), entry => entry.group.id);
+  for (const row of pairedCases(pairs, experimentId, groupIds)) {
+    const { groupId, taskId, executionId, input } = row;
+    await prisma.experimentCase.upsert({
+      where: { experimentId_taskId_groupId: { experimentId, groupId, taskId } },
+      update: { executionId, input },
+      create: row,
+    });
   }
   return pairs;
+}
+
+function pairedCases(pairs: RawPair[], experimentId: string, groupIds: string[]) {
+  return groupIds.slice(0, 2).flatMap((groupId, side) => {
+    const cases = new Map<string, { executionId: string; input: string }>();
+    for (const pair of pairs) {
+      const trace = side === 0 ? pair.a : pair.b;
+      if (pair.status === '可比' && trace) cases.set(trace.taskId ?? trace.id, { executionId: trace.id, input: pair.taskInput });
+    }
+    return Array.from(cases, ([taskId, row]) => ({ experimentId, groupId, taskId, ...row }));
+  });
 }
 
 // ─── getComparisonDetail ────────────────────────────────────────────────────
@@ -698,12 +688,12 @@ export async function rescanComparison(
   user: string,
 ): Promise<{ newPairsCount: number; downgradedPairs: number }> {
   const { assertExperimentActive } = await import('./cancellation-context');
-  await assertExperimentActive(experimentId);
   const experiment = await prisma.experiment.findUnique({
-    where: { id: experimentId },
+    where: { id: experimentId, user },
     include: { groups: { orderBy: { key: 'asc' } } },
   });
-  if (!experiment) throw new Error(`experiment ${experimentId} not found`);
+  if (!experiment) throw new Error('experiment not found');
+  await assertExperimentActive(experimentId);
   if (experiment.status === 'running') {
     throw new Error('experiment is running (409)');
   }

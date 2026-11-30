@@ -22,7 +22,7 @@ import { assertTraceGenerationTarget, loadTraceGenerationRetryRequest } from '@/
 import { defaultExperimentName, defaultSkillExperimentName } from '@/lib/engine/experiment/experiment-name'
 import { cloneWorkbenchExperimentFromFrozenConfig } from '@/lib/skill-workbench/experiment-service'
 
-import { autoPairGroups, createComparisonExperiment } from './comparison-runner'
+import { createComparisonExperiment } from './comparison-runner'
 
 function parseStringArray(value: string): string[] {
   try {
@@ -110,6 +110,10 @@ export async function cloneExperimentFromFrozenConfig(input: {
 
   if (source.type === 'llm') {
     const created = await createComparisonExperiment({
+      pairTraces: true,
+      sourceExperimentId: source.id,
+      configSnapshot: snapshot,
+      evaluatorConfigsJson: source.evaluatorConfigsJson,
       frozenCustomEvaluators: await customEvaluatorsForReuse(input.user, evaluatorIds, snapshot),
       user: input.user,
       name,
@@ -118,15 +122,6 @@ export async function cloneExperimentFromFrozenConfig(input: {
       groups: source.groups.map((group: { key: string; variableValue: string }) => ({ key: group.key, value: group.variableValue })),
       evaluatorIds,
     })
-    await prisma.experiment.update({
-      where: { id: created.id },
-      data: {
-        sourceExperimentId: source.id,
-        configSnapshotJson: JSON.stringify(snapshot),
-        evaluatorConfigsJson: source.evaluatorConfigsJson,
-      },
-    })
-    await autoPairGroups(created.id)
     return { id: created.id, scope: source.scope }
   }
 

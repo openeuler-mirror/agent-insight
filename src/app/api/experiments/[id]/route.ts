@@ -42,6 +42,7 @@ import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { parseStoredEvaluatorRunConfigs } from '@/lib/evaluators/evaluator-run-config';
 import { parseStoredEvaluatorExecutionConfig } from '@/lib/evaluators/evaluator-execution-config';
 import { getComparisonDetail } from '@/lib/engine/experiment/comparison-runner';
+import { ExperimentTraceAgentError } from '@/lib/engine/experiment/execution-targets';
 import { readExperimentDatasetCaseBinding, withoutExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { getExperimentBaselineTrend } from '@/lib/engine/experiment/baseline-trend';
 import { getBenchmarkAdapter } from '@/lib/benchmark/adapter-registry';
@@ -957,6 +958,7 @@ export async function GET(
       locatedCaseId,
     });
   } catch (error) {
+    if (error instanceof ExperimentTraceAgentError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     console.error('[Experiment Detail Error]', error);
     return NextResponse.json({ error: 'Failed to load experiment' }, { status: 500 });
   }

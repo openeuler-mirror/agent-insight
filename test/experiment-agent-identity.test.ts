@@ -217,3 +217,18 @@ test('an online JiuwenSwarm target hides trace-only collector names from the new
     .map((agent: { name: string }) => agent.name), ['main_agent']);
   assert.equal(body.agents.find((agent: { name: string }) => agent.name === 'main_agent').traces, 1);
 });
+
+test('enterprise lookup checks later catalog pages for conflicts', async () => {
+  const user = `catalog-pages-${RUN_ID}`;
+  await ensureTestApiUsers(user);
+  const agent = `jiuwen-ee-${'f'.repeat(32)}`;
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    id: `${user}-${String(index).padStart(3, '0')}`, clientId: `${user}-${index}`,
+    user, name: 'offline', lastSeenAt: new Date(0),
+    capabilitiesJson: enterpriseCapabilities([{ id: agent, traceAgentName: index === 100 ? 'conflict' : 'template' }]),
+  }));
+  await prisma.reliabilityClient.createMany({ data: rows });
+  const response = await listExperimentTraces(testRequest(`http://localhost/api/experiments/traces?agent=${agent}`, user));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
+});

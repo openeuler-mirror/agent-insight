@@ -15,7 +15,7 @@ changefreq: "monthly"
 | `GET /api/experiments/:id` | 返回实验详情，包含 Case、评估结果和阶段信息；返回字段会按实验类别变化，不应复用列表 item 类型解析所有详情 |
 | `GET /api/experiments/cancellations` | 返回当前用户最多 100 条 `pending` 取消记录：`{ cancellations }`，不是全部历史取消列表 |
 
-列表 item 的 `agentName` 保留原有 Agent 标识语义，新增可选展示字段 `agentLabel`，读取自 `configSnapshotJson.agentLabel`。通用实验向导创建 JiuwenSwarm 实验时通过 `configSnapshot.agentLabel` 保存完整名称与平台，供列表和详情展示；详情页面读取详情接口已有的 `configSnapshot.agentLabel`，详情和复用配置中的 `agentName` 仍为 Agent 标识。该名称不用于调度或 Trace 匹配，同配置实验保留该快照。缺少、为空或类型无效的名称快照不返回列表字段 `agentLabel`，列表和详情回退显示 `agentName`；实验列表与详情查询不依赖当前客户端 Agent 目录。
+列表 item 的 `agentName` 保留原有 Agent 标识语义，新增可选展示字段 `agentLabel`，读取自 `configSnapshotJson.agentLabel`。通用实验向导创建 JiuwenSwarm 实验时通过 `configSnapshot.agentLabel` 保存完整名称与平台，供列表和详情展示；详情页面读取详情接口已有的 `configSnapshot.agentLabel`，详情和复用配置中的 `agentName` 仍为 Agent 标识。该名称不用于调度或 Trace 匹配，同配置实验保留该快照。缺少、为空或类型无效的名称快照不返回列表字段 `agentLabel`，列表和详情回退显示 `agentName`；实验列表与普通单组实验详情查询不依赖当前客户端 Agent 目录。
 
 调用时携带当前账号 Key，服务端由 Key 解析身份；`user` 参数仅用于核对，不能覆盖认证账号。普通列表和详情在身份缺失或不匹配时返回 `401`；创建、运行、追加 Case 和重试等分支沿用各自的身份错误响应。未指定资产版本的旧请求同样需要认证。
 
@@ -25,7 +25,7 @@ changefreq: "monthly"
 
 `GET /api/experiments/agents` 保留企业候选的 `jiuwen-ee-<hash>` 标识及独立执行目标，按映射名称统计历史主 Trace 数量。同一候选的多个客户端不会重复累加数量。
 
-`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配；追加 Case 与监听复用该解析。客户端离线或模型未就绪时仍可读取已保存映射。
+`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。
 
 `traceAgentName` 是可选能力元数据，来源于 Manager 授权目录 `agent_name`，不从显示标签拆取。名称去除首尾空白后须为 1～128 个 Unicode 码点且不含控制字符，非法值视为缺失；按现有采集规范将 `default` 哨兵转为 `jiuwenswarm`。不改写 `Execution.agentName` 或实验执行 ID。
 

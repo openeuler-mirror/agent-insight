@@ -1460,6 +1460,7 @@ export function ExperimentWizard({
       ? '全部时间'
       : TIME_PRESETS.find((item) => item.value === timePreset)?.label || '时间';
   const hasActiveTraceFilters = !!traceSearch || timePreset !== 'all' || selectedTagIds.size > 0;
+  const emptyTraceMessage = hasActiveTraceFilters ? '没有符合当前筛选条件的 Trace' : '该 Agent 暂无 Trace';
   const versionTags = traceTags.filter((tag) => tag.kind === 'version');
   const businessTags = traceTags.filter((tag) => tag.kind === 'business');
   const selectedTraceTags = traceTags.filter((tag) => selectedTagIds.has(tag.id));
@@ -3330,7 +3331,7 @@ export function ExperimentWizard({
                     <tr><td colSpan={6} style={{ ...TD, borderBottom: 'none', textAlign: 'center', color: 'var(--foreground-muted)' }}>加载中…</td></tr>
                   ) : traces.length === 0 ? (
                     <tr><td colSpan={6} style={{ ...TD, borderBottom: 'none', textAlign: 'center', color: 'var(--foreground-muted)' }}>
-                      {traceLoadError ? 'Trace 加载失败，请查看上方提示' : hasActiveTraceFilters ? '没有符合当前筛选条件的 Trace' : '该 Agent 暂无 Trace'}
+                      {traceLoadError ? 'Trace 加载失败，请查看上方提示' : emptyTraceMessage}
                     </td></tr>
                   ) : traces.map((t, i) => {
                     const last = i === traces.length - 1;

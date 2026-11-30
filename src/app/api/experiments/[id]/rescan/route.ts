@@ -19,6 +19,7 @@
 import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
 import { rescanComparison } from '@/lib/engine/experiment/comparison-runner';
+import { ExperimentTraceAgentError } from '@/lib/engine/experiment/execution-targets';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,8 @@ export async function POST(
     const result = await rescanComparison(id, username);
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof ExperimentTraceAgentError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    if (error instanceof Error && error.message === 'experiment not found') return NextResponse.json({ error: error.message }, { status: 404 });
     const msg = error instanceof Error ? error.message : 'Failed to rescan';
     // 运行中互斥 → 409
     if (/409|running|互斥/i.test(msg)) {

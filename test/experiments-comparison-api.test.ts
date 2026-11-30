@@ -99,6 +99,62 @@ test('AC-002: POST /api/experiments type=llm + groups → 创建实验+分组记
   assert.equal(exp.cases.length, 2);
 });
 
+test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用相同的 Trace 范围', async () => {
+  const agent = `jiuwen-ee-${'e'.repeat(32)}`;
+  const name = 'comparison-template';
+  const payload = {
+    name: '企业 Agent 对比', agentName: agent, type: 'llm',
+    groups: [{ key: 'A', value: 'glm' }, { key: 'B', value: 'qwen' }], evaluatorIds: [CUSTOM_LLM_ID],
+  };
+  const url = 'http://localhost/api/experiments';
+  const create = (body: unknown) => createExperiment(postReq(url, body));
+  const catalog = (traceAgentName: string) => JSON.stringify({ platforms: [{
+    id: 'jiuwenswarm', agents: [agent], agentCatalog: [{ id: agent, traceAgentName }],
+  }] });
+  const count = () => prisma.experiment.count({ where: { user: TEST_USER, agentName: agent } });
+  const missing = await create(payload);
+  assert.equal(missing.status, 409);
+  assert.equal((await missing.json()).code, 'JIUWEN_TRACE_AGENT_NAME_MISSING');
+  assert.equal(await count(), 0);
+
+  await prisma.reliabilityClient.create({ data: {
+    user: TEST_USER, clientId: 'cmp-enterprise', name: 'offline client', lastSeenAt: new Date(0), capabilitiesJson: catalog(name),
+  } });
+  const other = TEST_USER + '-other';
+  await ensureTestApiUsers(other);
+  for (const model of ['glm', 'qwen']) {
+    const base = { user: TEST_USER, agentName: name, model, framework: 'jiuwenswarm' };
+    await prisma.execution.createMany({ data: [
+      { ...base, query: 'paired' }, { ...base, query: 'other framework', framework: 'opencode' },
+      { ...base, query: 'child', isSubagent: true }, { ...base, query: 'other user', user: other },
+    ] });
+  }
+  const created = await create(payload);
+  assert.equal(created.status, 200);
+  const { id } = await created.json();
+  const params = { params: Promise.resolve({ id }) };
+  const detail = () => getExperiment(testRequest(`${url}/${id}`, TEST_USER), params);
+  const rescan = (user = TEST_USER) => rescanExperiment(testRequest(`${url}/${id}/rescan`, user, { method: 'POST' }), params);
+  const clone = () => create({ createMode: 'same-config', sourceExperimentId: id });
+  const result = await (await detail()).json();
+  assert.equal(result.agentName, agent);
+  assert.equal(result.caseTotal, 2);
+  assert.deepEqual(result.pairing.items.map((pair: { taskInput: string }) => pair.taskInput), ['paired']);
+  assert.equal((await rescan()).status, 200);
+  assert.equal((await clone()).status, 201);
+  assert.equal(await count(), 2);
+
+  await prisma.reliabilityClient.create({ data: {
+    user: TEST_USER, clientId: 'cmp-conflict', name: 'conflicting client', lastSeenAt: new Date(0), capabilitiesJson: catalog('another-name'),
+  } });
+  for (const response of [await create(payload), await detail(), await rescan(), await clone()]) {
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
+  }
+  assert.equal(await count(), 2);
+  assert.equal((await rescan(other)).status, 404);
+});
+
 test('AC-008: POST /api/experiments 某组无候选 trace → 400 + 指明哪组', async (t) => {
   const agent = `cmp-api-empty-${Date.now()}`;
   // 只建 A 组 trace，B 组无

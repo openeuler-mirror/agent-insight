@@ -72,16 +72,31 @@ export class ExperimentTraceAgentError extends Error {
   }
 }
 
-export async function loadExperimentTraceAgentResolver(user: string | null): Promise<(agent: string) => ExperimentTraceAgent> {
+async function* enterpriseCatalogs(user: string | null, agent?: string) {
+  if (!user) return;
+  const pageSize = 100;
+  let afterId: string | undefined;
+  for (;;) {
+    const clients: Array<{ id: string; capabilitiesJson: string }> = await prisma.reliabilityClient.findMany({
+      where: { user, unboundAt: null, capabilitiesJson: { contains: agent ?? 'jiuwen-ee-' },
+        ...(afterId ? { id: { gt: afterId } } : {}) },
+      select: { id: true, capabilitiesJson: true },
+      orderBy: { id: 'asc' },
+      take: pageSize,
+    });
+    for (const client of clients) yield client.capabilitiesJson;
+    if (clients.length < pageSize) return;
+    afterId = clients[clients.length - 1].id;
+  }
+}
+
+export async function loadExperimentTraceAgentResolver(user: string | null, selectedAgent?: string): Promise<(agent: string) => ExperimentTraceAgent> {
   const names = new Map<string, Set<string>>();
-  const clients = user ? await prisma.reliabilityClient.findMany({
-    where: { user, unboundAt: null },
-    select: { capabilitiesJson: true },
-  }) : [];
-  for (const client of clients) {
-    for (const platform of parseCapabilities(client.capabilitiesJson).platforms) {
+  for await (const catalog of enterpriseCatalogs(user, selectedAgent)) {
+    for (const platform of parseCapabilities(catalog).platforms) {
       if (platform.id !== 'jiuwenswarm') continue;
       for (const entry of platform.agentCatalog || []) {
+        if (selectedAgent && entry.id !== selectedAgent) continue;
         if (!isJiuwenEnterpriseAgent(entry.id) || !entry.traceAgentName) continue;
         const agentNames = names.get(entry.id) || new Set<string>();
         agentNames.add(entry.traceAgentName.toLowerCase() === 'default' ? 'jiuwenswarm' : entry.traceAgentName);
@@ -100,7 +115,7 @@ export async function loadExperimentTraceAgentResolver(user: string | null): Pro
 
 export async function resolveExperimentTraceAgent(user: string | null, agent: string): Promise<ExperimentTraceAgent> {
   if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
-  return (await loadExperimentTraceAgentResolver(user))(agent);
+  return (await loadExperimentTraceAgentResolver(user, agent))(agent);
 }
 
 export async function listClientTraceGenerationAvailability(

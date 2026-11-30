@@ -22,7 +22,7 @@ import { findAgentDataset, type DatasetCase } from '@/server/agent_datasets_stor
 import { assertTraceGenerationTarget } from '@/lib/engine/experiment/trace-generation';
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency';
 // 评测「实验」API —— 列表 + 创建（单组 type='single' + LLM 对比 type='llm'）。
-// 对比类型：createComparisonExperiment + autoPairGroups（跳过 case 校验，case 由配对产生）。
+// 对比类型由 createComparisonExperiment 配对后写入 Case。
 import { NextResponse } from 'next/server';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import type { Experiment } from '@prisma/client';
@@ -41,7 +41,8 @@ import {
   normalizeTerminalExperimentStatus,
   publishedOverallAverage,
 } from '@/lib/engine/experiment/detail-agg';
-import { createComparisonExperiment, autoPairGroups } from '@/lib/engine/experiment/comparison-runner';
+import { createComparisonExperiment } from '@/lib/engine/experiment/comparison-runner';
+import { ExperimentTraceAgentError } from '@/lib/engine/experiment/execution-targets';
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { datasetCaseContentHash } from '@/lib/engine/experiment/dataset-case-snapshot';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
@@ -256,6 +257,7 @@ export async function POST(req: Request) {
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
         return NextResponse.json(cloned, { status: 201 });
       } catch (error) {
+        if (error instanceof ExperimentTraceAgentError) throw error;
         const message = error instanceof Error ? error.message : '复制实验配置失败';
         return NextResponse.json({ error: message }, { status: message === 'source experiment not found' ? 404 : 409 });
       }
@@ -468,7 +470,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error instanceof EvaluatorRunConfigValidationError ? error.message : 'invalid evaluatorConfigs' }, { status: 400 });
     }
 
-    // 对比实验：type='llm' → createComparisonExperiment + autoPairGroups
+    // 对比实验的 Case 来自按模型配对的已有 Trace。
     if (type === 'llm') {
       if (scope) {
         return NextResponse.json({ error: 'Skill 实验不支持通用 LLM 对比类型' }, { status: 400 });
@@ -482,6 +484,7 @@ export async function POST(req: Request) {
       }
       try {
         const { id } = await createComparisonExperiment({
+          pairTraces: true,
           configSnapshot: frozenSnapshot,
           frozenCustomEvaluators: frozenSnapshot.customEvaluatorSnapshots,
           user: username, name, agentName,
@@ -493,10 +496,9 @@ export async function POST(req: Request) {
           evaluatorIds,
           evaluatorConfigsJson,
         });
-        // autoPairGroups 查候选 trace + 为可比配对创建 case
-        await autoPairGroups(id);
         return NextResponse.json({ id });
       } catch (e) {
+        if (e instanceof ExperimentTraceAgentError) throw e;
         const msg = e instanceof Error ? e.message : 'comparison creation failed';
         return NextResponse.json({ error: msg }, { status: 400 });
       }
@@ -629,6 +631,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ id: experiment.id });
   } catch (error) {
+    if (error instanceof ExperimentTraceAgentError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error instanceof GenerationError) return generationErrorResponse(error);
     console.error('[Experiments POST Error]', error);
