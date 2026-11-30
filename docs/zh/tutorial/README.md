@@ -30,6 +30,8 @@ Skill 实验记录列表与普通实验共用自动刷新：有运行中记录�
 
 JiuwenSwarm 升级后，请更新观测扩展并重启 AgentServer，再检查输入、回答、模型调用、工具结果及 Token 是否完整；见[新旧契约兼容说明](../reference/observability/client-compatibility.md#jiuwenswarm)。
 
+JiuwenSwarm 企业 Agent 可通过授权目录名称选择已有 Trace；旧客户端缺少映射时需更新并重启常驻客户端。见[第一次实验](./evaluation/01-first-experiment.md#步骤二选择已有-trace)。
+
 关联外部推理分析时，完成采集安装后再按[显式模型转发指南](../how-to/observability/inference-gateway.md)配置。
 
 管理员（未配置白名单时为 `admin`）可查看所有用户的 Trace，列表提供“用户”列和按用户筛选，仪表盘按全量 Trace 聚合；普通用户继续按本人数据展示。详见[Trace 查看范围](../how-to/observability/view-traces.md#列表页总览)。

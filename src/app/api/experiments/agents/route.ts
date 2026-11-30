@@ -21,7 +21,7 @@ import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
 import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { listWorkerExecutionTargets } from '@/lib/fault-injection/worker-protocol';
-import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/execution-targets';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, listClientTraceGenerationAvailability, loadExperimentTraceAgentResolver } from '@/lib/engine/experiment/execution-targets';
 import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
 import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
@@ -197,6 +197,37 @@ export async function GET(req: Request) {
         target.benchmarkUnavailableReason = target.supportsBenchmark
           ? null
           : matchingBenchmarks.flatMap((item) => item.unavailableReasons).join('；') || 'Benchmark 执行目标未就绪';
+      }
+    }
+
+    const enterpriseCandidates = Array.from(byName.values()).filter(candidate => isJiuwenEnterpriseAgent(candidate.name));
+    if (enterpriseCandidates.length) {
+      const resolveTraceAgent = await loadExperimentTraceAgentResolver(username);
+      const scopes = new Map<string, ReturnType<typeof resolveTraceAgent>>();
+      for (const candidate of enterpriseCandidates) {
+        candidate.traces = 0;
+        try {
+          scopes.set(candidate.name, resolveTraceAgent(candidate.name));
+        } catch (error) {
+          if (!(error instanceof ExperimentTraceAgentError)) throw error;
+          genericTraceAvailability.diagnostics.push({ platform: 'jiuwenswarm', code: error.code,
+            message: `${candidate.targets[0]?.agentLabel || candidate.name}：${error.message}` });
+        }
+      }
+      if (scopes.size) {
+        const counts = await prisma.execution.groupBy({
+          by: ['agentName'],
+          where: { ...userFilter, framework: 'jiuwenswarm', isSubagent: false,
+            agentName: { in: [...new Set([...scopes.values()].map(scope => scope.agentName))] },
+            AND: [userOwnershipWhere] },
+          _count: { agentName: true },
+        });
+        const countsByName = new Map<string, number>();
+        for (const row of counts) if (row.agentName) countsByName.set(row.agentName, row._count.agentName);
+        for (const candidate of enterpriseCandidates) {
+          const scope = scopes.get(candidate.name);
+          if (scope) candidate.traces = countsByName.get(scope.agentName) || 0;
+        }
       }
     }
 

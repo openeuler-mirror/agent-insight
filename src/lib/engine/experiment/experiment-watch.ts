@@ -21,6 +21,7 @@ import { getTraceLifecycle } from '@/lib/observe/trace-lifecycle';
 import { addEvalExperimentCase, evaluateEvalExperimentCase } from './run-experiment';
 import { appendVersionedCases, frozenAppendDataset } from '@/lib/evaluation-assets/append-experiment-cases';
 import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, loadExperimentTraceAgentResolver, type ExperimentTraceAgent } from './execution-targets';
 
 interface WatchExperiment {
   id: string;
@@ -58,6 +59,8 @@ export function createExperimentWatcher(options: {
   const concurrency = options.concurrency ?? 4;
   const evaluate = options.evaluate ?? evaluateEvalExperimentCase;
   const cursors = new Map<string, string>();
+  const agentScopes = new Map<string, string>();
+  const mappingFailures = new Map<string, string>();
   const active = new Set<Promise<void>>();
   let scanning = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -66,7 +69,13 @@ export function createExperimentWatcher(options: {
   async function scanExperiment(
     experiment: WatchExperiment,
     userOwnershipWhere: Prisma.ExecutionWhereInput,
+    traceAgent: ExperimentTraceAgent,
   ) {
+    const scope = JSON.stringify(traceAgent);
+    if (agentScopes.get(experiment.id) !== scope) {
+      cursors.delete(experiment.id);
+      agentScopes.set(experiment.id, scope);
+    }
     const cursor = cursors.get(experiment.id) ?? '';
     let snapshot: Record<string, unknown> = {};
     try { snapshot = JSON.parse(experiment.configSnapshotJson || '{}'); } catch { /* Legacy snapshots can be absent. */ }
@@ -77,7 +86,8 @@ export function createExperimentWatcher(options: {
     const traces: WatchTrace[] = await prisma.$queryRaw(Prisma.sql`
       SELECT e."id", e."taskId", e."framework", e."failures", s."endTime"
       FROM "Execution" e JOIN "Session" s ON s."taskId" = e."taskId"
-      WHERE e."user" = ${experiment.user} AND e."agentName" = ${experiment.agentName}
+      WHERE e."user" = ${experiment.user} AND e."agentName" = ${traceAgent.agentName}
+        ${traceAgent.framework ? Prisma.sql`AND e."framework" = ${traceAgent.framework}` : Prisma.empty}
         AND e."isSubagent" = false
         AND s."startTime" > ${experiment.watchEnabledAt} AND s."endTime" IS NOT NULL
         AND e."id" > ${cursor}
@@ -156,14 +166,28 @@ export function createExperimentWatcher(options: {
       });
       const userOwnershipWhere = await buildExecutionOwnershipWhere('user');
       const enabledIds = new Set(experiments.map(experiment => experiment.id));
-      for (const id of cursors.keys()) if (!enabledIds.has(id)) cursors.delete(id);
+      for (const state of [cursors, agentScopes, mappingFailures]) {
+        for (const id of state.keys()) if (!enabledIds.has(id)) state.delete(id);
+      }
+      const resolvers = new Map<string, ReturnType<typeof loadExperimentTraceAgentResolver>>();
       const start = nextExperiment % Math.max(1, experiments.length);
       for (let i = 0; i < experiments.length && active.size < concurrency; i++) {
         const index = (start + i) % experiments.length;
         nextExperiment = index + 1;
         try {
-          await scanExperiment(experiments[index], userOwnershipWhere);
+          const experiment = experiments[index];
+          let traceAgent: ExperimentTraceAgent = { agentName: experiment.agentName };
+          if (isJiuwenEnterpriseAgent(experiment.agentName)) {
+            if (!resolvers.has(experiment.user)) resolvers.set(experiment.user, loadExperimentTraceAgentResolver(experiment.user));
+            traceAgent = (await resolvers.get(experiment.user)!)(experiment.agentName);
+          }
+          mappingFailures.delete(experiment.id);
+          await scanExperiment(experiment, userOwnershipWhere, traceAgent);
         } catch (error) {
+          if (error instanceof ExperimentTraceAgentError) {
+            if (mappingFailures.get(experiments[index].id) === error.code) continue;
+            mappingFailures.set(experiments[index].id, error.code);
+          }
           console.warn(`[experiment-watch] scan failed exp=${experiments[index].id}:`, error);
         }
       }

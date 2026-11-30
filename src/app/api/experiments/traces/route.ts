@@ -22,6 +22,7 @@ import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
 import { ensureTraceTagTables } from '@/lib/trace-tags';
 import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
+import { ExperimentTraceAgentError, resolveExperimentTraceAgent } from '@/lib/engine/experiment/execution-targets';
 import {
   buildExperimentTraceWhere,
   parseExperimentTraceFilters,
@@ -68,11 +69,13 @@ export async function GET(req: Request) {
     const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(url.searchParams.get('pageSize') || '20', 10) || 20));
     const filters = parseExperimentTraceFilters(url.searchParams);
+    const traceAgent = await resolveExperimentTraceAgent(username, agent);
     if (filters.tagIds.length > 0) await ensureTraceTagTables();
     const userOwnershipWhere = await buildExecutionOwnershipWhere('user');
     const where = {
+      ...(traceAgent.framework ? { framework: traceAgent.framework } : {}),
       AND: [
-        buildExperimentTraceWhere(username, agent, filters),
+        buildExperimentTraceWhere(username, traceAgent.agentName, filters),
         userOwnershipWhere,
       ],
     };
@@ -116,6 +119,9 @@ export async function GET(req: Request) {
       })),
     });
   } catch (error) {
+    if (error instanceof ExperimentTraceAgentError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
     console.error('[Experiment Traces Error]', error);
     return NextResponse.json({ error: 'Failed to load traces' }, { status: 500 });
   }

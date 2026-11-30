@@ -22,7 +22,7 @@
 // 勾选后可就地标注预期输出，提交打 POST /api/experiments/[id]/cases。
 // 不重做第 ④ 步评估器门控——追加的 case 走实验既定的评估器，所以这里把"缺预期输出会
 // 让依赖预期输出的评估器不记分"作为前置提示直接摆出来。
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import { apiFetch } from '@/lib/client/api';
@@ -116,28 +116,41 @@ export function AddExperimentCasesDialog({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const traceRequestIdRef = useRef(0);
 
   const load = useCallback(async (p: number) => {
     if (!user || !agentName) return;
+    const requestId = ++traceRequestIdRef.current;
     setLoading(true);
+    setError('');
     try {
       const res = await apiFetch(
         `/api/experiments/traces?user=${encodeURIComponent(user)}&agent=${encodeURIComponent(agentName)}&page=${p}&pageSize=${PAGE_SIZE}`,
       );
       const data = await res.json();
+      if (traceRequestIdRef.current !== requestId) return;
+      if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : '加载 Trace 失败，请稍后重试');
       setTraces(Array.isArray(data?.items) ? data.items : []);
       setTotal(Number(data?.total) || 0);
       setPage(p);
-    } catch {
+    } catch (error) {
+      if (traceRequestIdRef.current !== requestId) return;
       setTraces([]);
       setTotal(0);
+      setError(error instanceof Error ? error.message : '加载 Trace 失败，请稍后重试');
     } finally {
-      setLoading(false);
+      if (traceRequestIdRef.current === requestId) setLoading(false);
     }
   }, [user, agentName]);
 
   // 挂载即拉第 1 页（组件是每次打开新建的，列表永远是新的）
-  useEffect(() => { load(1); }, [load]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void load(1), 0);
+    return () => {
+      window.clearTimeout(timer);
+      traceRequestIdRef.current += 1;
+    };
+  }, [load]);
 
   const toggle = (t: TraceItem) => {
     const candidates = frozenDataset ? frozenAppendCandidates(frozenDataset, t.query || '') : [];
@@ -265,7 +278,7 @@ export function AddExperimentCasesDialog({
             <div style={{ padding: 28, textAlign: 'center', fontSize: 12, color: 'var(--foreground-muted)' }}>加载中…</div>
           ) : traces.length === 0 ? (
             <div style={{ padding: 28, textAlign: 'center', fontSize: 12, color: 'var(--foreground-muted)' }}>
-              该 Agent 暂无可选 trace
+              {error ? 'Trace 加载失败，请查看下方提示' : '该 Agent 暂无可选 trace'}
             </div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -375,7 +388,7 @@ export function AddExperimentCasesDialog({
 
           <span style={{ flex: 1 }} />
 
-          {error && <span style={{ fontSize: 11.5, color: 'var(--error)' }}>{error}</span>}
+          {error && <span role="alert" style={{ fontSize: 11.5, color: 'var(--error)' }}>{error}</span>}
           <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
             已选 {pickedList.length} 条
             {needsReference && unannotated > 0 && ` · ${unannotated} 条未标注预期输出`}

@@ -86,6 +86,8 @@ Benchmark 继续使用原私有评分契约与冻结运行配置，不使用普�
 
 **选择 Trace** 直接评估目标 Agent 已经产生的执行记录，不会重新运行 Agent。
 
+JiuwenSwarm 企业账号选中的是稳定执行 ID，已有 Trace 按客户端上报的授权目录名称匹配。该名称须与 Trace 的 `gen_ai.agent.name` 经采集规范化后的名称一致；追加 Case 和监听沿用同一映射。下拉框的数量统计全部历史记录，第二步仍受当前时间、搜索和标签条件限制。若提示缺少映射，请更新并重启对应的 Insight 常驻客户端，等待能力刷新；若提示映射冲突，请刷新相关客户端的授权目录。同一 Insight 用户下，不同实例或群组的同名 JiuwenSwarm Agent 共享候选 Trace，执行目标仍各自独立。
+
 <p align="center">
   <img src="../../../images/agent/evaluation/eval_experiment_trace_existing.png" alt="新建实验第二步，选择已有 Trace，包含监听模式、搜索、时间和标签筛选以及 Trace 列表" style="width: 100%; max-width: 1120px; height: auto; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff;" />
 </p>
@@ -557,5 +559,7 @@ Unix 上先 `umask 077`，创建目录后用编辑器填写，最后 `chmod 600 
 5. 在 Case 查看实际 Trace、模型/工具调用和评测结果。Trace 通过新建的原生会话 ID 关联，不按输入文本猜测。
 
 客户端通过管理入口的 `/idp/v1/auth/token` 登录、`/api/v1/user-console/agent-contexts` 获取授权列表，使用带身份及实例 Cookie 的 `/ws` 连接，仍沿用 WebSocket `session.create` / `chat.send` 执行；不使用 HTTP/SSE 下发。访问/刷新令牌只留客户端内存，临期自动刷新，进程重启重新登录。每次执行前重新核验授权与模型，撤权、错误密码、空模型、网络或 CA 错误会明确报错，不切换其他 Agent。能力目录定期刷新，界面短暂显示旧目标也不能绕过执行前校验。
+
+已有 Trace 的名称映射保存在客户端能力目录中；客户端离线或模型暂不可用不会使已保存的映射失效。旧客户端缺少该字段时，仅更新服务端页面不能补齐映射，需更新常驻客户端。目录改名、删除或客户端解绑后，新查询按当前目录解析；已绑定 Case 的详情和结果不受影响。
 
 当前覆盖普通实验，不包含企业版 Skill 快照隔离、Benchmark、故障注入或 SSO/MFA 交互登录。自签 CA 需按运行环境安装为可信证书；不会自动关闭 TLS 校验。无 systemd 时使用独立后台进程，容器重建后需要部署入口重新启动客户端，不能把后台进程当成容器生命周期托管。

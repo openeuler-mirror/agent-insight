@@ -54,3 +54,5 @@ Skill 生成与优化由执行引擎统一确认完成。引擎将当前请求�
 关闭已完成请求的传输不会改变调用者的取消信号。用户取消、模型错误及 15 分钟整体执行截止仍会拒绝结果；length、content-filter 或工具中间轮的同步响应不记成功。生成与优化桥接层不再以完成后 200/500ms 或静默 30 秒自行取消执行；缓存会话失效的生成回退仍使用同一执行截止。
 
 企业版 JiuwenSwarm 支持本地账号文件、授权 Agent 发现与选择，仍通过 WebSocket 下发。配置与完整流程见[企业版安装与实验](../../how-to/evaluation/experiments.md#jiuwenswarm-企业版本地凭据与-agent-选择)。
+
+企业执行 ID 与已有 Trace 的名称分别处理：客户端能力目录可上报 `agentCatalog[].traceAgentName`，来源于授权目录 `agent_name`；已有 Trace 查询和监听按该名称与 `jiuwenswarm` 框架匹配，执行预检与调度仍使用原稳定 ID。映射不要求客户端在线或模型就绪；缺失、冲突及同名范围见[实验接口契约](./experiments-api.md#jiuwenswarm-企业-agent-的候选-trace)。
