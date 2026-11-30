@@ -649,9 +649,16 @@ export function ExperimentWizard({
   const agentsRequestIdRef = useRef(0);
 
   // ① 实验设计
-  const [name, setName] = useState(() => skillContext
-    ? defaultSkillExperimentName(skillContext.skillName, skillContext.preset, skillContext.skillVersion)
-    : defaultExperimentName());
+  const [experimentName, setName] = useState<string | null>(null);
+  const name = experimentName ?? '';
+
+  // 等浏览器挂载后再取本地时间，让服务端和浏览器的首屏一致。
+  useEffect(() => {
+    if (experimentName !== null) return;
+    setName(skillContext
+      ? defaultSkillExperimentName(skillContext.skillName, skillContext.preset, skillContext.skillVersion)
+      : defaultExperimentName());
+  }, [experimentName, skillContext]);
   const [agentName, setAgentName] = useState('');
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [traceGenerationDiagnostics, setTraceGenerationDiagnostics] = useState<Array<{ clientId?: string; host?: string; platform?: string; code: string; message: string }>>([]);
