@@ -618,7 +618,7 @@ function TracePageContent() {
     const [sortDir, setSortDir] = useQueryState('dir', parseAsString.withDefault('desc'));
     const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
     const [pageSize, setPageSize] = useQueryState('size', parseAsInteger.withDefault(20));
-    const [{ taskId: taskIdParam, executionId, benchmarkRunId }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, benchmarkRunId: parseAsString, workflowTaskId: parseAsString });
+    const [{ taskId: taskIdParam, executionId, benchmarkRunId }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, benchmarkRunId: parseAsString, step: parseAsString, workflowTaskId: parseAsString });
     const executionIdParam = executionId || (benchmarkRunId && /^erun_[a-f0-9]{32}$/.test(benchmarkRunId) ? `harbor:${benchmarkRunId}` : null);
     const [search, setSearch] = useQueryState('q', traceFilterParsers.q);
     const [showFilters, setShowFilters] = useState(false);
@@ -772,7 +772,7 @@ function TracePageContent() {
         setSelectedExecution(e);
         const id = e ? (e.task_id || e.upload_id || null) : null;
         const target = traceTarget(id, id && publicTraceId(id) !== id ? e?.upload_id : null);
-        void setTraceTarget({ ...target, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
+        void setTraceTarget({ ...target, step: null, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
         if (id) reportTraceDetailView(id);
     }, [setTraceTarget, reportTraceDetailView]);
 
@@ -1606,6 +1606,7 @@ function TraceDetailView({
             && session?.taskId === taskId && session.difyProjection?.linkedTraces > 0 && !params.has('workflowTaskId')) {
             params.set('workflowTaskId', taskId);
         }
+        params.delete('step');
         params.delete('benchmarkRunId');
         params.delete('taskId');
         const visibleId = publicTraceId(newTaskId);
@@ -1972,6 +1973,7 @@ function TraceDetailView({
                         traceRelations={session?.taskId === taskId ? session.traceRelations : undefined}
                         rootSessionId={taskId}
                         traceIdentity={taskId}
+                        initialStep={searchParams?.get('step') || undefined}
                         rootExecutionId={execution.upload_id || execution.task_id}
                         rasMarkers={rasMarkers}
                     />

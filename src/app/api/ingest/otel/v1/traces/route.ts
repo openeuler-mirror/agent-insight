@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { isAutoGenOtlpTraceBody } from '@/lib/ingest/otel/autogen';
 import { normalizeOtlpTraces } from '@/lib/ingest/otel/normalize';
 import { isLlamaIndexOtlpTraceBody } from '@/lib/ingest/otel/llamaindex';
 import { appendOtelTraceEvents, getActrailOtelTraceSpoolDir } from '@/lib/ingest/otel/spool';
@@ -149,7 +150,7 @@ export async function POST(req: Request) {
     // The managed LlamaIndex collector always receives an Agent Insight API
     // key during configuration. Do not let an unauthenticated client choose an
     // arbitrary owner through OTLP resource.user.id.
-    if (!authenticatedUser && isLlamaIndexOtlpTraceBody(body)) {
+    if (!authenticatedUser && (isLlamaIndexOtlpTraceBody(body) || isAutoGenOtlpTraceBody(body))) {
       diagnostic.stage('api-key-auth');
       return respond({ error: 'Missing x-witty-api-key' }, 401, { reason: 'missing-api-key' });
     }
@@ -243,6 +244,7 @@ export async function POST(req: Request) {
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export async function OPTIONS(_req: Request) {
   return new NextResponse(null, {
     status: 204,

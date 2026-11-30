@@ -146,3 +146,10 @@ agent_fault_injection/*.egg-info/
 generated/trace-datasets/
 
 # Cross-compiled OpenCode sandbox tools
+
+# AutoGen Trace build and validation output
+public/autogen/packages/
+scripts/autogen_trace/build/
+scripts/autogen_trace/dist/
+scripts/autogen_trace/*.egg-info/
+.tmp/

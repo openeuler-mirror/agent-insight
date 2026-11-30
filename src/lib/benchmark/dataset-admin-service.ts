@@ -25,6 +25,8 @@ import path from 'node:path'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { canonicalJson } from '../../../packages/benchmark-protocol/src/contracts'
 import { prisma } from '@/lib/storage/prisma'
+import { recordPublishedDatasetVersion } from '@/server/agent_datasets_storage'
+import type { Prisma } from '@prisma/client'
 
 import type { MetricDefinitions } from './metric-presentation'
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from './dataset-ownership'
@@ -125,9 +127,14 @@ export async function refreshSystemBenchmarkDatasetPresentation(datasetId: strin
   if (!dataset) {
     throw new BenchmarkProtocolError('BENCHMARK_DATASET_NOT_FOUND', '平台 Benchmark 数据集不存在', 404)
   }
-  await prisma.agentEvalDataset.update({
-    where: { id: dataset.agentEvalDatasetId },
-    data: { fieldsJson: canonicalJson(buildBenchmarkDatasetFields()) },
+  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const previous = await tx.agentEvalDataset.findUnique({ where: { id: dataset.agentEvalDatasetId } })
+    if (previous) await recordPublishedDatasetVersion(tx, previous, 'benchmark-fields')
+    const publishedDataset = await tx.agentEvalDataset.update({
+      where: { id: dataset.agentEvalDatasetId },
+      data: { fieldsJson: canonicalJson(buildBenchmarkDatasetFields()) },
+    })
+    await recordPublishedDatasetVersion(tx, publishedDataset, 'benchmark-fields')
   })
   return dataset
 }

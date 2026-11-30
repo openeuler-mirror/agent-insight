@@ -82,9 +82,19 @@ test('standalone packaging excludes migrated design files and preserves runtime 
     { recursive: true },
   )
 
+  t.mock.method(require('../scripts/build-autogen-packages.cjs'), 'buildAutoGenPackages', (packageRoot: string) => {
+    assert.equal(packageRoot, root)
+    fs.mkdirSync(path.join(root, 'public/autogen/packages/0.1.0'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'public/autogen/packages/manifest.json'), 'current manifest')
+    fs.writeFileSync(path.join(root, 'public/autogen/packages/0.1.0/sdk.whl'), 'current wheel')
+  })
+  fs.mkdirSync(path.join(standalone, 'public/autogen/packages'), { recursive: true })
+  fs.writeFileSync(path.join(standalone, 'public/autogen/packages/manifest.json'), 'stale manifest')
   assert.equal(prepare.ensureStandalonePackage(root), standalone)
   const profile = 'services/harbor/opencode_profile.py'
   assert.equal(fs.readFileSync(path.join(standalone, profile), 'utf8'), fixtureFiles[profile])
+  assert.equal(fs.readFileSync(path.join(standalone, 'public/autogen/packages/manifest.json'), 'utf8'), 'current manifest')
+  assert.equal(fs.readFileSync(path.join(standalone, 'public/autogen/packages/0.1.0/sdk.whl'), 'utf8'), 'current wheel')
   assert.equal(fs.existsSync(path.join(standalone, 'design')), false, 'internal designs must not be shipped')
   assert.equal(fs.existsSync(path.join(standalone, 'docs')), false)
   assert.equal(fs.existsSync(path.join(standalone, 'scripts/repair_trace_latency.cjs')), true)

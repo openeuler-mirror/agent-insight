@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { recordPublishedDatasetVersion } from '@/server/agent_datasets_storage'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 
@@ -166,23 +167,23 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
 
   const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     if (existing) {
-      const { tagsJson } = await tx.agentEvalDataset.findUniqueOrThrow({
-        where: { id: existing.agentEvalDatasetId }, select: { tagsJson: true },
-      })
+      const previous = await tx.agentEvalDataset.findUniqueOrThrow({ where: { id: existing.agentEvalDatasetId } })
+      await recordPublishedDatasetVersion(tx, previous, 'benchmark-import')
       await tx.benchmarkDatasetCase.deleteMany({ where: { datasetId: existing.id } })
-      await tx.agentEvalDataset.update({
+      const publishedDataset = await tx.agentEvalDataset.update({
         where: { id: existing.agentEvalDatasetId },
         data: {
           description: input.description || '',
           casesJson: publicCasesJson,
           fieldsJson,
-          tagsJson: retainedDatasetTags(tagsJson),
+          tagsJson: retainedDatasetTags(previous.tagsJson),
           caseCount: rows.length,
           referenceCasesJson,
           datasetKind: 'benchmark',
           projectionReady: true,
         },
       })
+      await recordPublishedDatasetVersion(tx, publishedDataset, 'benchmark-import')
       const dataset = await tx.benchmarkDataset.update({
         where: { id: existing.id },
         data: {
@@ -198,7 +199,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     }
 
     const agentEvalDatasetId = `aeds_${randomUUID().replaceAll('-', '')}`
-    await tx.agentEvalDataset.create({
+    const publishedDataset = await tx.agentEvalDataset.create({
       data: {
         id: agentEvalDatasetId,
         user,
@@ -212,6 +213,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
         projectionReady: true,
       },
     })
+    await recordPublishedDatasetVersion(tx, publishedDataset, 'benchmark-import')
     return tx.benchmarkDataset.create({
       data: {
         agentEvalDatasetId,

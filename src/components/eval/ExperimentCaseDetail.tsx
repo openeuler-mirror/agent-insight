@@ -18,6 +18,7 @@
 import { traceDetailHref } from '@/lib/trace-reference';
 import { useSearchParams } from 'next/navigation';
 import { casePagination, experimentDetailHref } from '@/lib/engine/experiment/case-navigation';
+import { conversationTraceHref } from '@/lib/engine/experiment/conversation-anchors';
 import { emptyCaseEvaluationMessage } from './DeleteExperimentButton';
 
 // Trace 评测详情：任务输入/预期输出/实际输出三框 → 「结果评测」「轨迹评测」两类目 panel
@@ -38,6 +39,7 @@ import { BenchmarkArtifactActions, type BenchmarkArtifactRef } from '@/component
 import { BenchmarkFailureNotice } from '@/components/eval/BenchmarkFailureNotice';
 import { benchmarkExecutionProgress, benchmarkFailureDisplayMessage, harborTraceStatusLabel, isHarborTracePending, type BenchmarkProgressDetails, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress';
 import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
+import { ExperimentReferenceOverride } from '@/components/eval/ExperimentReferenceOverride';
 import { EvidenceBlock } from '@/components/eval/EvidenceBlock';
 import { EvaluationErrorNotice } from '@/components/eval/EvaluationErrorNotice';
 import { useEvaluatorLookup } from '@/components/eval/useEvaluatorLookup';
@@ -83,6 +85,7 @@ interface ResultRow {
 }
 
 interface ExperimentDetail {
+  configSnapshot?: Record<string,unknown>;
   id: string;
   name: string;
   status: string;
@@ -279,7 +282,9 @@ function PointEvidence({ point, taskId, evaluatorId }: { point: PointRow; taskId
           相关步骤：{point.anchors.map((a) => (
             <a
               key={a}
-              href={taskId ? traceDetailHref(taskId) : undefined}
+              href={evaluatorId === 'preset-conversation-rules'
+                ? conversationTraceHref(taskId, a, process.env.NEXT_PUBLIC_URL_PREFIX || '')
+                : taskId ? traceDetailHref(taskId) : undefined}
               style={{
                 fontFamily: 'var(--font-mono, monospace)', fontSize: 10.5,
                 background: 'var(--background-secondary)', border: '1px solid var(--border)',
@@ -484,8 +489,8 @@ export function ExperimentCaseDetail({
   const { user } = useAuth();
   const searchParams = useSearchParams();
   const { casePage, casePageSize } = casePagination(searchParams.get('casePage'), searchParams.get('casePageSize'));
-  const lookup = useEvaluatorLookup(user);
   const [detail, setDetail] = useState<ExperimentDetail | null>(null);
+  const lookup = useEvaluatorLookup(user,detail?.configSnapshot);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryingId, setRetryingId] = useState('');
@@ -766,6 +771,7 @@ export function ExperimentCaseDetail({
               />
             )}
 
+            <ExperimentReferenceOverride values={caseRow.caseValues}/>
             <div
               className="mb-4 grid min-w-0 max-w-full items-stretch gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]"
             >

@@ -21,6 +21,8 @@ import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { retryResultRow } from '@/lib/engine/experiment/run-experiment';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { prisma } from '@/lib/storage/prisma';
+import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
+import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,8 +40,11 @@ export async function POST(
 
     const result = await prisma.experimentEvalResult.findFirst({
       where: { id: resultId, experimentId: id, case: { experiment: { user: username } } },
-      select: { case: { select: { experiment: { select: { scope: true } } } } },
+      select: { case: { select: { experiment: { select: { scope: true, configSnapshotJson: true } } } } },
     });
+    let versioned = false;
+    try { versioned = Boolean(JSON.parse(result?.case.experiment.configSnapshotJson || '{}')?.assetVersions); } catch { /* Legacy snapshots may be incomplete. */ }
+    if (versioned) await requireExperimentVersionActor(req, username);
     if (result?.case.experiment.scope === 'benchmark') {
       return NextResponse.json({ error: 'Benchmark 支持单题重跑' }, { status: 409 });
     }
@@ -52,6 +57,7 @@ export async function POST(
 
     return NextResponse.json({ status });
   } catch (error) {
+    if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error && typeof error === 'object' && 'code' in error) {
       return benchmarkErrorResponse(error, 'benchmark/evaluations/retry');
     }

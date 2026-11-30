@@ -55,7 +55,7 @@ test('start.sh accepts a one-shot port override before startup side effects', ()
   }
 })
 
-test('start.sh explains an inaccessible custom SQLite target before destructive startup work', () => {
+test('start.sh explains an inaccessible custom SQLite target before destructive startup work', { skip: process.platform === 'win32' ? 'POSIX startup filesystem validation; validated under Linux/WSL' : false }, () => {
   const managedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-start-sqlite-'))
   const missingDir = path.join(managedHome, 'missing', 'nested')
   fs.writeFileSync(path.join(managedHome, '.env'), `DATABASE_URL=file:${missingDir}/test.db\n`, 'utf8')

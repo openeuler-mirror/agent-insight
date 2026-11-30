@@ -69,6 +69,8 @@ test('admin imports one Harbor package, reuses the same content, and archives da
     );
   `)
   database.close()
+  const currentSchema = spawnSync(process.execPath, [path.resolve('node_modules/prisma/build/index.js'), 'db', 'push', '--skip-generate'], { env: process.env, encoding: 'utf8' })
+  assert.equal(currentSchema.status, 0, currentSchema.stderr)
 
   const [admin, storage, ownership, prismaModule] = await Promise.all([
     import('@/lib/benchmark/dataset-admin-service'), import('@/server/agent_datasets_storage'),
@@ -92,6 +94,8 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   const publicDataset = await prismaModule.prisma.agentEvalDataset.findUnique({
     where: { id: dataset?.agentEvalDatasetId },
   })
+  const versionHead = await prismaModule.prisma.evaluationAssetHead.findUnique({ where: { user_kind_businessId: { user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER, kind: 'dataset', businessId: dataset!.agentEvalDatasetId } } })
+  assert.equal(versionHead?.publishedVersion, 1)
   assert.equal(publicDataset.casesJson.includes('private verifier'), false)
   assert.equal(JSON.parse(publicDataset.casesJson)[0].input, 'do work')
   assert.deepEqual(JSON.parse(publicDataset.tagsJson), [])
@@ -138,15 +142,11 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'do work')
   assert.equal((await admin.removeSystemBenchmarkDataset(imported.id)).action, 'deleted')
   const referenced = await admin.installBenchmarkDataset({ sourcePath })
-  await prismaModule.prisma.$executeRawUnsafe(
-    `INSERT INTO BenchmarkExperimentBinding
-      (experimentId, datasetId, datasetContentHash, adapterKey, selectionJson, runConfigJson, expectedCaseCount)
-     VALUES (?, ?, ?, ?, '{}', '{}', 1)`,
-    'experiment-1',
-    referenced.id,
-    referenced.contentHash,
-    'harbor',
-  )
+  await prismaModule.prisma.experiment.create({ data: { id: 'experiment-1', user: 'fixture-binding', name: 'Referenced Benchmark' } })
+  await prismaModule.prisma.benchmarkExperimentBinding.create({ data: {
+    experimentId: 'experiment-1', datasetId: referenced.id, datasetContentHash: referenced.contentHash,
+    adapterKey: 'harbor', selectionJson: '{}', runConfigJson: '{}', expectedCaseCount: 1,
+  } })
   const archived = await admin.removeSystemBenchmarkDataset(referenced.id)
   assert.equal(archived.action, 'archived')
   const archivedDataset = await prismaModule.prisma.benchmarkDataset.findUnique({ where: { id: referenced.id } })

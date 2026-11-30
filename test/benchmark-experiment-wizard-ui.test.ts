@@ -53,7 +53,7 @@ test('Benchmark Trace generation follows public Manifest columns and search path
   assert.match(wizard, /filteredGenerationCases\.map/);
   assert.doesNotMatch(wizard, /已选 Case（/);
   assert.match(wizard, /setSelectedGenerated\(new Map\(\)\);\s+setBenchmarkInstanceSearch/);
-  assert.match(wizard, /if \(detail\.datasetKind !== 'benchmark'\) \{\s+const generatedCases = generationCasesFromDataset\(detail\);\s+setSelectedGenerated/);
+  assert.match(wizard, /if \(chosenDataset\.datasetKind !== 'benchmark'\) \{\s+const generatedCases = generationCasesFromDataset\(chosenDataset\);\s+setSelectedGenerated/);
   assert.match(wizard, /数据集 Case<\/div>\s+\{!isBenchmarkDataset && <span style=\{\{ flex: 1 \}\} \/>\}/);
   assert.match(wizard, /\{isBenchmarkDataset \? '已选' : '已选择'\} \{selectedGenerated\.size\} \/ \{generationCases\.length\}/);
   assert.match(wizard, />\s*全选\s*<\/button>/);
