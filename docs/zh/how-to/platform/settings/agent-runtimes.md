@@ -6,8 +6,7 @@ changefreq: monthly
 ---
 
 <a id="agent-runtime"></a>
-Agent 运行时页用于查看当前平台服务部署环境中可访问的 Agent 运行时，并保存个人默认值。入口为
-**配置 → Agent 运行时**。
+在平台站点地址后加上 `/config/runtimes`，即可打开 Agent 运行时页，查看服务部署环境中可访问的运行时，并保存个人默认值。
 
 > **Note**
 > 当前版本只完成运行时探测、诊断与个人默认值保存。平台内置功能的执行仍统一使用 OpenCode，

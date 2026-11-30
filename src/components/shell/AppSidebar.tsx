@@ -56,7 +56,6 @@ const NAV_ICONS: Record<SidebarIconKey, ReactNode> = {
     observe: ICON_OBSERVE,
     agent: ICON_AGENT,
     trace: ICON_TRACE,
-    infra: ICON_METRICS,
     evaluation: ICON_EVAL,
     experiment: ICON_EXPERIMENT,
     dataset: ICON_DATASET,

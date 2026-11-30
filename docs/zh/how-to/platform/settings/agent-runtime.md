@@ -7,7 +7,7 @@ changefreq: "monthly"
 
 # Agent 运行时
 
-**配置 → Agent 运行时** 用来确认平台内置的 Skill 生成、优化、诊断和内部评测任务由哪个 Agent 执行。
+在平台站点地址后加上 `/config/agent-runtime`，即可打开 Agent 运行时设置页，确认平台内置的 Skill 生成、优化、诊断和内部评测任务由哪个 Agent 执行。
 
 页面只检测**平台服务进程自身可访问**的部署环境。容器内看到的结果不代表宿主机，也不代表浏览器所在电脑； Kubernetes 或 Docker 部署需要在服务所在容器或 Pod 内安装对应运行时。
 
