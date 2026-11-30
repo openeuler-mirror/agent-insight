@@ -14,6 +14,7 @@ from pydantic import Field
 from opencode_v2 import OpenCodeMounted, OpenCodeMountedOptions
 
 from . import DEFAULT_FEEDBACK_LIMIT
+from .hook.opencode_completion import FILENAME
 
 PACKAGE = Path(__file__).resolve().parent
 REMOTE_ROOT = "/opt/reliability"
@@ -84,6 +85,15 @@ class ReliableOpenCodeMounted(OpenCodeMounted):
     def sandbox_plugins(self):
         """Load the reliability bridge after the user's plugins."""
         return [*super().sandbox_plugins(), OPENCODE_PLUGIN]
+
+    def _cli_completion_command(self, output):
+        """Collect session success only when OpenCode returns 1 and tee succeeds."""
+        receipt = shlex.quote(str(self.environment_logs_dir / FILENAME))
+        return (
+            'if [ "$cli_status" = 1 ] && [ "$output_status" = 0 ]; then '
+            f'python3 {REMOTE_ROOT}/hook/opencode_completion.py "$XDG_DATA_HOME/opencode/opencode.db" '
+            f'{shlex.quote(str(output))} {receipt} 2>/dev/null; fi; '
+        )
 
     async def configure(self, environment):
         """Run the mounted agent's configure, then deploy and start this trial's hook service."""

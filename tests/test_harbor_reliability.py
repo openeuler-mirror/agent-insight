@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from services.harbor import benchmark
 from services.harbor import reliability
 from services.harbor.reliability import DEFAULT_CONDITIONS, catalog, condition_rules, requested_rules
 from services.harbor.reliability.evidence import check_trial, summarize
+from services.harbor.reliability.hook.opencode_completion import FILENAME, collect
 from services.harbor.reliability.hook.runtime import HookRuntime
 from services.harbor.reliability.hook.server import HookServer
 
@@ -77,6 +79,60 @@ class ReliabilitySummaryTest(unittest.TestCase):
             (agent_dir / "trajectory.json").unlink()
             summary = summarize(agent_dir, "normal", [])
             self.assertEqual((summary["tools"], summary["complete"]), (None, False))
+
+    def test_cli_exit_one_needs_correlated_success_and_no_interruption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trial = Path(directory) / "trial-1"
+            agent = trial / "agent"
+            agent.mkdir(parents=True)
+            db = trial / "opencode.db"
+            result = {"exception_info": {"exception_type": "NonZeroAgentExitCodeError"}, "agent_execution": {
+                "started_at": "2026-11-28T00:00:00+00:00", "finished_at": "2026-11-28T00:00:12+00:00"}}
+            result_file = trial / "result.json"
+            result_file.write_text(json.dumps(result))
+            trajectory = {"session_id": "ses_main", "steps": [{"source": "agent", "message": "Done."}]}
+            trajectory_file = agent / "trajectory.json"
+            trajectory_file.write_text(json.dumps(trajectory))
+            output = agent / "opencode.txt"
+            text = json.dumps({"type": "text", "sessionID": "ses_main"}) + "\n"
+            output.write_text(text)
+            receipt = agent / FILENAME
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            with sqlite3.connect(db) as conn:
+                conn.executescript("""
+                    CREATE TABLE session_v2 (id TEXT, time_idle INTEGER, idle_outcome TEXT);
+                    CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                    INSERT INTO session_v2 VALUES ('ses_main', 1795824005000, 'succeeded');
+                    INSERT INTO session_message VALUES ('ses_main', 'assistant', 1, '{"finish":"stop"}');
+                """)
+            collect(db, output, receipt)
+            terminal = json.loads(receipt.read_text())
+            self.assertEqual(terminal["sessionId"], "ses_main")
+            self.assertTrue(summarize(agent, "normal", [])["complete"])
+            receipt.write_text(json.dumps({**terminal, "idleAtMs": 1795824020000}))
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            receipt.write_text(json.dumps(terminal))
+            trajectory_file.write_text(json.dumps({**trajectory, "steps": []}))
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            trajectory_file.write_text(json.dumps({**trajectory, "session_id": "ses_other"}))
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            trajectory_file.write_text(json.dumps(trajectory))
+            result_file.write_text(json.dumps({**result, "exception_info": {"exception_type": "AgentTimeoutError"}}))
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            result_file.write_text(json.dumps(result))
+            (agent / "hooks.jsonl").write_text(json.dumps({
+                "contract": "agent-hook/v1", "run_id": "trial-1", "sequence": 1, "hook": "watchdog.stopped",
+            }) + "\n")
+            self.assertFalse(summarize(agent, "normal", [])["complete"])
+            receipt.unlink()
+            output.write_text(text + '{"type":"error","error":{"message":"ECONNRESET"}}\n')
+            collect(db, output, receipt)
+            self.assertFalse(receipt.exists())
+            output.write_text(text)
+            with sqlite3.connect(db) as conn:
+                conn.execute("UPDATE session_v2 SET idle_outcome = 'failed'")
+            collect(db, output, receipt)
+            self.assertFalse(receipt.exists())
 
 
 class OpenCodeV2TrajectoryTest(unittest.TestCase):

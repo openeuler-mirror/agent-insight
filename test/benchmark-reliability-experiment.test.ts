@@ -188,6 +188,11 @@ test('received evidence is stored on the run and the result lists every slot wit
     fs.writeFileSync(path.join(folder, 'summary.json'), JSON.stringify(evidenceFor(condition)))
     fs.writeFileSync(path.join(folder, 'hooks.jsonl'), '{}\n')
     fs.writeFileSync(path.join(folder, 'reliability-hook-settings.json'), '{}')
+    if (condition === 'normal') {
+      fs.writeFileSync(path.join(folder, 'opencode-completion.json'), JSON.stringify({
+        sessionId: 'ses_normal', outcome: 'succeeded', finish: 'stop', idleAtMs: 1795824005000,
+      }))
+    }
     const output = path.join(folder, '..', 'agent')
     fs.mkdirSync(output)
     fs.writeFileSync(path.join(output, 'opencode.txt'), '{"type":"step_start"}\n')
@@ -217,6 +222,12 @@ test('received evidence is stored on the run and the result lists every slot wit
   // 鲁棒性只为选中的大类生成指标，未选中的 STRUCT 不出现。
   assert.equal(summary.robustness.STRUCT, undefined)
   assert.equal(summary.consistency.OUTC.value, 1)
+  assert.equal(summary.consistency.TRAJ_D.value, 1)
+  assert.equal(summary.consistency.TRAJ_S.value, 1)
+  const completionReceipt = await prisma.benchmarkEvaluationArtifact.findFirst({ where: {
+    evaluationId: `eval_${runs[0].id}`, kind: 'reliability', name: 'reliability-opencode-completion.json',
+  } })
+  assert.ok(completionReceipt)
   assert.deepEqual(summary.reliability, { value: 0.5, usedDimensions: ['C', 'R'], partial: false })
   assert.equal('predictability' in summary, false)
   assert.equal('confidence' in result.cases[0].reliability!.evidence!, false)

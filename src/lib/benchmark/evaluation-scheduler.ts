@@ -33,7 +33,7 @@ type TrialGrade = ({ rewards: Record<string, number> } | { failure: EvaluationFa
 const EVIDENCE_FOLDERS = [
   { folder: 'verifier', kind: 'verifier', files: null },
   { folder: 'agent', kind: 'agent', files: new Set(['opencode.txt', 'opencode.tail.txt', 'opencode-server.log', 'opencode-server.tail.log']) },
-  { folder: 'reliability', kind: 'reliability', files: new Set(['summary.json', 'hooks.jsonl']) },
+  { folder: 'reliability', kind: 'reliability', files: new Set(['summary.json', 'hooks.jsonl', 'opencode-completion.json']) },
 ] as const
 
 export async function persistTrialResult(id: string, grade: TrialGrade) {

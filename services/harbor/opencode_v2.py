@@ -131,6 +131,10 @@ class OpenCodeV2(OpenCode):
             await self.exec_as_agent(environment, command=skills, env=env)
         await self._run_cli(environment, instruction, model, env)
 
+    def _cli_completion_command(self, output):
+        """Optional command that reads the per-session data before sandbox cleanup."""
+        return ""
+
     async def _run_cli(self, environment, instruction, model, env, agent=None, prefix=""):
         output = self.environment_logs_dir / self._OUTPUT_FILENAME
         server_log = self.environment_logs_dir / SERVER_LOG_FILENAME
@@ -140,8 +144,12 @@ class OpenCodeV2(OpenCode):
         argv.extend(["--", instruction])
         # OpenCode writes its own log under the session's data directory, which is discarded with the
         # sandbox; keep a copy beside the output so a non-zero exit can be explained, then keep the exit code.
-        keep_log = (f'status=$?; cp "${{XDG_DATA_HOME:-$HOME/.local/share}}/opencode/log/opencode.log" '
-                    f'{shlex.quote(str(server_log))} 2>/dev/null; exit $status')
+        completion_command = self._cli_completion_command(output)
+        keep_log = (
+            'status=$? cli_status=${PIPESTATUS[0]} output_status=${PIPESTATUS[1]}; '
+            f'cp "${{XDG_DATA_HOME:-$HOME/.local/share}}/opencode/log/opencode.log" '
+            f'{shlex.quote(str(server_log))} 2>/dev/null; {completion_command}exit $status'
+        )
         try:
             result = await self.exec_as_agent(
                 environment,

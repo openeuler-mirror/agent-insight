@@ -2,7 +2,7 @@
 
 Reads only the trial's outputs: ``agent/hooks.jsonl`` written by the hook service,
 ``agent/reliability-bridge-errors.jsonl`` written by the bridge, and the rules the
-trial ran. Nothing here knows which agent ran.
+trial ran. Some trials include a terminal-state receipt under the same directory.
 
 A perturbed trial counts for robustness only when its evidence is strict: every
 decided intervention was applied by the bridge, the changed result reached the
@@ -15,10 +15,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from .hook.opencode_completion import FILENAME as COMPLETION_FILE
+
 CONTRACT = "agent-hook/v1"
 EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "intervention.skipped",
           "host.applied", "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
-EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json")
+EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json", COMPLETION_FILE)
 
 
 def sha(text):
@@ -131,6 +133,26 @@ def seconds(timing):
     return (datetime.fromisoformat(timing["finished_at"]) - datetime.fromisoformat(timing["started_at"])).total_seconds()
 
 
+def completed_despite_exit(agent_dir, trajectory, result):
+    """Confirm a normal terminal turn from OpenCode even if its CLI returned 1."""
+    error = result.get("exception_info") or {}
+    if error.get("exception_type") != "NonZeroAgentExitCodeError":
+        return False
+    receipt = read_json(agent_dir / COMPLETION_FILE)
+    if not isinstance(receipt, dict) or not trajectory:
+        return False
+    at = receipt.get("idleAtMs")
+    timing = result.get("agent_execution") or {}
+    try:
+        started = datetime.fromisoformat(timing["started_at"]).timestamp()
+        finished = datetime.fromisoformat(timing["finished_at"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (receipt.get("sessionId") == trajectory.get("session_id") and bool(receipt.get("sessionId"))
+            and receipt.get("outcome") == "succeeded" and receipt.get("finish") == "stop"
+            and type(at) is int and started <= at / 1000 <= finished)
+
+
 def summarize(agent_dir, condition, rules):
     """Summarize one trial's evidence for the platform.
 
@@ -160,5 +182,6 @@ def summarize(agent_dir, condition, rules):
             "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
             "providerErrors": count("provider.error"), "failedChecks": failed,
             "tools": tool_sequence(trajectory),
-            "complete": not result.get("exception_info") and bool(reply) and not count("watchdog.stopped"),
+            "complete": bool(reply) and not count("watchdog.stopped") and (
+                not result.get("exception_info") or completed_despite_exit(agent_dir, trajectory, result)),
             "agentSeconds": seconds(result.get("agent_execution"))}

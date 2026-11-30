@@ -73,6 +73,8 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`summary.json` 还包含计算指标所需的输入：`tools`、`complete` 和 `agentSeconds`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。`receive` 从 `summary.json` 返回当前证据，过滤 `rules` 和历史归档中的 `confidence` 字段；请求带 `reliability` 而提交中缺少证据时，`receive` 拒收。可靠性运行的 Trial 带有异常时，如果 `result.json` 中 `exception_info.policy.has_valid_reward` 为 true（Harbor 照常评分的错误，如 `AgentTimeoutError`、`NonZeroAgentExitCodeError`），作答和接收都照常进行，按 Verifier 的分数计入；其他异常仍然拒收。普通运行的处理不变。`benchmark.py task-budgets --dataset-version <版本> --task <题目>…` 输出各题 `task.toml` 声明的作答预算和评分预算，平台据此校验可靠性评测的单次运行上限。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。替换类扰动的结果超过 1000 行或 32 KiB 时不施加：Agent 会在模型读取前截断过长的工具结果（OpenCode 2.2.0 为 2000 行或 50 KiB），改动无法原样进入模型请求。这次调用记为 `intervention.skipped`（写明扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。这个上限是平台统一的默认值，不随 Agent 变化。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
 
+轨迹完整性要求有可解析的轨迹和最终回复，且看门狗未终止作答。对于 OpenCode CLI 退出码为 1、日志输出正常且 Harbor 分类为普通非零退出的可靠性运行，可用 `reliability/opencode-completion.json` 确认同一主会话在作答期间成功结束，最终消息以 `stop` 收尾，且 CLI 没有报告错误。此时轨迹可参与 TRAJ_D 和 TRAJ_S。原始退出码和 Verifier 评分仍保存在原有记录中。
+
 **平台字段**
 
 - **创建**：`POST /api/experiments` 的请求体带 `reliability: { classes, conditions? }`。`conditions` 是所选小类名称的数组，每个所选大类至少包含一个小类。省略时使用大类的默认小类。平台按扰动目录校验后写入冻结配置 `runConfig.reliability`，包含 `catalogVersion`、`classes`、`conditions`（小类 → 大类）、重复次数、干预参数。每个"题 × 条件 × 重复"对应一个 ExperimentCase，记录在 `reliabilityCondition` 和 `reliabilityRepeat` 两个字段中。
