@@ -188,6 +188,10 @@ test('received evidence is stored on the run and the result lists every slot wit
     fs.writeFileSync(path.join(folder, 'summary.json'), JSON.stringify(evidenceFor(condition)))
     fs.writeFileSync(path.join(folder, 'hooks.jsonl'), '{}\n')
     fs.writeFileSync(path.join(folder, 'reliability-hook-settings.json'), '{}')
+    const output = path.join(folder, '..', 'agent')
+    fs.mkdirSync(output)
+    fs.writeFileSync(path.join(output, 'opencode.txt'), '{"type":"step_start"}\n')
+    fs.writeFileSync(path.join(output, 'other.txt'), 'ignored')
     const evidence = condition === 'empty-result' ? evidenceFor(condition, { applied: 0, strict: false }) : evidenceFor(condition)
     await persistTrialResult(evaluationId, { rewards: { reward: condition === 'tool-timeout' ? 0 : 1 }, reliabilityEvidence: evidence })
   }
@@ -196,6 +200,8 @@ test('received evidence is stored on the run and the result lists every slot wit
   const artifacts = await prisma.benchmarkEvaluationArtifact.findMany({ where: { evaluationId: `eval_${runs[2].id}` } })
   assert.deepEqual(artifacts.filter((item: { kind: string }) => item.kind === 'reliability').map((item: { name: string }) => item.name).sort(),
     ['reliability-hooks.jsonl', 'reliability-summary.json'])
+  assert.deepEqual(artifacts.filter((item: { kind: string }) => item.kind === 'agent')
+    .map((item: { name: string; mediaType: string }) => [item.name, item.mediaType]), [['agent-opencode.txt', 'text/plain']])
 
   const result = await getBenchmarkExperimentResult({ experimentId: created.id, user, page: 1, pageSize: 20 })
   assert.equal(result.cases.length, 4)

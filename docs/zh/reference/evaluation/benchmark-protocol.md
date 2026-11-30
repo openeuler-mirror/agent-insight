@@ -81,6 +81,8 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 - **接收**：证据写入 `BenchmarkCaseRun.reliabilityEvidenceJson`，`summary.json` 和 `hooks.jsonl` 登记为 `kind = reliability` 的评分证据。
 - **查询**：`GET /api/benchmark/v1/experiments/{id}` 和实验详情接口都返回 `reliability` 指标摘要以及每行的条件与证据，并支持 `condition`、`class` 筛选。`GET /api/benchmark/reliability/catalog` 返回扰动目录。指标口径见[平台侧设计](../../../../design/reliability/agent-ras/harbor-reliability-platform/phase1-requirements-analysis.md)。
 
+**Agent 原始输出**：OpenCode 运行的提交物带 `submission/agent/opencode.txt`，即 OpenCode 的完整 JSON 输出，登记为 `kind = agent` 的评分证据。超过 4 MiB 时只保留末尾的完整行，文件名为 `opencode.tail.txt`。`receive` 只接受这两个文件名。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 `error` 事件的类型和原因。
+
 ### Harbor Benchmark 链路跟踪
 
 选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)

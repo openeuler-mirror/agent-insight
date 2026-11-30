@@ -467,6 +467,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     trajectory = trial / "agent/trajectory.json"
     if trajectory.is_file() and not trajectory.is_symlink():
         shutil.copy2(trajectory, archive / "trajectory.json")
+    keep_agent_output(trial / "agent", archive / "agent")
     if reliability is not None:
         evidence = archive / "reliability"
         evidence.mkdir()
@@ -503,6 +504,35 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
         receipt["harness"] = read_json(inventory)
     write_json(run / "run.json", receipt)
     return receipt
+
+
+AGENT_OUTPUT = "opencode.txt"
+AGENT_OUTPUT_TAIL = "opencode.tail.txt"
+AGENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+
+
+def keep_agent_output(agent_dir, destination, limit=AGENT_OUTPUT_LIMIT):
+    """Copy the agent's raw JSON output into the submission, so a failure can be read afterwards.
+
+    Harbor keeps only the head and tail of a failed command's output. Up to ``limit`` bytes the
+    file is kept whole as ``opencode.txt``; a larger file keeps its last complete lines within the
+    limit as ``opencode.tail.txt``, the name saying it is a tail. Nothing is written without output.
+    """
+    source = Path(agent_dir) / AGENT_OUTPUT
+    if not source.is_file() or source.is_symlink():
+        return None
+    destination = Path(destination)
+    destination.mkdir(exist_ok=True)
+    size = source.stat().st_size
+    if size <= limit:
+        shutil.copy2(source, destination / AGENT_OUTPUT)
+        return destination / AGENT_OUTPUT
+    with source.open("rb") as handle:
+        handle.seek(size - limit)
+        tail = handle.read()
+    target = destination / AGENT_OUTPUT_TAIL
+    target.write_bytes(tail[tail.find(b"\n") + 1:])
+    return target
 
 
 def matches_agent(result, request):
@@ -595,9 +625,13 @@ def receive(store, run_id, client_run):
         if tree_digest(archive) != receipt["submissionHash"]:
             raise ValueError("Submission checksum mismatch")
         result = completed_result(archive, accept_graded_failures="reliability" in request)
-        allowed = {"result.json", "artifacts", "verifier", "trajectory.json"} | ({"reliability"} if "reliability" in request else set())
+        allowed = {"result.json", "artifacts", "verifier", "trajectory.json", "agent"} | ({"reliability"} if "reliability" in request else set())
         if {p.name for p in archive.iterdir()} - allowed:
             raise ValueError("Unexpected source trial file")
+        output = archive / "agent"
+        if output.exists() and (output.is_symlink() or not output.is_dir() or any(
+                p.name not in {AGENT_OUTPUT, AGENT_OUTPUT_TAIL} or p.is_symlink() or not p.is_file() for p in output.iterdir())):
+            raise ValueError("Unexpected agent output file")
         if (result["id"] != receipt["trialId"] or result["task_name"] != request["taskId"]
                 or not matches_agent(result, request)
                 or not (result.get("agent_execution") or {}).get("finished_at")):
