@@ -87,7 +87,7 @@ export async function resolveExperimentAssetVersions(input: {
     await requireExperimentVersionActor(input.request, input.user);
     assertVersionBackend();
   } else {
-    if (process.env.DB_HOST || (await resolveUser(input.request)).username !== input.user) return { evaluatorRefs: {} };
+    if ((await resolveUser(input.request)).username !== input.user) return { evaluatorRefs: {} };
     try { assertVersionBackend(); } catch { return { evaluatorRefs: {} }; }
   }
   const refs = input.refs || {};

@@ -1,5 +1,6 @@
 import {newCommandId,createCommand,getCommand} from '@/lib/reliability/command-bus';
-import {assertTraceGenerationTarget,dispatchTraceGenerationCommand,cancelTraceGenerationCommand,waitForCommand,findExecutionByTraceId,traceIdFromCompletedCommand,isTraceGenerationFailureRetryable,type TraceGenerationRequest,type TraceGenerationResult,type TraceGenerationOptions,type TriggerDecision,readTriggerDecision,AUTO_RETRY_DELAYS_MS} from '@/lib/engine/experiment/trace-generation';
+import {executionConversationSchema} from '@/lib/evaluation-conversation';
+import {assertConversationReceipt,assertTraceGenerationTarget,dispatchTraceGenerationCommand,cancelTraceGenerationCommand,waitForCommand,findExecutionByTraceId,traceIdFromCompletedCommand,isTraceGenerationFailureRetryable,type TraceGenerationRequest,type TraceGenerationResult,type TraceGenerationOptions,type TriggerDecision,readTriggerDecision,AUTO_RETRY_DELAYS_MS} from '@/lib/engine/experiment/trace-generation';
 import {prepareCoreExperimentStart} from './experiment-assets';
 import {runWithCoreExperimentContext,type CoreExperimentContext} from './experiments';
 import {activateExperimentWork,type ExperimentWorkHandle} from './experiment-worker';
@@ -7,7 +8,7 @@ import {submitCoreExecutionReceipt,isCoreDeliveryUncertain} from './execution-de
 import {mapConcurrent,parseExecutionConcurrency} from '@/lib/engine/experiment/execution-concurrency';
 import {DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,MIN_EXPERIMENT_AGENT_TIMEOUT_SECONDS,MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS,TRIGGER_STARTUP_TIMEOUT_SECONDS} from '@/lib/engine/experiment/constants';
 
-type TraceWork={handle:ExperimentWorkHandle;raw_case:{id:string;input:string};execution_request:TraceGenerationRequest;checkpoint:{command_id?:string;cleanup_confirmed?:boolean};cleanup_required?:boolean;cleanup_target?:{kind:'ordinary'|'fi';runId:string;clientId?:string}};
+type TraceWork={handle:ExperimentWorkHandle;raw_case:{id:string;input:string;conversation?:unknown};execution_request:TraceGenerationRequest;checkpoint:{command_id?:string;cleanup_confirmed?:boolean};cleanup_required?:boolean;cleanup_target?:{kind:'ordinary'|'fi';runId:string;clientId?:string}};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 export async function runCoreTraceWork(original:ExperimentWorkHandle,context:CoreExperimentContext,parentSignal?:AbortSignal):Promise<{ready:boolean;retryable?:boolean;triggerDecision?:TriggerDecision}> {
  let handle={...original};let request:TraceGenerationRequest|undefined;let commandId:string|undefined;let dispatched=false;let priorCleanupRequired=false;let activeCommandClient:string|undefined;let heartbeat:Promise<void>|undefined;
@@ -22,7 +23,8 @@ export async function runCoreTraceWork(original:ExperimentWorkHandle,context:Cor
   const work=await context.rpc('load_work',{...handle}) as TraceWork;
   request=work.execution_request;priorCleanupRequired=work.cleanup_required===true;if(!priorCleanupRequired)activeCommandClient=request?.workerId;
   if(!request||!work.raw_case.input?.trim())throw Object.assign(new Error('Frozen execution input is missing'),{code:'EXECUTION_INPUT_MISSING'});
-  await assertTraceGenerationTarget({...request,user:context.actor.username});
+  const conversation=work.raw_case.conversation===undefined?undefined:executionConversationSchema.parse(work.raw_case.conversation);
+  await assertTraceGenerationTarget({...request,user:context.actor.username,multiTurn:!!conversation});
   controller.signal.throwIfAborted();
   commandId=work.checkpoint?.command_id||newCommandId();
   if(work.cleanup_required){
@@ -41,7 +43,7 @@ export async function runCoreTraceWork(original:ExperimentWorkHandle,context:Cor
    handle={...handle,...updated};
   }
   controller.signal.throwIfAborted();await context.rpc('check_work',{...handle});
-  const payload={platform:request.platform,agent:request.agent,model:request.model||null,...(request.agentOptions?{agentOptions:request.agentOptions}:{}),input:work.raw_case.input,timeoutSeconds,...(startupSeconds?{startupTimeoutSeconds:startupSeconds}:{}),...(request.skillExecution?{skillExecution:request.skillExecution}:{}),correlation:{experimentId:handle.experiment_id,experimentRunId:handle.run_id,caseRunId:handle.case_id,traceAttemptId:handle.attempt_id,storageCore:true}};
+  const payload={platform:request.platform,agent:request.agent,model:request.model||null,...(request.agentOptions?{agentOptions:request.agentOptions}:{}),input:work.raw_case.input,...(conversation?{conversation}:{}),timeoutSeconds,...(startupSeconds?{startupTimeoutSeconds:startupSeconds}:{}),...(request.skillExecution?{skillExecution:request.skillExecution}:{}),correlation:{experimentId:handle.experiment_id,experimentRunId:handle.run_id,caseRunId:handle.case_id,traceAttemptId:handle.attempt_id,storageCore:true}};
   const frame=await createCommand({user:context.actor.username,clientId:request.workerId,action:'RUN_EXPERIMENT_CASE',commandId,ttlMs:waitMs,payload});
   controller.signal.throwIfAborted();await context.rpc('check_work',{...handle});
   await dispatchTraceGenerationCommand(request.workerId,frame);dispatched=true;
@@ -51,6 +53,7 @@ export async function runCoreTraceWork(original:ExperimentWorkHandle,context:Cor
   if(command.clientId!==request.workerId)throw Object.assign(new Error('执行结果客户端不匹配'),{code:'CLIENT_MISMATCH'});
   const traceId=await traceIdFromCompletedCommand(command.resultJson,60000);
   if(!traceId)throw Object.assign(new Error('客户端未返回本次Trace标识'),{code:'TRACE_ID_MISSING'});
+  if(conversation)assertConversationReceipt(conversation,traceId,command.resultJson);
   const triggerDecision=request.skillExecution?.version===2?readTriggerDecision(command.resultJson,request.skillExecution.targetSkillName,request.model):undefined;
   const waiting=await mutation('checkpoint',{expected_revision:handle.checkpoint_revision,command_id:commandId,stage:'waiting_trace',checkpoint:{command_id:commandId,observed_trace_id:traceId,status:'waiting_trace',platform:request.platform,agent:request.agent,model:request.model,timeoutSeconds}}) as ExperimentWorkHandle;
   handle={...handle,...waiting};

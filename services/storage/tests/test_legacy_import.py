@@ -52,6 +52,41 @@ class LegacyImportTests(unittest.TestCase):
                 con.execute('INSERT INTO "' + spec['table'] + '" VALUES(' + ','.join('?' for c in cols) + ')',
                     [value.get(c['field']) for c in cols])
 
+    def test_versioned_dataset_history_retains_original_ids_draft_and_sealed_release(self):
+        from services.storage.legacy_import_versions import historical_content_hash
+        from services.storage.tests.test_datasets import record
+        from services.storage.evaluation_versions import EvaluationVersions
+        timestamp=1700000000000
+        data=record();data['user']='old-alice'
+        encoded=json.dumps(data,sort_keys=True,separators=(',',':'),ensure_ascii=False)
+        digest=historical_content_hash('dataset',encoded)
+        self.legacy_rows('EvaluationAssetHead',[dict(id='old-head',user='old-alice',kind='dataset',businessId='dataset',publishedVersion=1,revision=1,archived=0,createdAt=timestamp,updatedAt=timestamp)])
+        self.legacy_rows('EvaluationAssetVersion',[dict(id='old-release',assetId='old-head',version=1,contentJson=encoded,contentHash=digest,note='history',source='legacy',createdAt=timestamp)])
+        self.legacy_rows('EvaluationAssetDraft',[dict(assetId='old-head',baseVersion=1,revision=3,contentJson=encoded,updatedAt=timestamp)])
+        export=self.root/'export';export_database(self.source,export);tool=self.importer(export)
+        self.assertEqual(tool.plan()['blocked'],0)
+        self.assertEqual(tool.apply(migration_id='versions')['imported'],3)
+        self.assertEqual(tool.verify(migration_id='versions')['verified'],3)
+        self.assertEqual(tool.apply(migration_id='versions')['replayed'],3)
+        storage=EvaluationVersions(self.control)
+        body=dict(user='old-alice',kind='dataset',businessId='dataset',versionId='old-release')
+        view=storage.dispatch(self.token,'w',dict(body,action='view'))
+        self.assertEqual(view['draft']['revision'],3)
+        self.assertEqual(view['selectedVersion']['contentJson'],encoded)
+        self.assertEqual(storage.dispatch(self.token,'w',dict(body,action='resolve'))['versionHash'],digest)
+
+    def test_imported_disabled_account_can_only_replay_its_verified_snapshot(self):
+        from services.storage.iam import Unauthorized
+        now=1700000000000
+        self.legacy_rows('User',[dict(id='account',username='old-alice',apiKey='historical-secret',createdAt=now,disabledAt=now,mustChangePassword=1)])
+        export=self.snapshot()
+        api=self.iam.issue_api_credential(self.token,'w',['read','write'])
+        tool=self.Importer(self.control,export,source_id='deployment-1',bindings=self.bindings,actors={'old-alice':api})
+        self.assertEqual(tool.apply(migration_id='disabled')['imported'],2)
+        with self.assertRaises(Unauthorized):self.iam.scope(api)
+        self.assertEqual(tool.verify(migration_id='disabled')['verified'],2)
+        self.assertEqual(tool.apply(migration_id='disabled')['replayed'],2)
+
     def test_trace_import_keeps_original_metadata_and_session_representation_until_indexed(self):
         self.legacy_rows('Execution', [{'id': 'execution', 'taskId': 'task', 'user': 'old-alice',
             'timestamp': 1700000000000, 'isSubagent': 0, 'skills': '["skill"]', 'invokedSkills': '[]',

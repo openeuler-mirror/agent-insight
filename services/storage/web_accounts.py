@@ -124,7 +124,7 @@ class WebAccounts:
                 self.control.lock_keys(con, ('principal', account['principal']))
                 account = self.account(con, name)
             if action == 'create':
-                if account or con.execute('SELECT 1 FROM iam_principals WHERE normalized_login_name=?', (name,)).fetchone():
+                if account or (body['authority'] != 'bootstrap' and con.execute('SELECT 1 FROM iam_principals WHERE normalized_login_name=?', (name,)).fetchone()):
                     raise Conflict('Account already exists')
                 self.controls._bootstrap_login(con, username, name, now, None)
                 account = self.account(con, name)

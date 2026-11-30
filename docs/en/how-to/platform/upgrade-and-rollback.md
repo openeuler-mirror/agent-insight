@@ -81,3 +81,9 @@ Repeat on the copy with another backup destination and restore the initial backu
 ## External database upgrades
 
 Database software is operated independently. Application installation and restart never upgrade database software. Stop application writes, back up both databases and artifacts, and validate explicit Core migrations on isolated copies. Use migrate-sqlite with a new sibling backup, or migrate-relational with a verified backup manifest. The old managed-runtime helper is for historical environments only. Restore both stores and artifacts together for rollback.
+
+### Upgrading accounts and evaluation assets from Core 021
+
+Use the explicit upgrade command above on a copy of the previous transaction database. Check that the plan lists 022 and 023. Migration 022 preserves Web account state and legacy password verifiers. Migration 023 stores published evaluation asset versions and drafts. After upgrading with a backup, check for an empty pending list and verify all 19 ClickHouse tables. Test an existing collector key, first-time password setup, a disabled account and an experiment pinned to a historical asset version.
+
+For a legacy Prisma SQLite database, use the offline export and semantic import. Back up the SQLite snapshot, Skill directories, Benchmark artifacts and evaluation artifacts together. Restore to an independent directory, run the SQLite integrity check, verify the export, and compare each referenced file against its byte count and SHA-256. Preserve original owner labels, keys, hashes and paths for unresolved records. Keep the original deployment and backup available until full reconciliation succeeds.

@@ -13,16 +13,30 @@ function object(value:unknown):ObjectValue {if(!value||typeof value!=='object'||
 export function evaluatorIdsOf(value:unknown):string[]{const ids=typeof value==='string'?JSON.parse(value):value;if(!Array.isArray(ids)||ids.length>1000||ids.some(id=>typeof id!=='string'||!id))throw Object.assign(new Error('Experiment evaluators required'),{status:400});if(new Set(ids).size!==ids.length)throw Object.assign(new Error('Duplicate Experiment evaluator'),{status:400});return ids as string[];}
 export async function freezeExperimentAssets(context:CoreExperimentContext,data:ObjectValue):Promise<ObjectValue>{
  const ids=evaluatorIdsOf(data.evaluatorIdsJson);const builtins=new Map(presetEvaluators.map(card=>[card.id,card]));const customIds=ids.filter(id=>!builtins.has(id));
- const frozen=await runWithCoreEvaluatorActor(context.actor,()=>freezeCoreEvaluators(customIds),context.options);
+ const snapshot=data.configSnapshotJson?object(JSON.parse(String(data.configSnapshotJson))):{};
+ const refs=snapshot.assetVersions as import('@/lib/evaluation-assets/experiment-versions').ExperimentAssetVersions|undefined;
+ const {resolveSealedAsset}=await import('@/lib/evaluation-assets/service');
+ const frozen=await runWithCoreEvaluatorActor(context.actor,()=>freezeCoreEvaluators(customIds.filter(id=>!refs?.evaluators?.[id])),context.options);
+ for(const id of customIds){
+  const ref=refs?.evaluators?.[id];if(!ref)continue;
+  if(ref.businessId!==id)throw Object.assign(new Error('Frozen evaluator identity changed'),{status:409});
+  const release=await resolveSealedAsset(context.actor.username,'evaluator',ref);
+  if(!release.card||release.card.id!==id)throw Object.assign(new Error('Frozen evaluator release unavailable'),{status:409});
+  frozen.cards[id]=release.card;
+  frozen.releases.push({evaluator_id:id,origin:'user',release_id:release.release_id,content_hash:release.content_hash,asset_id:release.asset_id});
+ }
  const evaluators:ObjectValue={};const releases:Record<string,string>={};
  for(const id of ids){
   const builtin=builtins.get(id);
   if(builtin){const card=JSON.parse(JSON.stringify(builtin));evaluators[id]={card,origin:'builtin',definition_hash:createHash('sha256').update(JSON.stringify(card)).digest('hex'),implementation_version:'experiment-preset/v1'};}
   else{const release=frozen.releases.find(row=>row.evaluator_id===id)!;evaluators[id]={card:frozen.cards[id],...release,origin:'user'};releases['evaluator:'+id]=release.release_id;}
  }
- const snapshot=data.configSnapshotJson?object(JSON.parse(String(data.configSnapshotJson))):{};
+ if(refs?.agent)releases.agent=(await resolveSealedAsset(context.actor.username,'agent',refs.agent)).release_id;
  const datasetId=typeof snapshot.agentEvalDatasetId==='string'?snapshot.agentEvalDatasetId:typeof snapshot.datasetId==='string'?snapshot.datasetId:null;
- if(datasetId)await runWithCoreDatasetActor(context.actor,context.request,async()=>{
+ if(refs?.dataset){
+  if(refs.dataset.businessId!==datasetId)throw Object.assign(new Error('Frozen dataset identity changed'),{status:409});
+  releases.dataset=(await resolveSealedAsset(context.actor.username,'dataset',refs.dataset)).release_id;
+ }else if(datasetId)await runWithCoreDatasetActor(context.actor,context.request,async()=>{
   const record=await findAgentDataset(context.actor.username,datasetId);if(!record)throw Object.assign(new Error('Experiment Dataset unavailable'),{status:404});
   const dataset=requireCoreDatasetContext().snapshots.get(datasetId);if(!dataset)throw Object.assign(new Error('Sealed Dataset version unavailable'),{status:409});releases.dataset=dataset.release_id;
  },context.options);

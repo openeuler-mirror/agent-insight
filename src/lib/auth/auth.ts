@@ -15,6 +15,8 @@
  */
 
 
+import { getCoreControlContext } from '@/lib/storage-core/control-context';
+import { compatibilityContext } from '@/lib/storage-core/compat';
 import { db } from '@/lib/storage/prisma';
 import { NextRequest } from 'next/server';
 
@@ -28,6 +30,20 @@ export async function resolveUser(
     explicitUser?: string | null
 ): Promise<AuthResult> {
     const requestedUser = explicitUser?.trim() || null;
+    const scope = getCoreControlContext();
+    const bearer = /^Bearer ((?:session|api)_[a-zA-Z0-9_-]{43})$/i.exec(request.headers.get('authorization') || '')?.[1];
+    const submitted = bearer || request.headers.get('x-witty-api-key')?.trim();
+    if (scope?.access === 'request' && submitted && submitted === scope.actor.token) {
+        return !requestedUser || requestedUser === scope.actor.username
+            ? {username: scope.actor.username, apiKey: submitted} : {username:null,apiKey:null};
+    }
+    if (bearer) {
+        try {
+            const actor = await compatibilityContext(request,scope?.options);
+            if (actor.username && (!requestedUser || actor.username === requestedUser)) return {username:actor.username,apiKey:bearer};
+        } catch { /* Invalid or expired credential. */ }
+        return {username:null,apiKey:null};
+    }
     const headerApiKey = request.headers.get('x-witty-api-key')?.trim();
     if (headerApiKey) {
         const user = await lookupUserByApiKey(headerApiKey);

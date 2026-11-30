@@ -88,3 +88,9 @@ python3 scripts/migrations/diagnosis-inputs.py --database /path/to/witty_insight
 ## 外部数据库升级
 
 数据库由用户独立管理；应用安装和重启不安装或升级数据库软件。先停止应用写入，备份事务库、ClickHouse 和制品，在隔离副本验证 Core 的显式迁移。SQLite 使用 `python -m services.storage migrate-sqlite --database /absolute/core.db --backup /absolute/core.before.db`；PostgreSQL/openGauss 使用 `migrate-relational` 和已验证的 `--backup-manifest`。旧的托管存储升级脚本仅供历史环境维护，不能用于新外部数据库配置。回滚须恢复成套数据库及制品。
+
+### 从 Core 021 升级账号与评测资产
+
+使用上文的显式升级命令，将事务库迁移至 023。022 保存历史 Web 账号的密码状态和旧密码摘要，023 保存评测资产的发布版本与草稿。先在上一版库的副本上检查迁移计划应仅列出 022 和 023，再执行带备份的迁移。重启前检查迁移计划的待执行列表为空，同时检查 ClickHouse 的 19 张表。验证已有采集 Key、首次改密、已停用账号和实验选定的历史资产版本。
+
+旧 Prisma SQLite 走离线导出和语义导入。连同数据库快照备份 Skill 目录、Benchmark 制品和评测制品。逐个核对制品的字节数和 SHA-256，在恢复目录中打开数据库并执行完整性检查，再验证导出和逐行回执。遇到无法确认的历史归属，保留记录原值、稳定主键、摘要与原文件路径，等待有依据的映射。仅完成部分模型或样本的验证时，继续保留旧服务和完整备份。

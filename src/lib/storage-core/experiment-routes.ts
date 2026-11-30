@@ -144,6 +144,18 @@ export async function appendCoreExperimentCasesRoute(id: string): Promise<Respon
     catch { }
     if (autoRun && (!Array.isArray(evaluatorIds) || !evaluatorIds.length))
         return json({ error: '该实验未配置评估器，无法评测新增 case' }, 409);
+    const {frozenAppendDataset,appendVersionedCases}=await import('@/lib/evaluation-assets/append-experiment-cases');
+    const dataset=frozenAppendDataset(parse(experiment.configSnapshotJson));
+    if(dataset){
+        const result=await appendVersionedCases(context.actor.username,{...experiment,deletedAt:null},cases,dataset,autoRun,Array.isArray(evaluatorIds)?evaluatorIds:[]);
+        if(result.evaluating){
+            const started=await startEvalExperimentCases(id,result.newCaseIds,context.actor.username);
+            if(!started)missing();
+            background(started.completion);
+        }
+        usage('experiment.case.create');
+        return json(result);
+    }
     const oldTaskIds = new Set(experiment.cases.map(row => row.taskId).filter(Boolean));
     const incoming = cases.map(row => row.taskId ? String(row.taskId) : '').filter(Boolean);
     const caseIds: string[] = [];

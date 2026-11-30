@@ -227,8 +227,8 @@ export async function collectTraceGenerationCases(
   experimentId: string,
 ): Promise<TraceGenerationCaseSpec[]> {
   {
-    const snapshot = await requireCoreExperimentContext().rpc('read', {experiment_id: experimentId}) as {experiment: {cases: Array<{id: string; input: string; executionId?: string}>}};
-    return snapshot.experiment.cases.filter(row => !row.executionId && row.input.trim()).map(row => ({caseId: row.id, input: row.input.trim()}));
+    const snapshot = await requireCoreExperimentContext().rpc('read', {experiment_id: experimentId}) as {experiment: {cases: Array<{id: string; input: string; executionId?: string; caseValuesJson?: string}>}};
+    return snapshot.experiment.cases.filter(row => !row.executionId && row.input.trim()).map(row => {const conversation=caseConversation(row.input,row.caseValuesJson || null);return {caseId:row.id,input:row.input.trim(),...(conversation?{conversation}:{})};});
   }
 }
 
@@ -627,14 +627,15 @@ export async function loadTraceGenerationRetryRequest(input: {
 } ): Promise<TraceGenerationRequest | null> {
   {
     const context = requireCoreExperimentContext();
-    const snapshot = await context.rpc('read', {experiment_id: input.experimentId, case_ids: [input.caseId]}) as {experiment: {cases: Array<{id: string; input: string; traceAttempts: Array<{id: string; status: string; workerId: string; platform: string; agent: string; model?: string; timeoutSeconds: number; commandId?: string}>}>}};
+    const snapshot = await context.rpc('read', {experiment_id: input.experimentId, case_ids: [input.caseId]}) as {experiment: {cases: Array<{id: string; input: string; caseValuesJson?:string; traceAttempts: Array<{id: string; status: string; workerId: string; platform: string; agent: string; model?: string; timeoutSeconds: number; commandId?: string}>}>}};
     const row = snapshot.experiment.cases[0];
     if (!row?.input?.trim()) return null;
     const attempt = row.traceAttempts[0];
     if (!attempt) return null;
     if (['queued','dispatching','running','waiting_trace','retry_wait'].includes(attempt.status)) throw new TraceGenerationError('trace_retry_in_progress','该 Case 正在生成 Trace',409);
     const payload = attempt.commandId ? parseObject((await getCommand(attempt.commandId))?.payloadJson) : {};
-    return {user: context.actor.username, experimentId: input.experimentId, retryFromAttemptId: attempt.id, workerId: attempt.workerId, platform: attempt.platform, agent: attempt.agent, model: attempt.model, timeoutSeconds: attempt.timeoutSeconds, agentOptions: normalizeAgentOptions(payload.agentOptions), ...(payload.skillExecution ? {skillExecution: payload.skillExecution as NonNullable<TraceGenerationRequest['skillExecution']>} : {}), cases: [{caseId: row.id, input: row.input.trim()}]};
+    const conversation=caseConversation(row.input,row.caseValuesJson || null);
+    return {user: context.actor.username, experimentId: input.experimentId, retryFromAttemptId: attempt.id, workerId: attempt.workerId, platform: attempt.platform, agent: attempt.agent, model: attempt.model, timeoutSeconds: attempt.timeoutSeconds, agentOptions: normalizeAgentOptions(payload.agentOptions), ...(payload.skillExecution ? {skillExecution: payload.skillExecution as NonNullable<TraceGenerationRequest['skillExecution']>} : {}), cases: [{caseId: row.id, input: row.input.trim(),...(conversation?{conversation}:{})}]};
   }
 }
 

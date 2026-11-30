@@ -746,6 +746,17 @@ class ExperimentStore:
         payload=self._load(cp['payload_hash'],cp['payload_ref'])
         if payload.get('phase')=='execute':
             public={k:case[k] for k in ('id','input','datasetInput','groupId','faultInjectionType') if k in case}
+            values=json.loads(case.get('caseValuesJson') or '{}')
+            turns=values.get('turns') if isinstance(values,dict) else None
+            if turns is not None:
+                if not isinstance(turns,list) or not 1<=len(turns)<=20:raise ValueError('Invalid frozen conversation')
+                inputs=[]
+                for index,turn in enumerate(turns):
+                    if not isinstance(turn,dict) or not isinstance(turn.get('input'),str) or not turn['input'].strip() or len(turn['input'])>20000:
+                        raise ValueError('Invalid frozen conversation input')
+                    inputs.append({'id':identifier(turn.get('id') or 'turn-'+str(index+1)),'input':turn['input']})
+                if len({turn['id'] for turn in inputs})!=len(inputs):raise ValueError('Duplicate frozen conversation turn')
+                if len(inputs)>1:public['conversation']={'version':1,'turns':inputs}
             return {'handle':self._handle(con,ws,cp['attempt_id']),'raw_case':public,'execution_request':plan['config'].get('execution_request',{}),'cleanup_required':bool(payload['checkpoint'].get('cleanup_required')),'cleanup_target':payload['checkpoint'].get('_command_target') if payload['checkpoint'].get('cleanup_required') else None,'experiment_config':{k:plan['experiment_config'].get(k) for k in ('id','name','agentName','scope','skillName','skillVersion')},'frozen_trace_evidence':None,'frozen_evaluator':None,'runplan':{k:plan[k] for k in ('run_id','experiment_id','generation','phase','expected_case_count')},'checkpoint':payload['checkpoint']}
         return {'handle':self._handle(con,ws,cp['attempt_id']),'raw_case':case,'experiment_config':plan['experiment_config'],'frozen_trace_evidence':evidence,'frozen_evaluator':plan['frozen_evaluators'][slot['evaluator_id']],'runplan':plan,'checkpoint':payload['checkpoint']}
 
@@ -2207,6 +2218,17 @@ class ExperimentStore:
         if not isinstance(cases,list) or not cases or len(cases)>MAX_CASES:raise ValueError('Atomic Case batch must contain 1..MAX_CASES records')
         metadata=self._load(head['metadata_hash'],head['metadata_ref']);groups={group.get('id') for group in metadata.get('groups',[])}
         if any(not isinstance(value,dict) or value.get('groupId') is not None and value.get('groupId') not in groups for value in cases):raise ValueError('Every Case group must belong to the Experiment')
+        frozen=body.get('frozen_dataset_version')
+        if frozen is not None:
+            dataset=json.loads(metadata.get('configSnapshotJson') or '{}').get('assetVersions',{}).get('dataset',{})
+            if not isinstance(frozen,str) or not frozen or dataset.get('versionId')!=frozen:
+                raise Conflict('Frozen Dataset version changed')
+            if head['created_by']!=scope.principal_id:raise Forbidden('Experiment owner required')
+            if head['status']=='cancelled' or any(row.get('caseKey')=='' for row in self._snapshot(con,ws,head)['experiment'].get('cancellations',[])):
+                raise Conflict('Cancelled Experiment cannot accept additional Cases')
+            if 'watch_enabled_at' in body and (not head['watch_mode'] or body['watch_enabled_at']!=_iso(head['watch_enabled_at_ms'])):
+                raise Conflict('Experiment watch changed')
+        new_ids=[]
         identities=[];skipped=[];changed=False
         for raw in cases:
             value=copy.deepcopy(raw);value.setdefault('id',_id());existed=con.execute('SELECT * FROM experiment_cases WHERE workspace_id=? AND case_id=?',(ws,value['id'])).fetchone()
@@ -2216,6 +2238,8 @@ class ExperimentStore:
                 raise Conflict('Deleted Case ID cannot be reused')
             count=con.execute('SELECT COUNT(*) FROM experiment_cases WHERE workspace_id=? AND experiment_id=?',(ws,head['experiment_id'])).fetchone()[0]
             identity=self._case_write(con,token,ws,head['experiment_id'],value,count,only_if_new=True);reused=bool(existed or identity!=value['id']);identities.append(identity)
+            if not reused:new_ids.append(identity)
+            if reused and frozen is not None:continue
             if reused:
                 old=self._case(con,ws,head['experiment_id'],identity);before=self._load(old['payload_hash'],old['payload_ref']);delta={k:v for k,v in value.items() if k not in {'id','user','createdAt','deletedAt','results','traceAttempts','executionSnapshot'} and before.get(k)!=v}
                 if delta:
@@ -2226,4 +2250,4 @@ class ExperimentStore:
             total=con.execute('SELECT COUNT(*) FROM experiment_cases WHERE workspace_id=? AND experiment_id=?',(ws,head['experiment_id'])).fetchone()[0]
             if total>MAX_CASES:raise ExperimentTooLarge('Atomic Case batch exceeds Experiment Case budget')
         if changed:self._bump(con,ws,head['experiment_id'])
-        result=self._snapshot(con,ws,self._head(con,token,ws,head['experiment_id']));result['case_ids']=identities;result['skipped_deleted_ids']=skipped;return result
+        result=self._snapshot(con,ws,self._head(con,token,ws,head['experiment_id']));result['case_ids']=identities;result['new_case_ids']=new_ids;result['skipped_deleted_ids']=skipped;return result

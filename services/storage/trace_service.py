@@ -439,6 +439,20 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             from .compatibility import LegacyTraceReads
             from .compatibility_list import LegacyTraceList
             compat_path=pieces[2:]
+            if compat_path == ['evaluation-versions']:
+                if self.command != 'POST': raise ValueError('Evaluation versions POST required')
+                from .controller_protocol import verify_controller_proof
+                from .evaluation_versions import EvaluationVersions
+                value,error = self.body(max_bytes=64*1024*1024)
+                if error:
+                    self.reply(error, {'error':'Bounded asset request required'})
+                    return
+                workspace = runtime.workspace(token,params.get('workspace_id'),None)
+                principal = runtime.iam.scope(token).principal_id
+                if not verify_controller_proof(runtime.controller_key_file,'evaluation-versions/v1',principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Verified asset controller required')
+                self.reply(200,{'value':EvaluationVersions(runtime.control).dispatch(token,workspace,value)},max_bytes=64*1024*1024)
+                return
             if compat_path==['semantic-usage']:
                 if self.command!='POST':self.reply(404,{'error':'Unknown semantic route'});return
                 value,error=self.body(max_bytes=32*1024*1024)

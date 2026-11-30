@@ -5,88 +5,64 @@
  */
 
 import { withEvaluatorCatalogFields, type DatasetField, type DatasetCase } from '@/lib/agent-dataset-model';
-import { canonicalAssetJson } from './canonical';
-import type { AssetDraft } from './types';
-import { prismaRaw, db } from '@/lib/storage/prisma';
-import { PrismaClient } from '@prisma/client';
-import { findAgentDataset, normalizeCases, buildAgentDatasetProjection, recordPublishedDatasetVersion, validateCasesForKind, type AgentDatasetRecord } from '@/server/agent_datasets_storage';
-import { readUserCustomEvaluators, evaluatorVersionContent, writeUserCustomEvaluatorsInTransaction } from '@/server/user_evaluators_storage';
+import { canonicalAssetJson, assetContentHash } from './canonical';
+import type { AssetDraft, AssetVersion, AssetVersionSummary, AssetPublication, AssetKind } from './types';
+import { EvaluationAssetError } from './types';
+import { agentAssetBusinessId } from './identity';
+import { normalizeCases, validateCasesForKind, datasetVersionContent, type AgentDatasetRecord } from '@/server/agent_datasets_storage';
+import { evaluatorVersionContent } from '@/server/user_evaluators_storage';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
-import { isBuiltinReliabilityDataset } from '@/lib/agent-dataset-builtin';
 import { normalizeEvaluatorSkillCards } from '@/lib/evaluators/evaluator-skill-service';
 import { findUnsupportedCustomEvaluatorVariables, isValidCustomEvaluatorName, type EvaluatorCard } from '@/lib/evaluators/custom-evaluator-model';
 import { listFaultModeIds } from '@/lib/reliability/fault-modes';
 import { normalizeTraceCases } from '@/lib/trace-datasets/contracts';
-import { agentAssetBusinessId } from './identity';
-import { EvaluationAssetError, type AssetIdentity, type AssetKind, type AssetTransaction, type AssetQueries } from './types';
-import { createDatasetDraft, ensureAssetVersion, getAssetVersion, getDatasetDraft, listAssetVersions, publishDatasetDraft, revertDatasetDraftCase, saveDatasetDraftCase, withEvaluationAssetTransaction } from './store';
+import { requireCoreControlContext } from '@/lib/storage-core/control-context';
+import { runWithCoreDatasetActor, findCoreDataset, requireCoreDatasetContext } from '@/lib/storage-core/datasets';
+import { runWithCoreEvaluatorActor, readCoreEvaluators, requireCoreEvaluatorContext } from '@/lib/storage-core/evaluators';
+import { controllerHeaders } from '@/lib/storage-core/controller';
+import { requestCore } from '@/lib/storage-core/server';
 
-export function assertVersionBackend():void {
-  if(process.env.DB_HOST || !(db.getClient() instanceof PrismaClient))throw new EvaluationAssetError('当前数据库保留原有流程，首版资产版本管理需要 SQLite。',501,'ASSET_BACKEND_UNSUPPORTED');
+export { datasetVersionContent };
+export function assertVersionBackend(): void { requireCoreControlContext(); }
+
+type AssetView = {
+  head: AssetPublication['head'];
+  versions: AssetVersionSummary[];
+  selectedVersion: AssetVersion | null;
+  draft: AssetDraft | null;
+  readOnly: boolean;
+};
+
+async function versionRpc<T>(action: string, user: string, kind: AssetKind, businessId: string, fields: Record<string,unknown> = {}): Promise<T> {
+  const {actor,options} = requireCoreControlContext();
+  if (actor.username !== user) throw new EvaluationAssetError('无权访问此账号的资产',403);
+  const body = JSON.stringify({...fields, action, user, kind, businessId});
+  const headers = await controllerHeaders(actor,body,'evaluation-versions/v1');
+  try {
+    const response = await requestCore('/v1/compat/evaluation-versions?'+new URLSearchParams({workspace_id:actor.workspace}),
+      {token:actor.token,method:'POST',body,headers,responseLimit:64*1024*1024,timeoutMs:65000},options.fetcher || fetch);
+    if (!Object.hasOwn(response.data,'value')) throw new EvaluationAssetError('资产版本响应无效',502);
+    return response.data.value as T;
+  } catch (error) {
+    const status=(error as {status?:number}).status || 502;
+    throw new EvaluationAssetError(status===409?'版本已变化，请刷新后重试':status===404?'资产版本不存在或无权访问':'无法读取或更新资产版本',status,status===409?'ASSET_CONFLICT':'ASSET_STORAGE_ERROR');
+  }
 }
 
-export { datasetVersionContent } from '@/server/agent_datasets_storage';
+export async function resolveSealedAsset(user:string,kind:AssetKind,ref:{businessId:string;versionId:string;contentHash:string}) {
+  const value=await versionRpc<{release_id:string;asset_id:string;content_hash:string;versionHash:string;card?:Record<string,unknown>}>('resolve',user,kind,ref.businessId,{versionId:ref.versionId});
+  if(value.versionHash!==ref.contentHash)throw new EvaluationAssetError('冻结的资产摘要不一致',409);
+  return value;
+}
+
+function versionSpec(kind:AssetKind, content:Record<string,unknown>, source:string, note='') {
+  return {contentJson:canonicalAssetJson(content),contentHash:assetContentHash(kind,content),source,note};
+}
 
 function agentDefinition(businessId:string):Record<string,unknown> {
   let pair:unknown;try{pair=JSON.parse(businessId);}catch{throw new EvaluationAssetError('Agent 身份无效');}
   if(!Array.isArray(pair)||pair.length!==2||pair.some(v=>typeof v!=='string')||agentAssetBusinessId(pair[0],pair[1])!==businessId)throw new EvaluationAssetError('Agent 平台或名称无效');
   return {platform:pair[0],agentName:pair[1]};
-}
-
-async function sourceIdentity(user:string,kind:AssetKind,businessId:string):Promise<AssetIdentity> {
-  if(kind==='dataset'){
-    const source=await findAgentDataset(user,businessId);
-    if(!source){
-      const own=await prismaRaw.evaluationAssetHead.findUnique({where:{user_kind_businessId:{user,kind,businessId}}});
-      if(own)return {user,kind,businessId};
-      throw new EvaluationAssetError('数据集不存在或无权访问',404);
-    }
-    return {user:source.user,kind,businessId};
-  }
-  if(kind==='agent')agentDefinition(businessId);
-  return {user,kind,businessId};
-}
-
-export async function syncPublishedAsset(tx:AssetTransaction,identity:AssetIdentity) {
-  let content:Record<string,unknown>;
-  if(identity.kind==='dataset'){
-    const row=await tx.agentEvalDataset.findFirst({where:{id:identity.businessId,user:identity.user}});
-    if(!row)return null;
-    if(row.generationSource==='trace' && row.generationStatus!=='published')throw new EvaluationAssetError('数据集尚未完成生成发布',409);
-    return recordPublishedDatasetVersion(tx,row,'existing');
-  }else if(identity.kind==='evaluator'){
-    const row=await tx.customEvaluatorList.findUnique({where:{user:identity.user}});
-    const cards=row?JSON.parse(row.itemsJson):[];
-    const card=cards.find((card:{id:string})=>card.id===identity.businessId)||presetEvaluators.find(card=>card.id===identity.businessId);
-    if(!card)return null;
-    content=evaluatorVersionContent(card);
-  }else{
-    const head=await tx.evaluationAssetHead.findUnique({where:{user_kind_businessId:identity}});
-    if(head?.publishedVersion)return null;
-    content=agentDefinition(identity.businessId);
-  }
-  return ensureAssetVersion(tx,{...identity,content,source:'existing'});
-}
-
-export async function assetVersionView(user:string,kind:AssetKind,businessId:string,versionId?:string) {
-  assertVersionBackend();
-  const identity=await sourceIdentity(user,kind,businessId);
-  await withEvaluationAssetTransaction(tx=>syncPublishedAsset(tx,identity));
-  const result=await listAssetVersions(prismaRaw as unknown as AssetQueries,identity);
-  if(!result.head)throw new EvaluationAssetError('资产不存在或无权访问',404);
-  const selected=versionId || result.versions.find(v=>v.version===result.head!.publishedVersion)?.id;
-  const selectedVersion=selected?await getAssetVersion(prismaRaw as unknown as AssetQueries,{user:identity.user,versionId:selected,kind,businessId}):null;
-  const draft=kind==='dataset'&&identity.user===user?await getDatasetDraft(prismaRaw as unknown as AssetQueries,{user,businessId}):null;
-  const source=kind==='dataset'?await findAgentDataset(user,businessId):null;
-  return {...result,selectedVersion,draft,readOnly:result.head.archived || identity.user!==user || kind==='evaluator'&&!businessId.startsWith('custom-') || kind==='dataset'&&(!source||source.datasetKind==='benchmark'||isBuiltinReliabilityDataset(source))};
-}
-
-async function editableDataset(user:string,businessId:string):Promise<AgentDatasetRecord> {
-  const source=await findAgentDataset(user,businessId);
-  if(!source||source.user!==user)throw new EvaluationAssetError('数据集不存在或无权修改',404);
-  if(source.datasetKind==='benchmark'||isBuiltinReliabilityDataset(source))throw new EvaluationAssetError('系统内置数据集只读',403);
-  if(source.generationSource==='trace'&&source.generationStatus!=='published')throw new EvaluationAssetError('数据集尚未发布',409);
-  return source;
 }
 
 async function validateDraftCases(content:Record<string,unknown>,source:Pick<AgentDatasetRecord,'datasetKind'|'generationSource'>) {
@@ -110,38 +86,6 @@ function validateEvaluatorPublication(card:EvaluatorCard,other:EvaluatorCard[]) 
   if(variables.length)throw new EvaluationAssetError('评估器包含不支持的变量：'+variables.join(', '));
 }
 
-async function publishEvaluator(user:string,businessId:string,body:Record<string,unknown>) {
-  if(!businessId.startsWith('custom-'))throw new EvaluationAssetError('预置评估器只读',403);
-  if(!body.card||typeof body.card!=='object'||Array.isArray(body.card))throw new EvaluationAssetError('评估器定义必填');
-  const current=await readUserCustomEvaluators(user) as EvaluatorCard[];
-  const previous=current.find(card=>card.id===businessId);
-  if(!previous)throw new EvaluationAssetError('评估器不存在或无权修改',404);
-  const submitted={...previous,...body.card,id:businessId,source:'custom'} as EvaluatorCard;
-  if((body.card as Record<string,unknown>).id!==businessId)throw new EvaluationAssetError('评估器标识不匹配');
-  validateEvaluatorPublication(submitted,current.filter(card=>card.id!==businessId));
-  const [normalized]=await normalizeEvaluatorSkillCards(user,[submitted],[previous]);
-  const baseVersion=Number(body.baseVersion),revision=Number(body.revision);
-  if(!Number.isInteger(baseVersion)||baseVersion<1||!Number.isInteger(revision)||revision<1)throw new EvaluationAssetError('评估器基线版本和 revision 必填');
-  const result=await withEvaluationAssetTransaction(async tx=>{
-    const identity={user,kind:'evaluator' as const,businessId};
-    await syncPublishedAsset(tx,identity);
-    const head=await tx.evaluationAssetHead.findUnique({where:{user_kind_businessId:identity}});
-    if(!head||head.archived)throw new EvaluationAssetError('评估器不存在或无权修改',404);
-    if(head.publishedVersion!==baseVersion||head.revision!==revision)throw new EvaluationAssetError('评估器版本已变化，请刷新后重试',409,'ASSET_CONFLICT');
-    const row=await tx.customEvaluatorList.findUnique({where:{user}});
-    const cards=(row?JSON.parse(row.itemsJson):[]) as EvaluatorCard[];
-    if(!cards.some(card=>card.id===businessId))throw new EvaluationAssetError('评估器已删除',409);
-    validateEvaluatorPublication(normalized,cards.filter(card=>card.id!==businessId));
-    const incoming=cards.map(card=>card.id===businessId?normalized:card);
-    const published=await writeUserCustomEvaluatorsInTransaction(tx,user,incoming,{evaluatorId:businessId,note:String(body.note || '')});
-    return published.get(businessId)!;
-  });
-  const {invalidateCustomEvaluatorCache,syncCustomEvaluatorRegisteredAgents}=await import('@/lib/engine/evaluation/custom-llm-evaluator');
-  invalidateCustomEvaluatorCache();
-  await syncCustomEvaluatorRegisteredAgents(user,await readUserCustomEvaluators(user) as EvaluatorCard[]).catch(()=>undefined);
-  return result;
-}
-
 function normalizedDraftCase(value:unknown,caseId:string):Record<string,unknown>|null {
   if(value===null)return null;
   if(!value||typeof value!=='object'||Array.isArray(value))throw new EvaluationAssetError('Case 内容无效');
@@ -152,54 +96,104 @@ function normalizedDraftCase(value:unknown,caseId:string):Record<string,unknown>
   return {...normalized};
 }
 
-async function withDraftCatalogFields(tx:AssetTransaction,draft:AssetDraft,trace:boolean):Promise<AssetDraft> {
-  if(trace)return draft;
-  const base=await tx.evaluationAssetVersion.findUniqueOrThrow({where:{assetId_version:{assetId:draft.assetId,version:draft.baseVersion}}});
-  const fields=withEvaluatorCatalogFields(JSON.parse(base.contentJson).fields as DatasetField[],draft.content.cases as DatasetCase[]);
-  const content={...draft.content,fields};
-  await tx.evaluationAssetDraft.update({where:{assetId:draft.assetId},data:{contentJson:canonicalAssetJson(content)}});
-  return {...draft,content};
+async function datasetSource(id:string) {
+  const {actor,options}=requireCoreControlContext();
+  const request=new Request('http://localhost/internal/asset-dataset',{headers:{authorization:'Bearer '+actor.token}});
+  return runWithCoreDatasetActor(actor,request,async()=>{
+    const record=await findCoreDataset(id);
+    if(!record)return null;
+    if(record.generationSource==='trace' && record.generationStatus!=='published')throw new EvaluationAssetError('数据集尚未完成生成发布',409);
+    const release=requireCoreDatasetContext().snapshots.get(id)?.release_id;
+    if(!release)throw new EvaluationAssetError('缺少数据集发布记录',409);
+    const content=datasetVersionContent({...record,fieldsJson:JSON.stringify(record.fields),casesJson:JSON.stringify(record.cases),tagsJson:JSON.stringify(record.tags)});
+    return {record,release,content};
+  },options);
+}
+
+async function evaluatorSource(id:string) {
+  const {actor,options}=requireCoreControlContext();
+  return runWithCoreEvaluatorActor(actor,async()=>{
+    const cards=await readCoreEvaluators() as EvaluatorCard[];
+    const snapshot=requireCoreEvaluatorContext().snapshot!;
+    const card=cards.find(c=>c.id===id) || presetEvaluators.find(c=>c.id===id);
+    return {cards,card,etag:snapshot.etag,release:snapshot.releases.find(r=>r.evaluator_id===id)?.release_id};
+  },options);
+}
+
+export async function assetVersionView(user:string,kind:AssetKind,businessId:string,versionId?:string):Promise<AssetView> {
+  let content:Record<string,unknown>|undefined, release:string|undefined;
+  if(kind==='agent')content=agentDefinition(businessId);
+  if(kind==='dataset'){
+    const source=await datasetSource(businessId);
+    content=source?.content;release=source?.release;
+  }
+  if(kind==='evaluator'){
+    const source=await evaluatorSource(businessId);
+    if(source.card)content=evaluatorVersionContent(source.card);
+    release=source.release;
+  }
+  if(content)await versionRpc('ensure',user,kind,businessId,{version:versionSpec(kind,content,'existing'),sourceRelease:release});
+  return versionRpc<AssetView>('view',user,kind,businessId,{versionId});
 }
 
 export async function mutateAsset(user:string,body:Record<string,unknown>) {
-  assertVersionBackend();
-  const action=String(body.action || ''),businessId=String(body.businessId || '');
+  const action=String(body.action || ''), businessId=String(body.businessId || '');
   if(action==='agent-publish'){
-    const platform=String(body.platform || ''),agentName=String(body.agentName || ''),note=String(body.note || '').trim(),requestId=String(body.requestId || '');
+    const note=String(body.note || '').trim(),requestId=String(body.requestId || '');
     if(!note||note.length>2000||!requestId||requestId.length>200)throw new EvaluationAssetError('请填写版本变更说明及提交标识');
-    const key=agentAssetBusinessId(platform,agentName);
-    return withEvaluationAssetTransaction(tx=>ensureAssetVersion(tx,{user,kind:'agent',businessId:key,note,source:'declaration',content:{...agentDefinition(key),changeDescription:note,declarationId:requestId,...(body.externalVersion?{externalVersion:String(body.externalVersion).slice(0,200)}:{})}}));
+    const id=agentAssetBusinessId(String(body.platform || ''),String(body.agentName || ''));
+    const content={...agentDefinition(id),changeDescription:note,declarationId:requestId,...(body.externalVersion?{externalVersion:String(body.externalVersion).slice(0,200)}:{})};
+    return versionRpc<AssetPublication>('publish',user,'agent',id,{version:versionSpec('agent',content,'declaration',note)});
   }
-  if(action==='evaluator-publish')return publishEvaluator(user,businessId,body);
+  if(action==='evaluator-publish'){
+    if(!businessId.startsWith('custom-'))throw new EvaluationAssetError('预置评估器只读',403);
+    const source=await evaluatorSource(businessId);
+    if(!source.card)throw new EvaluationAssetError('评估器不存在',404);
+    const submitted=body.card as EvaluatorCard|undefined;
+    if(submitted?.id!==businessId)throw new EvaluationAssetError('评估器标识不匹配');
+    const card={...source.card,...submitted,id:businessId,source:'custom'} as EvaluatorCard;
+    validateEvaluatorPublication(card,source.cards.filter(c=>c.id!==businessId));
+    const [normalized]=await normalizeEvaluatorSkillCards(user,[card],[source.card]);
+    await assetVersionView(user,'evaluator',businessId);
+    const result=await versionRpc<AssetPublication>('publish',user,'evaluator',businessId,{sourceRelease:source.release,listEtag:source.etag,revision:body.revision,baseVersion:body.baseVersion,card:normalized,version:versionSpec('evaluator',evaluatorVersionContent(normalized),'publication',String(body.note || ''))});
+    const {invalidateCustomEvaluatorCache,syncCustomEvaluatorRegisteredAgents}=await import('@/lib/engine/evaluation/custom-llm-evaluator');
+    invalidateCustomEvaluatorCache();
+    await syncCustomEvaluatorRegisteredAgents(user,source.cards.map(c=>c.id===businessId?normalized:c)).catch(()=>undefined);
+    return result;
+  }
   if(!['draft-create','case-save','case-revert','draft-discard','dataset-publish'].includes(action))throw new EvaluationAssetError('不支持的资产操作');
-  await editableDataset(user,businessId);
-  return withEvaluationAssetTransaction(async tx=>{
-    const source=await tx.agentEvalDataset.findFirst({where:{id:businessId,user},include:{generationJob:{select:{status:true}}}});
-    if(!source)throw new EvaluationAssetError('数据集不存在或无权修改',404);
-    const metadata={name:source.name,tags:JSON.parse(source.tagsJson || '[]')};
-    if(source.datasetKind==='benchmark'||isBuiltinReliabilityDataset(metadata))throw new EvaluationAssetError('系统内置数据集只读',403);
-    if(source.generationSource==='trace'&&(source.generationStatus!=='published'||source.generationJob&&source.generationJob.status!=='succeeded'))throw new EvaluationAssetError('数据集尚未发布',409);
-    await syncPublishedAsset(tx,{user,kind:'dataset',businessId});
-    const identity={user,businessId};
-    if(action==='draft-create')return {draft:await createDatasetDraft(tx,identity)};
-    const revision=Number(body.revision);
-    if(!Number.isInteger(revision)||revision<1)throw new EvaluationAssetError('草稿 revision 无效');
-    if(action==='draft-discard'){
-      const draft=await getDatasetDraft(tx,identity);
-      if(!draft||draft.revision!==revision)throw new EvaluationAssetError('草稿已变化，请刷新后重试',409,'ASSET_CONFLICT');
-      const removed=await tx.evaluationAssetDraft.deleteMany({where:{assetId:draft.assetId,revision}});
-      if(!removed.count)throw new EvaluationAssetError('草稿丢弃冲突，请刷新后重试',409,'ASSET_CONFLICT');
-      return {discarded:true};
-    }
-    if(action==='case-save'){
-      let value=normalizedDraftCase(body.case,String(body.caseId || ''));
-      if(value)value=(await validateDraftCases({cases:[value]},source as unknown as AgentDatasetRecord))[0] as unknown as Record<string,unknown>;
-      return {draft:await withDraftCatalogFields(tx,await saveDatasetDraftCase(tx,{...identity,caseId:String(body.caseId || ''),expectedRevision:revision,case:value}),source.generationSource==='trace')};
-    }
-    if(action==='case-revert')return {draft:await withDraftCatalogFields(tx,await revertDatasetDraftCase(tx,{...identity,caseId:String(body.caseId || ''),expectedRevision:revision}),source.generationSource==='trace')};
-    return publishDatasetDraft(tx,{...identity,expectedRevision:revision,note:String(body.note || ''),project:async(tx,content)=>{
-      const cases=await validateDraftCases(content,source as unknown as AgentDatasetRecord);
-      await tx.agentEvalDataset.update({where:{id:businessId},data:{fieldsJson:JSON.stringify(content.fields),casesJson:JSON.stringify(cases),...buildAgentDatasetProjection(cases,source.generationSource==='trace'),projectionReady:true,updatedAt:new Date()}});
-    }});
-  });
+  const source=await datasetSource(businessId);
+  if(!source)throw new EvaluationAssetError('数据集不存在',404);
+  const view=await assetVersionView(user,'dataset',businessId);
+  if(view.readOnly)throw new EvaluationAssetError('数据集只读',403);
+  const fields={sourceRelease:source.release,revision:Number(body.revision)};
+  if(action==='draft-create'||action==='draft-discard')return versionRpc(action,user,'dataset',businessId,fields);
+  const draft=view.draft;
+  if(!draft||draft.revision!==fields.revision)throw new EvaluationAssetError('草稿已变化，请刷新后重试',409,'ASSET_CONFLICT');
+  if(action==='dataset-publish'){
+    const cases=await validateDraftCases(draft.content,source.record);
+    return versionRpc('publish',user,'dataset',businessId,{...fields,dataset:{...source.record,cases,fields:draft.content.fields},version:versionSpec('dataset',draft.content,'publication',String(body.note || ''))});
+  }
+  const caseId=String(body.caseId || '');
+  if(!caseId)throw new EvaluationAssetError('Case 标识无效');
+  const baseId=view.versions.find(v=>v.version===draft.baseVersion)?.id;
+  const base=baseId && (await versionRpc<AssetView>('view',user,'dataset',businessId,{versionId:baseId})).selectedVersion;
+  if(!base)throw new EvaluationAssetError('草稿基线版本缺失',409);
+  const originals=base.content.cases as DatasetCase[], cases=[...draft.content.cases as DatasetCase[]];
+  const index=cases.findIndex(c=>c.id===caseId);
+  const originalIndex=originals.findIndex(c=>c.id===caseId);
+  let replacement:DatasetCase|null;
+  if(action==='case-save'){
+    const value=normalizedDraftCase(body.case,caseId);
+    replacement=value?(await validateDraftCases({cases:[value]},source.record))[0] as DatasetCase:null;
+  }else replacement=originals[originalIndex] || null;
+  if(replacement && index>=0)cases[index]=replacement;
+  else if(replacement){
+    const next=originalIndex>=0 && originals.slice(originalIndex+1).find(c=>cases.some(item=>item.id===c.id));
+    const at=action==='case-revert'&&next?cases.findIndex(c=>c.id===next.id):cases.length;
+    cases.splice(at,0,replacement);
+  }else if(index>=0)cases.splice(index,1);
+  else throw new EvaluationAssetError('Case 不存在',404);
+  const content={...draft.content,cases,...(source.record.generationSource==='trace'?{}:{fields:withEvaluatorCatalogFields(base.content.fields as DatasetField[],cases)})};
+  return versionRpc('draft-save',user,'dataset',businessId,{...fields,contentJson:canonicalAssetJson(content)});
 }
