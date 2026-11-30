@@ -38,8 +38,8 @@ class WatchedRuntime(HookRuntime):
     plugin load), so Harbor could time out and grade first (HB-010).
     """
 
-    def __init__(self, run_id, rules, sink, deadline_sec=None, margin_sec=5.0, clock=time.monotonic):
-        super().__init__(run_id, rules, sink=sink)
+    def __init__(self, run_id, rules, sink, deadline_sec=None, margin_sec=5.0, clock=time.monotonic, feedback_limit=None):
+        super().__init__(run_id, rules, sink=sink, feedback_limit=feedback_limit)
         self.deadline_sec = deadline_sec
         self.margin_sec = margin_sec
         self.clock = clock
@@ -93,7 +93,8 @@ def main(settings_path):
             events.write(json.dumps(event, ensure_ascii=False) + "\n")
 
     runtime = WatchedRuntime(settings["run_id"], settings.get("rules", []), sink,
-        deadline_sec=settings.get("agent_timeout_sec"), margin_sec=settings.get("watchdog_margin_sec", 5.0))
+        deadline_sec=settings.get("agent_timeout_sec"), margin_sec=settings.get("watchdog_margin_sec", 5.0),
+        feedback_limit=settings.get("feedback_limit"))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     with HookServer(runtime) as server:

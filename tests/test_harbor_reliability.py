@@ -322,6 +322,55 @@ class ScriptedModel(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+class HookFeedbackLimitTest(unittest.TestCase):
+    """A replacement the host would truncate is skipped and the intervention moves to the next eligible call."""
+
+    def runtime(self, condition, limit):
+        events = []
+        return HookRuntime("trial-1", condition_rules(condition), sink=events.append, feedback_limit=limit), events
+
+    def after(self, runtime, call_id, text):
+        runtime.dispatch({"hook": "tool.before", "tool": "webfetch", "call_id": call_id, "payload": {"arguments": {}}})
+        return runtime.dispatch({"hook": "tool.after", "tool": "webfetch", "call_id": call_id, "payload": {"text": text}})
+
+    def test_oversized_replacements_are_skipped_until_one_fits(self):
+        limit = {"bytes": 2000, "lines": 50}
+        for condition, oversized in (("line-numbers", "\n".join(["row"] * 60)), ("text-envelope", "x" * 2100)):
+            with self.subTest(condition=condition):
+                runtime, events = self.runtime(condition, limit)
+                self.assertEqual(self.after(runtime, "big", oversized)["action"], "continue")
+                skipped = [e for e in events if e["hook"] == "intervention.skipped"]
+                self.assertEqual([(e["call_id"], e["payload"]["reason"], e["payload"]["limit"]) for e in skipped],
+                                 [("big", "exceeds_host_feedback_limit", limit)])
+                size = skipped[0]["payload"]["size"]
+                self.assertTrue(size["bytes"] > limit["bytes"] or size["lines"] > limit["lines"])
+                decision = self.after(runtime, "small", "one\ntwo")
+                self.assertEqual(decision["action"], "replace")
+                self.assertEqual([e["call_id"] for e in events if e["hook"] == "intervention.decided"], ["small"])
+                self.assertEqual(runtime.summary()["decided"], 1)
+
+    def test_without_a_limit_or_for_denials_nothing_is_skipped(self):
+        runtime, events = self.runtime("line-numbers", None)
+        self.assertEqual(self.after(runtime, "big", "\n".join(["row"] * 60))["action"], "replace")
+        runtime, events = self.runtime("tool-timeout", {"bytes": 1, "lines": 1})
+        denied = runtime.dispatch({"hook": "tool.before", "tool": "shell", "call_id": "c1", "payload": {"arguments": {}}})
+        self.assertEqual(denied["action"], "error")
+        self.assertFalse([e for e in events if e["hook"] == "intervention.skipped"])
+
+    def test_invalid_limits_are_rejected_and_the_default_limit_reaches_the_service(self):
+        for limit in ({"bytes": 0, "lines": 5}, {"bytes": 5}, {"bytes": 5, "lines": 5.0}):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "feedback_limit"):
+                HookRuntime("trial-1", [], feedback_limit=limit)
+        # Our own default for every Agent, below OpenCode 2.2.0's 2000 lines / 50 KiB.
+        self.assertEqual(reliability.DEFAULT_FEEDBACK_LIMIT, {"bytes": 32 * 1024, "lines": 1000})
+        try:
+            from services.harbor.reliability.agents import hook_settings
+        except ModuleNotFoundError as error:
+            self.skipTest(f"requires the Harbor Python runtime ({error.name})")
+        agent = SimpleNamespace(logs_dir=Path("/trial-1/agent"), environment_logs_dir=Path("/logs/agent"))
+        self.assertEqual(hook_settings(agent, [], 600.0)["feedback_limit"], reliability.DEFAULT_FEEDBACK_LIMIT)
+
+
 @unittest.skipUnless(OPENCODE, "set INSIGHT_TEST_OPENCODE_V2 to an OpenCode v2 Linux binary")
 class OpenCodeV2BridgeTest(unittest.TestCase):
     """Drive the bridge inside the real OpenCode v2 against the real hook service."""

@@ -42,13 +42,38 @@ def validate_rule(rule):
     perturbation.validate(rule)
 
 
+def validate_feedback_limit(limit):
+    """Accept None or {"bytes": positive int, "lines": positive int}."""
+    if limit is None:
+        return
+    if (not isinstance(limit, dict) or set(limit) != {"bytes", "lines"}
+            or any(type(limit[key]) is not int or limit[key] < 1 for key in limit)):
+        raise ValueError("feedback_limit must give positive integer bytes and lines")
+
+
+def oversize(result, limit):
+    """Measured size of a replacement the host would truncate before the model reads it, else None."""
+    text = (result.payload or {}).get("text") if result.action == "replace" and isinstance(result.payload, dict) else None
+    if limit is None or not isinstance(text, str):
+        return None
+    size = {"bytes": len(text.encode()), "lines": len(text.split("\n"))}
+    return size if size["bytes"] > limit["bytes"] or size["lines"] > limit["lines"] else None
+
+
 class HookRuntime:
-    """Reuse rule code while isolating decisions, counters and evidence by run identity."""
-    def __init__(self, run_id, rules=(), sink=None):
+    """Reuse rule code while isolating decisions, counters and evidence by run identity.
+
+    ``feedback_limit`` is the host's tool-result limit. A replacement larger than it would be cut
+    by the host before the model reads it, so it is not applied: the call is recorded as
+    ``intervention.skipped`` and the intervention moves on to the next eligible call.
+    """
+    def __init__(self, run_id, rules=(), sink=None, feedback_limit=None):
         self.run_id = run_id
         self.rules = copy.deepcopy(list(rules))
         for rule in self.rules:
             validate_rule(rule)
+        validate_feedback_limit(feedback_limit)
+        self.feedback_limit = copy.deepcopy(feedback_limit)
         self.sink = sink or (lambda event: None)
         self.counts = [0] * len(self.rules)
         self.sequence = 0
@@ -97,6 +122,13 @@ class HookRuntime:
                     continue
                 result = perturbation.apply(copy.deepcopy(payload), rule)
                 if result is None:
+                    continue
+                measured = oversize(result, self.feedback_limit)
+                if measured:
+                    # The host would truncate it, so the model could not read the change: try a later call.
+                    self._emit("intervention.skipped", tool=tool, call_id=call_id, payload={
+                        "method": perturbation.name, "reason": "exceeds_host_feedback_limit",
+                        "size": measured, "limit": copy.deepcopy(self.feedback_limit)})
                     continue
                 self.counts[index] += 1
                 key = f"{self.run_id}:intervention:{index}:{self.counts[index]}"

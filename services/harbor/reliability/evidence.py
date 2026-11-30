@@ -16,8 +16,8 @@ import json
 from pathlib import Path
 
 CONTRACT = "agent-hook/v1"
-EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "host.applied",
-          "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
+EVENTS = {"bridge.ready", "tool.before", "tool.after", "prompt.before", "intervention.decided", "intervention.skipped",
+          "host.applied", "model.feedback", "provider.retry", "provider.error", "watchdog.stopped"}
 EVIDENCE_FILES = ("hooks.jsonl", "reliability-bridge-errors.jsonl", "reliability-hook-settings.json")
 
 

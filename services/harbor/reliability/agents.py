@@ -13,6 +13,8 @@ from pydantic import Field
 
 from opencode_v2 import OpenCodeMounted, OpenCodeMountedOptions
 
+from . import DEFAULT_FEEDBACK_LIMIT
+
 PACKAGE = Path(__file__).resolve().parent
 REMOTE_ROOT = "/opt/reliability"
 DISCOVERY = "/tmp/reliability-hook.json"
@@ -30,7 +32,8 @@ def hook_settings(agent, rules, agent_timeout_sec):
         JSON-serializable settings for ``hook/service.py``.
     """
     return {"run_id": agent.logs_dir.parent.name, "rules": rules, "logs": str(agent.environment_logs_dir),
-            "discovery": DISCOVERY, "agent_timeout_sec": agent_timeout_sec}
+            "discovery": DISCOVERY, "agent_timeout_sec": agent_timeout_sec,
+            "feedback_limit": DEFAULT_FEEDBACK_LIMIT}
 
 
 async def deploy_hook(agent, environment, rules, agent_timeout_sec, bridge):

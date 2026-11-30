@@ -27,6 +27,11 @@ CONDITION_CLASS = {name: CLASSES[CLASS_OF[name]].ROBUSTNESS for name in CONDITIO
 # The subtypes a reliability evaluation runs for each selected class.
 DEFAULT_CONDITIONS = {"FAULT": ("tool-timeout", "empty-result"), "STRUCT": ("text-envelope", "line-numbers")}
 DEFAULTS = {"baselineRepeats": 2, "perturbedRepeats": 1, "perturbTools": ["*"], "maxInjections": 1}
+# Largest replacement result a perturbation may return, for every Agent. A longer one is skipped and the
+# intervention moves on to the next eligible call: Agents cut long tool results before the model reads
+# them (OpenCode 2.2.0 at 2000 lines / 50 KiB), so the changed text would not reach the model as written.
+# Our own default, kept below known host limits rather than tracking each Agent's.
+DEFAULT_FEEDBACK_LIMIT = {"bytes": 32 * 1024, "lines": 1000}
 
 
 def catalog():
