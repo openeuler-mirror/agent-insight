@@ -302,7 +302,7 @@ export async function runGeneralAgent(
   if (preferredRuntime && preferredRuntime !== 'opencode') {
     throw createAgentRunError(
       'AGENT_RUNTIME_UNAVAILABLE',
-      `当前账号选择的 Agent 运行时为 ${preferredRuntime}，但平台尚未交付其执行适配器。请打开 Agent 运行时设置页（/config/agent-runtime）改选 OpenCode。`,
+      `当前账号选择的 Agent 运行时为 ${preferredRuntime}，但平台尚未交付其执行适配器。请打开 Agent 运行时设置页（/config/runtimes）改选 OpenCode。`,
     );
   }
 
