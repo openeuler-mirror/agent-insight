@@ -558,6 +558,8 @@ function TracePageContent() {
     const [statsRetry, setStatsRetry] = useState(0);
     const [hasMore, setHasMore] = useState(false);
     const [listError, setListError] = useState(false);
+    const [listRetryState, setListRetryState] = useState<'idle' | 'pending' | 'failed'>('idle');
+    const listRetryKeyRef = useRef<string | null>(null);
     const total = stats?.total ?? null;
     const [loading, setLoading] = useState(true);
     const [selectedExecution, setSelectedExecution] = useState<Execution | null>(null);
@@ -576,7 +578,7 @@ function TracePageContent() {
     useEffect(() => {
         if (!user) return;
         const refreshWhenVisible = () => {
-            if (document.visibilityState === 'visible' && !listRequestPendingRef.current) {
+            if (document.visibilityState === 'visible' && !listRequestPendingRef.current && !listRetryKeyRef.current) {
                 setReloadKey(value => value + 1);
             }
         };
@@ -829,6 +831,12 @@ function TracePageContent() {
     ]), [listFilterKey, page, reliabilityAnomalyFilter, user]);
     const previousListFilterKeyRef = useRef(listFilterKey);
     const previousListRequestKeyRef = useRef<string | null>(null);
+    const handleListRetry = () => {
+        if (listRetryKeyRef.current !== null) return;
+        listRetryKeyRef.current = listRequestKey;
+        setListRetryState('pending');
+        setReloadKey(value => value + 1);
+    };
     useEffect(() => {
         const requestId = ++executionLookupRequestRef.current;
         setExecutionLookupError(null);
@@ -870,6 +878,11 @@ function TracePageContent() {
         const requestId = ++listRequestIdRef.current;
         const filtersChanged = previousListFilterKeyRef.current !== listFilterKey;
         previousListFilterKeyRef.current = listFilterKey;
+        const manualRetry = listRetryKeyRef.current === listRequestKey;
+        if (previousListRequestKeyRef.current !== listRequestKey) {
+            listRetryKeyRef.current = null;
+            setListRetryState('idle');
+        }
         if (filtersChanged) setStatsRequest(null);
         if (filtersChanged && page !== 1) {
             void setPage(1);
@@ -884,6 +897,8 @@ function TracePageContent() {
             setHasMore(false);
             setLoading(false);
             setListError(true);
+            listRetryKeyRef.current = null;
+            setListRetryState(manualRetry ? 'failed' : 'idle');
             return;
         }
         const controller = new AbortController();
@@ -924,6 +939,7 @@ function TracePageContent() {
                 if (!Array.isArray(response?.records)) throw new Error('Invalid Trace list response');
                 setGlobalTraceViewer(response.canViewAllTraces ? user : null);
                 setListError(false);
+                setListRetryState('idle');
                 setData(response.records);
                 setHasMore(response.hasMore === true);
                 const params = new URLSearchParams(listUrl.split('?')[1]);
@@ -933,10 +949,12 @@ function TracePageContent() {
             .catch(() => {
                 if (listRequestIdRef.current !== requestId) return;
                 setListError(true);
+                if (manualRetry) setListRetryState('failed');
             })
             .finally(() => {
                 if (listRequestIdRef.current !== requestId) return;
                 listRequestPendingRef.current = false;
+                listRetryKeyRef.current = null;
                 setLoading(false);
             });
         return () => {
@@ -1392,8 +1410,14 @@ function TracePageContent() {
                         <PageContent className="flex flex-col">
                             {listError && (
                                 <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-foreground-muted">
-                                    {t('tracePage.listError')}
-                                    <Button variant="outline" size="sm" onClick={() => setReloadKey(value => value + 1)}>{t('tracePage.retry')}</Button>
+                                    <span aria-live="polite">{t(listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError')}</span>
+                                    <Button type="button" variant="outline" size="sm"
+                                        className="cursor-pointer border-foreground-secondary text-foreground"
+                                        disabled={listRetryState === 'pending'} aria-busy={listRetryState === 'pending'}
+                                        onClick={handleListRetry}>
+                                        {listRetryState === 'pending' && <RefreshCw className="size-3.5 animate-spin" aria-hidden />}
+                                        {t(listRetryState === 'pending' ? 'tracePage.retrying' : 'tracePage.retry')}
+                                    </Button>
                                 </div>
                             )}
                             <div className="flex-1 min-h-0 rounded-md border border-card-border bg-card overflow-auto">
@@ -1403,7 +1427,7 @@ function TracePageContent() {
                                     </div>
                                 ) : pageItems.length === 0 ? (
                                     <EmptyState
-                                        title={t(listError ? 'tracePage.listError' : 'tracePage.emptyTitle')}
+                                        title={t(listError ? (listRetryState === 'pending' ? 'tracePage.retrying' : listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError') : 'tracePage.emptyTitle')}
                                         description={!listError && hasActiveFilters ? t('tracePage.emptyDescription') : undefined}
                                         action={!listError && hasActiveFilters ? (
                                             <Button variant="outline" size="sm" onClick={resetFilters}>

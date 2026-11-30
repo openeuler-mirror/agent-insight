@@ -220,6 +220,8 @@ export const zh = {
     statsError: '统计暂不可用；已有统计值可能尚未更新，列表可继续浏览',
     listError: '记录加载失败，请重试',
     retry: '重试',
+    retrying: '重试中…',
+    retryFailed: '重试失败，请稍后重试',
     pageUnknownTotal: '第 {{page}} 页 · 总数统计中',
     columnTraceId: 'Trace ID',
     columnUser: '用户',

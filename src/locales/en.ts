@@ -220,6 +220,8 @@ export const en = {
     statsError: 'Statistics are unavailable. Previous values may be outdated; the list is still available.',
     listError: 'Failed to load records. Please retry.',
     retry: 'Retry',
+    retrying: 'Retrying…',
+    retryFailed: 'Retry failed. Please try again later.',
     pageUnknownTotal: 'Page {{page}} · Total pending',
     columnTraceId: 'Trace ID',
     columnUser: 'User',
