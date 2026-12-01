@@ -31,6 +31,8 @@ export type ConditionSummary = {
   accepted: number
   accuracy: number | null
   counted: number
+  /** 计入的扰动运行中答对的次数。 */
+  countedCorrect: number
   excluded: Record<ExclusionReason, number>
   tasks: number
   baseline: number | null

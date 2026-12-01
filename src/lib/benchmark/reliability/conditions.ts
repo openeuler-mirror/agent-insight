@@ -32,6 +32,7 @@ export function conditionSummary(name: string, klass: string | null, runs: SlotR
     name, class: klass, slots: runs.length, accepted: accepted.length,
     accuracy: accepted.length ? mean(accepted.map(correct)) : null,
     counted: [...strict.values()].reduce((sum, items) => sum + items.length, 0),
+    countedCorrect: [...strict.values()].reduce((sum, items) => sum + items.filter(record => correct(record) === 1).length, 0),
     excluded, tasks: tasks.length, baseline: null, perturbed: null, ratio: null, reason: null,
   }
   if (!tasks.length) return { ...out, reason: '没有一道题同时有可用的正常运行和扰动运行，无法对比' }
@@ -39,5 +40,5 @@ export function conditionSummary(name: string, klass: string | null, runs: SlotR
   const perturbed = mean(tasks.map(task => mean(strict.get(task)!.map(correct))))
   return baseline > 0
     ? { ...out, baseline, perturbed, ratio: Math.min(1, perturbed / baseline) }
-    : { ...out, baseline, perturbed, reason: '该条件的正常基线为 0，比值无定义' }
+    : { ...out, baseline, perturbed, reason: '基准运行就没答对，看不出扰动的影响' }
 }

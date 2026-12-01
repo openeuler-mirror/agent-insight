@@ -82,6 +82,21 @@ const head: React.CSSProperties = { padding: '6px 10px', fontWeight: 600, textAl
 const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 12.5 };
 const caption: React.CSSProperties = { fontSize: 13, fontWeight: 700, margin: '4px 0' };
 
+/** 一次或多次运行的对错：只有 1 次写答对/答错，多次写答对几次；没有结果返回 null。 */
+function Answered({ correct, total }: { correct: number; total: number }) {
+  if (total === 0) return <span style={muted}>—</span>;
+  if (total === 1) return correct ? <span style={{ color: 'var(--success, var(--accent))' }}>✓ 答对</span>
+    : <span style={{ color: 'var(--error)' }}>✗ 答错</span>;
+  return <span>答对 {correct} / {total} 次</span>;
+}
+
+/** 和基准运行相比有没有受影响（r = min(1, 扰动后 ÷ 基准)）。 */
+function impact(ratio: number): string {
+  if (ratio >= 1) return '没受影响';
+  if (ratio <= 0) return '受影响：基准能答对，扰动后答错了';
+  return `部分受影响：只保住了基准正确率的 ${pct(ratio)}`;
+}
+
 function MetricTable({ dimension }: { dimension: DimensionSummary }) {
   return (
     <table aria-label={`${dimension.label}各项指标`} style={table}>
@@ -91,14 +106,50 @@ function MetricTable({ dimension }: { dimension: DimensionSummary }) {
           const note = dataNote(metric, '道题');
           return (
             <tr key={metric.name} title={`${metric.name}：${metric.help}${note ? '\n' + note : ''}`}>
-              <td style={cell}>{dimension.key === 'robustness' ? `遇到「${classLabel(metric.name)}」` : metric.title}</td>
+              <td style={cell}>{metric.title}</td>
               <td style={{ ...cell, fontWeight: 600, whiteSpace: 'nowrap' }}>{metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}</td>
               <td style={{ ...cell, ...secondary }}>
-                {dimension.key === 'robustness' && CLASS_COPY[metric.name] ? <>
-                  {CLASS_COPY[metric.name]!.description}
-                  <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{CLASS_COPY[metric.name]!.example}</span>
-                </> : metric.explain}
+                {metric.explain}
                 {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * 鲁棒性按扰动大类看结果。每种扰动在每道题上只跑 1 次，用"受没受影响"表达，不用百分比；分数在悬浮提示里。
+ */
+function ClassTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
+  return (
+    <table aria-label="各扰动类型结果" style={table}>
+      <thead><tr><th style={head}>扰动类型</th><th style={head}>结果</th><th style={head}>是什么</th></tr></thead>
+      <tbody>
+        {dimension.metrics.map((metric: MetricSummary) => {
+          const rows = summary.conditions.filter(row => row.class === metric.name);
+          const compared = rows.filter(row => row.ratio !== null);
+          const unaffected = compared.filter(row => row.ratio! >= 1).length;
+          const copy = CLASS_COPY[metric.name];
+          return (
+            <tr key={metric.name} title={`${metric.name}：${metric.help}${metric.value === null ? '' : '\n分数 ' + pct(metric.value)}`}>
+              <td style={{ ...cell, whiteSpace: 'nowrap' }}>{classLabel(metric.name)}</td>
+              <td style={{ ...cell, fontWeight: 600 }}>
+                {!compared.length ? <span style={{ fontWeight: 400, ...muted }}>没有可比较的结果</span>
+                  : unaffected === compared.length ? `${compared.length > 1 ? '都' : ''}没受影响`
+                    : unaffected === 0 ? `${compared.length > 1 ? '都' : ''}受影响`
+                      : `${unaffected} / ${compared.length} 种没受影响`}
+                <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, ...muted }}>
+                  {rows.length} 种扰动，{compared.length} 种有可比较的结果
+                </span>
+              </td>
+              <td style={{ ...cell, ...secondary }}>
+                {copy ? <>
+                  {copy.description}
+                  <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{copy.example}</span>
+                </> : metric.explain}
               </td>
             </tr>
           );
@@ -112,40 +163,34 @@ function ConditionRow({ row }: { row: ConditionSummary }) {
   const reasons = (Object.keys(EXCLUSION_LABELS) as ExclusionReason[]).filter(key => row.excluded[key] > 0);
   return (
     <tr title={`${row.name}${row.class ? ' · ' + classLabel(row.class) : ''}`}>
-      <td style={cell}>{reliabilityConditionLabel(row.name)}</td>
-      <td style={cell}>{pct(row.accuracy)}</td>
-      <td style={{ ...cell, fontWeight: 600 }} title={row.ratio === null ? row.reason || undefined : undefined}>
-        {row.ratio === null ? <span style={{ fontWeight: 400, ...muted }}>无法计算</span> : pct(row.ratio)}
-      </td>
       <td style={cell}>
-        {row.counted}/{row.slots}
-        {reasons.map(key => (
-          <span key={key} style={{ marginLeft: 8, fontSize: 11.5, ...muted }}>{EXCLUSION_LABELS[key]} {row.excluded[key]}</span>
-        ))}
+        {reliabilityConditionLabel(row.name)}
+        {row.class && <span style={{ display: 'block', fontSize: 11, ...muted }}>{classLabel(row.class)}</span>}
+      </td>
+      <td style={cell}><Answered correct={row.countedCorrect} total={row.counted} /></td>
+      <td style={{ ...cell, ...secondary }}>
+        {row.ratio !== null ? impact(row.ratio)
+          : row.counted === 0 ? `没算进去：${reasons.map(key => EXCLUSION_LABELS[key]).join('、') || '没有结果'}`
+            : row.reason}
       </td>
     </tr>
   );
 }
 
 function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
+  const normal = summary.accuracy.runs.normal ?? { correct: 0, total: 0 };
   return (
     <>
-      <div style={caption}>各扰动条件</div>
+      <div style={caption}>每种扰动的结果</div>
       <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>
-        保持率 = 扰动后正确率 ÷ 基准运行正确率，越接近 100% 越不受这种扰动影响。
-        计入次数 = 确认扰动送到了模型的运行 / 总运行，没计入的原因写在后面。
+        每种扰动在每道题上只跑 1 次，直接看扰动后有没有答对、和基准运行比有没有受影响。
+        只有确认扰动送到了模型的运行才算进去。
       </div>
+      <div style={{ fontSize: 12.5, marginBottom: 4 }}>基准运行（不加扰动）：<Answered correct={normal.correct} total={normal.total} /></div>
       <div className="overflow-x-auto">
         <table aria-label="按条件明细" style={table}>
-          <thead><tr>{['条件', '正确率', '保持率', '计入次数'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
-          <tbody>
-            <tr>
-              <td style={cell}>{reliabilityConditionLabel('normal')}</td>
-              <td style={cell}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
-              <td style={cell} colSpan={2} />
-            </tr>
-            {summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}
-          </tbody>
+          <thead><tr>{['扰动', '扰动后', '和基准运行比'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
+          <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
         </table>
       </div>
     </>
@@ -229,7 +274,9 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
             {dimension.key === 'robustness' && <PerturbationIntro />}
-            <div className="overflow-x-auto"><MetricTable dimension={dimension} /></div>
+            <div className="overflow-x-auto">
+              {dimension.key === 'robustness' ? <ClassTable dimension={dimension} summary={summary} /> : <MetricTable dimension={dimension} />}
+            </div>
             {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
           </>))}
           {panel('accuracy', <>
@@ -243,12 +290,7 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
                   return (
                     <tr key={name}>
                       <td style={cell}>{reliabilityConditionLabel(name)}</td>
-                      <td style={cell}>
-                        {runs.total === 0 ? <span style={muted}>还没有有效结果</span>
-                          : runs.total === 1 ? (runs.correct ? <span style={{ color: 'var(--success, var(--accent))' }}>✓ 答对</span>
-                            : <span style={{ color: 'var(--error)' }}>✗ 答错</span>)
-                            : <span>答对 {runs.correct} / {runs.total} 次</span>}
-                      </td>
+                      <td style={cell}><Answered correct={runs.correct} total={runs.total} /></td>
                     </tr>
                   );
                 })}

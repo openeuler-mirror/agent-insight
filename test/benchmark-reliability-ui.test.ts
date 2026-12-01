@@ -111,14 +111,16 @@ test('the result panel shows every dimension; each item opens its own details', 
   for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
   assert.match(consistency, /title="OUTC：/)
 
+  // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
   const robustness = render('robustness')
-  for (const part of ['遇到「API 执行异常」', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具',
-    'aria-label="按条件明细"', '扰动没有施加 1', '保持率 = 扰动后正确率', '计入次数 = ']) {
+  for (const part of ['aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', 'aria-label="各扰动类型结果"', '例如：Agent 调用搜索工具',
+    'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '没算进去：扰动没有施加', '受影响']) {
     assert.ok(robustness.includes(part), part)
   }
-  // 鲁棒性指标按注册表生成：只有选中的 FAULT，也只介绍这一类。
+  const tables = robustness.slice(robustness.indexOf('aria-label="各扰动类型结果"'))
+  assert.doesNotMatch(tables, /保持率|正确率|\d+\.\d%</)
+  // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
   assert.doesNotMatch(robustness, /工具结果异常/)
-  assert.doesNotMatch(robustness, /<button[^>]*title="按此条件筛选/)
 
   // 正确率详情按条件写是否答对：只跑一次的写答对/答错，跑多次的写答对几次，不写百分比。
   const accuracy = render('accuracy')
