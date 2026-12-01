@@ -17,16 +17,16 @@ export type ReliabilityCatalogView = {
 
 /** "扰动"的白话定义：向导和结果页第一次出现"扰动"的地方都显示它。 */
 export const PERTURBATION_EXPLAIN =
-  '扰动就是我们故意给 Agent 制造的小意外：在它调用工具时，让工具结果异常（超时、报错、返回空白），或者把工具返回的结果换个样子，看它遇到意外还能不能把题做对。每跑一遍只制造 1 次意外，其余照常。';
+  '扰动就是我们故意给 Agent 制造的小意外：在它调用工具时，让 API 执行异常（超时、报错、返回空白），或者把工具返回的结果换个样子，看它遇到意外还能不能把题做对。每跑一遍只制造 1 次意外，其余照常。';
 
 /** 每个大类的名称、一句说明和一个具体例子（例子与扰动注册表的真实输出一致）。 */
 export const CLASS_COPY: Partial<Record<string, { label: string; description: string; example: string }>> = {
   FAULT: {
-    label: '工具结果异常', description: '让工具超时、报错或返回空白，看 Agent 能不能继续完成任务。',
+    label: 'API 执行异常', description: '让工具超时、报错或返回空白，看 Agent 能不能继续完成任务。',
     example: 'Agent 调用搜索工具，收到的不是搜索结果，而是"服务暂时不可用，请重试或换个方法"。',
   },
   STRUCT: {
-    label: '工具返回格式变化', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。',
+    label: '工具结果异常', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。',
     example: '工具读到的文件内容 foo 变成了 "1 | foo"——内容没变，只是前面多了行号。',
   },
 };
