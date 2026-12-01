@@ -1,3 +1,6 @@
+import {withCoreExperiments,requireCoreExperimentContext} from '@/lib/storage-core/experiments'
+import {coreBenchmarkCallbackContext,coreBenchmarkArtifactResponse} from '@/lib/benchmark/core-public-callback'
+import {benchmarkCallbackRpc} from '@/lib/benchmark/core-store'
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -14,14 +17,9 @@
  * limitations under the License.
  */
 
-import { createHash } from 'node:crypto'
-import fs from 'node:fs/promises'
 
-import { resolveUser } from '@/lib/auth/auth'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
-import { benchmarkArtifactAbsolutePath } from '@/lib/benchmark/evaluation-preparation-service'
 import { readBenchmarkRunArtifact } from '@/lib/benchmark/experiment-result-service'
-import { prisma } from '@/lib/storage/prisma'
 import { listArtifactArchive, readArtifactArchiveEntry } from '@/lib/benchmark/artifact-archive'
 import { BenchmarkProtocolError } from '../../../../../../../../packages/benchmark-protocol/src/errors'
 
@@ -30,15 +28,29 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: Request, { params }: { params: Promise<{ artifactId: string }> }) {
   try {
     const { artifactId } = await params
-    const url = new URL(req.url)
-    const { username } = await resolveUser(req, url.searchParams.get('user'))
-    if (username) {
-      const artifact = await readBenchmarkRunArtifact({ artifactId, user: username })
+    const callback = req.headers.has('x-agent-insight-callback-token')
+    if (callback) {
+      const jobId = req.headers.get('x-agent-insight-evaluation-id')?.trim()
+      if (!jobId) throw new BenchmarkProtocolError('EVALUATION_ID_MISSING', '缺少评测 Run 标识', 400)
+      const artifact = await benchmarkCallbackRpc<{ name: string; media_type: string; sha256: string; bytes_base64: string }>(
+        coreBenchmarkCallbackContext(req), 'artifact_read', { job_id: jobId, artifact_id: artifactId },
+      )
+      return coreBenchmarkArtifactResponse({
+        name: artifact.name, mediaType: artifact.media_type, sha256: artifact.sha256,
+        bytes: Buffer.from(artifact.bytes_base64, 'base64'),
+      })
+    }
+
+    return await withCoreExperiments(req, async () => {
+      const user = requireCoreExperimentContext().actor.username
+      const artifact = await readBenchmarkRunArtifact({ artifactId, user })
+      const url = new URL(req.url)
       if (url.searchParams.get('view') === 'entries') {
         return Response.json(listArtifactArchive(artifact.bytes), { headers: { 'cache-control': 'private, no-store' } })
       }
-      if (url.searchParams.has('entry')) {
-        const member = readArtifactArchiveEntry(artifact.bytes, url.searchParams.get('entry')!, url.searchParams.get('preview') === '1')
+      const entry = url.searchParams.get('entry')
+      if (entry !== null) {
+        const member = readArtifactArchiveEntry(artifact.bytes, entry, url.searchParams.get('preview') === '1')
         return new Response(new Blob([new Uint8Array(member.bytes)]), { headers: {
           'content-type': member.mediaType,
           'content-length': String(member.bytes.byteLength),
@@ -46,51 +58,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ artifact
           'cache-control': 'private, no-store',
         } })
       }
-      return new Response(new Blob([new Uint8Array(artifact.bytes)]), {
-        status: 200,
-        headers: {
-          'content-type': artifact.mediaType,
-          'content-length': String(artifact.bytes.byteLength),
-          'content-disposition': `attachment; filename="${artifact.name}"`,
-          etag: `"${artifact.sha256}"`,
-          'cache-control': 'private, no-store',
-        },
-      })
-    }
-    const evaluationId = req.headers.get('x-agent-insight-evaluation-id')?.trim()
-    if (!evaluationId) {
-      throw new BenchmarkProtocolError('EVALUATION_ID_MISSING', '缺少评测 Run 标识', 400)
-    }
-    const [artifact, evaluation] = await Promise.all([
-      prisma.benchmarkArtifact.findUnique({ where: { id: artifactId } }),
-      prisma.benchmarkEvaluation.findUnique({ where: { id: evaluationId } }),
-    ])
-    if (!artifact || !evaluation || artifact.runId !== evaluation.caseRunId) {
-      throw new BenchmarkProtocolError('ARTIFACT_NOT_FOUND', 'Artifact 不存在或不属于当前评测', 404)
-    }
-    let request: { artifacts?: Array<{ artifactId?: string }> }
-    try {
-      request = JSON.parse(evaluation.requestJson) as typeof request
-    } catch {
-      throw new BenchmarkProtocolError('EVALUATION_JOB_INVALID', '评测任务快照损坏', 500)
-    }
-    if (!request.artifacts?.some((item) => item.artifactId === artifactId)) {
-      throw new BenchmarkProtocolError('ARTIFACT_NOT_REFERENCED', '评测任务未引用该 Artifact', 403)
-    }
-    const bytes = await fs.readFile(benchmarkArtifactAbsolutePath(artifact.storagePath))
-    const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-    if (bytes.byteLength !== artifact.sizeBytes || digest !== artifact.sha256) {
-      throw new BenchmarkProtocolError('ARTIFACT_CONTENT_MISMATCH', 'Artifact 内容完整性校验失败', 409)
-    }
-    return new Response(new Blob([bytes]), {
-      status: 200,
-      headers: {
-        'content-type': artifact.mediaType,
-        'content-length': String(bytes.byteLength),
-        'content-disposition': `attachment; filename="${artifact.name}"`,
-        etag: `"${artifact.sha256}"`,
-        'cache-control': 'private, no-store',
-      },
+      return coreBenchmarkArtifactResponse(artifact)
     })
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/artifacts/content')

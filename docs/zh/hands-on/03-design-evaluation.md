@@ -292,6 +292,6 @@
 
 ## 二、延伸阅读
 
-- [实验](../../how-to/evaluation/experiments.md)——实验向导各步骤的完整说明
-- [评测数据集](../../how-to/evaluation/datasets.md) / [评估器](../../how-to/evaluation/evaluators.md)
+- [实验](../how-to/evaluation/experiments.md)——实验向导各步骤的完整说明
+- [评测数据集](../how-to/evaluation/datasets.md) / [评估器](../how-to/evaluation/evaluators.md)
 

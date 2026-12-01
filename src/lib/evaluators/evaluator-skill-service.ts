@@ -17,9 +17,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { db } from '@/lib/storage/prisma';
-import { prismaRaw } from '@/lib/storage/prisma';
-import { getAssetVersion } from '@/lib/evaluation-assets/store';
-import type { AssetQueries } from '@/lib/evaluation-assets/types';
 import { readUserCustomEvaluators } from '@/server/user_evaluators_storage';
 import { resolveVersionStorageRoot } from '@/lib/engine/skill-opt/version-snapshot';
 import type { EvaluatorCard } from './custom-evaluator-model';
@@ -129,7 +126,7 @@ export async function freezeCustomEvaluators(user: string, ids: string[], refs: 
     const current = await readUserCustomEvaluators(user) as EvaluatorCard[];
     const store = new EvaluatorSkillStore();
     for (const id of customIds) {
-      const version = refs[id] ? await getAssetVersion(prismaRaw as unknown as AssetQueries, { user, versionId: refs[id], kind: 'evaluator', businessId: id }) : null;
+      const version = refs[id] ? (await (await import('@/lib/evaluation-assets/service')).assetVersionView(user,'evaluator',id,refs[id])).selectedVersion : null;
       const card = version ? version.content as unknown as EvaluatorCard : current.find(c => c.id === id);
       if (!card) throw new EvaluatorSkillError(`评估器 ${id} 不存在`);
       if (card.id !== id) throw new EvaluatorSkillError('评估器冻结版本不匹配');

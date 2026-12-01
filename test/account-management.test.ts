@@ -15,28 +15,27 @@
  */
 
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import os from 'node:os';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
+import {startIsolatedControlCore} from './helpers/isolated-control-core';
+import {createWebAccount,readWebAccount,writeWebPassword} from '@/lib/storage-core/web-accounts';
+import {withCoreControlRequest} from '@/lib/storage-core/control-context';
+import {hashCorePassword} from '@/lib/auth/password';
 
-const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-accounts-'));
-process.env.AGENT_INSIGHT_HOME = testHome;
-const testDbPath = path.join(testHome, 'witty_insight.db');
-fs.closeSync(fs.openSync(testDbPath, 'w'));
-process.env.DATABASE_URL = 'file:' + testDbPath;
-execFileSync(
-  process.execPath,
-  [path.resolve(__dirname, '../node_modules/prisma/build/index.js'), 'db', 'push', '--skip-generate'],
-  { cwd: path.resolve(__dirname, '..'), env: process.env, stdio: 'ignore' },
-);
+let fixture:Awaited<ReturnType<typeof startIsolatedControlCore>>;
+let adminRequest:Request;
+async function seed(username:string,password?:string,temporary=false){
+  const account=await createWebAccount('admin',username,undefined,adminRequest);
+  if(password)await writeWebPassword('admin',account,await hashCorePassword(password),temporary,adminRequest);
+  return account.apiKey;
+}
 
 const suffix = `${Date.now()}-${process.pid}`;
-const adminName = `account-admin-${suffix}`;
+const adminName = 'admin';
 const userName = `account-user-${suffix}`;
-const adminKey = `wi_admin_${suffix}`;
-const userKey = `wi_user_${suffix}`;
+let adminKey:string;
+let userKey:string;
 const adminPassword = 'AdminPassword123';
 const userPassword = 'UserPassword123';
 
@@ -52,7 +51,6 @@ let routes: {
 };
 let prisma: typeof import('@/lib/storage/prisma').prisma;
 let db: typeof import('@/lib/storage/prisma').db;
-let hashPassword: typeof import('@/lib/auth/password').hashPassword;
 let verifyPassword: typeof import('@/lib/auth/password').verifyPassword;
 let resetLoginRateLimits: typeof import('@/lib/auth/login-rate-limit').resetLoginRateLimits;
 let validateAccountUsername: typeof import('@/lib/auth/local-user').validateAccountUsername;
@@ -130,40 +128,22 @@ test.before(async () => {
   };
   prisma = prismaModule.prisma;
   db = prismaModule.db;
-  hashPassword = passwordModule.hashPassword;
   verifyPassword = passwordModule.verifyPassword;
   resetLoginRateLimits = rateLimitModule.resetLoginRateLimits;
   validateAccountUsername = localUserModule.validateAccountUsername;
   normalizeAccountUsername = localUserModule.normalizeAccountUsername;
 
-  await prisma.user.create({
-    data: {
-      username: adminName,
-      apiKey: adminKey,
-      passwordHash: await hashPassword(adminPassword),
-      passwordUpdatedAt: new Date(),
-    },
-  });
-  await prisma.user.create({
-    data: {
-      username: userName,
-      apiKey: userKey,
-      passwordHash: await hashPassword(userPassword),
-      passwordUpdatedAt: new Date(),
-    },
-  });
+  fixture=await startIsolatedControlCore(['admin']);
+  adminKey=(await createWebAccount('bootstrap',adminName,await hashCorePassword(adminPassword))).apiKey;
+  adminRequest=requestWithKey('http://localhost/api/admin/accounts',adminKey);
+  userKey=await seed(userName,userPassword);
 });
 
 test.after(async () => {
   if (previousAdmins === undefined) delete process.env.AGENT_INSIGHT_ADMIN_USERS;
   else process.env.AGENT_INSIGHT_ADMIN_USERS = previousAdmins;
 
-  await prisma.user.deleteMany({ where: { username: { in: [adminName, userName] } } });
-  for (const prefix of ['created-', 'batch-', 'reset-', 'deleted-', 'change-', 'setup-', 'legacy-']) {
-    await prisma.user.deleteMany({ where: { username: { startsWith: prefix } } });
-  }
-  await prisma.$disconnect();
-  fs.rmSync(testHome, { recursive: true, force: true });
+  await fixture?.dispose();
 });
 
 test.beforeEach(() => {
@@ -203,7 +183,7 @@ test('新建账号使用随机一次性激活凭据，首次登录只发改密�
   assert.ok(body.initialPassword.length >= 8);
   assert.notEqual(body.initialPassword, username);
 
-  const created = await prisma.user.findUnique({ where: { username } });
+  const created = await readWebAccount(username);
   assert.equal(await verifyPassword(body.initialPassword, created?.passwordHash), true);
   assert.equal(await verifyPassword(username, created?.passwordHash), false);
   assert.equal(created?.mustChangePassword, true);
@@ -239,7 +219,7 @@ test('改密凭据只能设置新密码，设置完成后才返回正式 API Key
   const loginResponse = await routes.login(loginBody(username, initialPassword));
   const { passwordSetupToken } = await loginResponse.json();
   assert.ok(passwordSetupToken);
-  const created = await prisma.user.findUnique({ where: { username } });
+  const created = await readWebAccount(username);
   assert.ok(created?.apiKey);
 
   // 改密凭据不能访问业务或管理接口。
@@ -294,12 +274,10 @@ test('批量导入创建账号并返回一次性激活凭据，跳过重复与�
     assert.ok(entry.initialPassword.length >= 8);
   }
 
-  const created = await prisma.user.findMany({
-    where: { username: { in: [batchUser, batchSecond] } },
-    orderBy: { username: 'asc' },
-  });
-  assert.equal(created.length, 2);
-  for (const row of created) {
+  const created=await Promise.all([batchUser,batchSecond].map(readWebAccount));
+  assert.equal(created.length,2);
+  for(const row of created){
+    assert.ok(row);
     const credential = body.created.find((entry: any) => entry.username === row.username);
     assert.equal(await verifyPassword(credential.initialPassword, row.passwordHash), true);
     assert.equal(row.mustChangePassword, true);
@@ -353,13 +331,9 @@ test('新建账号拒绝内部空白与控制字符', async () => {
 
 test('历史混合大小写账号可按归一化用户名查找', async () => {
   const mixed = `Legacy-Case-${suffix}`;
-  await prisma.user.create({ data: { username: mixed, apiKey: `wi_${suffix}_case` } });
-  try {
-    assert.equal((await db.findUserByUsername(mixed))?.username, mixed);
-    assert.equal((await db.findUserByUsername(mixed.toLowerCase()))?.username, mixed);
-  } finally {
-    await prisma.user.deleteMany({ where: { username: mixed } });
-  }
+  await seed(mixed);
+  assert.equal((await readWebAccount(mixed))?.username,mixed);
+  assert.equal((await readWebAccount(mixed.toLowerCase()))?.username,mixed);
 });
 
 test('创建管理员白名单中的账号需要先确认', async () => {
@@ -387,18 +361,10 @@ test('创建管理员白名单中的账号需要先确认', async () => {
 
 test('重置密码直接设置新密码，旧密码立即失效，登录只发改密凭据', async () => {
   const resetUser = `reset-${suffix}`;
-  const resetKey = `wi_reset_${suffix}`;
   const oldPassword = 'ResetPassword123';
   const newPassword = 'ResetPassword456';
   const finalPassword = 'ResetPassword789';
-  await prisma.user.create({
-    data: {
-      username: resetUser,
-      apiKey: resetKey,
-      passwordHash: await hashPassword(oldPassword),
-      passwordUpdatedAt: new Date(),
-    },
-  });
+  const resetKey=await seed(resetUser,oldPassword);
 
   const resetRequest = (password: string) => routes.reset(
     requestWithKey(`http://localhost/api/admin/accounts/${encodeURIComponent(resetUser)}/reset-password`, adminKey, {
@@ -416,7 +382,7 @@ test('重置密码直接设置新密码，旧密码立即失效，登录只发�
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { username: resetUser });
 
-  const resetRow = await prisma.user.findUnique({ where: { username: resetUser } });
+  const resetRow = await readWebAccount(resetUser);
   assert.equal(await verifyPassword(newPassword, resetRow?.passwordHash), true);
   assert.equal(await verifyPassword(oldPassword, resetRow?.passwordHash), false);
   assert.equal(resetRow?.mustChangePassword, true);
@@ -443,19 +409,10 @@ test('重置密码直接设置新密码，旧密码立即失效，登录只发�
 
 test('管理员重置密码后，重置前签发的改密凭据立即失效', async () => {
   const staleUser = `reset-stale-${suffix}`;
-  const staleKey = `wi_reset_stale_${suffix}`;
   const oldPassword = 'StaleResetOld123';
   const resetPassword = 'StaleResetNew456';
   const attackerPassword = 'AttackerChosen789';
-  await prisma.user.create({
-    data: {
-      username: staleUser,
-      apiKey: staleKey,
-      passwordHash: await hashPassword(oldPassword),
-      passwordUpdatedAt: new Date(Date.now() - 60_000),
-      mustChangePassword: true,
-    },
-  });
+  await seed(staleUser,oldPassword,true);
 
   // 重置前用它自己的临时密码登录，拿到一个尚未过期的改密凭据。
   const loginResponse = await login(staleUser, oldPassword);
@@ -485,7 +442,7 @@ test('管理员重置密码后，重置前签发的改密凭据立即失效', as
   );
   assert.equal(staleSession.status, 401);
 
-  const row = await prisma.user.findUnique({ where: { username: staleUser } });
+  const row = await readWebAccount(staleUser);
   assert.equal(await verifyPassword(resetPassword, row?.passwordHash), true);
   assert.equal(await verifyPassword(attackerPassword, row?.passwordHash), false);
 
@@ -500,10 +457,7 @@ test('管理员重置密码后，重置前签发的改密凭据立即失效', as
 
 test('停用账号仅管理员可用，且不能停用当前登录账号', async () => {
   const target = `deleted-${suffix}`;
-  const oldKey = `wi_deleted_${suffix}`;
-  await prisma.user.create({
-    data: { username: target, apiKey: oldKey },
-  });
+  const oldKey=await seed(target);
 
   const remove = (apiKey: string, username: string) => routes.remove(
     requestWithKey(`http://localhost/api/admin/accounts/${encodeURIComponent(username)}`, apiKey, {
@@ -528,10 +482,10 @@ test('停用账号仅管理员可用，且不能停用当前登录账号', async
   assert.equal(body.disabled, true);
   assert.ok(body.disabledAt);
 
-  const row = await prisma.user.findUnique({ where: { username: target } });
+  const row = await readWebAccount(target);
   assert.ok(row);
   assert.ok(row?.disabledAt);
-  assert.notEqual(row?.apiKey, oldKey);
+  assert.equal((await routes.session(requestWithKey('http://localhost/api/auth/session',oldKey))).status,401);
   assert.equal(await db.findUserByApiKey(oldKey), null);
 
   assert.equal((await login(target, undefined)).status, 401);
@@ -549,47 +503,56 @@ test('停用账号保留用户名与历史业务数据，历史归属不变', as
   const target = `deleted-data-${suffix}`;
   const taskId = `task-${suffix}`;
   const skillName = `skill-${suffix}`;
-  await prisma.user.create({ data: { username: target, apiKey: `wi_${suffix}_data` } });
-  await prisma.session.create({ data: { taskId, user: target } });
-  await prisma.skill.create({ data: { name: skillName, user: target } });
+  const key=await seed(target);
+  const historyRequest=requestWithKey('http://localhost/internal',key);
+  await withCoreControlRequest(historyRequest,()=>prisma.skill.create({data:{name:skillName,user:target}}));
+  const inspect=(action:string)=>execFileSync('python3',['-c',`
+import json,sys
+from services.storage.control import SQLiteControlStore
+from services.storage.observations import ObservationIngest
+from services.storage.collector_public import CollectorPublic
+from services.storage.tests.test_trace_analytics import AnalyticsFacts
+db,action,user,task=sys.argv[1:];core=SQLiteControlStore(db)
+public=CollectorPublic(core,ObservationIngest(core,AnalyticsFacts()))
+with core.read_transaction() as con:
+    principal=con.execute('select principal_id from iam_principals where normalized_login_name=?',(user,)).fetchone()[0]
+    ws=con.execute('select workspace_id from iam_workspace_bindings where owner_principal_id=?',(principal,)).fetchone()[0]
+if action=='seed':
+    token=sys.stdin.read()
+    public.mutate_session(token,ws,dict(operation_key='create',task_id=task,legacy_username=user,mode='create',changes={}))
+with core.read_transaction() as con:
+    route=public._route(con,ws,task);assert route
+    _,_,state=public.sources._state(con,ws,route['trace_id'])
+    session=public.sources._load(state['session_ref'])
+    assert session['taskId']==task and session['user']==user
+    skill=con.execute("select record_id,payload_hash from platform_control_records where kind='skill' and owner_principal_id=? and state='active'",(principal,)).fetchall()
+    assert len(skill)==1
+    print(json.dumps([session,[list(r) for r in skill]],sort_keys=True))
+`,path.join(fixture.root,'control.db'),action,target,taskId],{input:action==='seed'?key:'',encoding:'utf8'});
+  const before=inspect('seed');
+  const response = await routes.remove(
+    requestWithKey(`http://localhost/api/admin/accounts/${encodeURIComponent(target)}`, adminKey, {
+      method: 'DELETE',
+    }),
+    { params: Promise.resolve({ username: target }) },
+  );
+  assert.equal(response.status, 200);
+  const row = await readWebAccount(target);
+  assert.ok(row?.disabledAt);
+  assert.equal(inspect('verify'),before);
 
-  try {
-    const response = await routes.remove(
-      requestWithKey(`http://localhost/api/admin/accounts/${encodeURIComponent(target)}`, adminKey, {
-        method: 'DELETE',
-      }),
-      { params: Promise.resolve({ username: target }) },
-    );
-    assert.equal(response.status, 200);
-    const row = await prisma.user.findUnique({ where: { username: target } });
-    assert.ok(row?.disabledAt);
-    assert.equal(await prisma.session.count({ where: { taskId, user: target } }), 1);
-    assert.equal(await prisma.skill.count({ where: { name: skillName, user: target } }), 1);
-
-    const recreate = await routes.create(requestWithKey('http://localhost/api/admin/accounts', adminKey, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: target }),
-    }));
-    assert.equal(recreate.status, 409);
-  } finally {
-    await prisma.session.deleteMany({ where: { taskId } });
-    await prisma.skill.deleteMany({ where: { name: skillName } });
-  }
+  const recreate = await routes.create(requestWithKey('http://localhost/api/admin/accounts', adminKey, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: target }),
+  }));
+  assert.equal(recreate.status, 409);
 });
 
 test('修改密码需要原密码且 API Key 保持不变', async () => {
   const changeUser = `change-${suffix}`;
-  const changeKey = `wi_change_${suffix}`;
   const changePassword = 'ChangePassword123';
-  await prisma.user.create({
-    data: {
-      username: changeUser,
-      apiKey: changeKey,
-      passwordHash: await hashPassword(changePassword),
-      passwordUpdatedAt: new Date(),
-    },
-  });
+  const changeKey=await seed(changeUser,changePassword);
 
   const wrong = await routes.changePassword(requestWithKey('http://localhost/api/auth/password', changeKey, {
     method: 'POST',
@@ -618,13 +581,7 @@ test('修改密码需要原密码且 API Key 保持不变', async () => {
 
 test('未设置密码的存量账号仅凭用户名不能登录，凭已有 Key 设密后才拿到正式 Key', async () => {
   const setupUser = `setup-${suffix}`;
-  const setupKey = `wi_setup_${suffix}`;
-  await prisma.user.create({
-    data: {
-      username: setupUser,
-      apiKey: setupKey,
-    },
-  });
+  const setupKey=await seed(setupUser);
 
   // 仅凭用户名不再换取正式 API Key。
   const usernameOnly = await login(setupUser);
@@ -650,7 +607,7 @@ test('未设置密码的存量账号仅凭用户名不能登录，凭已有 Key 
   const changedBody = await response.json();
   assert.equal(changedBody.apiKey, setupKey);
 
-  const row = await prisma.user.findUnique({ where: { username: setupUser } });
+  const row = await readWebAccount(setupUser);
   assert.equal(await verifyPassword('SetupPassword123', row?.passwordHash), true);
   assert.equal(row?.mustChangePassword, false);
   // 既有 Key 不变，Agent 上报不受影响。
@@ -663,10 +620,7 @@ test('未设置密码的存量账号仅凭用户名不能登录，凭已有 Key 
 
 test('未设置密码的账号恢复会话时仍要求设置密码', async () => {
   const sessionUser = `setup-session-${suffix}`;
-  const sessionKey = `wi_setup_session_${suffix}`;
-  await prisma.user.create({
-    data: { username: sessionUser, apiKey: sessionKey },
-  });
+  const sessionKey=await seed(sessionUser);
 
   const response = await routes.session(
     requestWithKey('http://localhost/api/auth/session', sessionKey),

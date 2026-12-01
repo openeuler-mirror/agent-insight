@@ -15,11 +15,11 @@
  */
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/storage/prisma';
+import { readWebAccount, writeWebPassword } from '@/lib/storage-core/web-accounts';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
 import { resolveAdminUser } from '@/lib/auth/admin';
 import { normalizeAccountUsername } from '@/lib/auth/local-user';
-import { hashPassword, validatePasswordPolicy } from '@/lib/auth/password';
+import { hashCorePassword, validatePasswordPolicy } from '@/lib/auth/password';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
@@ -41,7 +41,7 @@ export async function POST(
 
     const { username: rawUsername } = await params;
     const username = normalizeAccountUsername(rawUsername);
-    const user = username ? await db.findUserByUsername(username) : null;
+    const user = username ? await readWebAccount(username) : null;
     if (!user) {
         return NextResponse.json({ error: 'Account not found' }, { status: 404 });
     }
@@ -60,12 +60,7 @@ export async function POST(
         return NextResponse.json({ error: policyError }, { status: 400, headers: NO_STORE });
     }
 
-    await db.updateUserPassword(username, {
-        passwordHash: await hashPassword(password),
-        passwordUpdatedAt: new Date(),
-        // 管理员知道新密码，用户下次登录后仍需自行修改。
-        mustChangePassword: true,
-    });
+    await writeWebPassword('admin', user, await hashCorePassword(password), true, request);
 
     return NextResponse.json({ username }, { headers: NO_STORE });
 }

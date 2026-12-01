@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -67,7 +68,7 @@ async function main() {
     ])
     const updated = []
     for (const plan of plans) {
-      const changed = await prisma.$transaction(async tx => {
+      const changed = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         let agentId: string | undefined
         for (const identity of extractObservedAgentRegistrations(plan.interactions, plan.agentName)) {
           const existing = await tx.registeredAgent.findFirst({ where: {

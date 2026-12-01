@@ -21,6 +21,9 @@ import path from 'node:path'
 import { loadProjectConfig } from '../../packages/project-config/index.cjs'
 import { loadAgentInsightEnv, resolveAgentInsightDataPath } from '../../src/lib/env'
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from '../../src/lib/benchmark/dataset-ownership'
+import { benchmarkCoreRpc, usesCoreBenchmark } from '../../src/lib/benchmark/core-store'
+import { configuredCoreBackgroundActorForUser } from '../../src/lib/storage-core/compat'
+import { withCoreConfiguredExperiments } from '../../src/lib/storage-core/experiments'
 import { runtimePackageRoot } from '../../src/lib/runtime/package-root'
 
 function optionalString(entry: Record<string, unknown>, key: string): string | undefined {
@@ -48,7 +51,7 @@ async function main() {
     import('../../src/lib/storage/prisma'),
   ])
 
-  try {
+  const importDatasets = async () => {
     for (const [index, value] of datasets.entries()) {
       let label = `benchmarks.datasets[${index}]`
       let exportDir: string | undefined
@@ -67,10 +70,13 @@ async function main() {
         if (!name) throw new Error('无法从 source 推导数据集名称，请配置 name')
         label = name
 
-        const existing = await prisma.benchmarkDataset.findUnique({
-          where: { user_name: { user: SYSTEM_BENCHMARK_DATASET_OWNER, name } },
-          select: { adapterKey: true, status: true, sourceJson: true },
-        })
+        const existing = usesCoreBenchmark()
+          ? (await benchmarkCoreRpc<Array<{ name: string; adapterKey: string; status: string; sourceJson: string }>>('dataset_list'))
+            .find(dataset => dataset.name === name)
+          : await prisma.benchmarkDataset.findUnique({
+              where: { user_name: { user: SYSTEM_BENCHMARK_DATASET_OWNER, name } },
+              select: { adapterKey: true, status: true, sourceJson: true },
+            })
         if (existing) {
           if (existing.adapterKey === 'harbor' && existing.status === 'archived') {
             console.log(`[Harbor 自动导入] ${name} 已归档，跳过。`)
@@ -116,8 +122,12 @@ async function main() {
         if (exportDir) await fs.rm(exportDir, { recursive: true, force: true })
       }
     }
-  } finally {
-    await prisma.$disconnect()
+  }
+  if (usesCoreBenchmark()) {
+    const actor = await configuredCoreBackgroundActorForUser(SYSTEM_BENCHMARK_DATASET_OWNER)
+    await withCoreConfiguredExperiments(actor, importDatasets)
+  } else {
+    try { await importDatasets() } finally { await prisma.$disconnect() }
   }
 }
 

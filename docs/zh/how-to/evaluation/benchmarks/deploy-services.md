@@ -11,6 +11,8 @@ changefreq: monthly
 
 ## 1. 启动平台
 
+先完成 Storage Core 部署和数据库就绪检查。源码部署按同一平台配置启动 Web 与 Core。 [Storage Core 部署](../../platform/storage-core.md#配置数据库并一键安装)
+
 在**平台主机**准备 Python 3.11 或以上版本和持久化数据目录。使用 Harbor Hub 题集时，还需安装 Harbor CLI，确认平台账号能运行 `harbor --version` 并访问 Hub。源码部署请先安装仓库依赖，再从仓库根目录启动平台。[源码安装说明](../../../../../README.md)
 
 ```sh
@@ -20,6 +22,8 @@ bash scripts/start.sh
 打开平台页面并登录。默认端口为 `3000`；要长期更换端口，在 `~/.agent-insight/.env`（自定义安装目录时为 `$AGENT_INSIGHT_HOME/.env`）设置 `AGENT_INSIGHT_PORT` 后重新启动。
 
 ## 2. 确认题集已导入
+
+管理员在 Storage Core 私有身份映射中，将 `__agent_insight_system__` 对应到目标题集工作区的部署账号，并确认该账号有 `read`、`write` 和 `publish` 权限。启动时按题集配置导入，工作区成员可在「评测数据集」选择已发布的题集。 [身份映射配置](../../platform/storage-core.md)
 
 在「评测数据集」打开目标题集，核对题数，并搜索准备验收的任务标识。默认题集是 SWE-bench Verified。若要使用本地 Task 目录或调整 Hub 来源，按相应指南配置。[本地 Task 导入](onboard-custom-benchmark.md) · [SWE-bench Verified 配置](deploy-swe-bench.md)
 

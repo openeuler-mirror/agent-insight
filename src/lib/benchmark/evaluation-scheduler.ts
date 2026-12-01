@@ -1,150 +1,519 @@
-// Copyright (c) 2026 Huawei Technologies Co., Ltd.
-// SPDX-License-Identifier: Apache-2.0
-import type { Prisma } from '@prisma/client'
-import { createHash, randomUUID } from 'node:crypto'
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import { prisma } from '@/lib/storage/prisma'
-import { resolveAgentInsightDataPath } from '@/lib/env'
-import { loadProjectConfig } from '../../../packages/project-config/index.cjs'
-import { runtimePackageRoot } from '@/lib/runtime/package-root'
+import {isStorageCoreEnabled} from '@/lib/storage-core/mode'
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { platformBenchmarkConfig } from './project-config'
-import { harborCommand } from './harbor-command'
-import { benchmarkArtifactAbsolutePath } from './evaluation-preparation-service'
-import { scheduleBenchmarkEvaluationContinuation } from './evaluation-continuation-service'
+import type { Prisma } from '@prisma/client'
+import { prisma } from '@/lib/storage/prisma'
+import { refreshBenchmarkImagePreparation } from './image-preparation'
 
-const running = new Map<string, AbortController>()
-function evaluatorConfig() {
-  return loadProjectConfig('evaluator', { root: runtimePackageRoot() })
+import {
+  defaultEvaluatorTargetResolver,
+  type EvaluatorTargetResolver,
+} from './evaluator-target'
+import {
+  resumeBenchmarkEvaluationContinuations,
+  scheduleBenchmarkEvaluationContinuation,
+} from './evaluation-continuation-service'
+
+type DispatchFetch = typeof fetch
+let dispatchFetch: DispatchFetch = fetch
+let targetResolver: EvaluatorTargetResolver = defaultEvaluatorTargetResolver
+const healthCache = new Map<string, number>()
+const capacityCache = new Map<string, number>()
+const EVALUATION_WATCHDOG_INTERVAL_MS = 30_000
+const EVALUATION_WATCHDOG_GRACE_MS = 90_000
+const EVALUATION_STALL_TIMEOUT_MS = 5 * 60_000
+const WATCHED_EVALUATION_STATUSES = [
+  'queued',
+  'dispatch_unknown',
+  'running_evaluator',
+  'normalizing',
+] as const
+const DISPATCH_ACTIVE_EVALUATION_STATUSES = [
+  'queued',
+  'dispatch_unknown',
+  'running_evaluator',
+] as const
+const POST_HARNESS_STAGES = new Set([
+  'collecting_evidence',
+  'uploading_evidence',
+  'cleaning',
+])
+let evaluationWatchdogTimer: ReturnType<typeof setInterval> | null = null
+let evaluationWatchdogSweep: Promise<number> | null = null
+
+export function setBenchmarkEvaluationDispatchFetchForTest(replacement?: DispatchFetch): void {
+  dispatchFetch = replacement || fetch
+  healthCache.clear()
+  capacityCache.clear()
 }
 
-export function cancelHarborEvaluation(id: string) {
-  const controller = running.get(id)
-  controller?.abort()
-  return !controller
+export function setEvaluatorTargetResolverForTest(replacement?: EvaluatorTargetResolver): void {
+  targetResolver = replacement || defaultEvaluatorTargetResolver
+  healthCache.clear()
+  capacityCache.clear()
 }
 
-type EvaluationFailure = { code: string; message: string }
-type TrialGrade = { rewards: Record<string, number> } | { failure: EvaluationFailure }
-
-async function persistTrialResult(id: string, grade: TrialGrade) {
-  const failure = 'failure' in grade ? grade.failure : undefined
-  const error = failure?.message || null
-  const rewards = 'rewards' in grade ? grade.rewards : {}
-  const value = rewards.reward
-  const score = typeof value === 'number' && value >= 0 && value <= 1 ? value * 100 : null
-  const verdict = value === 1 ? 'pass' : value === 0 ? 'fail' : null
-  const summary = error || JSON.stringify(rewards)
-  const status = failure ? 'failed' : 'done'
-  const primaryMetric = typeof value === 'number' ? { key: 'reward', aggregation: 'mean', value } : null
-  const normalized = { status, score, verdict, summary, primaryMetric, nativeMetrics: rewards, evidence: {}, points: [] }
-  const evaluation = await prisma.benchmarkEvaluation.findUniqueOrThrow({ where: { id }, include: { caseRun: true } })
-  const evidence: Prisma.BenchmarkEvaluationArtifactCreateManyInput[] = []
-  if (!failure || failure.code === 'VERIFIER_DEPENDENCY_TIMEOUT') {
-    const root = path.join('harbor', 'runs', evaluation.caseRunId, 'received', 'submission', 'verifier')
-    const entries = await fs.readdir(resolveAgentInsightDataPath(root), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
+function scheduleDispatch(evaluationId: string, delayMs: number): void {
+  const timer = setTimeout(() => {
+    void dispatchBenchmarkEvaluation(evaluationId).catch((error) => {
+      console.error('[benchmark/evaluation-scheduler] delayed dispatch failed', error)
     })
-    for (const entry of entries) {
-      if (!entry.isFile() || (failure && entry.name !== 'test-stdout.txt')) continue
-      const file = path.join(root, entry.name)
-      const bytes = await fs.readFile(resolveAgentInsightDataPath(file))
-      evidence.push({ id: randomUUID(), evaluationId: id, name: entry.name, kind: 'verifier', storagePath: file,
-        sizeBytes: bytes.length, sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
-        mediaType: entry.name.endsWith('.json') ? 'application/json' : 'text/plain' })
+  }, delayMs)
+  timer.unref?.()
+}
+
+async function responseBody(response: Response): Promise<{
+  text: string
+  value: Record<string, unknown>
+}> {
+  const text = (await response.text()).slice(0, 64 * 1024)
+  try {
+    return { text, value: text ? JSON.parse(text) as Record<string, unknown> : {} }
+  } catch {
+    return { text, value: {} }
+  }
+}
+
+function responseErrorCode(value: Record<string, unknown>): string {
+  return typeof value.error === 'object' && value.error
+    ? String((value.error as Record<string, unknown>).code || '')
+    : ''
+}
+
+function parseJsonRecord(value: string | null): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function evaluationTimeout(input: {
+  status: string
+  timeoutSeconds: number
+  progressJson: string | null
+  failureCode?: string | null
+  lastProgressAt: Date | null
+  startedAt: Date | null
+  createdAt: Date
+  updatedAt: Date
+}, now: Date, graceMs: number): { code: string; message: string } | null {
+  if (input.status === 'dispatch_unknown') return null
+  if (input.status === 'queued' && (!input.failureCode || ['SERVICE_BUSY', 'EVALUATION_QUOTA_WAIT', 'IMAGE_POOL_SPACE_LOW', 'IMAGE_POOL_PREPARING', 'EVALUATOR_ASSETS_PREPARING', 'EVALUATOR_ASSETS_DOWNLOADING', 'EVALUATOR_ASSETS_VERIFYING'].includes(input.failureCode))) return null
+  const progress = parseJsonRecord(input.progressJson)
+  const stage = typeof progress.stage === 'string' ? progress.stage : ''
+  let deadline: Date
+  let code: string
+  let message: string
+
+  if (input.status === 'normalizing') {
+    deadline = new Date((input.lastProgressAt || input.updatedAt).getTime() + EVALUATION_STALL_TIMEOUT_MS)
+    code = 'EVALUATION_NORMALIZATION_TIMEOUT'
+    message = '评测结果归一化超过 300 秒无进度，平台已自动结束任务'
+  } else if (input.status === 'queued' || input.status === 'dispatch_unknown') {
+    deadline = new Date(input.createdAt.getTime() + EVALUATION_STALL_TIMEOUT_MS)
+    code = 'EVALUATION_DISPATCH_TIMEOUT'
+    message = '评测任务下发超过 300 秒仍未被确认，平台已自动结束任务'
+  } else if (POST_HARNESS_STAGES.has(stage)) {
+    deadline = new Date((input.lastProgressAt || input.updatedAt).getTime() + EVALUATION_STALL_TIMEOUT_MS)
+    code = 'EVALUATION_POST_PROCESS_TIMEOUT'
+    message = '评测结果收集、上传或清理超过 300 秒无进度，平台已自动结束任务'
+  } else {
+    const timeoutMs = Math.max(1, input.timeoutSeconds) * 1_000 + graceMs
+    deadline = new Date((input.startedAt || input.createdAt).getTime() + timeoutMs)
+    code = 'EVALUATION_TIMEOUT'
+    message = `评测执行超过 ${input.timeoutSeconds} 秒且宽限期内未完成，平台已自动结束任务`
+  }
+  return deadline <= now ? { code, message } : null
+}
+
+export async function reapStaleBenchmarkEvaluations(options: {
+  now?: Date
+  graceMs?: number
+  limit?: number
+  experimentId?: string
+} = {}): Promise<number> {
+  return 0
+}
+
+export function startBenchmarkEvaluationWatchdog(
+  intervalMs = EVALUATION_WATCHDOG_INTERVAL_MS,
+): void {
+  if (isStorageCoreEnabled() || evaluationWatchdogTimer) return
+  const tick = () => {
+    if (evaluationWatchdogSweep) return
+    evaluationWatchdogSweep = reapStaleBenchmarkEvaluations()
+      .then(async (count) => {
+        await refreshBenchmarkImagePreparation().catch((error) => console.warn('[benchmark/image-pool]', error))
+        await resumeBenchmarkEvaluationContinuations()
+        await resumeBenchmarkEvaluationDispatchesAtStartup()
+        if (count > 0) console.warn(`[benchmark/evaluation-watchdog] 回收超时评测任务: ${count} 条`)
+        return count
+      })
+      .catch((error) => {
+        console.error('[benchmark/evaluation-watchdog] sweep failed', error)
+        return 0
+      })
+      .finally(() => {
+        evaluationWatchdogSweep = null
+      })
+  }
+  evaluationWatchdogTimer = setInterval(tick, Math.max(1_000, intervalMs))
+  evaluationWatchdogTimer.unref?.()
+}
+
+async function markPending(evaluationId: string, input: {
+  attemptNo: number
+  status?: number
+  responseJson?: string
+  code: string
+  message: string
+  delayMs: number
+}): Promise<boolean> {
+  const nextAttemptAt = new Date(Date.now() + input.delayMs)
+  const transitioned = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const evaluation = await tx.benchmarkEvaluation.updateMany({
+      where: {
+        id: evaluationId,
+        status: { in: [...DISPATCH_ACTIVE_EVALUATION_STATUSES] },
+        completionDigest: null,
+      },
+      data: { status: 'queued', progressJson: JSON.stringify({ stage: 'waiting_resources' }), failureCode: input.code, failureMessage: input.message },
+    })
+    if (evaluation.count !== 1) return false
+    const outbox = await tx.benchmarkEvaluationDispatchOutbox.updateMany({
+      where: { evaluationId, status: 'sending', attemptCount: input.attemptNo },
+      data: {
+        status: 'pending',
+        leasedUntil: null,
+        httpStatus: input.status,
+        responseJson: input.responseJson,
+        errorCode: input.code,
+        errorMessage: input.message,
+        nextAttemptAt,
+      },
+    })
+    if (outbox.count !== 1) {
+      throw new BenchmarkProtocolError('EVALUATION_DISPATCH_OWNERSHIP_LOST', '评测下发租约已失效', 409)
+    }
+    return true
+  }).catch((error: unknown) => {
+    if (error instanceof BenchmarkProtocolError && error.code === 'EVALUATION_DISPATCH_OWNERSHIP_LOST') {
+      return false
+    }
+    throw error
+  })
+  if (!transitioned) return false
+  scheduleDispatch(evaluationId, input.delayMs)
+  return true
+}
+
+async function markFailed(evaluationId: string, input: {
+  attemptNo: number
+  status?: number
+  responseJson?: string
+  code: string
+  message: string
+}): Promise<boolean> {
+  const transitioned = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const evaluation = await tx.benchmarkEvaluation.findUnique({
+      where: { id: evaluationId },
+      include: { caseRun: { select: { id: true, experimentId: true, experimentCaseId: true } } },
+    })
+    if (
+      !evaluation
+      || !DISPATCH_ACTIVE_EVALUATION_STATUSES.includes(
+        evaluation.status as typeof DISPATCH_ACTIVE_EVALUATION_STATUSES[number],
+      )
+      || evaluation.completionDigest
+    ) {
+      return null
+    }
+    const updatedEvaluation = await tx.benchmarkEvaluation.updateMany({
+      where: {
+        id: evaluationId,
+        status: evaluation.status,
+        completionDigest: null,
+      },
+      data: {
+        status: 'dispatch_failed',
+        failureCode: input.code,
+        failureMessage: input.message,
+        finishedAt: new Date(),
+        continuationStatus: 'pending',
+        continuationTriedAt: null,
+        continuationError: null,
+      },
+    })
+    if (updatedEvaluation.count !== 1) return null
+    const outbox = await tx.benchmarkEvaluationDispatchOutbox.updateMany({
+      where: { evaluationId, status: 'sending', attemptCount: input.attemptNo },
+      data: {
+        status: 'failed',
+        leasedUntil: null,
+        httpStatus: input.status,
+        responseJson: input.responseJson,
+        errorCode: input.code,
+        errorMessage: input.message,
+      },
+    })
+    if (outbox.count !== 1) {
+      throw new BenchmarkProtocolError('EVALUATION_DISPATCH_OWNERSHIP_LOST', '评测下发租约已失效', 409)
+    }
+    await tx.benchmarkCaseRun.updateMany({
+      where: { id: evaluation.caseRun.id, status: 'submitted' },
+      data: {
+        status: 'evaluation_failed',
+        failureCode: input.code,
+        failureMessage: input.message,
+        finishedAt: new Date(),
+      },
+    })
+    await tx.experimentEvalResult.updateMany({
+      where: {
+        experimentId: evaluation.caseRun.experimentId,
+        caseId: evaluation.caseRun.experimentCaseId,
+        evaluatorId: `benchmark:${evaluation.evaluatorKey}`,
+        status: { in: ['pending', 'running'] },
+      },
+      data: { status: 'failed', errorMessage: input.message },
+    })
+    return evaluation.id
+  }).catch((error: unknown) => {
+    if (error instanceof BenchmarkProtocolError && error.code === 'EVALUATION_DISPATCH_OWNERSHIP_LOST') {
+      return null
+    }
+    throw error
+  })
+  if (!transitioned) return false
+  scheduleBenchmarkEvaluationContinuation(transitioned)
+  return true
+}
+
+async function markAccepted(evaluationId: string, attemptNo: number, input: {
+  status: number
+  responseJson: string
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const evaluation = await tx.benchmarkEvaluation.findUnique({ where: { id: evaluationId } })
+    if (!evaluation) return false
+    if (
+      !evaluation.completionDigest
+      && !DISPATCH_ACTIVE_EVALUATION_STATUSES.includes(
+        evaluation.status as typeof DISPATCH_ACTIVE_EVALUATION_STATUSES[number],
+      )
+    ) {
+      return false
+    }
+    const outbox = await tx.benchmarkEvaluationDispatchOutbox.updateMany({
+      where: { evaluationId, status: 'sending', attemptCount: attemptNo },
+      data: {
+        status: 'accepted',
+        leasedUntil: null,
+        httpStatus: input.status,
+        responseJson: input.responseJson,
+        errorCode: null,
+        errorMessage: null,
+      },
+    })
+    if (outbox.count !== 1) return false
+    if (!evaluation.completionDigest) {
+      await tx.benchmarkEvaluation.updateMany({
+        where: {
+          id: evaluationId,
+          status: { in: [...DISPATCH_ACTIVE_EVALUATION_STATUSES] },
+          completionDigest: null,
+        },
+        data: {
+          status: 'running_evaluator',
+          failureCode: null,
+          failureMessage: null,
+          startedAt: evaluation.startedAt || new Date(),
+        },
+      })
+    }
+    return true
+  })
+}
+
+async function markUnknown(
+  evaluationId: string,
+  attemptNo: number,
+  message: string,
+): Promise<'unknown' | 'accepted' | 'lost'> {
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const evaluation = await tx.benchmarkEvaluation.findUnique({ where: { id: evaluationId } })
+    if (!evaluation) return 'lost'
+    if (evaluation.completionDigest) {
+      const accepted = await tx.benchmarkEvaluationDispatchOutbox.updateMany({
+        where: { evaluationId, status: 'sending', attemptCount: attemptNo },
+        data: { status: 'accepted', leasedUntil: null },
+      })
+      return accepted.count === 1 ? 'accepted' : 'lost'
+    }
+    if (!DISPATCH_ACTIVE_EVALUATION_STATUSES.includes(
+      evaluation.status as typeof DISPATCH_ACTIVE_EVALUATION_STATUSES[number]
+    )) return 'lost'
+    const updatedEvaluation = await tx.benchmarkEvaluation.updateMany({
+      where: { id: evaluationId, status: evaluation.status, completionDigest: null },
+      data: {
+        status: 'dispatch_unknown',
+        failureCode: 'EVALUATION_DISPATCH_OUTCOME_UNKNOWN',
+        failureMessage: message,
+      },
+    })
+    if (updatedEvaluation.count !== 1) return 'lost'
+    const outbox = await tx.benchmarkEvaluationDispatchOutbox.updateMany({
+      where: { evaluationId, status: 'sending', attemptCount: attemptNo },
+      data: {
+        status: 'unknown',
+        leasedUntil: null,
+        errorCode: 'EVALUATION_DISPATCH_OUTCOME_UNKNOWN',
+        errorMessage: message,
+        nextAttemptAt: new Date(),
+      },
+    })
+    if (outbox.count !== 1) {
+      throw new BenchmarkProtocolError('EVALUATION_DISPATCH_OWNERSHIP_LOST', '评测下发租约已失效', 409)
+    }
+    return 'unknown'
+  }).catch((error: unknown) => {
+    if (error instanceof BenchmarkProtocolError && error.code === 'EVALUATION_DISPATCH_OWNERSHIP_LOST') {
+      return 'lost'
+    }
+    throw error
+  })
+}
+
+async function freezeTarget(evaluationId: string) {
+  const evaluation = await prisma.benchmarkEvaluation.findUnique({ where: { id: evaluationId } })
+  if (!evaluation) throw new BenchmarkProtocolError('EVALUATION_NOT_FOUND', '评测 Run 不存在', 404)
+  if (evaluation.evaluatorBaseUrl && evaluation.evaluatorTargetKey) {
+    const current = targetResolver.resolve(evaluation.evaluatorKey)
+    if (
+      evaluation.evaluatorTargetKey.startsWith('runtime:')
+      && (
+        current.targetKey !== evaluation.evaluatorTargetKey
+        || current.baseUrl !== evaluation.evaluatorBaseUrl
+      )
+    ) {
+      throw new BenchmarkProtocolError(
+        'EVALUATOR_TARGET_STALE',
+        '评测目标已切换；旧目标任务不能自动改用新地址',
+        409,
+      )
+    }
+    return {
+      targetKey: evaluation.evaluatorTargetKey,
+      baseUrl: evaluation.evaluatorBaseUrl,
+      evaluatorKey: evaluation.evaluatorKey,
+      benchmarkKey: evaluation.adapterKey,
+      configRevision: current.configRevision,
     }
   }
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    const claimed = await tx.benchmarkEvaluation.updateMany({ where: { id, status: 'running_evaluator' }, data: {
-      status: failure ? 'failed' : 'completed', finishedAt: new Date(), rawResultJson: JSON.stringify(failure ? { failure } : rewards),
-      normalizedResultJson: JSON.stringify(normalized), continuationStatus: 'pending',
-      failureCode: failure?.code || null, failureMessage: error,
-    } })
-    if (!claimed.count) return
-    if (evidence.length) await tx.benchmarkEvaluationArtifact.createMany({ data: evidence })
-    const { experimentId, experimentCaseId: caseId } = evaluation.caseRun
-    await tx.benchmarkCaseRun.update({ where: { id: evaluation.caseRunId }, data: {
-      status: failure ? 'evaluation_failed' : 'evaluated', failureCode: failure?.code || null, failureMessage: error, finishedAt: new Date(),
-    } })
-    const result = { status, score, verdict, summary, errorMessage: error, humanScore: null, humanReason: null, humanBy: null, humanAt: null }
-    await tx.experimentEvalResult.upsert({
-      where: { caseId_evaluatorId: { caseId, evaluatorId: 'benchmark:harbor' } },
-      create: { experimentId, caseId, evaluatorId: 'benchmark:harbor', ...result, attempts: 1 },
-      update: { ...result, attempts: { increment: 1 } },
-    })
-  })
-  scheduleBenchmarkEvaluationContinuation(id)
+  const target = targetResolver.resolve(evaluation.evaluatorKey)
+  if (target.evaluatorKey !== evaluation.evaluatorKey) {
+    throw new BenchmarkProtocolError('EVALUATOR_TARGET_MISMATCH', '评测目标与任务 Evaluator 不一致', 500)
+  }
+  await prisma.$transaction([
+    prisma.benchmarkEvaluation.updateMany({
+      where: { id: evaluationId, evaluatorBaseUrl: null },
+      data: { evaluatorTargetKey: target.targetKey, evaluatorBaseUrl: target.baseUrl },
+    }),
+    prisma.benchmarkEvaluationDispatchOutbox.update({
+      where: { evaluationId },
+      data: { destinationBaseUrl: target.baseUrl },
+    }),
+  ])
+  return { ...target, benchmarkKey: evaluation.adapterKey }
 }
 
-export async function claimHarborEvaluation(id: string): Promise<boolean> {
-  const maximum = evaluatorConfig().maxConcurrency
-  const userMaximum = platformBenchmarkConfig().scheduling.maxEvaluationConcurrencyPerUser ?? maximum
-  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    const claimed = await tx.benchmarkEvaluation.updateMany({
-      where: { id, adapterKey: 'harbor', status: 'queued' },
-      data: { status: 'running_evaluator', startedAt: new Date() },
-    })
-    if (!claimed.count) return false
-    const active = { adapterKey: 'harbor', status: 'running_evaluator' }
-    const evaluation = await tx.benchmarkEvaluation.findUniqueOrThrow({ where: { id },
-      select: { caseRun: { select: { experiment: { select: { user: true } } } } } })
-    const total = await tx.benchmarkEvaluation.count({ where: active })
-    const userCount = await tx.benchmarkEvaluation.count({ where: {
-      ...active, caseRun: { experiment: { user: evaluation.caseRun.experiment.user } },
-    } })
-    if (total <= maximum && userCount <= userMaximum) return true
-    await tx.benchmarkEvaluation.update({ where: { id }, data: { status: 'queued', startedAt: null } })
-    return false
+async function ensureHealthy(
+  baseUrl: string,
+  evaluatorKey: string,
+  benchmarkKey: string,
+  targetKey: string,
+  allowBusy = false,
+): Promise<void> {
+  const cacheKey = `${targetKey}\n${baseUrl}\n${evaluatorKey}\n${benchmarkKey}`
+  if ((healthCache.get(cacheKey) || 0) > Date.now() - 30_000) return
+  const response = await dispatchFetch(`${baseUrl}/health`, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(5_000),
   })
+  const body = await responseBody(response)
+  const evaluators = Array.isArray(body.value.evaluators) ? body.value.evaluators : []
+  const evaluator = evaluators.find((item) => {
+    if (!item || typeof item !== 'object') return false
+    const value = item as Record<string, unknown>
+    return value.key === evaluatorKey
+  })
+  const evaluatorState = evaluator && typeof evaluator === 'object'
+    ? evaluator as Record<string, unknown>
+    : null
+  const bindings = Array.isArray(evaluatorState?.bindings) ? evaluatorState.bindings : []
+  const binding = bindings.find((item) => {
+    if (!item || typeof item !== 'object') return false
+    const value = item as Record<string, unknown>
+    return value.benchmarkKey === benchmarkKey || value.benchmarkKey === '*'
+  }) as Record<string, unknown> | undefined
+  const ready = bindings.length ? binding?.ready === true : evaluatorState?.ready === true
+  const readiness = bindings.length ? binding : evaluatorState
+  const facts = readiness?.runtimeFacts as Record<string, unknown> | undefined
+  const assetCode = typeof facts?.assetErrorCode === 'string' ? facts.assetErrorCode : ''
+  if (response.ok && body.value.status === 'healthy' && !ready && /^EVALUATOR_ASSETS_[A-Z_]+$/.test(assetCode)) {
+    const retryable = ['EVALUATOR_ASSETS_PREPARING', 'EVALUATOR_ASSETS_DOWNLOADING', 'EVALUATOR_ASSETS_VERIFYING'].includes(assetCode)
+    throw new BenchmarkProtocolError(assetCode,
+      typeof readiness?.reason === 'string' ? readiness.reason.slice(0, 4000) : '评测资产未就绪',
+      retryable ? 409 : 422, retryable)
+  }
+  if (!response.ok || body.value.status !== 'healthy' || (!allowBusy && body.value.busy === true) || !ready) {
+    throw new BenchmarkProtocolError(
+      body.value.busy === true ? 'SERVICE_BUSY' : 'EVALUATOR_NOT_READY',
+      body.value.busy === true ? '评测服务当前忙' : '评测服务未就绪',
+      503,
+      true,
+    )
+  }
+  capacityCache.set(baseUrl, Number.isSafeInteger(body.value.maxConcurrency) && Number(body.value.maxConcurrency) > 0 ? Number(body.value.maxConcurrency) : 1)
+  healthCache.set(cacheKey, Date.now())
 }
+
+async function dispatchLegacyBenchmarkEvaluation(evaluationId: string): Promise<void> {
+  throw Object.assign(new Error('Typed Benchmark evaluation dispatch required'),{status:503})
+}
+
+export async function resumeBenchmarkEvaluationDispatchesAtStartup(limit = 20): Promise<number> {
+  return 0
+}
+
+export { cancelHarborEvaluation, claimHarborEvaluation } from './harbor-evaluation-scheduler'
 
 export async function dispatchBenchmarkEvaluation(id: string) {
-  if (!await claimHarborEvaluation(id)) return
-  const controller = new AbortController()
-  running.set(id, controller)
-  try {
-    const evaluation = await prisma.benchmarkEvaluation.findUniqueOrThrow({ where: { id } })
-    const request = JSON.parse(evaluation.requestJson)
-    const artifact = await prisma.benchmarkArtifact.findFirstOrThrow({ where: {
-      id: request.artifactId, runId: evaluation.caseRunId, name: 'answer.zip', sha256: request.sha256,
-    } })
-    const file = benchmarkArtifactAbsolutePath(artifact.storagePath)
-    const hash = createHash('sha256').update(await fs.readFile(file)).digest('hex')
-    if ('sha256:' + hash !== artifact.sha256) throw new Error('归档作答的摘要与原提交不一致')
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(evaluation.timeoutSeconds * 1000)])
-    const grade = await harborCommand(['receive-bundle', file, evaluation.caseRunId], signal)
-    if (grade.runId !== evaluation.caseRunId) throw new Error('客户端结果与派发 Run 不一致')
-    await persistTrialResult(id, grade.failure ? { failure: grade.failure } : { rewards: grade.rewards })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    await persistTrialResult(id, { failure: { code: 'HARBOR_RESULT_INVALID', message: message.slice(-4000) } })
-  } finally {
-    running.delete(id)
+  const evaluation = await prisma.benchmarkEvaluation.findUnique({ where: { id }, select: { adapterKey: true } })
+  if (evaluation?.adapterKey === 'harbor') {
+    const harbor = await import('./harbor-evaluation-scheduler')
+    return harbor.dispatchBenchmarkEvaluation(id)
   }
-}
-
-export async function resumeBenchmarkEvaluationDispatchesAtStartup(limit = 20) {
-  const queued = await prisma.benchmarkEvaluation.findMany({ where: { adapterKey: 'harbor', status: 'queued' }, take: limit,
-    orderBy: { createdAt: 'asc' }, select: { id: true } })
-  for (const item of queued) void dispatchBenchmarkEvaluation(item.id).catch(console.error)
-  return queued.length
-}
-
-export async function reapStaleBenchmarkEvaluations() {
-  const records = await prisma.benchmarkEvaluation.findMany({ where: { status: 'running_evaluator', adapterKey: 'harbor' } })
-  let count = 0
-  for (const item of records) {
-    if (running.has(item.id) || !item.startedAt || Date.now() - item.startedAt.getTime() <= (item.timeoutSeconds + 60) * 1000) continue
-    await persistTrialResult(item.id, { failure: { code: 'HARBOR_RESULT_INVALID', message: '接收客户端 Trial 结果中断或超时，可重新运行本题' } })
-    count++
-  }
-  return count
-}
-
-let watchdog: NodeJS.Timeout | undefined
-export function startBenchmarkEvaluationWatchdog() {
-  if (!watchdog) watchdog = setInterval(() => {
-    void reapStaleBenchmarkEvaluations().then(() => resumeBenchmarkEvaluationDispatchesAtStartup()).catch(console.error)
-  }, 30_000).unref()
+  return dispatchLegacyBenchmarkEvaluation(id)
 }

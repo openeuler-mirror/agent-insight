@@ -19,5 +19,3 @@ def configuration():
     if len(config["clientToken"]) < 32 or not config["agentId"].startswith("jiuwen-ee-"):
         raise ValueError("Enterprise Harbor relay token or Agent ID is invalid")
     return config
-
-

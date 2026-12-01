@@ -1,0 +1,15 @@
+{
+  "notice": "AUTO-GENERATED FILE. DO NOT EDIT. Run: npm run benchmark:catalog",
+  "packages": [
+    {
+      "key": "swe-bench",
+      "digest": "sha256:4677b1dec378caac2ed108b4a7325a1f1cea6717f7593f935e7b4ca059b2d310",
+      "evaluatorDigest": "sha256:4d0122a1c4d95528e51710896ab296c7d108bb806d44d5f62133b0c730d97740"
+    },
+    {
+      "key": "zsoft-l1",
+      "digest": "sha256:e8d51ad85d371e9f7c4f119c594d4c68ad81c31c9eeef2845dafe7d3546a15b7",
+      "evaluatorDigest": "sha256:7cd4289abe9d7f52aff5cd03a25326d7fff43a4959582e7b4062eb2260e2cbf4"
+    }
+  ]
+}

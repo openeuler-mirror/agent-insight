@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/storage/prisma';
+import { createWebAccount } from '@/lib/storage-core/web-accounts';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
 import { isAdminUser, resolveAdminUser } from '@/lib/auth/admin';
-import { generateActivationPassword, hashPassword } from '@/lib/auth/password';
+import { generateActivationPassword, hashCorePassword } from '@/lib/auth/password';
 import {
     isDuplicateUsernameError,
     normalizeAccountUsername,
@@ -79,16 +78,10 @@ export async function POST(request: Request) {
         }
         try {
             const initialPassword = generateActivationPassword();
-            await db.createUser({
-                username,
-                apiKey: 'wi_' + crypto.randomBytes(24).toString('hex'),
-                passwordHash: await hashPassword(initialPassword),
-                passwordUpdatedAt: new Date(),
-                mustChangePassword: true,
-            });
+            await createWebAccount('admin', username, await hashCorePassword(initialPassword), request);
             created.push({ username, initialPassword });
         } catch (error: any) {
-            if (isDuplicateUsernameError(error)) {
+            if (error?.status === 409 || isDuplicateUsernameError(error)) {
                 skipped.push({ username, reason: 'exists' });
                 continue;
             }

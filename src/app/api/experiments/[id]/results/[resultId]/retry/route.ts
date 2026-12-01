@@ -1,3 +1,5 @@
+import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
+import {coreExperimentWriteRoute,retryCoreExperimentResultRoute} from '@/lib/storage-core/experiment-routes';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -19,6 +21,7 @@ import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
 import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { retryResultRow } from '@/lib/engine/experiment/run-experiment';
+import { retryBenchmarkEvaluation } from '@/lib/benchmark/evaluation-preparation-service';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { prisma } from '@/lib/storage/prisma';
 import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
@@ -29,39 +32,6 @@ export const dynamic = 'force-dynamic';
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string; resultId: string }> },
-) {
-  try {
-    const { id, resultId } = await params;
-    const url = new URL(req.url);
-    const { username } = await resolveUser(req, url.searchParams.get('user'));
-    if (!username) {
-      return NextResponse.json({ error: 'user is required' }, { status: 400 });
-    }
-
-    const result = await prisma.experimentEvalResult.findFirst({
-      where: { id: resultId, experimentId: id, case: { experiment: { user: username } } },
-      select: { case: { select: { experiment: { select: { scope: true, configSnapshotJson: true } } } } },
-    });
-    let versioned = false;
-    try { versioned = Boolean(JSON.parse(result?.case.experiment.configSnapshotJson || '{}')?.assetVersions); } catch { /* Legacy snapshots may be incomplete. */ }
-    if (versioned) await requireExperimentVersionActor(req, username);
-    if (result?.case.experiment.scope === 'benchmark') {
-      return NextResponse.json({ error: 'Benchmark 支持单题重跑' }, { status: 409 });
-    }
-
-    const status = await retryResultRow(id, resultId, username);
-    if (!status) {
-      return NextResponse.json({ error: 'result not found' }, { status: 404 });
-    }
-    recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.retry' });
-
-    return NextResponse.json({ status });
-  } catch (error) {
-    if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
-    if (error && typeof error === 'object' && 'code' in error) {
-      return benchmarkErrorResponse(error, 'benchmark/evaluations/retry');
-    }
-    console.error('[Experiment Retry Error]', error);
-    return NextResponse.json({ error: 'Failed to retry evaluation' }, { status: 500 });
-  }
+):Promise<Response> {
+  {const {id,resultId}=await params;return coreExperimentWriteRoute(req,()=>retryCoreExperimentResultRoute(id,resultId));}
 }

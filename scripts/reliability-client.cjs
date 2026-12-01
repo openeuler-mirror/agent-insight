@@ -61,6 +61,7 @@ const WHITELIST = new Set([
   'PREPARE_EXECUTION_ENVIRONMENT',
   'PRECHECK_SKILL_DEPLOYMENT',
   'DEPLOY_SKILL_ARTIFACT',
+  'RUN_DEMO_STEP',
 ])
 
 // 配置类 action 禁止携带下载地址/路径/完整配置；运行类禁止携带自由执行字段。
@@ -1361,6 +1362,19 @@ async function executeAction(cfg, frame, sendStatus) {
     await sendStatus('FAILED', {
       error: { code: 'PAYLOAD_FORBIDDEN', message: `payload 不允许字段 ${forbiddenKey}` },
     })
+    return
+  }
+
+  if (action === 'RUN_DEMO_STEP') {
+    await sendStatus('RUNNING', { result: { state: 'RUNNING_DEMO' } })
+    try {
+      const result = await require('./demo-executor.cjs').runDemoStep({ cfg, payload })
+      await sendStatus('SUCCEEDED', { result })
+    } catch (error) {
+      await sendStatus('FAILED', {
+        error: { code: error.code || 'DEMO_STEP_FAILED', message: error.message },
+      })
+    }
     return
   }
 
@@ -2990,7 +3004,7 @@ async function executeClaimedFiRun(cfg, run, options = {}) {
   const postResult = options.postResult || ((payload) => api(
     cfg, 'POST',
     '/api/fault-injection/runs/' + encodeURIComponent(run.runId) + '/collect-result',
-    payload,
+    { ...payload, workerId: cfg.clientId, ...(run.claimToken ? { claimToken: run.claimToken } : {}) },
   ))
   try {
     const payload = await collect(cfg, run)

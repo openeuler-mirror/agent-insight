@@ -14,11 +14,16 @@
  * limitations under the License.
  */
 
+import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
+import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
+
+
 import { NextResponse } from 'next/server';
 import { resolveTraceReadScope } from '@/lib/auth/admin';
 import { bucketStarts, normalizeWindow, planOf } from '@/lib/fleet/agg';
 import { aggregateFleetReliability, type ReliabilityEventRow, type ReliabilityExecutionRow } from '@/lib/fleet/reliability';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,17 +32,20 @@ const TASK_ID_CHUNK = 400;
 export async function GET(req: Request) {
     try {
         const url = new URL(req.url);
-        const { username, user } = await resolveTraceReadScope(req);
+        const analytics = (await readCoreAnalytics(req));
+        const executionReader = analytics ?? prisma.execution;
+        const { username, user } = analytics ? {username: analytics.username, user: undefined} : await resolveTraceReadScope(req);
         if (!username) return NextResponse.json({ error: 'Missing user identity' }, { status: 401 });
         const window = normalizeWindow(url.searchParams.get('window'));
         const plan = planOf(window);
         const now = new Date();
         const starts = bucketStarts(now, plan);
         const from = new Date(starts[0]);
-        const userFilter = user ? { user } : {};
+        const userFilter = analytics ? {} : user ? { user } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
 
-        const rows = (await prisma.execution.findMany({
-            where: { ...userFilter, isSubagent: false, timestamp: { gte: from } },
+        const rows = (await executionReader.findMany({
+            where: { ...userFilter, ...demoFilter, isSubagent: false, timestamp: { gte: from } },
             select: {
                 id: true, taskId: true, timestamp: true, framework: true, agentName: true, query: true,
                 toolCallErrorCount: true, failures: true, callStats: true,
@@ -45,7 +53,8 @@ export async function GET(req: Request) {
         })) as ReliabilityExecutionRow[];
         const taskIds = [...new Set(rows.map((row) => row.taskId || row.id))];
         const eventBatches: ReliabilityEventRow[][] = [];
-        for (let offset = 0; offset < taskIds.length; offset += TASK_ID_CHUNK) {
+        if (analytics) eventBatches.push(analytics.events.filter(event => taskIds.includes(event.taskId)));
+        for (let offset = 0; !analytics &&  offset < taskIds.length; offset += TASK_ID_CHUNK) {
             const chunk = taskIds.slice(offset, offset + TASK_ID_CHUNK);
             const events = await prisma.rasAnomalyEvent.findMany({
                 where: {
@@ -69,9 +78,9 @@ export async function GET(req: Request) {
             platform: url.searchParams.get('platform'),
             agent: url.searchParams.get('agent'),
         });
+        if (analytics) await analytics.validate();
         return NextResponse.json({ window, granularity: plan.gran, ...data });
     } catch (error) {
-        console.error('[Fleet Reliability Error]', error);
-        return NextResponse.json({ error: 'Failed to load fleet reliability' }, { status: 500 });
+        return analyticsFailure(error);
     }
 }

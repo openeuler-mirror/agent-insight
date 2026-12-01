@@ -78,8 +78,14 @@ PM 对新建或待整理的 issue 按以下顺序完成一次审查；字段不�
 
 | 需求名称 | 设计入口 | 需求描述 | 类型 | 创建时间 | 是否实现 | 对应 issue |
 |-|-|-|-|-|-|-|
+| master 合并与 Storage Core 兼容 | [需求](platform/master-storage-core-integration/phase1-requirements-analysis.md) / [设计](platform/master-storage-core-integration/phase2-requirements-design.md) / [计划](platform/master-storage-core-integration/phase3-development-plan.md) | 将远端账号、评测版本与采集功能接入 Core，验证本地数据库迁移与分步部署 | E4 / Integration | 2026-11-30 | 已实现；服务器副本已部分验证，完整迁移待补齐历史归属与制品 | — |
+| 数据库与项目分离部署 | [设计](platform/database-deployment/phase2-requirements-design.md) / [部署案例](platform/database-deployment/guide.md) / [验收矩阵](platform/database-deployment/phase3-development-plan.md) | ClickHouse 必选、三种事务库可选，Docker 整体或独立启动，源码按连接配置接入 | E4 / Deployment | 2026-11-28 | 已实现；三种事务库均已通过三容器部署、项目重建及数据读回专项验证 | — |
+| 项目内常驻数据库连接配置 | [增量设计](platform/database-deployment/project-connection-config.md) | 两库独立启动；App 仅读取项目自带、可直接修改的中文注释连接配置（默认入口） | E4 / Deployment | 2026-11-28 | 已实现 | — |
+| Core 并发与采集重试隔离 | [设计与计划](observability/ingest-retry-isolation/) | HTTP 默认 64 槽；批次 5 次执行上限、独立 Trace 绕行及授权恢复 | Performance / Observability | 2026-11-26 | 已实现；定向自动化验收，不含浏览器及真实 PG/openGauss/CH 容量验收 | — |
+| Trace 加载与数据库连接复用 | [需求分析](observability/trace-loading-optimization/phase1-requirements-analysis.md) / [需求设计](observability/trace-loading-optimization/phase2-requirements-design.md) / [开发计划](observability/trace-loading-optimization/phase3-development-plan.md) | 公共连接池、当前页摘要批量查询、统计与筛选选项数据库下推，保留权限和兼容口径 | Fix / Perf | 2026-11-25 | 已实现；相关单测与1,000条真实数据对照、十轮读取、五并发通过；未运行全量测试，未在浏览器验证 | — |
+| 分析与事务存储完整重构 | [总体需求](platform/analytical-transactional-storage/phase1-requirements-analysis.md) / [IAM与三库计划](platform/analytical-transactional-storage/phase5-iam-adapters-plan.md) | ClickHouse 事实分析、IAM、三事务后端、不可变版本及迁移一致性 | Refactor / Architecture | 2026-11-11 | 🟡 Trace/Dataset/实验评测/诊断及主要消费者已接；[剩余入口与96模型迁移计划](platform/analytical-transactional-storage/phase7-consumers-and-legacy-migration.md)分层实施，完整切库待完成 | 待补 |
+| 外部数据库配置与应用安装 | [设计](platform/analytical-transactional-storage/clickhouse-server-deployment-design.md) | 项目内配置样例、独立数据库预检查、Core/Web 一键安装；SQLite/PG＋ClickHouse | Feature / Deployment | 2026-11-25 | SQLite/PG＋ClickHouse 生产启动已验证；按用户要求不跑全量测试 | — |
 | 多版本资产与多轮对话评测迁入主线 | [需求与设计](evaluation/versioned-assets-multiturn-integration/) | 复用主线的 Agent、评估器、数据集和实验流程，增加不可变版本及真实多轮执行/评测 | Feature / Integration | 2026-10-29 | 已实现并完成专项与真实流程验证 | — |
-
 | 执行 Profile 后端解耦 | [设计](evaluation/execution-profile-decoupling/phase2-requirements-design.md) | 分离公共配置、后端探测与实际执行，兼容 xGovernor 与原生本地执行 | Refactor | 2026-10-31 | 已实现；新增 8 项解耦回归通过，全仓无新增失败；未在浏览器或真实 Docker/模型环境验证 | — |
 | Benchmark 自动接入 Skill | [需求分析](evaluation/benchmark-onboarding-automation/phase1-requirements-analysis.md) · [需求设计](evaluation/benchmark-onboarding-automation/phase2-requirements-design.md) · [开发计划](evaluation/benchmark-onboarding-automation/phase3-development-plan.md) | 以 Agent Insight 项目地址与 Benchmark 来源为入口，单 Skill 完成能力查询、接入开发及有界修复；验收脚本和模板随包分发，以三类试验验证评分一致性与真实链路 | Feature / Evaluation | 2026-10-28 | 🟡 Skill 包、版本化协议快照、核对/验收 CLI、模板及自测已实现；三类 Benchmark 与跨宿主真实验收待执行 | — |
 
@@ -171,6 +177,7 @@ PM 对新建或待整理的 issue 按以下顺序完成一次审查；字段不�
 | Agent 运行时切换 | [agent-runtime-switching](platform/agent-runtime-switching/) | 检测服务部署环境中的内置 Agent 运行时，展示版本、来源、兼容性、能力与不可用原因，并保存个人默认值；执行层与 Pi 适配器分期接入 | Feature | 2026-11-09 | 🟡 阶段一已实现（探测/诊断/偏好保存/页面/单测）；统一执行服务、OpenCode 适配器抽取与内置 Pi 待实现 | [#352](https://atomgit.com/openeuler/agent-insight/issues/352) |
 | 平台内置 Agent 运行时选择 | [agent-runtime-selection](platform/agent-runtime-selection/) | 检测服务可访问的 Pi/OpenCode，展示版本、来源、兼容性、能力与不可用原因；保存个人默认值并在执行入口强制校验，不静默换引擎 | Feature | 2026-11-09 | 🟡 检测、能力评估、个人默认值、页面与执行入口约束已实现并覆盖专项测试；Pi 执行适配器、内置 Pi 交付与浏览器/真实模型验收见开发计划 | [#352](https://atomgit.com/openeuler/agent-insight/issues/352) |
 | 本地账号密码登录 | [standalone-login-hardening](platform/standalone-login-hardening/) | 关闭 standalone 自助注册，改为管理员建档与密码登录；管理员可新建、批量导入、重置密码与删除账号，新账号初始密码与账号名一致（admin 为 admin），首次登录强制改密，之后可自助修改 | Feature | 2026-11-20 | 🟡 代码与专项测试完成，未做浏览器验收；全量测试存在 Windows fsync 权限等既有失败 | 待补 |
+| 端到端 Coding 示例 | [需求分析](platform/coding-demo/phase1-requirements-analysis.md) · [需求设计](platform/coding-demo/phase2-requirements-design.md) · [开发计划](platform/coding-demo/phase3-development-plan.md) | 在用户自己的客户端上运行订单/库存示例工程，经 `/demo/coding` 九步向导串起复现、两轮 Agent 修复、观测、诊断、Skill 优化与三方对比；新增 DemoSession/DemoRun 与 RUN_DEMO_STEP 白名单动作，demo 数据可隔离与重置 | Feature | 2026-11-26 | 🟡 代码与客户端链路已实现；示例资产、状态机、对比与两级 E2E 脚本通过；平台 API 未在真实 Next/浏览器环境验收 | [#446](https://atomgit.com/openeuler/agent-insight/issues/446) |
 
 ## 字段口径
 
@@ -190,4 +197,7 @@ PM 对新建或待整理的 issue 按以下顺序完成一次审查；字段不�
 
 | JiuwenSwarm 企业版 WebSocket 实验 | [设计](evaluation/jiuwen-enterprise-websocket/phase2-design.md) / [计划](evaluation/jiuwen-enterprise-websocket/phase3-plan.md) | 本地登录、授权 Agent 发现与选择，沿用 #588 WS 下发 | Feature | 2026-11-10 | 开发中 | — |
 
+| 超大 Trace 增量读取 | [设计](observability/large-trace-loading/phase2-requirements-design.md) / [计划](observability/large-trace-loading/phase3-development-plan.md) | 摘要、Span 分页与正文分块 | Feature | 2026-11-20 | 开发中 | — |
+
+- [唯一存储运行架构](platform/analytical-transactional-storage/core-only-runtime.md)：事务后端三选一 + 必需 ClickHouse，关闭旧业务库运行入口；含本机一键启动与受控升级设计，实施与验收中。
 | Issue 381 Harness 上下文已有数据 | [设计与来源](observability/issue-381-existing-source-v1.md)；[评审修复方案](observability/issue-381-review-system-plan.md) / [验收报告](observability/issue-381-pr-acceptance.md) | 复用原有遥测及 dsh-context 投影，不新增请求成员采样 | Feature | 2026-11-24 | 评审修复：摘要按需读取与超时恢复已接入；新任务在线复验待完成 | [#381](https://gitcode.com/openeuler/agent-insight/issues/381) |

@@ -183,6 +183,7 @@ test('agent-debug runner sends metadata and paths instead of a long turn summary
   const runner = fs.readFileSync(path.join(process.cwd(), 'src/lib/engine/agent-debug/runner.ts'), 'utf8');
   const reportStore = fs.readFileSync(path.join(process.cwd(), 'src/lib/engine/agent-debug/report-store.ts'), 'utf8');
   const route = fs.readFileSync(path.join(process.cwd(), 'src/app/api/observe/executions/[executionId]/agent-debug/route.ts'), 'utf8');
+  const start = fs.readFileSync(path.join(process.cwd(), 'src/lib/engine/agent-debug/start.ts'), 'utf8');
   assert.match(runner, /agentdebug_inspect\.py summary/);
   assert.match(runner, /归一化 turn 数/);
   assert.doesNotMatch(runner, /归一化 Step 摘要/);
@@ -191,5 +192,6 @@ test('agent-debug runner sends metadata and paths instead of a long turn summary
   const types = fs.readFileSync(path.join(process.cwd(), 'src/lib/engine/agent-debug/types.ts'), 'utf8');
   assert.match(types, /agent-debug-diagnosis-skill@0\.6/);
   assert.match(reportStore, /"generator" = \?/);
-  assert.match(route, /generator: AGENT_DEBUG_GENERATOR/);
+  assert.match(start, /generator: AGENT_DEBUG_GENERATOR/);
+  assert.match(route, /startAgentDebugDiagnosis/);
 });
