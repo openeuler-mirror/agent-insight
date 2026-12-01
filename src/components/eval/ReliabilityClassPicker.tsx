@@ -116,7 +116,7 @@ const NOT_EXECUTED = '（工具不执行）';
 const shown = (text: string) => text.replace(/\\n/g, '\n');
 
 /**
- * 小类示例：上下两个独立的框——"工具返回"（灰底与左侧深灰粗竖线，原始内容）↓"Agent 看到"（琥珀色底与左侧粗竖线，表示被改动过），
+ * 小类示例：上下两个独立的框——"工具返回"（灰底、左侧细灰线，原始内容）↓"Agent 看到"（淡琥珀底、左侧细琥珀线，表示被改动过），
  * 与选中卡片的主题紫色区分开，多行内容也能一眼分清；
  * 工具不执行的小类只有一个"工具未执行 · Agent 看到"的框。
  */
@@ -126,7 +126,8 @@ function Example({ name }: { name: string }) {
   const text = 'block whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11px] leading-snug line-clamp-3';
   const caption = 'block text-[10.5px] font-medium text-foreground-muted';
   const seen = (
-    <span className="block rounded-md border border-warning-border border-l-4 border-l-warning bg-warning-subtle px-2.5 py-1.5">
+    <span className="block rounded-md border border-border px-2.5 py-1.5"
+      style={{ borderLeft: '2px solid color-mix(in srgb, var(--warning) 45%, var(--border))', background: 'color-mix(in srgb, var(--warning) 5%, var(--background))' }}>
       <span className={caption}>{copy.before === NOT_EXECUTED ? '工具未执行 · Agent 看到' : 'Agent 看到'}</span>
       <span className={text} title={shown(copy.after)}>{shown(copy.after)}</span>
     </span>
@@ -134,7 +135,8 @@ function Example({ name }: { name: string }) {
   return (
     <span className="mt-2 block" aria-label={reliabilityConditionLabel(name) + '示例'}>
       {copy.before !== NOT_EXECUTED && <>
-        <span className="block rounded-md border border-border-dark border-l-4 border-l-foreground-muted bg-background-secondary px-2.5 py-1.5">
+        <span className="block rounded-md border border-border bg-background-secondary px-2.5 py-1.5"
+          style={{ borderLeft: '2px solid var(--border-dark)' }}>
           <span className={caption}>工具返回</span>
           <span className={text} title={shown(copy.before)}>{shown(copy.before)}</span>
         </span>
