@@ -29,7 +29,8 @@ export type DimensionSummary = Pick<DimensionDefinition, 'key' | 'label' | 'symb
 
 export type ReliabilitySummary = {
   config: FrozenReliabilityConfig
-  accuracy: { overall: number | null; byCondition: Record<string, number | null> }
+  /** byCondition 为各条件的正确率；runs 为各条件有效运行中答对的次数与总次数，结果页按条件显示“是否答对”。 */
+  accuracy: { overall: number | null; byCondition: Record<string, number | null>; runs: Record<string, { correct: number; total: number }> }
   /** 按维度注册表生成的全部指标，结果页与新接入方读取这里。 */
   dimensions: DimensionSummary[]
   reliability: { value: number | null; usedDimensions: string[]; partial: boolean }
@@ -108,6 +109,10 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
       byCondition: Object.fromEntries(['normal', ...Object.keys(config.conditions)].map(name => {
         const runs = data.accepted.filter(record => record.condition === name)
         return [name, runs.length ? mean(runs.map(correct)) : null]
+      })),
+      runs: Object.fromEntries(['normal', ...Object.keys(config.conditions)].map(name => {
+        const runs = data.accepted.filter(record => record.condition === name)
+        return [name, { correct: runs.filter(record => correct(record) === 1).length, total: runs.length }]
       })),
     },
     dimensions,

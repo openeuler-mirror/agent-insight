@@ -16,7 +16,7 @@
 | 8 | 指标：全部指标与诊断 | `src/lib/benchmark/reliability-metrics.ts` | 新增 `test/benchmark-reliability-metrics.test.ts`，覆盖 phase2 第 8 节列出的情况；期望值由 lab Python 实现对同一组 fixture 生成，并随 fixture 一起提交 |
 | 9 | 结果接口：`reliability` 区块，用例行的可靠性字段，`condition` 和 `class` 筛选 | `src/lib/benchmark/experiment-result-service.ts`、`src/app/api/benchmark/v1/experiments/[experimentId]/route.ts` | 接口测试：旧实验返回 `reliability: null`；非法筛选值返回 400；列出全部槽位 |
 | 10 | 向导：第一步新增"可靠性评测"类型和扰动大类区块（默认全选，至少选一个）与各类的小类多选（默认两个，至少一个）；"配置作答"步骤限制 Agent；按所选小类显示运行总数；第三步逐行预览每次运行（与平台共用 `reliability-slots.ts`） | `src/components/eval/ExperimentWizard.tsx` | 扩展 `test/benchmark-experiment-wizard-ui.test.ts`：非 Harbor 数据集时禁用；不能取消最后一个大类或某类的最后一个小类；提交请求中带 `classes` 和 `conditions`；非 OpenCode Agent 置灰 |
-| 11 | 结果页：可靠性区块、按条件明细、运行列表的新列和筛选、用例详情的证据卡片 | `src/components/eval/ExperimentDetail.tsx`、`ExperimentCaseDetail.tsx` | 组件测试；征得同意后启动 dev server，走一遍创建、运行、查看的主路径，以及非 Harbor 数据集的边界情况 |
+| 11 | 结果页：可靠性区块、按条件明细、运行列表的新列、用例详情的证据卡片 | `src/components/eval/ExperimentDetail.tsx`、`ExperimentCaseDetail.tsx` | 组件测试；征得同意后启动 dev server，走一遍创建、运行、查看的主路径，以及非 Harbor 数据集的边界情况 |
 | 12 | 文档 | phase2 第 13 节所列 | 按 AGENTS.md 第 4 节的口径自查 |
 
 ## 端到端验收

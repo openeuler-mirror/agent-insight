@@ -34,7 +34,7 @@ import { CaseExecutionProgress } from '@/components/eval/CaseExecutionProgress';
 import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
-import { ReliabilityEvidenceBadge, ReliabilityFilterBar, ReliabilityPanel, type ReliabilityFilter } from '@/components/eval/ReliabilityPanel';
+import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel';
 import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 import type { ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
@@ -260,9 +260,6 @@ export function ExperimentDetail({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [retryingCaseId, setRetryingCaseId] = useState('');
   const { casePage, casePageSize, focusCaseId, updatePagination, acceptPagination } = useExperimentCasePagination(embedded);
-  const [reliabilityFilter, setReliabilityFilter] = useState<ReliabilityFilter>({});
-  /** 按条件或大类筛选运行列表，并回到第 1 页。 */
-  const filterReliabilityRuns = (next: ReliabilityFilter) => { setReliabilityFilter(next); updatePagination(1, casePageSize); };
   const [highlightedCaseId, setHighlightedCaseId] = useState('');
   const [addCasesOpen, setAddCasesOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -294,7 +291,7 @@ export function ExperimentDetail({
     if (!silent) setLoading(true);
     try {
       const res = await apiFetch(
-        `/api/experiments/${encodeURIComponent(id)}?user=${encodeURIComponent(user)}&casePage=${casePage}&casePageSize=${casePageSize}${focusCaseId ? `&locateCaseId=${encodeURIComponent(focusCaseId)}` : ''}${reliabilityFilter.condition ? `&condition=${encodeURIComponent(reliabilityFilter.condition)}` : ''}${reliabilityFilter.class ? `&class=${encodeURIComponent(reliabilityFilter.class)}` : ''}`,
+        `/api/experiments/${encodeURIComponent(id)}?user=${encodeURIComponent(user)}&casePage=${casePage}&casePageSize=${casePageSize}${focusCaseId ? `&locateCaseId=${encodeURIComponent(focusCaseId)}` : ''}`,
       );
       const data = await res.json();
       if (!res.ok) throw new Error(String(data?.error || '加载实验失败'));
@@ -328,7 +325,7 @@ export function ExperimentDetail({
     } finally {
       if (!silent && sequence === loadSequence.current) setLoading(false);
     }
-  }, [user, id, casePage, casePageSize, focusCaseId, acceptPagination, reliabilityFilter]);
+  }, [user, id, casePage, casePageSize, focusCaseId, acceptPagination]);
 
   const load = useCallback(async (silent = false, force = false) => {
     const sequenceBeforeWait = loadSequence.current;
@@ -728,7 +725,7 @@ export function ExperimentDetail({
             )}
 
             {detail.reliability && (
-              <ReliabilityPanel summary={detail.reliability} filter={reliabilityFilter} onFilter={filterReliabilityRuns} />
+              <ReliabilityPanel summary={detail.reliability} />
             )}
 
             {/* Case 明细表 */}
@@ -738,9 +735,6 @@ export function ExperimentDetail({
                 display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
               }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600 }}>Case 明细</span>
-                {detail.reliability && (
-                  <ReliabilityFilterBar summary={detail.reliability} filter={reliabilityFilter} onFilter={filterReliabilityRuns} />
-                )}
                 {notice && (
                   <span style={{ fontSize: 11.5, color: 'var(--success, var(--accent))' }}>{notice}</span>
                 )}

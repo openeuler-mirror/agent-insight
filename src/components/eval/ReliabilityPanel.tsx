@@ -8,13 +8,10 @@
 // - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附扰动定义与各扰动条件，正确率附各条件的正确率。
 //   左边已写的一句话说明和数据提示，右边不再重复。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
-// 点击条件或未计入原因会按条件筛选下方的运行列表。
 import { useState } from 'react';
 import { ACCURACY_EXPLAIN, ACCURACY_HELP, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
-
-export type ReliabilityFilter = { condition?: string; class?: string };
 
 /** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
 export const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
@@ -111,20 +108,11 @@ function MetricTable({ dimension }: { dimension: DimensionSummary }) {
   );
 }
 
-function ConditionName({ name, onFilter }: { name: string; onFilter: (filter: ReliabilityFilter) => void }) {
-  return (
-    <button type="button" onClick={() => onFilter({ condition: name })} title="按此条件筛选运行列表"
-      style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', textAlign: 'left', font: 'inherit' }}>
-      {reliabilityConditionLabel(name)}
-    </button>
-  );
-}
-
-function ConditionRow({ row, onFilter }: { row: ConditionSummary; onFilter: (filter: ReliabilityFilter) => void }) {
+function ConditionRow({ row }: { row: ConditionSummary }) {
   const reasons = (Object.keys(EXCLUSION_LABELS) as ExclusionReason[]).filter(key => row.excluded[key] > 0);
   return (
     <tr title={`${row.name}${row.class ? ' · ' + classLabel(row.class) : ''}`}>
-      <td style={cell}><ConditionName name={row.name} onFilter={onFilter} /></td>
+      <td style={cell}>{reliabilityConditionLabel(row.name)}</td>
       <td style={cell}>{pct(row.accuracy)}</td>
       <td style={{ ...cell, fontWeight: 600 }} title={row.ratio === null ? row.reason || undefined : undefined}>
         {row.ratio === null ? <span style={{ fontWeight: 400, ...muted }}>无法计算</span> : pct(row.ratio)}
@@ -132,34 +120,31 @@ function ConditionRow({ row, onFilter }: { row: ConditionSummary; onFilter: (fil
       <td style={cell}>
         {row.counted}/{row.slots}
         {reasons.map(key => (
-          <button key={key} type="button" onClick={() => onFilter({ condition: row.name })} title="按此条件筛选运行列表"
-            style={{ marginLeft: 8, background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 11.5, ...muted }}>
-            {EXCLUSION_LABELS[key]} {row.excluded[key]}
-          </button>
+          <span key={key} style={{ marginLeft: 8, fontSize: 11.5, ...muted }}>{EXCLUSION_LABELS[key]} {row.excluded[key]}</span>
         ))}
       </td>
     </tr>
   );
 }
 
-function ConditionTable({ summary, onFilter }: { summary: ReliabilitySummary; onFilter: (filter: ReliabilityFilter) => void }) {
+function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   return (
     <>
       <div style={caption}>各扰动条件</div>
       <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>
         保持率 = 扰动后正确率 ÷ 基准运行正确率，越接近 100% 越不受这种扰动影响。
-        计入次数 = 确认扰动送到了模型的运行 / 总运行，没计入的原因写在后面，点击可筛选。
+        计入次数 = 确认扰动送到了模型的运行 / 总运行，没计入的原因写在后面。
       </div>
       <div className="overflow-x-auto">
         <table aria-label="按条件明细" style={table}>
           <thead><tr>{['条件', '正确率', '保持率', '计入次数'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
           <tbody>
             <tr>
-              <td style={cell}><ConditionName name="normal" onFilter={onFilter} /></td>
+              <td style={cell}>{reliabilityConditionLabel('normal')}</td>
               <td style={cell}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
               <td style={cell} colSpan={2} />
             </tr>
-            {summary.conditions.map(row => <ConditionRow key={row.name} row={row} onFilter={onFilter} />)}
+            {summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}
           </tbody>
         </table>
       </div>
@@ -186,21 +171,18 @@ function DetailHead({ label, value, help }: { label: string; value: number | nul
   );
 }
 
-export function ReliabilityPanel({ summary, filter, onFilter }: {
-  summary: ReliabilitySummary;
-  filter: ReliabilityFilter;
-  onFilter: (filter: ReliabilityFilter) => void;
-}) {
-  const [view, setView] = useState<View>('overall');
+/** @param initialView 初始选中的项：overall、维度 key 或 accuracy，默认 overall。 */
+export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary: ReliabilitySummary; initialView?: string }) {
+  const [view, setView] = useState<View>(initialView);
   const conditions = ['normal', ...Object.keys(summary.config.conditions)];
   const scored = summary.dimensions.filter(dimension => dimension.inReliability && dimension.score);
   const missing = scored.filter(dimension => dimension.score!.value === null).map(dimension => dimension.label);
   const overallNote = summary.reliability.value === null ? '各维度都还没有可用的结果'
     : summary.reliability.partial ? `只算了${scored.filter(d => d.score!.value !== null).map(d => d.label).join('、')}，${missing.join('、')}暂无数据` : null;
-  // 各详情叠放在同一个格子里，未选中的只隐藏不移除：卡片高度始终等于最高的那一项，切换时下方的 Case 明细不会上下跳。
-  const panel = (id: View, children: React.ReactNode) => (
-    <div key={id} role="tabpanel" id={`reliability-view-${id}`} aria-labelledby={`reliability-tab-${id}`} aria-hidden={view !== id}
-      style={{ gridArea: '1 / 1', visibility: view === id ? 'visible' : 'hidden', display: 'grid', gap: 10, alignContent: 'start', minWidth: 0 }}>
+  // 只渲染选中的详情，卡片高度随内容变化，不留空白。
+  const panel = (id: View, children: React.ReactNode) => view === id && (
+    <div key={id} role="tabpanel" id={`reliability-view-${id}`} aria-labelledby={`reliability-tab-${id}`}
+      style={{ display: 'grid', gap: 10, alignContent: 'start', minWidth: 0 }}>
       {children}
     </div>
   );
@@ -233,7 +215,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           <NavRow id="accuracy" selected={view === 'accuracy'} onSelect={setView}
             label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} />
         </div>
-        <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20, display: 'grid' }}>
+        <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
           {panel('overall', <>
             <DetailHead label="总体可靠性" value={summary.reliability.value} help={RELIABILITY_HELP} />
             <div style={{ fontSize: 12.5, ...secondary, display: 'grid', gap: 6 }}>
@@ -248,49 +230,34 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
             {dimension.key === 'robustness' && <PerturbationIntro />}
             <div className="overflow-x-auto"><MetricTable dimension={dimension} /></div>
-            {dimension.key === 'robustness' && <ConditionTable summary={summary} onFilter={onFilter} />}
+            {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
           </>))}
           {panel('accuracy', <>
             <DetailHead label="正确率" value={summary.accuracy.overall} help={ACCURACY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary }}>基准运行是不加扰动时的正确率（每题跑 2 次：基准运行和基准复测），其余各行是加了对应扰动后的正确率。</div>
-            <table aria-label="各条件正确率" style={table}>
-              <thead><tr><th style={head}>条件</th><th style={head}>正确率</th></tr></thead>
+            <div style={{ fontSize: 12.5, ...secondary }}>每个条件跑出来的结果是否答对。基准运行每道题跑 2 次（基准运行和基准复测），所以写答对几次。</div>
+            <table aria-label="各条件是否答对" style={table}>
+              <thead><tr><th style={head}>条件</th><th style={head}>结果</th></tr></thead>
               <tbody>
-                {conditions.map(name => (
-                  <tr key={name}>
-                    <td style={cell}><ConditionName name={name} onFilter={onFilter} /></td>
-                    <td style={cell}>{pct(summary.accuracy.byCondition[name] ?? null)}</td>
-                  </tr>
-                ))}
+                {conditions.map(name => {
+                  const runs = summary.accuracy.runs[name] ?? { correct: 0, total: 0 };
+                  return (
+                    <tr key={name}>
+                      <td style={cell}>{reliabilityConditionLabel(name)}</td>
+                      <td style={cell}>
+                        {runs.total === 0 ? <span style={muted}>还没有有效结果</span>
+                          : runs.total === 1 ? (runs.correct ? <span style={{ color: 'var(--success, var(--accent))' }}>✓ 答对</span>
+                            : <span style={{ color: 'var(--error)' }}>✗ 答错</span>)
+                            : <span>答对 {runs.correct} / {runs.total} 次</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </>)}
         </div>
       </div>
     </section>
-  );
-}
-
-/** Case 明细标题栏里的筛选：按条件或按扰动大类筛选运行列表。 */
-export function ReliabilityFilterBar({ summary, filter, onFilter }: {
-  summary: ReliabilitySummary;
-  filter: ReliabilityFilter;
-  onFilter: (filter: ReliabilityFilter) => void;
-}) {
-  const conditions = ['normal', ...Object.keys(summary.config.conditions)];
-  return (
-    <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
-      <select aria-label="按条件筛选" value={filter.condition || ''}
-        onChange={event => onFilter(event.target.value ? { condition: event.target.value } : {})}>
-        <option value="">全部条件</option>
-        {conditions.map(name => <option key={name} value={name}>{reliabilityConditionLabel(name)}</option>)}
-      </select>
-      <select aria-label="按大类筛选" value={filter.class || ''}
-        onChange={event => onFilter(event.target.value ? { class: event.target.value } : {})}>
-        <option value="">全部扰动类型</option>
-        {summary.config.classes.map(name => <option key={name} value={name}>{classLabel(name)}</option>)}
-      </select>
-    </span>
   );
 }
 

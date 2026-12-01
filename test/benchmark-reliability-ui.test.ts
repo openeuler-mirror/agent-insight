@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { ReliabilityClassPicker, SUBTYPE_COPY, reliabilityConditionLabel, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
-import { ReliabilityEvidenceBadge, ReliabilityFilterBar, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
+import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
 import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
 import type { FrozenReliabilityConfig } from '../packages/benchmark-protocol/src/contracts'
 
@@ -78,7 +78,7 @@ test('the wizard offers reliability only for Harbor datasets and sends the selec
   assert.match(wizard, /!reliabilityMode \|\| \(Boolean\(reliabilityCatalog\) && reliabilityClasses\.length > 0\)/)
 })
 
-test('the result panel shows every dimension and filters runs by condition', () => {
+test('the result panel shows every dimension; each item opens its own details', () => {
   const config: FrozenReliabilityConfig = {
     catalogVersion: 'sha256:x', classes: ['FAULT'], conditions: { 'tool-timeout': 'FAULT', 'empty-result': 'FAULT' },
     baselineRepeats: 2, perturbedRepeats: 1, perturbTools: ['*'], maxInjections: 1,
@@ -91,52 +91,43 @@ test('the result panel shows every dimension and filters runs by condition', () 
     { datasetCaseId: 'a', condition: 'tool-timeout', repeat: 1, accepted: true, correct: false, evidence: evidence(1) },
     { datasetCaseId: 'a', condition: 'empty-result', repeat: 1, accepted: true, correct: true, evidence: { ...evidence(0), strict: true } },
   ]
-  const filters: unknown[] = []
-  const html = renderToStaticMarkup(React.createElement(ReliabilityPanel, {
-    summary: reliabilitySummary(config, records), filter: {}, onFilter: (next: unknown) => filters.push(next),
-  }))
-  for (const label of ['总体可靠性', '一致性', '鲁棒性', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT']) {
-    assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
-  }
-  assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
-  assert.match(html, /扰动没有施加 1/)
-  // 每个数和每项指标都有一直显示的通俗说明；指标代号只在悬浮提示里，界面不放进度条和 † 符号。
-  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「API 执行异常」',
-    '是否每次都答对或每次都答错', '保持率 = 扰动后正确率', '计入次数 = ']) {
-    assert.ok(html.includes(text), text)
-  }
-  assert.doesNotMatch(html, /†|role="meter"|<details/)
-  // 标题行只有“可靠性”，不再列扰动类型和重复次数。
-  assert.doesNotMatch(html, /每题正常|扰动：/)
-  assert.doesNotMatch(html, />OUTC<|>C·AGG</)
-  // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
-  assert.doesNotMatch(html, />STRUCT</)
-  // 运行筛选放在 Case 明细标题栏，不在可靠性区块里。
-  assert.doesNotMatch(html, /<select|筛选下方运行/)
-  const bar = renderToStaticMarkup(React.createElement(ReliabilityFilterBar, {
-    summary: reliabilitySummary(config, records), filter: {}, onFilter: () => {},
-  }))
-  assert.match(bar, /aria-label="按条件筛选"/)
-  assert.match(bar, /aria-label="按大类筛选"/)
-  assert.match(bar, />基准运行</)
-  const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
-  assert.match(detail, /Case 明细<\/span>\s*\{detail\.reliability && \(\s*<ReliabilityFilterBar/)
-  // 左边是总体可靠性与各维度、正确率的选项；右边默认显示总体可靠性的详情，其余详情在隐藏的面板里，点击左边切换。
+  const summary = reliabilitySummary(config, records)
+  const render = (initialView?: string) => renderToStaticMarkup(React.createElement(ReliabilityPanel, { summary, initialView }))
+  const html = render()
+  // 左边：总体可靠性、各维度与正确率，每项一句一直显示的说明；指标代号只在悬浮提示里，不放进度条和 † 符号。
+  for (const text of ['总体可靠性', '一致性和鲁棒性的平均分', '同一道题多跑几次', '正确率', '额外参考']) assert.ok(html.includes(text), text)
   assert.match(html, /role="tablist" aria-label="可靠性指标"/)
   assert.match(html, /id="reliability-tab-overall" aria-selected="true"/)
   for (const id of ['consistency', 'robustness', 'accuracy']) assert.match(html, new RegExp(`id="reliability-tab-${id}" aria-selected="false"`), id)
-  const view = (id: string) => html.match(new RegExp(`<div role="tabpanel" id="reliability-view-${id}"[^>]*>([\\s\\S]*?)(?=<div role="tabpanel"|$)`))
-  assert.match(view('overall')![0], /aria-hidden="false"/)
-  assert.ok(view('overall')![1].includes('怎么算'), '总体可靠性说明计算方式')
-  const robustness = view('robustness')!
-  assert.match(robustness[0], /aria-hidden="true"[^>]*visibility:hidden/)
-  for (const part of ['遇到「API 执行异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
-    assert.ok(robustness[1].includes(part), part)
+  assert.doesNotMatch(html, /†|role="meter"|<details|>OUTC<|>C·AGG<|置信度|可预测性|BRIER|AUROC/)
+  // 标题行只有“可靠性”；没有运行筛选。
+  assert.doesNotMatch(html, /每题正常|扰动：|<select|筛选/)
+  // 右边只渲染选中的一项，高度随内容变化；默认是总体可靠性。
+  assert.equal((html.match(/role="tabpanel"/g) || []).length, 1)
+  assert.ok(html.includes('怎么算'), '总体可靠性说明计算方式')
+  assert.ok(!html.includes('按条件明细'), '按条件明细不在默认视图')
+
+  const consistency = render('consistency')
+  for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
+  assert.match(consistency, /title="OUTC：/)
+
+  const robustness = render('robustness')
+  for (const part of ['遇到「API 执行异常」', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具',
+    'aria-label="按条件明细"', '扰动没有施加 1', '保持率 = 扰动后正确率', '计入次数 = ']) {
+    assert.ok(robustness.includes(part), part)
   }
-  assert.ok(!robustness[1].includes('工具结果异常：'), '只介绍本次选中的扰动大类')
-  assert.ok(view('consistency')![1].includes('答案稳定性'), '一致性详情列出指标')
-  assert.ok(view('accuracy')![1].includes('aria-label="各条件正确率"'), '正确率详情按条件列出')
-  assert.ok(!view('overall')![1].includes('按条件明细'), '按条件明细不在默认视图')
+  // 鲁棒性指标按注册表生成：只有选中的 FAULT，也只介绍这一类。
+  assert.doesNotMatch(robustness, /工具结果异常/)
+  assert.doesNotMatch(robustness, /<button[^>]*title="按此条件筛选/)
+
+  // 正确率详情按条件写是否答对：只跑一次的写答对/答错，跑多次的写答对几次，不写百分比。
+  const accuracy = render('accuracy')
+  assert.ok(accuracy.includes('aria-label="各条件是否答对"'))
+  for (const text of ['答对 2 / 2 次', '✗ 答错', '✓ 答对']) assert.ok(accuracy.includes(text), text)
+  assert.doesNotMatch(accuracy.slice(accuracy.indexOf('各条件是否答对')), /100\.0%|0\.0%/)
+  const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
+  assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)
+  assert.doesNotMatch(detail, /ReliabilityFilter|reliabilityFilter/)
 })
 
 test('the evidence badge distinguishes qualified, unqualified and missing evidence', () => {
