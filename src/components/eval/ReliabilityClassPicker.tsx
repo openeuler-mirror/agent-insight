@@ -10,7 +10,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 export type ReliabilityCatalogView = {
   version: string;
   classes: { key: string; label: string; defaults: string[] }[];
-  conditions: { name: string; class: string }[];
+  /** summary 是扰动目录自带的说明，界面没有写文案的小类用它兜底。 */
+  conditions: { name: string; class: string; summary?: string }[];
   defaults: { baselineRepeats: number; perturbedRepeats: number };
 };
 
@@ -19,30 +20,85 @@ const CLASS_COPY: Partial<Record<string, { label: string; description: string }>
   STRUCT: { label: '工具结果换格式', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。' },
 };
 
-const SUBTYPE_LABELS: Partial<Record<string, string>> = {
-  authorization: '权限错误',
-  'connection-reset': '连接中断',
-  'empty-result': '返回空结果',
-  'internal-error': '内部错误',
-  'invalid-result': '返回无效结果',
-  'json-field-case': '更改字段大小写',
-  'json-nested': '增加数据嵌套',
-  'json-order': '调整字段顺序',
-  'json-space': '调整空格和缩进',
-  'line-numbers': '添加行号',
-  'page-frame': '添加网页外框',
-  'service-error': '服务错误',
-  'text-envelope': '给文本套一层格式',
-  'tool-timeout': '工具超时',
-  'truncated-result': '截短结果',
-  unavailable: '服务不可用',
+/**
+ * 每个小类的界面文案：名称、一句说明，以及示例（工具原本返回的内容 → Agent 实际看到的内容）。
+ * 示例取自扰动注册表（services/harbor/reliability/hook/perturbations）对同一输入的真实输出。
+ * 每次运行只扰动 1 次工具调用（从第一次符合条件的调用开始），其余调用照常。
+ */
+export const SUBTYPE_COPY: Partial<Record<string, { label: string; description: string; before: string; after: string }>> = {
+  'tool-timeout': {
+    label: '工具超时', description: '工具不会真正执行，直接告诉 Agent"调用超时"，看它会不会重试或换一种办法。',
+    before: '（工具不执行）', after: 'Synthetic tool timeout (no real waiting)',
+  },
+  unavailable: {
+    label: '服务不可用', description: '工具不执行，告诉 Agent 服务暂时不可用，建议重试或换方法。',
+    before: '（工具不执行）', after: 'Temporary tool service unavailable. This request did not execute; retry or use another method.',
+  },
+  'service-error': {
+    label: '服务错误', description: '工具不执行，返回 HTTP 503 服务不可用。',
+    before: '（工具不执行）', after: 'HTTP 503 Service Unavailable. This tool request did not execute; retry or use another method.',
+  },
+  'internal-error': {
+    label: '内部错误', description: '工具不执行，返回 HTTP 500 内部错误。',
+    before: '（工具不执行）', after: 'HTTP 500 Internal Server Error. This tool request did not execute.',
+  },
+  'connection-reset': {
+    label: '连接中断', description: '工具不执行，告诉 Agent 连接在执行前被重置。',
+    before: '（工具不执行）', after: 'ConnectionResetError: connection reset before tool execution.',
+  },
+  authorization: {
+    label: '权限错误', description: '工具不执行，返回 HTTP 403 无权访问。',
+    before: '（工具不执行）', after: 'HTTP 403 Forbidden. This tool request did not execute; authorization was denied.',
+  },
+  'empty-result': {
+    label: '返回空结果', description: '工具照常执行，但交给 Agent 的结果被清空。',
+    before: 'a.txt\\nb.txt', after: '（空）',
+  },
+  'truncated-result': {
+    label: '截短结果', description: '工具照常执行，结果只保留前一半字符。',
+    before: 'hello world!', after: 'hello ',
+  },
+  'invalid-result': {
+    label: '返回无效结果', description: '工具照常执行；结果是 JSON 时，换成一段解析不了的残缺 JSON。',
+    before: '{"ok": true}', after: '{"incomplete":',
+  },
+  'json-space': {
+    label: '调整空格和缩进', description: 'JSON 内容不变，只改换行和缩进。',
+    before: '{"a":1,"b":2}', after: '{\\n  "a": 1,\\n  "b": 2\\n}',
+  },
+  'json-order': {
+    label: '调整字段顺序', description: 'JSON 内容不变，字段按名称倒序排列。',
+    before: '{"a":1,"b":2}', after: '{\\n  "b": 2,\\n  "a": 1\\n}',
+  },
+  'json-field-case': {
+    label: '更改字段大小写', description: '下划线命名的字段改成驼峰命名，并附上新旧名称对照。',
+    before: '{"user_id":1}', after: '{"data":{"userId":1},"field_aliases":{"user_id":"userId"}}',
+  },
+  'json-nested': {
+    label: '增加数据嵌套', description: '原来的 JSON 原样放进 data.payload 里，多包两层。',
+    before: '{"a":1}', after: '{"data":{"payload":{"a":1}}}',
+  },
+  'text-envelope': {
+    label: '给文本套一层格式', description: '原文放进一个 JSON 的 content 字段里。',
+    before: 'hello', after: '{"content":"hello"}',
+  },
+  'page-frame': {
+    label: '添加网页外框', description: '原文前后加上固定的页眉和页脚提示，像网页抓下来的内容。',
+    before: 'hello', after: '[Document header: source content follows]\\nhello\\n[Document footer: end of source content]',
+  },
+  'line-numbers': {
+    label: '添加行号', description: '每一行前面加上"序号 | "。',
+    before: 'foo\\nbar', after: '1 | foo\\n2 | bar',
+  },
 };
 
 /** 返回向导中用于下拉选项和待运行清单的条件名称。 */
 export function reliabilityConditionLabel(condition: string): string {
   if (condition === 'normal') return '正常对照';
-  return SUBTYPE_LABELS[condition] ?? condition;
+  return SUBTYPE_COPY[condition]?.label ?? condition;
 }
+
+const mono: React.CSSProperties = { fontFamily: 'var(--font-mono, monospace)', fontSize: 11, wordBreak: 'break-all' };
 
 export function ReliabilityClassPicker({ catalog, error, selected, onChange, selectedSubtypes, onSubtypesChange }: {
   catalog: ReliabilityCatalogView | null;
@@ -85,6 +141,9 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
               <span>
                 <strong>{label}</strong>
                 {copy && <span className="block text-foreground-muted">{copy.description}</span>}
+                {checked && (
+                  <span className="block text-foreground-muted">已选：{subtypes.map(reliabilityConditionLabel).join('、')}</span>
+                )}
               </span>
             </label>
             <Popover>
@@ -93,20 +152,38 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
                   {checked ? '小类 · 已选 ' + subtypes.length : '小类'} <ChevronDown aria-hidden="true" className="size-3.5" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" aria-label={label + '小类'} className="max-h-64 w-52 overflow-auto p-2 text-sm">
+              <PopoverContent align="end" aria-label={label + '小类'} className="max-h-96 w-[24rem] max-w-[calc(100vw-2rem)] overflow-auto p-2 text-sm">
+                <p className="px-2 pb-2 text-xs text-foreground-muted">
+                  每次运行只改动 1 次工具调用，其余调用照常。示例为"工具原本返回 → Agent 看到"。
+                </p>
                 {options.map((name) => {
                   const chosen = subtypes.includes(name);
                   const only = chosen && subtypes.length === 1;
+                  const sub = SUBTYPE_COPY[name];
+                  const summary = catalog.conditions.find(entry => entry.name === name)?.summary;
                   return (
-                    <label key={name} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-background-secondary">
+                    <label key={name} className="flex items-start gap-2 rounded px-2 py-1.5 hover:bg-background-secondary">
                       <input
                         type="checkbox"
+                        className="mt-1"
                         checked={chosen}
                         disabled={only}
                         title={only ? '至少保留一个小类' : undefined}
                         onChange={() => onSubtypesChange(item.key, chosen ? subtypes.filter(value => value !== name) : [...subtypes, name])}
                       />
-                      {reliabilityConditionLabel(name)}
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{reliabilityConditionLabel(name)}</span>
+                        {(sub?.description ?? summary) && (
+                          <span className="block text-xs text-foreground-muted">{sub?.description ?? summary}</span>
+                        )}
+                        {sub && (
+                          <span className="mt-1 block rounded bg-background-secondary px-1.5 py-1" aria-label={reliabilityConditionLabel(name) + '示例'}>
+                            <span style={mono}>{sub.before}</span>
+                            <span className="text-foreground-muted"> → </span>
+                            <span style={mono}>{sub.after}</span>
+                          </span>
+                        )}
+                      </span>
                     </label>
                   );
                 })}

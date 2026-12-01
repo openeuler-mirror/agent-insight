@@ -3,13 +3,14 @@
 //
 // Harbor 可靠性评测的界面：第一步的实验类型与扰动大类、结果页的可靠性区块与运行列表。
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { ReliabilityClassPicker, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
+import { ReliabilityClassPicker, SUBTYPE_COPY, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
 import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
 import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
@@ -103,4 +104,40 @@ test('the evidence badge distinguishes qualified, unqualified and missing eviden
   assert.match(render('tool-timeout', { strict: true, applied: 1, failedChecks: [] }), /合格/)
   assert.match(render('tool-timeout', { strict: true, applied: 0, failedChecks: [] }), /不合格：没有实际命中/)
   assert.match(render('normal', null), /无证据/)
+})
+
+test('every subtype the client offers has a plain-language explanation whose example matches the real perturbation', t => {
+  // 扰动的真实行为在客户端的 Python 注册表里；用它核对界面示例，避免示例和实际效果对不上。
+  const script = `
+import json, sys
+sys.path.insert(0, 'services/harbor')
+from reliability import catalog
+from reliability.hook.perturbations import REGISTRY
+samples = json.loads(sys.argv[1])
+out = {}
+for item in catalog()['conditions']:
+    name = item['name']; perturbation = REGISTRY[name]
+    if perturbation.hook == 'tool.before':
+        decision = perturbation.apply({'arguments': {}}, {'method': name}); out[name] = decision.message
+    else:
+        decision = perturbation.apply({'text': samples.get(name, '')}, {'method': name})
+        out[name] = None if decision is None else decision.payload.get('text')
+print(json.dumps(out))
+`
+  const unescape = (text: string) => text.replace(/\\n/g, '\n')
+  const samples = Object.fromEntries(Object.entries(SUBTYPE_COPY).map(([name, copy]) => [name, unescape(copy!.before)]))
+  let actual: Record<string, string | null>
+  try {
+    actual = JSON.parse(execFileSync('python3', ['-I', '-c', script, JSON.stringify(samples)], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }))
+  } catch (error) {
+    t.skip(`needs python3 to read the client perturbation registry: ${(error as Error).message.split('\n')[0]}`)
+    return
+  }
+  assert.deepEqual(Object.keys(SUBTYPE_COPY).sort(), Object.keys(actual).sort(), 'every offered subtype has copy, and no copy is stale')
+  for (const [name, output] of Object.entries(actual)) {
+    const copy = SUBTYPE_COPY[name]!
+    assert.ok(copy.label && copy.description, `${name} has a label and description`)
+    const shown = copy.after === '（空）' ? '' : unescape(copy.after)
+    assert.equal(shown, output, `${name}: the example shows what the agent really sees`)
+  }
 })
