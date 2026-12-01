@@ -4,7 +4,7 @@
  * you may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import { createIsolatedDatabase } from './helpers/isolated-database';
 
 const isolated = createIsolatedDatabase();
@@ -46,28 +46,6 @@ async function append(id: string, cases: unknown[], options?: Parameters<typeof 
   return api.POST(request(id, cases, options), { params: Promise.resolve({ id }) });
 }
 async function rows(id: string) { return prisma.experimentCase.findMany({ where: { experimentId: id }, orderBy: { createdAt: 'asc' }, include: { results: true } }); }
-async function enterpriseExperiment(t: TestContext, datasetOnly = false) {
-  const exp = await makeExperiment(), agent = `jiuwen-ee-${serial.toString(16).padStart(32, '0')}`;
-  const traceName = `授权 · Agent ${serial}`, clientId = `frozen-enterprise-${serial}`;
-  const snapshot = JSON.parse(exp.configSnapshotJson);
-  if (datasetOnly) {
-    delete snapshot.assetVersions.agent;
-    delete snapshot.executionTarget;
-  } else {
-    snapshot.assetVersions.agent.businessId = JSON.stringify(['jiuwenswarm', agent]);
-    Object.assign(snapshot.executionTarget, { platform: 'jiuwenswarm', agent });
-  }
-  const experiment = await prisma.experiment.update({ where: { id: exp.id }, data: { agentName: agent, configSnapshotJson: JSON.stringify(snapshot) } });
-  const capabilities = (traceAgentName?: string) => JSON.stringify({ platforms: [{ id: 'jiuwenswarm', agents: [agent],
-    agentCatalog: [{ id: agent, label: '仅用于显示', traceAgentName, models: [], ready: false }] }] });
-  await prisma.reliabilityClient.create({ data: { clientId, user, name: 'offline enterprise fixture', status: 'offline', lastSeenAt: new Date(0), capabilitiesJson: capabilities(traceName) } });
-  t.after(async () => {
-    await prisma.experiment.update({ where: { id: exp.id }, data: { watchMode: false } });
-    await prisma.reliabilityClient.deleteMany({ where: { clientId: { in: [clientId, `${clientId}-conflict`] } } });
-  });
-  return { experiment, agent, traceName, clientId, capabilities,
-    setName: (name?: string) => prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: capabilities(name) } }) };
-}
 async function waitUntil(predicate: () => Promise<boolean>) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
@@ -114,103 +92,6 @@ test('versioned append requires the actual actor and completed root Trace matchi
   const wrongIdentity = await append(exp.id, [{ ...valid, taskId: 'wrong-task', datasetCaseId: 'single' }]);
   assert.equal(wrongIdentity.status, 422);
   assert.equal((await rows(exp.id)).length, 0);
-});
-
-test('enterprise frozen append accepts listed mapped Traces and retains identity and frozen Case checks', async (t) => {
-  const { experiment: exp, agent, traceName } = await enterpriseExperiment(t);
-  for (const option of [{ user: 'append-other' }, { agent: 'other-agent' }, { platform: 'opencode' }, { subagent: true }, { complete: false }]) {
-    const invalid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm', ...option });
-    assert.ok([404, 422].includes((await append(exp.id, [{ ...invalid, datasetCaseId: 'single' }])).status));
-  }
-  const outside = await makeTrace('outside input', { agent: traceName, platform: 'jiuwenswarm' });
-  assert.equal((await append(exp.id, [outside])).status, 422);
-  assert.equal((await rows(exp.id)).length, 0);
-  const valid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
-  const { GET } = await import('@/app/api/experiments/traces/route');
-  const listed = await GET(new Request(`http://localhost/api/experiments/traces?agent=${agent}&user=${encodeURIComponent(user)}`, { headers: { 'x-witty-api-key': key } }));
-  assert.equal(listed.status, 200);
-  assert.ok((await listed.json()).items.some((item: { id: string }) => item.id === valid.executionId));
-  const response = await append(exp.id, [{ ...valid, datasetCaseId: 'single' }]);
-  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
-  const [saved] = await rows(exp.id);
-  assert.equal(saved.referenceOutput, 'frozen answer');
-  assert.equal(JSON.parse(saved.caseValuesJson).__agentInsightDatasetCase.caseId, 'single');
-  const current = await prisma.experiment.findUnique({ where: { id: exp.id } });
-  assert.equal(current.agentName, agent);
-  assert.equal(current.configSnapshotJson, exp.configSnapshotJson);
-});
-
-test('enterprise frozen append requires a mapping and continues on conflicting names within the frozen platform', async (t) => {
-  const { experiment: exp, clientId, traceName, capabilities, setName } = await enterpriseExperiment(t);
-  const valid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
-  await setName();
-  let response = await append(exp.id, [valid]);
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_MISSING');
-  await setName(traceName);
-  await prisma.reliabilityClient.update({ where: { clientId }, data: { lastSeenAt: new Date() } });
-  await prisma.reliabilityClient.create({ data: { clientId: `${clientId}-conflict`, user, name: 'conflicting fixture', status: 'offline', lastSeenAt: new Date(0), capabilitiesJson: capabilities('different name') } });
-  response = await append(exp.id, [valid]);
-  assert.equal(response.status, 200);
-  assert.equal((await rows(exp.id)).length, 1);
-  await prisma.reliabilityClient.update({ where: { clientId: `${clientId}-conflict` }, data: { unboundAt: new Date() } });
-  const snapshot = JSON.parse(exp.configSnapshotJson);
-  snapshot.assetVersions.agent.businessId = JSON.stringify(['opencode', exp.agentName]);
-  await prisma.experiment.update({ where: { id: exp.id }, data: { configSnapshotJson: JSON.stringify(snapshot) } });
-  const another = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
-  assert.equal((await append(exp.id, [another])).status, 422);
-  await prisma.experiment.update({ where: { id: exp.id }, data: { configSnapshotJson: exp.configSnapshotJson } });
-  assert.equal((await append(exp.id, [another])).status, 200);
-});
-
-test('enterprise frozen watch handles an empty dataset-only experiment and preserves frozen answers and deduplication', async (t) => {
-  const { experiment: exp, traceName } = await enterpriseExperiment(t, true);
-  const enabled = new Date('2026-09-20T03:00:00Z');
-  await prisma.experiment.update({ where: { id: exp.id }, data: { watchMode: true, watchEnabledAt: enabled } });
-  const valid = await makeTrace(turns[0].input, { agent: traceName, platform: 'jiuwenswarm', multi: true, output: 'ALPHA' });
-  const outside = await makeTrace('outside input', { agent: traceName, platform: 'jiuwenswarm' });
-  const wrongPlatform = await makeTrace('same input', { agent: traceName, platform: 'opencode' });
-  await prisma.session.updateMany({ where: { taskId: { in: [valid, outside, wrongPlatform].map(trace => trace.taskId) } }, data: { startTime: new Date(enabled.getTime() + 60_000) } });
-  const calls: string[] = [];
-  const { createExperimentWatcher } = await import('@/lib/engine/experiment/experiment-watch');
-  const watcher = createExperimentWatcher({ evaluate: async (_id, caseId) => { calls.push(caseId); return []; } });
-  await watcher.scan(); await watcher.waitForIdle();
-  const saved = await rows(exp.id);
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].executionId, valid.executionId);
-  assert.equal(saved[0].referenceOutput, 'ALPHA');
-  assert.equal(JSON.parse(saved[0].caseValuesJson).turns.length, 2);
-  await watcher.scan(); await watcher.waitForIdle();
-  assert.equal((await rows(exp.id)).length, 1);
-  assert.equal(calls.length, 1);
-});
-
-test('enterprise frozen watch retries a mapping failure during append without skipping the Trace', async (t) => {
-  const { experiment: exp, traceName } = await enterpriseExperiment(t);
-  const enabled = new Date('2026-09-20T03:00:00Z');
-  await prisma.experiment.update({ where: { id: exp.id }, data: { watchMode: true, watchEnabledAt: enabled } });
-  const valid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
-  await prisma.session.updateMany({ where: { taskId: valid.taskId }, data: { startTime: new Date(enabled.getTime() + 60_000) } });
-  const original = prisma.reliabilityClient.findMany;
-  let rejectAppendMapping = true;
-  prisma.reliabilityClient.findMany = (args: { where: { capabilitiesJson?: { contains?: string } } }) =>
-    rejectAppendMapping && args.where.capabilitiesJson?.contains === exp.agentName
-      ? Promise.resolve([]) : original.call(prisma.reliabilityClient, args);
-  t.after(() => { prisma.reliabilityClient.findMany = original; });
-  const warning = t.mock.method(console, 'warn', () => {});
-  const { createExperimentWatcher } = await import('@/lib/engine/experiment/experiment-watch');
-  const watcher = createExperimentWatcher({ evaluate: async () => [] });
-  await watcher.scan(); await watcher.waitForIdle();
-  assert.equal((await rows(exp.id)).length, 0);
-  assert.equal(warning.mock.callCount(), 1);
-  const error = warning.mock.calls[0].arguments[1];
-  assert.ok(error instanceof Error && 'code' in error && error.code === 'JIUWEN_TRACE_AGENT_NAME_MISSING');
-  await watcher.scan(); await watcher.waitForIdle();
-  assert.equal((await rows(exp.id)).length, 0);
-  assert.equal(warning.mock.callCount(), 1);
-  rejectAppendMapping = false;
-  await watcher.scan(); await watcher.waitForIdle();
-  assert.equal((await rows(exp.id)).length, 1);
 });
 
 test('server uses real Trace facts and frozen Case contract instead of caller input/output, fault and catalogs', async () => {

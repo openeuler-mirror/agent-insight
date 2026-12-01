@@ -74,9 +74,9 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 
 ## 6. 项目内部约定
 
-### SQLite 结构升级
+### Storage Core 结构升级
 
-- **兼容性的加表、加字段由启动流程自动同步。** 新字段应允许为空或提供适用于旧记录的默认值。通过现有 [`scripts/db_push.sh`](scripts/db_push.sh) 执行 `prisma db push`。Docker Compose 部署应保留原数据卷，使用新镜像执行 `docker compose up -d` 即可补齐结构。不得为这类变更新增强制手工迁移，或在同步前因缺少待新增的表或字段而中止启动。
+- **运行时只使用 Storage Core：事务库（SQLite / PostgreSQL / openGauss 三选一）＋ ClickHouse。** 兼容性的加表、加字段沿用 Core 的版本化迁移，字段允许为空或提供适用于旧记录的默认值。部署保留事务库、ClickHouse 和制品卷。Web 启动只做 Core 就绪检查，不得执行 `prisma db push` 或恢复旧单库模式；[`scripts/db_push.sh`](scripts/db_push.sh) 仅用于显式隔离的历史库准备。
 - **保留现有的数据丢失拦截。** 需要数据回填、转换或可能丢失数据的变更，先在设计中明确备份、迁移和回滚方案，按第 4 节对齐。不得通过默认开启 `--accept-data-loss` 或重置数据库来使升级通过。
 - **用旧库副本验证升级。** 修改 schema 或启动同步流程时，用含代表性历史记录的上一版本 SQLite 副本走实际部署入口，验证结构补齐、原有记录保留，以及再次启动可重复执行。涉及 Docker 时，用 Compose 验证。详见[升级与回滚指南](docs/zh/how-to/platform/upgrade-and-rollback.md)。
 
@@ -127,3 +127,13 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 ***
 
 如发现本文档与实际开发流程不一致，**改文档** 比"默默偏离"好。改完在 PR 描述里说明即可。
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

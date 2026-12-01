@@ -1,3 +1,4 @@
+import {withCoreControlRoute} from '@/lib/storage-core/control-route';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -17,8 +18,12 @@
 import { readRecords, type OutcomeSkillBreakdown, type RoutingSkillBreakdown } from '@/lib/storage/data-service';
 import { resolveUser } from '@/lib/auth/auth';
 import { NextResponse } from 'next/server';
+import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
+import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
+import { readCoreSkillRecords } from '@/lib/storage-core/skill-records';
 
 export async function GET(request: Request) {
+  return withCoreControlRoute(request,async()=>{
   try {
     const { searchParams } = new URL(request.url);
     const skillName = searchParams.get('skill');
@@ -26,7 +31,8 @@ export async function GET(request: Request) {
     const limitStr = searchParams.get('limit');
     let limit = 10;
 
-    const { username } = await resolveUser(request as any);
+    const core = (await readCoreAnalytics(request));
+    const { username } = core ?? await resolveUser(request as any);
 
     if (!username) {
         return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
@@ -52,7 +58,7 @@ export async function GET(request: Request) {
         }
     }
 
-    const records = await readRecords(username || undefined);
+    const records = core ? (await readCoreSkillRecords(request, core)).records : await readRecords(username || undefined);
     
     // Filter records
     const filtered = records.filter(r => {
@@ -112,10 +118,12 @@ export async function GET(request: Request) {
         };
     });
 
+    if (core) await core.validate();
     return NextResponse.json(result);
 
   } catch (error) {
-    console.error('Skill logs fetch error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+        return analyticsFailure(error);
   }
+
+  },["read"]);
 }

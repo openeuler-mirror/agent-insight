@@ -83,3 +83,10 @@ JiuwenSwarm enterprise Trace selection, Case append and watch mode share authori
 [Explicit inference gateway setup](./observability/inference-gateway.md) separates collector installation from model endpoint enrollment.
 
 Administrators (default: `admin` when `AGENT_INSIGHT_ADMIN_USERS` is empty) can read all users’ Traces. Their Trace list includes a **User** column and an administrator-only **User** filter (default: **All users**). Selecting an owner filters the list and statistics together and supports links, same-tab filter memory, and reset. Their dashboard continues to aggregate all users’ Traces. Ordinary users continue to see their own data. An explicit administrator list replaces the default. See the [Trace visibility guide (Chinese)](../../zh/how-to/observability/view-traces.md#列表页总览).
+
+[Enable an isolated Storage Core Trace workflow](./platform/storage-core.md): explicit initialization, private configuration, password login and bounded Trace reads.
+
+
+Provision databases independently, then follow the [configuration examples and application installer](platform/storage-core.md) for SQLite/ClickHouse or PostgreSQL/ClickHouse.
+
+Core defaults to 64 concurrent request slots. Inspect failed ingestion receipts and retry status before following [batch recovery](./platform/storage-core.md#recover-ingest).

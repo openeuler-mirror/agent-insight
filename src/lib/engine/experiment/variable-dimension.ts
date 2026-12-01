@@ -1,3 +1,5 @@
+import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
+import {readCoreComparisonCandidates} from '@/lib/storage-core/comparison-traces';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -18,7 +20,6 @@
 // LLM 为首实现；framework/skill 为接口级 stub（无 UI，证明可扩展）。
 // 新增维度仅实现 VariableDimension 接口；配对/UI 调接口不调具体类型（NFR-003/AC-020）。
 import { prisma } from '@/lib/storage/prisma';
-import type { Prisma } from '@prisma/client';
 
 export type ExperimentType = 'single' | 'llm' | 'framework' | 'skill';
 
@@ -65,7 +66,7 @@ export interface VariableDimension {
   readonly dimension: ExperimentType;
   extractValue(trace: DimensionTrace): string;
   controlledFields(): ControlledField[];
-  queryCandidateTraces(agent: string, value: string, user?: string, scope?: Prisma.ExecutionWhereInput): Promise<TraceCandidate[]>;
+  queryCandidateTraces(agent: string, value: string, user?: string, framework?: 'jiuwenswarm'): Promise<TraceCandidate[]>;
 }
 
 function normalizeEmpty(v: string | null | undefined): string {
@@ -81,34 +82,8 @@ export const LLM_DIMENSION: VariableDimension = {
     { field: 'skill' },
     { field: 'skillVersion' },
   ],
-  async queryCandidateTraces(agent, model, user, scope): Promise<TraceCandidate[]> {
-    const rows = await prisma.execution.findMany({
-      where: { ...scope, agentName: agent, model, ...(user === undefined ? {} : { user }) },
-      select: {
-        id: true,
-        taskId: true,
-        query: true,
-        model: true,
-        agentName: true,
-        skill: true,
-        skillVersion: true,
-        timestamp: true,
-      },
-      orderBy: { timestamp: 'desc' },
-    });
-    return rows.map((r: {
-      id: string; taskId: string | null; query: string | null; model: string | null;
-      agentName: string | null; skill: string | null; skillVersion: number | null; timestamp: Date;
-    }) => ({
-      id: r.id,
-      taskId: r.taskId,
-      query: r.query,
-      model: r.model,
-      agentName: r.agentName,
-      skill: r.skill,
-      skillVersion: r.skillVersion,
-      timestamp: r.timestamp,
-    }));
+  async queryCandidateTraces(agent, model, user, framework): Promise<TraceCandidate[]> {
+    return readCoreComparisonCandidates(agent,model,framework);
   },
 };
 

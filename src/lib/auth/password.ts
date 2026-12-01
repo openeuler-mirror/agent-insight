@@ -62,19 +62,39 @@ export async function hashPassword(plain: string): Promise<string> {
     ].join('$');
 }
 
+const CORE_ITERATIONS = 600000;
+
+function coreKey(password: string, salt: Buffer, iterations: number): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        crypto.pbkdf2(password, salt, iterations, 32, 'sha256', (error, key) => error ? reject(error) : resolve(key));
+    });
+}
+
+export async function hashCorePassword(password: string): Promise<string> {
+    const salt = crypto.randomBytes(32);
+    const digest = await coreKey(password, salt, CORE_ITERATIONS);
+    return ['pbkdf2-sha256', CORE_ITERATIONS, salt.toString('hex'), digest.toString('hex')].join('$');
+}
+
 export async function verifyPassword(plain: string, stored: string | null | undefined): Promise<boolean> {
-    if (!stored) return false;
+    if (!stored || plain.length > 1024) return false;
+    if (stored.startsWith('pbkdf2-sha256$')) {
+        const match = /^pbkdf2-sha256\$([0-9]{6,7})\$([0-9a-f]{64})\$([0-9a-f]{64})$/.exec(stored);
+        if (!match || +match[1] < CORE_ITERATIONS || +match[1] > 2000000) return false;
+        const derived = await coreKey(plain, Buffer.from(match[2], 'hex'), +match[1]);
+        return crypto.timingSafeEqual(derived, Buffer.from(match[3], 'hex'));
+    }
     const parts = stored.split('$');
     if (parts.length !== 6 || parts[0] !== HASH_PREFIX) return false;
 
     const N = Number(parts[1]);
     const r = Number(parts[2]);
     const p = Number(parts[3]);
-    if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)) return false;
+    if (N !== SCRYPT_N || r !== SCRYPT_R || p !== SCRYPT_P) return false;
 
     const salt = Buffer.from(parts[4], 'base64');
     const expected = Buffer.from(parts[5], 'base64');
-    if (!salt.length || !expected.length) return false;
+    if (salt.length !== SALT_BYTES || expected.length !== KEY_LENGTH) return false;
 
     try {
         const derived = await deriveKey(plain, salt, expected.length, { N, r, p });

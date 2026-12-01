@@ -15,7 +15,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { requireCoreExperimentContext } from '@/lib/storage-core/experiments';
+import { findCoreTraceExecutions, findCoreTraceSession } from '@/lib/storage-core/collector-read-source';
 import { resolveFrameworkId } from '@/lib/ingest/adapters/registry';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import { resolveExperimentTraceAgent } from '@/lib/engine/experiment/execution-targets';
@@ -23,7 +24,6 @@ import { serializeEvaluatorCaseContext } from '@/lib/evaluators/evaluator-case-c
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { assertVersionBackend } from './service';
 import { EvaluationAssetError } from './types';
-import { withEvaluationAssetTransaction } from './store';
 import { applyExperimentReferenceOverrides, bindVersionedExperimentCases, experimentCaseValues, type FrozenExperimentAsset, type VersionedExperimentCase } from './experiment-versions';
 
 export interface CaseInput {
@@ -79,11 +79,10 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
     platform = traceAgent.framework;
   }
   if (!platform) {
-    const current = await prismaRaw.experimentCase.findMany({ where: { experimentId: experiment.id, deletedAt: null }, select: { executionId: true, taskId: true } });
-    const facts = await prismaRaw.execution.findMany({ where: { user, isSubagent: false, OR: [
-      { id: { in: current.flatMap(item => item.executionId ? [item.executionId] : []) } },
-      { taskId: { in: current.flatMap(item => item.taskId ? [item.taskId] : []) } },
-    ] }, select: { framework: true } });
+    const current=await requireCoreExperimentContext().rpc('read',{experiment_id:experiment.id}) as {experiment:{cases:Array<{executionId?:string;taskId?:string}>}};
+    const ids=[...new Set(current.experiment.cases.map(item=>item.executionId||item.taskId).filter((id):id is string=>!!id))];
+    const facts=[];
+    for(let i=0;i<ids.length;i+=50)facts.push(...(await findCoreTraceExecutions(user,{references:ids.slice(i,i+50),limit:100})).filter(e=>!e.isSubagent));
     const platforms = [...new Set(facts.map(item => resolveFrameworkId(item.framework)).filter(Boolean))];
     if (platforms.length !== 1) throw new EvaluationAssetError('无法确认原实验的执行平台，请复用配置创建新实验', 409);
     platform = platforms[0];
@@ -96,14 +95,13 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
     const id = typeof raw.executionId === 'string' ? raw.executionId.trim() : '';
     const taskId = typeof raw.taskId === 'string' ? raw.taskId.trim() : '';
     if (!id && !taskId) throw new EvaluationAssetError('请选择真实的已完成主 Trace', 422);
-    const executions = await prismaRaw.execution.findMany({ where: { user, ...(id ? { id } : { taskId, isSubagent: false }) }, take: 2,
-      select: { id: true, taskId: true, query: true, finalResult: true, framework: true, agentName: true, isSubagent: true } });
+    const executions=(await findCoreTraceExecutions(user,{references:[id || taskId],limit:2})).filter(e=>id?e.id===id:e.taskId===taskId&&!e.isSubagent);
     if (!executions.length) throw new EvaluationAssetError('Trace 不存在或无权访问', 404);
     if (executions.length !== 1) throw new EvaluationAssetError('Trace 主记录不唯一，无法确认本次来源', 422);
     const execution = executions[0];
     if (execution.isSubagent) throw new EvaluationAssetError('只能追加已完成的主 Trace', 422);
     if (!execution.taskId || taskId && taskId !== execution.taskId) throw new EvaluationAssetError('Trace 与会话标识不一致', 422);
-    const session = await prismaRaw.session.findFirst({ where: { user, taskId: execution.taskId }, select: { endTime: true, query: true } });
+    const session = await findCoreTraceSession(user,execution.taskId);
     if (!session?.endTime) throw new EvaluationAssetError('Trace 尚未完成或会话不可访问，请等待采集结束', 422);
     if (resolveFrameworkId(execution.framework) !== platform || canonicalExperimentAgentName(platform, execution.agentName || '') !== name) {
       throw new EvaluationAssetError('Trace 的 Agent 或执行平台与本实验不一致', 422);
@@ -131,30 +129,13 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
 export async function appendVersionedCases(user: string, experiment: AppendExperiment, cases: CaseInput[], dataset: FrozenExperimentAsset, autoRun: boolean, evaluatorIds: string[], watchEnabledAt?: Date) {
   assertVersionBackend();
   const prepared = await prepareVersionedCases(user, experiment, cases, dataset);
-  const outcome = await withEvaluationAssetTransaction(async tx => {
-    const current = await tx.experiment.findFirst({ where: { id: experiment.id, user }, select: { deletedAt: true, status: true, configSnapshotJson: true, watchMode: true, watchEnabledAt: true } });
-    const cancelled = await tx.experimentCancellation.findFirst({ where: { experimentId: experiment.id, caseKey: '' }, select: { id: true } });
-    if (!current || current.deletedAt || current.status === 'cancelled' || cancelled) throw new EvaluationAssetError('实验已删除或取消，不能追加 Case', 409);
-    if (watchEnabledAt && (!current.watchMode || current.watchEnabledAt?.getTime() !== watchEnabledAt.getTime())) throw new EvaluationAssetError('实验已停止监听', 409);
-    if (object(object(parse(current.configSnapshotJson).assetVersions).dataset).versionId !== dataset.versionId) throw new EvaluationAssetError('实验冻结版本已变化，请刷新后重试', 409);
-    const existing = await tx.experimentCase.findMany({ where: { experimentId: experiment.id, OR: [
-      { executionId: { in: prepared.map(item => item.executionId) } }, { taskId: { in: prepared.map(item => item.taskId) } },
-    ] }, select: { id: true, executionId: true, taskId: true } });
-    const byExecution = new Map(existing.map(item => [item.executionId, item.id])), byTask = new Map(existing.map(item => [item.taskId, item.id]));
-    const caseIds: string[] = [], newCaseIds: string[] = [];
-    for (const item of prepared) {
-      const found = byExecution.get(item.executionId) || byTask.get(item.taskId);
-      if (found) { caseIds.push(found); continue; }
-      if (autoRun && !evaluatorIds.length) throw new EvaluationAssetError('该实验未配置评估器，无法评测新增 Case', 409);
-      const id = `trace-${createHash('sha256').update(JSON.stringify([experiment.id, item.taskId])).digest('hex')}`;
-      const added = await tx.experimentCase.create({ data: { id, experimentId: experiment.id, ...item,
-        ...(autoRun ? { results: { create: evaluatorIds.map(evaluatorId => ({ experimentId: experiment.id, evaluatorId, status: 'pending' })) } } : {}),
-      }, select: { id: true } });
-      caseIds.push(added.id); newCaseIds.push(added.id);
-      byExecution.set(item.executionId, added.id); byTask.set(item.taskId, added.id);
-    }
-    if (autoRun && newCaseIds.length) await tx.experiment.update({ where: { id: experiment.id }, data: { status: 'running' } });
-    return { added: newCaseIds.length, reused: cases.length - newCaseIds.length, caseIds: [...new Set(caseIds)], newCaseIds, evaluating: autoRun && newCaseIds.length > 0 };
-  });
-  return outcome;
+  if (autoRun && !evaluatorIds.length) throw new EvaluationAssetError('该实验未配置评估器，无法评测新增 Case',409);
+  const context=requireCoreExperimentContext();
+  const result=await context.rpc('case_upsert_many',{
+    experiment_id:experiment.id, frozen_dataset_version:dataset.versionId,
+    ...(watchEnabledAt?{watch_enabled_at:watchEnabledAt.toISOString()}:{}),
+    cases:prepared.map(item=>({...item,...(watchEnabledAt && {autoWatchSource:{version:1,watchEnabledAt:watchEnabledAt.toISOString()}}),id:'trace-'+createHash('sha256').update(JSON.stringify([experiment.id,item.taskId])).digest('hex')})),
+  }) as {case_ids:string[];new_case_ids:string[]};
+  const newCaseIds=result.new_case_ids;
+  return {added:newCaseIds.length,reused:cases.length-newCaseIds.length,caseIds:[...new Set(result.case_ids)],newCaseIds,evaluating:autoRun&&newCaseIds.length>0};
 }

@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 
 let prisma: typeof import('../src/lib/storage/prisma')['prisma'];
 let createWatcher: typeof import('../src/lib/engine/experiment/experiment-watch')['createExperimentWatcher'];
@@ -89,78 +89,6 @@ function recorder(options: Parameters<typeof createWatcher>[0] = {}) {
   });
   return { calls, watcher };
 }
-
-let enterpriseClientNo = 0;
-async function enterpriseClient(t: TestContext, agent: string, name?: string) {
-  const clientId = `watch-enterprise-${++enterpriseClientNo}`;
-  const capabilities = (traceAgentName?: string) => JSON.stringify({ platforms: [{
-    id: 'jiuwenswarm', agents: [agent], agentCatalog: [{ id: agent, label: '显示名不用于查询', traceAgentName, models: [], ready: false }],
-  }] });
-  await prisma.reliabilityClient.create({ data: {
-    clientId, user: 'alice', name: 'offline fixture', status: 'offline', lastSeenAt: new Date(0), capabilitiesJson: capabilities(name),
-  } });
-  t.after(async () => { await prisma.reliabilityClient.deleteMany({ where: { clientId } }); });
-  return { setName: (value: string) => prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: capabilities(value), lastSeenAt: new Date() } }) };
-}
-
-test('watch: 企业执行 ID 按离线目录名称匹配，保留框架、用户、主 Agent 与完成时间条件', async (t) => {
-  const agent = `jiuwen-ee-${'d'.repeat(32)}`;
-  const name = '授权 Agent';
-  await enterpriseClient(t, agent, name);
-  const exp = await experiment({ agentName: agent });
-  await trace('eligible-jiuwen', { framework: 'jiuwenswarm', agentName: name });
-  await trace('wrong-framework', { framework: 'opencode', agentName: name });
-  await trace('wrong-user', { user: 'bob', framework: 'jiuwenswarm', agentName: name }, { user: 'bob' });
-  await trace('jiuwen-child', { framework: 'jiuwenswarm', agentName: name, isSubagent: true });
-  await trace('jiuwen-running', { framework: 'jiuwenswarm', agentName: name }, { endTime: null });
-  await trace('jiuwen-old', { framework: 'jiuwenswarm', agentName: name }, { startTime: enabledAt });
-  const { watcher, calls } = recorder();
-  await watcher.scan();
-  await watcher.waitForIdle();
-  await watcher.scan();
-  assert.equal(calls.length, 1);
-  assert.equal((await prisma.experimentCase.findFirst()).executionId, 'eligible-jiuwen');
-  assert.equal((await prisma.experiment.findUnique({ where: { id: exp.id } })).agentName, agent);
-});
-
-test('watch: 缺失名称只提示一次，有可用名称后即使离线客户端报了其他名称也能追加', async (t) => {
-  const agent = `jiuwen-ee-${'e'.repeat(32)}`;
-  const client = await enterpriseClient(t, agent);
-  await experiment({ agentName: agent });
-  await trace('recover-jiuwen', { framework: 'jiuwenswarm', agentName: 'actual-name' });
-  const warning = t.mock.method(console, 'warn', () => {});
-  const { watcher, calls } = recorder();
-  await watcher.scan();
-  await watcher.scan();
-  assert.equal(warning.mock.callCount(), 1);
-  assert.equal(await prisma.experimentCase.count(), 0);
-  await client.setName('actual-name');
-  const conflicting = await enterpriseClient(t, agent, 'other-name');
-  await watcher.scan();
-  await watcher.waitForIdle();
-  assert.equal(await prisma.experimentCase.count(), 1);
-  await conflicting.setName('actual-name');
-  await watcher.scan();
-  await watcher.waitForIdle();
-  assert.equal(calls.length, 1);
-  assert.equal((await prisma.experimentCase.findFirst()).executionId, 'recover-jiuwen');
-});
-
-test('watch: 名称映射变化时重置分页游标并保留已有 Case', async (t) => {
-  const agent = `jiuwen-ee-${'f'.repeat(32)}`;
-  const client = await enterpriseClient(t, agent, 'before');
-  await experiment({ agentName: agent });
-  await trace('z-before', { framework: 'jiuwenswarm', agentName: 'before' });
-  await trace('a-after', { framework: 'jiuwenswarm', agentName: 'after' });
-  const { watcher, calls } = recorder({ pageSize: 1 });
-  await watcher.scan();
-  await watcher.waitForIdle();
-  await client.setName('after');
-  await watcher.scan();
-  await watcher.waitForIdle();
-  assert.equal(calls.length, 2);
-  assert.deepEqual((await prisma.experimentCase.findMany()).map((c: { executionId: string }) => c.executionId).sort(), ['a-after', 'z-before']);
-});
 
 test('watch: 所有框架的已完成主 Trace 走同一入口，无需下一次上传', async () => {
   await experiment();

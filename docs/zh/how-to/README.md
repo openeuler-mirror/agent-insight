@@ -34,3 +34,10 @@ JiuwenSwarm 企业 Agent 的已有 Trace、追加 Case 与监听共用授权目�
 [模型转发与推理分析接入](./observability/inference-gateway.md)：采集安装后，由用户显式备份并接管模型地址。
 
 管理员全局查看、Trace 列表“用户”列、按用户筛选及全量仪表盘的使用说明，见[Trace 查看范围](./observability/view-traces.md#列表页总览)。
+
+[启用隔离的 Storage Core Trace 链路](./platform/storage-core.md)：独立初始化、私有配置、密码登录及分页Trace。
+
+
+分步安装时按[逐个启动数据库和 Web 的命令](platform/deploy-docker.md#manual-compose)部署 ClickHouse 和一种事务库（PostgreSQL、openGauss、SQLite 服务）。两库已就绪时，直接看[只安装项目](platform/deploy-docker.md#existing-databases)。
+
+采集批次失败时，先查看回执及有限重试状态，再按[失败批次恢复](./platform/storage-core.md#recover-ingest)处理；Core 并发请求槽默认 64。

@@ -19,6 +19,10 @@
 
 # Navigate to the project root directory
 cd "$(dirname "$0")/.." || exit 1
+
+if [ "${AGENT_INSIGHT_RUNTIME_CHILD:-}" != "1" ] && [ "${1:-}" != "--help" ] && [ "${1:-}" != "-h" ]; then
+  exec node scripts/project-storage.cjs production "$@"
+fi
 clock_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
     local now="${EPOCHREALTIME/./}"
@@ -29,13 +33,16 @@ clock_ms() {
 }
 START_MILLISECONDS=$(clock_ms)
 
+RUNTIME_START_ARGS=("$@")
 START_PORT=""
 FORCE_REBUILD=""
 
 start_usage() {
   cat <<'EOF'
-Usage: [AGENT_INSIGHT_PORT=3000] [DATABASE_URL=...] bash scripts/start.sh [--port PORT] [--force-rebuild]
+Usage: [AGENT_INSIGHT_PORT=3000] bash scripts/start.sh [--port PORT] [--force-rebuild]
 
+Reads config/storage.local.json and starts Core + Web against user-managed databases.
+Run scripts/install.sh for first-time initialization.
 Reuses a verified unchanged build; otherwise rebuilds with cache preserved.
 --force-rebuild always rebuilds, keeping the incremental cache.
 SWE-bench Verified is prepared automatically with its official loader unless
@@ -90,9 +97,11 @@ case "$AGENT_INSIGHT_HOME" in /*) ;; *) AGENT_INSIGHT_HOME="$PWD/$AGENT_INSIGHT_
 RESOLVED_AGENT_INSIGHT_HOME="$AGENT_INSIGHT_HOME"
 AGENT_INSIGHT_ENV_FILE="$AGENT_INSIGHT_HOME/.env"
 AGENT_INSIGHT_STORAGE_DIR="$AGENT_INSIGHT_HOME/data"
-DEFAULT_DATABASE_URL='file:../data/witty_insight.db'
 
 load_agent_insight_env() {
+  local runtime_core_url="${AGENT_INSIGHT_STORAGE_CORE_URL:-}"
+  local runtime_controller="${AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE:-}"
+
   local name
   local overrides=()
   # 保留启动环境的显式空值，使其也能覆盖 .env。
@@ -112,6 +121,8 @@ load_agent_insight_env() {
   AGENT_INSIGHT_STORAGE_DIR="$AGENT_INSIGHT_HOME/data"
   export AGENT_INSIGHT_HOME
   export AGENT_INSIGHT_STORAGE_DIR
+  export AGENT_INSIGHT_STORAGE_CORE_URL="$runtime_core_url"
+  export AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE="$runtime_controller"
   if [ -n "${AGENT_INSIGHT_DATA_DIR:-}" ]; then
     echo "Error: AGENT_INSIGHT_DATA_DIR is no longer supported; rename it to AGENT_INSIGHT_HOME and unset AGENT_INSIGHT_DATA_DIR (keep the same root path)." >&2
     exit 1
@@ -121,52 +132,7 @@ load_agent_insight_env() {
     export "${overrides[@]}"
   fi
 
-  if [ -z "${DATABASE_URL:-}" ] || [ "$DATABASE_URL" = "$DEFAULT_DATABASE_URL" ]; then
-    export DATABASE_URL="file:$AGENT_INSIGHT_STORAGE_DIR/witty_insight.db"
-  elif [[ "$DATABASE_URL" == file:\~* ]]; then
-    export DATABASE_URL="file:$HOME${DATABASE_URL#file:\~}"
-  fi
-}
 
-check_sqlite_database_target() {
-  [[ "${DATABASE_URL:-}" == file:* ]] || return 0
-  local database_path="${DATABASE_URL#file:}"
-  database_path="${database_path%%\?*}"
-  if [ -z "$database_path" ]; then
-    echo "Error: DATABASE_URL 没有 SQLite 文件路径：$DATABASE_URL" >&2
-    exit 1
-  fi
-  if [[ "$database_path" != /* ]]; then
-    echo "Warning: SQLite 使用相对路径，无法可靠预检实际文件位置：$database_path" >&2
-    echo "建议改用绝对路径，例如 DATABASE_URL=\"file:$AGENT_INSIGHT_STORAGE_DIR/test.db\"。" >&2
-    return 0
-  fi
-
-  local database_dir
-  database_dir="$(dirname "$database_path")"
-  if [ ! -d "$database_dir" ]; then
-    echo "Error: SQLite 数据库父目录不存在：$database_dir" >&2
-    echo "当前用户：$(id -un 2>/dev/null || echo unknown)" >&2
-    echo "请先创建并授权该目录，或把 DATABASE_URL 改到当前用户可写的绝对路径。" >&2
-    echo "例如：mkdir -p \"$database_dir\"" >&2
-    exit 1
-  fi
-  if [ ! -x "$database_dir" ] || [ ! -w "$database_dir" ]; then
-    echo "Error: 当前用户无法进入或写入 SQLite 数据库目录：$database_dir" >&2
-    echo "当前用户：$(id -un 2>/dev/null || echo unknown)" >&2
-    echo "请修复目录属主/权限，或修改 DATABASE_URL。" >&2
-    exit 1
-  fi
-  if [ -e "$database_path" ] && [ ! -f "$database_path" ]; then
-    echo "Error: SQLite 数据库目标存在但不是普通文件：$database_path" >&2
-    exit 1
-  fi
-  if [ -f "$database_path" ] && { [ ! -r "$database_path" ] || [ ! -w "$database_path" ]; }; then
-    echo "Error: 当前用户无法读写 SQLite 数据库文件：$database_path" >&2
-    echo "当前用户：$(id -un 2>/dev/null || echo unknown)" >&2
-    echo "请修复文件属主/权限，或修改 DATABASE_URL。" >&2
-    exit 1
-  fi
 }
 
 ensure_goal_plus_watcher() {
@@ -239,7 +205,7 @@ find_pid_on_port() {
   echo "$pid"
 }
 
-# Check for OpenGauss configuration in ~/.agent-insight/.env
+# Load the Web configuration before checking both storage dependencies.
 load_agent_insight_env
 
 if [ -n "${PORT:-}" ]; then
@@ -254,12 +220,11 @@ if [ "${#PLATFORM_PORT}" -gt 5 ] || [ "$PLATFORM_PORT" -lt 1 ] || [ "$PLATFORM_P
 fi
 echo "Checking port $PLATFORM_PORT..."
 
-if [[ "${DATABASE_URL:-}" == file:* ]]; then
-  echo "SQLite database target: ${DATABASE_URL#file:}"
-  check_sqlite_database_target
-else
-  echo "Using custom database configuration."
+if [ "${AGENT_INSIGHT_RUNTIME_CHILD:-}" != "1" ]; then
+  exec node scripts/local-runtime.cjs start production "${RUNTIME_START_ARGS[@]}"
 fi
+
+echo "Storage: Core transactional backend + ClickHouse"
 
 STAGE_MILLISECONDS=$START_MILLISECONDS
 CURRENT_STAGE="configuration"
@@ -296,75 +261,10 @@ if command -v flock >/dev/null 2>&1; then
 fi
 stage_done
 
-stage_begin "OpenGauss initialization"
-if [ -n "$DB_HOST" ]; then
-  echo "OpenGauss configuration detected (DB_HOST=$DB_HOST)."
-  echo "Initializing OpenGauss database with project schema..."
-  
-  # Ensure psycopg2 is installed
-  if ! python3 -c "import psycopg2" >/dev/null 2>&1; then
-    echo "psycopg2 not found. Installing psycopg2-binary..."
-    pip3 install psycopg2-binary
-  fi
-  
-  # Run the initialization script
-  python3 scripts/init_opengauss.py
-  if [ $? -ne 0 ]; then
-    echo "OpenGauss initialization failed! Aborting."
-    exit 1
-  fi
-  echo "OpenGauss initialized successfully."
-else
-  echo "No OpenGauss configuration (DB_HOST) found. Skipping OpenGauss init."
-fi
-
+stage_begin "Storage Core readiness"
+node scripts/storage-core-preflight.cjs || exit 1
 stage_done
 stage_begin "stop old service and release port"
-
-# 1. Try finding PID specifically
-PIDS=$(find_pid_on_port $PLATFORM_PORT)
-
-if [ -n "$PIDS" ]; then
-  echo "Found process(es) occupying port $PLATFORM_PORT: $PIDS"
-  echo "Killing PIDS..."
-  kill -9 $PIDS
-else
-  echo "No PID found via standard tools (lsof/netstat/ss)."
-fi
-
-# 1.5 清理孤儿 opencode 子进程
-# Next.js 通过 opencode-manager.ts spawn 一组 `opencode serve` 子进程作为内部
-# AI runtime（playground/skill-gen 等用）。SIGKILL Next.js 时这些子进程不会跟着死，
-# 多次 restart 后会 leak 一堆，占内存、占端口、阻碍新启动。
-# 通过 node_modules 路径匹配，只清掉本项目 spawn 的那些；不影响用户机器上其它 opencode 实例。
-PROJECT_OPENCODE_PATH="$(pwd)/node_modules/opencode-ai/bin"
-if command -v pkill >/dev/null 2>&1; then
-  ORPHAN_COUNT=$(pgrep -f "${PROJECT_OPENCODE_PATH}/.opencode" 2>/dev/null | wc -l | tr -d ' ')
-  if [ "$ORPHAN_COUNT" -gt 0 ]; then
-    echo "Killing $ORPHAN_COUNT orphan opencode child(ren) from $PROJECT_OPENCODE_PATH..."
-    pkill -f "${PROJECT_OPENCODE_PATH}/.opencode" 2>/dev/null || true
-    sleep 1
-  fi
-fi
-
-# 2. Force kill using fuser if available (very reliable)
-if command -v fuser >/dev/null 2>&1; then
-  echo "Attempting to force kill with fuser..."
-  fuser -k -n tcp $PLATFORM_PORT >/dev/null 2>&1
-fi
-
-# 3. Double check
-echo "Waiting for port to release..."
-sleep 2
-
-PIDS_REMAINING=$(find_pid_on_port $PLATFORM_PORT)
-if [ -n "$PIDS_REMAINING" ]; then
-  echo "CRITICAL ERROR: Port $PLATFORM_PORT is STILL in use by PID: $PIDS_REMAINING"
-  echo "Please manually kill this process: kill -9 $PIDS_REMAINING"
-  exit 1
-fi
-
-echo "Port $PLATFORM_PORT is confirmed free."
 
 # 旧 standalone 可能已释放监听端口，却因后台 consumer 定时器继续存活并占住 spool 锁。
 # 等端口释放后再核对进程；Linux 僵尸进程需清除其遗留的全部 consumer 锁。
@@ -377,26 +277,6 @@ stage_done
 
 # 4. Build
 echo "-----------------------------------"
-stage_begin "database schema sync"
-
-echo "Syncing database schema..."
-if [[ "${DATABASE_URL:-}" == file:* ]]; then
-  if ! node scripts/prepare-ras-sqlite-schema.js; then
-    echo "  ⛔ Agent RAS SQLite schema 预检失败，已停止启动以避免重复事件被错误合并。"
-    exit 1
-  fi
-fi
-# 走 db_push.sh 而不是直接 npx：它只对脚本内精确列出的无损变更放行，
-# 其余潜在破坏性变更仍照旧拦下。详见 scripts/db-push.cjs 顶部说明。
-if ! sh scripts/db_push.sh --skip-generate; then
-  echo ""
-  echo "  ⛔ prisma db push 失败 —— 数据库 schema 没同步成功。"
-  echo "     直接启动 server 会让运行时撞到 schema/code 不一致。"
-  echo "     退出脚本。修好后重新跑 bash scripts/start.sh。"
-  exit 1
-fi
-
-stage_done
 stage_begin "Prisma Client check/generate"
 if node scripts/start-build-state.cjs prisma-check; then
   echo "Prisma Client unchanged; skipping generation."
@@ -428,7 +308,7 @@ stage_done
 if [ "$BUILD_STATUS" -eq 1 ]; then
   stage_begin "Next.js build (cache retained)"
   node scripts/start-build-state.cjs prepare || exit 1
-  NODE_OPTIONS="--max-old-space-size=2048" npm run build -- --webpack || exit 1
+  NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=4096}" npm run build -- --webpack || exit 1
   stage_done
 else
   echo "Build unchanged and complete; skipping Next.js build."
@@ -470,27 +350,8 @@ fi
 # HOSTNAME=0.0.0.0：standalone server 默认可能绑到非 loopback，WSL/代理下 curl 127.0.0.1 会 502。
 # 必须在 standalone 目录下启动：server.js 相对解析 .next/static、public、node_modules。
 export AGENT_INSIGHT_PACKAGE_ROOT="$(pwd)"
-LOG_FILE="$(pwd)/server.log"
-: > "$LOG_FILE"
-# 脱离当前 shell 会话，避免 start.sh 退出后把 server 一起带走（仅 nohup 在部分环境下不够）。
-# PID 用命令替换捕获，不写仓库根目录的 *.pid（避免 untracked 脏文件）。
-if command -v setsid >/dev/null 2>&1; then
-  NEW_PID=$(
-    cd "$STANDALONE_DIR" || exit 1
-    setsid env HOSTNAME=0.0.0.0 PORT="$PLATFORM_PORT" NODE_OPTIONS="--max-old-space-size=6144" \
-      node ./server.js 9>&- >> "$LOG_FILE" 2>&1 < /dev/null &
-    echo $!
-  )
-else
-  NEW_PID=$(
-    cd "$STANDALONE_DIR" || exit 1
-    nohup env HOSTNAME=0.0.0.0 PORT="$PLATFORM_PORT" NODE_OPTIONS="--max-old-space-size=6144" \
-      node ./server.js 9>&- >> "$LOG_FILE" 2>&1 < /dev/null &
-    echo $!
-  )
-fi
-# 清掉历史版本留下的旁路文件（若存在）
-rm -f "${LOG_FILE}.pid"
+LOG_FILE="$AGENT_INSIGHT_HOME/logs/web.log"
+NEW_PID=$(node scripts/local-runtime.cjs launch-web production "$PLATFORM_PORT" "$STANDALONE_DIR") || exit 1
 
 echo "Waiting for port $PLATFORM_PORT to accept connections..."
 HEALTH_URL="http://127.0.0.1:$PLATFORM_PORT$BASE_PATH"
@@ -507,7 +368,7 @@ done
 
 if [ "$READY" -ne 1 ]; then
   echo "CRITICAL ERROR: Server process spawned (PID ${NEW_PID:-unknown}) but $HEALTH_URL 无响应。"
-  echo "Check server.log for details."
+  echo "Check $LOG_FILE for details."
   tail -n 40 "$LOG_FILE" 2>/dev/null || true
   exit 1
 fi
@@ -516,7 +377,7 @@ stage_done
 echo "Server started successfully."
 echo "PID: ${NEW_PID:-$(find_pid_on_port $PLATFORM_PORT | tr '\n' ' ')}"
 echo "Standalone: $STANDALONE_DIR/server.js"
-echo "Log file: server.log"
+echo "Log file: $LOG_FILE"
 echo "URL: http://localhost:$PLATFORM_PORT$BASE_PATH"
 stage_begin "Goal Plus watcher"
 ensure_goal_plus_watcher

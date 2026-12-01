@@ -103,7 +103,7 @@ docker run -d \
   karaggagent/agent-insight:latest
 ```
 
-版本锁定、离线导入等见 [Docker 部署指南](../../how-to/platform/deploy-docker.md)。容器只运行服务端，OpenCode 接入仍按步骤 6 执行；升级保留 `~/.agent-insight` 挂载目录即可复用数据。
+版本锁定、离线导入等见 [Docker 部署指南](../how-to/platform/deploy-docker.md)。容器只运行服务端，OpenCode 接入仍按步骤 6 执行；升级保留 `~/.agent-insight` 挂载目录即可复用数据。
 
 **访问看板**：服务就绪后浏览器打开 `http://localhost:3000`（Windows 用 Windows 浏览器访问，服务运行在 Ubuntu 中），个人邮箱登录、登录即注册：
 
@@ -224,6 +224,6 @@ opencode
 
 ## 二、延伸阅读
 
-- [Docker 部署](../../how-to/platform/deploy-docker.md)——服务器与容器化部署完整说明
-- [模型注册](../../how-to/platform/settings/model-registry.md)——供应商、协议与测试连接的完整说明
-- [客户端兼容性参考](../../reference/observability/client-compatibility.md)——OpenCode 1.x / 2.x 迁移与各框架采集器差异
+- [Docker 部署](../how-to/platform/deploy-docker.md)——服务器与容器化部署完整说明
+- [模型注册](../how-to/platform/settings/model-registry.md)——供应商、协议与测试连接的完整说明
+- [客户端兼容性参考](../reference/observability/client-compatibility.md)——OpenCode 1.x / 2.x 迁移与各框架采集器差异

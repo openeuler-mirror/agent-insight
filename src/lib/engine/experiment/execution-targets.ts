@@ -65,19 +65,20 @@ export function isJiuwenEnterpriseAgent(agent: string): boolean {
 
 export class ExperimentTraceAgentError extends Error {
   readonly code = 'JIUWEN_TRACE_AGENT_NAME_MISSING';
+  readonly status = 409;
   constructor() {
     super('缺少该 Agent 的 Trace 名称映射，请更新并重启 Insight 客户端，等待能力刷新后重试');
     this.name = 'ExperimentTraceAgentError';
   }
 }
 
-async function* enterpriseCatalogs(user: string | null, agent?: string) {
+async function* enterpriseCatalogs(user: string | null) {
   if (!user) return;
   const pageSize = 100;
   let afterId: string | undefined;
   for (;;) {
     const clients: Array<{ id: string; capabilitiesJson: string; status: string; lastSeenAt: Date }> = await prisma.reliabilityClient.findMany({
-      where: { user, unboundAt: null, capabilitiesJson: { contains: agent ?? 'jiuwen-ee-' },
+      where: { user, unboundAt: null,
         ...(afterId ? { id: { gt: afterId } } : {}) },
       select: { id: true, capabilitiesJson: true, status: true, lastSeenAt: true },
       orderBy: { id: 'asc' },
@@ -91,7 +92,7 @@ async function* enterpriseCatalogs(user: string | null, agent?: string) {
 
 export async function loadExperimentTraceAgentResolver(user: string | null, selectedAgent?: string): Promise<(agent: string) => ExperimentTraceAgent> {
   const mappings = new Map<string, { name: string; priority: number }>();
-  for await (const client of enterpriseCatalogs(user, selectedAgent)) {
+  for await (const client of enterpriseCatalogs(user)) {
     // 在线客户端按稳定的目录遍历顺序择一，避免每次心跳切换查询名称。
     const priority = deriveStatus(client) === 'online' ? Infinity : client.lastSeenAt.getTime();
     for (const platform of parseCapabilities(client.capabilitiesJson).platforms) {

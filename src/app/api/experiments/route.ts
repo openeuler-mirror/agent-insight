@@ -1,3 +1,6 @@
+import {isJiuwenEnterpriseAgent} from '@/lib/engine/experiment/execution-targets';
+import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
+import {experimentReadSource,getCoreExperimentContext,withCoreExperimentReadRoute,coreExperimentFailure,withCoreExperimentMutationRoute,createCoreExperimentRecord,lookupCoreExperimentOperation} from '@/lib/storage-core/experiments';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -22,7 +25,7 @@ import { findAgentDataset, type DatasetCase } from '@/server/agent_datasets_stor
 import { assertTraceGenerationTarget } from '@/lib/engine/experiment/trace-generation';
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency';
 // 评测「实验」API —— 列表 + 创建（单组 type='single' + LLM 对比 type='llm'）。
-// 对比类型由 createComparisonExperiment 配对后写入 Case。
+// 对比类型：createComparisonExperiment + autoPairGroups（跳过 case 校验，case 由配对产生）。
 import { NextResponse } from 'next/server';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import type { Experiment } from '@prisma/client';
@@ -41,8 +44,7 @@ import {
   normalizeTerminalExperimentStatus,
   publishedOverallAverage,
 } from '@/lib/engine/experiment/detail-agg';
-import { createComparisonExperiment } from '@/lib/engine/experiment/comparison-runner';
-import { ExperimentTraceAgentError } from '@/lib/engine/experiment/execution-targets';
+import { createComparisonExperiment, autoPairGroups } from '@/lib/engine/experiment/comparison-runner';
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { datasetCaseContentHash } from '@/lib/engine/experiment/dataset-case-snapshot';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
@@ -123,17 +125,21 @@ async function benchmarkEvaluatorIds(user: string, rawIds: unknown, adapterKey: 
   return Array.from(selected);
 }
 
-export async function GET(req: Request) {
+export async function GET(req: Request): Promise<Response> {
+  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.readView){try{return await withCoreExperimentReadRoute(req,input=>GET(input));}catch(cause){return coreExperimentFailure(cause);}}
   try {
+    const experimentReads=experimentReadSource(prisma);
     const url = new URL(req.url);
     const q = url.searchParams;
     const { username } = await resolveUser(req, q.get('user'));
     if (!username) {
       return NextResponse.json({ error: 'user is required' }, { status: 401 });
     }
+    const archivedIds=getCoreExperimentContext()&&username?await (await import('@/lib/skill-workbench/verification-evidence')).readArchivedCoreVerificationIds(username):[];
     const skillName = String(q.get('skillName') || '').trim();
     const listFilter = {
       deletedAt: null,
+      ...(archivedIds.length?{id:{notIn:archivedIds}}:{}),
       user: username,
       ...(skillName ? { skillName } : {}),
       scope: { notIn: ['skill-workbench', 'skill-case-analysis', 'grayscale-ab'] },
@@ -144,8 +150,8 @@ export async function GET(req: Request) {
     const offset = Math.max(Number(q.get('offset')) || 0, 0);
 
     const [total, rawRows] = await Promise.all([
-      prisma.experiment.count({ where: listFilter }),
-      prisma.experiment.findMany({
+      experimentReads.experiment.count({ where: listFilter }),
+      experimentReads.experiment.findMany({
         where: listFilter,
         orderBy: { createdAt: 'desc' },
         skip: offset,
@@ -156,7 +162,7 @@ export async function GET(req: Request) {
     const rows = rawRows as Array<Experiment & { _count: { cases: number } }>;
     const experimentIds = rows.map((row) => row.id);
     const scoreRows = (experimentIds.length
-      ? await prisma.experimentEvalResult.findMany({
+      ? await experimentReads.experimentEvalResult.findMany({
           where: { experimentId: { in: experimentIds }, case: { deletedAt: null } },
           select: {
             experimentId: true,
@@ -175,7 +181,7 @@ export async function GET(req: Request) {
       scoreRowsByExperiment.set(row.experimentId, list);
     }
 
-    const failedFiCases = experimentIds.length ? await prisma.experimentCase.findMany({
+    const failedFiCases = experimentIds.length ? await experimentReads.experimentCase.findMany({
       where: { experimentId: { in: experimentIds }, deletedAt: null,
         fiRunId: { not: null }, executionId: null, traceGenerationError: { not: null } },
       select: { experimentId: true },
@@ -222,14 +228,26 @@ export async function GET(req: Request) {
     return NextResponse.json({ items, total, limit, offset });
   } catch (error) {
     if (error instanceof GenerationError) return generationErrorResponse(error);
+    if(getCoreExperimentContext())return coreExperimentFailure(error);
     console.error('[Experiments GET Error]', error);
     return NextResponse.json({ error: 'Failed to load experiments' }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
+  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.compatibilityRoute)return withCoreExperimentMutationRoute(req,POST);
   try {
     const body = await req.json();
+    const context=getCoreExperimentContext();
+    if(context){
+      const receipt=await lookupCoreExperimentOperation(context,'create');
+      if(receipt){
+        const experiment=receipt.experiment as {id:string;type?:string;scope?:string;agentName?:string};
+        if(!experiment?.id)throw Object.assign(new Error('Creation receipt unavailable'),{status:503});
+        if(experiment.type==='llm' && !isJiuwenEnterpriseAgent(experiment.agentName || ''))await autoPairGroups(experiment.id);
+        return NextResponse.json(body.createMode==='same-config'?{id:experiment.id,scope:experiment.scope||''}:{id:experiment.id},{status:body.createMode==='same-config'?201:200});
+      }
+    }
     const { username } = await resolveUser(req, body.user);
     if (!username) {
       return NextResponse.json({ error: 'user is required' }, { status: 400 });
@@ -257,7 +275,7 @@ export async function POST(req: Request) {
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
         return NextResponse.json(cloned, { status: 201 });
       } catch (error) {
-        if (error instanceof ExperimentTraceAgentError) throw error;
+        if(getCoreExperimentContext()&&error&&typeof error==='object'&&'status'in error)return coreExperimentFailure(error);
         const message = error instanceof Error ? error.message : '复制实验配置失败';
         return NextResponse.json({ error: message }, { status: message === 'source experiment not found' ? 404 : 409 });
       }
@@ -265,7 +283,7 @@ export async function POST(req: Request) {
 
     const agentEvalDatasetId = String(body.datasetId || '').trim();
     if (agentEvalDatasetId) await guardTraceDataset(req, agentEvalDatasetId, username, true);
-    const publicBenchmarkDataset = agentEvalDatasetId
+    const publicBenchmarkDataset = agentEvalDatasetId && !getCoreExperimentContext()
       ? await prisma.agentEvalDataset.findFirst({
           where: {
             id: agentEvalDatasetId,
@@ -470,7 +488,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error instanceof EvaluatorRunConfigValidationError ? error.message : 'invalid evaluatorConfigs' }, { status: 400 });
     }
 
-    // 对比实验的 Case 来自按模型配对的已有 Trace。
+    // 对比实验：type='llm' → createComparisonExperiment + autoPairGroups
     if (type === 'llm') {
       if (scope) {
         return NextResponse.json({ error: 'Skill 实验不支持通用 LLM 对比类型' }, { status: 400 });
@@ -484,7 +502,6 @@ export async function POST(req: Request) {
       }
       try {
         const { id } = await createComparisonExperiment({
-          pairTraces: true,
           configSnapshot: frozenSnapshot,
           frozenCustomEvaluators: frozenSnapshot.customEvaluatorSnapshots,
           user: username, name, agentName,
@@ -496,9 +513,11 @@ export async function POST(req: Request) {
           evaluatorIds,
           evaluatorConfigsJson,
         });
+        // autoPairGroups 查候选 trace + 为可比配对创建 case
+        if (!isJiuwenEnterpriseAgent(agentName)) await autoPairGroups(id);
         return NextResponse.json({ id });
       } catch (e) {
-        if (e instanceof ExperimentTraceAgentError) throw e;
+        if(getCoreExperimentContext()&&e&&typeof e==='object'&&'status'in e)return coreExperimentFailure(e);
         const msg = e instanceof Error ? e.message : 'comparison creation failed';
         return NextResponse.json({ error: msg }, { status: 400 });
       }
@@ -587,8 +606,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const experiment = await prisma.experiment.create({
-      data: {
+    const experimentData = {
         user: username,
         name,
         type: 'single',
@@ -623,15 +641,13 @@ export async function POST(req: Request) {
             caseValuesJson: c.caseValuesJson,
           })),
         },
-      },
-      select: { id: true },
-    });
+    };
+    const experiment = getCoreExperimentContext()?await createCoreExperimentRecord(experimentData):await prisma.experiment.create({data:experimentData,select:{id:true}});
 
     recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
 
     return NextResponse.json({ id: experiment.id });
   } catch (error) {
-    if (error instanceof ExperimentTraceAgentError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     if (error instanceof EvaluationAssetError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error instanceof GenerationError) return generationErrorResponse(error);
     console.error('[Experiments POST Error]', error);
