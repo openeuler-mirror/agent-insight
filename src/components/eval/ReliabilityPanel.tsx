@@ -4,12 +4,12 @@
 
 // Harbor 可靠性评测结果区块：左边选、右边看。
 // - 左边：总体可靠性大数字，下面一根分段条——每个维度一段，每段最多占 1/n，按该维度得分填充，
-//   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度和正确率（额外参考）是可点击的行。
-// - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附扰动定义与各扰动条件，正确率附各条件的正确率。
+//   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度是可点击的行。结果页不展示正确率。
+// - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附扰动定义与各扰动条件。
 //   左边已写的一句话说明和数据提示，右边不再重复。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
 import { useState } from 'react';
-import { ACCURACY_EXPLAIN, ACCURACY_HELP, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
+import { RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
@@ -94,7 +94,7 @@ function Answered({ correct, total }: { correct: number; total: number }) {
 function impact(ratio: number): string {
   if (ratio >= 1) return '没受影响';
   if (ratio <= 0) return '受影响：基准能答对，扰动后答错了';
-  return `部分受影响：只保住了基准正确率的 ${pct(ratio)}`;
+  return `部分受影响：保持了基准运行表现的 ${pct(ratio)}`;
 }
 
 function MetricTable({ dimension }: { dimension: DimensionSummary }) {
@@ -120,7 +120,7 @@ function MetricTable({ dimension }: { dimension: DimensionSummary }) {
   );
 }
 
-/** 鲁棒性按扰动大类看分数：这一类扰动下还能保住多少正确率；运行出现异常的扰动单独写明。 */
+/** 鲁棒性按扰动大类看分数：这一类扰动下还能保持多少正常表现；运行出现异常的扰动单独写明。 */
 function ClassTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
   return (
     <table aria-label="各扰动类型结果" style={table}>
@@ -213,7 +213,7 @@ function DetailHead({ label, value, help }: { label: string; value: number | nul
   );
 }
 
-/** @param initialView 初始选中的项：overall、维度 key 或 accuracy，默认 overall。 */
+/** @param initialView 初始选中的项：overall 或维度 key，默认 overall。 */
 export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary: ReliabilitySummary; initialView?: string }) {
   const [view, setView] = useState<View>(initialView);
   const scored = summary.dimensions.filter(dimension => dimension.inReliability && dimension.score);
@@ -252,9 +252,6 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
               label={dimension.label} value={dimension.score!.value} explain={dimension.explain}
               note={dimension.score!.value !== null ? dataNote(dimension.score!, '项指标') : null} />
           ))}
-          <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0 0', padding: '6px 10px 0', fontSize: 11, ...muted }}>额外参考（不计入可靠性）</div>
-          <NavRow id="accuracy" selected={view === 'accuracy'} onSelect={setView}
-            label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} />
         </div>
         <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
           {panel('overall', <>
@@ -264,7 +261,6 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
                 怎么算：{scored.map(dimension => dimension.label).join(' 和 ')}各占一份，取平均。
                 左边的横条分成 {scored.length} 段，每段代表一个维度，填满多少就是该维度的得分，所以整根条填满的比例就是总体可靠性。
               </p>
-              <p style={{ margin: 0 }}>正确率不计入可靠性：可靠性看的是表现稳不稳、抗不抗干扰，答对多少单独看正确率。</p>
             </div>
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
@@ -275,33 +271,6 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
             </div>
             {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
           </>))}
-          {panel('accuracy', <>
-            <DetailHead label="正确率" value={summary.accuracy.overall} help={ACCURACY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary }}>每次运行是否答对。基准运行和基准复测都不加扰动，其余各行加了对应的扰动。</div>
-            <table aria-label="各条件是否答对" style={table}>
-              <thead><tr><th style={head}>运行</th><th style={head}>结果</th></tr></thead>
-              <tbody>
-                {summary.accuracy.baselineRuns.map(run => (
-                  <tr key={`normal-${run.repeat}`}>
-                    <td style={cell}>{reliabilityConditionLabel('normal', run.repeat)}</td>
-                    <td style={cell}><Answered correct={run.correct} total={run.total} /></td>
-                  </tr>
-                ))}
-                {Object.keys(summary.config.conditions).map(name => {
-                  const runs = summary.accuracy.runs[name] ?? { correct: 0, total: 0 };
-                  return (
-                    <tr key={name}>
-                      <td style={cell}>
-                        {reliabilityConditionLabel(name)}
-                        <span style={{ display: 'block', fontSize: 11, ...muted }}>{classLabel(summary.config.conditions[name])}</span>
-                      </td>
-                      <td style={cell}><Answered correct={runs.correct} total={runs.total} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </>)}
         </div>
       </div>
     </section>

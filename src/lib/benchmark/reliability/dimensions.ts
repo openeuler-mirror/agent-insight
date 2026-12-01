@@ -32,7 +32,7 @@ export const DIMENSIONS: DimensionDefinition[] = [
   },
   {
     key: 'robustness', label: '鲁棒性', symbol: 'R·AGG', score: 'R_AGG', short: 'R', inReliability: true, listed: true,
-    explain: 'API 执行异常等干扰下还能保住多少正确率，越高越抗干扰',
+    explain: 'API 执行异常等干扰下还能保持多少正常表现，越高越抗干扰',
     help: '鲁棒性 R·AGG = 各扰动大类分数的可用值平均：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
   },
   {
@@ -43,6 +43,4 @@ export const DIMENSIONS: DimensionDefinition[] = [
 ]
 
 export const RELIABILITY_EXPLAIN = '一致性和鲁棒性的平均分，越高越可靠'
-export const ACCURACY_EXPLAIN = '所有有效运行中答对的比例，单独参考'
 export const RELIABILITY_HELP = '总体可靠性 = 各维度分数（一致性、鲁棒性）的可用值平均；缺少的维度不补 0，只用有数据的维度计算。'
-export const ACCURACY_HELP = '正确率 = 答对的已接纳运行 / 已接纳运行（正常与扰动），单独展示，不计入可靠性。'

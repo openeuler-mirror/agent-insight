@@ -94,11 +94,12 @@ test('the result panel shows every dimension; each item opens its own details', 
   const summary = reliabilitySummary(config, records)
   const render = (initialView?: string) => renderToStaticMarkup(React.createElement(ReliabilityPanel, { summary, initialView }))
   const html = render()
-  // 左边：总体可靠性、各维度与正确率，每项一句一直显示的说明；指标代号只在悬浮提示里，不放进度条和 † 符号。
-  for (const text of ['总体可靠性', '一致性和鲁棒性的平均分', '同一道题多跑几次', '正确率', '额外参考']) assert.ok(html.includes(text), text)
+  // 左边：总体可靠性与各维度，每项一句一直显示的说明；结果页不展示正确率；指标代号只在悬浮提示里，不放进度条和 † 符号。
+  for (const text of ['总体可靠性', '一致性和鲁棒性的平均分', '同一道题多跑几次']) assert.ok(html.includes(text), text)
+  assert.doesNotMatch(html, /正确率|额外参考|reliability-tab-accuracy/)
   assert.match(html, /role="tablist" aria-label="可靠性指标"/)
   assert.match(html, /id="reliability-tab-overall" aria-selected="true"/)
-  for (const id of ['consistency', 'robustness', 'accuracy']) assert.match(html, new RegExp(`id="reliability-tab-${id}" aria-selected="false"`), id)
+  for (const id of ['consistency', 'robustness']) assert.match(html, new RegExp(`id="reliability-tab-${id}" aria-selected="false"`), id)
   assert.doesNotMatch(html, /†|role="meter"|<details|>OUTC<|>C·AGG<|置信度|可预测性|BRIER|AUROC/)
   // 标题行只有“可靠性”；没有运行筛选。
   assert.doesNotMatch(html, /每题正常|扰动：|<select|筛选/)
@@ -126,13 +127,6 @@ test('the result panel shows every dimension; each item opens its own details', 
   // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
   assert.doesNotMatch(robustness, /工具结果异常/)
 
-  // 正确率详情按条件写是否答对：只跑一次的写答对/答错，跑多次的写答对几次，不写百分比。
-  const accuracy = render('accuracy')
-  assert.ok(accuracy.includes('aria-label="各条件是否答对"'))
-  // 基准运行拆成基准运行和基准复测两行，每行一次运行。
-  for (const text of ['>基准运行<', '>基准复测<', '✗ 答错', '✓ 答对']) assert.ok(accuracy.includes(text), text)
-  assert.ok(!accuracy.includes('答对 2 / 2 次'))
-  assert.doesNotMatch(accuracy.slice(accuracy.indexOf('各条件是否答对')), /100\.0%|0\.0%/)
   const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
   assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)
   assert.doesNotMatch(detail, /ReliabilityFilter|reliabilityFilter/)
