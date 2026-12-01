@@ -55,10 +55,10 @@ test('the class picker starts with every class and keeps the last one selected',
   assert.doesNotMatch(both, /置信度|可预测性|次运行|tool-timeout/)
   assert.match(both, /让工具超时、报错或返回空白/)
   assert.match(both, /给工具结果加行号或换一种排版/)
-  // 小白第一次看到“扰动”时就有白话定义，每个大类附一个具体例子。
+  // 小白第一次看到“扰动”时就有白话定义。
   assert.ok(both.includes('扰动就是我们故意给 Agent 制造的小意外'))
-  assert.match(both, /例如：Agent 调用搜索工具/)
-  assert.match(both, /例如：工具读到的文件内容 foo 变成了/)
+  // 向导里的大类只写名称和一句说明，不写“例如”。
+  assert.doesNotMatch(both, /例如：/)
   assert.match(both, /aria-label="API 执行异常小类"/)
   assert.match(both, /aria-label="工具结果异常小类"/)
   const one = picker(['FAULT'], { selectedSubtypes: { FAULT: ['tool-timeout'] } })
