@@ -44,7 +44,11 @@ test('the class picker starts with every class and keeps the last one selected',
   assert.doesNotMatch(both, /置信度|可预测性|次运行|tool-timeout/)
   assert.match(both, /让工具超时、报错或返回空白/)
   assert.match(both, /给工具结果加行号或换一种排版/)
-  assert.match(both, /aria-label="工具出错小类"/)
+  // 小白第一次看到“扰动”时就有白话定义，每个大类附一个具体例子。
+  assert.ok(both.includes('扰动就是我们故意给 Agent 制造的小意外'))
+  assert.match(both, /例如：Agent 调用搜索工具/)
+  assert.match(both, /例如：工具读到的文件内容 foo 变成了/)
+  assert.match(both, /aria-label="API 执行异常小类"/)
   assert.match(both, /aria-label="工具结果换格式小类"/)
   const one = picker(['FAULT'], { selectedSubtypes: { FAULT: ['tool-timeout'] } })
   assert.match(one, /disabled="" title="至少保留一类扰动" checked=""/)
@@ -86,7 +90,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
   assert.match(html, /扰动没有施加 1/)
   // 每个数和每项指标都有一直显示的通俗说明；指标代号只在悬浮提示里，界面不放进度条和 † 符号。
-  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「工具出错」',
+  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「API 执行异常」',
     '是否每次都答对或每次都答错', '保持率 = 扰动后正确率', '计入次数 = ']) {
     assert.ok(html.includes(text), text)
   }
@@ -105,7 +109,11 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.ok(view('overall')![1].includes('怎么算'), '总体可靠性说明计算方式')
   const robustness = view('robustness')!
   assert.match(robustness[0], /hidden=""/)
-  for (const part of ['遇到「工具出错」', 'aria-label="按条件明细"', '扰动没有施加 1']) assert.ok(robustness[1].includes(part), part)
+  for (const part of ['遇到「API 执行异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
+    assert.ok(robustness[1].includes(part), part)
+  }
+  assert.ok(!robustness[1].includes('工具结果换格式：'), '只介绍本次选中的扰动大类')
+  assert.ok(view('overall')![1].includes('鲁棒性怎么测'), '总体视图说明鲁棒性的测法')
   assert.ok(view('consistency')![1].includes('答案稳定性'), '一致性详情列出指标')
   assert.ok(view('accuracy')![1].includes('aria-label="各条件正确率"'), '正确率详情按条件列出')
   assert.ok(!view('overall')![1].includes('按条件明细'), '按条件明细不在默认视图')

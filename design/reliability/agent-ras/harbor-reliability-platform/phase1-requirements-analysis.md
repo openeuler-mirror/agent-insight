@@ -27,7 +27,7 @@ Benchmark 实验现在能回答"Agent 在这套题上做对了多少"。客户�
 
      | 大类 | 默认勾选的小类 |
      |------|----------|
-     | 工具出错（FAULT，目录名"api 运行异常"） | `tool-timeout`：执行前报超时，工具不执行；`empty-result`：执行后返回空结果 |
+     | API 执行异常（FAULT，目录名"api 运行异常"） | `tool-timeout`：执行前报超时，工具不执行；`empty-result`：执行后返回空结果 |
      | 工具结果换格式（STRUCT，目录名"工具输出篡改"） | `text-envelope`：原文放进 JSON 的 `content` 字段；`line-numbers`：每行加行号 |
 
    - 区块里说明：会计算全部可靠性指标；每道题正常跑 2 次，每个已选小类各跑 1 次。运行总数按实际选择计算。

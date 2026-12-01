@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { ACCURACY_EXPLAIN, ACCURACY_HELP, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
-import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
+import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
 export type ReliabilityFilter = { condition?: string; class?: string };
 
@@ -163,6 +163,26 @@ function ConditionTable({ summary, onFilter }: { summary: ReliabilitySummary; on
   );
 }
 
+/** 鲁棒性详情里的"什么是扰动"：白话定义，加上本次测试的每类扰动的说明和例子。 */
+function PerturbationIntro({ classes }: { classes: string[] }) {
+  return (
+    <div aria-label="什么是扰动" style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--background-secondary)',
+      fontSize: 12.5, display: 'grid', gap: 6 }}>
+      <div><b>什么是扰动？</b><span style={secondary}>{PERTURBATION_EXPLAIN}</span></div>
+      {classes.map(key => {
+        const copy = CLASS_COPY[key];
+        return (
+          <div key={key}>
+            <b>{classLabel(key)}</b>
+            {copy && <span style={secondary}>：{copy.description}</span>}
+            {copy && <span style={{ display: 'block', ...muted }}>例如：{copy.example}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 右边详情的标题：名称、得分、一句说明，悬浮显示口径。 */
 function DetailHead({ label, value, explain, help, note }: { label: string; value: number | null; explain: string; help: string; note?: string | null }) {
   return (
@@ -199,7 +219,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
       <style>{SERIES_CSS}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0, fontSize: 14 }}>可靠性</h3>
-        <span style={{ fontSize: 12, ...muted }}>
+        <span style={{ fontSize: 12, ...muted }} title={PERTURBATION_EXPLAIN}>
           扰动：{summary.config.classes.map(classLabel).join('、')} · 每题正常 {summary.config.baselineRepeats} 次、每种扰动 {summary.config.perturbedRepeats} 次
         </span>
       </div>
@@ -234,6 +254,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
                 怎么算：{scored.map(dimension => dimension.label).join(' 和 ')}各占一份，取平均。
                 左边的横条分成 {scored.length} 段，每段代表一个维度，填满多少就是该维度的得分，所以整根条填满的比例就是总体可靠性。
               </p>
+              <p style={{ margin: 0 }}>鲁棒性怎么测：我们故意给 Agent 制造小意外（叫作“扰动”），比如让 API 执行异常、或把工具结果换个格式，再看它的正确率掉了多少。点击左边的鲁棒性可以看到具体例子。</p>
               <p style={{ margin: 0 }}>正确率不计入可靠性：可靠性看的是表现稳不稳、抗不抗干扰，答对多少单独看正确率。</p>
             </div>
             <table aria-label="各维度得分" style={table}>
@@ -258,6 +279,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null} explain={dimension.explain} help={dimension.help}
               note={dimension.score ? dataNote(dimension.score, '项指标') : null} />
+            {dimension.key === 'robustness' && <PerturbationIntro classes={summary.config.classes} />}
             <div className="overflow-x-auto"><MetricTable dimension={dimension} /></div>
             {dimension.key === 'robustness' && <ConditionTable summary={summary} onFilter={onFilter} />}
           </>))}
