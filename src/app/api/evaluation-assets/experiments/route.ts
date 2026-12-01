@@ -5,7 +5,7 @@
  */
 import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
-import { experimentReadSource, getCoreExperimentContext, withCoreExperimentReadRoute } from '@/lib/storage-core/experiments';
+import { coreExperimentFailure, experimentReadSource, getCoreExperimentContext, withCoreExperimentReadRoute } from '@/lib/storage-core/experiments';
 import type { PrismaClient } from '@prisma/client';
 import { analyzeExperimentAssetVersions } from '@/lib/evaluation-assets/experiment-analysis';
 import { assertVersionBackend } from '@/lib/evaluation-assets/service';
@@ -15,8 +15,11 @@ export const dynamic = 'force-dynamic';
 const LIMIT = 1000;
 
 export async function GET(request: Request): Promise<Response> {
+  if (!getCoreExperimentContext()?.readView) {
+    try { return await withCoreExperimentReadRoute(request, GET); }
+    catch (error) { return coreExperimentFailure(error); }
+  }
   try {
-    if (!getCoreExperimentContext()?.readView) return withCoreExperimentReadRoute(request, GET);
     const prismaRaw = experimentReadSource<PrismaClient | null>(null)!;
     const { username } = await resolveUser(request);
     if (!username) return NextResponse.json({ error: '请登录后查看实验资产版本分析' }, { status: 401 });

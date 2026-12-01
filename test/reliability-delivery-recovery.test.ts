@@ -15,19 +15,24 @@
  */
 
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import http from 'node:http'
 import { createRequire } from 'node:module'
-import { createIsolatedDatabase } from './helpers/isolated-database'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
-const database = createIsolatedDatabase()
 const load = createRequire(import.meta.url)
 const { prismaRaw: prisma } = load('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 const { createInstallToken, registerClient } = load('@/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { createCommand, claimNextCommand, applyCommandStatus, getCommand } = load('@/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
 const { GET } = load('@/app/api/reliability/client/v1/commands/next/route') as typeof import('@/app/api/reliability/client/v1/commands/next/route')
 const user = `delivery-recovery-${process.pid}`
-test.after(async () => { await prisma.$disconnect(); database.dispose() })
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+test.before(async () => { core = await startIsolatedControlCore([user]) })
+test.after(async () => { await core?.dispose() })
+
+function ownerTest(name: string, run: (t: TestContext) => Promise<void>) {
+  test(name, t => core.run(user, () => run(t)))
+}
 async function fixture() {
   const token = await createInstallToken({ user })
   const client = await registerClient({ installToken: token.installToken })
@@ -35,7 +40,7 @@ async function fixture() {
   return { client, frame }
 }
 
-test('an already-aborted HTTP poll leaves work available for a live request', async () => {
+ownerTest('an already-aborted HTTP poll leaves work available for a live request', async () => {
   const { client, frame } = await fixture()
   const controller = new AbortController(); controller.abort()
   const response = await GET(new Request('http://localhost/api/reliability/client/v1/commands/next?waitSeconds=1', {
@@ -46,7 +51,7 @@ test('an already-aborted HTTP poll leaves work available for a live request', as
   assert.equal((await claimNextCommand(client.clientId))?.commandId, frame.commandId)
 })
 
-test('a poll aborted while reading a candidate does not claim it', async (t) => {
+ownerTest('a poll aborted while reading a candidate does not claim it', async (t) => {
   const { client, frame } = await fixture()
   const controller = new AbortController()
   const find = prisma.reliabilityCommand.findFirst.bind(prisma.reliabilityCommand)
@@ -60,7 +65,7 @@ test('a poll aborted while reading a candidate does not claim it', async (t) => 
   assert.equal((await getCommand(frame.commandId))?.status, 'CREATED')
 })
 
-test('concurrent polls have exactly one command-claim winner', async (t) => {
+ownerTest('concurrent polls have exactly one command-claim winner', async (t) => {
   const { client, frame } = await fixture()
   const find = prisma.reliabilityCommand.findFirst.bind(prisma.reliabilityCommand)
   let arrived = 0, release!: () => void
@@ -76,7 +81,7 @@ test('concurrent polls have exactly one command-claim winner', async (t) => {
   assert.deepEqual(claimed.filter(Boolean).map(item => item!.commandId), [frame.commandId])
 })
 
-test('the execution wait read settles only its overdue SENT command without a client-list sweep', async () => {
+ownerTest('the execution wait read settles only its overdue SENT command without a client-list sweep', async () => {
   const first = await fixture(), other = await fixture()
   for (const { frame } of [first, other]) await prisma.reliabilityCommand.update({ where: { commandId: frame.commandId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 60_000) } })
   const row = await getCommand(first.frame.commandId)
@@ -85,7 +90,7 @@ test('the execution wait read settles only its overdue SENT command without a cl
   assert.equal((await prisma.reliabilityCommand.findUnique({ where: { commandId: other.frame.commandId } }))?.status, 'SENT')
 })
 
-test('an acknowledged or running command is never failed by the ACK deadline', async () => {
+ownerTest('an acknowledged or running command is never failed by the ACK deadline', async () => {
   const { client, frame } = await fixture()
   await prisma.reliabilityCommand.update({ where: { commandId: frame.commandId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 60_000) } })
   await applyCommandStatus({ clientId: client.clientId, commandId: frame.commandId, status: 'RECEIVED' })
@@ -94,7 +99,7 @@ test('an acknowledged or running command is never failed by the ACK deadline', a
   assert.equal((await getCommand(frame.commandId))?.status, 'RUNNING')
 })
 
-test('late RECEIVED for a failed command is rejected but terminal result replays stay idempotent', async () => {
+ownerTest('late RECEIVED for a failed command is rejected but terminal result replays stay idempotent', async () => {
   const { client, frame } = await fixture()
   await prisma.reliabilityCommand.update({ where: { commandId: frame.commandId }, data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT' } })
   await assert.rejects(applyCommandStatus({ clientId: client.clientId, commandId: frame.commandId, status: 'RECEIVED' }), (error: Error & { code?: string }) => error.code === 'COMMAND_NOT_ACCEPTED')
@@ -102,7 +107,7 @@ test('late RECEIVED for a failed command is rejected but terminal result replays
   assert.equal((await getCommand(frame.commandId))?.status, 'DELIVERY_FAILED')
 })
 
-test('a committed ACK with a lost HTTP response does not start local work', async (t) => {
+ownerTest('a committed ACK with a lost HTTP response does not start local work', async (t) => {
   const { client: registered } = await fixture()
   const frame = await createCommand({ user, clientId: registered.clientId, action: 'APPLY_CLIENT_CONFIG', payload: { platform: 'opencode', scope: 'client', configRef: 'probe' } })
   const daemon = createRequire(import.meta.url)('../scripts/reliability-client.cjs')
@@ -127,7 +132,7 @@ test('a committed ACK with a lost HTTP response does not start local work', asyn
   assert.equal((await getCommand(frame.commandId))?.status, 'EXPIRED')
 })
 
-test('ACK timeout compare-and-set cannot overwrite a concurrently accepted receipt', async (t) => {
+ownerTest('ACK timeout compare-and-set cannot overwrite a concurrently accepted receipt', async (t) => {
   const { frame } = await fixture()
   await prisma.reliabilityCommand.update({ where: { commandId: frame.commandId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 60_000) } })
   const update = prisma.reliabilityCommand.updateMany.bind(prisma.reliabilityCommand)
@@ -141,7 +146,7 @@ test('ACK timeout compare-and-set cannot overwrite a concurrently accepted recei
 })
 
 
-test('a concurrent expiry winner never produces a successful late RECEIVED acknowledgement', async (t) => {
+ownerTest('a concurrent expiry winner never produces a successful late RECEIVED acknowledgement', async (t) => {
   const { client, frame } = await fixture()
   await prisma.reliabilityCommand.update({ where: { commandId: frame.commandId }, data: { expiresAt: new Date(Date.now() - 1) } })
   const update = prisma.reliabilityCommand.updateMany.bind(prisma.reliabilityCommand)

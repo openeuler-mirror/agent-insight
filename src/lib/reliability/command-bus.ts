@@ -398,6 +398,9 @@ export async function claimNextCommand(clientId: string, options: { signal?: Abo
   const claimed = await prisma.reliabilityCommand.updateMany({
     where: { commandId: command.commandId, clientId, status: 'CREATED', expiresAt: { gt: new Date() } },
     data: { status: 'SENT', sentAt: new Date(), channel: 'poll' },
+  }).then(undefined, (error: unknown) => {
+    if ((error as { status?: number })?.status === 409) return { count: 0 }
+    throw error
   })
   if (!claimed.count || options.signal?.aborted) return null
   return {

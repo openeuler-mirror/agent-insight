@@ -190,19 +190,10 @@ const installer = require_('../scripts/install-ras-client.js') as {
 }
 
 test('client whitelist matches the server-side action set', () => {
+  const { WHITELISTED_ACTIONS } = require_('@/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
   assert.deepEqual(
     [...client.WHITELIST].sort(),
-    [
-      'APPLY_CLIENT_CONFIG',
-      'CANCEL_EXPERIMENT_RUN',
-      'DEPLOY_SKILL_ARTIFACT',
-      'PRECHECK_SKILL_DEPLOYMENT',
-      'PREPARE_EXECUTION_ENVIRONMENT',
-      'PREPARE_EXPERIMENT_CASE',
-      'REFRESH_CAPABILITIES',
-      'RUN_BENCHMARK_CASE',
-      'RUN_EXPERIMENT_CASE',
-    ],
+    [...WHITELISTED_ACTIONS].sort(),
   )
   // 客户端自带一份禁字段表，不能只依赖服务端校验。
   for (const key of ['url', 'config', 'path']) {

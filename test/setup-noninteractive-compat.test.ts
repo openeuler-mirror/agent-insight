@@ -22,7 +22,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { GET } from '@/app/api/ingest/setup/route';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { createWebAccount } from '@/lib/storage-core/web-accounts';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 const ALL_FRAMEWORKS = 'opencode,openclaw,claude,codeagent,hermes,jiuwen,qoder,trae,actrail,qwencode,deepseek-harness,qwenpaw';
 
@@ -140,33 +141,30 @@ test('安装页为已选框架生成 yes=1，并单独保留 LlamaIndex Python �
   assert.doesNotMatch(page, /localStorage/);
 });
 
-test('历史浏览器登录态会刷新服务端 API Key，安装脚本拒绝无效 Key', async () => {
+test('历史浏览器登录态会刷新服务端 API Key，安装脚本拒绝无效 Key', async t => {
   const auth = fs.readFileSync(path.resolve(__dirname, '../src/lib/auth/auth-context.tsx'), 'utf8');
   assert.match(auth, /apiFetch\('\/api\/auth\/apikey'/);
   assert.match(auth, /localStorage\.setItem\('api_key', nextApiKey\)/);
   assert.match(auth, /authReady/);
 
-  const username = `setup-auth-${process.pid}-${Date.now()}`;
-  const apiKey = `wi_setup_auth_${process.pid}_${Date.now()}`;
-  try {
-    await prismaRaw.user.create({ data: { username, apiKey } });
+  const core = await startIsolatedControlCore(['admin']);
+  t.after(core.dispose);
+  const { apiKey } = await createWebAccount('bootstrap', 'admin');
 
-    const accepted = await GET(new Request(
-      `http://localhost/api/ingest/setup?yes=1&frameworks=opencode&key=${encodeURIComponent(apiKey)}`,
-      { headers: { host: 'localhost:3000', 'x-platform': 'unix' } },
-    ));
-    assert.equal(accepted.status, 200);
-    assert.equal(accepted.headers.get('cache-control'), 'no-store');
+  const accepted = await GET(new Request(
+    `http://localhost/api/ingest/setup?yes=1&frameworks=opencode&key=${encodeURIComponent(apiKey)}`,
+    { headers: { host: 'localhost:3000', 'x-platform': 'unix' } },
+  ));
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.headers.get('cache-control'), 'no-store');
 
-    const rejected = await GET(new Request(
-      'http://localhost/api/ingest/setup?yes=1&frameworks=opencode&key=wi_stale_key',
-      { headers: { host: 'localhost:3000', 'x-platform': 'unix' } },
-    ));
-    assert.equal(rejected.status, 401);
-    assert.match(await rejected.text(), /Invalid API key/);
-  } finally {
-    await prismaRaw.user.deleteMany({ where: { username } });
-  }
+  const staleKey = `api_${'A'.repeat(43)}`;
+  const rejected = await GET(new Request(
+    `http://localhost/api/ingest/setup?yes=1&frameworks=opencode&key=${staleKey}`,
+    { headers: { host: 'localhost:3000', 'x-platform': 'unix' } },
+  ));
+  assert.equal(rejected.status, 401);
+  assert.match(await rejected.text(), /Invalid API key/);
 });
 
 test('OpenClaw 纯配置输出与已安装 wrapper 使用相同的 JSON logs/traces 端点', async () => {

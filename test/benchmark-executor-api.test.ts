@@ -1450,39 +1450,38 @@ test('steps 04-09 cross real HTTP APIs, validate and dispatch a Git patch idempo
       }
     },
   })
-  const executorAddress = await executor.listen('127.0.0.1', 0)
-  const executorOrigin = `http://127.0.0.1:${executorAddress.port}`
-  const caseId = `case_${runId}`
-  const task = taskFor(runId, caseId, revision)
-  await seedRun({
-    runId,
-    clientId,
-    user,
-    task,
-    deviceCredential,
-    callbackOrigin: platformListener.origin,
-  })
-  const callbackBaseUrl = `${platformListener.origin}/api/benchmark/v1/runs/${runId}`
-  const requestBody = { runId, task, callbackBaseUrl, timeoutSeconds: 60 }
-  const requestDigest = benchmarkDispatchDigest(requestBody)
-  const request = { ...requestBody, requestDigest }
-  const token = createBenchmarkDispatchToken({
-    clientId,
-    runId,
-    requestDigest,
-    credentialHash: deviceCredentialHash(deviceCredential),
-  })
-  const dispatch = () => fetch(`${executorOrigin}/api/v1/benchmark-executions`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      'idempotency-key': runId,
-      'x-agent-insight-request-digest': requestDigest,
-    },
-    body: JSON.stringify(request),
-  })
   try {
+    const executorAddress = await executor.listen('127.0.0.1', 0)
+    const executorOrigin = `http://127.0.0.1:${executorAddress.port}`
+    const task = taskFor(runId, `case_${runId}`, revision)
+    await seedRun({
+      runId,
+      clientId,
+      user,
+      task,
+      deviceCredential,
+      callbackOrigin: platformListener.origin,
+    })
+    const callbackBaseUrl = `${platformListener.origin}/api/benchmark/v1/runs/${runId}`
+    const requestBody = { runId, task, callbackBaseUrl, timeoutSeconds: 60 }
+    const requestDigest = benchmarkDispatchDigest(requestBody)
+    const request = { ...requestBody, requestDigest }
+    const token = createBenchmarkDispatchToken({
+      clientId,
+      runId,
+      requestDigest,
+      credentialHash: deviceCredentialHash(deviceCredential),
+    })
+    const dispatch = () => fetch(`${executorOrigin}/api/v1/benchmark-executions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': runId,
+        'x-agent-insight-request-digest': requestDigest,
+      },
+      body: JSON.stringify(request),
+    })
     const unauthorizedToken = createBenchmarkDispatchToken({
       clientId,
       runId,
@@ -1584,10 +1583,12 @@ test('steps 04-09 cross real HTTP APIs, validate and dispatch a Git patch idempo
     assert.equal(conflict.status, 409)
     assert.equal((await conflict.json()).error.code, 'RUN_ID_CONFLICT')
   } finally {
-    await executor.close()
-    await evaluatorListener.close()
-    await platformListener.close()
-    delete process.env.AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL
+    try {
+      await executor.close()
+    } finally {
+      delete process.env.AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL
+      await Promise.all([evaluatorListener.close(), platformListener.close()])
+    }
   }
 })
 

@@ -375,7 +375,7 @@ test("prepack removes duplicate RAS source from standalone output", () => {
   assert.match(source, /STANDALONE_JUNK_FILES[\s\S]*'server\.log'/)
 })
 
-test("all startup paths run the SQLite schema preflight", () => {
+test("startup checks Storage Core readiness and retains the explicit historical SQLite preparation tool", () => {
   const migrationSource = fs.readFileSync(
     path.join(process.cwd(), "scripts/prepare-ras-sqlite-schema.js"),
     "utf8",
@@ -397,12 +397,14 @@ test("all startup paths run the SQLite schema preflight", () => {
     "scripts/develop_start.sh",
     "scripts/start.sh",
     "scripts/start.js",
-    "scripts/postinstall.js",
     "scripts/docker-entrypoint.sh",
   ]) {
     const source = fs.readFileSync(path.join(process.cwd(), relativePath), "utf8")
-    assert.match(source, /prepare-ras-sqlite-schema\.js/)
+    assert.match(source, /storage-core-preflight\.cjs/)
+    assert.doesNotMatch(source, /prepare-ras-sqlite-schema\.js|db_push\.sh/)
   }
+  const postinstall = fs.readFileSync(path.join(process.cwd(), "scripts/postinstall.js"), "utf8")
+  assert.doesNotMatch(postinstall, /prepare-ras-sqlite-schema\.js|db_push\.sh/)
 })
 
 

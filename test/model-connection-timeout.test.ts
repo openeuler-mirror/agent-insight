@@ -28,9 +28,21 @@ import { getModelFetch } from '../src/lib/server/model-fetch';
 import { getProvider, resolveCatalogProvider } from '../src/lib/llm-providers';
 import { createModel } from '../src/lib/engine/skill-generation/shared/model';
 import { resetProxyConfigCache } from '../src/lib/ingest/proxy-config';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 const config = { provider: 'custom', baseUrl: 'https://model.test/v1', model: 'test-model' };
 const completion = { choices: [{ message: { role: 'assistant', content: 'ok' } }] };
+const owner = 'test-only';
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
+
+test.before(async () => { core = await startIsolatedControlCore([owner]); });
+test.after(async () => { await core?.dispose(); });
+
+function authenticatedRequest(url: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set('authorization', `Bearer ${core.tokens[owner]}`);
+  return new Request(url, { ...init, headers });
+}
 
 test('旧配置默认 60 秒，测试超时严格校验数值及上下界', () => {
   assert.equal(resolveModelTestTimeoutMs(undefined), 60_000);
@@ -41,7 +53,7 @@ test('旧配置默认 60 秒，测试超时严格校验数值及上下界', () =
 });
 
 test('测试 API 在调用模型前拒绝非法超时', async () => {
-  const response = await POST(new Request('http://localhost/api/eval/settings/test', {
+  const response = await POST(authenticatedRequest('http://localhost/api/eval/settings/test', {
     method: 'POST', body: JSON.stringify({ ...config, testTimeoutMs: '90000' }),
   }));
   assert.equal(response.status, 400);
@@ -53,9 +65,11 @@ test('模型超时随设置保存并回读，非法值不会落库', async t => 
   t.mock.method(db, 'findUserSettings', async () => settingsJson ? { settingsJson } : null);
   const write = t.mock.method(db, 'upsertUserSettings', async (_user: string, json: string) => { settingsJson = json; });
   const settings = { activeConfigId: 'timeout-test', configs: [{ ...config, id: 'timeout-test', name: 'Test', apiKey: '', testTimeoutMs: 90000 }] };
-  await saveUserSettings('test-only', settings);
-  assert.equal((await getUserSettings('test-only')).configs.find(c => c.id === 'timeout-test')?.testTimeoutMs, 90000);
-  await assert.rejects(saveUserSettings('test-only', { ...settings, configs: [{ ...settings.configs[0], testTimeoutMs: 300001 }] }));
+  await core.run(owner, async () => {
+    await saveUserSettings(owner, settings);
+    assert.equal((await getUserSettings(owner)).configs.find(c => c.id === 'timeout-test')?.testTimeoutMs, 90000);
+    await assert.rejects(saveUserSettings(owner, { ...settings, configs: [{ ...settings.configs[0], testTimeoutMs: 300001 }] }));
+  });
   assert.equal(write.mock.callCount(), 1);
 });
 
@@ -65,13 +79,15 @@ test('切换默认模型不会把目录默认值写入设置', async t => {
   t.mock.method(db, 'findUserSettings', async () => ({ settingsJson }));
   t.mock.method(db, 'upsertUserSettings', async (_user: string, json: string) => { settingsJson = json; });
 
-  const response = await getSettings(new Request('http://localhost/api/eval/settings?user=test-only'));
-  await saveUserSettings('test-only', { ...await response.json(), activeConfigId: config.id });
+  const response = await getSettings(authenticatedRequest(`http://localhost/api/eval/settings?user=${owner}`));
+  assert.equal(response.status, 200);
+  const masked = await response.json();
+  await core.run(owner, () => saveUserSettings(owner, { ...masked, activeConfigId: config.id }));
   const [saved] = JSON.parse(settingsJson).configs;
   assert.equal(saved.baseUrl, undefined);
   assert.equal(saved.model, undefined);
 
-  const active = await getActiveConfig('test-only');
+  const active = await core.run(owner, () => getActiveConfig(owner));
   assert.equal(active?.baseUrl, 'https://api.x.ai/v1');
   assert.equal(active?.model, 'grok-4.7');
 });

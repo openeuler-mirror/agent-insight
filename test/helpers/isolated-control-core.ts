@@ -10,25 +10,42 @@ import json,os,signal,sys,threading
 from pathlib import Path
 from services.storage.control import SQLiteControlStore
 from services.storage.iam import IAMStore
+from services.storage.tests.test_infra import InfraFacts
+from services.storage.tests.test_semantic_usage import SemanticFacts
 from services.storage.tests.test_trace_analytics import AnalyticsFacts
 from services.storage.trace_service import TraceRuntime,create_server
-class Facts(AnalyticsFacts):
+class Facts(AnalyticsFacts,SemanticFacts):
     def __init__(self):
-        super().__init__();self.dataset_rows={}
+        super().__init__();SemanticFacts.__init__(self);self.dataset_rows={}
+        infra=InfraFacts();self.write_infra_sample=infra.write_infra_sample;self.read_infra_samples=infra.read_infra_samples
     def _insert(self,table,rows):
         if table in ('dataset_sample_revisions','dataset_release_members'):
             self.dataset_rows.setdefault(table,[]).extend(rows)
         else:super()._insert(table,rows)
-root=Path(sys.argv[1]);control=SQLiteControlStore(root/'control.db');control.initialize();iam=IAMStore(control)
-tokens={}
+root=Path(sys.argv[1]);control=SQLiteControlStore(root/'control.db');control.initialize()
+options=json.loads(sys.argv[3])
+if options.get('fixedTimeMs') is not None:control.clock=lambda:options['fixedTimeMs']
+iam=IAMStore(control)
+tokens={};workspaces=set();default_workspace=None
 for entry in json.loads(sys.argv[2]):
     user=entry if isinstance(entry,str) else entry['username'];principal=user if isinstance(entry,str) else entry['principal'];workspace=user if isinstance(entry,str) else entry['workspace']
-    iam.create_principal(principal,user,user);control.create_workspace(workspace,user);iam.bind_workspace(workspace,principal_id=principal)
+    role=None if isinstance(entry,str) else entry.get('role')
+    iam.create_principal(principal,user,user)
+    if workspace not in workspaces:
+        control.create_workspace(workspace,user);workspaces.add(workspace)
+        if role=='owner':
+            iam.create_group(workspace,workspace,workspace,principal);iam.bind_workspace(workspace,group_id=workspace)
+        else:iam.bind_workspace(workspace,principal_id=principal)
+    elif role:
+        iam.set_membership_for_provisioning(workspace,principal,role)
+    if default_workspace is None:default_workspace=workspace
     session=iam.issue_session_for_provisioning(principal)
-    tokens[user]=iam.issue_api_credential(session,workspace,['read','write','execute','publish','delete'])
+    capabilities=['read','write','execute','delete']
+    if role!='member':capabilities.append('publish')
+    tokens[user]=iam.issue_api_credential(session,workspace,capabilities)
 key=root/'controller';key.write_text('a'*64);key.chmod(0o600)
-runtime=TraceRuntime(control,Facts(),cursor_secret=b'isolated-control-test-cursor',default_workspace=next(iter(tokens)),controller_key_file=key)
-if sys.argv[3]=='worker':runtime.start_worker()
+runtime=TraceRuntime(control,Facts(),cursor_secret=b'isolated-control-test-cursor',default_workspace=default_workspace,controller_key_file=key)
+if options.get('worker'):runtime.start_worker()
 server=create_server(runtime,port=0);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 try:
     with os.fdopen(os.open(root/'private.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as stream:
@@ -38,9 +55,9 @@ finally:
     server.shutdown();server.server_close();thread.join();runtime.close()
 `;
 
-export async function startIsolatedControlCore(users: Array<string | {username:string;principal:string;workspace:string}>, options: {worker?:boolean} = {}) {
+export async function startIsolatedControlCore(users: Array<string | {username:string;principal:string;workspace:string;role?:'owner'|'member'}>, options: {worker?:boolean; fixedTimeMs?:number} = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'control-core-test-')));
-  const child = spawn('python3', ['-u', '-c', fixture, root, JSON.stringify(users), options.worker ? 'worker' : 'control-only'], {
+  const child = spawn('python3', ['-u', '-c', fixture, root, JSON.stringify(users), JSON.stringify(options)], {
     cwd: process.cwd(), env: process.env, stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';

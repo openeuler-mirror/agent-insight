@@ -52,6 +52,7 @@ import path from 'node:path'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
 const daemon = createRequire(import.meta.url)('../scripts/reliability-client.cjs') as {
   configTargetPath: (platform: string, scope: string) => string
@@ -142,6 +143,14 @@ test('override merge + fieldSources + path delete', () => {
 // ---------------------------------------------------------------- helpers
 
 const TEST_USER = `ras-test-${process.pid}`
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+
+test.before(async () => { core = await startIsolatedControlCore([TEST_USER]) })
+test.after(async () => { await core?.dispose() })
+
+function ownerTest(name: string, run: () => Promise<void>) {
+  test(name, () => core.run(TEST_USER, run))
+}
 
 async function newClient(opts?: { online?: boolean }) {
   const { installToken } = await createInstallToken({ user: TEST_USER, expiresInSeconds: 600 })
@@ -182,7 +191,7 @@ async function cleanup() {
 
 // ---------------------------------------------------------------- registration
 
-test('fault mode classification URL sync writes and clears the selected client platform file', async () => {
+ownerTest('fault mode classification URL sync writes and clears the selected client platform file', async () => {
   const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ras-classifier-cap-'))
   const clientHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ras-classifier-client-'))
   const runtimeHome = path.join(clientHome, 'ras')
@@ -265,7 +274,7 @@ test('fault mode classification URL sync writes and clears the selected client p
   }
 })
 
-test('invalid fault mode classification URL is rejected before configuration is saved', async () => {
+ownerTest('invalid fault mode classification URL is rejected before configuration is saved', async () => {
   try {
     const client = await newClient()
     await assert.rejects(putClientConfig({
@@ -284,7 +293,7 @@ test('invalid fault mode classification URL is rejected before configuration is 
   }
 })
 
-test('saved camel-case classification URL is preserved and resaved with a snake-case key', async () => {
+ownerTest('saved camel-case classification URL is preserved and resaved with a snake-case key', async () => {
   const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ras-classifier-rename-'))
   resetCapabilityConfigStoreForTests(capDir)
   try {
@@ -313,7 +322,7 @@ test('saved camel-case classification URL is preserved and resaved with a snake-
   }
 })
 
-test('camel-case URL submissions are validated and the snake-case key takes precedence', async () => {
+ownerTest('camel-case URL submissions are validated and the snake-case key takes precedence', async () => {
   try {
     const client = await newClient()
     const legacyKey = 'inference.faultModeClassificationServiceUrl'
@@ -333,7 +342,7 @@ test('camel-case URL submissions are validated and the snake-case key takes prec
   }
 })
 
-test('concurrent first config view reuses one record and keeps revision and override', async () => {
+ownerTest('concurrent first config view reuses one record and keeps revision and override', async () => {
   try {
     const client = await newClient()
     const originalDelegate = prismaRaw.reliabilityClientConfig
@@ -343,9 +352,8 @@ test('concurrent first config view reuses one record and keeps revision and over
     let conflicts = 0
     let release!: () => void
     const barrier = new Promise<void>((resolve) => { release = resolve })
-    const patched = Object.create(originalDelegate) as typeof originalDelegate
     // 两次首次读取都读到空后再放行 create，稳定复现唯一约束竞争。
-    patched.findUnique = (async (args: Parameters<typeof originalFindUnique>[0]) => {
+    originalDelegate.findUnique = (async (args: Parameters<typeof originalFindUnique>[0]) => {
       const row = await originalFindUnique(args)
       if (reads < 2) {
         reads++
@@ -354,15 +362,14 @@ test('concurrent first config view reuses one record and keeps revision and over
       }
       return row
     }) as unknown as typeof originalDelegate.findUnique
-    patched.create = (async (args: Parameters<typeof originalCreate>[0]) => {
+    originalDelegate.create = (async (args: Parameters<typeof originalCreate>[0]) => {
       try {
         return await originalCreate(args)
       } catch (error) {
-        if ((error as { code?: string }).code === 'P2002') conflicts++
+        if ((error as { status?: number }).status === 409) conflicts++
         throw error
       }
     }) as unknown as typeof originalDelegate.create
-    Object.defineProperty(prismaRaw, 'reliabilityClientConfig', { value: patched, configurable: true, writable: true })
     try {
       const [first, second] = await Promise.all([
         getClientConfigView(TEST_USER, client.clientId, 'opencode'),
@@ -385,14 +392,15 @@ test('concurrent first config view reuses one record and keeps revision and over
       assert.equal(retained.revision, 7)
       assert.deepEqual(retained.overrideDiff, { enabled: false })
     } finally {
-      Object.defineProperty(prismaRaw, 'reliabilityClientConfig', { value: originalDelegate, configurable: true, writable: true })
+      Reflect.deleteProperty(originalDelegate, 'findUnique')
+      Reflect.deleteProperty(originalDelegate, 'create')
     }
   } finally {
     await cleanup()
   }
 })
 
-test('install token is single-use and expires', async () => {
+ownerTest('install token is single-use and expires', async () => {
   try {
     const { installToken } = await createInstallToken({ user: TEST_USER, expiresInSeconds: 600 })
     const first = await registerClient({ installToken, hostname: 'h1' })
@@ -401,7 +409,7 @@ test('install token is single-use and expires', async () => {
 
     await assert.rejects(
       () => registerClient({ installToken, hostname: 'h2' }),
-      (err: Error & { code?: string }) => err.code === 'INSTALL_TOKEN_USED',
+      { status: 403 },
     )
 
     const expired = await createInstallToken({ user: TEST_USER, expiresInSeconds: 60 })
@@ -411,14 +419,15 @@ test('install token is single-use and expires', async () => {
     })
     await assert.rejects(
       () => registerClient({ installToken: expired.installToken }),
-      (err: Error & { code?: string }) => err.code === 'INSTALL_TOKEN_EXPIRED',
+      { status: 403 },
     )
+    assert.equal(await prismaRaw.reliabilityClient.count({ where: { user: TEST_USER } }), 1)
   } finally {
     await cleanup()
   }
 })
 
-test('device credential is stored hashed only', async () => {
+ownerTest('device credential is stored hashed only', async () => {
   try {
     const client = await newClient()
     const rows = await prismaRaw.reliabilityClientCredential.findMany({
@@ -435,7 +444,7 @@ test('device credential is stored hashed only', async () => {
 
 // ---------------------------------------------------------------- delivery truth
 
-test('sync stops at sync_notified — server never claims written on its own', async () => {
+ownerTest('sync stops at sync_notified — server never claims written on its own', async () => {
   const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ras-cap-'))
   resetCapabilityConfigStoreForTests(capDir)
   const picked = pickNumericDetectorPath(buildBuiltinConfigSchema('opencode').defaults)
@@ -508,7 +517,7 @@ test('sync stops at sync_notified — server never claims written on its own', a
   }
 })
 
-test('offline client keeps the save but reports notify failure', async () => {
+ownerTest('offline client keeps the save but reports notify failure', async () => {
   try {
     const client = await newClient({ online: false })
     const result = await putClientConfig({
@@ -533,7 +542,7 @@ test('offline client keeps the save but reports notify failure', async () => {
   }
 })
 
-test('revision conflict is rejected with current revision', async () => {
+ownerTest('revision conflict is rejected with current revision', async () => {
   try {
     const client = await newClient()
     await putClientConfig({
@@ -561,7 +570,7 @@ test('revision conflict is rejected with current revision', async () => {
   }
 })
 
-test('restore default deletes the override path', async () => {
+ownerTest('restore default deletes the override path', async () => {
   const schema = buildBuiltinConfigSchema('opencode')
   const picked = pickNumericDetectorPath(schema.defaults)
   try {
@@ -592,7 +601,7 @@ test('restore default deletes the override path', async () => {
 
 // ---------------------------------------------------------------- snapshot binding
 
-test('snapshot is bound to its client and rejects cross-client pulls', async () => {
+ownerTest('snapshot is bound to its client and rejects cross-client pulls', async () => {
   try {
     const a = await newClient()
     const b = await newClient()
@@ -617,12 +626,13 @@ test('snapshot is bound to its client and rejects cross-client pulls', async () 
         err.code === 'CONFIG_SNAPSHOT_NOT_FOUND' && err.status === 404,
     )
 
-    await prismaRaw.reliabilityConfigSnapshot.update({
-      where: { configRef: synced.configRef! },
-      data: { expiresAt: new Date(Date.now() - 1000) },
+    const published = await prismaRaw.reliabilityConfigSnapshot.findUniqueOrThrow({ where: { configRef: synced.configRef! } })
+    const expiredRef = 'cfgref_expired'
+    await prismaRaw.reliabilityConfigSnapshot.create({
+      data: { ...published, id: undefined, configRef: expiredRef, expiresAt: new Date(Date.now() - 1000) },
     })
     await assert.rejects(
-      () => getConfigSnapshot({ clientId: a.clientId, configRef: synced.configRef! }),
+      () => getConfigSnapshot({ clientId: a.clientId, configRef: expiredRef }),
       (err: Error & { code?: string; status?: number }) =>
         err.code === 'CONFIG_SNAPSHOT_EXPIRED' && err.status === 410,
     )
@@ -631,7 +641,7 @@ test('snapshot is bound to its client and rejects cross-client pulls', async () 
   }
 })
 
-test('config load with mismatched version marks delivery version_mismatch', async () => {
+ownerTest('config load with mismatched version marks delivery version_mismatch', async () => {
   try {
     const client = await newClient()
     const synced = await putClientConfig({
@@ -658,7 +668,7 @@ test('config load with mismatched version marks delivery version_mismatch', asyn
   }
 })
 
-test('platform configs stay isolated', async () => {
+ownerTest('platform configs stay isolated', async () => {
   const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ras-cap-iso-'))
   resetCapabilityConfigStoreForTests(capDir)
   const picked = pickNumericDetectorPath(buildBuiltinConfigSchema('opencode').defaults)
@@ -696,7 +706,7 @@ test('platform configs stay isolated', async () => {
   }
 })
 
-test('sync reuses the frozen snapshot without bumping revision', async () => {
+ownerTest('sync reuses the frozen snapshot without bumping revision', async () => {
   try {
     const client = await newClient()
     const first = await putClientConfig({
@@ -720,7 +730,7 @@ test('sync reuses the frozen snapshot without bumping revision', async () => {
   }
 })
 
-test('offline client rejects re-notify with CLIENT_OFFLINE', async () => {
+ownerTest('offline client rejects re-notify with CLIENT_OFFLINE', async () => {
   try {
     const client = await newClient()
     const first = await putClientConfig({
@@ -752,7 +762,7 @@ test('offline client rejects re-notify with CLIENT_OFFLINE', async () => {
   }
 })
 
-test('clients list reflects registered client and scopes by user', async () => {
+ownerTest('clients list reflects registered client and scopes by user', async () => {
   try {
     const client = await newClient()
     const listed = await listClients(TEST_USER, { keyword: '10.20' })
@@ -768,7 +778,7 @@ test('clients list reflects registered client and scopes by user', async () => {
   }
 })
 
-test('capability revisions differing across restarts are not treated as replays', async () => {
+ownerTest('capability revisions differing across restarts are not treated as replays', async () => {
   try {
     const client = await newClient()
     // 首轮上报
@@ -802,7 +812,7 @@ test('capability revisions differing across restarts are not treated as replays'
   }
 })
 
-test('offline client reports unknown service health, not a stale healthy', async () => {
+ownerTest('offline client reports unknown service health, not a stale healthy', async () => {
   try {
     const client = await newClient()
     let listed = await listClients(TEST_USER, {})
@@ -823,7 +833,7 @@ test('offline client reports unknown service health, not a stale healthy', async
   }
 })
 
-test('client without WSS still gets commands when heartbeat is fresh', async () => {
+ownerTest('client without WSS still gets commands when heartbeat is fresh', async () => {
   try {
     // start.sh 直接跑 Next standalone，没有控制网关 → 永远没有 WSS presence。
     // 这时只要心跳新鲜就必须能下发，否则该部署形态永远配不了。
