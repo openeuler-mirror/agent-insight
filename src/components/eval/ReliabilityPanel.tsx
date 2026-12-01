@@ -5,7 +5,8 @@
 // Harbor 可靠性评测结果区块：左边选、右边看。
 // - 左边：总体可靠性大数字，下面一根分段条——每个维度一段，每段最多占 1/n，按该维度得分填充，
 //   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度和正确率（额外参考）是可点击的行。
-// - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附各扰动条件，正确率附各条件的正确率。
+// - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附扰动定义与各扰动条件，正确率附各条件的正确率。
+//   左边已写的一句话说明和数据提示，右边不再重复。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
 // 点击条件或未计入原因会按条件筛选下方的运行列表。
 import { useState } from 'react';
@@ -96,7 +97,10 @@ function MetricTable({ dimension }: { dimension: DimensionSummary }) {
               <td style={cell}>{dimension.key === 'robustness' ? `遇到「${classLabel(metric.name)}」` : metric.title}</td>
               <td style={{ ...cell, fontWeight: 600, whiteSpace: 'nowrap' }}>{metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}</td>
               <td style={{ ...cell, ...secondary }}>
-                {metric.explain}
+                {dimension.key === 'robustness' && CLASS_COPY[metric.name] ? <>
+                  {CLASS_COPY[metric.name]!.description}
+                  <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{CLASS_COPY[metric.name]!.example}</span>
+                </> : metric.explain}
                 {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
               </td>
             </tr>
@@ -143,7 +147,7 @@ function ConditionTable({ summary, onFilter }: { summary: ReliabilitySummary; on
     <>
       <div style={caption}>各扰动条件</div>
       <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>
-        保持率 = 扰动后正确率 ÷ 正常时正确率，越接近 100% 越不受这种扰动影响。
+        保持率 = 扰动后正确率 ÷ 基准运行正确率，越接近 100% 越不受这种扰动影响。
         计入次数 = 确认扰动送到了模型的运行 / 总运行，没计入的原因写在后面，点击可筛选。
       </div>
       <div className="overflow-x-auto">
@@ -163,36 +167,21 @@ function ConditionTable({ summary, onFilter }: { summary: ReliabilitySummary; on
   );
 }
 
-/** 鲁棒性详情里的"什么是扰动"：白话定义，加上本次测试的每类扰动的说明和例子。 */
-function PerturbationIntro({ classes }: { classes: string[] }) {
+/** 鲁棒性详情开头的"什么是扰动"：一句白话定义；每类扰动的说明和例子写在下面指标表的"含义"列。 */
+function PerturbationIntro() {
   return (
-    <div aria-label="什么是扰动" style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--background-secondary)',
-      fontSize: 12.5, display: 'grid', gap: 6 }}>
-      <div><b>什么是扰动？</b><span style={secondary}>{PERTURBATION_EXPLAIN}</span></div>
-      {classes.map(key => {
-        const copy = CLASS_COPY[key];
-        return (
-          <div key={key}>
-            <b>{classLabel(key)}</b>
-            {copy && <span style={secondary}>：{copy.description}</span>}
-            {copy && <span style={{ display: 'block', ...muted }}>例如：{copy.example}</span>}
-          </div>
-        );
-      })}
+    <div aria-label="什么是扰动" style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--background-secondary)', fontSize: 12.5 }}>
+      <b>什么是扰动？</b><span style={secondary}>{PERTURBATION_EXPLAIN}</span>
     </div>
   );
 }
 
-/** 右边详情的标题：名称、得分、一句说明，悬浮显示口径。 */
-function DetailHead({ label, value, explain, help, note }: { label: string; value: number | null; explain: string; help: string; note?: string | null }) {
+/** 右边详情的标题：名称和得分。一句话说明和数据提示已在左边，这里不重复；口径悬浮显示。 */
+function DetailHead({ label, value, help }: { label: string; value: number | null; help: string }) {
   return (
-    <div title={help} style={{ display: 'grid', gap: 2 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-        <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
-        <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
-      </div>
-      <div style={{ fontSize: 12.5, ...secondary }}>{explain}</div>
-      {note && <div style={{ fontSize: 12, color: 'var(--warning, var(--foreground-secondary))' }}>{note}</div>}
+    <div title={help} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+      <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
+      <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
     </div>
   );
 }
@@ -208,9 +197,12 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
   const missing = scored.filter(dimension => dimension.score!.value === null).map(dimension => dimension.label);
   const overallNote = summary.reliability.value === null ? '各维度都还没有可用的结果'
     : summary.reliability.partial ? `只算了${scored.filter(d => d.score!.value !== null).map(d => d.label).join('、')}，${missing.join('、')}暂无数据` : null;
+  // 各详情叠放在同一个格子里，未选中的只隐藏不移除：卡片高度始终等于最高的那一项，切换时下方的 Case 明细不会上下跳。
   const panel = (id: View, children: React.ReactNode) => (
-    <div key={id} role="tabpanel" id={`reliability-view-${id}`} aria-labelledby={`reliability-tab-${id}`} hidden={view !== id}
-      style={{ display: view === id ? 'grid' : 'none', gap: 10, alignContent: 'start' }}>{children}</div>
+    <div key={id} role="tabpanel" id={`reliability-view-${id}`} aria-labelledby={`reliability-tab-${id}`} aria-hidden={view !== id}
+      style={{ gridArea: '1 / 1', visibility: view === id ? 'visible' : 'hidden', display: 'grid', gap: 10, alignContent: 'start', minWidth: 0 }}>
+      {children}
+    </div>
   );
   return (
     <section aria-label="可靠性" className="reliability-panel"
@@ -241,46 +233,26 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           <NavRow id="accuracy" selected={view === 'accuracy'} onSelect={setView}
             label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} />
         </div>
-        <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
+        <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20, display: 'grid' }}>
           {panel('overall', <>
-            <DetailHead label="总体可靠性" value={summary.reliability.value} explain={RELIABILITY_EXPLAIN} help={RELIABILITY_HELP} note={overallNote} />
+            <DetailHead label="总体可靠性" value={summary.reliability.value} help={RELIABILITY_HELP} />
             <div style={{ fontSize: 12.5, ...secondary, display: 'grid', gap: 6 }}>
               <p style={{ margin: 0 }}>
                 怎么算：{scored.map(dimension => dimension.label).join(' 和 ')}各占一份，取平均。
                 左边的横条分成 {scored.length} 段，每段代表一个维度，填满多少就是该维度的得分，所以整根条填满的比例就是总体可靠性。
               </p>
-              <p style={{ margin: 0 }}>鲁棒性怎么测：我们故意给 Agent 制造小意外（叫作“扰动”），比如让 API 执行异常、或把工具结果换个格式，再看它的正确率掉了多少。点击左边的鲁棒性可以看到具体例子。</p>
               <p style={{ margin: 0 }}>正确率不计入可靠性：可靠性看的是表现稳不稳、抗不抗干扰，答对多少单独看正确率。</p>
             </div>
-            <table aria-label="各维度得分" style={table}>
-              <thead><tr><th style={head}>维度</th><th style={head}>得分</th><th style={head}>含义</th></tr></thead>
-              <tbody>
-                {scored.map((dimension, index) => (
-                  <tr key={dimension.key}>
-                    <td style={cell}>
-                      <button type="button" onClick={() => setView(dimension.key)} title="查看这一维度的详情"
-                        style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', font: 'inherit' }}>
-                        <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, marginRight: 6, background: seriesColor(index) }} />
-                        {dimension.label}
-                      </button>
-                    </td>
-                    <td style={{ ...cell, fontWeight: 600 }}>{dimension.score!.value === null ? <span style={muted}>暂无</span> : pct(dimension.score!.value)}</td>
-                    <td style={{ ...cell, ...secondary }}>{dimension.explain}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
-            <DetailHead label={dimension.label} value={dimension.score?.value ?? null} explain={dimension.explain} help={dimension.help}
-              note={dimension.score ? dataNote(dimension.score, '项指标') : null} />
-            {dimension.key === 'robustness' && <PerturbationIntro classes={summary.config.classes} />}
+            <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
+            {dimension.key === 'robustness' && <PerturbationIntro />}
             <div className="overflow-x-auto"><MetricTable dimension={dimension} /></div>
             {dimension.key === 'robustness' && <ConditionTable summary={summary} onFilter={onFilter} />}
           </>))}
           {panel('accuracy', <>
-            <DetailHead label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} help={ACCURACY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary }}>基准运行是不加扰动时的正确率（每题跑 2 次：基准运行和基准复测），其余各行是加了对应扰动后的正确率。只统计评分有效的运行。</div>
+            <DetailHead label="正确率" value={summary.accuracy.overall} help={ACCURACY_HELP} />
+            <div style={{ fontSize: 12.5, ...secondary }}>基准运行是不加扰动时的正确率（每题跑 2 次：基准运行和基准复测），其余各行是加了对应扰动后的正确率。</div>
             <table aria-label="各条件正确率" style={table}>
               <thead><tr><th style={head}>条件</th><th style={head}>正确率</th></tr></thead>
               <tbody>
@@ -295,20 +267,30 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           </>)}
         </div>
       </div>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
-        <span style={muted}>筛选下方运行：</span>
-        <select aria-label="按条件筛选" value={filter.condition || ''}
-          onChange={event => onFilter(event.target.value ? { condition: event.target.value } : {})}>
-          <option value="">全部条件</option>
-          {conditions.map(name => <option key={name} value={name}>{reliabilityConditionLabel(name)}</option>)}
-        </select>
-        <select aria-label="按大类筛选" value={filter.class || ''}
-          onChange={event => onFilter(event.target.value ? { class: event.target.value } : {})}>
-          <option value="">全部扰动类型</option>
-          {summary.config.classes.map(name => <option key={name} value={name}>{classLabel(name)}</option>)}
-        </select>
-      </div>
     </section>
+  );
+}
+
+/** Case 明细标题栏里的筛选：按条件或按扰动大类筛选运行列表。 */
+export function ReliabilityFilterBar({ summary, filter, onFilter }: {
+  summary: ReliabilitySummary;
+  filter: ReliabilityFilter;
+  onFilter: (filter: ReliabilityFilter) => void;
+}) {
+  const conditions = ['normal', ...Object.keys(summary.config.conditions)];
+  return (
+    <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+      <select aria-label="按条件筛选" value={filter.condition || ''}
+        onChange={event => onFilter(event.target.value ? { condition: event.target.value } : {})}>
+        <option value="">全部条件</option>
+        {conditions.map(name => <option key={name} value={name}>{reliabilityConditionLabel(name)}</option>)}
+      </select>
+      <select aria-label="按大类筛选" value={filter.class || ''}
+        onChange={event => onFilter(event.target.value ? { class: event.target.value } : {})}>
+        <option value="">全部扰动类型</option>
+        {summary.config.classes.map(name => <option key={name} value={name}>{classLabel(name)}</option>)}
+      </select>
+    </span>
   );
 }
 

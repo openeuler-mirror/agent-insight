@@ -34,7 +34,7 @@ import { CaseExecutionProgress } from '@/components/eval/CaseExecutionProgress';
 import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
-import { ReliabilityEvidenceBadge, ReliabilityPanel, type ReliabilityFilter } from '@/components/eval/ReliabilityPanel';
+import { ReliabilityEvidenceBadge, ReliabilityFilterBar, ReliabilityPanel, type ReliabilityFilter } from '@/components/eval/ReliabilityPanel';
 import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 import type { ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
@@ -261,6 +261,8 @@ export function ExperimentDetail({
   const [retryingCaseId, setRetryingCaseId] = useState('');
   const { casePage, casePageSize, focusCaseId, updatePagination, acceptPagination } = useExperimentCasePagination(embedded);
   const [reliabilityFilter, setReliabilityFilter] = useState<ReliabilityFilter>({});
+  /** 按条件或大类筛选运行列表，并回到第 1 页。 */
+  const filterReliabilityRuns = (next: ReliabilityFilter) => { setReliabilityFilter(next); updatePagination(1, casePageSize); };
   const [highlightedCaseId, setHighlightedCaseId] = useState('');
   const [addCasesOpen, setAddCasesOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -726,8 +728,7 @@ export function ExperimentDetail({
             )}
 
             {detail.reliability && (
-              <ReliabilityPanel summary={detail.reliability} filter={reliabilityFilter}
-                onFilter={(next) => { setReliabilityFilter(next); updatePagination(1, casePageSize); }} />
+              <ReliabilityPanel summary={detail.reliability} filter={reliabilityFilter} onFilter={filterReliabilityRuns} />
             )}
 
             {/* Case 明细表 */}
@@ -737,6 +738,9 @@ export function ExperimentDetail({
                 display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
               }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600 }}>Case 明细</span>
+                {detail.reliability && (
+                  <ReliabilityFilterBar summary={detail.reliability} filter={reliabilityFilter} onFilter={filterReliabilityRuns} />
+                )}
                 {notice && (
                   <span style={{ fontSize: 11.5, color: 'var(--success, var(--accent))' }}>{notice}</span>
                 )}

@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { ReliabilityClassPicker, SUBTYPE_COPY, reliabilityConditionLabel, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
-import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
+import { ReliabilityEvidenceBadge, ReliabilityFilterBar, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
 import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
 import type { FrozenReliabilityConfig } from '../packages/benchmark-protocol/src/contracts'
 
@@ -111,22 +111,29 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.doesNotMatch(html, />OUTC<|>C·AGG</)
   // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
   assert.doesNotMatch(html, />STRUCT</)
-  assert.match(html, /aria-label="按条件筛选"/)
-  assert.match(html, /aria-label="按大类筛选"/)
+  // 运行筛选放在 Case 明细标题栏，不在可靠性区块里。
+  assert.doesNotMatch(html, /<select|筛选下方运行/)
+  const bar = renderToStaticMarkup(React.createElement(ReliabilityFilterBar, {
+    summary: reliabilitySummary(config, records), filter: {}, onFilter: () => {},
+  }))
+  assert.match(bar, /aria-label="按条件筛选"/)
+  assert.match(bar, /aria-label="按大类筛选"/)
+  assert.match(bar, />基准运行</)
+  const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
+  assert.match(detail, /Case 明细<\/span>\s*\{detail\.reliability && \(\s*<ReliabilityFilterBar/)
   // 左边是总体可靠性与各维度、正确率的选项；右边默认显示总体可靠性的详情，其余详情在隐藏的面板里，点击左边切换。
   assert.match(html, /role="tablist" aria-label="可靠性指标"/)
   assert.match(html, /id="reliability-tab-overall" aria-selected="true"/)
   for (const id of ['consistency', 'robustness', 'accuracy']) assert.match(html, new RegExp(`id="reliability-tab-${id}" aria-selected="false"`), id)
   const view = (id: string) => html.match(new RegExp(`<div role="tabpanel" id="reliability-view-${id}"[^>]*>([\\s\\S]*?)(?=<div role="tabpanel"|$)`))
-  assert.doesNotMatch(view('overall')![0], /hidden=""/)
+  assert.match(view('overall')![0], /aria-hidden="false"/)
   assert.ok(view('overall')![1].includes('怎么算'), '总体可靠性说明计算方式')
   const robustness = view('robustness')!
-  assert.match(robustness[0], /hidden=""/)
+  assert.match(robustness[0], /aria-hidden="true"[^>]*visibility:hidden/)
   for (const part of ['遇到「API 执行异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
     assert.ok(robustness[1].includes(part), part)
   }
   assert.ok(!robustness[1].includes('工具结果异常：'), '只介绍本次选中的扰动大类')
-  assert.ok(view('overall')![1].includes('鲁棒性怎么测'), '总体视图说明鲁棒性的测法')
   assert.ok(view('consistency')![1].includes('答案稳定性'), '一致性详情列出指标')
   assert.ok(view('accuracy')![1].includes('aria-label="各条件正确率"'), '正确率详情按条件列出')
   assert.ok(!view('overall')![1].includes('按条件明细'), '按条件明细不在默认视图')
