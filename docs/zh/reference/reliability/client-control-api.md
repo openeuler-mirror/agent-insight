@@ -116,7 +116,7 @@ changefreq: monthly
 }
 ```
 
-帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要。此接口不是任意命令执行入口。
+帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT/RUN_DEMO_STEP`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要；`RUN_DEMO_STEP` 只接受 `sessionId/scenario/step/runId/skillName/skillVersion/assetsVersion` 引用字段。此接口不是任意命令执行入口。
 
 `POST /api/reliability/client/v1/commands/:commandId/status` 使用设备凭证，JSON 为 `status` 加可选 `occurredAt/result/error`；允许 `RECEIVED/RUNNING/SUCCEEDED/FAILED`，成功 `200 { ok: true }`。错误状态 `400`，命令不存在或非本设备 `404`，未终结命令已过期 `410`，对已结束或不再接受开始确认的命令发送 `RECEIVED` 返回 `409 COMMAND_NOT_ACCEPTED`。命令终态不被后续回执改写；配置 delivery 仍需按上一节看写入与加载状态。
 

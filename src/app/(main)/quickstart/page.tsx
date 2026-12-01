@@ -76,6 +76,13 @@ const copy = {
     entries: '个入口',
     enter: '进入',
     start: '开始接入',
+    experienceKicker: '先跑一个真实例子',
+    experienceTitle: '快速体验',
+    experienceDescription: '不用先准备数据，直接在可运行的示例里走完「复现 → Agent 修复 → 观测 → 诊断 → 优化 Skill → 对比」全流程。',
+    demoTitle: 'Coding Agent 示例',
+    demoDescription: '在一个小型订单/库存工程上复现 4 个业务问题，跑两轮 Coding Agent 修复，查看 Trace、诊断并优化 Skill，最后对比问题消失前后的结果。',
+    demoAction: '开始体验',
+    demoBadge: '可运行',
   },
   en: {
     title: 'Quick Start',
@@ -88,6 +95,13 @@ const copy = {
     entries: 'entries',
     enter: 'Open',
     start: 'Get started',
+    experienceKicker: 'Try a real example first',
+    experienceTitle: 'Quick experience',
+    experienceDescription: 'Skip the setup: run a working example end to end — reproduce, agent repair, observe, diagnose, optimize the skill, and compare.',
+    demoTitle: 'Coding Agent demo',
+    demoDescription: 'Reproduce four business bugs in a small order/inventory project, run two Coding Agent repair rounds, inspect the trace, diagnose, optimize the skill, and compare the outcome.',
+    demoAction: 'Start',
+    demoBadge: 'Runnable',
   },
 } as const;
 
@@ -214,6 +228,8 @@ export default function QuickstartPage() {
   const activeIndex = Math.max(0, stages.findIndex(stage => stage.key === activeKey));
   const activeStage = stages[activeIndex];
   const StageIcon = activeStage.icon;
+  // 示例卡片按数据驱动，后续新增示例只需要往这里加一项。
+  const experiences = [{ href: '/demo/coding', icon: Sparkles }];
 
   return (
     <>
@@ -322,6 +338,46 @@ export default function QuickstartPage() {
                 );
               })}
             </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary">
+                <Rocket className="size-3.5" />
+                {text.experienceKicker}
+              </div>
+              <h3 className="text-lg font-semibold text-foreground">{text.experienceTitle}</h3>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-foreground-secondary">{text.experienceDescription}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {experiences.map(experience => {
+              const ExperienceIcon = experience.icon;
+              return (
+                <Link
+                  key={experience.href}
+                  href={experience.href}
+                  className="group flex min-h-44 flex-col rounded-xl border border-border bg-background-secondary p-5 transition-all hover:border-primary-border hover:bg-primary-subtle hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="flex items-start justify-between gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary-border bg-card text-primary">
+                      <ExperienceIcon className="size-5" />
+                    </span>
+                    <span className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-foreground-muted">
+                      {text.demoBadge}
+                    </span>
+                  </span>
+                  <span className="mt-4 block text-base font-semibold text-foreground">{text.demoTitle}</span>
+                  <span className="mt-2 block flex-1 text-sm leading-6 text-foreground-secondary">{text.demoDescription}</span>
+                  <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-primary">
+                    {text.demoAction}
+                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         </section>
       </PageContainer>

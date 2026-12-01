@@ -25,6 +25,7 @@ import {
 import { applyCommandStatus } from '@/lib/reliability/command-bus'
 import { ReliabilityError } from '@/lib/reliability/client-registry'
 import { applySkillDeploymentReceipt } from '@/lib/skill-deployment/service'
+import { handleDemoCommandReceipt } from '@/lib/demo/coding/service'
 
 export type ClientCommandStatus = 'RECEIVED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'
 
@@ -88,6 +89,16 @@ export async function handleCommandStatus(input: {
       status: input.status,
       result: input.result,
       error: input.error,
+    })
+  }
+
+  if (applied && action === 'RUN_DEMO_STEP') {
+    await handleDemoCommandReceipt({
+      commandId: input.commandId,
+      status: input.status,
+      resultJson: input.result ? JSON.stringify(input.result) : null,
+      errorCode: input.error?.code,
+      errorMessage: input.error?.message,
     })
   }
 

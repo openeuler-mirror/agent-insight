@@ -38,6 +38,7 @@ export const WHITELISTED_ACTIONS = [
   'PREPARE_EXECUTION_ENVIRONMENT',
   'PRECHECK_SKILL_DEPLOYMENT',
   'DEPLOY_SKILL_ARTIFACT',
+  'RUN_DEMO_STEP',
 ] as const
 
 export type CommandAction = (typeof WHITELISTED_ACTIONS)[number]
@@ -96,11 +97,49 @@ function assertSkillDeploymentPayload(action: CommandAction, payload: Record<str
   }
 }
 
+const DEMO_STEPS = ['baseline', 'round1', 'round2', 'verify'] as const
+const DEMO_PAYLOAD_KEYS = ['sessionId', 'scenario', 'step', 'runId', 'skillName', 'skillVersion', 'assetsVersion'] as const
+
+/** demo 命令只接受引用与枚举，任何额外字段都直接拒绝。 */
+function assertDemoStepPayload(payload: Record<string, unknown>): void {
+  const extra = Object.keys(payload).filter(key => !(DEMO_PAYLOAD_KEYS as readonly string[]).includes(key))
+  if (extra.length) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', `demo 命令不允许字段 ${extra.join(', ')}`, 400)
+  }
+  if (!/^demo_[A-Za-z0-9]+$/.test(String(payload.sessionId || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo sessionId 不合法', 400)
+  }
+  if (!/^run_[A-Za-z0-9]+$/.test(String(payload.runId || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo runId 不合法', 400)
+  }
+  if (payload.scenario !== 'coding') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo scenario 不合法', 400)
+  }
+  if (!(DEMO_STEPS as readonly string[]).includes(String(payload.step || ''))) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo step 不合法', 400)
+  }
+  if (payload.skillName !== undefined && payload.skillName !== 'patchCodingAgent') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo skillName 不合法', 400)
+  }
+  if (payload.skillVersion !== undefined
+    && (!Number.isInteger(payload.skillVersion) || Number(payload.skillVersion) < 0)) {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo skillVersion 不合法', 400)
+  }
+  if (payload.assetsVersion !== undefined && payload.assetsVersion !== 'coding-v1') {
+    throw new ReliabilityError('COMMAND_PAYLOAD_FORBIDDEN', 'demo assetsVersion 不合法', 400)
+  }
+  assertNoForbiddenNestedKeys(payload, CONFIG_FORBIDDEN_KEYS)
+}
+
 export function isWhitelistedAction(value: unknown): value is CommandAction {
   return typeof value === 'string' && (WHITELISTED_ACTIONS as readonly string[]).includes(value)
 }
 
 export function assertPayloadSafe(action: CommandAction, payload: Record<string, unknown>): void {
+  if (action === 'RUN_DEMO_STEP') {
+    assertDemoStepPayload(payload)
+    return
+  }
   if (action === 'PRECHECK_SKILL_DEPLOYMENT' || action === 'DEPLOY_SKILL_ARTIFACT') {
     assertSkillDeploymentPayload(action, payload)
     return

@@ -28,6 +28,7 @@
     "integrations/qoder-jetbrains/settings.gradle.kts",
     "integrations/qoder-jetbrains/src/",
     "scripts/",
+    "examples/",
     "services/executor/",
     "services/evaluator/",
     "services/storage/",

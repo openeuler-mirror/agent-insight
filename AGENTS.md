@@ -100,6 +100,7 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 标准 Next.js 结构（`src/app` / `src/components` / `src/lib` / `prisma/`）按常规理解即可。下列是项目特有的：
 
 - `skills/` —— 内置 Skill 定义，每个 skill 一个子目录，含 `SKILL.md`。
+- `examples/` —— 可运行的示例工程；当前 `coding-demo/` 是端到端 Coding 示例的工程、验收脚本与两版 patchCopilot Skill，随客户端发布包一起分发。
 - `docs/` —— 公开文档统一入口（[导航](docs/README.md)），按语言、四类用途和业务领域组织。只有 tutorial 正文用数字前缀，其余使用小写英文语义名；一个主题一份正文，跨分类通过链接关联。
 - `design/` —— 内部需求、设计、开发计划和历史资料（[需求清单](design/README.md)），按相同业务领域组织；实现完成后设计原地保留，当前行为同步到公开文档。
 - [Agent RAS 导航](docs/zh/explanation/reliability/agent-ras/README.md) 与 [故障注入导航](docs/zh/explanation/reliability/agent-fault-injection/README.md) —— 串联四类文档中 reliability 下的专题；内部设计在 `design/reliability/`，源码仍为仓根 `agent_ras/`、`agent_fault_injection/`。
