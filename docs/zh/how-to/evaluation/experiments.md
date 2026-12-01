@@ -227,7 +227,7 @@ xiaoo 实验成功但没有链路追踪时，需区分模型鉴权和 Trace 上�
 2. 后续步骤与普通 Benchmark 实验相同，但「待执行 Agent」只能选本机 OpenCode。每道题正常运行 2 次，每个已选小类各运行 1 次。使用默认选择时每道题运行 6 次。选题后，第二步会按所选小类显示运行总数。
 3. 下一步会检查客户端的扰动组件版本。第三步按实际运行逐行列出 Case、条件和重复序号。
 
-**网页搜索配置**。需要网页搜索的题目应提前在执行机的 OpenCode 配置中指定沙箱可用的搜索服务。无人值守运行遇到服务选择表单时，OpenCode 可能在答完后仍以退出码 `1` 结束。[OpenCode 沙箱配置](../../reference/evaluation/benchmark-protocol.md#本机-opencode)
+**网页搜索配置**。OpenCode 2.x 没有默认搜索服务。需要网页搜索的题目（如 GAIA）应提前在执行机的 OpenCode 配置中写入 `"websearch": {"provider": "exa"}`，Exa 不需要 API Key。不写时，无人值守运行会取消服务选择表单，Agent 的网页搜索全部失败，答完后 OpenCode 仍以退出码 `1` 结束。[OpenCode 沙箱配置](../../reference/evaluation/benchmark-protocol.md#本机-opencode)
 
 **单次运行上限**：可靠性评测的每次运行都是一次完整的 Harbor Trial，上限涵盖准备题目容器、Agent 作答和评分全过程，不只是作答时间。创建时，平台读取所选题目 `task.toml` 中的作答预算和评分预算，要求上限不小于"最大的作答预算 + 评分预算 + 120 秒"，不满足会报错并给出所需秒数。例如 GAIA 题（作答 600 秒、评分 300 秒）至少需要 1020 秒，SWE-bench Verified 题（作答 3000 秒、评分 3000 秒）至少需要 6120 秒。Benchmark 实验的上限暂定最多 7200 秒（2 小时），其他实验仍为 3600 秒。
 

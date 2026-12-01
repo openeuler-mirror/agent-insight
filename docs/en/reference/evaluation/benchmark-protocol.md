@@ -35,7 +35,15 @@ Select the client-reported OpenCode Agent, such as `build` or `plan`, and model,
 
 The client prepares the selected Agent, permissions, commands, skills, user plugins and local MCP configuration. Local plugins that import `@opencode-ai/plugin` reuse the client’s installed package and its SDK dependencies. The plugin entry point must support the selected OpenCode version. Local MCP servers start in the task workspace and use dependencies available inside the sandbox. Pin package plugins to an exact version or Git commit. Before the prompt reaches the model, the client checks that the selected Agent is registered, the configured local plugins are active, and enabled MCP servers are connected. It also checks for other plugin load failures reported by OpenCode. If any check fails, the client stops the attempt and reports the component name. Successful attempts record the loaded tools in the answer receipt.
 
-The client also passes explicit OpenCode `websearch` settings to the sandbox. For evaluations that use web search, set `"websearch": {"provider": "provider-id"}` in the execution host’s OpenCode configuration and make that provider available in the sandbox. For tasks that do not require web search, set `"websearch": false`. An interactive provider selection is stored in local state, which the trial’s fresh session directory cannot reuse.
+The client also passes explicit OpenCode `websearch` settings to the sandbox. OpenCode 2.x has no default search provider. Without a `websearch` setting, the agent's first web search opens a provider selection form; an unattended run cancels the form, the search fails, and the CLI exits with code `1` even after a successful answer. An interactive provider selection is stored in local state, which the trial's fresh session directory cannot reuse.
+
+For evaluations that use web search, such as GAIA, pin a provider in the execution host's OpenCode configuration:
+
+```json
+{ "websearch": { "provider": "exa" } }
+```
+
+OpenCode 2.2.0 ships the providers `exa`, `firecrawl`, `parallel` and `tavily`. Without `EXA_API_KEY`, `exa` uses Exa's public MCP endpoint (`https://mcp.exa.ai/mcp`), so the sandbox only needs internet access. The other providers need their own API keys (`FIRECRAWL_API_KEY`, `PARALLEL_API_KEY`, `TAVILY_API_KEY`) to be available in the sandbox. For tasks that do not require web search, set `"websearch": false`. OpenCode 1.x enabled Exa through `OPENCODE_ENABLE_EXA=true`; 2.x no longer reads that variable.
 
 When a task starts with a locally configured command such as `/aet-doc 你好`, the client resolves its Markdown or JSON definition, renders its text template with `$ARGUMENTS`, and uses the primary Agent declared by the command. Templates with shell expansion, positional parameters, background execution, or a model override fail before the prompt is sent.
 

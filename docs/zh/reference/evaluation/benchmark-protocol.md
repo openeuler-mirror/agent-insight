@@ -59,7 +59,15 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 客户端从 OpenCode 的已解析配置准备只读副本，包括 Agent、命令、权限、Skill、插件和本地 MCP。引用 `@opencode-ai/plugin` 的本地插件复用客户端已安装的包及其 SDK 依赖。插件入口仍须兼容所选 OpenCode 版本。沙箱原生运行这些工具。MCP 工作目录为本题，插件和 MCP 程序可以直接读写本题文件并启动命令。发送作答请求前，客户端在沙箱内确认所选 Agent 已注册、配置的本地插件已加载且启用的 MCP 已连接，也会检查 OpenCode 报告的其他插件加载失败。检查失败时结束本次作答并报告组件名称。作答日志记录实际工具清单，客户端将 Harbor 生成的 ATIF 转成 OTLP 并关联到该 Run。
 
-OpenCode 的显式 `websearch` 设置也会随配置进入沙箱。需要网页搜索的评测可在执行机的 OpenCode 配置中用 `"websearch": {"provider": "服务商ID"}` 固定一个沙箱可用的服务。题目无需网页搜索时，可设为 `"websearch": false`。交互式客户端曾经保存的服务选择留在它自己的本地状态中，每题的新会话目录无法复用。
+OpenCode 的显式 `websearch` 设置也会随配置进入沙箱。OpenCode 2.x 没有默认搜索服务：配置里不写 `websearch` 时，Agent 第一次调用网页搜索会弹出服务选择表单，无人值守运行会取消表单，这次搜索失败，答完后 CLI 仍以退出码 `1` 结束。交互式客户端曾经保存的服务选择留在它自己的本地状态中，每题的新会话目录无法复用。
+
+需要网页搜索的评测（如 GAIA）应在执行机的 OpenCode 配置中固定一个沙箱可用的服务：
+
+```json
+{ "websearch": { "provider": "exa" } }
+```
+
+OpenCode 2.2.0 内置的服务为 `exa`、`firecrawl`、`parallel` 和 `tavily`。`exa` 不配 `EXA_API_KEY` 时使用 Exa 公开的 MCP 接口（`https://mcp.exa.ai/mcp`），沙箱能访问外网即可；其余服务需要各自的 API Key（`FIRECRAWL_API_KEY`、`PARALLEL_API_KEY`、`TAVILY_API_KEY`），且须在沙箱中可用。题目无需网页搜索时，可设为 `"websearch": false`。OpenCode 1.x 用环境变量 `OPENCODE_ENABLE_EXA=true` 直接启用 Exa，2.x 不再读取该变量。
 
 题目以本机已配置的 `/命令名 参数` 开头时，客户端读取 Markdown 或 JSON 命令定义，展开纯文本模板，并按命令指定的主 Agent 作答。命令可用 `$ARGUMENTS` 接收参数。模板中的 Shell 展开、位置参数、后台子会话或切换模型会在作答前报错。
 
