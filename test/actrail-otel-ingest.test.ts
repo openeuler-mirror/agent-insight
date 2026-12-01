@@ -15,20 +15,15 @@
  */
 
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import { POST } from '@/app/api/ingest/otel/v1/traces/route';
-import { listSources } from '@/lib/ingest/otel-consumer/sources';
-import { listOtelTraceSpoolFiles } from '@/lib/ingest/otel/spool';
-
-const spoolRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'actrail-otel-ingest-'));
-const actrailSpoolDirectory = path.join(spoolRoot, 'actrail');
-const genericSpoolDirectory = path.join(spoolRoot, 'traces');
-process.env.AGENT_INSIGHT_ACTRAIL_OTEL_SPOOL_DIR = actrailSpoolDirectory;
-process.env.AGENT_INSIGHT_OTEL_TRACE_SPOOL_DIR = genericSpoolDirectory;
+import { GET } from '@/app/api/observe/data/route';
+import { GET as exportTrace } from '@/app/api/observe/traces/export/route';
+import { stopCoreCollectorLogs } from '@/lib/storage-core/collector-logs';
+import { stopCoreCollectorWorker } from '@/lib/storage-core/collector-worker';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 
 function attr(key: string, value: string | number) {
@@ -40,8 +35,16 @@ function attr(key: string, value: string | number) {
   };
 }
 
-test('AcTrail OTLP endpoint appends events that aggregate into an execution record', async (context) => {
-  context.after(() => fs.rmSync(spoolRoot, { recursive: true, force: true }));
+test('authenticated AcTrail OTLP events aggregate into a Core execution record', async (context) => {
+  const user = 'actrail-owner';
+  const core = await startIsolatedControlCore([user], { worker: true });
+  context.after(async () => {
+    stopCoreCollectorLogs();
+    stopCoreCollectorWorker();
+    await core.dispose();
+  });
+  const headers = core.request(user).headers;
+  headers.set('content-type', 'application/json');
   const traceId = '00000000000000000000000000000009';
   const requestActionId = 'trace:9:request';
   const responseActionId = 'trace:9:response';
@@ -114,27 +117,36 @@ test('AcTrail OTLP endpoint appends events that aggregate into an execution reco
 
   const response = await POST(new Request('http://localhost/api/ingest/otel/v1/traces', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   }));
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, await response.clone().text());
   const result = await response.json();
   assert.equal(result.status, 'accepted');
   assert.equal(result.received, 3);
   assert.deepEqual(result.sessions, [traceId]);
   assert.equal('rawCaptured' in result, false);
 
-  assert.equal(listOtelTraceSpoolFiles(actrailSpoolDirectory).length, 1);
-  assert.equal(listOtelTraceSpoolFiles(genericSpoolDirectory).length, 0);
-
-  const actrailSource = listSources().find((source) => source.id === 'actrail-otel-traces');
-  assert.ok(actrailSource);
-  assert.equal(actrailSource.spoolDir(), actrailSpoolDirectory);
-  const aggregation = actrailSource.aggregate(traceId);
-  assert.equal(aggregation.eventCount, 3);
-  assert.ok(aggregation.record);
-  assert.equal(aggregation.record.framework, 'actrail');
-  assert.equal(aggregation.record.query, 'hello from AcTrail');
-  assert.equal(aggregation.record.final_result, 'hello accepted');
-  assert.equal(aggregation.record.tokens, 6);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const trace = await GET(new Request(`http://localhost/api/observe/data?taskId=${traceId}&includeEvaluations=0`, { headers }));
+    if (trace.ok) {
+      const [record] = await trace.json();
+      if (record) {
+        assert.equal(record.user, user);
+        assert.equal(record.framework, 'actrail');
+        assert.equal(record.query, 'hello from AcTrail');
+        assert.equal(record.final_result, 'hello accepted');
+        const exported = await exportTrace(new Request(`http://localhost/api/observe/traces/export?executionId=${record.upload_id}`, { headers }));
+        assert.equal(exported.status, 200, await exported.clone().text());
+        const bundle = await exported.json();
+        assert.equal(bundle.executions.find((item: { execution: { id: string } }) => item.execution.id === bundle.rootExecutionId)?.execution.tokens, 6);
+        return;
+      }
+    } else {
+      assert.ok([404, 409, 503].includes(trace.status), await trace.text());
+    }
+    await setTimeout(100);
+  }
+  assert.fail('AcTrail events did not produce an indexed Core execution');
 });

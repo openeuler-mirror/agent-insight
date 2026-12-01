@@ -4,6 +4,24 @@ import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {withCoreControlRequest} from '@/lib/storage-core/control-context';
+import {handleCompatibleTransfer} from '@/lib/storage-core/compat';
+
+type FixtureExecution = {
+  id: string;
+  taskId?: string;
+  timestamp?: string;
+  query?: string;
+  framework?: string;
+  clientId?: string;
+  endpoint?: string;
+  agentName?: string;
+  model?: string;
+  latency?: number;
+  outputTokens?: number;
+  skill?: string;
+  skillVersion?: number;
+  finalResult?: string;
+};
 
 const fixture = String.raw`
 import json,os,signal,sys,threading
@@ -106,6 +124,24 @@ export async function startIsolatedControlCore(users: Array<string | {username:s
       },
       run<T>(user: string, action: () => Promise<T>) {
         return withCoreControlRequest(this.request(user), action);
+      },
+      async importTrace(user: string, execution: FixtureExecution, interactions: unknown[] = []) {
+        const {id, taskId = id, timestamp = new Date().toISOString(), query = 'question'} = execution;
+        const request = this.request(user);
+        request.headers.set('content-type', 'application/json');
+        const response = await handleCompatibleTransfer(new Request(request.url, {
+          method: 'POST', headers: request.headers,
+          body: JSON.stringify({ bundle: {
+            format: 'agent-insight.trace-bundle', version: 1, exportedAt: timestamp, rootExecutionId: id,
+            executions: [{
+              execution: {framework: 'opencode', ...execution, taskId, timestamp, query, rootExecutionId: id, parentExecutionId: null, isSubagent: false, skills: [], invokedSkills: [], observedAgents: []},
+              session: {taskId, startTime: timestamp, endTime: null, query, model: execution.model ?? null, label: null, interactions},
+            }],
+          } }),
+        }), 'import');
+        const result = await response.json();
+        assert.ok(response.ok, JSON.stringify(result));
+        assert.equal(result.rootExecutionId, id);
       },
     };
   } catch (error) {

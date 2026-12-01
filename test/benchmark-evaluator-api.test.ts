@@ -875,6 +875,7 @@ test('step 10 preserves a valid judgment and records Controller cleanup failure'
     })
   } finally {
     await listener.close()
+    await Promise.allSettled(service.active.values())
     fs.rmSync(dataDir, { recursive: true, force: true })
   }
 })

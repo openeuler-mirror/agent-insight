@@ -73,6 +73,18 @@ class CollectorSourceTests(unittest.TestCase):
         self.assertEqual(evidence['session']['interactions'][1]['tool_calls'][0]['output'],'full tool text')
         self.assertNotIn(self.api,json.dumps(done));self.assertNotIn(str(self.control.artifact_directory),json.dumps(done))
 
+    def test_agent_metadata_reads_original_messages_without_generated_tool_carriers(self):
+        from services.storage.trace_analytics import TraceAnalytics
+        snapshot=self.snapshot()
+        snapshot['session']['interactions'][1]['agent']='build'
+        self.commit(self.reserve(),snapshot);self.drain()
+        trace=self.service().status(self.api,'w',{'task_id':'task','operation_key':'one'})['trace_id']
+        service=TraceAnalytics(self.queries,self.authorized)
+        with self.control.read_transaction() as con:
+            boundary=service._boundary(con,self.token,'w',trace)[0]
+        row=service.agent_metadata(self.token,'w',[{'trace_id':trace,'boundary':boundary,'registrations':True}])['items'][0]
+        self.assertEqual(row['interactions'],[{'role':'user'},{'role':'assistant','agent':'build'}])
+
     def test_completion_first_has_no_fake_facts_and_keeps_bucket_and_time_across_retry(self):
         source=self.body('complete',operation='complete',framework=None,completion_at_ms=1794873600000)
         complete=self.service().complete(self.api,'w',source);self.assertEqual(complete['state'],'indexed');self.assertEqual(self.facts.spans,{})

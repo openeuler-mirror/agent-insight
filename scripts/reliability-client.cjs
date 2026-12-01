@@ -2862,7 +2862,7 @@ async function main() {
   if (process.send) process.send({ type: 'agent-insight-client-ready' })
 }
 
-async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = true } = {}) {
+async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = true, timeoutMs = 10_000 } = {}) {
   const body = {
     type: 'COMMAND_STATUS',
     commandId,
@@ -2872,7 +2872,7 @@ async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = t
   }
   try {
     const response = await api(cfg, 'POST', `/api/reliability/client/v1/commands/${encodeURIComponent(commandId)}/status`, body, {}, {
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (status === 'RECEIVED' && response?.ok !== true) throw new Error('command receipt acceptance was not confirmed')
   } catch (err) {
@@ -2894,9 +2894,12 @@ async function handleCommand(cfg, frame, sendVia) {
     for (const id of [...handledCommands].filter((id) => !executingCommands.has(id)).slice(0, 500)) handledCommands.delete(id)
   }
 
+  const remainingMs = Date.parse(frame.expiresAt) - Date.now()
+  const receiptTimeoutMs = Number.isFinite(remainingMs) ? Math.min(30_000, Math.max(1, remainingMs)) : 10_000
   const sendStatus = async (status, extra) => {
     try {
-      if (status === 'RECEIVED' || frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false })
+      if (status === 'RECEIVED') await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false, timeoutMs: receiptTimeoutMs })
+      else if (frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false })
       else await sendVia(frame.commandId, status, extra)
       return true
     } catch (err) {

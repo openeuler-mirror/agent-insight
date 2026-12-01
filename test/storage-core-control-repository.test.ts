@@ -45,3 +45,56 @@ test('mutation DTOs use committed timestamps without expanding selected fields',
   assert.equal(nested.record.updatedAt.toISOString(),committedAt);assert.deepEqual(Object.keys(nested.record).sort(),['id','updatedAt']);
  },{fetcher});
 });
+
+test('a standalone split read retries an intervening write and returns the updated body', async () => {
+ const directory = await mkdtemp(path.join(tmpdir(), 'control-read-conflict-'));
+ process.env.AGENT_INSIGHT_STORAGE_CORE_URL = 'http://127.0.0.1:49021';
+ process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE = path.join(directory, 'controller');
+ await writeFile(process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE, 'c'.repeat(64), { mode: 0o600 });
+ let readCount = 0;
+ const fetcher: typeof fetch = async (input, init) => {
+  if (new URL(String(input)).pathname === '/v1/auth/me') return Response.json({principal_id:'alice',username:'alice',workspace_id:'w',workspaces:[{workspace_id:'w'}]});
+  const body = JSON.parse(String(init?.body));
+  assert.equal(body.action, 'records_read');
+  const revision = ++readCount === 1 ? '1' : '2';
+  return Response.json({ value: { scope_revision: revision, rows: [{
+   record_id: 'settings', revision, owner_principal_id: 'alice',
+   data: body.fields ? { settingsJson: '{"name":"current"}' } : { id: 'settings', user: 'alice' },
+  }] } });
+ };
+ const request = new Request('http://localhost/settings', { headers: { authorization: 'Bearer api_' + 'c'.repeat(43) } });
+ const result = await withCoreControlRequest(request, () => controlClient.userSettings.findUnique({
+  where: { user: 'alice' }, select: { settingsJson: true },
+ }), { fetcher });
+ assert.deepEqual(result, { settingsJson: '{"name":"current"}' });
+ assert.equal(readCount, 4);
+});
+
+test('a standalone write retries a rejected batch while explicit transactions surface conflicts', async () => {
+ const directory = await mkdtemp(path.join(tmpdir(), 'control-write-conflict-'));
+ process.env.AGENT_INSIGHT_STORAGE_CORE_URL = 'http://127.0.0.1:49022';
+ process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE = path.join(directory, 'controller');
+ await writeFile(process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE, 'd'.repeat(64), { mode: 0o600 });
+ let batches = 0;
+ let conflict = true;
+ const fetcher: typeof fetch = async (input, init) => {
+  if (new URL(String(input)).pathname === '/v1/auth/me') return Response.json({principal_id:'alice',username:'alice',workspace_id:'w',workspaces:[{workspace_id:'w'}]});
+  const body = JSON.parse(String(init?.body));
+  assert.equal(body.action, 'records_batch');
+  batches++;
+  if (conflict) {
+   conflict = false;
+   return Response.json({ error: 'Control kind changed' }, { status: 409 });
+  }
+  return Response.json({ value: { results: [body.operations[0].data], scope_revision: '2' } });
+ };
+ const request = new Request('http://localhost/settings', { headers: { authorization: 'Bearer api_' + 'd'.repeat(43) } });
+ await withCoreControlRequest(request, async () => {
+  const create = () => controlClient.userSettings.create({ data: { user: 'alice', settingsJson: '{}' } });
+  assert.equal((await create()).settingsJson, '{}');
+  assert.equal(batches, 2);
+  conflict = true;
+  await assert.rejects(controlClient.$transaction(create), { status: 409 });
+  assert.equal(batches, 3);
+ }, { fetcher });
+});
