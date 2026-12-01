@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
+import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { reliabilityClassConditions } from '@/lib/benchmark/reliability-slots';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export type ReliabilityCatalogView = {
   version: string;
@@ -112,7 +111,30 @@ export function reliabilityConditionLabel(condition: string, repeat?: number): s
   return SUBTYPE_COPY[condition]?.label ?? condition;
 }
 
-const mono: React.CSSProperties = { fontFamily: 'var(--font-mono, monospace)', fontSize: 11, wordBreak: 'break-all' };
+const NOT_EXECUTED = '（工具不执行）';
+/** 注册表示例里的换行写作 \\n，展示时还原成真正的换行。 */
+const shown = (text: string) => text.replace(/\\n/g, '\n');
+
+/** 小类示例："原本 → 变成"两行对照；工具不执行的小类只写 Agent 收到的内容。 */
+function Example({ name }: { name: string }) {
+  const copy = SUBTYPE_COPY[name];
+  if (!copy) return null;
+  const line = 'block whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11px] leading-snug line-clamp-3';
+  return (
+    <span className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-md bg-background-secondary px-2.5 py-2"
+      aria-label={reliabilityConditionLabel(name) + '示例'}>
+      {copy.before === NOT_EXECUTED ? <>
+        <span className="text-[11px] text-foreground-muted">收到</span>
+        <span className={line} title={shown(copy.after)}>{shown(copy.after)}</span>
+      </> : <>
+        <span className="text-[11px] text-foreground-muted">原本</span>
+        <span className={line} title={shown(copy.before)}>{shown(copy.before)}</span>
+        <span className="text-[11px] text-foreground-muted">变成</span>
+        <span className={line} title={shown(copy.after)}>{shown(copy.after)}</span>
+      </>}
+    </span>
+  );
+}
 
 export function ReliabilityClassPicker({ catalog, error, selected, onChange, selectedSubtypes, onSubtypesChange }: {
   catalog: ReliabilityCatalogView | null;
@@ -122,17 +144,17 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
   selectedSubtypes: Record<string, string[]>;
   onSubtypesChange: (key: string, next: string[]) => void;
 }) {
-  const box: React.CSSProperties = {
-    marginTop: 12, padding: 12, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--background-secondary)',
-    display: 'grid', gap: 8, fontSize: 12,
-  };
-  if (error) return <div role="alert" style={{ ...box, color: 'var(--error)' }}>{error}</div>;
-  if (!catalog) return <div role="status" style={box}>正在读取扰动类型…</div>;
+  const [open, setOpen] = useState<string | null>(null);
+  const box = 'mt-3 grid gap-3 rounded-lg border border-border bg-background-secondary p-3 text-xs';
+  if (error) return <div role="alert" className={box} style={{ color: 'var(--error)' }}>{error}</div>;
+  if (!catalog) return <div role="status" className={box}>正在读取扰动类型…</div>;
 
   return (
-    <div style={box} aria-label="扰动类型">
-      <div className="font-semibold">扰动类型（至少选一类）</div>
-      <div className="text-foreground-muted">{PERTURBATION_EXPLAIN}</div>
+    <div className={box} aria-label="扰动类型">
+      <div>
+        <div className="text-sm font-semibold">扰动类型 <span className="font-normal text-foreground-muted">· 至少选一类</span></div>
+        <p className="mt-1 leading-relaxed text-foreground-muted">{PERTURBATION_EXPLAIN}</p>
+      </div>
       {catalog.classes.map((item) => {
         const copy = CLASS_COPY[item.key];
         const label = copy?.label ?? item.label;
@@ -140,70 +162,76 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
         const last = checked && selected.length === 1;
         const subtypes = selectedSubtypes[item.key] ?? item.defaults;
         const options = reliabilityClassConditions(catalog.conditions, item);
+        const expanded = checked && open === item.key;
         return (
-          <div key={item.key} className="flex flex-wrap items-start justify-between gap-2">
-            <label className="flex flex-1 items-start gap-2" style={{ cursor: last ? 'not-allowed' : 'pointer' }}>
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={checked}
-                disabled={last}
-                title={last ? '至少保留一类扰动' : undefined}
-                onChange={() => onChange(checked
-                  ? selected.filter(key => key !== item.key)
-                  : catalog.classes.map(entry => entry.key).filter(key => key === item.key || selected.includes(key)))}
-              />
-              <span>
-                <strong>{label}</strong>
-                {copy && <span className="block text-foreground-muted">{copy.description}</span>}
-                {checked && (
-                  <span className="block text-foreground-muted">已选：{subtypes.map(reliabilityConditionLabel).join('、')}</span>
-                )}
-              </span>
-            </label>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" disabled={!checked} aria-label={label + '小类'}>
-                  {checked ? '小类 · 已选 ' + subtypes.length : '小类'} <ChevronDown aria-hidden="true" className="size-3.5" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" aria-label={label + '小类'} className="max-h-96 w-[24rem] max-w-[calc(100vw-2rem)] overflow-auto p-2 text-sm">
-                <p className="px-2 pb-2 text-xs text-foreground-muted">
-                  每次运行只改动 1 次工具调用，其余调用照常。示例为"工具原本返回 → Agent 看到"。
-                </p>
-                {options.map((name) => {
-                  const chosen = subtypes.includes(name);
-                  const only = chosen && subtypes.length === 1;
-                  const sub = SUBTYPE_COPY[name];
-                  const summary = catalog.conditions.find(entry => entry.name === name)?.summary;
-                  return (
-                    <label key={name} className="flex items-start gap-2 rounded px-2 py-1.5 hover:bg-background-secondary">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={chosen}
-                        disabled={only}
-                        title={only ? '至少保留一个小类' : undefined}
-                        onChange={() => onSubtypesChange(item.key, chosen ? subtypes.filter(value => value !== name) : [...subtypes, name])}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{reliabilityConditionLabel(name)}</span>
-                        {(sub?.description ?? summary) && (
-                          <span className="block text-xs text-foreground-muted">{sub?.description ?? summary}</span>
-                        )}
-                        {sub && (
-                          <span className="mt-1 block rounded bg-background-secondary px-1.5 py-1" aria-label={reliabilityConditionLabel(name) + '示例'}>
-                            <span style={mono}>{sub.before}</span>
-                            <span className="text-foreground-muted"> → </span>
-                            <span style={mono}>{sub.after}</span>
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  );
-                })}
-              </PopoverContent>
-            </Popover>
+          <div key={item.key} className={`rounded-lg border bg-card transition-colors ${checked ? 'border-primary-border' : 'border-border'}`}>
+            <div className="flex flex-wrap items-start gap-3 p-3">
+              <label className="flex min-w-0 flex-1 items-start gap-2.5" style={{ cursor: last ? 'not-allowed' : 'pointer' }}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 accent-[var(--primary)]"
+                  checked={checked}
+                  disabled={last}
+                  title={last ? '至少保留一类扰动' : undefined}
+                  onChange={() => onChange(checked
+                    ? selected.filter(key => key !== item.key)
+                    : catalog.classes.map(entry => entry.key).filter(key => key === item.key || selected.includes(key)))}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">{label}</span>
+                  {copy && <span className="mt-0.5 block text-foreground-muted">{copy.description}</span>}
+                </span>
+              </label>
+              <button type="button" disabled={!checked} aria-label={label + '小类'} aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : item.key)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs hover:bg-background-secondary disabled:cursor-not-allowed disabled:opacity-50">
+                {checked ? `小类 · 已选 ${subtypes.length}/${options.length}` : '小类'}
+                <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+              </button>
+              {checked && !expanded && (
+                <div className="flex w-full flex-wrap gap-1.5 pl-[26px]">
+                  {subtypes.map(name => (
+                    <span key={name} className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-foreground-secondary">
+                      {reliabilityConditionLabel(name)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            {expanded && (
+              <div className="border-t border-border p-3" aria-label={label + '小类列表'}>
+                <p className="mb-2 text-foreground-muted">每跑一遍只改动 1 次工具调用，其余照常。至少保留一个小类。</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {options.map((name) => {
+                    const chosen = subtypes.includes(name);
+                    const only = chosen && subtypes.length === 1;
+                    const sub = SUBTYPE_COPY[name];
+                    const summary = catalog.conditions.find(entry => entry.name === name)?.summary;
+                    return (
+                      <label key={name}
+                        className={`flex items-start gap-2 rounded-md border p-2.5 transition-colors ${chosen ? 'border-primary-border bg-primary-subtle' : 'border-border bg-background hover:bg-background-secondary'}`}
+                        style={{ cursor: only ? 'not-allowed' : 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 size-3.5 accent-[var(--primary)]"
+                          checked={chosen}
+                          disabled={only}
+                          title={only ? '至少保留一个小类' : undefined}
+                          onChange={() => onSubtypesChange(item.key, chosen ? subtypes.filter(value => value !== name) : [...subtypes, name])}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-medium">{reliabilityConditionLabel(name)}</span>
+                          {(sub?.description ?? summary) && (
+                            <span className="mt-0.5 block leading-relaxed text-foreground-muted">{sub?.description ?? summary}</span>
+                          )}
+                          <Example name={name} />
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
