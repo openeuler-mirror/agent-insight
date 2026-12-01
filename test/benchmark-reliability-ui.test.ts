@@ -129,7 +129,9 @@ test('the result panel shows every dimension; each item opens its own details', 
   // 正确率详情按条件写是否答对：只跑一次的写答对/答错，跑多次的写答对几次，不写百分比。
   const accuracy = render('accuracy')
   assert.ok(accuracy.includes('aria-label="各条件是否答对"'))
-  for (const text of ['答对 2 / 2 次', '✗ 答错', '✓ 答对']) assert.ok(accuracy.includes(text), text)
+  // 基准运行拆成基准运行和基准复测两行，每行一次运行。
+  for (const text of ['>基准运行<', '>基准复测<', '✗ 答错', '✓ 答对']) assert.ok(accuracy.includes(text), text)
+  assert.ok(!accuracy.includes('答对 2 / 2 次'))
   assert.doesNotMatch(accuracy.slice(accuracy.indexOf('各条件是否答对')), /100\.0%|0\.0%/)
   const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
   assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)

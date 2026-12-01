@@ -216,7 +216,6 @@ function DetailHead({ label, value, help }: { label: string; value: number | nul
 /** @param initialView 初始选中的项：overall、维度 key 或 accuracy，默认 overall。 */
 export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary: ReliabilitySummary; initialView?: string }) {
   const [view, setView] = useState<View>(initialView);
-  const conditions = ['normal', ...Object.keys(summary.config.conditions)];
   const scored = summary.dimensions.filter(dimension => dimension.inReliability && dimension.score);
   const missing = scored.filter(dimension => dimension.score!.value === null).map(dimension => dimension.label);
   const overallNote = summary.reliability.value === null ? '各维度都还没有可用的结果'
@@ -278,15 +277,24 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
           </>))}
           {panel('accuracy', <>
             <DetailHead label="正确率" value={summary.accuracy.overall} help={ACCURACY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary }}>每个条件跑出来的结果是否答对。基准运行每道题跑 2 次（基准运行和基准复测），所以写答对几次。</div>
+            <div style={{ fontSize: 12.5, ...secondary }}>每次运行是否答对。基准运行和基准复测都不加扰动，其余各行加了对应的扰动。</div>
             <table aria-label="各条件是否答对" style={table}>
-              <thead><tr><th style={head}>条件</th><th style={head}>结果</th></tr></thead>
+              <thead><tr><th style={head}>运行</th><th style={head}>结果</th></tr></thead>
               <tbody>
-                {conditions.map(name => {
+                {summary.accuracy.baselineRuns.map(run => (
+                  <tr key={`normal-${run.repeat}`}>
+                    <td style={cell}>{reliabilityConditionLabel('normal', run.repeat)}</td>
+                    <td style={cell}><Answered correct={run.correct} total={run.total} /></td>
+                  </tr>
+                ))}
+                {Object.keys(summary.config.conditions).map(name => {
                   const runs = summary.accuracy.runs[name] ?? { correct: 0, total: 0 };
                   return (
                     <tr key={name}>
-                      <td style={cell}>{reliabilityConditionLabel(name)}</td>
+                      <td style={cell}>
+                        {reliabilityConditionLabel(name)}
+                        <span style={{ display: 'block', fontSize: 11, ...muted }}>{classLabel(summary.config.conditions[name])}</span>
+                      </td>
                       <td style={cell}><Answered correct={runs.correct} total={runs.total} /></td>
                     </tr>
                   );
