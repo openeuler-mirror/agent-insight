@@ -386,8 +386,7 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
     const active = new Set(activity.map(s => agentOf(s).id));
     for (const id of members) {
       if (!active.has(id) || id === leader.id) continue;
-      if (explicitParents.has(id) && explicitParents.get(id) !== leader.id) continue;
-      parentAgents.set(id, leader.id);
+      parentAgents.set(id, explicitParents.get(id) ?? leader.id);
       teamMembers.push(identities.get(id)!);
     }
     const sessions = new Set<string>();
@@ -442,7 +441,12 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
   if (leader) {
     const opening = interactions[interactions.length - 1];
     opening.agent = leader.name;
-    opening.jiuwen_team_members = teamMembers.map(ref => ({ sessionId: childSession(ref), name: ref.name }));
+    opening.jiuwen_team_members = teamMembers.map(ref => {
+      const parentId = explicitParents.get(ref.id);
+      const parentRef = parentId && parentId !== leader.id ? identities.get(parentId) : undefined;
+      return { sessionId: childSession(ref), name: ref.name,
+        ...(parentRef ? { parentSessionId: childSession(parentRef) } : {}) };
+    });
   }
   const turns = new Map<string, SemanticTurn>();
   const callers = new Map<string, JiuwenSpan[]>();

@@ -20,7 +20,7 @@ Opening traces from an Agent overview card selects that Agent and its matching s
 
 For xiaoO Benchmark runs, open the trace from the Case and select the first LLM node to read the recorded task instruction under **Input → Current input**.
 
-For JiuwenSwarm team traces that identify the leader and members, expand an expert under the leader to see that expert's model calls, tools and skills, even when the team shares one session. A delegated `browser_agent` appears under the expert that invoked it. Displaying team membership does not add a task spawn to the trace.
+In a JiuwenSwarm team trace, expand an identified member to see its model calls, tools and skills, even when the team shares one session. A member whose parent is a common team container appears under the leader. A matching task dispatch from another member places the delegated member under its caller. Membership alone does not count as a task spawn.
 
 New accounts no longer receive built-in example traces, and startup removes examples injected by older versions. If any remain, an administrator's all-user list shows at most three, preferring the administrator's own records. Other users' real traces remain visible. Selecting a specific user or opening a trace directly still shows that user's complete records.
 

@@ -204,3 +204,45 @@ test('an existing dedicated member session remains navigable and generated membe
     assert.notEqual(first.find(node => node.agentName === 'expert-b')!.sessionId,
         second.find(node => node.agentName === 'expert-b')!.sessionId);
 });
+
+test('an explicit parent container without a dispatch preserves all member events in both trace views', () => {
+    const rows = cluster();
+    rows.push({ spanId: 'missing-team-root', name: 'team.run', traceId: 'team-trace',
+        startNs: rows[0].startNs - 1e6, endNs: rows[rows.length - 1].endNs,
+        attrs: { 'gen_ai.agent.name': 'team-container', 'openjiuwen.execution.subject.id': 'container-id' } });
+    for (const row of rows.filter(s => s.attrs['openjiuwen.execution.subject.kind'] === 'team_member')) {
+        row.attrs['openjiuwen.execution.subject.parent_id'] = 'container-id';
+    }
+    const record = aggregateJiuwenOtlpFromSpans(rows)!;
+    verifyTree(buildAgentCallTree(record.interactions, record.task_id)!);
+    verifyTree(buildAgentCallTree(toTraceStructureInteractions(record.interactions), record.task_id)!);
+});
+
+test('a later real dispatch binds an explicitly nested member and its existing children to the caller', () => {
+    const rows = cluster();
+    for (const row of rows.filter(s => s.attrs['openjiuwen.execution.subject.id'] === 'expert-a')) {
+        row.attrs['openjiuwen.execution.subject.parent_id'] = 'expert-b';
+    }
+    const dispatch = rows.find(s => s.spanId === 'expert-b/work/send_message')!;
+    dispatch.attrs['gen_ai.tool.name'] = 'spawn_teammate';
+    dispatch.attrs['gen_ai.tool.call.result'] = { data: { subagent_id: 'expert-a' } };
+    const record = aggregateJiuwenOtlpFromSpans(rows)!;
+    const root = buildAgentCallTree(record.interactions, record.task_id)!;
+    assert.deepEqual(root.children.map(node => node.agentName), ['expert-b']);
+    const caller = root.children[0];
+    const expert = caller.children.find(node => node.agentName === 'expert-a')!;
+    assert.equal(caller.events.find(event => event.toolCallId === dispatch.spanId)?.spawnedChildId, expert.id);
+    assert.equal(expert.stats.llmCalls, 3);
+    assert.equal(expert.stats.skillCalls, 1);
+    assert.equal(expert.depth, 2);
+    assert.equal(expert.children[0].depth, 3);
+    assert.equal(root.stats.llmCalls, 1);
+    const { children } = prepareSubagentExecutions({ parentExecutionId: 'root', parentTaskId: record.task_id!,
+        parentFramework: 'jiuwenswarm', interactions: record.interactions }, new Date(0).toISOString());
+    const storedCaller = children.find(row => row.execution.agentName === 'expert-b')!;
+    assert.equal(children.find(row => row.execution.agentName === 'expert-a')?.execution.parentExecutionId, storedCaller.execution.id);
+    const detail = buildAgentCallTree(storedCaller.session.interactions, storedCaller.execution.taskId)!;
+    assert.equal(detail.agentName, 'expert-b');
+    assert.equal(detail.stats.llmCalls, caller.stats.llmCalls);
+    assert.equal(detail.children.find(child => child.sessionId === expert.sessionId)?.stats.llmCalls, expert.stats.llmCalls);
+});

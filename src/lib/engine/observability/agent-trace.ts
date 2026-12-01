@@ -103,7 +103,7 @@ export interface RawInteraction {
     agent?: string;
     subagent_name?: string;
     subagent_session_id?: string;
-    jiuwen_team_members?: { sessionId: string; name: string }[];
+    jiuwen_team_members?: { sessionId: string; name: string; parentSessionId?: string }[];
     tool_calls?: ToolCall[];
     requestMessages?: Array<{
         role?: string;
@@ -392,8 +392,17 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
     function addPendingTask(parentNode: AgentNode, sType: string, ev: AgentEvent, parentInteractionIndex: number) {
         const expectedSessionId = extractSessionIdFromTaskEvent(ev);
         const member = expectedSessionId && teamMembers?.get(expectedSessionId);
-        if (member && member.parentId === parentNode.id) {
-            ev.spawnedChildId = member.id;
+        if (member) {
+            const node = member.node;
+            // A Jiuwen parent may be a non-executable team container. Only a matching dispatch moves the member.
+            if (node.parentId === root.id && parentNode !== root && member.parentSessionId === parentNode.sessionId
+                && !findNode(node, parentNode.id)) {
+                root.children = root.children.filter(child => child !== node);
+                parentNode.children.push(node);
+                node.parentId = parentNode.id;
+                walkTree(node, child => { child.depth += parentNode.depth; });
+            }
+            if (node.parentId === parentNode.id) ev.spawnedChildId = node.id;
             return;
         }
         pendingTasks.push({
@@ -434,7 +443,7 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
     const sessionToNode = new Map<string, AgentNode>();
     sessionToNode.set('TOP', root);
     if (rootSessionId) sessionToNode.set(rootSessionId, root);
-    let teamMembers: Map<string, AgentNode> | undefined;
+    let teamMembers: Map<string, { node: AgentNode; parentSessionId?: string }> | undefined;
 
     /** subagent_session_id → buffered system prompts waiting for node creation */
     const pendingSysPrompts = new Map<string, SystemPromptEntry[]>();
@@ -456,14 +465,14 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
     const timingInputs = new Map<string, RawInteraction[]>();
     for (let idx = 0; idx < interactions.length; idx++) {
         const it = interactions[idx];
-        if (it.role === 'user' && Array.isArray(it.jiuwen_team_members)) {
+        if ((it.role === 'user' || it.role === 'system') && Array.isArray(it.jiuwen_team_members)) {
             teamMembers ??= new Map();
             for (const member of it.jiuwen_team_members) {
                 if (!member?.sessionId || !member.name || sessionToNode.has(member.sessionId)) continue;
                 const node = makeNode({ id: nextId(), agentName: member.name, subagentType: member.name,
                     sessionId: member.sessionId, parentId: root.id, depth: 1 });
                 root.children.push(node);
-                teamMembers.set(member.sessionId, node);
+                teamMembers.set(member.sessionId, { node, parentSessionId: member.parentSessionId });
                 sessionToNode.set(member.sessionId, node);
                 attachSystemPrompts(node, member.sessionId);
             }
