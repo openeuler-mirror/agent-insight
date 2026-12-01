@@ -62,12 +62,13 @@ function backgroundFixture(mappedName?: string){
   'node:crypto':{createHash:require('node:crypto').createHash,randomUUID:()=> 'worker'},
   '@/lib/engine/experiment/execution-targets':{
    isJiuwenEnterpriseAgent:(name:string)=>name.startsWith('jiuwen-ee-'), ExperimentTraceAgentError:class extends Error {},
-   loadExperimentTraceAgentResolver:async()=>{calls.push({action:'read-catalog'});return (name:string)=>name.startsWith('jiuwen-ee-')?{agentName:mappedName,framework:'jiuwenswarm'}:{agentName:name};},
+   loadExperimentTraceAgentResolver:async(user:string)=>{assert.equal(user,actor.username);calls.push({action:'read-catalog'});return (name:string)=>name.startsWith('jiuwen-ee-')?{agentName:mappedName,framework:'jiuwenswarm'}:{agentName:name};},
   },
   '@/lib/evaluation-assets/types':{EvaluationAssetError},
   '@/lib/evaluation-assets/append-experiment-cases':{
    frozenAppendDataset,
-   appendVersionedCases:async(_user:string,experiment:Record<string,unknown>,items:unknown[])=>{
+   appendVersionedCases:async(user:string,experiment:Record<string,unknown>,items:unknown[])=>{
+    assert.equal(user,actor.username);
     calls.push({action:'versioned-append',payload:{agent:experiment.agentName,items}});return {newCaseIds:['frozen-case']};
    },
   },
@@ -182,7 +183,7 @@ test('enterprise watch matches the catalogue name and Jiuwen framework and prese
  const f=backgroundFixture('template');
  const agent='jiuwen-ee-'+'a'.repeat(32);
  const dataset={versionId:'asset',businessId:'dataset',version:1,definition:{cases:[]}};
- const setDataset=(value:unknown)=>f.setHead({...f.source,experiment:{...f.source.experiment,agentName:agent,evaluatorIdsJson:'["judge"]',configSnapshotJson:JSON.stringify({assetVersions:{schemaVersion:1,dataset:value}})}});
+ const setDataset=(value:unknown,evaluatorIdsJson='["judge"]')=>f.setHead({...f.source,experiment:{...f.source.experiment,agentName:agent,evaluatorIdsJson,configSnapshotJson:JSON.stringify({assetVersions:{schemaVersion:1,dataset:value}})}});
  setDataset({versionId:'asset'});
  f.setRows([{...observed,agentName:'template',framework:'opencode'}, {...observed,agentName:'old',framework:'jiuwenswarm'},
    {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'eligible'},
@@ -190,10 +191,13 @@ test('enterprise watch matches the catalogue name and Jiuwen framework and prese
  const manager=f.api().createCoreExperimentBackground({pageSize:2});
  await manager.scan();await manager.waitForIdle();
  assert.equal(f.calls.filter(row=>row.action==='read'||row.action==='versioned-append').length,0);
+ setDataset(dataset,'invalid');
+ await manager.scan();await manager.waitForIdle();
+ assert.equal(f.calls.filter(row=>row.action==='read'||row.action==='versioned-append').length,0);
  setDataset(dataset);
  await manager.scan();await manager.waitForIdle();
  const writes=f.calls.filter(row=>row.action==='versioned-append');
  assert.deepEqual(writes.map(row=>row.payload?.agent),[agent,agent]);
  assert.deepEqual(JSON.parse(JSON.stringify(writes.map(row=>row.payload?.items))),[[{executionId:'eligible',taskId:'late-task'}],[{executionId:'second',taskId:'second-task'}]]);
- assert.equal(f.calls.filter(row=>row.action==='read-catalog').length,2);
+ assert.equal(f.calls.filter(row=>row.action==='read-catalog').length,3);
 });

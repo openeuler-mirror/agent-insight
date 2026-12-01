@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
+import path from 'node:path';
 import {withCoreExperiments} from '@/lib/storage-core/experiments';
 import {GET} from '@/app/api/experiments/traces/route';
 test('experiment Trace selection reads authorized new facts and retains the old page DTO and filters',async()=>{
@@ -22,6 +24,17 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  const agent = 'jiuwen-ee-' + 'a'.repeat(32);
  const fixture = await startIsolatedControlCore(['alice', 'bob']);
  t.after(() => fixture.dispose());
+ const catalogOwner='catalog-owner';
+ const identityFile=path.join(fixture.root,'identity-mapping.json');
+ const previousIdentityFile=process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE;
+ await writeFile(identityFile,JSON.stringify({version:1,core_origin:fixture.origin,bindings:[{
+   legacy_username:catalogOwner,legacy_api_key_sha256:'a'.repeat(64),principal_id:'alice',workspace_id:'alice',credential:fixture.tokens.alice,
+ }]}),{mode:0o600});
+ process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE=identityFile;
+ t.after(()=>{if(previousIdentityFile===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE;else process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE=previousIdentityFile;});
+ const {resolveUser}=await import('@/lib/auth/auth');
+ const {username}=await fixture.run('alice',()=>resolveUser(fixture.request('alice')));
+ assert.equal(username,catalogOwner);
  const catalog = (traceAgentName: string) => JSON.stringify({actions:['RUN_EXPERIMENT_CASE'],platforms:[{id:'jiuwenswarm',agents:[agent],
    actions:['RUN_EXPERIMENT_CASE'],runExperimentCase:{version:2,ready:true,returnsTraceId:true},
    agentCatalog:[{id:agent,label:'显示标签',traceAgentName,ready:true,models:[]}]}]});
@@ -53,8 +66,8 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  await fixture.run('bob',()=>prisma.reliabilityClient.create({data:{user:'bob',clientId:'other',name:'other',lastSeenAt:new Date(),capabilitiesJson:catalog('other')}}));
  const missing = await list(); assert.equal(missing.status,409); assert.equal((await missing.json()).code,'JIUWEN_TRACE_AGENT_NAME_MISSING');
  await fixture.run('alice',()=>prisma.reliabilityClient.createMany({data:[
-   {id:'a',user:'alice',clientId:'online',name:'new',lastSeenAt:new Date(),status:'online',capabilitiesJson:catalog('template')},
-   {id:'b',user:'alice',clientId:'offline',name:'old',lastSeenAt:new Date(0),capabilitiesJson:catalog('stale')},
+   {id:'a',user:username,clientId:'online',name:'new',lastSeenAt:new Date(),status:'online',capabilitiesJson:catalog('template')},
+   {id:'b',user:username,clientId:'offline',name:'old',lastSeenAt:new Date(0),capabilitiesJson:catalog('stale')},
  ]}));
  const response = await list(); assert.equal(response.status,200);
  const result = await response.json(); assert.equal(result.mappingWarning,undefined);
@@ -70,7 +83,7 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  const {createComparisonExperiment,rescanComparison} = await import('@/lib/engine/experiment/comparison-runner');
  const {cloneExperimentFromFrozenConfig} = await import('@/lib/engine/experiment/reuse-config');
  const writes: Array<Record<string,unknown>> = [];
- const create = () => createComparisonExperiment({user:'alice',name:'Jiuwen',agentName:agent,variableDimension:'llm',
+ const create = () => createComparisonExperiment({user:catalogOwner,name:'Jiuwen',agentName:agent,variableDimension:'llm',
    groups:[{key:'A',value:'m1'},{key:'B',value:'m2'}],evaluatorIds:['preset-agent-trace-quality']});
  const run = <T>(action:()=>Promise<T>) => withCoreExperiments(request,()=>{
    const context = requireCoreExperimentContext();
@@ -82,7 +95,7 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
    }},action);
  },{fetcher});
  const original = await run(create);
- const clone = await run(()=>cloneExperimentFromFrozenConfig({sourceExperimentId:original.id,user:'alice'}));
+ const clone = await run(()=>cloneExperimentFromFrozenConfig({sourceExperimentId:original.id,user:catalogOwner}));
  assert.notEqual(clone.id, original.id);
  assert.equal(writes.length,2);
  for(const saved of writes){
@@ -92,11 +105,11 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
    assert.deepEqual(cases.map(c=>c.groupId),(saved.groups as Array<{id:string}>).map(g=>g.id));
    for(const c of cases)assert.equal(c.id,'comparison-'+createHash('sha256').update(JSON.stringify([saved.id,c.groupId,c.taskId])).digest('hex').slice(0,40));
  }
- assert.equal((await run(()=>rescanComparison(original.id,'alice'))).newPairsCount,0);
- assert.equal((await run(()=>rescanComparison(clone.id,'alice'))).newPairsCount,0);
+ assert.equal((await run(()=>rescanComparison(original.id,catalogOwner))).newPairsCount,0);
+ assert.equal((await run(()=>rescanComparison(clone.id,catalogOwner))).newPairsCount,0);
  const {resolveExperimentTraceAgent} = await import('@/lib/engine/experiment/execution-targets');
  await fixture.run('alice', async()=>{
-   const resolve = () => resolveExperimentTraceAgent('alice',agent);
+   const resolve = () => resolveExperimentTraceAgent(catalogOwner,agent);
    await prisma.reliabilityClient.update({where:{id:'b'},data:{lastSeenAt:new Date(),status:'online'}});
    assert.equal((await resolve()).agentName,'template');
    await prisma.reliabilityClient.update({where:{id:'a'},data:{lastSeenAt:new Date(0)}});

@@ -106,6 +106,7 @@ export async function loadExperimentTraceAgentResolver(user: string | null, sele
         }
       }
     }
+    if (selectedAgent && mappings.get(selectedAgent)?.priority === Infinity) break;
   }
   return (agent) => {
     if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };

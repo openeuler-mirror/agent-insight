@@ -16,11 +16,23 @@ import {readPendingCoreBenchmarkCancellations,reconcileCoreBenchmarkCancellation
 
 type Row=Record<string,unknown>;
 interface Snapshot {gold_redacted?:boolean;experiment:Row;revision?:string;current_run_id?:string|null}
+type FrozenWatch = {dataset:NonNullable<ReturnType<typeof frozenAppendDataset>>; evaluatorIds:string[]};
 const object=(value:unknown):value is Row=>!!value&&typeof value==='object'&&!Array.isArray(value);
 function parse(value:unknown):Row{if(typeof value!=='string')return {};try{const result=JSON.parse(value);return object(result)?result:{};}catch{return {};}}
 function unavailable(message:string):never{throw Object.assign(new Error(message),{status:503});}
 function status(error:unknown){const value=error&&typeof error==='object'&&'status'in error?Number(error.status):503;return [400,401,403,404,409,410,413,422,429,503].includes(value)?value:503;}
 const identity=(actor:CoreBackgroundActor,id:string)=>JSON.stringify([actor.workspace,actor.principal,id]);
+
+function frozenWatch(head:Row):FrozenWatch|null {
+ const dataset=frozenAppendDataset(parse(head.configSnapshotJson));
+ if(!dataset)return null;
+ let evaluatorIds:unknown;
+ try { evaluatorIds=JSON.parse(String(head.evaluatorIdsJson)); } catch { evaluatorIds=null; }
+ if(!Array.isArray(evaluatorIds)||!evaluatorIds.length||!evaluatorIds.every(id=>typeof id==='string'&&id.trim())) {
+  throw new EvaluationAssetError('监听实验缺少有效的评估器列表',409);
+ }
+ return {dataset,evaluatorIds};
+}
 
 export function createCoreExperimentBackground(options:{intervalMs?:number;pageSize?:number;concurrency?:number;now?:()=>number;compatibility?:CompatibilityOptions}={}){
  const intervalMs=options.intervalMs??5000,pageSize=options.pageSize??100,concurrency=options.concurrency??4;
@@ -69,10 +81,11 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
   await startCoreExperiment(context,String(head.id),{caseIds:[existing?String(existing.id):caseId],evaluatorIds:slots});await activateExperimentWork(context,String(head.id));
  }
  async function append(context:CoreExperimentContext,actor:CoreBackgroundActor,source:Snapshot,trace:CoreTraceRecord,
-  resolveTarget:(agent:string)=>ExperimentTraceAgent,dataset:ReturnType<typeof frozenAppendDataset>){
+  resolveTarget:(agent:string)=>ExperimentTraceAgent,frozen:FrozenWatch|null){
   const snapshot=await currentWatch(context,actor,source);if(!snapshot)return;
   const target = resolveTarget(String(snapshot.experiment.agentName));
-  if(target.framework && snapshot.experiment.configSnapshotJson!==source.experiment.configSnapshotJson)return;
+  if(target.framework && (snapshot.experiment.configSnapshotJson!==source.experiment.configSnapshotJson
+    || snapshot.experiment.evaluatorIdsJson!==source.experiment.evaluatorIdsJson))return;
   if(!completed(trace,actor,snapshot.experiment,target))return;
   const scope=createHash('sha256').update(JSON.stringify([actor.workspace,actor.principal,snapshot.experiment.id,trace.task_id])).digest('hex');
   const scoped={...context,operationKey:'auto-watch:'+scope};
@@ -81,12 +94,12 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
    const head=snapshot.experiment,cases=Array.isArray(head.cases)?head.cases.filter(object):[];
    const existing=cases.find(row=>row.taskId===trace.task_id||row.executionId===trace.upload_id);if(existing&&!resumable(existing,head))return;
    let id=existing?String(existing.id):'watch-'+scope;
-   if (!existing && dataset) {
+   if (!existing && frozen) {
     const experiment: AppendExperiment = {id:String(head.id), agentName:String(head.agentName), status:String(head.status),
       deletedAt:null, evaluatorIdsJson:String(head.evaluatorIdsJson), configSnapshotJson:String(head.configSnapshotJson)};
     try {
       const result = await appendVersionedCases(actor.username, experiment, [{executionId:String(trace.upload_id), taskId:String(trace.task_id)}],
-        dataset, true, JSON.parse(experiment.evaluatorIdsJson), new Date(String(head.watchEnabledAt)), resolveTarget);
+        frozen.dataset, true, frozen.evaluatorIds, new Date(String(head.watchEnabledAt)), resolveTarget);
       if (!result.newCaseIds.length) return;
       id = result.newCaseIds[0];
     } catch (error) {
@@ -140,6 +153,7 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
    const watches=own.filter(row=>row.experiment.scope!=='benchmark'&&row.experiment.watchMode===true&&typeof row.experiment.agentName==='string'&&row.experiment.agentName&&Number.isFinite(Date.parse(String(row.experiment.watchEnabledAt||''))));
    if(!watches.length)return;
    const records=await readCoreExperimentTraces(context,new URLSearchParams({ownership:'user'}));
+   // 客户端目录和 session-sources 使用账号别名，Trace 列表的 user 则是 IAM 登录名。
    const resolveTarget = watches.some(row => isJiuwenEnterpriseAgent(String(row.experiment.agentName)))
      ? await loadExperimentTraceAgentResolver(actor.username) : (agentName: string) => ({agentName});
    const watchStart=(nextWatch.get(actorKey)||0)%watches.length;nextWatch.set(actorKey,(watchStart+1)%watches.length);
@@ -147,11 +161,11 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
     if(active.size>=concurrency)break;const snapshot=watches[(watchStart+offset)%watches.length];
     const key=identity(actor,String(snapshot.experiment.id));
     let target: ExperimentTraceAgent;
-    let dataset: ReturnType<typeof frozenAppendDataset> = null;
+    let frozen: FrozenWatch|null = null;
     try {
       target = resolveTarget(String(snapshot.experiment.agentName));
       if (target.framework && snapshot.experiment.scope !== 'trajectory-direct') {
-        dataset = frozenAppendDataset(parse(snapshot.experiment.configSnapshotJson));
+        frozen = frozenWatch(snapshot.experiment);
       }
     } catch (error) {
       cursors.delete(key);
@@ -163,7 +177,7 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
     const cursor = previous?.name === target.agentName ? previous.after : '';
     const traces=records.filter(row=>completed(row,actor,snapshot.experiment,target)&&String(row.upload_id||row.task_id)>cursor).sort((a,b)=>String(a.upload_id||a.task_id).localeCompare(String(b.upload_id||b.task_id))).slice(0,pageSize);
     let visited=0;
-    for(const trace of traces){if(active.size>=concurrency)break;visited++;cursors.set(key,{name:target.agentName,after:String(trace.upload_id||trace.task_id)});launch(active,key+':'+String(trace.task_id),()=>append(context,actor,snapshot,trace,resolveTarget,dataset));}
+    for(const trace of traces){if(active.size>=concurrency)break;visited++;cursors.set(key,{name:target.agentName,after:String(trace.upload_id||trace.task_id)});launch(active,key+':'+String(trace.task_id),()=>append(context,actor,snapshot,trace,resolveTarget,frozen));}
     if(visited===traces.length&&traces.length<pageSize)cursors.delete(key);
    }
   },options.compatibility);
