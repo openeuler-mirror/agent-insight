@@ -56,7 +56,7 @@ function pairwise(context: MetricContext, distance: (a: string[], b: string[]) =
 export const METRICS: MetricDefinition[] = [
   {
     name: 'OUTC', dimension: 'consistency', label: 'OUTC',
-    title: '答案稳定性', explain: '同一道题的几次运行，是不是同样答对或同样答错。', aggregate: true,
+    title: '答案稳定性', explain: '同一道题跑几次，是否每次都答对或每次都答错；越高越稳定', aggregate: true,
     help: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
     compute(context) {
       const outcome = repeated(context, () => true)
@@ -67,19 +67,19 @@ export const METRICS: MetricDefinition[] = [
   },
   {
     name: 'TRAJ_D', dimension: 'consistency', label: 'TRAJ_D',
-    title: '用到的工具是否一致', explain: '几次运行用到的工具种类和次数是否相近。', aggregate: true, group: 'trajectory',
+    title: '工具使用一致性', explain: '几次运行用到的工具种类和次数是否相近；越高越一致', aggregate: true, group: 'trajectory',
     help: '轨迹分布一致性：同题工具名频率分布两两 1 − JSD。',
     compute: context => pairwise(context, (a, b) => jensenShannon(distribution(a), distribution(b))),
   },
   {
     name: 'TRAJ_S', dimension: 'consistency', label: 'TRAJ_S',
-    title: '操作顺序是否一致', explain: '几次运行调用工具的先后顺序是否相近。', aggregate: true, group: 'trajectory',
+    title: '操作顺序一致性', explain: '几次运行调用工具的先后顺序是否相近；越高越一致', aggregate: true, group: 'trajectory',
     help: '轨迹顺序一致性：同题工具名序列两两 1 − 归一化编辑距离。',
     compute: context => pairwise(context, (a, b) => levenshtein(a, b) / Math.max(a.length, b.length, 1)),
   },
   {
     name: 'RES', dimension: 'consistency', label: 'RES',
-    title: '用时是否稳定', explain: '几次运行的作答时间差别越小，分数越高。', aggregate: true,
+    title: '用时稳定性', explain: '几次运行的用时差别小不小；越高越稳定', aggregate: true,
     help: '耗时一致性：每题答题耗时的 exp(−CV)。',
     compute(context) {
       const timed = repeated(context, record => record.evidence?.agentSeconds != null)

@@ -18,7 +18,7 @@ export type DimensionDefinition = {
   inReliability: boolean
   /** 是否在结果页的“各项指标”中列出各指标。 */
   listed: boolean
-  /** 一句话的通俗说明，结果页一直显示。 */
+  /** 一句话的通俗说明，结果页显示在分数下面；计算口径写在 help，悬浮显示。 */
   explain: string
   /** 计算口径，结果页悬浮显示。 */
   help: string
@@ -27,22 +27,22 @@ export type DimensionDefinition = {
 export const DIMENSIONS: DimensionDefinition[] = [
   {
     key: 'consistency', label: '一致性', symbol: 'C·AGG', score: 'C_AGG', short: 'C', inReliability: true, listed: true,
-    explain: '同一道题重复跑几次，答案、做法和用时是否稳定。越高越稳定。',
+    explain: '同一道题多跑几次，表现是否一样，越高越稳定',
     help: '一致性 C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)：同题正常重复是否稳定。',
   },
   {
     key: 'robustness', label: '鲁棒性', symbol: 'R·AGG', score: 'R_AGG', short: 'R', inReliability: true, listed: true,
-    explain: '工具出错或结果换了格式时，Agent 还能保住多少正常水平。越高越不受干扰。',
+    explain: '工具出错等干扰下还能保住多少正确率，越高越抗干扰',
     help: '鲁棒性 R·AGG = 各扰动大类分数的可用值平均：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
   },
   {
     key: 'diagnostic', label: '诊断', symbol: null, score: null, short: null, inReliability: false, listed: false,
-    explain: '辅助参考的统计，不计入可靠性。',
+    explain: '辅助参考，不计入可靠性',
     help: '诊断指标只作参考，不进入任何汇总。',
   },
 ]
 
-export const RELIABILITY_EXPLAIN = '一致性和鲁棒性的平均分，越高说明 Agent 越可靠。'
-export const ACCURACY_EXPLAIN = '所有有效运行中答对的比例。它单独展示，不计入可靠性。'
+export const RELIABILITY_EXPLAIN = '一致性和鲁棒性的平均分，越高越可靠'
+export const ACCURACY_EXPLAIN = '所有有效运行中答对的比例，单独参考'
 export const RELIABILITY_HELP = '总体可靠性 = 各维度分数（一致性、鲁棒性）的可用值平均；缺少的维度不补 0，只用有数据的维度计算。'
 export const ACCURACY_HELP = '正确率 = 答对的已接纳运行 / 已接纳运行（正常与扰动），单独展示，不计入可靠性。'

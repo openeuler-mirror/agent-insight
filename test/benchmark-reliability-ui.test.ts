@@ -80,17 +80,18 @@ test('the result panel shows every dimension and filters runs by condition', () 
   const html = renderToStaticMarkup(React.createElement(ReliabilityPanel, {
     summary: reliabilitySummary(config, records), filter: {}, onFilter: (next: unknown) => filters.push(next),
   }))
-  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT']) {
+  for (const label of ['总体可靠性', '一致性', '鲁棒性', '正确率', 'OUTC', 'TRAJ_D', 'TRAJ_S', 'RES', 'FAULT']) {
     assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
   }
   assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
   assert.match(html, /扰动没有施加 1/)
-  // 每项指标都有一直显示的通俗说明，数据量用文字写明，不再用 † 符号。
-  for (const text of ['一致性和鲁棒性的平均分', '同一道题重复跑几次', '答案稳定性', '用时是否稳定', '遇到「工具出错」', '基于 1 道题', '保持率 = 扰动后正确率']) {
+  // 每个数和每项指标都有一直显示的通俗说明；指标代号只在悬浮提示里，界面不放进度条和 † 符号。
+  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「工具出错」',
+    '是否每次都答对或每次都答错', '保持率 = 扰动后正确率', '计入次数 = ']) {
     assert.ok(html.includes(text), text)
   }
-  assert.doesNotMatch(html, /†/)
-  assert.match(html, /role="meter"/)
+  assert.doesNotMatch(html, /†|role="meter"/)
+  assert.doesNotMatch(html, />OUTC<|>C·AGG</)
   // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
   assert.doesNotMatch(html, />STRUCT</)
   assert.match(html, /aria-label="按条件筛选"/)
@@ -100,7 +101,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.ok(folded && !/<details[^>]* open/.test(folded[0]), '明细默认折叠')
   for (const part of ['OUTC', 'FAULT', 'aria-label="按条件明细"', '扰动没有施加 1']) assert.ok(folded[1].includes(part), part)
   const shown = html.replace(folded[0], '')
-  for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率']) assert.ok(shown.includes(label), label)
+  for (const label of ['总体可靠性', '一致性', '鲁棒性', '正确率']) assert.ok(shown.includes(label), label)
   assert.ok(!shown.includes('<table'), '按条件明细不直接展示')
 })
 

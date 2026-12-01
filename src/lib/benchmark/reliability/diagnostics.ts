@@ -9,7 +9,7 @@ const repeatedTasks = (context: MetricContext) => [...context.normalByTask.value
 export const METRICS: MetricDefinition[] = [
   {
     name: 'PAIR_AGREEMENT', dimension: 'diagnostic', label: '正常重复结果一致率', aggregate: false,
-    title: '正常重复结果一致率', explain: '同一道题的正常运行两两比较，对错相同的比例。',
+    title: '正常重复结果一致率', explain: '正常运行两两比较，对错相同的比例',
     help: '同题正常重复两两之间对错相同的比例，按题平均。',
     compute(context) {
       const repeated = repeatedTasks(context)
@@ -21,7 +21,7 @@ export const METRICS: MetricDefinition[] = [
   },
   {
     name: 'ALL_REPEATS_CORRECT', dimension: 'diagnostic', label: '正常重复全部答对', aggregate: false,
-    title: '正常重复全部答对', explain: '正常运行每次都答对的题目比例。',
+    title: '正常重复全部答对', explain: '正常运行每次都答对的题目比例',
     help: '正常重复全部答对的题目比例。',
     compute(context) {
       const repeated = repeatedTasks(context)
