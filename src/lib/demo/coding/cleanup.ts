@@ -30,12 +30,14 @@ export interface DemoResetResult {
 export async function resetDemoSession(
   user: string,
   sessionId: string,
-  input: { deleteTraces?: boolean; confirm?: string } = {},
+  input: { deleteTraces?: boolean; confirm?: string | boolean } = {},
 ): Promise<DemoResetResult> {
   const loaded = await loadDemoSession(user, sessionId);
   const deleteTraces = Boolean(input.deleteTraces);
-  if (deleteTraces && String(input.confirm || '').trim() !== DEMO_DELETE_CONFIRMATION) {
-    throw demoError('DEMO_DELETE_CONFIRM_REQUIRED', `删除示例 Trace 需要输入确认短语 ${DEMO_DELETE_CONFIRMATION}`, 400);
+  // 页面用确认弹窗表达用户意图，提交 confirm: true；旧客户端仍可用确认短语。
+  const confirmed = input.confirm === true || String(input.confirm || '').trim() === DEMO_DELETE_CONFIRMATION;
+  if (deleteTraces && !confirmed) {
+    throw demoError('DEMO_DELETE_CONFIRM_REQUIRED', '删除示例 Trace 需要用户确认', 400);
   }
   const counts: Record<string, number> = {};
   const notes: string[] = [];

@@ -19,10 +19,12 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
   CheckCircle2,
   Circle,
   Diff,
+  Download,
   Loader2,
   Play,
   RefreshCw,
@@ -31,6 +33,8 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 import { PageHeader } from '@/components/shell/PageHeader';
 import { PageContainer } from '@/components/shell/PageContainer';
@@ -53,6 +57,8 @@ interface DemoPayload {
   readiness: DemoReadiness;
 }
 
+type DemoDownloadKind = 'skillInitial' | 'skillOptimized' | 'exampleInitial' | 'exampleFixed';
+
 const STEPS: Array<{ key: DemoStep; zh: string; en: string }> = [
   { key: 'access', zh: '接入', en: 'Connect' },
   { key: 'model', zh: '配置分析模型', en: 'Analysis model' },
@@ -65,7 +71,7 @@ const STEPS: Array<{ key: DemoStep; zh: string; en: string }> = [
 
 const COPY = {
   zh: {
-    title: '端到端 Coding 示例',
+    title: 'Coding Agent 示例',
     kicker: '可真实运行',
     description: '在你自己机器的订单/库存工程上运行两轮 Agent 修复，观察 Trace、诊断与 Skill 优化，并在最后总结业务问题的变化。',
     backgroundTitle: '项目背景',
@@ -73,8 +79,6 @@ const COPY = {
     backgroundSystemDesc: '一个订单/库存小服务，初始版本有 4 个已知缺陷：库存超卖、折扣金额、今日订单时区、分页重复。',
     backgroundAgentTitle: '修复 Agent',
     backgroundAgentDesc: '由 patchCodingAgent Skill 驱动的 Coding Agent 在本机工作区读代码、改代码并运行验收脚本。',
-    backgroundFlowTitle: '修复流程',
-    backgroundFlowDesc: '第 1 轮修复 → Trace 观测 → 智能诊断 → 优化 Skill → 第 2 轮修复 → 总结。',
     bugsLabel: '已知缺陷',
     bugs: ['并发下单库存超卖', '折扣价与实收金额不一致', '今日订单多算昨天记录', '分页出现重复记录'],
     preparingBaseline: '正在准备示例基线…',
@@ -83,6 +87,15 @@ const COPY = {
     roundFixedTitle: '本轮修复情况',
     fixed: '已修复',
     notFixed: '未修复',
+    downloadSkill: '下载原始 Skill',
+    downloadExample: '下载原始示例代码',
+    downloadRound1Skill: '第 1 轮 Skill',
+    downloadRound1Assets: '原始示例代码',
+    downloadOptimizedSkill: '优化后 Skill',
+    downloadOptimizedAssets: '优化后示例代码',
+    downloadFailed: '下载失败',
+    resetDeleteConfirmTitle: '删除本次示例 Trace？',
+    resetDeleteConfirmBody: '将按本次会话精确删除关联的 Trace、诊断、评测与标签数据，删除后无法恢复。',
     openSkillWorkbench: '在持续优化中查看优化记录',
     skillWorkbenchHint: '优化记录已写入「持续优化 → Skill」工作台。',
     summaryRecap: '过程回顾',
@@ -114,8 +127,8 @@ const COPY = {
     openFault: '打开诊断页',
     reset: '重置示例',
     resetDelete: '同时删除本次示例 Trace',
-    resetConfirm: '输入 DELETE DEMO TRACES 确认删除',
-    deleteConfirmRequired: '删除 Trace 需要输入确认短语。',
+    resetDeleteConfirm: '确认删除',
+    resetDeleteCancel: '取消',
     client: '目标客户端',
     noClient: '没有在线且支持示例的客户端，执行下面这条命令同样可以完成本步：',
     copy: '复制',
@@ -185,7 +198,7 @@ const COPY = {
     modelRegistry: '模型注册',
   },
   en: {
-    title: 'End-to-end coding demo',
+    title: 'Coding Agent demo',
     kicker: 'Runnable by design',
     description: 'Run two agent repair rounds on a small Node project, inspect the trace, diagnose, optimize the skill, and summarize the business impact.',
     backgroundTitle: 'Background',
@@ -193,8 +206,6 @@ const COPY = {
     backgroundSystemDesc: 'A small order/inventory service whose initial version has four known bugs: oversold stock, discount amount, today-order timezone, and duplicated pagination.',
     backgroundAgentTitle: 'Repair agent',
     backgroundAgentDesc: 'A Coding Agent driven by the patchCodingAgent skill reads the code, edits it, and runs acceptance locally on your machine.',
-    backgroundFlowTitle: 'Repair flow',
-    backgroundFlowDesc: 'Round 1 → trace → diagnosis → skill optimization → round 2 → summary.',
     bugsLabel: 'Known bugs',
     bugs: ['Concurrent orders oversell stock', 'Discount differs from charged amount', 'Today orders include yesterday', 'Pagination repeats records'],
     preparingBaseline: 'Preparing the demo baseline…',
@@ -203,6 +214,15 @@ const COPY = {
     roundFixedTitle: 'Fixes in this round',
     fixed: 'Fixed',
     notFixed: 'Not fixed',
+    downloadSkill: 'Download original skill',
+    downloadExample: 'Download original example',
+    downloadRound1Skill: 'Round 1 skill',
+    downloadRound1Assets: 'Original example',
+    downloadOptimizedSkill: 'Optimized skill',
+    downloadOptimizedAssets: 'Optimized example',
+    downloadFailed: 'Download failed',
+    resetDeleteConfirmTitle: 'Delete this demo trace set?',
+    resetDeleteConfirmBody: 'Traces, diagnoses, evaluations and tags linked to this session will be deleted. This cannot be undone.',
     openSkillWorkbench: 'Open the optimization record under Continuous optimization',
     skillWorkbenchHint: 'The optimization record is available in Continuous optimization → Skill.',
     summaryRecap: 'Run recap',
@@ -234,8 +254,8 @@ const COPY = {
     openFault: 'Open diagnosis',
     reset: 'Reset demo',
     resetDelete: 'Also delete this demo trace set',
-    resetConfirm: 'Type DELETE DEMO TRACES to confirm',
-    deleteConfirmRequired: 'Confirmation phrase is required to delete traces.',
+    resetDeleteConfirm: 'Delete',
+    resetDeleteCancel: 'Cancel',
     client: 'Target client',
     noClient: 'No online client supports the demo. Run this command on the target machine to complete the step:',
     copy: 'Copy',
@@ -372,7 +392,7 @@ export default function CodingDemoPage() {
   const [optimizeBusy, setOptimizeBusy] = useState(false);
   const [optimizeError, setOptimizeError] = useState<string | null>(null);
   const [deleteTraces, setDeleteTraces] = useState(false);
-  const [confirmText, setConfirmText] = useState('');
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const session = data?.session || null;
@@ -646,23 +666,63 @@ export default function CodingDemoPage() {
     return post(`/api/demo/coding/sessions/${session.id}/steps/${currentStep}/skip`, { reason: '用户跳过' });
   }, [session, currentStep, post]);
 
-  const resetSession = useCallback(async () => {
+  const resetSession = useCallback(async (removeTraces: boolean) => {
     if (!session) return;
-    if (deleteTraces && confirmText.trim() !== 'DELETE DEMO TRACES') {
-      setError(copy.deleteConfirmRequired);
-      return;
-    }
     const result = await post(`/api/demo/coding/sessions/${session.id}/reset`, {
-      deleteTraces,
-      ...(deleteTraces ? { confirm: confirmText.trim() } : {}),
+      deleteTraces: removeTraces,
+      ...(removeTraces ? { confirm: true } : {}),
     });
     if (result) {
       setNotice(copy.resetDone);
       setDeleteTraces(false);
-      setConfirmText('');
       await refresh();
     }
-  }, [session, deleteTraces, confirmText, copy.deleteConfirmRequired, copy.resetDone, post, refresh]);
+  }, [session, copy.resetDone, post, refresh]);
+
+  const requestReset = useCallback(() => {
+    if (!session) return;
+    if (deleteTraces) {
+      setDeleteConfirmOpen(true);
+      return;
+    }
+    void resetSession(false);
+  }, [session, deleteTraces, resetSession]);
+
+  const confirmDeleteAndReset = useCallback(() => {
+    setDeleteConfirmOpen(false);
+    void resetSession(true);
+  }, [resetSession]);
+
+  const downloadDemoAsset = useCallback(async (kind: DemoDownloadKind) => {
+    const sessionId = data?.session?.id || null;
+    const url = kind === 'skillInitial'
+      ? '/api/demo/coding/downloads/skill?kind=initial'
+      : kind === 'skillOptimized'
+        ? `/api/demo/coding/downloads/skill?kind=optimized${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
+        : kind === 'exampleInitial'
+          ? '/api/demo/coding/downloads/example?kind=initial'
+          : '/api/demo/coding/downloads/example?kind=fixed';
+    try {
+      const response = await apiFetch(url, { cache: 'no-store' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') || '';
+      const match = /filename="?([^";]+)"?/i.exec(disposition);
+      const href = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.download = match?.[1] || 'download';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (err) {
+      setError(err instanceof Error ? `${copy.downloadFailed}: ${err.message}` : copy.downloadFailed);
+    }
+  }, [data?.session?.id, copy.downloadFailed]);
 
   const copyFallback = useCallback(async () => {
     if (!fallback) return;
@@ -790,7 +850,7 @@ export default function CodingDemoPage() {
 
         <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
           <h3 className="text-sm font-semibold text-foreground">{copy.backgroundTitle}</h3>
-          <div className="mt-3 grid gap-3 lg:grid-cols-3">
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-border bg-background-secondary p-3">
               <p className="text-xs font-semibold text-foreground">{copy.backgroundSystemTitle}</p>
               <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundSystemDesc}</p>
@@ -802,14 +862,26 @@ export default function CodingDemoPage() {
                   </li>
                 ))}
               </ul>
+              <button
+                type="button"
+                onClick={() => downloadDemoAsset('exampleInitial')}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] text-foreground"
+              >
+                <Download className="size-3.5" />
+                {copy.downloadExample}
+              </button>
             </div>
             <div className="rounded-lg border border-border bg-background-secondary p-3">
               <p className="text-xs font-semibold text-foreground">{copy.backgroundAgentTitle}</p>
               <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundAgentDesc}</p>
-            </div>
-            <div className="rounded-lg border border-border bg-background-secondary p-3">
-              <p className="text-xs font-semibold text-foreground">{copy.backgroundFlowTitle}</p>
-              <p className="mt-1 text-xs leading-5 text-foreground-secondary">{copy.backgroundFlowDesc}</p>
+              <button
+                type="button"
+                onClick={() => downloadDemoAsset('skillInitial')}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] text-foreground"
+              >
+                <Download className="size-3.5" />
+                {copy.downloadSkill}
+              </button>
             </div>
           </div>
         </section>
@@ -892,6 +964,7 @@ export default function CodingDemoPage() {
                   optimizeError={optimizeError}
                   onRetryOptimize={publishOptimization}
                   onOpenSkill={() => setSkillOpen(true)}
+                  onDownload={downloadDemoAsset}
                 />
               </div>
 
@@ -1008,15 +1081,7 @@ export default function CodingDemoPage() {
                 <input type="checkbox" checked={deleteTraces} onChange={event => setDeleteTraces(event.target.checked)} />
                 {copy.resetDelete}
               </label>
-              {deleteTraces && (
-                <input
-                  className="mt-2 w-full max-w-md rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  placeholder={copy.resetConfirm}
-                  value={confirmText}
-                  onChange={event => setConfirmText(event.target.value)}
-                />
-              )}
-              <button type="button" onClick={resetSession} disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
+              <button type="button" onClick={requestReset} disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50">
                 <RefreshCw className="size-4" />
                 {copy.reset}
               </button>
@@ -1027,6 +1092,16 @@ export default function CodingDemoPage() {
       {skillOpen && skillComparison && (
         <SkillDiffModal skill={skillComparison} copy={copy} zh={zh} onClose={() => setSkillOpen(false)} />
       )}
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        title={copy.resetDeleteConfirmTitle}
+        description={copy.resetDeleteConfirmBody}
+        confirmText={copy.resetDeleteConfirm}
+        cancelText={copy.resetDeleteCancel}
+        tone="danger"
+        onConfirm={confirmDeleteAndReset}
+      />
     </>
   );
 }
@@ -1047,6 +1122,7 @@ interface StepBodyProps {
   optimizeError: string | null;
   onRetryOptimize: () => void;
   onOpenSkill: () => void;
+  onDownload: (kind: DemoDownloadKind) => void;
 }
 
 function skillVersions(skill: DemoSkillComparison) {
@@ -1324,7 +1400,7 @@ function RunningBlock({ copy }: { copy: typeof COPY.zh }) {
   );
 }
 
-function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; copy: typeof COPY.zh }) {
+function AcceptanceBlock({ run, copy, showSymptoms = true }: { run: ReturnType<typeof latestRun>; copy: typeof COPY.zh; showSymptoms?: boolean }) {
   if (!run) return <p className="text-sm text-foreground-secondary">{copy.notRun}</p>;
   const acceptance = run.acceptance;
   if (!acceptance) return <p className="text-sm text-foreground-secondary">{copy.notRun}</p>;
@@ -1342,7 +1418,7 @@ function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; cop
       <p className={acceptance.passed ? 'text-primary' : 'text-error'}>
         {copy.acceptance}: {acceptance.passed ? copy.passed : copy.failedAcceptance}
       </p>
-      {failed.length > 0 && (
+      {showSymptoms && failed.length > 0 && (
         <div>
           <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.symptoms}</p>
           <ul className="space-y-1">
@@ -1362,9 +1438,39 @@ function AcceptanceBlock({ run, copy }: { run: ReturnType<typeof latestRun>; cop
   );
 }
 
+function StepBadge({ value }: { value: number }) {
+  return (
+    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-[10px] font-semibold text-primary">
+      {value}
+    </span>
+  );
+}
+
+function SummaryConnector() {
+  return (
+    <div className="flex shrink-0 items-center justify-center text-foreground-muted" aria-hidden>
+      <ArrowDown className="size-4 xl:hidden" />
+      <ArrowRight className="hidden size-4 xl:block" />
+    </div>
+  );
+}
+
+function DownloadButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] text-foreground"
+    >
+      <Download className="size-3" />
+      {label}
+    </button>
+  );
+}
+
 function StepBody({
   step, session, copy, zh, comparison, comparisonError, onRetryComparison,
-  suggestions, suggestionReason, skill, skillError, optimizeBusy, optimizeError, onRetryOptimize, onOpenSkill,
+  suggestions, suggestionReason, skill, skillError, optimizeBusy, optimizeError, onRetryOptimize, onOpenSkill, onDownload,
 }: StepBodyProps) {
   if (step === 'access') {
     const status = session.state.steps.access?.status;
@@ -1443,7 +1549,7 @@ function StepBody({
           </div>
         ) : (
           <>
-            <AcceptanceBlock run={run} copy={copy} />
+            <AcceptanceBlock run={run} copy={copy} showSymptoms={step !== 'round1'} />
             {step === 'round1' && run?.acceptance && baselineSymptoms.length > 0 && (
               <div>
                 <p className="mb-1 text-xs font-medium text-foreground-secondary">{copy.roundFixedTitle}</p>
@@ -1599,11 +1705,14 @@ function StepBody({
     const diagnosisCount = suggestions.length || v1?.findings.total || 0;
     return (
       <div className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-foreground">{copy.summaryRound1Title}</p>
-              <span className={cn('rounded-full px-2 py-0.5 text-[10px]', v1?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
+        <div className="flex flex-col gap-1.5 xl:flex-row xl:items-stretch">
+          <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <StepBadge value={1} />
+                <p className="text-xs font-semibold text-foreground">{copy.summaryRound1Title}</p>
+              </div>
+              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px]', v1?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
                 {v1?.acceptance.passed === null || !v1 ? copy.missing : v1.acceptance.passed ? copy.passed : copy.failedAcceptance}
               </span>
             </div>
@@ -1611,6 +1720,10 @@ function StepBody({
               {fixedCount(v1) === null ? copy.missing : `${fixedCount(v1)}/${totalSymptoms}`}
             </p>
             <p className="text-[11px] text-foreground-muted">{copy.fixedOf}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <DownloadButton label={copy.downloadRound1Skill} onClick={() => onDownload('skillInitial')} />
+              <DownloadButton label={copy.downloadRound1Assets} onClick={() => onDownload('exampleInitial')} />
+            </div>
             {round1?.taskId ? (
               <Link href={`/trace?taskId=${encodeURIComponent(round1.taskId)}`} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
                 {copy.openTrace} <ArrowRight className="size-3" />
@@ -1618,10 +1731,15 @@ function StepBody({
             ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.noTrace}</span>}
           </div>
 
-          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-foreground">{copy.summaryDiagnosis}</p>
-              <span className="rounded-full bg-background-secondary px-2 py-0.5 text-[10px] text-foreground-muted">
+          <SummaryConnector />
+
+          <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <StepBadge value={2} />
+                <p className="text-xs font-semibold text-foreground">{copy.summaryDiagnosis}</p>
+              </div>
+              <span className="shrink-0 rounded-full bg-background-secondary px-2 py-0.5 text-[10px] text-foreground-muted">
                 {diagnosisLink ? `${diagnosisCount} ${copy.findingsUnit}` : copy.noDiagnosis}
               </span>
             </div>
@@ -1637,10 +1755,15 @@ function StepBody({
             ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.noDiagnosis}</span>}
           </div>
 
-          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-foreground">{copy.summarySkill}</p>
-              <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-[10px] text-primary">
+          <SummaryConnector />
+
+          <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <StepBadge value={3} />
+                <p className="text-xs font-semibold text-foreground">{copy.summarySkill}</p>
+              </div>
+              <span className="shrink-0 rounded-full bg-primary-subtle px-2 py-0.5 text-[10px] text-primary">
                 {skill ? `v${skill.initialVersion ?? '—'} → v${skill.currentVersion ?? '—'}` : copy.missing}
               </span>
             </div>
@@ -1657,10 +1780,15 @@ function StepBody({
             ) : <span className="mt-auto pt-2 text-[11px] text-foreground-muted">{copy.missing}</span>}
           </div>
 
-          <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background-secondary p-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-foreground">{copy.summaryRound2Title}</p>
-              <span className={cn('rounded-full px-2 py-0.5 text-[10px]', v2?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
+          <SummaryConnector />
+
+          <div className="flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-background-secondary p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <StepBadge value={4} />
+                <p className="text-xs font-semibold text-foreground">{copy.summaryRound2Title}</p>
+              </div>
+              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px]', v2?.acceptance.passed ? 'bg-primary-subtle text-primary' : 'bg-error-subtle text-error')}>
                 {v2?.acceptance.passed === null || !v2 ? copy.missing : v2.acceptance.passed ? copy.passed : copy.failedAcceptance}
               </span>
             </div>
@@ -1668,6 +1796,10 @@ function StepBody({
               {fixedCount(v2) === null ? copy.missing : `${fixedCount(v2)}/${totalSymptoms}`}
             </p>
             <p className="text-[11px] text-foreground-muted">{copy.fixedOf}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <DownloadButton label={copy.downloadOptimizedSkill} onClick={() => onDownload('skillOptimized')} />
+              <DownloadButton label={copy.downloadOptimizedAssets} onClick={() => onDownload('exampleFixed')} />
+            </div>
             {round2?.taskId ? (
               <Link href={`/trace?taskId=${encodeURIComponent(round2.taskId)}`} className="mt-auto pt-2 inline-flex items-center gap-1 text-[11px] text-primary">
                 {copy.openTrace} <ArrowRight className="size-3" />

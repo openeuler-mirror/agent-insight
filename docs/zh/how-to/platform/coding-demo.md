@@ -1,12 +1,12 @@
 ---
-title: "运行与排障：端到端 Coding 示例"
+title: "运行与排障：Coding Agent 示例"
 description: "重跑、跳过、命令行回退、重置与精确清理，以及常见失败原因。"
 keywords: ["Agent Insight", "Coding 示例", "重跑", "命令行", "重置"]
 changefreq: monthly
 ---
 
-<a id="运行与排障端到端-coding-示例"></a>
-本页说明 `/demo/coding` 的日常操作与排障。完整流程见 [端到端 Coding 示例教程](../../tutorial/platform/02-coding-demo.md)。
+<a id="运行与排障-coding-agent-示例"></a>
+本页说明 `/demo/coding` 的日常操作与排障。完整流程见 [Coding Agent 示例教程](../../tutorial/platform/02-coding-demo.md)。
 
 ## 每步的三种操作
 
@@ -43,13 +43,20 @@ agent-insight demo coding --session <sessionId> --step <baseline|round1|round2|v
 ## 重置
 
 - **重置示例**：清空向导进度并结束当前 session，保留 Run 与 Trace；下次进入创建新 session。
-- **同时删除本次示例 Trace**：需要输入确认短语 `DELETE DEMO TRACES`。删除范围严格按本 session 的 `runId → taskId/executionId`：
+- **同时删除本次示例 Trace**：勾选后页面弹出确认弹窗，确认即删除、取消则保留。删除范围严格按本 session 的 `runId → taskId/executionId`：
   - Execution 整棵树（root 与子 Agent）；
   - 对应 Session；
   - DiagnosisRun、AgentDebugReport、AgentDebugSkillsAnalysis；
   - TraceEvaluation、ExecutionTag、ExecutionSkill、Evaluation。
 - `TraceThread` 目前没有清理路径，删除后会保留；页面会明确提示。
 - 评测 Case 等用户资产不删除，只解除与本次 Trace 的关联。
+
+## 下载示例资产
+
+- **项目背景**：「示例系统」卡片可下载原始示例代码（zip），「修复 Agent」卡片可下载原始 Skill（`SKILL.md`）。
+- **总结 → 第 1 轮修复**：可分别下载第 1 轮使用的 Skill 与原始示例代码。
+- **总结 → 第 2 轮修复**：可分别下载优化后的 Skill 与优化后的示例代码。优化后的示例代码是应用参考修复后的版本，用于和 Agent 实际工作区结果对照。
+- 下载走当前登录用户鉴权，不写入任何示例数据。
 
 ## 常见问题
 

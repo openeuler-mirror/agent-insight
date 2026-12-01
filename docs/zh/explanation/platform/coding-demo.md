@@ -6,7 +6,7 @@ changefreq: monthly
 ---
 
 <a id="coding-示例的设计与边界"></a>
-本页解释端到端 Coding 示例为什么这样设计。操作步骤见 [教程](../../tutorial/platform/02-coding-demo.md)，接口见 [API 参考](../../reference/platform/coding-demo-api.md)。
+本页解释 Coding Agent 示例为什么这样设计。操作步骤见 [教程](../../tutorial/platform/02-coding-demo.md)，接口见 [API 参考](../../reference/platform/coding-demo-api.md)。
 
 ## 为什么执行在客户端
 

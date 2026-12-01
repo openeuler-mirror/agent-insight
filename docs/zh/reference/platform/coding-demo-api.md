@@ -6,7 +6,7 @@ changefreq: monthly
 ---
 
 <a id="coding-示例接口与命令"></a>
-本页描述端到端 Coding 示例的接口与命令契约。设计背景见 [Coding 示例设计说明](../../explanation/platform/coding-demo.md)。
+本页描述 Coding Agent 示例的接口与命令契约。设计背景见 [Coding 示例设计说明](../../explanation/platform/coding-demo.md)。
 
 ## 用户接口
 
@@ -24,6 +24,8 @@ changefreq: monthly
 | `POST` | `/api/demo/coding/sessions/:id/diagnose` | 点击后自动启动 AgentDebug 智能诊断；已有报告直接复用并冻结为 DiagnosisRun，否则返回 `mode: "generating"` |
 | `GET` | `/api/demo/coding/sessions/:id/diagnose` | 诊断进度轮询；报告就绪即冻结并推进步骤，任务中断则把步骤标为失败 |
 | `GET` | `/api/demo/coding/sessions/:id/skills` | 返回初始版本与当前激活版本的 Skill 内容，供优化与总结步骤展示左右分栏差异 |
+| `GET` | `/api/demo/coding/downloads/skill` | 下载 Skill：`kind=initial` 返回内置原始版本；`kind=optimized&sessionId=…` 返回该会话当前激活版本；响应为 `SKILL.md` |
+| `GET` | `/api/demo/coding/downloads/example` | 下载示例工程 zip：`kind=initial` 为原始版本，`kind=fixed` 为应用参考修复后的版本 |
 | `POST` | `/api/demo/coding/sessions/:id/optimize` | 按诊断结论自动发布改进版本并切换激活版本，同时写入持续优化工作台的优化记录；已存在更新版本时不重复发布 |
 
 诊断返回 `mode`：`generating`（后台生成中）、`frozen` / `reused`（已冻结或复用）、`empty`（完成但没有可采纳建议，仍推进步骤）、`failed`（任务中断，可重新诊断）、`idle`（当前没有进行中的诊断）。
@@ -31,7 +33,7 @@ changefreq: monthly
 `skills` 返回 `{ skillName, initialVersion, currentVersion, optimized, publishedVersion, versions[] }`，每个版本包含 `version`、`label`、`content`（`SKILL.md`）与 `changeLog`。优化接口返回 `{ version, previousVersion, published, skillName, skill, session, sessionId, recordId }`；已经存在比初始版本更新的版本时 `published` 为 `false`，保留用户自己的版本。`sessionId` / `recordId` 指向持续优化工作台里本次优化的工作区会话与优化记录，前端用 `/skills?sessionId=…` 直接打开该记录。
 | `GET` | `/api/demo/coding/sessions/:id/suggestions` | 从诊断报告提取 Skill 建议 |
 | `GET` | `/api/demo/coding/sessions/:id/compare` | 三方对比；可用 `baselineRunId` / `round1RunId` / `round2RunId` 指定 |
-| `POST` | `/api/demo/coding/sessions/:id/reset` | 重置；`deleteTraces` + `confirm` 控制删除 |
+| `POST` | `/api/demo/coding/sessions/:id/reset` | 重置；`deleteTraces: true` 时需同时提交 `confirm: true`（页面用确认弹窗收集用户意图；旧客户端仍可提交 `DELETE DEMO TRACES`） |
 | `POST` | `/api/demo/coding/sessions/:id/runs/:runId/report` | 命令行回退回报结果；支持用户会话或设备凭证 |
 
 ## 设备接口
@@ -114,5 +116,5 @@ model DemoRun {
 | `DEMO_TRACE_PENDING` | Trace 尚未入库 |
 | `DEMO_DIAGNOSIS_FAILED` | 诊断报告冻结失败 |
 | `DEMO_STATE_CORRUPT` | 本地或服务端状态损坏，需要重置 |
-| `DEMO_DELETE_CONFIRM_REQUIRED` | 删除 Trace 缺少确认短语 |
+| `DEMO_DELETE_CONFIRM_REQUIRED` | 删除 Trace 缺少用户确认（`confirm: true` 或兼容确认短语） |
 | `COMMAND_PAYLOAD_FORBIDDEN` | payload 含禁止字段或非法引用 |

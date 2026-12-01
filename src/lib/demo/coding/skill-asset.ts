@@ -23,7 +23,8 @@ import { getSkillVersionStorageDir } from '@/lib/env';
 import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { DEMO_SKILL_NAME } from './types';
 
-const SKILL_SEED_CHANGE_LOG = '端到端 Coding 示例初始版本';
+const SKILL_SEED_CHANGE_LOG = 'Coding Agent 示例初始版本';
+const LEGACY_SKILL_SEED_CHANGE_LOG = '端到端 Coding 示例初始版本';
 
 function skillAssetCandidates(version: 'v1' | 'v2'): string[] {
   return [
@@ -56,7 +57,8 @@ function writeVersionFiles(skillId: string, version: number, content: string): v
 // 示例 Skill 的 v1 属于演示基线：资产升级后要覆盖曾被旧版本写入的同一版本，
 // 否则老会话会继续用有缺陷的旧文本跑出不可控结果。用户自己发布的新版本不动。
 async function refreshSeedVersion(skillId: string, latest: { version: number; content: string | null; changeLog: string | null; files: string | null } | null): Promise<number | null> {
-  if (!latest || latest.version !== 1 || latest.changeLog !== SKILL_SEED_CHANGE_LOG) return null;
+  if (!latest || latest.version !== 1
+    || (latest.changeLog !== SKILL_SEED_CHANGE_LOG && latest.changeLog !== LEGACY_SKILL_SEED_CHANGE_LOG)) return null;
   const bundled = readDemoSkillSource();
   const stored = latest.content || '';
   if (stored === bundled) return null;
@@ -129,7 +131,7 @@ export async function ensureDemoSkill(user: string): Promise<{ skillId: string; 
   const skill = await prisma.skill.create({
     data: {
       name: DEMO_SKILL_NAME,
-      description: '端到端 Coding 示例使用的修复 Skill',
+      description: 'Coding Agent 示例使用的修复 Skill',
       visibility: 'private',
       user,
       author: user,

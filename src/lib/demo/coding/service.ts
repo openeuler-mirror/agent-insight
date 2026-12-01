@@ -157,7 +157,7 @@ async function backfillOptimizationLink(user: string, row: any, state: DemoState
       skillId: skill.skillId,
       baseVersion: Math.max(1, state.initialSkillVersion ?? 1),
       publishedVersion,
-      summary: '端到端 Coding 示例：按诊断建议自动发布的改进版本',
+      summary: 'Coding Agent 示例：按诊断建议自动发布的改进版本',
     });
     const next: DemoState = {
       ...state,
@@ -291,7 +291,7 @@ async function ensureDemoTag(user: string): Promise<string> {
     const created = await prisma.tag.create({
       data: {
         name: DEMO_TAG_NAME,
-        description: '端到端 Coding 示例产生的 Trace',
+        description: 'Coding Agent 示例产生的 Trace',
         kind: 'business',
         color: '#7c3aed',
         user,
@@ -807,7 +807,7 @@ export async function publishDemoOptimization(
     where: { skillId: skill.skillId },
     orderBy: { version: 'desc' },
   });
-  const changeLog = '端到端 Coding 示例：按诊断建议自动发布的改进版本';
+  const changeLog = 'Coding Agent 示例：按诊断建议自动发布的改进版本';
 
   const markPublished = async (version: number) => {
     const link = await ensureDemoOptimizationRecord({

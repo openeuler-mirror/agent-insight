@@ -33,3 +33,23 @@ export async function demoResponse<T>(scope: string, handler: () => Promise<T>):
     return reliabilityErrorResponse(toDemoError(error), scope);
   }
 }
+
+export async function demoFileResponse(
+  scope: string,
+  handler: () => Promise<{ body: Uint8Array; contentType: string; filename: string }>,
+): Promise<NextResponse> {
+  try {
+    const file = await handler();
+    const body = new Uint8Array(file.body.byteLength);
+    body.set(file.body);
+    return new NextResponse(body.buffer, {
+      headers: {
+        'Content-Type': file.contentType,
+        'Content-Disposition': `attachment; filename="${file.filename}"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (error) {
+    return reliabilityErrorResponse(toDemoError(error), scope);
+  }
+}
