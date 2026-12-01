@@ -69,7 +69,7 @@ test('Effective latency survives ingestion, list statistics, detail reads and sa
     await client.execution.update({ where: { id: 'active-test' }, data: { latency: 3650000 } });
     assert.equal((await repairTraceLatency(client)).changed, 1);
     assert.equal((await client.execution.findUniqueOrThrow({ where: { id: 'active-test' } })).latency, 3650000);
-    for (const view of ['structure', 'full', 'interactions', 'interaction&index=0']) {
+    for (const view of ['structure', 'full', 'interactions', 'interaction&index=0', 'interaction&index=1']) {
         const oldDetail = await (await GET(testRequest(`http://localhost/api/observe/session?user=timing-test&taskId=active-test&view=${view}&source=raw`, 'timing-test'))).json();
         assert.equal(oldDetail.execution.latency, 50000, 'historical detail uses recalculated metrics in every view');
     }

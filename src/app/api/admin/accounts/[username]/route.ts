@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/storage/prisma';
+import { readWebAccount, disableWebAccount } from '@/lib/storage-core/web-accounts';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
 import { resolveAdminUser } from '@/lib/auth/admin';
 import { normalizeAccountUsername } from '@/lib/auth/local-user';
@@ -51,7 +50,7 @@ export async function DELETE(
         );
     }
 
-    const existing = await db.findUserByUsername(username);
+    const existing = await readWebAccount(username);
     if (!existing) {
         return NextResponse.json({ error: 'Account not found' }, { status: 404 });
     }
@@ -64,10 +63,7 @@ export async function DELETE(
 
     // 停用而不是删除：保留用户名与历史业务归属，同时轮换 Key 让旧凭据立即失效。
     // 这样同名新账号不会继承前一个账号的 Trace。
-    const disabled = await db.disableUser(username, {
-        apiKey: 'wi_revoked_' + crypto.randomBytes(24).toString('hex'),
-        disabledAt: new Date(),
-    });
+    const disabled = await disableWebAccount(request, username);
     if (!disabled) {
         return NextResponse.json({ error: 'Account not found' }, { status: 404 });
     }

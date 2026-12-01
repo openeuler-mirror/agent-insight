@@ -5,6 +5,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { withCoreControlRequest } from '@/lib/storage-core/control-context';
 import { resolveUser } from '@/lib/auth/auth';
 import { assetVersionView, mutateAsset } from '@/lib/evaluation-assets/service';
 import { ASSET_KINDS, EvaluationAssetError, type AssetKind } from '@/lib/evaluation-assets/types';
@@ -24,13 +25,13 @@ export async function GET(request:Request){
     if(!username)return NextResponse.json({error:'请登录后查看版本'},{status:401});
     const params=new URL(request.url).searchParams,kind=params.get('kind') as AssetKind,businessId=params.get('businessId') || '';
     if(!ASSET_KINDS.includes(kind)||!businessId)return NextResponse.json({error:'资产类型和标识必填'},{status:400});
-    return NextResponse.json(await assetVersionView(username,kind,businessId,params.get('versionId') || undefined));
+    return NextResponse.json(await withCoreControlRequest(request,()=>assetVersionView(username,kind,businessId,params.get('versionId') || undefined)));
   }catch(error){return failure(error);}
 }
 export async function POST(request:Request){
   try{
     const {username}=await resolveUser(request);
     if(!username)return NextResponse.json({error:'请登录后修改版本'},{status:401});
-    return NextResponse.json(await mutateAsset(username,await request.json()));
+    return NextResponse.json(await withCoreControlRequest(request,async()=>mutateAsset(username,await request.json())));
   }catch(error){return failure(error);}
 }

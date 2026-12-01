@@ -86,6 +86,8 @@ const STANDALONE_JUNK_DIRS = [
   'skills',
 ]
 const STANDALONE_JUNK_FILES = [
+  path.join('config', 'storage.local.json'),
+  path.join('config', 'deployment', 'storage.ini'),
   '.env',
   '.env.local',
   'server.log',

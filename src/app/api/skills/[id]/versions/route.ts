@@ -1,3 +1,4 @@
+import {withCoreControlRoute} from '@/lib/storage-core/control-route';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -15,6 +16,9 @@
  */
 
 import { canAccessSkill, canManageSkill, resolveUser } from '@/lib/auth/auth';
+import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
+import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
+import { readCoreSkillOutputs } from '@/lib/storage-core/skill-consumers';
 import { parseSkillFlow } from '@/lib/engine/observability/flow-parser';
 import { runStaticEvaluation } from '@/lib/engine/skill-issues/static-evaluator';
 import { db, prismaRaw } from '@/lib/storage/prisma';
@@ -24,6 +28,7 @@ export async function POST(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCoreControlRoute(request,async()=>{
     try {
         const { id } = await params;
         const body = await request.json();
@@ -90,22 +95,26 @@ export async function POST(
         console.error('Create Version Error:', error);
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
+
+  },["write"]);
 }
 
 export async function GET(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCoreControlRoute(request,async()=>{
     try {
         const { id } = await params;
-        const { username } = await resolveUser(request);
-        const { allowed, skill } = await canAccessSkill(id, username);
+        const analytics = (await readCoreAnalytics(request));
+        const { allowed, skill } = await canAccessSkill(id, analytics.username);
         if (!skill) {
             return NextResponse.json({ error: 'Skill not found' }, { status: 404 });
         }
         if (!allowed) {
             return NextResponse.json({ error: 'Unauthorized: Access denied' }, { status: 403 });
         }
+
 
         const versions = skill.versions || [];
 
@@ -115,28 +124,23 @@ export async function GET(
         const since14d = new Date(now - 14 * 24 * 3600 * 1000);
         const since7d = new Date(now - 7 * 24 * 3600 * 1000);
         let execs: any[] = [];
-        if (username) {
-            try {
-                execs = await prismaRaw.execution.findMany({
-                    where: {
-                        skill: skill.name,
-                        timestamp: { gte: since14d },
-                        user: username,
-                    },
-                    select: {
-                        id: true, taskId: true, timestamp: true, latency: true,
-                        agentName: true, agentId: true, skillVersion: true,
-                        query: true, finalResult: true,
-                        isAnswerCorrect: true, isSkillCorrect: true,
-                        failures: true,
-                    },
-                    orderBy: { timestamp: 'desc' },
-                    take: 800,
-                });
-            } catch (e) {
-                // Execution 表查询失败不致命，降级返回空集合（例如 OpenGauss 适配器尚未完整支持 prismaRaw.execution）。
-                console.warn('[Skill Versions] failed to load executions, falling back to empty:', (e as any)?.message);
-            }
+        try {
+            execs = await (analytics ?? prismaRaw.execution).findMany({
+                where: { skill: skill.name, timestamp: { gte: since14d } },
+                select: {
+                    id: true, taskId: true, timestamp: true, latency: true,
+                    agentName: true, agentId: true, skillVersion: true,
+                    query: true, finalResult: true,
+                    isAnswerCorrect: true, isSkillCorrect: true,
+                    failures: true,
+                },
+                orderBy: { timestamp: 'desc' },
+                take: 800,
+            });
+        } catch (e) {
+            if (analytics) throw e;
+            // Execution 表查询失败不致命，降级返回空集合（例如 OpenGauss 适配器尚未完整支持 prismaRaw.execution）。
+            console.warn('[Skill Versions] failed to load executions, falling back to empty:', (e as any)?.message);
         }
 
         const versionsList = versions.map((v: any) => {
@@ -205,8 +209,19 @@ export async function GET(
             };
         });
 
+        if (analytics) {
+            const outputs = await readCoreSkillOutputs(request, versionsList.flatMap((version: {executions: {id: string; taskId: string}[]}) => version.executions));
+            for (const version of versionsList) for (const execution of version.executions) {
+                const output = outputs.get(execution.id)!;
+                execution.agentId = output.agentId;
+                execution.output = output.finalResult;
+            }
+            await analytics.validate();
+        }
         return NextResponse.json(versionsList);
     } catch (e: any) {
-        return NextResponse.json({ error: e.message }, { status: 500 });
+        return analyticsFailure(e);
     }
+
+  },["read"]);
 }

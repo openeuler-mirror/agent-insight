@@ -1,3 +1,5 @@
+import { readWebAccount, rehashWebPassword } from '@/lib/storage-core/web-accounts';
+import {withCoreControlRequest} from '@/lib/storage-core/control-context';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -23,7 +25,7 @@ import {
   syncLocalUserExternalAccount,
 } from '@/lib/auth/local-user';
 import { isAdminUser } from '@/lib/auth/admin';
-import { verifyPassword } from '@/lib/auth/password';
+import { verifyPassword, hashCorePassword } from '@/lib/auth/password';
 import { createPasswordSetupToken, passwordVersionOf } from '@/lib/auth/password-setup-token';
 import {
   checkLoginRateLimit,
@@ -118,10 +120,8 @@ export async function POST(request: Request) {
         );
       }
 
-      const refreshedUser = await syncLocalUserExternalAccount(
-        user,
-        externalAccount || undefined,
-      );
+      const refresh=()=>syncLocalUserExternalAccount(user,externalAccount||undefined);
+      const refreshedUser = (await withCoreControlRequest(request,refresh));
       return NextResponse.json({
         username: refreshedUser.username,
         apiKey: refreshedUser.apiKey,
@@ -154,7 +154,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = await db.findUserByUsername(username);
+    let user = await readWebAccount(username);
     if (!user || user.disabledAt) {
       recordLoginFailure(rateLimitKey);
       return invalidCredentials();
@@ -163,7 +163,7 @@ export async function POST(request: Request) {
     // 存量浏览器会话或 Agent 凭据可凭既有 API Key 恢复身份，但改密前仍只发改密凭据。
     const presentedApiKey = request.headers.get('x-witty-api-key')?.trim() || '';
     if (presentedApiKey) {
-      if (presentedApiKey !== user.apiKey) {
+      if ((await db.findUserByApiKey(presentedApiKey))?.username !== user.username) {
         recordLoginFailure(rateLimitKey);
         return invalidCredentials();
       }
@@ -180,6 +180,14 @@ export async function POST(request: Request) {
       return invalidCredentials();
     }
 
+    if (user.passwordHash.startsWith('scrypt$')) {
+      try {
+        user = await rehashWebPassword(user, await hashCorePassword(password));
+      } catch (error) {
+        if ((error as {status?: number}).status === 409) return invalidCredentials();
+        throw error;
+      }
+    }
     clearLoginFailures(rateLimitKey);
     return user.mustChangePassword
       ? pendingPasswordResponse(user)

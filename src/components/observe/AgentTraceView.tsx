@@ -16,6 +16,7 @@
 
 'use client';
 
+import { ScrollContinuation } from './ScrollContinuation';
 import { buildCollaborationTraceTree, collaborationSource, sameCollaborationSource } from '@/lib/collaboration/display-tree';
 import { resolveTraceStepSelection } from '@/lib/engine/experiment/conversation-anchors';
 import { selectedParentAgent, selectedChildAgents, type TraceRelations, type ChildAgentReference, type ParentAgentReference } from '@/lib/trace/parent-agent';
@@ -38,7 +39,7 @@ import { useTheme } from '@/lib/client/theme-context';
 import type { LangfuseTraceNode } from '@/lib/ingest/otel/adapters/langfuse-trace';
 import { SkillLink } from '@/components/skills/SkillLink';
 import { useAuth } from '@/lib/auth/auth-context';
-import { apiFetch } from '@/lib/client/api';
+import { apiFetch, apiFetch as fetch } from '@/lib/client/api';
 import { useLocale } from '@/lib/client/locale-context';
 import {
     resolveEventRenderCount,
@@ -643,6 +644,9 @@ const defaultCtx: TraceCtxValue = {
 const TraceCtx = React.createContext<TraceCtxValue>(defaultCtx);
 
 export interface AgentTraceViewProps {
+    loadMoreSpans?: () => void;
+    loadingMoreSpans?: boolean;
+    moreSpansError?: string;
     traceRelations?: TraceRelations;
     parentAgent?: ParentAgentReference | null;
     interactions: RawInteraction[];
@@ -656,7 +660,7 @@ export interface AgentTraceViewProps {
     /** 按 interaction index 读取完整原文；未提供时保持旧的一次性完整数据行为。 */
     loadInteraction?: (index: number) => Promise<RawInteraction>;
     /** 搜索或 Prompt/Timeline 需要完整上下文时按需读取全部 interactions。 */
-    loadAllInteractions?: () => Promise<RawInteraction[]>;
+    loadAllInteractions?: () => Promise<{ interactions: RawInteraction[]; langfuseTraceNodes?: LangfuseTraceNode[] }>;
     /**
      * 点击 sub-agent 节点旁的跳转按钮触发。
      * sessionId 即 sub-agent 的 sessionID，等同于 Execution.taskId。
@@ -676,6 +680,7 @@ export interface AgentTraceViewProps {
 }
 
 export default function AgentTraceView({
+    loadMoreSpans, loadingMoreSpans, moreSpansError,
     interactions: sourceInteractions,
     framework,
     langfuseTraceNodes,
@@ -751,9 +756,8 @@ export default function AgentTraceView({
     }, [interactions, langfuseProjection, loadInteraction]);
 
     const ensureAllInteractionsLoaded = React.useCallback(async () => {
-        if (langfuseProjection) return langfuseProjection.interactions;
-        if (!loadAllInteractions) return interactions;
-        if (!interactions.some(item => (item as RawInteraction & { _payloadDeferred?: boolean })._payloadDeferred)) {
+        if (langfuseProjection && !loadMoreSpans) return langfuseProjection.interactions;
+        if (!loadAllInteractions || (!langfuseProjection && !interactions.some(item => (item as RawInteraction & { _payloadDeferred?: boolean })._payloadDeferred))) {
             return interactions;
         }
         if (!fullLoadPromiseRef.current) {
@@ -761,7 +765,11 @@ export default function AgentTraceView({
             const requestedSource = sourceInteractionsRef.current;
             setFullInteractionLoadError(null);
             const promise: Promise<RawInteraction[]> = loadAllInteractions()
-                .then(loaded => {
+                .then(({ interactions: loaded, langfuseTraceNodes: loadedNodes }) => {
+                    if (langfuseProjection && loadedNodes?.length && previousTraceIdentityRef.current === requestedTraceId
+                        && sourceInteractionsRef.current === requestedSource) {
+                        return buildLangfuseAgentTrace(loadedNodes, rootSessionId)?.interactions ?? loaded;
+                    }
                     if (previousTraceIdentityRef.current === requestedTraceId && sourceInteractionsRef.current === requestedSource
                         && loaded.length === requestedSource.length
                         && loaded.every((item, index) => item._payloadVersion && item._payloadVersion === requestedSource[index]._payloadVersion)) {
@@ -784,7 +792,7 @@ export default function AgentTraceView({
             fullLoadPromiseRef.current = promise;
         }
         return fullLoadPromiseRef.current;
-    }, [interactions, langfuseProjection, loadAllInteractions]);
+    }, [interactions, langfuseProjection, loadMoreSpans, loadAllInteractions, rootSessionId]);
 
     const displayInteractions = langfuseProjection?.interactions || interactions;
     const tree = useMemo(() => {
@@ -1447,6 +1455,7 @@ export default function AgentTraceView({
                             isLast={true}
                             prefixBits={[]}
                         />
+                        {loadMoreSpans && <ScrollContinuation network onMore={() => { spanViewportRef.current?.pauseFollowing(); loadMoreSpans(); }} busy={loadingMoreSpans} error={moreSpansError} count={langfuseTraceNodes?.length || sourceInteractions.length} />}
                     </TraceSpanViewport>
                 </div>
 
@@ -1903,7 +1912,8 @@ function UnifiedSpanTree({
                         depth === 0 ? [] : [...prefixBits, !isLast],
                     ))}
                     {hiddenEventCount > 0 && (
-                        <div className="flex items-center py-1 pl-2">
+                        <div data-trace-hidden-events className="flex items-center py-1 pl-2">
+                            <ScrollContinuation onMore={() => setEventRenderLimit(count => count + TRACE_EVENT_RENDER_BATCH)} count={renderedEventCount} />
                             <Button
                                 variant="ghost"
                                 size="sm"
@@ -1911,8 +1921,8 @@ function UnifiedSpanTree({
                                 onClick={() => setEventRenderLimit(count => count + TRACE_EVENT_RENDER_BATCH)}
                             >
                                 {locale === 'zh'
-                                    ? `继续加载更多调用（已显示 ${renderedEventCount}/${eventTree.length}）`
-                                    : `Show more calls (${renderedEventCount}/${eventTree.length})`}
+                                    ? '继续加载更多调用'
+                                    : 'Show more calls'}
                             </Button>
                         </div>
                     )}

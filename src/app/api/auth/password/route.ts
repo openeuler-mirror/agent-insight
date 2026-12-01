@@ -15,11 +15,11 @@
  */
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/storage/prisma';
+import { readWebAccount, writeWebPassword } from '@/lib/storage-core/web-accounts';
 import { resolveUser } from '@/lib/auth/auth';
 import { isAdminUser } from '@/lib/auth/admin';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
-import { hashPassword, validatePasswordPolicy, verifyPassword } from '@/lib/auth/password';
+import { hashCorePassword, validatePasswordPolicy, verifyPassword } from '@/lib/auth/password';
 import { passwordVersionOf, verifyPasswordSetupToken } from '@/lib/auth/password-setup-token';
 
 export async function POST(request: Request) {
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
 
-    const user = await db.findUserByUsername(username);
+    const user = await readWebAccount(username);
     if (!user || user.disabledAt) {
         return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
@@ -77,11 +77,14 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: policyError }, { status: 400 });
     }
 
-    await db.updateUserPassword(username, {
-        passwordHash: await hashPassword(newPassword),
-        passwordUpdatedAt: new Date(),
-        mustChangePassword: false,
-    });
+    try {
+        await writeWebPassword('password-setup', user, await hashCorePassword(newPassword), false, undefined, !!setup);
+    } catch (error) {
+        if ((error as {status?: number}).status === 409) {
+            return NextResponse.json({error: 'Password changed, please sign in again'}, {status: 409});
+        }
+        throw error;
+    }
 
     // 只有改密凭据路径需要把正式 API Key 交给浏览器；既有 Key 路径本来就有 Key。
     return NextResponse.json(
