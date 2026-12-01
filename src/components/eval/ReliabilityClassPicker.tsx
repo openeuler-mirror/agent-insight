@@ -26,7 +26,7 @@ export const CLASS_COPY: Partial<Record<string, { label: string; description: st
     example: 'Agent 调用搜索工具，收到的不是搜索结果，而是"服务暂时不可用，请重试或换个方法"。',
   },
   STRUCT: {
-    label: 'API 返回格式变化', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。',
+    label: '工具返回格式变化', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。',
     example: '工具读到的文件内容 foo 变成了 "1 | foo"——内容没变，只是前面多了行号。',
   },
 };
