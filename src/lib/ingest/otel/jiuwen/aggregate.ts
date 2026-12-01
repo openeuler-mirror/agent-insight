@@ -50,6 +50,11 @@ export type JiuwenSpan = {
   endNs: number;
 };
 
+type JiuwenAggregationOptions = {
+  user?: string;
+  owner?: { workspace: string; principal: string };
+};
+
 function nanoToNumber(v: any): number {
   if (v == null) return 0;
   try {
@@ -307,7 +312,7 @@ function singleAgentName(spans: JiuwenSpan[]): string {
   return JIUWEN_FRAMEWORK;
 }
 
-function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, user?: string): ExecutionRecord {
+function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, { user, owner }: JiuwenAggregationOptions): ExecutionRecord {
   const inference = spans.filter(isJiuwenInference);
   const toolSpans = spans.filter(isJiuwenTool);
   const key = (span: JiuwenSpan) => `${span.traceId ?? ''}:${span.spanId ?? ''}`;
@@ -402,10 +407,11 @@ function transformSemantic(spans: JiuwenSpan[], taskId: string, query: string, u
       if (sessions.has(ref.session)) sharedSessions.add(ref.session);
       sessions.add(ref.session);
     }
+    const ownerKey = owner ? [owner.workspace, owner.principal] : user ?? '';
     for (const id of parentAgents.keys()) {
       const ref = identities.get(id)!;
       if (!ref.session || sharedSessions.has(ref.session)) {
-        const digest = createHash('sha256').update(JSON.stringify([user ?? '', taskId, id])).digest('hex');
+        const digest = createHash('sha256').update(JSON.stringify([ownerKey, taskId, id])).digest('hex');
         teamSessions.set(id, 'jiuwen-sub-' + digest);
       }
     }
@@ -796,7 +802,7 @@ function record(p: {
  * Build an ExecutionRecord from a decoded OTLP traces body emitted by jiuwen.
  * Returns null if no usable spans.
  */
-export function aggregateJiuwenOtlp(body: any, opts: { user?: string } = {}): ExecutionRecord | null {
+export function aggregateJiuwenOtlp(body: any, opts: JiuwenAggregationOptions = {}): ExecutionRecord | null {
   return aggregateJiuwenOtlpFromSpans(collectJiuwenSpans(body), opts);
 }
 
@@ -818,7 +824,7 @@ function endedTeamRootSpan(spans: JiuwenSpan[]): JiuwenSpan | undefined {
 
 /** Same as aggregateJiuwenOtlp but from an already-collected (and possibly
  *  spool-accumulated across OTLP batches) span list. */
-export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: { user?: string } = {}): ExecutionRecord | null {
+export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: JiuwenAggregationOptions = {}): ExecutionRecord | null {
   const unique = new Map<string, JiuwenSpan>();
   for (const [i, span] of spansIn.entries()) unique.set(span.spanId ? `${span.traceId ?? ''}:${span.spanId}` : `anonymous:${i}`, span);
   const semantic = spansIn.some(isSemanticJiuwenSpan);
@@ -838,7 +844,7 @@ export function aggregateJiuwenOtlpFromSpans(spansIn: JiuwenSpan[], opts: { user
   const traceTaskId = `jiuwen-${spans[0].traceId ?? 'run'}`;
   const taskId = (hasTeam || (!semantic && hasTaskTool)) ? (sessionId(spans) || traceTaskId) : traceTaskId;
 
-  const rec = semantic ? transformSemantic(spans, taskId, query, user) : hasTeam
+  const rec = semantic ? transformSemantic(spans, taskId, query, opts) : hasTeam
     ? transformTeam(spans, taskId, query, user)
     : hasTaskTool
       ? transformTask(spans, taskId, query, user)

@@ -205,6 +205,19 @@ test('an existing dedicated member session remains navigable and generated membe
         second.find(node => node.agentName === 'expert-b')!.sessionId);
 });
 
+test('replaying one team trace uses the durable collector owner across username changes', () => {
+    const rows = cluster();
+    function sessions(user: string, workspace: string, principal: string) {
+        const record = aggregateJiuwenOtlpFromSpans(rows, { user, owner: { workspace, principal } })!;
+        assert.equal(record.user, user);
+        return buildAgentCallTree(record.interactions)!.children.map(node => node.sessionId);
+    }
+    const original = sessions('user', 'workspace-a', 'principal-a');
+    assert.deepEqual(sessions('renamed', 'workspace-a', 'principal-a'), original);
+    assert.notDeepEqual(sessions('user', 'workspace-b', 'principal-a'), original);
+    assert.notDeepEqual(sessions('user', 'workspace-a', 'principal-b'), original);
+});
+
 test('an explicit parent container without a dispatch preserves all member events in both trace views', () => {
     const rows = cluster();
     rows.push({ spanId: 'missing-team-root', name: 'team.run', traceId: 'team-trace',

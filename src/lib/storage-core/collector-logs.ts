@@ -43,7 +43,7 @@ async function consume(identity:CoreCollectorIdentity,work:Row){
  const renew=setInterval(()=>{void rpc('renew').catch(error=>{lost=error;});},10000);renew.unref();
  try{
   if(!work.session_id||work.session_id==='unknown'){await rpc('retry');return;}
-  const jiuwen=work.channel==='jiuwen';const jiuwenRecords=jiuwen?aggregateJiuwenWork(work.events,identity.username):null;
+  const jiuwen=work.channel==='jiuwen';const jiuwenRecords=jiuwen?aggregateJiuwenWork(work.events,identity):null;
   const result=jiuwen?{disposition:jiuwenRecords!.records.length?'persisted':'retry-later',record:jiuwenRecords!.records[0]??null}:work.channel==='claude'?aggregateClaudeOtelSession(work.session_id,work.events):work.channel==='codeagent'?aggregateCodeAgentOtelSession(work.session_id,work.events):work.channel==='harness'?aggregateDeepSeekHarnessOtelSession(work.session_id,work.events):aggregateOtelTraceSession(work.session_id,undefined,work.events);
   if(lost)throw lost;
   if(result.disposition==='retry-later'){await rpc('retry');return;}
@@ -71,10 +71,11 @@ export function kickCoreCollectorLogs(identity?:CoreCollectorIdentity){const cur
 export const startCoreCollectorLogs=()=>kickCoreCollectorLogs();
 export function stopCoreCollectorLogs(){for(const current of states.values()){if(current.timer)clearInterval(current.timer);current.timer=undefined;current.identities.clear();}}
 
-function aggregateJiuwenWork(spans:JiuwenSpan[],user:string){
+function aggregateJiuwenWork(spans:JiuwenSpan[],identity:CoreCollectorIdentity){
  const multi=spans.some(isMultiTraceSpan);const groups=new Map<string,JiuwenSpan[]>();
  for(const span of spans){const key=multi?'stitched':traceKeyFor(span);const rows=groups.get(key)||[];rows.push(span);groups.set(key,rows);}
- const records=[...groups.values()].map(rows=>aggregateJiuwenOtlpFromSpans(rows,{user})).filter((row):row is NonNullable<typeof row>=>row!==null);
+ const owner={workspace:identity.workspace,principal:identity.principal};
+ const records=[...groups.values()].map(rows=>aggregateJiuwenOtlpFromSpans(rows,{user:identity.username,owner})).filter((row):row is NonNullable<typeof row>=>row!==null);
  const retired=multi&&records.length?[...new Set(spans.map(span=>'jiuwen-'+traceKeyFor(span)))].filter(task=>!records.some(record=>record.task_id===task)):[];
  return {records,retired};
 }
