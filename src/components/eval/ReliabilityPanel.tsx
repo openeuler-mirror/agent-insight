@@ -120,30 +120,26 @@ function MetricTable({ dimension }: { dimension: DimensionSummary }) {
   );
 }
 
-/**
- * 鲁棒性按扰动大类看结果。每种扰动在每道题上只跑 1 次，用"受没受影响"表达，不用百分比；分数在悬浮提示里。
- */
+/** 鲁棒性按扰动大类看分数：这一类扰动下还能保住多少正确率；运行出现异常的扰动单独写明。 */
 function ClassTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
   return (
     <table aria-label="各扰动类型结果" style={table}>
-      <thead><tr><th style={head}>扰动类型</th><th style={head}>结果</th><th style={head}>是什么</th></tr></thead>
+      <thead><tr><th style={head}>扰动类型</th><th style={head}>鲁棒性</th><th style={head}>是什么</th></tr></thead>
       <tbody>
         {dimension.metrics.map((metric: MetricSummary) => {
           const rows = summary.conditions.filter(row => row.class === metric.name);
-          const compared = rows.filter(row => row.ratio !== null);
-          const unaffected = compared.filter(row => row.ratio! >= 1).length;
+          const abnormal = rows.filter(row => row.counted === 0 && row.slots > row.excluded.pending).length;
           const copy = CLASS_COPY[metric.name];
           return (
-            <tr key={metric.name} title={`${metric.name}：${metric.help}${metric.value === null ? '' : '\n分数 ' + pct(metric.value)}`}>
+            <tr key={metric.name} title={`${metric.name}：${metric.help}`}>
               <td style={{ ...cell, whiteSpace: 'nowrap' }}>{classLabel(metric.name)}</td>
               <td style={{ ...cell, fontWeight: 600 }}>
-                {!compared.length ? <span style={{ fontWeight: 400, ...muted }}>没有可比较的结果</span>
-                  : unaffected === compared.length ? `${compared.length > 1 ? '都' : ''}没受影响`
-                    : unaffected === 0 ? `${compared.length > 1 ? '都' : ''}受影响`
-                      : `${unaffected} / ${compared.length} 种没受影响`}
-                <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, ...muted }}>
-                  {rows.length} 种扰动，{compared.length} 种有可比较的结果
-                </span>
+                {metric.value === null ? <span style={{ fontWeight: 400, ...muted }}>暂无</span> : pct(metric.value)}
+                {abnormal > 0 && (
+                  <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, ...muted }}>
+                    {abnormal === rows.length ? `${rows.length} 种扰动的运行都出现异常` : `${rows.length} 种扰动中 ${abnormal} 种运行出现异常`}
+                  </span>
+                )}
               </td>
               <td style={{ ...cell, ...secondary }}>
                 {copy ? <>
@@ -170,7 +166,8 @@ function ConditionRow({ row }: { row: ConditionSummary }) {
       <td style={cell}><Answered correct={row.countedCorrect} total={row.counted} /></td>
       <td style={{ ...cell, ...secondary }}>
         {row.ratio !== null ? impact(row.ratio)
-          : row.counted === 0 ? `没算进去：${reasons.map(key => EXCLUSION_LABELS[key]).join('、') || '没有结果'}`
+          : row.counted === 0 ? (reasons.length === 1 && reasons[0] === 'pending' ? EXCLUSION_LABELS.pending
+            : `运行异常：${reasons.filter(key => key !== 'pending').map(key => EXCLUSION_LABELS[key]).join('、') || '没有结果'}`)
             : row.reason}
       </td>
     </tr>
@@ -184,7 +181,7 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
       <div style={caption}>每种扰动的结果</div>
       <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>
         每种扰动在每道题上只跑 1 次，直接看扰动后有没有答对、和基准运行比有没有受影响。
-        只有确认扰动送到了模型的运行才算进去。
+        运行出现异常的扰动（例如模型没读到改动）会写明原因，不影响鲁棒性分数。
       </div>
       <div style={{ fontSize: 12.5, marginBottom: 4 }}>基准运行（不加扰动）：<Answered correct={normal.correct} total={normal.total} /></div>
       <div className="overflow-x-auto">

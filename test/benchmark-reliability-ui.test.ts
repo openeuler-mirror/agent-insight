@@ -114,11 +114,15 @@ test('the result panel shows every dimension; each item opens its own details', 
   // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
   const robustness = render('robustness')
   for (const part of ['aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', 'aria-label="各扰动类型结果"', '例如：Agent 调用搜索工具',
-    'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '没算进去：扰动没有施加', '受影响']) {
+    'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '运行异常：扰动没有施加', '2 种扰动中 1 种运行出现异常']) {
     assert.ok(robustness.includes(part), part)
   }
-  const tables = robustness.slice(robustness.indexOf('aria-label="各扰动类型结果"'))
-  assert.doesNotMatch(tables, /保持率|正确率|\d+\.\d%</)
+  // 大类给鲁棒性分数；小类写答对/答错，异常运行写明是什么异常，不说“没算进去”。
+  assert.match(robustness, /<th[^>]*>鲁棒性<\/th>/)
+  assert.match(robustness, /API 执行异常<\/td><td[^>]*>0\.0%/)
+  const conditions = robustness.slice(robustness.indexOf('aria-label="按条件明细"'))
+  assert.doesNotMatch(conditions, /保持率|正确率|\d+\.\d%</)
+  assert.doesNotMatch(robustness, /没算进去|算进去/)
   // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
   assert.doesNotMatch(robustness, /工具结果异常/)
 
