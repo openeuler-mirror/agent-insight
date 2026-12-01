@@ -60,7 +60,7 @@ test('the class picker starts with every class and keeps the last one selected',
   assert.match(both, /例如：Agent 调用搜索工具/)
   assert.match(both, /例如：工具读到的文件内容 foo 变成了/)
   assert.match(both, /aria-label="API 执行异常小类"/)
-  assert.match(both, /aria-label="工具结果换格式小类"/)
+  assert.match(both, /aria-label="API 返回格式变化小类"/)
   const one = picker(['FAULT'], { selectedSubtypes: { FAULT: ['tool-timeout'] } })
   assert.match(one, /disabled="" title="至少保留一类扰动" checked=""/)
   assert.match(one, /小类 · 已选 1/)
@@ -125,7 +125,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   for (const part of ['遇到「API 执行异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
     assert.ok(robustness[1].includes(part), part)
   }
-  assert.ok(!robustness[1].includes('工具结果换格式：'), '只介绍本次选中的扰动大类')
+  assert.ok(!robustness[1].includes('API 返回格式变化：'), '只介绍本次选中的扰动大类')
   assert.ok(view('overall')![1].includes('鲁棒性怎么测'), '总体视图说明鲁棒性的测法')
   assert.ok(view('consistency')![1].includes('答案稳定性'), '一致性详情列出指标')
   assert.ok(view('accuracy')![1].includes('aria-label="各条件正确率"'), '正确率详情按条件列出')
