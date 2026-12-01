@@ -217,12 +217,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
       style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, padding: 16,
         marginBottom: 14, display: 'grid', gap: 12 }}>
       <style>{SERIES_CSS}</style>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-        <h3 style={{ margin: 0, fontSize: 14 }}>可靠性</h3>
-        <span style={{ fontSize: 12, ...muted }} title={PERTURBATION_EXPLAIN}>
-          扰动：{summary.config.classes.map(classLabel).join('、')} · 每题正常 {summary.config.baselineRepeats} 次、每种扰动 {summary.config.perturbedRepeats} 次
-        </span>
-      </div>
+      <h3 style={{ margin: 0, fontSize: 14 }}>可靠性</h3>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'stretch' }}>
         <div role="tablist" aria-label="可靠性指标" aria-orientation="vertical"
           style={{ flex: '0 1 280px', minWidth: 0, display: 'grid', gap: 4, alignContent: 'start' }}>

@@ -95,6 +95,8 @@ test('the result panel shows every dimension and filters runs by condition', () 
     assert.ok(html.includes(text), text)
   }
   assert.doesNotMatch(html, /†|role="meter"|<details/)
+  // 标题行只有“可靠性”，不再列扰动类型和重复次数。
+  assert.doesNotMatch(html, /每题正常|扰动：/)
   assert.doesNotMatch(html, />OUTC<|>C·AGG</)
   // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
   assert.doesNotMatch(html, />STRUCT</)
