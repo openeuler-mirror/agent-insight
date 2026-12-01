@@ -129,6 +129,8 @@ test('the result panel shows every dimension; each item opens its own details', 
 
   const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
   assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)
+  // 可靠性区块在评估器分解上方。
+  assert.ok(detail.indexOf('<ReliabilityPanel summary') < detail.indexOf('{/* 评估器分解 */}'), '可靠性在评估器分解之前')
   assert.doesNotMatch(detail, /ReliabilityFilter|reliabilityFilter/)
 })
 

@@ -17,7 +17,7 @@
 'use client';
 import { DeleteExperimentButton, PendingExperimentCancellations, isCompletedExperimentCase } from './DeleteExperimentButton';
 
-// 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 评估器分解（单色条 + N/M 计入）
+// 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 可靠性（仅可靠性评测）→ 评估器分解（单色条 + N/M 计入）
 // → Case 明细表 → 实验级评论。
 // 聚合口径统一走 src/lib/engine/experiment/detail-agg.ts（有分才入均分，分 = humanScore ?? score）。
 import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
@@ -644,6 +644,11 @@ export function ExperimentDetail({
               </div>
             </div>
 
+            {/* 可靠性评测：放在评估器分解上方 */}
+            {detail.reliability && (
+              <ReliabilityPanel summary={detail.reliability} />
+            )}
+
             {/* 评估器分解 */}
             {breakdown.length > 0 && (
               <div style={{ ...CARD, marginBottom: 14 }}>
@@ -722,10 +727,6 @@ export function ExperimentDetail({
 
             {detail.baselineTrend && (
               <ExperimentBaselineTrend key={detail.id} trend={detail.baselineTrend} />
-            )}
-
-            {detail.reliability && (
-              <ReliabilityPanel summary={detail.reliability} />
             )}
 
             {/* Case 明细表 */}
