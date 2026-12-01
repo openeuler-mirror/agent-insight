@@ -40,7 +40,7 @@
 
 ![链路追踪列表示例，点击记录行进入详情](images/trace-list-locate.png)
 
-列表顶部指标卡、筛选区与表格字段的完整说明，见[链路追踪操作指南](../../how-to/observability/view-traces.md#列表页总览)。
+列表顶部指标卡、筛选区与表格字段的完整说明，见[链路追踪操作指南](../how-to/observability/view-traces.md#列表页总览)。
 
 ### 步骤 3：查看用量、耗时和交互【平台看板】
 
@@ -71,5 +71,5 @@
 
 ## 二、延伸阅读
 
-- [链路追踪操作指南](../../how-to/observability/view-traces.md)——列表筛选、详情页与时间轴的完整说明
+- [链路追踪操作指南](../how-to/observability/view-traces.md)——列表筛选、详情页与时间轴的完整说明
 
