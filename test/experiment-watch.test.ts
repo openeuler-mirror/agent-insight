@@ -100,7 +100,7 @@ async function enterpriseClient(t: TestContext, agent: string, name?: string) {
     clientId, user: 'alice', name: 'offline fixture', status: 'offline', lastSeenAt: new Date(0), capabilitiesJson: capabilities(name),
   } });
   t.after(async () => { await prisma.reliabilityClient.deleteMany({ where: { clientId } }); });
-  return { setName: (value: string) => prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: capabilities(value) } }) };
+  return { setName: (value: string) => prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: capabilities(value), lastSeenAt: new Date() } }) };
 }
 
 test('watch: 企业执行 ID 按离线目录名称匹配，保留框架、用户、主 Agent 与完成时间条件', async (t) => {
@@ -123,7 +123,7 @@ test('watch: 企业执行 ID 按离线目录名称匹配，保留框架、用户
   assert.equal((await prisma.experiment.findUnique({ where: { id: exp.id } })).agentName, agent);
 });
 
-test('watch: 缺失或冲突映射不创建 Case，能力更新后恢复且重复错误不刷日志', async (t) => {
+test('watch: 缺失名称只提示一次，有可用名称后即使离线客户端报了其他名称也能追加', async (t) => {
   const agent = `jiuwen-ee-${'e'.repeat(32)}`;
   const client = await enterpriseClient(t, agent);
   await experiment({ agentName: agent });
@@ -137,7 +137,8 @@ test('watch: 缺失或冲突映射不创建 Case，能力更新后恢复且重�
   await client.setName('actual-name');
   const conflicting = await enterpriseClient(t, agent, 'other-name');
   await watcher.scan();
-  assert.equal(await prisma.experimentCase.count(), 0);
+  await watcher.waitForIdle();
+  assert.equal(await prisma.experimentCase.count(), 1);
   await conflicting.setName('actual-name');
   await watcher.scan();
   await watcher.waitForIdle();

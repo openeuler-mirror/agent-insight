@@ -25,11 +25,11 @@ changefreq: "monthly"
 
 `GET /api/experiments/agents` 保留企业候选的 `jiuwen-ee-<hash>` 标识及独立执行目标，按映射名称统计历史主 Trace 数量。同一候选的多个客户端不会重复累加数量。
 
-`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。映射缺失或冲突时，对比实验详情仍返回 `200` 和已保存的配对、输出与分数，`pairing.mappingWarning` 给出原因。创建、复用和重扫仍需有效映射。
+`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，叠加 `framework=jiuwenswarm` 及原有用户、主 Agent、时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。映射缺失时，对比实验详情仍返回 `200` 和已保存的配对、输出与分数，`pairing.mappingWarning` 给出原因。创建、复用和重扫仍需有效映射。
 
 `traceAgentName` 是可选能力元数据，来源于 Manager 授权目录 `agent_name`，不从显示标签拆取。名称去除首尾空白后须为 1～128 个 Unicode 码点且不含控制字符，非法值视为缺失；按现有采集规范将 `default` 哨兵转为 `jiuwenswarm`。不改写 `Execution.agentName` 或实验执行 ID。
 
-映射缺失返回 `409` 与 `{ error, code: "JIUWEN_TRACE_AGENT_NAME_MISSING" }`；同一企业 ID 存在多个不同有效名称时返回 `409` 与 `JIUWEN_TRACE_AGENT_NAME_CONFLICT`。界面展示原因，监听跳过本轮并在能力更新后重试，不扩大查询范围。同一用户、框架、名称下的 Trace 共享候选范围；当前元数据不提供实例或群组隔离，也不冻结改名、目录删除或解绑后的历史映射。
+同一企业 ID 有多个有效名称时，优先采用在线客户端的名称。多台在线时按客户端记录 ID 升序取第一台，避免因心跳先后切换名称。没有在线客户端时，采用最近联系过且有映射的客户端。Trace 列表、追加、配对和监听自动使用该名称。映射缺失返回 `409` 与 `{ error, code: "JIUWEN_TRACE_AGENT_NAME_MISSING" }`，监听等待能力更新后重试。同一用户、框架、名称下的 Trace 共享候选范围；当前元数据不提供实例或群组隔离，也不冻结改名、目录删除或解绑后的历史映射。
 
 ## 创建普通单组实验
 
@@ -60,7 +60,7 @@ Benchmark 数据集分支使用其绑定、Case 选择和执行配置，成功�
 
 固定数据集版本的实验仅能追加该版本已有 Case；同输入多题须显式选择 Case，重复 Trace 不覆盖原答案、规则或结果。显式 `referenceOverride` 记录本次最终答案覆盖及原版本来源，不能改变冻结逐轮规则。版本接口及草稿 CAS 约束见 [资产版本契约](../platform/api-and-contracts.md#sqlite-评测资产版本与逐轮-case)。
 
-Jiuwen 企业 Agent 手动追加和监听追加都会在写入前核对当前目录映射。映射缺失或冲突时，手动追加返回上述 `409` 错误码，监听保留该 Trace 供下一轮重试。映射有效时，Trace 仍须属于 JiuwenSwarm 并符合实验冻结的平台与数据集 Case。
+Jiuwen 企业 Agent 手动追加和监听追加都会在写入前核对当前目录映射。映射缺失时，手动追加返回上述 `409` 错误码，监听保留该 Trace 供下一轮重试。映射有效时，Trace 仍须属于 JiuwenSwarm 并符合实验冻结的平台与数据集 Case。
 
 ## 启动与终态
 

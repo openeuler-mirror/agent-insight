@@ -157,13 +157,13 @@ test('enterprise Trace queries map gen_ai.agent.name while preserving execution 
   assert.equal(tagged.items[0].id, `${user}-one`);
 });
 
-test('enterprise mappings work offline, reject missing/conflicting metadata and do not guess from labels', async () => {
+test('enterprise mappings work offline and silently prefer a stable online client when names differ', async () => {
   const user = `enterprise-errors-${RUN_ID}`;
   await ensureTestApiUsers(user);
   const agent = `jiuwen-ee-${'c'.repeat(32)}`;
   const clientId = `${user}-client`;
   await prisma.execution.create({ data: { user, framework: 'jiuwenswarm', agentName: 'actual-name', query: 'eligible' } });
-  await prisma.reliabilityClient.create({ data: { user, clientId, name: 'offline fixture', status: 'offline', lastSeenAt: new Date(0),
+  await prisma.reliabilityClient.create({ data: { id: `${user}-a`, user, clientId, name: 'offline fixture', status: 'offline', lastSeenAt: new Date(0),
     capabilitiesJson: enterpriseCapabilities([{ id: agent }], false) } });
   const query = () => listExperimentTraces(testRequest(`http://localhost/api/experiments/traces?user=${user}&agent=${agent}`, user));
   let response = await query();
@@ -175,13 +175,20 @@ test('enterprise mappings work offline, reject missing/conflicting metadata and 
   response = await query();
   assert.equal(response.status, 200);
   assert.equal((await response.json()).total, 1);
-  await prisma.reliabilityClient.create({ data: { user, clientId: `${clientId}-conflict`, name: 'conflict fixture', status: 'offline', lastSeenAt: new Date(0),
+  await prisma.reliabilityClient.update({ where: { clientId }, data: { status: 'online', lastSeenAt: new Date(Date.now() - 1000) } });
+  await prisma.reliabilityClient.create({ data: { id: `${user}-b`, user, clientId: `${clientId}-conflict`, name: 'conflict fixture', status: 'degraded', lastSeenAt: new Date(),
     capabilitiesJson: enterpriseCapabilities([{ id: agent, traceAgentName: 'different-name' }], false) } });
+  await prisma.execution.create({ data: { user, framework: 'jiuwenswarm', agentName: 'different-name', query: 'stale' } });
   response = await query();
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
+  assert.equal(response.status, 200);
+  const matched = await response.json();
+  assert.equal(matched.mappingWarning, undefined);
+  assert.deepEqual(matched.items.map((item: { query: string }) => item.query), ['eligible']);
+  await prisma.reliabilityClient.update({ where: { clientId: `${clientId}-conflict` }, data: { status: 'online', lastSeenAt: new Date() } });
+  const bothOnline = await (await query()).json();
+  assert.deepEqual(bothOnline.items.map((item: { query: string }) => item.query), ['eligible']);
   await prisma.reliabilityClient.update({ where: { clientId: `${clientId}-conflict` }, data: { unboundAt: new Date() } });
-  assert.equal((await query()).status, 200);
+  assert.equal((await (await query()).json()).mappingWarning, undefined);
   await prisma.reliabilityClient.update({ where: { clientId }, data: {
     capabilitiesJson: enterpriseCapabilities([{ id: agent, traceAgentName: 'default' }], false),
   } });
@@ -218,17 +225,21 @@ test('an online JiuwenSwarm target hides trace-only collector names from the new
   assert.equal(body.agents.find((agent: { name: string }) => agent.name === 'main_agent').traces, 1);
 });
 
-test('enterprise lookup checks later catalog pages for conflicts', async () => {
+test('enterprise lookup picks the most recently seen offline client across catalog pages', async () => {
   const user = `catalog-pages-${RUN_ID}`;
   await ensureTestApiUsers(user);
   const agent = `jiuwen-ee-${'f'.repeat(32)}`;
   const rows = Array.from({ length: 101 }, (_, index) => ({
     id: `${user}-${String(index).padStart(3, '0')}`, clientId: `${user}-${index}`,
-    user, name: 'offline', lastSeenAt: new Date(0),
+    user, name: 'offline', lastSeenAt: new Date(index),
     capabilitiesJson: enterpriseCapabilities([{ id: agent, traceAgentName: index === 100 ? 'conflict' : 'template' }]),
   }));
   await prisma.reliabilityClient.createMany({ data: rows });
+  await prisma.execution.createMany({ data: ['template', 'conflict'].map(agentName => ({
+    user, framework: 'jiuwenswarm', agentName, query: agentName,
+  })) });
   const response = await listExperimentTraces(testRequest(`http://localhost/api/experiments/traces?agent=${agent}`, user));
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.deepEqual(data.items.map((item: { query: string }) => item.query), ['conflict']);
 });

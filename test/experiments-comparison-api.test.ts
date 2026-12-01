@@ -151,11 +151,11 @@ test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用�
   await prisma.reliabilityClient.create({ data: {
     user: TEST_USER, clientId: 'cmp-conflict', name: 'conflicting client', lastSeenAt: new Date(0), capabilitiesJson: catalog('another-name'),
   } });
-  for (const response of [await create(payload), await rescan(), await clone()]) {
-    assert.equal(response.status, 409);
-    assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
-  }
-  assert.equal(await count(), 2);
+  await prisma.reliabilityClient.update({ where: { clientId: 'cmp-enterprise' }, data: { lastSeenAt: new Date() } });
+  assert.equal((await create(payload)).status, 200);
+  assert.equal((await rescan()).status, 200);
+  assert.equal((await clone()).status, 201);
+  assert.equal(await count(), 4);
   assert.equal((await rescan(other)).status, 404);
   async function checkSavedDetail(warning?: RegExp) {
     const response = await detail();
@@ -166,8 +166,9 @@ test('企业 Agent 的对比实验在创建、复用、详情和重扫时使用�
     assert.equal(saved.pairing.items[0].b.actualOutput, 'qwen-answer');
     assert.equal(saved.pairing.items[0].a.scores.overall, 86);
     if (warning) assert.match(saved.pairing.mappingWarning, warning);
+    else assert.equal(saved.pairing.mappingWarning, undefined);
   }
-  await checkSavedDetail(/不一致/);
+  await checkSavedDetail();
   await prisma.reliabilityClient.updateMany({ where: { user: TEST_USER }, data: { unboundAt: new Date() } });
   await checkSavedDetail(/缺少/);
   await prisma.reliabilityClient.update({ where: { clientId: 'cmp-conflict' }, data: { unboundAt: null } });

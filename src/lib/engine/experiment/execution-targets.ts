@@ -64,10 +64,9 @@ export function isJiuwenEnterpriseAgent(agent: string): boolean {
 }
 
 export class ExperimentTraceAgentError extends Error {
-  constructor(readonly code: 'JIUWEN_TRACE_AGENT_NAME_MISSING' | 'JIUWEN_TRACE_AGENT_NAME_CONFLICT') {
-    super(code === 'JIUWEN_TRACE_AGENT_NAME_MISSING'
-      ? '缺少该 Agent 的 Trace 名称映射，请更新并重启 Insight 客户端，等待能力刷新后重试'
-      : '该 Agent 的 Trace 名称映射不一致，请刷新相关 Insight 客户端的能力后重试');
+  readonly code = 'JIUWEN_TRACE_AGENT_NAME_MISSING';
+  constructor() {
+    super('缺少该 Agent 的 Trace 名称映射，请更新并重启 Insight 客户端，等待能力刷新后重试');
     this.name = 'ExperimentTraceAgentError';
   }
 }
@@ -77,39 +76,42 @@ async function* enterpriseCatalogs(user: string | null, agent?: string) {
   const pageSize = 100;
   let afterId: string | undefined;
   for (;;) {
-    const clients: Array<{ id: string; capabilitiesJson: string }> = await prisma.reliabilityClient.findMany({
+    const clients: Array<{ id: string; capabilitiesJson: string; status: string; lastSeenAt: Date }> = await prisma.reliabilityClient.findMany({
       where: { user, unboundAt: null, capabilitiesJson: { contains: agent ?? 'jiuwen-ee-' },
         ...(afterId ? { id: { gt: afterId } } : {}) },
-      select: { id: true, capabilitiesJson: true },
+      select: { id: true, capabilitiesJson: true, status: true, lastSeenAt: true },
       orderBy: { id: 'asc' },
       take: pageSize,
     });
-    for (const client of clients) yield client.capabilitiesJson;
+    yield* clients;
     if (clients.length < pageSize) return;
     afterId = clients[clients.length - 1].id;
   }
 }
 
 export async function loadExperimentTraceAgentResolver(user: string | null, selectedAgent?: string): Promise<(agent: string) => ExperimentTraceAgent> {
-  const names = new Map<string, Set<string>>();
-  for await (const catalog of enterpriseCatalogs(user, selectedAgent)) {
-    for (const platform of parseCapabilities(catalog).platforms) {
+  const mappings = new Map<string, { name: string; priority: number }>();
+  for await (const client of enterpriseCatalogs(user, selectedAgent)) {
+    // 在线客户端按稳定的目录遍历顺序择一，避免每次心跳切换查询名称。
+    const priority = deriveStatus(client) === 'online' ? Infinity : client.lastSeenAt.getTime();
+    for (const platform of parseCapabilities(client.capabilitiesJson).platforms) {
       if (platform.id !== 'jiuwenswarm') continue;
       for (const entry of platform.agentCatalog || []) {
         if (selectedAgent && entry.id !== selectedAgent) continue;
         if (!isJiuwenEnterpriseAgent(entry.id) || !entry.traceAgentName) continue;
-        const agentNames = names.get(entry.id) || new Set<string>();
-        agentNames.add(entry.traceAgentName.toLowerCase() === 'default' ? 'jiuwenswarm' : entry.traceAgentName);
-        names.set(entry.id, agentNames);
+        const name = entry.traceAgentName.toLowerCase() === 'default' ? 'jiuwenswarm' : entry.traceAgentName;
+        const current = mappings.get(entry.id);
+        if (!current || priority > current.priority) {
+          mappings.set(entry.id, { name, priority });
+        }
       }
     }
   }
   return (agent) => {
     if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
-    const agentNames = names.get(agent);
-    if (!agentNames?.size) throw new ExperimentTraceAgentError('JIUWEN_TRACE_AGENT_NAME_MISSING');
-    if (agentNames.size !== 1) throw new ExperimentTraceAgentError('JIUWEN_TRACE_AGENT_NAME_CONFLICT');
-    return { agentName: [...agentNames][0], framework: 'jiuwenswarm' };
+    const mapping = mappings.get(agent);
+    if (!mapping) throw new ExperimentTraceAgentError();
+    return { agentName: mapping.name, framework: 'jiuwenswarm' };
   };
 }
 

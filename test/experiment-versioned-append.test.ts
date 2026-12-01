@@ -140,7 +140,7 @@ test('enterprise frozen append accepts listed mapped Traces and retains identity
   assert.equal(current.configSnapshotJson, exp.configSnapshotJson);
 });
 
-test('enterprise frozen append reports missing/conflicting mappings and recovers without weakening the frozen platform', async (t) => {
+test('enterprise frozen append requires a mapping and continues on conflicting names within the frozen platform', async (t) => {
   const { experiment: exp, clientId, traceName, capabilities, setName } = await enterpriseExperiment(t);
   const valid = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
   await setName();
@@ -148,18 +148,19 @@ test('enterprise frozen append reports missing/conflicting mappings and recovers
   assert.equal(response.status, 409);
   assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_MISSING');
   await setName(traceName);
+  await prisma.reliabilityClient.update({ where: { clientId }, data: { lastSeenAt: new Date() } });
   await prisma.reliabilityClient.create({ data: { clientId: `${clientId}-conflict`, user, name: 'conflicting fixture', status: 'offline', lastSeenAt: new Date(0), capabilitiesJson: capabilities('different name') } });
   response = await append(exp.id, [valid]);
-  assert.equal(response.status, 409);
-  assert.equal((await response.json()).code, 'JIUWEN_TRACE_AGENT_NAME_CONFLICT');
-  assert.equal((await rows(exp.id)).length, 0);
+  assert.equal(response.status, 200);
+  assert.equal((await rows(exp.id)).length, 1);
   await prisma.reliabilityClient.update({ where: { clientId: `${clientId}-conflict` }, data: { unboundAt: new Date() } });
   const snapshot = JSON.parse(exp.configSnapshotJson);
   snapshot.assetVersions.agent.businessId = JSON.stringify(['opencode', exp.agentName]);
   await prisma.experiment.update({ where: { id: exp.id }, data: { configSnapshotJson: JSON.stringify(snapshot) } });
-  assert.equal((await append(exp.id, [valid])).status, 422);
+  const another = await makeTrace('same input', { agent: traceName, platform: 'jiuwenswarm' });
+  assert.equal((await append(exp.id, [another])).status, 422);
   await prisma.experiment.update({ where: { id: exp.id }, data: { configSnapshotJson: exp.configSnapshotJson } });
-  assert.equal((await append(exp.id, [valid])).status, 200);
+  assert.equal((await append(exp.id, [another])).status, 200);
 });
 
 test('enterprise frozen watch handles an empty dataset-only experiment and preserves frozen answers and deduplication', async (t) => {
