@@ -23,7 +23,6 @@ test('enterprise catalog normalization whitelists metadata, targets use their ow
     const result = await listClientTraceGenerationAvailability('alice');
     assert.deepEqual(result.targets.map(t => [t.agent, t.agentLabel, t.models.map(m => m.id)]),
       [['ee-a', 'test1 · A', ['', 'model-a']], ['ee-b', 'test1 · B', ['', 'model-b']]]);
-    assert.equal(result.targets[0].traceAgentName, '授权 · 名称');
     assert.ok(result.diagnostics.some(d => d.message.includes('没有模型')));
   } finally { prisma.reliabilityClient.findMany = original; }
 });

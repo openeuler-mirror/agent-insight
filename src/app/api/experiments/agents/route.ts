@@ -1,5 +1,4 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
-import {withCoreExperimentMutationRoute,getCoreExperimentContext,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
+import {withCoreExperimentMutationRoute,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
 import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
@@ -29,8 +28,11 @@ import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-iden
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request):Promise<Response> {
-  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.compatibilityRoute)return withCoreExperimentMutationRoute(req,GET);
+export function GET(req: Request): Promise<Response> {
+  return withCoreExperimentMutationRoute(req, listAgents);
+}
+
+async function listAgents(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const { username } = await resolveUser(req, url.searchParams.get('user'));
@@ -204,7 +206,6 @@ export async function GET(req: Request):Promise<Response> {
             message: `${candidate.targets[0]?.agentLabel || candidate.name}：${error.message}` });
         }
       }
-
     }
 
     const hasRunnableJiuwen = Array.from(byName.values()).some((candidate) =>

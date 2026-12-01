@@ -31,7 +31,6 @@ export type ClientTraceGenerationTarget = {
   platform: string;
   agent: string;
   agentLabel: string;
-  traceAgentName?: string;
   models: Array<{ id: string; label: string }>;
   lastSeenAt: string;
   parameterDefinitions?: RuntimeDefinition[];
@@ -174,7 +173,6 @@ export async function listClientTraceGenerationAvailability(
           platform: platform.id,
           agent,
           agentLabel: entry?.label || agent,
-          ...(entry?.traceAgentName ? { traceAgentName: entry.traceAgentName } : {}),
           models: entry ? [{ id: '', label: '平台默认' }, ...entry.models.map(id => ({ id, label: id }))] : models,
           lastSeenAt: client.lastSeenAt.toISOString(),
           parameterDefinitions: definitionsForTarget(platform.parameterDefinitions || [], platform.id, agent),

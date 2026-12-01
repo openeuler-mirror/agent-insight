@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {withCoreExperiments} from '@/lib/storage-core/experiments';
 import {GET} from '@/app/api/experiments/traces/route';
 test('experiment Trace selection reads authorized new facts and retains the old page DTO and filters',async()=>{
@@ -63,7 +64,7 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  assert.equal(candidates.status,200);
  const payload = await candidates.json();
  assert.equal(payload.agents.find((item:{name:string})=>item.name===agent)?.traces,1);
- const cases = await withCoreExperiments(request,()=>initialEnterpriseComparisonCases(agent,groups),{fetcher});
+ const cases = await withCoreExperiments(request,()=>initialEnterpriseComparisonCases('example-experiment',agent,groups),{fetcher});
  assert.deepEqual(cases.map(row=>[row.groupId,row.executionId]),[['a','trace-m1'],['b','trace-m2']]);
  const {requireCoreExperimentContext,runWithCoreExperimentContext} = await import('@/lib/storage-core/experiments');
  const {createComparisonExperiment,rescanComparison} = await import('@/lib/engine/experiment/comparison-runner');
@@ -75,21 +76,24 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
    const context = requireCoreExperimentContext();
    return runWithCoreExperimentContext({...context,rpc:async(op,body={})=>{
      if(op==='lookup_operation')return {found:false};
-     if(op==='create'){writes.push(body.experiment as Record<string,unknown>);return {experiment:{id:'comparison'}};}
-     if(op==='read')return {revision:'1',experiment:{...writes[0],id:'comparison',status:'done'}};
+     if(op==='create'){const data=body.experiment as Record<string,unknown>;writes.push(data);return {experiment:{id:data.id}};}
+     if(op==='read')return {revision:'1',experiment:{...writes.find(item=>item.id===body.experiment_id),status:'done'}};
      throw new Error('Unexpected experiment operation '+op);
    }},action);
  },{fetcher});
- await run(create);
- await run(()=>cloneExperimentFromFrozenConfig({sourceExperimentId:'comparison',user:'alice'}));
+ const original = await run(create);
+ const clone = await run(()=>cloneExperimentFromFrozenConfig({sourceExperimentId:original.id,user:'alice'}));
+ assert.notEqual(clone.id, original.id);
  assert.equal(writes.length,2);
  for(const saved of writes){
    assert.equal(saved.agentName,agent);
-   const cases=saved.cases as Array<{executionId:string;groupId:string}>;
+   const cases=saved.cases as Array<{id:string;executionId:string;groupId:string;taskId:string}>;
    assert.deepEqual(cases.map(c=>c.executionId),['trace-m1','trace-m2']);
    assert.deepEqual(cases.map(c=>c.groupId),(saved.groups as Array<{id:string}>).map(g=>g.id));
+   for(const c of cases)assert.equal(c.id,'comparison-'+createHash('sha256').update(JSON.stringify([saved.id,c.groupId,c.taskId])).digest('hex').slice(0,40));
  }
- assert.equal((await run(()=>rescanComparison('comparison','alice'))).newPairsCount,0);
+ assert.equal((await run(()=>rescanComparison(original.id,'alice'))).newPairsCount,0);
+ assert.equal((await run(()=>rescanComparison(clone.id,'alice'))).newPairsCount,0);
  const {resolveExperimentTraceAgent} = await import('@/lib/engine/experiment/execution-targets');
  await fixture.run('alice', async()=>{
    const resolve = () => resolveExperimentTraceAgent('alice',agent);

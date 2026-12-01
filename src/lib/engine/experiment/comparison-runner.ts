@@ -260,14 +260,14 @@ async function findGroupPairs(
 
 type InitialGroup = {id: string; key: string; variableValue: string};
 
-export async function initialEnterpriseComparisonCases(agent: string, groups: InitialGroup[]) {
+export async function initialEnterpriseComparisonCases(experimentId: string, agent: string, groups: InitialGroup[]) {
   const context = requireCoreExperimentContext();
   const pairs = await findGroupPairs(context.actor.username, agent, groups, LLM_DIMENSION);
   const cases = [];
   for (const pair of pairs) {
     if (pair.status !== '可比' || !pair.a || !pair.b) continue;
-    cases.push(comparisonCase(context.operationKey, groups[0].id, pair.a, pair.taskInput),
-      comparisonCase(context.operationKey, groups[1].id, pair.b, pair.taskInput));
+    cases.push(comparisonCase(experimentId, groups[0].id, pair.a, pair.taskInput),
+      comparisonCase(experimentId, groups[1].id, pair.b, pair.taskInput));
   }
   return cases;
 }
@@ -309,8 +309,9 @@ export async function createComparisonExperiment(params: CreateComparisonParams)
   {
     const context=requireCoreExperimentContext();if(context.actor.username!==user)throw Object.assign(new Error('Comparison actor differs'),{status:403});
     const assigned = groups.map(group => ({id: randomUUID(), key: group.key, variableValue: group.value}));
-    const cases = isJiuwenEnterpriseAgent(agentName) ? await initialEnterpriseComparisonCases(agentName, assigned) : [];
-    return createCoreExperimentRecord({user,name,agentName,type:'llm',scope:'',status:'draft',skillName:'',skillVersion:null,preset:null,skillContextJson:null,sourceExperimentId:null,optimizationRecordId:null,watchMode:false,watchEnabledAt:null,evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson:params.evaluatorConfigsJson??'{}',configSnapshotJson:JSON.stringify(params.configSnapshot||{}),groups:assigned,cases});
+    const id = isJiuwenEnterpriseAgent(agentName) ? randomUUID() : undefined;
+    const cases = id ? await initialEnterpriseComparisonCases(id, agentName, assigned) : [];
+    return createCoreExperimentRecord({id,user,name,agentName,type:'llm',scope:'',status:'draft',skillName:'',skillVersion:null,preset:null,skillContextJson:null,sourceExperimentId:null,optimizationRecordId:null,watchMode:false,watchEnabledAt:null,evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson:params.evaluatorConfigsJson??'{}',configSnapshotJson:JSON.stringify(params.configSnapshot||{}),groups:assigned,cases});
   }
 }
 

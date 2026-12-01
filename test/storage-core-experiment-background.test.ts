@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {frozenAppendDataset} from '@/lib/evaluation-assets/append-experiment-cases';
+import {EvaluationAssetError} from '@/lib/evaluation-assets/types';
 
 function load(file:string,dependencies:Record<string,unknown>){const module={exports:{}};const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;vm.runInNewContext(code,{module,exports:module.exports,require:(name:string)=>{if(!(name in dependencies))throw Error('Unexpected dependency '+name);return dependencies[name];},process,Request,Response,URL,URLSearchParams,Buffer,Map,Set,Date,JSON,Promise,structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,console:{warn:()=>{},error:()=>{},log:()=>{}}});return module.exports as Record<string,Function>;}
 
@@ -59,13 +61,12 @@ function backgroundFixture(mappedName?: string){
  const deps:Record<string,unknown>={
   'node:crypto':{createHash:require('node:crypto').createHash,randomUUID:()=> 'worker'},
   '@/lib/engine/experiment/execution-targets':{
-   isJiuwenEnterpriseAgent:(name:string)=>name.startsWith('jiuwen-ee-'), ExperimentTraceAgentError:Error,
-   loadExperimentTraceAgentResolver:async()=>()=>({agentName:mappedName,framework:'jiuwenswarm'}),
-   resolveExperimentTraceAgent:async(_user:string,agentName:string)=>mappedName?{agentName:mappedName,framework:'jiuwenswarm'}:{agentName},
+   isJiuwenEnterpriseAgent:(name:string)=>name.startsWith('jiuwen-ee-'), ExperimentTraceAgentError:class extends Error {},
+   loadExperimentTraceAgentResolver:async()=>{calls.push({action:'read-catalog'});return (name:string)=>name.startsWith('jiuwen-ee-')?{agentName:mappedName,framework:'jiuwenswarm'}:{agentName:name};},
   },
-  '@/lib/evaluation-assets/types':{EvaluationAssetError:Error},
+  '@/lib/evaluation-assets/types':{EvaluationAssetError},
   '@/lib/evaluation-assets/append-experiment-cases':{
-   frozenAppendDataset:(snapshot:Record<string,unknown>)=>snapshot.dataset,
+   frozenAppendDataset,
    appendVersionedCases:async(_user:string,experiment:Record<string,unknown>,items:unknown[])=>{
     calls.push({action:'versioned-append',payload:{agent:experiment.agentName,items}});return {newCaseIds:['frozen-case']};
    },
@@ -180,11 +181,19 @@ test('delete-only background actors resume their durable Benchmark cleanup befor
 test('enterprise watch matches the catalogue name and Jiuwen framework and preserves the frozen experiment ID',async()=>{
  const f=backgroundFixture('template');
  const agent='jiuwen-ee-'+'a'.repeat(32);
- f.setHead({...f.source,experiment:{...f.source.experiment,agentName:agent,evaluatorIdsJson:'["judge"]',configSnapshotJson:JSON.stringify({dataset:{versionId:'asset'}})}});
+ const dataset={versionId:'asset',businessId:'dataset',version:1,definition:{cases:[]}};
+ const setDataset=(value:unknown)=>f.setHead({...f.source,experiment:{...f.source.experiment,agentName:agent,evaluatorIdsJson:'["judge"]',configSnapshotJson:JSON.stringify({assetVersions:{schemaVersion:1,dataset:value}})}});
+ setDataset({versionId:'asset'});
  f.setRows([{...observed,agentName:'template',framework:'opencode'}, {...observed,agentName:'old',framework:'jiuwenswarm'},
-   {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'eligible'}]);
- const manager=f.api().createCoreExperimentBackground();await manager.scan();await manager.waitForIdle();
- const writes=f.calls.filter(row=>row.action==='versioned-append');assert.equal(writes.length,1);
- assert.equal(writes[0].payload?.agent,agent);
- assert.deepEqual(JSON.parse(JSON.stringify(writes[0].payload?.items)),[{executionId:'eligible',taskId:'late-task'}]);
+   {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'eligible'},
+   {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'second',task_id:'second-task'}]);
+ const manager=f.api().createCoreExperimentBackground({pageSize:2});
+ await manager.scan();await manager.waitForIdle();
+ assert.equal(f.calls.filter(row=>row.action==='read'||row.action==='versioned-append').length,0);
+ setDataset(dataset);
+ await manager.scan();await manager.waitForIdle();
+ const writes=f.calls.filter(row=>row.action==='versioned-append');
+ assert.deepEqual(writes.map(row=>row.payload?.agent),[agent,agent]);
+ assert.deepEqual(JSON.parse(JSON.stringify(writes.map(row=>row.payload?.items))),[[{executionId:'eligible',taskId:'late-task'}],[{executionId:'second',taskId:'second-task'}]]);
+ assert.equal(f.calls.filter(row=>row.action==='read-catalog').length,2);
 });

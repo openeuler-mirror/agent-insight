@@ -91,8 +91,9 @@ async function cloneCoreExperimentFromFrozenConfig(input:{sourceExperimentId:str
   }
   const assigned = groups.map(group => ({id: groupIds.get(String(group.id))!, key: String(group.key), variableValue: String(group.variableValue)}))
   const enterpriseComparison = source.type === 'llm' && isJiuwenEnterpriseAgent(String(source.agentName))
-  const pairedCases = enterpriseComparison ? await initialEnterpriseComparisonCases(String(source.agentName), assigned) : []
-  const data:Record<string,unknown>={name,type:source.type,agentName:source.agentName,evaluatorIdsJson:source.evaluatorIdsJson,evaluatorConfigsJson:source.evaluatorConfigsJson,status:'draft',scope:source.scope,skillName:source.skillName,skillVersion:source.skillVersion,preset:source.preset,skillContextJson:source.skillContextJson,configSnapshotJson:JSON.stringify(snapshot),sourceExperimentId:source.id,watchMode:source.watchMode,groups:assigned,cases:source.type==='llm'?pairedCases:cases.map(item=>{
+  const id = enterpriseComparison ? randomUUID() : undefined
+  const pairedCases = id ? await initialEnterpriseComparisonCases(id, String(source.agentName), assigned) : []
+  const data:Record<string,unknown>={id,name,type:source.type,agentName:source.agentName,evaluatorIdsJson:source.evaluatorIdsJson,evaluatorConfigsJson:source.evaluatorConfigsJson,status:'draft',scope:source.scope,skillName:source.skillName,skillVersion:source.skillVersion,preset:source.preset,skillContextJson:source.skillContextJson,configSnapshotJson:JSON.stringify(snapshot),sourceExperimentId:source.id,watchMode:source.watchMode,groups:assigned,cases:source.type==='llm'?pairedCases:cases.map(item=>{
     const value:Record<string,unknown>={id:randomUUID(),datasetInput:null,referenceOutput:null,evaluatorContextJson:null,faultInjectionType:null,caseValuesJson:null,fiTaskId:null,fiRunId:null,traceGenerationCommandId:null,traceGenerationError:null}
     for(const key of ['input','datasetInput','referenceOutput','evaluatorContextJson','faultInjectionType','caseValuesJson','datasetBinding','rootCauses','meta'])if(Object.hasOwn(item,key))value[key]=item[key]
     value.executionId=generated?null:item.executionId??null;value.taskId=generated?null:item.taskId??null;value.actualOutput=generated?'':item.actualOutput??'';value.groupId=item.groupId?groupIds.get(String(item.groupId))||null:null

@@ -1,4 +1,4 @@
-import {ExperimentTraceAgentError, isJiuwenEnterpriseAgent, loadExperimentTraceAgentResolver, resolveExperimentTraceAgent, type ExperimentTraceAgent} from '@/lib/engine/experiment/execution-targets';
+import {ExperimentTraceAgentError, isJiuwenEnterpriseAgent, loadExperimentTraceAgentResolver, type ExperimentTraceAgent} from '@/lib/engine/experiment/execution-targets';
 import {frozenAppendDataset, appendVersionedCases, type AppendExperiment} from '@/lib/evaluation-assets/append-experiment-cases';
 import {EvaluationAssetError} from '@/lib/evaluation-assets/types';
 import {createHash,randomUUID} from 'node:crypto';
@@ -68,9 +68,11 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
   }
   await startCoreExperiment(context,String(head.id),{caseIds:[existing?String(existing.id):caseId],evaluatorIds:slots});await activateExperimentWork(context,String(head.id));
  }
- async function append(context:CoreExperimentContext,actor:CoreBackgroundActor,source:Snapshot,trace:CoreTraceRecord){
+ async function append(context:CoreExperimentContext,actor:CoreBackgroundActor,source:Snapshot,trace:CoreTraceRecord,
+  resolveTarget:(agent:string)=>ExperimentTraceAgent,dataset:ReturnType<typeof frozenAppendDataset>){
   const snapshot=await currentWatch(context,actor,source);if(!snapshot)return;
-  const target = await resolveExperimentTraceAgent(actor.username, String(snapshot.experiment.agentName));
+  const target = resolveTarget(String(snapshot.experiment.agentName));
+  if(target.framework && snapshot.experiment.configSnapshotJson!==source.experiment.configSnapshotJson)return;
   if(!completed(trace,actor,snapshot.experiment,target))return;
   const scope=createHash('sha256').update(JSON.stringify([actor.workspace,actor.principal,snapshot.experiment.id,trace.task_id])).digest('hex');
   const scoped={...context,operationKey:'auto-watch:'+scope};
@@ -79,13 +81,12 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
    const head=snapshot.experiment,cases=Array.isArray(head.cases)?head.cases.filter(object):[];
    const existing=cases.find(row=>row.taskId===trace.task_id||row.executionId===trace.upload_id);if(existing&&!resumable(existing,head))return;
    let id=existing?String(existing.id):'watch-'+scope;
-   const dataset = target.framework && frozenAppendDataset(parse(head.configSnapshotJson));
    if (!existing && dataset) {
     const experiment: AppendExperiment = {id:String(head.id), agentName:String(head.agentName), status:String(head.status),
       deletedAt:null, evaluatorIdsJson:String(head.evaluatorIdsJson), configSnapshotJson:String(head.configSnapshotJson)};
     try {
       const result = await appendVersionedCases(actor.username, experiment, [{executionId:String(trace.upload_id), taskId:String(trace.task_id)}],
-        dataset, true, JSON.parse(experiment.evaluatorIdsJson), new Date(String(head.watchEnabledAt)));
+        dataset, true, JSON.parse(experiment.evaluatorIdsJson), new Date(String(head.watchEnabledAt)), resolveTarget);
       if (!result.newCaseIds.length) return;
       id = result.newCaseIds[0];
     } catch (error) {
@@ -146,13 +147,23 @@ export function createCoreExperimentBackground(options:{intervalMs?:number;pageS
     if(active.size>=concurrency)break;const snapshot=watches[(watchStart+offset)%watches.length];
     const key=identity(actor,String(snapshot.experiment.id));
     let target: ExperimentTraceAgent;
-    try { target = resolveTarget(String(snapshot.experiment.agentName)); }
-    catch (error) { if (error instanceof ExperimentTraceAgentError) { cursors.delete(key); continue; } throw error; }
+    let dataset: ReturnType<typeof frozenAppendDataset> = null;
+    try {
+      target = resolveTarget(String(snapshot.experiment.agentName));
+      if (target.framework && snapshot.experiment.scope !== 'trajectory-direct') {
+        dataset = frozenAppendDataset(parse(snapshot.experiment.configSnapshotJson));
+      }
+    } catch (error) {
+      cursors.delete(key);
+      if (error instanceof ExperimentTraceAgentError) continue;
+      if (error instanceof EvaluationAssetError && error.status === 409) { issue(error); continue; }
+      throw error;
+    }
     const previous = cursors.get(key);
     const cursor = previous?.name === target.agentName ? previous.after : '';
     const traces=records.filter(row=>completed(row,actor,snapshot.experiment,target)&&String(row.upload_id||row.task_id)>cursor).sort((a,b)=>String(a.upload_id||a.task_id).localeCompare(String(b.upload_id||b.task_id))).slice(0,pageSize);
     let visited=0;
-    for(const trace of traces){if(active.size>=concurrency)break;visited++;cursors.set(key,{name:target.agentName,after:String(trace.upload_id||trace.task_id)});launch(active,key+':'+String(trace.task_id),()=>append(context,actor,snapshot,trace));}
+    for(const trace of traces){if(active.size>=concurrency)break;visited++;cursors.set(key,{name:target.agentName,after:String(trace.upload_id||trace.task_id)});launch(active,key+':'+String(trace.task_id),()=>append(context,actor,snapshot,trace,resolveTarget,dataset));}
     if(visited===traces.length&&traces.length<pageSize)cursors.delete(key);
    }
   },options.compatibility);
