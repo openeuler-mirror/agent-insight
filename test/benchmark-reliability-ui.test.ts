@@ -90,19 +90,25 @@ test('the result panel shows every dimension and filters runs by condition', () 
     '是否每次都答对或每次都答错', '保持率 = 扰动后正确率', '计入次数 = ']) {
     assert.ok(html.includes(text), text)
   }
-  assert.doesNotMatch(html, /†|role="meter"/)
+  assert.doesNotMatch(html, /†|role="meter"|<details/)
   assert.doesNotMatch(html, />OUTC<|>C·AGG</)
   // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
   assert.doesNotMatch(html, />STRUCT</)
   assert.match(html, /aria-label="按条件筛选"/)
   assert.match(html, /aria-label="按大类筛选"/)
-  // 综合指标直接展示；各项指标和按条件明细收在默认折叠的下拉里。
-  const folded = html.match(/<details aria-label="各项指标与按条件明细">([\s\S]*?)<\/details>/)
-  assert.ok(folded && !/<details[^>]* open/.test(folded[0]), '明细默认折叠')
-  for (const part of ['OUTC', 'FAULT', 'aria-label="按条件明细"', '扰动没有施加 1']) assert.ok(folded[1].includes(part), part)
-  const shown = html.replace(folded[0], '')
-  for (const label of ['总体可靠性', '一致性', '鲁棒性', '正确率']) assert.ok(shown.includes(label), label)
-  assert.ok(!shown.includes('<table'), '按条件明细不直接展示')
+  // 左边是总体可靠性与各维度、正确率的选项；右边默认显示总体可靠性的详情，其余详情在隐藏的面板里，点击左边切换。
+  assert.match(html, /role="tablist" aria-label="可靠性指标"/)
+  assert.match(html, /id="reliability-tab-overall" aria-selected="true"/)
+  for (const id of ['consistency', 'robustness', 'accuracy']) assert.match(html, new RegExp(`id="reliability-tab-${id}" aria-selected="false"`), id)
+  const view = (id: string) => html.match(new RegExp(`<div role="tabpanel" id="reliability-view-${id}"[^>]*>([\\s\\S]*?)(?=<div role="tabpanel"|$)`))
+  assert.doesNotMatch(view('overall')![0], /hidden=""/)
+  assert.ok(view('overall')![1].includes('怎么算'), '总体可靠性说明计算方式')
+  const robustness = view('robustness')!
+  assert.match(robustness[0], /hidden=""/)
+  for (const part of ['遇到「工具出错」', 'aria-label="按条件明细"', '扰动没有施加 1']) assert.ok(robustness[1].includes(part), part)
+  assert.ok(view('consistency')![1].includes('答案稳定性'), '一致性详情列出指标')
+  assert.ok(view('accuracy')![1].includes('aria-label="各条件正确率"'), '正确率详情按条件列出')
+  assert.ok(!view('overall')![1].includes('按条件明细'), '按条件明细不在默认视图')
 })
 
 test('the evidence badge distinguishes qualified, unqualified and missing evidence', () => {
