@@ -2,32 +2,102 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client';
 
-// Harbor 可靠性评测结果区块：默认展示总体可靠性、各维度分数与正确率；各项指标、按条件明细与不计入原因收在下拉里。
-// 维度、指标、名称与口径说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标。
-// 点击条件或不计入原因会按条件筛选下方的运行列表。
-import { ACCURACY_HELP, RELIABILITY_HELP, type ConditionSummary, type ExclusionReason, type MetricValue,
-  type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+// Harbor 可靠性评测结果区块，面向不熟悉评测细节的读者：
+// - 顶部是总体可靠性、各维度分数与正确率，每项都有进度条和一句一直显示的通俗说明；数据不全时用文字说明；
+// - 展开后按维度列出各项指标（通俗名称、代号、进度条、说明、基于几道题），以及用大白话表头的按条件明细。
+// 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；计算口径在悬浮提示中。
+// 点击条件或未计入原因会按条件筛选下方的运行列表。
+import { ACCURACY_EXPLAIN, ACCURACY_HELP, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
+  type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
 export type ReliabilityFilter = { condition?: string; class?: string };
 
-const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
-  pending: '未完成', not_accepted: '未接纳', hook_failed: 'hook 失效', not_applied: '没有实际命中', feedback_unconfirmed: '模型未读到',
+/** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
+export const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
+  pending: '还没跑完', not_accepted: '评分无效', hook_failed: '扰动服务失联', not_applied: '扰动没有施加', feedback_unconfirmed: '模型没读到改动',
 };
 
 const pct = (value: number | null) => (value === null ? '—' : `${(value * 100).toFixed(1)}%`);
+const muted: React.CSSProperties = { color: 'var(--foreground-muted)' };
+const classLabel = (key: string) => CLASS_COPY[key]?.label ?? key;
 
-function Metric({ help, label, value, partial }: { help: string; label: string; value: MetricValue | number | null; partial?: boolean }) {
-  const metric = typeof value === 'number' || value === null ? { value, reason: null, observed: 0, required: 0 } : value;
-  const limited = partial || (typeof value === 'object' && value !== null && value.value !== null && value.observed < value.required);
+/** 0～1 的值画成一条进度条：浅色轨道与填充同一色系，不按分数涂红黄绿（没有公认的好坏分界）。 */
+function Meter({ value, label }: { value: number | null; label: string }) {
+  const width = value === null ? 0 : Math.max(0, Math.min(1, value)) * 100;
   return (
-    <div title={[help, metric.reason].filter(Boolean).join('\n')}
-      style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, minWidth: 120 }}>
-      <div style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>{label}</div>
-      <div style={{ fontSize: 18, fontWeight: 700 }}>{pct(metric.value)}{limited && metric.value !== null ? ' †' : ''}</div>
-      {metric.value === null && metric.reason && (
-        <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>{metric.reason}</div>
-      )}
+    <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value === null ? undefined : Math.round(width)}
+      style={{ height: 6, borderRadius: 999, background: 'color-mix(in srgb, var(--primary) 14%, transparent)', overflow: 'hidden' }}>
+      <div style={{ width: `${width}%`, height: '100%', borderRadius: 999, background: 'var(--primary)' }} />
     </div>
+  );
+}
+
+/** 用文字说明数据是否完整：没有值时给出原因，只有部分题目有数据时给出比例。 */
+function dataNote(metric: MetricValue, unit: string): string | null {
+  if (metric.value === null) return metric.reason ? `暂无数据：${metric.reason}` : '暂无数据';
+  if (metric.observed < metric.required) return `数据不全：只有 ${metric.observed}/${metric.required} ${unit}有数据`;
+  return null;
+}
+
+function Tile({ label, code, value, explain, help, note }: {
+  label: string; code?: string | null; value: number | null; explain: string; help: string; note: string | null;
+}) {
+  return (
+    <div title={help} style={{ flex: '1 1 200px', minWidth: 0, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 10,
+      display: 'grid', gap: 6, alignContent: 'start' }}>
+      <div style={{ fontSize: 12, ...muted }}>
+        {label}{code && <span style={{ marginLeft: 6, fontSize: 11 }}>{code}</span>}
+      </div>
+      <div style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.1 }}>{pct(value)}</div>
+      <Meter value={value} label={label} />
+      <div style={{ fontSize: 12, color: 'var(--foreground-secondary)' }}>{explain}</div>
+      {note && <div style={{ fontSize: 11.5, ...muted }}>{note}</div>}
+    </div>
+  );
+}
+
+function MetricRow({ metric, title }: { metric: MetricSummary; title: string }) {
+  const note = dataNote(metric, '道题');
+  return (
+    <div title={metric.help} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '4px 12px', padding: '10px 0',
+      borderTop: '1px solid var(--border)' }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>
+        {title}<span style={{ marginLeft: 6, fontSize: 11, fontWeight: 400, ...muted }}>{metric.name}</span>
+      </div>
+      <div style={{ fontSize: 13, fontWeight: 600, textAlign: 'right' }}>{pct(metric.value)}</div>
+      <div style={{ gridColumn: '1 / -1' }}><Meter value={metric.value} label={title} /></div>
+      <div style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--foreground-secondary)' }}>
+        {metric.explain}
+        {note ? <span style={{ marginLeft: 6, ...muted }}>{note}</span>
+          : <span style={{ marginLeft: 6, ...muted }}>基于 {metric.observed} 道题</span>}
+      </div>
+    </div>
+  );
+}
+
+function DimensionDetail({ dimension }: { dimension: DimensionSummary }) {
+  return (
+    <div aria-label={`${dimension.label}各项指标`} style={{ display: 'grid' }}>
+      <div style={{ fontSize: 13, fontWeight: 700 }}>{dimension.label}</div>
+      <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>{dimension.explain}</div>
+      {dimension.metrics.map(metric => (
+        <MetricRow key={metric.name} metric={metric}
+          title={dimension.key === 'robustness' ? `遇到「${classLabel(metric.name)}」` : metric.title} />
+      ))}
+    </div>
+  );
+}
+
+const cell: React.CSSProperties = { padding: '8px 10px', borderTop: '1px solid var(--border)', verticalAlign: 'top' };
+
+function ConditionName({ name, onFilter }: { name: string; onFilter: (filter: ReliabilityFilter) => void }) {
+  return (
+    <button type="button" onClick={() => onFilter({ condition: name })} title="按此条件筛选运行列表"
+      style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', textAlign: 'left' }}>
+      {reliabilityConditionLabel(name)}
+      <span style={{ display: 'block', fontSize: 11, fontFamily: 'var(--font-mono, monospace)', ...muted }}>{name}</span>
+    </button>
   );
 }
 
@@ -35,23 +105,24 @@ function ConditionRow({ row, onFilter }: { row: ConditionSummary; onFilter: (fil
   const reasons = (Object.keys(EXCLUSION_LABELS) as ExclusionReason[]).filter(key => row.excluded[key] > 0);
   return (
     <tr>
-      <td style={{ padding: '6px 8px' }}>
-        <button type="button" onClick={() => onFilter({ condition: row.name })}
-          style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer', fontFamily: 'var(--font-mono, monospace)' }}>
-          {row.name}
-        </button>
+      <td style={cell}><ConditionName name={row.name} onFilter={onFilter} /></td>
+      <td style={cell}>{row.class ? classLabel(row.class) : '—'}</td>
+      <td style={cell}>{row.slots}</td>
+      <td style={cell}>{row.counted}</td>
+      <td style={cell}>{pct(row.accuracy)}</td>
+      <td style={cell}>{pct(row.baseline)}</td>
+      <td style={cell}>{pct(row.perturbed)}</td>
+      <td style={cell}>
+        {row.ratio === null
+          ? <span style={muted} title={row.reason || undefined}>{row.reason ? '无法计算' : '—'}</span>
+          : <b>{pct(row.ratio)}</b>}
+        {row.ratio === null && row.reason && <span style={{ display: 'block', fontSize: 11, ...muted }}>{row.reason}</span>}
       </td>
-      <td style={{ padding: '6px 8px' }}>{row.class ?? '—'}</td>
-      <td style={{ padding: '6px 8px' }}>{row.slots}</td>
-      <td style={{ padding: '6px 8px' }}>{row.counted}</td>
-      <td style={{ padding: '6px 8px' }}>{pct(row.accuracy)}</td>
-      <td style={{ padding: '6px 8px' }}>{pct(row.baseline)}</td>
-      <td style={{ padding: '6px 8px' }}>{pct(row.perturbed)}</td>
-      <td style={{ padding: '6px 8px' }} title={row.reason || undefined}>{row.ratio === null ? (row.reason ? '—*' : '—') : row.ratio.toFixed(3)}</td>
-      <td style={{ padding: '6px 8px' }}>
+      <td style={cell}>
         {reasons.length ? reasons.map(key => (
           <button key={key} type="button" onClick={() => onFilter({ condition: row.name })}
-            style={{ marginRight: 6, background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '0 6px', cursor: 'pointer', fontSize: 11 }}>
+            style={{ margin: '0 6px 4px 0', background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '0 8px',
+              cursor: 'pointer', fontSize: 11 }}>
             {EXCLUSION_LABELS[key]} {row.excluded[key]}
           </button>
         )) : '—'}
@@ -66,53 +137,62 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
   onFilter: (filter: ReliabilityFilter) => void;
 }) {
   const conditions = ['normal', ...Object.keys(summary.config.conditions)];
+  const scored = summary.dimensions.filter(dimension => dimension.inReliability && dimension.score);
+  const missing = scored.filter(dimension => dimension.score!.value === null).map(dimension => dimension.label);
+  const overallNote = summary.reliability.value === null ? '暂无数据：各维度都还没有可用的结果'
+    : summary.reliability.partial ? `只算了部分维度：${missing.join('、')}暂无数据` : null;
   return (
     <section aria-label="可靠性" style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 16, display: 'grid', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0, fontSize: 14 }}>可靠性</h3>
-        <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
-          扰动大类：{summary.config.classes.join('、')} · 每题正常 {summary.config.baselineRepeats} 次、每个小类 {summary.config.perturbedRepeats} 次
+        <span style={{ fontSize: 12, ...muted }}>
+          扰动类型：{summary.config.classes.map(classLabel).join('、')} · 每道题正常跑 {summary.config.baselineRepeats} 次，每种扰动各跑 {summary.config.perturbedRepeats} 次
         </span>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <Metric help={RELIABILITY_HELP} label="总体可靠性" value={summary.reliability.value} partial={summary.reliability.partial} />
-        {summary.dimensions.filter(dimension => dimension.inReliability && dimension.score).map(dimension => (
-          <Metric key={dimension.key} help={dimension.help} label={`${dimension.label} ${dimension.symbol}`} value={dimension.score} />
+        <Tile label="总体可靠性" value={summary.reliability.value} explain={RELIABILITY_EXPLAIN} help={RELIABILITY_HELP} note={overallNote} />
+        {scored.map(dimension => (
+          <Tile key={dimension.key} label={dimension.label} code={dimension.symbol} value={dimension.score!.value}
+            explain={dimension.explain} help={dimension.help} note={dataNote(dimension.score!, '项指标')} />
         ))}
-        <Metric help={ACCURACY_HELP} label="正确率" value={summary.accuracy.overall} />
+        <Tile label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} help={ACCURACY_HELP} note={null} />
       </div>
       {/* 默认只展示综合指标；各项指标与按条件明细收在下拉里。 */}
       <details aria-label="各项指标与按条件明细">
-        <summary style={{ cursor: 'pointer', fontSize: 12 }}>各项指标与按条件明细</summary>
-        <div style={{ display: 'grid', gap: 14, marginTop: 10 }}>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {summary.dimensions.filter(dimension => dimension.listed).flatMap(dimension => dimension.metrics).map(metric => (
-              <Metric key={metric.name} help={metric.help} label={metric.label} value={metric} />
+        <summary style={{ cursor: 'pointer', fontSize: 12.5 }}>查看各项指标与按条件明细</summary>
+        <div style={{ display: 'grid', gap: 18, marginTop: 12 }}>
+          <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))' }}>
+            {summary.dimensions.filter(dimension => dimension.listed).map(dimension => (
+              <DimensionDetail key={dimension.key} dimension={dimension} />
             ))}
           </div>
-          <div className="overflow-x-auto">
-            <table aria-label="按条件明细" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-              <thead>
-                <tr style={{ textAlign: 'left', color: 'var(--foreground-muted)' }}>
-                  {['条件', '大类', '运行数', '计入数', '正确率', 'B', 'A', 'r', '不计入原因'].map(label => (
-                    <th key={label} style={{ padding: '6px 8px', fontWeight: 600 }}>{label}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td style={{ padding: '6px 8px' }}>
-                    <button type="button" onClick={() => onFilter({ condition: 'normal' })}
-                      style={{ background: 'none', border: 0, padding: 0, color: 'var(--accent)', cursor: 'pointer' }}>normal</button>
-                  </td>
-                  <td style={{ padding: '6px 8px' }}>—</td>
-                  <td colSpan={2} />
-                  <td style={{ padding: '6px 8px' }}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
-                  <td colSpan={4} />
-                </tr>
-                {summary.conditions.map(row => <ConditionRow key={row.name} row={row} onFilter={onFilter} />)}
-              </tbody>
-            </table>
+          <div style={{ display: 'grid', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>按扰动条件看</div>
+            <div style={{ fontSize: 12, ...muted }}>
+              保持率 = 扰动后正确率 ÷ 正常时正确率（最高 100%），越接近 100%，说明 Agent 越不受这种扰动影响。
+              只统计确认扰动已送到模型的运行（有效次数）；没算进去的运行列在最后一列，点击可筛选。
+            </div>
+            <div className="overflow-x-auto">
+              <table aria-label="按条件明细" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', ...muted }}>
+                    {['条件', '扰动类型', '运行次数', '有效次数', '正确率', '正常时正确率', '扰动后正确率', '保持率', '没算进去的原因'].map(label => (
+                      <th key={label} style={{ padding: '6px 10px', fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td style={cell}><ConditionName name="normal" onFilter={onFilter} /></td>
+                    <td style={cell}>—</td>
+                    <td style={cell} colSpan={2} />
+                    <td style={cell}>{pct(summary.accuracy.byCondition.normal ?? null)}</td>
+                    <td style={cell} colSpan={4} />
+                  </tr>
+                  {summary.conditions.map(row => <ConditionRow key={row.name} row={row} onFilter={onFilter} />)}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </details>
@@ -121,14 +201,14 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           <select aria-label="按条件筛选" value={filter.condition || ''} style={{ marginLeft: 6 }}
             onChange={event => onFilter(event.target.value ? { condition: event.target.value } : {})}>
             <option value="">全部</option>
-            {conditions.map(name => <option key={name} value={name}>{name}</option>)}
+            {conditions.map(name => <option key={name} value={name}>{reliabilityConditionLabel(name)}</option>)}
           </select>
         </label>
-        <label>按大类
+        <label>按扰动类型
           <select aria-label="按大类筛选" value={filter.class || ''} style={{ marginLeft: 6 }}
             onChange={event => onFilter(event.target.value ? { class: event.target.value } : {})}>
             <option value="">全部</option>
-            {summary.config.classes.map(name => <option key={name} value={name}>{name}</option>)}
+            {summary.config.classes.map(name => <option key={name} value={name}>{classLabel(name)}</option>)}
           </select>
         </label>
       </div>
@@ -143,7 +223,7 @@ export function ReliabilityEvidenceBadge({ condition, evidence }: {
 }) {
   if (!evidence) return <span style={{ color: 'var(--foreground-muted)' }}>无证据</span>;
   if (evidence.strict && (condition === 'normal' || evidence.applied > 0)) return <span style={{ color: 'var(--success, var(--accent))' }}>合格</span>;
-  const reason = condition !== 'normal' && !evidence.applied ? '没有实际命中' : evidence.failedChecks[0]?.check || '证据不完整';
+  const reason = condition !== 'normal' && !evidence.applied ? EXCLUSION_LABELS.not_applied : evidence.failedChecks[0]?.check || '证据不完整';
   return <span style={{ color: 'var(--warning, var(--error))' }} title={evidence.failedChecks.map(item => item.check).join('\n')}>不合格：{reason}</span>;
 }
 
@@ -184,7 +264,7 @@ export function ReliabilityEvidenceCard({ reliability }: {
             {evidence.failedChecks.map(check => <li key={check.check}>{check.check}{check.detail ? `：${check.detail}` : ''}</li>)}
           </ul>
         )}
-      </> : <div style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>本次运行没有回传证据，按「未接纳」统计。</div>}
+      </> : <div style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>本次运行没有回传证据，按「评分无效」统计。</div>}
     </div>
   );
 }

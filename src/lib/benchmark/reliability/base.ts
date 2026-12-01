@@ -62,12 +62,18 @@ export type MetricContext = {
  * - `dimension`：所属维度，`dimensions.ts` 中的 key；
  * - `aggregate`：是否进入维度分数；为 false 时仅作参考；
  * - `group`：同组指标先取可用值平均，再作为一项进入维度分数（如 TRAJ_D、TRAJ_S）；
- * - `help`：结果页悬浮说明的口径。
+ * - `title`、`explain`：结果页给非专业读者看的名称和一句话说明；
+ * - `help`：结果页悬浮说明的计算口径。
  */
 export type MetricDefinition = {
   name: string
   dimension: string
   label: string
+  /** 结果页显示的通俗名称，如"答案稳定性"。 */
+  title: string
+  /** 一句话的通俗说明，结果页一直显示。 */
+  explain: string
+  /** 计算口径，结果页悬浮显示。 */
   help: string
   aggregate: boolean
   group?: string

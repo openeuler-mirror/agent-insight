@@ -9,6 +9,7 @@ import { result, type MetricDefinition } from './base'
 function classMetric(klass: string): MetricDefinition {
   return {
     name: klass, dimension: 'robustness', label: klass, aggregate: true,
+    title: klass, explain: '受到这一类扰动后，正确率还能保持在正常水平的多少。',
     help: `${klass} 大类扰动的严格保留率：该类各小类的 r = min(1, A/B)，按合格题数加权。`,
     compute(context) {
       const mine = context.conditions.filter(item => item.class === klass)

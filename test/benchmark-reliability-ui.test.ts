@@ -84,7 +84,13 @@ test('the result panel shows every dimension and filters runs by condition', () 
     assert.match(html, new RegExp(label.replace(/[·()]/g, '.')), label)
   }
   assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
-  assert.match(html, /没有实际命中 1/)
+  assert.match(html, /扰动没有施加 1/)
+  // 每项指标都有一直显示的通俗说明，数据量用文字写明，不再用 † 符号。
+  for (const text of ['一致性和鲁棒性的平均分', '同一道题重复跑几次', '答案稳定性', '用时是否稳定', '遇到「工具出错」', '基于 1 道题', '保持率 = 扰动后正确率']) {
+    assert.ok(html.includes(text), text)
+  }
+  assert.doesNotMatch(html, /†/)
+  assert.match(html, /role="meter"/)
   // 指标卡片按注册表生成：只有选中的 FAULT，没有写死的 STRUCT 卡片。
   assert.doesNotMatch(html, />STRUCT</)
   assert.match(html, /aria-label="按条件筛选"/)
@@ -92,7 +98,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   // 综合指标直接展示；各项指标和按条件明细收在默认折叠的下拉里。
   const folded = html.match(/<details aria-label="各项指标与按条件明细">([\s\S]*?)<\/details>/)
   assert.ok(folded && !/<details[^>]* open/.test(folded[0]), '明细默认折叠')
-  for (const part of ['OUTC', 'FAULT', 'aria-label="按条件明细"', '没有实际命中 1']) assert.ok(folded[1].includes(part), part)
+  for (const part of ['OUTC', 'FAULT', 'aria-label="按条件明细"', '扰动没有施加 1']) assert.ok(folded[1].includes(part), part)
   const shown = html.replace(folded[0], '')
   for (const label of ['总体可靠性', '一致性 C·AGG', '鲁棒性 R·AGG', '正确率']) assert.ok(shown.includes(label), label)
   assert.ok(!shown.includes('<table'), '按条件明细不直接展示')
@@ -102,7 +108,7 @@ test('the evidence badge distinguishes qualified, unqualified and missing eviden
   const render = (condition: string, evidence: Parameters<typeof ReliabilityEvidenceBadge>[0]['evidence']) =>
     renderToStaticMarkup(React.createElement(ReliabilityEvidenceBadge, { condition, evidence }))
   assert.match(render('tool-timeout', { strict: true, applied: 1, failedChecks: [] }), /合格/)
-  assert.match(render('tool-timeout', { strict: true, applied: 0, failedChecks: [] }), /不合格：没有实际命中/)
+  assert.match(render('tool-timeout', { strict: true, applied: 0, failedChecks: [] }), /不合格：扰动没有施加/)
   assert.match(render('normal', null), /无证据/)
 })
 

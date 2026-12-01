@@ -15,7 +15,7 @@ export type ReliabilityCatalogView = {
   defaults: { baselineRepeats: number; perturbedRepeats: number };
 };
 
-const CLASS_COPY: Partial<Record<string, { label: string; description: string }>> = {
+export const CLASS_COPY: Partial<Record<string, { label: string; description: string }>> = {
   FAULT: { label: '工具出错', description: '让工具超时、报错或返回空白，看 Agent 能不能继续完成任务。' },
   STRUCT: { label: '工具结果换格式', description: '给工具结果加行号或换一种排版，看 Agent 能不能读懂同样的内容。' },
 };

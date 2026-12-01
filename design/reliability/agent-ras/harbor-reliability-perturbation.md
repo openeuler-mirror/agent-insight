@@ -91,7 +91,7 @@ sequenceDiagram
 
 全部通过时 `strict = true`。平台计算鲁棒性时，只使用 `strict` 的扰动运行。
 
-**替换上限**：OpenCode 会在插件替换之后截断过长的工具结果（实测 OpenCode 2.2.0 为 2000 行或 50 KiB，完整内容另存为文件），超过上限的替换无法原样进入模型请求，最后一条检查必然不通过。hook 运行时因此对替换类扰动设上限：结果超过 1000 行或 32 KiB 时不施加，记一条 `intervention.skipped`（扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。上限是平台统一的默认值 `DEFAULT_FEEDBACK_LIMIT`，经 hook 服务配置（`reliability-hook-settings.json` 的 `feedback_limit`）下发，不随 Agent 变化。`check_trial` 接受 `intervention.skipped` 事件；整次运行的调用都超过上限时没有干预，扰动条件按"没有实际命中"处理。
+**替换上限**：OpenCode 会在插件替换之后截断过长的工具结果（实测 OpenCode 2.2.0 为 2000 行或 50 KiB，完整内容另存为文件），超过上限的替换无法原样进入模型请求，最后一条检查必然不通过。hook 运行时因此对替换类扰动设上限：结果超过 1000 行或 32 KiB 时不施加，记一条 `intervention.skipped`（扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。上限是平台统一的默认值 `DEFAULT_FEEDBACK_LIMIT`，经 hook 服务配置（`reliability-hook-settings.json` 的 `feedback_limit`）下发，不随 Agent 变化。`check_trial` 接受 `intervention.skipped` 事件；整次运行的调用都超过上限时没有干预，扰动条件按"扰动没有施加"处理。
 
 ---
 

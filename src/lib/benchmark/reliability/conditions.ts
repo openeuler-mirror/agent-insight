@@ -34,7 +34,7 @@ export function conditionSummary(name: string, klass: string | null, runs: SlotR
     counted: [...strict.values()].reduce((sum, items) => sum + items.length, 0),
     excluded, tasks: tasks.length, baseline: null, perturbed: null, ratio: null, reason: null,
   }
-  if (!tasks.length) return { ...out, reason: '没有同时具备正常对照与合格扰动记录的用例' }
+  if (!tasks.length) return { ...out, reason: '没有一道题同时有可用的正常运行和扰动运行，无法对比' }
   const baseline = mean(tasks.map(task => mean(normal.get(task)!.map(correct))))
   const perturbed = mean(tasks.map(task => mean(strict.get(task)!.map(correct))))
   return baseline > 0

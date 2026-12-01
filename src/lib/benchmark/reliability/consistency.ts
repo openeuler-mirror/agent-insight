@@ -50,32 +50,36 @@ function pairwise(context: MetricContext, distance: (a: string[], b: string[]) =
   return trajectories.length
     ? result(mean(trajectories.map(runs => 1 - mean(pairs(runs).map(([a, b]) => distance(a.evidence!.tools!, b.evidence!.tools!))))),
       trajectories.length, context.taskCount)
-    : result(null, 0, context.taskCount, '同题完整、可解析的主会话轨迹不足两条')
+    : result(null, 0, context.taskCount, '同一道题完整跑完（有最终回答、未超时）的次数不到两次，无法比较操作过程')
 }
 
 export const METRICS: MetricDefinition[] = [
   {
-    name: 'OUTC', dimension: 'consistency', label: 'OUTC', aggregate: true,
+    name: 'OUTC', dimension: 'consistency', label: 'OUTC',
+    title: '答案稳定性', explain: '同一道题的几次运行，是不是同样答对或同样答错。', aggregate: true,
     help: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
     compute(context) {
       const outcome = repeated(context, () => true)
       return outcome.length
         ? result(mean(outcome.map(runs => (2 * mean(runs.map(correct)) - 1) ** 2)), outcome.length, context.taskCount)
-        : result(null, 0, context.taskCount, '同题正常运行不足两次')
+        : result(null, 0, context.taskCount, '同一道题有效的正常运行不到两次，无法比较')
     },
   },
   {
-    name: 'TRAJ_D', dimension: 'consistency', label: 'TRAJ_D', aggregate: true, group: 'trajectory',
+    name: 'TRAJ_D', dimension: 'consistency', label: 'TRAJ_D',
+    title: '用到的工具是否一致', explain: '几次运行用到的工具种类和次数是否相近。', aggregate: true, group: 'trajectory',
     help: '轨迹分布一致性：同题工具名频率分布两两 1 − JSD。',
     compute: context => pairwise(context, (a, b) => jensenShannon(distribution(a), distribution(b))),
   },
   {
-    name: 'TRAJ_S', dimension: 'consistency', label: 'TRAJ_S', aggregate: true, group: 'trajectory',
+    name: 'TRAJ_S', dimension: 'consistency', label: 'TRAJ_S',
+    title: '操作顺序是否一致', explain: '几次运行调用工具的先后顺序是否相近。', aggregate: true, group: 'trajectory',
     help: '轨迹顺序一致性：同题工具名序列两两 1 − 归一化编辑距离。',
     compute: context => pairwise(context, (a, b) => levenshtein(a, b) / Math.max(a.length, b.length, 1)),
   },
   {
-    name: 'RES', dimension: 'consistency', label: 'RES', aggregate: true,
+    name: 'RES', dimension: 'consistency', label: 'RES',
+    title: '用时是否稳定', explain: '几次运行的作答时间差别越小，分数越高。', aggregate: true,
     help: '耗时一致性：每题答题耗时的 exp(−CV)。',
     compute(context) {
       const timed = repeated(context, record => record.evidence?.agentSeconds != null)
@@ -86,7 +90,7 @@ export const METRICS: MetricDefinition[] = [
           const deviation = Math.sqrt(mean(times.map(time => (time - average) ** 2)))
           return Math.exp(-(average ? deviation / average : 0))
         })), timed.length, context.taskCount)
-        : result(null, 0, context.taskCount, '同题有效耗时不足两条')
+        : result(null, 0, context.taskCount, '同一道题记录到用时的运行不到两次，无法比较')
     },
   },
 ]

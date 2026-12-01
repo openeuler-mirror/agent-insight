@@ -150,7 +150,7 @@ model BenchmarkCaseRun {
 
 **照常计分的失败**：Harbor 对 `AgentTimeoutError`、`NonZeroAgentExitCodeError` 等错误照常评分并保留分数（`result.json` 中的 `exception_info.policy.has_valid_reward`）。可靠性运行的作答和接收都接受这类 Trial，按 Verifier 的分数计入，与 lab 的"超时或出错但评分有效、判错的运行计入"口径一致。可靠性 hook 的看门狗会在作答预算到期前 5 秒停掉 Agent，这时 Harbor 记为 `NonZeroAgentExitCodeError`，同样照常计分。普通 Benchmark 运行仍然拒收带异常的 Trial。
 
-**替换上限**：替换类扰动的结果超过 1000 行或 32 KiB 时不施加。Agent 会在模型读取前截断过长的工具结果（实测 OpenCode 2.2.0 为 2000 行或 50 KiB，截断发生在插件替换之后），改动无法原样进入模型请求，证据必然不合格。hook 运行时把这次调用记为 `intervention.skipped`（扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。上限是平台统一的默认值 `DEFAULT_FEEDBACK_LIMIT`（`services/harbor/reliability/__init__.py`），经 hook 服务配置下发，不随 Agent 变化，也不进入 `catalogVersion`。整次运行的调用都超过上限时一次也不施加，按"没有实际命中"统计。
+**替换上限**：替换类扰动的结果超过 1000 行或 32 KiB 时不施加。Agent 会在模型读取前截断过长的工具结果（实测 OpenCode 2.2.0 为 2000 行或 50 KiB，截断发生在插件替换之后），改动无法原样进入模型请求，证据必然不合格。hook 运行时把这次调用记为 `intervention.skipped`（扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。上限是平台统一的默认值 `DEFAULT_FEEDBACK_LIMIT`（`services/harbor/reliability/__init__.py`），经 hook 服务配置下发，不随 Agent 变化，也不进入 `catalogVersion`。整次运行的调用都超过上限时一次也不施加，按"扰动没有施加"统计。
 
 **Agent 原始输出与日志**：OpenCode 运行的提交物带 `agent/opencode.txt`（完整 JSON 输出）和 `agent/opencode-server.log`（OpenCode 自身日志，作答结束后从沙箱会话的临时数据目录复制出来，复制不改变退出码）。超过 4 MiB 时只保留末尾，文件名为 `*.tail.*`；收入时把名称含 KEY、TOKEN、SECRET、PASSWORD 的环境变量值替换为 `[REDACTED]`。`receive` 只接受这四个文件名。平台把它们登记为 `kind = 'agent'` 的评分证据，评分失败时也保留，便于排查退出码和失败原因。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 error 事件。
 
@@ -171,7 +171,7 @@ src/lib/benchmark/reliability/
 └── summary.ts       通用汇总：aggregate 指标同 group 先平均 → 维度分数 → 总体可靠性 = M(inReliability 维度分数)
 ```
 
-每个指标是一项 `MetricDefinition`：`name`、`dimension`（`dimensions.ts` 的 key）、`label`、`help`（结果页悬浮说明）、`aggregate`（是否进入维度分数）、可选的 `group`，以及 `compute(context)`。新增指标只需在对应维度文件中加一项；新增维度在 `dimensions.ts` 登记并把维度文件加入 `summary.ts` 的 `PROVIDERS`。汇总、结果页和接口的通用结构都从注册表生成。
+每个指标是一项 `MetricDefinition`：`name`、`dimension`（`dimensions.ts` 的 key）、`label`、`title` 与 `explain`（结果页显示的通俗名称和一句话说明）、`help`（悬浮显示的计算口径）、`aggregate`（是否进入维度分数）、可选的 `group`，以及 `compute(context)`。新增指标只需在对应维度文件中加一项；新增维度在 `dimensions.ts` 登记并把维度文件加入 `summary.ts` 的 `PROVIDERS`。汇总、结果页和接口的通用结构都从注册表生成。
 
 **输入**：实验的全部可靠性用例。每个用例取它最新的一次 Run，也就是没有被重试取代的那次，判断方式与现有结果服务相同：
 
@@ -222,11 +222,11 @@ type ReliabilitySummary = {
 
 - `RES` 中的 `required` 是正常运行计入的题数。
 - 鲁棒性只为冻结配置中**选中的**大类生成指标；没选的大类不出现，R·AGG 的 `required` 为选中的大类数。大类类型 `ReliabilityClass` 为字符串，由扰动目录决定，创建时校验，新增大类不需要改平台代码。
-- 结果页（`ReliabilityPanel.tsx`）遍历 `dimensions` 渲染：顶部为总体可靠性、各 `inReliability` 维度分数与正确率；下拉中列出 `listed` 维度的全部指标，悬浮说明取自各指标的 `help`。
+- 结果页（`ReliabilityPanel.tsx`）遍历 `dimensions` 渲染：顶部为总体可靠性、各 `inReliability` 维度分数与正确率；下拉中列出 `listed` 维度的全部指标。每项显示 `title`、指标代号、数值条和一直可见的 `explain`，悬浮说明取自 `help`。
 - **不计入原因的判定顺序**：
   1. 未接纳；
   2. `failedChecks` 中有"bridge never lost the hook service"，记为 hook 失效；
-  3. `applied` = 0，记为没有实际命中；
+  3. `applied` = 0，记为扰动没有施加；
   4. 其余检查未通过，记为模型未读到。
 
 **测试**：给定一组 `SlotRecord`，期望值取 lab Python 实现对同一组数据的计算结果。覆盖以下情况：
@@ -296,9 +296,11 @@ type ReliabilitySummary = {
 - **指标**：
   - 第一行显示总体可靠性和两个维度 C·AGG、R·AGG，以及单独展示的正确率；
   - 其余内容收在默认折叠的「各项指标与按条件明细」中，展开后显示 OUTC、TRAJ_D、TRAJ_S、RES、FAULT、STRUCT 和下面的按条件明细；
-  - 值缺失时显示原因；样本数不足或缺少维度时加 †；
-  - 每个指标都有悬浮说明，给出口径。
-- **按条件明细**（在上述折叠区内）：条件、大类、运行数、计入数、正确率、B、A、r，以及不计入原因的分布。点击某个原因，下方运行列表会按它筛选。
+  - 面向不熟悉指标的用户：每个卡片用通俗名称（如"答案稳定性""遇到「工具出错」"）作标题，指标代号作小字；数值下方用一条 0–100% 的数值条表示高低，不用红黄绿；
+  - 每个指标下方一直显示一句话说明（`explain`），悬浮时显示计算口径（`help`）；
+  - 值缺失时写"暂无数据：原因"，样本不足时写"数据不全：只有 x/y 道题有数据"，正常时写"基于 N 道题"；缺少维度时写"只算了部分维度"，不用 † 等符号。
+- **按条件明细**（在上述折叠区内）：表头用通俗说法——条件、扰动类型、运行次数、有效次数、正确率、正常时正确率、扰动后正确率、保持率、没算进去的原因；表格上方解释保持率 = 扰动后正确率 ÷ 正常时正确率（最高 100%）。条件显示中文名，代号作小字。点击某个原因，下方运行列表会按它筛选。
+- **没算进去的原因**：还没跑完、评分无效、扰动服务失联、扰动没有施加、模型没读到改动。
 
 **运行列表**：沿用现有的用例表，可靠性实验**列出全部运行**，每个槽位一行。
 
