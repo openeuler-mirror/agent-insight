@@ -35,6 +35,7 @@ import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
 import { ReliabilityEvidenceBadge, ReliabilityPanel, type ReliabilityFilter } from '@/components/eval/ReliabilityPanel';
+import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 import type { ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
@@ -762,7 +763,7 @@ export function ExperimentDetail({
                         <th style={{ ...STICKY_TH, width: 240 }}>任务标识</th>
                         {reliabilityColumns && <>
                           <th style={{ ...STICKY_TH, width: 150 }}>条件</th>
-                          <th style={{ ...STICKY_TH, width: 56 }}>重复</th>
+                          <th style={{ ...STICKY_TH, width: 56 }}>第几次</th>
                           <th style={{ ...STICKY_TH, width: 150 }}>证据</th>
                         </>}
                         <th style={STICKY_TH}>任务指令</th>
@@ -801,8 +802,15 @@ export function ExperimentDetail({
                             {c.benchmark?.externalCaseId || '—'}
                           </td>
                           {reliabilityColumns && <>
-                            <td style={{ ...TD, fontFamily: 'var(--font-mono, monospace)' }}>
-                              {c.benchmark?.reliability ? `${c.benchmark.reliability.condition}${c.benchmark.reliability.class ? ` · ${c.benchmark.reliability.class}` : ''}` : '—'}
+                            <td style={TD} title={c.benchmark?.reliability ? `${c.benchmark.reliability.condition}${c.benchmark.reliability.class ? ` · ${c.benchmark.reliability.class}` : ''}` : undefined}>
+                              {c.benchmark?.reliability ? <>
+                                {reliabilityConditionLabel(c.benchmark.reliability.condition, c.benchmark.reliability.repeat)}
+                                {c.benchmark.reliability.class && (
+                                  <span style={{ display: 'block', fontSize: 11, color: 'var(--foreground-muted)' }}>
+                                    {CLASS_COPY[c.benchmark.reliability.class]?.label ?? c.benchmark.reliability.class}
+                                  </span>
+                                )}
+                              </> : '—'}
                             </td>
                             <td style={TD}>{c.benchmark?.reliability?.repeat ?? '—'}</td>
                             <td style={TD}>

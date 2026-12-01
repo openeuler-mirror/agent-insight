@@ -103,9 +103,12 @@ export const SUBTYPE_COPY: Partial<Record<string, { label: string; description: 
   },
 };
 
-/** 返回向导中用于下拉选项和待运行清单的条件名称。 */
-export function reliabilityConditionLabel(condition: string): string {
-  if (condition === 'normal') return '正常对照';
+/**
+ * 返回条件的中文名称。不加扰动的运行叫"基准运行"；传入 repeat 时，第 2 次及以后叫"基准复测"
+ * （同一道题再跑一遍，用来看结果稳不稳）。统计和筛选时整组统称"基准运行"。
+ */
+export function reliabilityConditionLabel(condition: string, repeat?: number): string {
+  if (condition === 'normal') return repeat !== undefined && repeat > 1 ? '基准复测' : '基准运行';
   return SUBTYPE_COPY[condition]?.label ?? condition;
 }
 

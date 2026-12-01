@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 //
-// 一致性：只用已接纳的正常对照，每题至少 2 次；先按题计算，再在题目之间等权平均。
+// 一致性：只用已接纳的基准运行，每题至少 2 次；先按题计算，再在题目之间等权平均。
 //   C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)
 import { byTask, mean, pairs, correct, result, type MetricContext, type MetricDefinition, type SlotRecord } from './base'
 

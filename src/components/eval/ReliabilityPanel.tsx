@@ -280,7 +280,7 @@ export function ReliabilityPanel({ summary, filter, onFilter }: {
           </>))}
           {panel('accuracy', <>
             <DetailHead label="正确率" value={summary.accuracy.overall} explain={ACCURACY_EXPLAIN} help={ACCURACY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary }}>正常对照是不加扰动时的正确率，其余各行是加了对应扰动后的正确率。只统计评分有效的运行。</div>
+            <div style={{ fontSize: 12.5, ...secondary }}>基准运行是不加扰动时的正确率（每题跑 2 次：基准运行和基准复测），其余各行是加了对应扰动后的正确率。只统计评分有效的运行。</div>
             <table aria-label="各条件正确率" style={table}>
               <thead><tr><th style={head}>条件</th><th style={head}>正确率</th></tr></thead>
               <tbody>

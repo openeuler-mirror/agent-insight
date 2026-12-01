@@ -12,7 +12,7 @@ export function reliabilityClassConditions(
   return [...new Set([...group.defaults, ...names])];
 }
 
-/** 将一道题展开为实际运行顺序，包括正常对照与各小类的重复。 */
+/** 将一道题展开为实际运行顺序，包括基准运行与各小类的重复。 */
 export function reliabilitySlots(
   config: { baselineRepeats: number; perturbedRepeats: number },
   conditions: readonly string[],

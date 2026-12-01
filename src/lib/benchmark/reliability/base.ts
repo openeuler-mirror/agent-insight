@@ -46,9 +46,9 @@ export type MetricContext = {
   records: SlotRecord[]
   /** 已接纳的全部槽位。 */
   accepted: SlotRecord[]
-  /** 已接纳的正常对照槽位。 */
+  /** 已接纳的基准运行槽位。 */
   normal: SlotRecord[]
-  /** 已接纳的正常对照，按题分组。 */
+  /** 已接纳的基准运行，按题分组。 */
   normalByTask: Map<string, SlotRecord[]>
   /** 有正常槽位的题目数（不论是否接纳），一致性与诊断指标的 required。 */
   taskCount: number

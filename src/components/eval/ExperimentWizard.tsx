@@ -3481,7 +3481,7 @@ export function ExperimentWizard({
                           );
                         })}
                         {slot && <>
-                          <td style={TD}>{reliabilityConditionLabel(slot.condition)}</td>
+                          <td style={TD}>{reliabilityConditionLabel(slot.condition, slot.repeat)}</td>
                           <td style={TD}>{slot.repeat}</td>
                         </>}
                         <td style={TD}><span style={{ ...CHIP, color: 'var(--success)', background: 'var(--success-subtle)' }}>已内置 · 内容隐藏</span></td>

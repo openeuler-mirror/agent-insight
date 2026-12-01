@@ -17,7 +17,7 @@ export function exclusion(record: SlotRecord): ExclusionReason | null {
   return null
 }
 
-/** 单个条件 k：T_k 为既有正常对照又有合格扰动运行的题；B、A 为 T_k 上的宏平均正确率，r = min(1, A/B)。 */
+/** 单个条件 k：T_k 为既有基准运行又有合格扰动运行的题；B、A 为 T_k 上的宏平均正确率，r = min(1, A/B)。 */
 export function conditionSummary(name: string, klass: string | null, runs: SlotRecord[],
   normal: Map<string, SlotRecord[]>): ConditionSummary {
   const excluded: Record<ExclusionReason, number> = { pending: 0, not_accepted: 0, hook_failed: 0, not_applied: 0, feedback_unconfirmed: 0 }

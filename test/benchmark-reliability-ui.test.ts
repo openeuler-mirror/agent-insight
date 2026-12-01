@@ -10,7 +10,7 @@ import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { ReliabilityClassPicker, SUBTYPE_COPY, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
+import { ReliabilityClassPicker, SUBTYPE_COPY, reliabilityConditionLabel, type ReliabilityCatalogView } from '@/components/eval/ReliabilityClassPicker'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
 import { ReliabilityEvidenceBadge, ReliabilityPanel } from '@/components/eval/ReliabilityPanel'
 import { reliabilitySummary, type SlotRecord } from '@/lib/benchmark/reliability-metrics'
@@ -35,6 +35,17 @@ test('each task runs two normal slots plus one for each selected subtype', () =>
     ['normal', 'normal', 'tool-timeout', 'empty-result', 'text-envelope', 'line-numbers']
       .map((condition, i) => ({ condition, repeat: i === 1 ? 2 : 1 })))
   assert.equal(reliabilitySlots(catalog.defaults, ['tool-timeout']).length, 3)
+})
+
+test('the two unperturbed runs are called 基准运行 and 基准复测', () => {
+  assert.equal(reliabilityConditionLabel('normal', 1), '基准运行')
+  assert.equal(reliabilityConditionLabel('normal', 2), '基准复测')
+  assert.equal(reliabilityConditionLabel('normal'), '基准运行')
+  assert.equal(reliabilityConditionLabel('tool-timeout', 1), '工具超时')
+  const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8')
+  assert.match(wizard, /reliabilityConditionLabel\(slot\.condition, slot\.repeat\)/)
+  const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
+  assert.match(detail, /reliabilityConditionLabel\(c\.benchmark\.reliability\.condition, c\.benchmark\.reliability\.repeat\)/)
 })
 
 test('the class picker starts with every class and keeps the last one selected', () => {
