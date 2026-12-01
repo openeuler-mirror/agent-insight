@@ -115,7 +115,7 @@ const NOT_EXECUTED = '（工具不执行）';
 /** 注册表示例里的换行写作 \\n，展示时还原成真正的换行。 */
 const shown = (text: string) => text.replace(/\\n/g, '\n');
 
-/** 小类示例："原本 → 变成"两行对照；工具不执行的小类只写 Agent 收到的内容。 */
+/** 小类示例："工具返回 / Agent 看到"两行对照；工具不执行的小类只写 Agent 看到的内容。 */
 function Example({ name }: { name: string }) {
   const copy = SUBTYPE_COPY[name];
   if (!copy) return null;
@@ -124,12 +124,12 @@ function Example({ name }: { name: string }) {
     <span className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-md bg-background-secondary px-2.5 py-2"
       aria-label={reliabilityConditionLabel(name) + '示例'}>
       {copy.before === NOT_EXECUTED ? <>
-        <span className="text-[11px] text-foreground-muted">收到</span>
+        <span className="text-[11px] text-foreground-muted">Agent 看到</span>
         <span className={line} title={shown(copy.after)}>{shown(copy.after)}</span>
       </> : <>
-        <span className="text-[11px] text-foreground-muted">原本</span>
+        <span className="text-[11px] text-foreground-muted">工具返回</span>
         <span className={line} title={shown(copy.before)}>{shown(copy.before)}</span>
-        <span className="text-[11px] text-foreground-muted">变成</span>
+        <span className="text-[11px] text-foreground-muted">Agent 看到</span>
         <span className={line} title={shown(copy.after)}>{shown(copy.after)}</span>
       </>}
     </span>
