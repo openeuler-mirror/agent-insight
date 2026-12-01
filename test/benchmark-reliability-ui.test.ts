@@ -59,7 +59,7 @@ test('the class picker starts with every class and keeps the last one selected',
   assert.ok(both.includes('扰动就是我们故意给 Agent 制造的小意外'))
   assert.match(both, /例如：Agent 调用搜索工具/)
   assert.match(both, /例如：工具读到的文件内容 foo 变成了/)
-  assert.match(both, /aria-label="API 执行异常小类"/)
+  assert.match(both, /aria-label="工具结果异常小类"/)
   assert.match(both, /aria-label="工具返回格式变化小类"/)
   const one = picker(['FAULT'], { selectedSubtypes: { FAULT: ['tool-timeout'] } })
   assert.match(one, /disabled="" title="至少保留一类扰动" checked=""/)
@@ -101,7 +101,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.doesNotMatch(html, /置信度|可预测性|BRIER|AUROC/)
   assert.match(html, /扰动没有施加 1/)
   // 每个数和每项指标都有一直显示的通俗说明；指标代号只在悬浮提示里，界面不放进度条和 † 符号。
-  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「API 执行异常」',
+  for (const text of ['一致性和鲁棒性的平均分', '同一道题多跑几次', '答案稳定性', '用时稳定性', '遇到「工具结果异常」',
     '是否每次都答对或每次都答错', '保持率 = 扰动后正确率', '计入次数 = ']) {
     assert.ok(html.includes(text), text)
   }
@@ -122,7 +122,7 @@ test('the result panel shows every dimension and filters runs by condition', () 
   assert.ok(view('overall')![1].includes('怎么算'), '总体可靠性说明计算方式')
   const robustness = view('robustness')!
   assert.match(robustness[0], /hidden=""/)
-  for (const part of ['遇到「API 执行异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
+  for (const part of ['遇到「工具结果异常」', 'aria-label="按条件明细"', '扰动没有施加 1', 'aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', '例如：Agent 调用搜索工具']) {
     assert.ok(robustness[1].includes(part), part)
   }
   assert.ok(!robustness[1].includes('工具返回格式变化：'), '只介绍本次选中的扰动大类')

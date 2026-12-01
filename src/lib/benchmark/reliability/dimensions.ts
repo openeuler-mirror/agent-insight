@@ -32,7 +32,7 @@ export const DIMENSIONS: DimensionDefinition[] = [
   },
   {
     key: 'robustness', label: '鲁棒性', symbol: 'R·AGG', score: 'R_AGG', short: 'R', inReliability: true, listed: true,
-    explain: 'API 执行异常等干扰下还能保住多少正确率，越高越抗干扰',
+    explain: '工具结果异常等干扰下还能保住多少正确率，越高越抗干扰',
     help: '鲁棒性 R·AGG = 各扰动大类分数的可用值平均：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
   },
   {
