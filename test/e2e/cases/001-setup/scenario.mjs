@@ -64,7 +64,9 @@ export async function scenario001(ctx) {
     });
     await stage('model', '页面真实测试并保存 DeepSeek，刷新后配置和默认模型持久化', async () => {
       const modelName = `e2e-model-${runId}`;
+      const loaded = responseFor(r => r.url().includes('/api/eval/settings?') && r.request().method() === 'GET');
       await page.goto(baseUrl + '/modelconfig/registry');
+      assert.equal((await loaded).status(), 200);
       await page.getByRole('button', { name: /新增模型|New Model/, exact: true }).click();
       const deepseek = page.getByRole('button').filter({ has: page.getByText('DeepSeek (Official)', { exact: true }) });
       await deepseek.click();
@@ -80,7 +82,10 @@ export async function scenario001(ctx) {
         return { probe: await response.json(), status: response.status(), saved };
       }, {onAttempt: attempts => writePrivate(path.join(root, 'private/model-probe-attempts.json'), attempts)});
       const probe = connection.probe;
-      assert.equal((await connection.saved).status(), 200);
+      const saved = await connection.saved;
+      const savedResult = await saved.json();
+      writePrivate(path.join(root, 'private/model-save.json'), savedResult);
+      assert.equal(saved.status(), 200, String(savedResult.error || 'Model settings save failed'));
       await page.getByRole('article').getByText(modelName, { exact: true }).waitFor();
       const activate=page.getByRole('article').filter({has:page.getByText(modelName,{exact:true})}).getByRole('button',{name:/设为默认|Set default/,exact:true});
       if(await activate.count()){const activated=responseFor(r=>r.url().endsWith('/api/eval/settings')&&r.request().method()==='POST');await activate.click();assert.equal((await activated).status(),200);}

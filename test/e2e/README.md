@@ -27,6 +27,8 @@
 
 先安装项目依赖。测试使用支持 `node:sqlite` 和 TypeScript 类型剥离的 Node；当前本地验证 Node 23.10.0，Linux 测试镜像采用 Node 24。浏览器和原生客户端使用独立依赖。
 
+每个场景先在独立的应用目录启动 ClickHouse 和 Storage Core，再启动 Web。事务库由 Core 初始化。首次运行从项目固定的官方发布下载并校验 ClickHouse。如果 Runner 已预置同版本二进制，可以通过 `E2E_CLICKHOUSE_BINARY` 指定绝对路径，也可以用 `E2E_CLICKHOUSE_PACKAGE_DIR` 指定经过校验的离线包目录。`E2E_STORAGE_PYTHON` 可以指定已安装 PyYAML 的 Python 3.11 或更新版本。E2E 应用将回执窗口设为 25 秒、通用命令有效期设为 90 秒，缓冲 Runner 上的落库延迟。场景仍验证客户端真实回执。清理阶段按启动记录回收 Web、Core 和 ClickHouse。
+
 ```bash
 node test/e2e/run.mjs --prepare
 node test/e2e/run.mjs --list
@@ -92,7 +94,7 @@ PR 工作流显式设置 `E2E_DEPENDENCY_MODE=lockfile`：依赖锁文件与镜�
 
 流水线在社区 Kubernetes Job 中使用带日期版本标签的 SWR 构建环境镜像，创建独立源码快照，按依赖模式校验锁文件：默认允许项目锁文件变化后隔离安装、E2E 锁文件必须匹配；显式 image 模式要求两者匹配，PR 工作流的 lockfile 模式允许分别安装变更的锁文件。匹配时复制预装依赖，然后在编译、UT 和每例 Job 内分别按本次检出的 `prisma/schema.prisma` 生成 Prisma Client，再验证 Chromium 无头启动。生成过程使用隔离目录及数据库 URL，只生成代码，不执行迁移或连接业务数据库；源码指纹继续绑定本轮 schema。初始化会检查进程清理工具，本版环境镜像已预装 `procps`。当前社区资源池拒绝 `image@sha256` 格式，因此使用 `node24-pw1.62.1-amd64-20261120-8685a22a` 标签（对应 Next.js 16.4.6 的项目依赖锁文件），已发布标签须保持指向不变。此 Actions 入口要求该环境镜像保持公开并允许匿名拉取，不引用 `SWR_PULL_USERNAME` 或 `SWR_PULL_PASSWORD`；同仓及跨仓 Fork PR 均不需要镜像拉取密钥，保持普通 `pull_request` 触发。环境镜像仅预装工具链、公开依赖、依赖清单及 Prisma 结构文件，不能加入真实凭据或业务数据；PR 应用源码在 Job 中另行检出。总览显示 8 个独立 Job：生产编译 → UT 与 001～005 并行 → 汇总与门禁。编译通过后，UT 和五例 E2E 分别只依赖编译制品即可进入调度，五例不再等待 UT；汇总等待全部阶段结束。生产编译只执行一次，压缩制品包含 `.next`、生成代码和清单；各测试 Job 下载后核对运行 ID、提交 SHA、源码指纹、配置哈希、压缩包哈希和 BUILD_ID，再复用编译结果。UT 与每例 E2E 使用各自独立源码目录、账号状态与数据库，不继承其他测试 Job 的数据库。编译失败时跳过 UT 和用例；UT 失败时五例仍继续，单例失败也不取消其他例。汇总始终尝试运行，缺失制品、异常退出、失败 Job、UT 不完整或必需阶段缺失均不能通过。更多 Job 会增加镜像准备、制品传输和排队开销，实际耗时以本轮运行记录为准。
 
-本 workflow 使用正式仓 Runner 标签 `[self-hosted, openeuler, x86, cpu=8]` 和 amd64 环境镜像。测试副本使用其已获授权的 `[self-hosted, default, x86, cpu=4]` 时，需在副本中同步调整 `runs-on`；资源池共享授权不会随 Fork 自动继承。`runs-on` 数组使用固定标签，当前平台未正确展开其中的仓库条件表达式。Job 使用镜像预装的 npm 依赖、Playwright Chromium、Python 依赖和 PowerShell，补装 `procps` 时需要能访问 Debian 软件源。每轮使用新建的工作目录和 SQLite 状态，测试结束后由 Job 回收。每个测试 Job 独立复制预热 npm 缓存，并固定使用缓存对应的 npmjs registry 与离线模式，不能依赖前序 UT 写入的缓存。用例内部使用由完整运行 ID 派生的短编号，避免页面名称长度限制；公开报告仍保留完整 Actions 运行 ID。
+本 workflow 使用正式仓 Runner 标签 `[self-hosted, openeuler, x86, cpu=8]` 和 amd64 环境镜像。测试副本使用其已获授权的 `[self-hosted, default, x86, cpu=4]` 时，需在副本中同步调整 `runs-on`；资源池共享授权不会随 Fork 自动继承。`runs-on` 数组使用固定标签，当前平台未正确展开其中的仓库条件表达式。Job 使用镜像预装的 npm 依赖、Playwright Chromium、Python 依赖和 PowerShell，补装 `procps` 时需要能访问 Debian 软件源。每个用例启动隔离的 Storage Core，SQLite 事务库与 ClickHouse 分析库都保存在本轮工作目录，测试结束后由 Job 回收。每个测试 Job 独立复制预热 npm 缓存，并固定使用缓存对应的 npmjs registry 与离线模式，不能依赖前序 UT 写入的缓存。用例内部使用由完整运行 ID 派生的短编号，避免页面名称长度限制；公开报告仍保留完整 Actions 运行 ID。
 
 编译结束后最多同时就绪六个测试 Job；实际启动时间由 Runner 池容量决定，资源不足时平台排队。workflow 的 `concurrency.max: 1` 限制不同 PR 或手动运行之间的流水线并发，不限制单次流水线内部的 Job 并行。
 

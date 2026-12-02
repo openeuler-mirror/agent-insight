@@ -76,14 +76,20 @@ test('Node env loader rejects a legacy .env even when the process value is empty
   }
 })
 
-for (const [shell, script] of [
+const startupScripts = [
   ['bash', 'scripts/start.sh'],
   ['bash', 'scripts/develop_start.sh'],
   ['sh', 'scripts/docker-entrypoint.sh'],
-]) {
+] as const
+
+function shellEnvironment(home: string): NodeJS.ProcessEnv {
+  return { ...process.env, AGENT_INSIGHT_HOME: home, AGENT_INSIGHT_RUNTIME_CHILD: '1', AGENT_INSIGHT_SOURCE_DIR: '', PORT: '' }
+}
+
+for (const [shell, script] of startupScripts) {
   test(`${script} rejects legacy process and .env values before starting services`, { skip: process.platform === 'win32' ? 'POSIX service entrypoint; validated under Linux/WSL' : false }, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-home-reject-'))
-    const env: NodeJS.ProcessEnv = { ...process.env, AGENT_INSIGHT_HOME: root, AGENT_INSIGHT_SOURCE_DIR: '' }
+    const env = shellEnvironment(root)
     try {
       const direct = spawnSync(shell, [script], {
         env: { ...env, AGENT_INSIGHT_DATA_DIR: '/old-root' }, encoding: 'utf8', timeout: 5000,
@@ -104,11 +110,13 @@ for (const [shell, script] of [
 }
 
 test('shell root expansion matches Node without running startup side effects', { skip: process.platform === 'win32' ? 'POSIX service entrypoint; validated under Linux/WSL' : false }, () => {
-  for (const script of ['scripts/start.sh', 'scripts/develop_start.sh', 'scripts/docker-entrypoint.sh']) {
+  for (const [, script] of startupScripts) {
     const source = fs.readFileSync(script, 'utf8')
-    const prefix = source.slice(0, source.indexOf('RESOLVED_AGENT_INSIGHT_HOME='))
+    const resolvedHomeAssignment = source.indexOf('RESOLVED_AGENT_INSIGHT_HOME=')
+    assert.ok(resolvedHomeAssignment > 0, script)
+    const prefix = source.slice(0, resolvedHomeAssignment)
     for (const value of ['~/home-check', '$HOME/home-check', '${HOME}/home-check']) {
-      const env: NodeJS.ProcessEnv = { ...process.env, AGENT_INSIGHT_HOME: value }
+      const env = shellEnvironment(value)
       delete env.AGENT_INSIGHT_DATA_DIR
       const result = spawnSync('bash', ['-c', `${prefix}\nprintf '%s' "$AGENT_INSIGHT_HOME"`, script], { env, encoding: 'utf8' })
       assert.equal(result.status, 0, result.stderr)

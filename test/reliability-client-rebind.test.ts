@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict'
 import { isolatedHomeEnv } from './helpers/isolated-home'
-import { createIsolatedDatabase } from './helpers/isolated-database'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -27,7 +27,6 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 const require_ = createRequire(import.meta.url)
-const database = createIsolatedDatabase()
 const {
   authenticateDevice,
   createInstallToken,
@@ -36,21 +35,20 @@ const {
   registerClient,
 } = require_('../src/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { prismaRaw } = require_('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
-test.after(async () => {
-  await prismaRaw.$disconnect()
-  database.dispose()
-})
-
 const USER_A = `rebind-a-${process.pid}`
 const USER_B = `rebind-b-${process.pid}`
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+test.before(async () => { core = await startIsolatedControlCore([USER_A, USER_B]) })
+test.after(async () => { await core?.dispose() })
 
-async function bind(user: string, previousClientId?: string, machineId?: string | null) {
-  const { installToken } = await createInstallToken({ user, expiresInSeconds: 600 })
+async function bind(user: string, previous?: { clientId: string; deviceCredential: string }, machineId?: string | null) {
+  const { installToken } = await core.run(user, () => createInstallToken({ user, expiresInSeconds: 600 }))
   return registerClient({
     installToken,
     hostname: 'same-host',
     reportedIp: '10.0.0.9',
-    previousClientId: previousClientId ?? null,
+    previousClientId: previous?.clientId ?? null,
+    previousDeviceCredential: previous?.deviceCredential,
     machineId: machineId === undefined ? MACHINE : machineId,
   })
 }
@@ -69,9 +67,11 @@ function credentialRequest(clientId: string, credential: string): Request {
 
 async function cleanup() {
   for (const user of [USER_A, USER_B]) {
-    await prismaRaw.reliabilityClientCredential.deleteMany({ where: { client: { user } } })
-    await prismaRaw.reliabilityClient.deleteMany({ where: { user } })
-    await prismaRaw.reliabilityInstallToken.deleteMany({ where: { user } })
+    await core.run(user, async () => {
+      await prismaRaw.reliabilityClientCredential.deleteMany({ where: { client: { user } } })
+      await prismaRaw.reliabilityClient.deleteMany({ where: { user } })
+      await prismaRaw.reliabilityInstallToken.deleteMany({ where: { user } })
+    })
   }
 }
 
@@ -86,14 +86,14 @@ test('rebinding to another account unbinds the old one and revokes its credentia
     assert.equal(authA.user, USER_A)
 
     // 同一台机器改绑到 B
-    const b = await bind(USER_B, a.clientId)
+    const b = await bind(USER_B, a)
     assert.equal(b.user, USER_B)
     assert.deepEqual(b.unboundPrevious, { clientId: a.clientId, user: USER_A })
 
     // 关键：A 的凭证必须立即失效，否则原账号仍能向这台机器下发配置
     await assert.rejects(
       () => authenticateDevice(credentialRequest(a.clientId, a.deviceCredential)),
-      (err: Error & { code?: string }) => err.code === 'DEVICE_UNAUTHORIZED',
+      { status: 403 },
       'A 的旧凭证必须已撤销',
     )
 
@@ -108,10 +108,10 @@ test('rebinding to another account unbinds the old one and revokes its credentia
 test('unbound client is kept for audit and shown as unbound, not offline', async () => {
   try {
     const a = await bind(USER_A)
-    await bind(USER_B, a.clientId)
+    await bind(USER_B, a)
 
     // 记录保留 —— 配置下发历史仍可追溯
-    const rows = await listClients(USER_A, {})
+    const rows = await core.run(USER_A, () => listClients(USER_A, {}))
     assert.equal(rows.items.length, 1, '旧记录应保留而非删除')
     assert.equal(
       rows.items[0].status,
@@ -119,7 +119,7 @@ test('unbound client is kept for audit and shown as unbound, not offline', async
       '必须显示为已解绑；显示成离线会让人以为机器只是掉线',
     )
 
-    const row = await prismaRaw.reliabilityClient.findUnique({ where: { clientId: a.clientId } })
+    const row = await core.run(USER_A, () => prismaRaw.reliabilityClient.findUnique({ where: { clientId: a.clientId } }))
     assert.ok(row?.unboundAt, 'unboundAt 应被写入')
   } finally {
     await cleanup()
@@ -135,11 +135,11 @@ test('unbound takes precedence over freshness in status derivation', () => {
 test('rebinding twice does not re-unbind an already unbound client', async () => {
   try {
     const a = await bind(USER_A)
-    const b1 = await bind(USER_B, a.clientId)
+    const b1 = await bind(USER_B, a)
     assert.ok(b1.unboundPrevious)
 
     // 幂等：再拿同一个已解绑的 clientId 改绑，不应重复解绑
-    const b2 = await bind(USER_B, a.clientId)
+    const b2 = await bind(USER_B, a)
     assert.equal(b2.unboundPrevious, null, '已解绑的客户端不应再次触发解绑')
   } finally {
     await cleanup()
@@ -288,7 +288,7 @@ test('same machine + same account reuses the existing record instead of creating
     assert.equal(second.reused, true, '同机同账号必须复用')
     assert.equal(second.clientId, first.clientId, 'clientId 应保持不变')
 
-    const listed = await listClients(USER_A, {})
+    const listed = await core.run(USER_A, () => listClients(USER_A, {}))
     assert.equal(listed.items.length, 1, '同一台机器只应有一条记录')
   } finally {
     await cleanup()
@@ -304,7 +304,7 @@ test('reuse issues a fresh credential and revokes the previous one', async () =>
     // 安装器拿不回原凭证，留着旧的等于多一把还能用的钥匙。
     await assert.rejects(
       () => authenticateDevice(credentialRequest(first.clientId, first.deviceCredential)),
-      (err: Error & { code?: string }) => err.code === 'DEVICE_UNAUTHORIZED',
+      { status: 403 },
       '旧凭证必须已撤销',
     )
     const ok = await authenticateDevice(credentialRequest(second.clientId, second.deviceCredential))
@@ -317,15 +317,15 @@ test('reuse issues a fresh credential and revokes the previous one', async () =>
 test('A to B to A returns the original record, not a third one', async () => {
   try {
     const a1 = await bind(USER_A)
-    const b = await bind(USER_B, a1.clientId)
+    const b = await bind(USER_B, a1)
     assert.notEqual(b.clientId, a1.clientId, '换账号是另一条记录')
 
     // 绕回 A：应拿回 A 原来那条（配置下发历史不断档），而不是第三个新 id
-    const a2 = await bind(USER_A, b.clientId)
+    const a2 = await bind(USER_A, b)
     assert.equal(a2.clientId, a1.clientId, 'A 应拿回原记录')
     assert.equal(a2.reused, true)
 
-    const listedA = await listClients(USER_A, {})
+    const listedA = await core.run(USER_A, () => listClients(USER_A, {}))
     assert.equal(listedA.items.length, 1, 'A 名下不应堆积多条')
     assert.equal(listedA.items[0].status, 'online', '复用后解绑标记应被清掉')
   } finally {
@@ -351,7 +351,7 @@ test('different machines under one account stay separate', async () => {
     const m1 = await bind(USER_A, undefined, `${MACHINE}-x`)
     const m2 = await bind(USER_A, undefined, `${MACHINE}-y`)
     assert.notEqual(m2.clientId, m1.clientId, '不同机器必须各自独立')
-    const listed = await listClients(USER_A, {})
+    const listed = await core.run(USER_A, () => listClients(USER_A, {}))
     assert.equal(listed.items.length, 2)
   } finally {
     await cleanup()

@@ -38,21 +38,23 @@ test('experiment schema keeps comparison groups and generated trace attempts', (
 test('experiment UI and run route keep comparison and generated trace flows separate', () => {
   const page = read('src/components/eval/ExperimentWizard.tsx')
   const runRoute = read('src/app/api/experiments/[id]/run/route.ts')
+  const coreDispatch = read('src/lib/storage-core/experiment-routes.ts')
 
   assert.match(page, /useState<'single' \| 'llm'>\('single'\)/)
   assert.match(page, /useState<'existing' \| 'generate'>/)
   assert.match(page, /skillPreset === 'trigger' \|\| skillPreset === 'skill-ab' \? 'generate' : 'existing'/)
   assert.match(page, /expType === 'single' && traceMode === 'generate'/)
-  assert.match(runRoute, /startComparisonRun/)
-  assert.match(runRoute, /generateExperimentTraces/)
-  const comparisonDispatch = runRoute.indexOf("currentExperiment.type === 'llm'")
-  const generatedTraceDispatch = runRoute.indexOf('const wantGenerate')
+  assert.match(runRoute, /coreExperimentWriteRoute\(req,\(\)=>runCoreExperimentRoute\(id\)\)/)
+  const comparisonDispatch = coreDispatch.indexOf("if (experiment.type === 'llm')")
+  const generatedTraceDispatch = coreDispatch.indexOf('if (wantGenerate && !wantFi)')
   assert.notEqual(comparisonDispatch, -1, 'comparison dispatch guard must exist')
   assert.notEqual(generatedTraceDispatch, -1, 'generated-trace dispatch must exist')
   assert.ok(
     comparisonDispatch < generatedTraceDispatch,
     'comparison dispatch must happen before generated-trace orchestration',
   )
+  assert.match(coreDispatch.slice(comparisonDispatch, generatedTraceDispatch), /await startComparisonRun\(/)
+  assert.match(coreDispatch.slice(generatedTraceDispatch), /await prepareCoreTraceRun\(/)
 })
 
 test('setup and CLI retain upstream collectors and reliability installers', () => {

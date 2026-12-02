@@ -154,6 +154,7 @@ export async function GET(
         return NextResponse.json(skillVersion);
 
     } catch (error: any) {
+        if (error?.status === 401 || error?.status === 403) throw error;
         console.error('Get Version Error:', error);
         return NextResponse.json({ error: error.message }, { status: 500 });
     }

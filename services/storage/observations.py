@@ -438,7 +438,7 @@ def _source_projection(source):
     for field in PROJECTION_FIELDS:
         if field not in fields:continue
         value=fields[field]
-        if not _compact_add(bounded,field,value) and field in ('query','final_result') and isinstance(value,str):
+        if not _compact_add(bounded,field,value,value_limit=1024 if field=='query' else 512) and field in ('query','final_result') and isinstance(value,str):
             _compact_add(bounded,field+'_preview',value[:240],value_limit=1024)
     return compact,bounded
 

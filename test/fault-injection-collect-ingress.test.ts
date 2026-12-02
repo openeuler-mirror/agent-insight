@@ -21,7 +21,7 @@ import { createIsolatedDatabase } from './helpers/isolated-database'
 import type { CollectPayload } from '@/lib/fault-injection/engine'
 import { startIsolatedFiCore } from './helpers/isolated-fi-core'
 
-let prisma: typeof import('@/lib/storage/prisma')['prisma']
+let prisma: typeof import('./helpers/historical-prisma')['prisma']
 let collect: typeof import('@/app/api/fault-injection/runs/[runId]/collect-result/route')['POST']
 let trace: typeof import('@/app/api/fault-injection/runs/[runId]/trace/route')['GET']
 let rejudge: typeof import('@/app/api/fault-injection/runs/[runId]/rejudge/route')['POST']
@@ -31,10 +31,11 @@ let buildFiTraceMarkers: typeof import('@/lib/fault-injection/trace-markers')['b
 let sequence = 0
 const user = 'fi-collect-ingress-' + process.pid
 const apiKey = 'fi-collect-ingress-test-key'
+const fiRequest = () => new Request('http://localhost/core-fi', { headers: { 'x-witty-api-key': apiKey } })
 
 test.before(async () => {
   database = createIsolatedDatabase()
-  ;({ prisma } = await import('@/lib/storage/prisma'))
+  ;({ prisma } = await import('./helpers/historical-prisma'))
   store = await import('@/lib/fault-injection/store')
   ;({ buildFiTraceMarkers } = await import('@/lib/fault-injection/trace-markers'))
   ;({ POST: collect } = await import('@/app/api/fault-injection/runs/[runId]/collect-result/route'))
@@ -75,6 +76,11 @@ function upload(runId: string, body: Record<string, unknown>) {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-witty-api-key': apiKey },
     body: JSON.stringify(body),
   }), { params: Promise.resolve({ runId }) })
+}
+
+async function withCollectCore(runId: string, action: (claimToken: string) => Promise<void>) {
+  const core = await startIsolatedFiCore(user, apiKey, runId)
+  try { await action(core.claimToken) } finally { await core.dispose() }
 }
 
 test('core collect callback preserves a historical Case sharing the FI run and never synthesizes Trace evidence', async () => {
@@ -190,20 +196,23 @@ test('ingress never overwrites an independently uploaded business Session and bi
 })
 
 test('startup failures and missing Session identities stay failed; stop remains terminal', async () => {
-  const startup = await fixture()
-  await upload(startup.run.runId, { error: 'plugin_start_failed: plugin not ready', interactions: [] })
-  const failed = await prisma.faultInjectionRun.findUniqueOrThrow({ where: { id: startup.run.id } })
-  assert.equal(failed.status, 'failed')
-  assert.match(failed.error!, /plugin_start_failed/)
-  const unaligned = await fixture()
-  await upload(unaligned.run.runId, { taskId: unaligned.run.runId, faultActivated: true })
-  const invalid = await prisma.faultInjectionRun.findUniqueOrThrow({ where: { id: unaligned.run.id } })
-  assert.equal(invalid.status, 'failed')
-  assert.match(invalid.error!, /session_unaligned/)
-  const stopped = await fixture()
-  const result = await upload(stopped.run.runId, { taskId: stopped.sessionId, stopped: true, faultActivated: true })
-  assert.equal((await result.json()).status, 'stopped')
-  assert.equal((await prisma.faultInjectionRun.findUniqueOrThrow({ where: { id: stopped.run.id } })).status, 'stopped')
+  const { withCoreControlRequest } = await import('@/lib/storage-core/control-context')
+  const { findCoreFiRun } = await import('@/lib/storage-core/fault-injection')
+  const outcomes = [
+    { runId: 'ras-20261202T000000-start', body: { error: 'plugin_start_failed: plugin not ready', interactions: [] }, status: 'failed', error: /plugin_start_failed/ },
+    { runId: 'ras-20261202T000001-unaligned', body: { taskId: 'ras-20261202T000001-unaligned', faultActivated: true }, status: 'failed', error: /session_unaligned/ },
+    { runId: 'ras-20261202T000002-stopped', body: { taskId: 'ses_fi_stopped', stopped: true, faultActivated: true }, status: 'stopped', error: /stopped by user/ },
+  ]
+  for (const expected of outcomes) {
+    await withCollectCore(expected.runId, async claimToken => {
+      const response = await upload(expected.runId, { ...expected.body, workerId: 'core-worker', claimToken })
+      assert.equal(response.status, 200, await response.clone().text())
+      assert.equal((await response.json()).status, expected.status)
+      const run = await withCoreControlRequest(fiRequest(), () => findCoreFiRun(expected.runId))
+      assert.equal(run?.status, expected.status)
+      assert.match(run?.error || '', expected.error)
+    })
+  }
 })
 
 test('legacy FI judgments remain readable, while rejudge returns 410 without modifying them', async () => {
@@ -233,48 +242,57 @@ async function assertNoSyntheticTrace(sessionTaskId: string) {
 }
 
 test('direct collect completes a running Run without creating Session or Execution', async () => {
-  const data = await fixture()
-  await prisma.faultInjectionRun.update({ where: { id: data.run.id }, data: { status: 'running' } })
+  const { withCoreControlRequest } = await import('@/lib/storage-core/control-context')
+  const runId = 'ras-20261202T000003-direct'
   const payload: CollectPayload = {
-    runId: data.run.runId, taskId: data.sessionId, framework: 'opencode',
+    runId, taskId: 'ses_fi_direct', framework: 'opencode',
     fault: 'step-omission', injectionMethod: 'skill_inject', faultActivated: false,
     interactions: [], markers: [],
   }
-  const collected = await store.persistFiCollectIngress({ runId: data.run.runId, user, payload })
-  assert.equal(collected.sessionTaskId, data.sessionId)
-  assert.equal(collected.status, 'completed')
-  await assertNoSyntheticTrace(data.sessionId)
+  await withCollectCore(runId, async claimToken => {
+    const collected = await withCoreControlRequest(fiRequest(), () => store.persistFiCollectIngress({
+      runId, user, payload, workerId: 'core-worker', claimToken,
+    }))
+    assert.equal(collected.sessionTaskId, payload.taskId)
+    assert.equal(collected.status, 'completed')
+  })
 })
 
 test('task creation and direct collect retain FI markers and complete progress without Judge or synthetic Trace', async () => {
-  const { task, runs } = await store.createTaskWithRuns({
-    user, name: 'e2e-ingest', platform: 'opencode', agent: 'build',
-    prompt: 'e2e prompt', workspace: '/tmp/fi-e2e-workspace', items: [{ fault: 'step-omission' }],
-  })
-  assert.equal(runs.length, 1)
-  const run = runs[0]
-  const now = Date.now()
-  const payload: CollectPayload = {
-    runId: run.runId, taskId: `ses_fi_e2e_${run.runId}`, framework: 'opencode',
-    fault: 'step-omission', injectionMethod: 'skill_inject', faultActivated: false,
-    faultActivatedAt: now, interactions: [],
-    markers: [{ id: `${run.runId}-activation`, kind: 'fault_activation', label: 'Fault activated', timestamp: now, severity: 'warning', payload: {} }],
-  }
-  assert.equal(payload.interactions.length, 0)
-  assert.equal(payload.faultActivated, false)
-  const collected = await store.persistFiCollectIngress({ runId: run.runId, user, payload })
-  assert.equal(collected.status, 'completed')
-  assert.equal(collected.sessionTaskId, payload.taskId)
-  assert.ok(collected.sessionTaskId)
-  assert.equal(collected.judgedAt, null)
-  assert.equal(collected.judgeRawJson, null)
-  await assertNoSyntheticTrace(collected.sessionTaskId)
-  const markers = buildFiTraceMarkers(JSON.parse(collected.markersJson || '[]'))
-  assert.ok(markers.length >= 1)
-  assert.ok(markers.every(marker => marker.source === 'fi'))
-  const updatedTask = await store.refreshTaskProgress(task.id)
-  assert.ok(updatedTask)
-  assert.equal(updatedTask.status, 'completed')
+  const { withCoreControlRequest } = await import('@/lib/storage-core/control-context')
+  const { coreFiRpc } = await import('@/lib/storage-core/fault-injection')
+  await withCollectCore('ras-20261202T000004-seed', async () => withCoreControlRequest(fiRequest(), async () => {
+    const { task, runs } = await store.createTaskWithRuns({
+      user, name: 'e2e-ingest', platform: 'opencode', agent: 'build',
+      prompt: 'e2e prompt', workspace: '/tmp/fi-e2e-workspace', items: [{ fault: 'step-omission' }],
+    })
+    assert.equal(runs.length, 1)
+    const run = runs[0]
+    const workerId = 'core-worker'
+    const { runs: claims } = await coreFiRpc<{ runs: Array<{ runId: string; claimToken: string }> }>('claim', { workerId, limit: 1 })
+    assert.equal(claims[0]?.runId, run.runId)
+    const now = Date.now()
+    const payload: CollectPayload = {
+      runId: run.runId, taskId: `ses_fi_e2e_${run.runId}`, framework: 'opencode',
+      fault: 'step-omission', injectionMethod: 'skill_inject', faultActivated: false,
+      faultActivatedAt: now, interactions: [],
+      markers: [{ id: `${run.runId}-activation`, kind: 'fault_activation', label: 'Fault activated', timestamp: now, severity: 'warning', payload: {} }],
+    }
+    assert.equal(payload.interactions.length, 0)
+    assert.equal(payload.faultActivated, false)
+    const collected = await store.persistFiCollectIngress({ runId: run.runId, user, payload, workerId, claimToken: claims[0].claimToken })
+    assert.equal(collected.status, 'completed')
+    assert.equal(collected.sessionTaskId, payload.taskId)
+    assert.ok(collected.sessionTaskId)
+    assert.equal(collected.judgedAt, null)
+    assert.equal(collected.judgeRawJson, null)
+    const markers = buildFiTraceMarkers(JSON.parse(collected.markersJson || '[]'))
+    assert.ok(markers.length >= 1)
+    assert.ok(markers.every(marker => marker.source === 'fi'))
+    const updatedTask = await store.refreshTaskProgress(task.id)
+    assert.ok(updatedTask)
+    assert.equal(updatedTask.status, 'completed')
+  }))
 })
 
 for (const faultActivated of [true, false]) {

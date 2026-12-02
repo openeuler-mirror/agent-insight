@@ -28,6 +28,7 @@ import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/e
 import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
 import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read-retry';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +44,10 @@ export async function GET(req: Request):Promise<Response> {
     const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
 
     const [grouped, faultInjectionTargets, genericTraceAvailability, benchmarkTargets] = await Promise.all([
-      getCoreExperimentContext()?coreAgentGroups():prisma.execution.groupBy({
+      getCoreExperimentContext()?withCoreReadRetry(req, () => {
+        bindCoreReadIdentity(requireCoreExperimentContext().actor);
+        return coreAgentGroups();
+      }):prisma.execution.groupBy({
       by: ['agentName', 'framework'],
       where: {
         ...userFilter,

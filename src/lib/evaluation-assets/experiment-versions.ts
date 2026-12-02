@@ -12,7 +12,8 @@ import { resolveEvaluatorExecutionConfig, serializeExperimentEvaluatorConfigs } 
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config';
 import { contextFromAvailableCatalogFields } from '@/lib/evaluators/evaluator-case-context';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { readTraceExecution } from '@/lib/storage-core/evidence';
+import { requireCoreExperimentContext } from '@/lib/storage-core/experiments';
 import { findAgentDataset } from '@/server/agent_datasets_storage';
 import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants';
 import { canonicalAssetJson } from './canonical';
@@ -238,20 +239,27 @@ export function prepareFrozenEvaluatorConfigs(ids: string[], cards: Record<strin
 }
 
 export async function assertExperimentCaseTraceOwnership(user: string, cases: Array<{ executionId?: string; taskId?: string }>): Promise<void> {
-  const executionIds = [...new Set(cases.map(item => item.executionId).filter((id): id is string => Boolean(id)))];
-  const taskIds = [...new Set(cases.map(item => item.taskId).filter((id): id is string => Boolean(id)))];
-  const [executions, sessions] = await Promise.all([
-    prismaRaw.execution.findMany({ where: { user, OR: [{ id: { in: executionIds } }, { taskId: { in: taskIds } }] }, select: { id: true, taskId: true } }),
-    prismaRaw.session.findMany({ where: { user, taskId: { in: taskIds } }, select: { taskId: true } }),
-  ]);
-  const byId = new Map(executions.map(item => [item.id, item]));
-  const ownedTasks = new Set([...sessions.map(item => item.taskId), ...executions.flatMap(item => item.taskId ? [item.taskId] : [])]);
+  if (!cases.some(item => item.executionId || item.taskId)) return;
+  const { actor, request, options } = requireCoreExperimentContext();
+  if (user !== actor.username) throw new EvaluationAssetError('实验账号与当前账号不一致', 403);
+  const readRequest = new Request(request.url, { headers: request.headers, signal: request.signal });
+  const verified = new Map<string, string>();
   for (const item of cases) {
-    if (item.executionId) {
-      const execution = byId.get(item.executionId);
-      if (!execution) throw new EvaluationAssetError('Trace 不存在或无权访问', 404);
-      if (item.taskId && item.taskId !== (execution.taskId || execution.id)) throw new EvaluationAssetError('Trace 与会话标识不一致', 422);
-    } else if (item.taskId && !ownedTasks.has(item.taskId)) throw new EvaluationAssetError('会话不存在或无权访问', 404);
+    if (!item.executionId && !item.taskId) continue;
+    const refs = item.executionId ? { executionId: item.executionId } : { taskId: item.taskId };
+    const key = JSON.stringify(refs);
+    if (!verified.has(key)) {
+      const notFound = () => new EvaluationAssetError(item.executionId ? 'Trace 不存在或无权访问' : '会话不存在或无权访问', 404);
+      const { evidence } = await readTraceExecution(readRequest, refs, options).catch((error: unknown) => {
+        if ([403, 404].includes((error as { status?: number })?.status ?? 0)) throw notFound();
+        throw error;
+      });
+      const trace = evidence.execution;
+      if (evidence.manifest.owner_principal_id !== actor.principal
+        || (item.executionId ? trace.id !== item.executionId : trace.taskId !== item.taskId)) throw notFound();
+      verified.set(key, trace.taskId || trace.id);
+    }
+    if (item.taskId && verified.get(key) !== item.taskId) throw new EvaluationAssetError('Trace 与会话标识不一致', 422);
   }
 }
 

@@ -105,7 +105,20 @@ test('Concurrent platform admission stays within serialized session quota', asyn
  const {pathToFileURL}=await import('node:url');
  const url=pathToFileURL(path.resolve('src/lib/ingest/deepseek-harness-otel/body-store.ts')).href;
  try {
-  const code=`const {saveHarnessBody}=await import(process.argv[1]);const {randomUUID}=await import('node:crypto');try{saveHarnessBody('alice',{sourceSessionId:'s',attemptId:randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString(),items:Array.from({length:32},()=>({text:'x'.repeat(8192)}))},process.argv[2]);}catch(e){if(e.code!=='EEXIST'&&!e.message.includes('quota'))throw e;}`;
+  const code = `
+    import {createRequire} from 'node:module';
+    import {randomUUID} from 'node:crypto';
+    import {fileURLToPath} from 'node:url';
+    const {saveHarnessBody} = createRequire(import.meta.url)(fileURLToPath(process.argv[1]));
+    const body = {
+      sourceSessionId: 's',
+      attemptId: randomUUID(),
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      items: Array.from({length: 32}, () => ({text: 'x'.repeat(8192)})),
+    };
+    try { saveHarnessBody('alice', body, process.argv[2]); }
+    catch (error) { if (error.code !== 'EEXIST' && !error.message.includes('quota')) throw error; }
+  `;
   await Promise.all(Array.from({length:8},()=>new Promise<void>((resolve,reject)=>{
    const child=spawn(process.execPath,['--import','tsx','--input-type=module','-e',code,url,root],{cwd:process.cwd(),stdio:'pipe'});
    let error='';child.stderr.on('data',b=>error+=b);child.on('error',reject);child.on('exit',n=>n===0?resolve():reject(new Error(error)));

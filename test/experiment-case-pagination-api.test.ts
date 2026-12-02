@@ -16,25 +16,32 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createIsolatedDatabase } from './helpers/isolated-database';
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
+import { GET } from '@/app/api/experiments/[id]/route';
+import { requireCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
-const database = createIsolatedDatabase();
-const { prisma } = require('../src/lib/storage/prisma') as typeof import('../src/lib/storage/prisma');
-const { GET } = require('../src/app/api/experiments/[id]/route') as typeof import('../src/app/api/experiments/[id]/route');
+const owner = 'case-navigation-user';
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
 
-test.before(async () => { await ensureTestApiUsers('case-navigation-user'); });
-test.after(async () => { await prisma.$disconnect(); database.dispose(); });
+test.before(async () => { core = await startIsolatedControlCore([owner], { fixedTimeMs: Date.now() }); });
+test.after(async () => { await core?.dispose(); });
+
+function experimentRpc(action: string, data: Record<string, unknown>) {
+  return withCoreExperiments(core.request(owner), () => requireCoreExperimentContext().rpc(action, data));
+}
 
 async function createExperiment(id: string, count = 53) {
   const ids = Array.from({ length: count }, (_, index) => `${id}-case-${String(index).padStart(3, '0')}`);
-  await prisma.experiment.create({ data: { id, user: 'case-navigation-user', name: id, status: 'done',
-    cases: { create: ids.slice().reverse().map(caseId => ({ id: caseId, input: caseId, createdAt: new Date('2026-10-16T00:00:00Z') })) },
+  await experimentRpc('create', { experiment: {
+    id, name: id, cases: ids.slice().reverse().map(caseId => ({ id: caseId, input: caseId })),
   } });
   return ids;
 }
 async function read(id: string, query = '') {
-  const response = await GET(testRequest(`http://fixture.invalid/api/experiments/${id}?user=case-navigation-user&${query}`, 'case-navigation-user'), { params: Promise.resolve({ id }) });
+  const request = new Request(`http://localhost/api/experiments/${id}?${query}`, {
+    headers: { authorization: `Bearer ${core.tokens[owner]}` },
+  });
+  const response = await GET(request, { params: Promise.resolve({ id }) });
   assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   return response.json();
 }
@@ -63,7 +70,9 @@ test('Case detail and list location share a stable order when timestamps are ide
 test('deleted Cases change the destination page, while missing or foreign targets return a valid page', async () => {
   const id = 'deleted-case-order';
   const ids = await createExperiment(id);
-  await prisma.experimentCase.updateMany({ where: { id: { in: ids.slice(0, 5) } }, data: { deletedAt: new Date() } });
+  for (const caseId of ids.slice(0, 5)) {
+    await experimentRpc('case_remove', { experiment_id: id, case_id: caseId });
+  }
   const shifted = await read(id, `casePage=3&casePageSize=20&locateCaseId=${ids[42]}`);
   assert.equal(shifted.casePage, 2);
   assert.equal(shifted.caseTotal, 48);

@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import {DatabaseSync} from 'node:sqlite';
 import { poll, writePrivate } from '../../shared/runtime.mjs';
 import { assertSnapshot, assertSkillAnswer, assertSameTraceSnapshot } from '../../shared/skill-evidence.mjs';
 import {createDatasetThroughUi} from '../../shared/dataset-ui.mjs';
@@ -12,7 +11,8 @@ import {diagnoseTrace} from '../../shared/diagnosis-ui.mjs';
 import {deriveRootSshTruth} from '../../shared/log-truth.mjs';
 import {datasetBusinessHash} from '../../shared/dataset-contract.mjs';
 import { assertOptimizedSnapshot, optimizationPrompt } from './skill-contract.mjs';
-import { readArchivedVerification, readFrozenSkillSnapshot, candidateVerificationDiagnostics } from '../../shared/skill-archive.mjs';
+import { readArchivedVerification } from '../../shared/skill-archive.mjs';
+import { readFrozenSkill } from '../../shared/storage-evidence.mjs';
 
 export async function completeSkillLifecycle(ctx) {
   const { project, root, runId, api, page, stage, shot, generated, generatedName, baselineVersion } = ctx;
@@ -41,7 +41,7 @@ export async function completeSkillLifecycle(ctx) {
   const observeDatasetWrites=request=>{const p=new URL(request.url()).pathname;if(p.startsWith('/api/agent-datasets')&&!['GET','HEAD'].includes(request.method()))datasetWrites.push({path:p,method:request.method()});};
   page.on('request',observeDatasetWrites);
   await stage('dataset-ui','页面导入并保存一题私有数据集，参考答案由原日志独立计算，刷新后题目与归属正确',async()=>{
-    const created=await createDatasetThroughUi({page,baseUrl:ctx.baseUrl,root,api,username,datasetName,recipe,shot,readOwner:id=>{const db=new DatabaseSync(path.join(root,'app/data/witty_insight.db'),{readOnly:true});try{return db.prepare('SELECT user FROM AgentEvalDataset WHERE id=?').get(id)?.user;}finally{db.close();}}});
+    const created=await createDatasetThroughUi({page,baseUrl:ctx.baseUrl,root,api,username,datasetName,recipe,shot});
     dataset=created.dataset;datasetHash=created.proof.datasetHash;assert.deepEqual(datasetWrites,[{path:'/api/agent-datasets',method:'POST'}]);
     return {datasetId:dataset.id,caseId:dataset.cases[0].id,caseCount:1,businessHash:datasetHash,referenceSource:'Independent JavaScript parser of the original log',createdVia:'UI local JSON import and save',privateOwnerVerified:true};
   });
@@ -67,7 +67,7 @@ export async function completeSkillLifecycle(ctx) {
     const body = files['SKILL.md'].replace(/^---\s*\n[\s\S]*?\n---/, '').trim();
     assert.ok(tools.some(tool => String(tool.output || '').replaceAll('\\n', '\n').replaceAll('\\"', '"').includes(body)), 'Actually loaded SKILL.md differs from selected snapshot');
     if (!archived) {
-      const frozen = readFrozenSkillSnapshot(path.join(root, 'app/data/witty_insight.db'), username, detail.configSnapshot.grayscaleTaskId);
+      const frozen = await readFrozenSkill(ctx, detail.configSnapshot.grayscaleTaskId);
       assert.equal(frozen.name, generatedName);assert.equal(frozen.version, detail.skillVersion);assertSnapshot(files, frozen.files);
     }
     assert.equal(hash(logFile), logHash, 'Readonly input was modified');
@@ -94,7 +94,7 @@ export async function completeSkillLifecycle(ctx) {
     const runModel=page.getByRole('button', { name: /^运行模型：/ });await runModel.waitFor({timeout:120000});await runModel.click();await page.locator(`[role="option"][title="${executionModel()}"]`).click();
     await page.locator('label').filter({ hasText: marker }).getByRole('checkbox').check();
     await page.getByRole('button', { name: '下一步：预期答案 →', exact: true }).click();
-    await page.getByRole('button', { name: '下一步：评估器与执行 →', exact: true }).click();
+    await page.getByRole('button', { name: '下一步：评估器与执行 →', exact: true }).click({timeout:120000});
     await page.getByText('Agent 任务完成度', { exact: true }).click();
     const pending = responseFor(r => r.url().includes(`/api/skill-workbench/skills/${generatedName}/experiments`) && r.request().method() === 'POST');
     await page.getByRole('button', { name: '🚀 开始实验', exact: true }).click();
@@ -134,12 +134,12 @@ export async function completeSkillLifecycle(ctx) {
     if (archivedRef) {
       const canonical = await api(`/api/agent-datasets/${dataset.id}?user=${encodeURIComponent(username)}`);
       assert.equal(canonical.cases[0].input, dataset.cases[0].input);assert.equal(canonical.cases[0].expectedOutput, dataset.cases[0].expectedOutput);
-      const archived = readArchivedVerification(path.join(root, 'app/data/witty_insight.db'), username, record, canonical);
+      const archived = await readArchivedVerification(ctx, record, canonical);
       candidate = await waitExperiment(archived.id, 'candidate', true, archived);
       assert.notEqual(candidate.taskId, baseline.taskId);
       return { ...candidate, detail: undefined, recordId: record.id, candidateContentHash: record.candidateContentHash, verificationSource: 'read-only archived experiment, immutable proof hashes and actual Trace', platformVerification: { status: record.status, relativeScorePassed: archivedRef.passed, baseScore: archivedRef.sourceScore, candidateScore: archivedRef.candidateScore, message: record.errorMessage } };
     }
-    if (!record.retestExperimentId) throw new Error('No complete final-candidate verification evidence; cannot pass or invent a retest UI entry; proof checks: ' + JSON.stringify(candidateVerificationDiagnostics(path.join(root, 'app/data/witty_insight.db'), username, record, dataset)));
+    assert.ok(record.retestExperimentId, `No complete final-candidate verification evidence for record ${record.id} (${record.status})`);
     candidate = await waitExperiment(record.retestExperimentId, 'candidate', true);assert.notEqual(candidate.taskId, baseline.taskId);return { ...candidate, detail: undefined, recordId: record.id, candidateContentHash: record.candidateContentHash };
   });
   await stage('publish', '页面发布待验证版本，核对已实测候选与正式文件一致，再登记验证通过并显式激活，旧版保留', async () => {

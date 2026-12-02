@@ -55,7 +55,7 @@ def record_from_summary(row, aliases, properties, tags, owner, execution=None):
         'tokens':tokens,'input_tokens':it,'output_tokens':ot,'latency':latency,'cost':_number(row.get('cost_decimal')),
         'span_count':_integer(row.get('span_count')),'llm_call_count':_integer(row.get('llm_call_count')),
         'tool_call_count':_integer(row.get('tool_call_count')),'tool_call_error_count':metadata.get('tool_error_count'),
-        'query':properties.get('query') if 'query' in properties.get('override_fields',[]) else metadata.get('query'),'label':properties.get('label') if 'label' in properties.get('override_fields',[]) else metadata.get('label'),
+        'query':properties.get('query') if 'query' in properties.get('override_fields',[]) else metadata.get('query',metadata.get('query_preview')),'label':properties.get('label') if 'label' in properties.get('override_fields',[]) else metadata.get('label'),
         'final_result':properties.get('final_result') if 'final_result' in properties.get('override_fields',[]) else metadata.get('final_result'),'user_feedback':properties.get('user_feedback'),
         'model':metadata.get('model'),'observedIp':metadata.get('observed_ip'),'source_kind':metadata.get('source_kind','otlp'),
         'agentOwnership':metadata.get('ownership','user'),'invoked_skills':metadata.get('invoked_skills',[]),

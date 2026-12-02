@@ -30,8 +30,17 @@ import {
 import { handleCommandStatus } from '@/lib/reliability/command-receipt'
 import { createInstallToken, registerClient } from '@/lib/reliability/client-registry'
 import { prismaRaw } from '@/lib/storage/prisma'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
 const TEST_USER = `ras-cmd-test-${process.pid}`
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+
+test.before(async () => { core = await startIsolatedControlCore([TEST_USER]) })
+test.after(async () => { await core?.dispose() })
+
+function ownerTest(name: string, run: () => Promise<void>) {
+  test(name, () => core.run(TEST_USER, run))
+}
 
 async function newClient() {
   const { installToken } = await createInstallToken({ user: TEST_USER, expiresInSeconds: 600 })
@@ -119,7 +128,7 @@ test('run action rejects free-form execution fields', () => {
   )
 })
 
-test('unknown action cannot be created', async () => {
+ownerTest('unknown action cannot be created', async () => {
   try {
     const client = await newClient()
     await assert.rejects(
@@ -138,7 +147,7 @@ test('unknown action cannot be created', async () => {
   }
 })
 
-test('command without ACK becomes DELIVERY_FAILED after the ack window', async () => {
+ownerTest('command without ACK becomes DELIVERY_FAILED after the ack window', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -164,7 +173,7 @@ test('command without ACK becomes DELIVERY_FAILED after the ack window', async (
   }
 })
 
-test('ACK moves the command out of SENT', async () => {
+ownerTest('ACK moves the command out of SENT', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -191,7 +200,7 @@ test('ACK moves the command out of SENT', async () => {
   }
 })
 
-test('terminal status is idempotent — replayed receipts do not rewrite it', async () => {
+ownerTest('terminal status is idempotent — replayed receipts do not rewrite it', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -219,7 +228,7 @@ test('terminal status is idempotent — replayed receipts do not rewrite it', as
   }
 })
 
-test('a command belonging to another client is not found', async () => {
+ownerTest('a command belonging to another client is not found', async () => {
   try {
     const a = await newClient()
     const b = await newClient()
@@ -244,7 +253,7 @@ test('a command belonging to another client is not found', async () => {
   }
 })
 
-test('expired command is rejected with 410', async () => {
+ownerTest('expired command is rejected with 410', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -273,7 +282,7 @@ test('expired command is rejected with 410', async () => {
   }
 })
 
-test('long-poll claims a pending command exactly once', async () => {
+ownerTest('long-poll claims a pending command exactly once', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -291,7 +300,7 @@ test('long-poll claims a pending command exactly once', async () => {
   }
 })
 
-test('SUCCEEDED without WRITTEN state does not advance delivery', async () => {
+ownerTest('SUCCEEDED without WRITTEN state does not advance delivery', async () => {
   try {
     const client = await newClient()
     await prismaRaw.reliabilityConfigDelivery.create({
@@ -329,7 +338,7 @@ test('SUCCEEDED without WRITTEN state does not advance delivery', async () => {
   }
 })
 
-test('FAILED receipt records pull vs write stage', async () => {
+ownerTest('FAILED receipt records pull vs write stage', async () => {
   try {
     const client = await newClient()
     await prismaRaw.reliabilityConfigDelivery.create({
@@ -367,7 +376,7 @@ test('FAILED receipt records pull vs write stage', async () => {
   }
 })
 
-test('invalid receipt status is rejected', async () => {
+ownerTest('invalid receipt status is rejected', async () => {
   try {
     const client = await newClient()
     const frame = await createCommand({
@@ -392,7 +401,7 @@ test('invalid receipt status is rejected', async () => {
 
 // ---------------------------------------------------------------- FI 端点双鉴权
 
-test('all FI worker endpoints the client uses accept device credentials', async () => {
+ownerTest('all FI worker endpoints the client uses accept device credentials', async () => {
   // 回归：claim/heartbeat 早期加了双鉴权，但 collect-result 与 commands 漏了，
   // 导致客户端能领任务却传不回结果，run 永远卡在 collecting。
   const fs = await import('node:fs')

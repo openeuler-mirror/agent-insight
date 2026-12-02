@@ -3,11 +3,25 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {command,poll,writePrivate} from './runtime.mjs';
 import {assertDiagnosticBinding,assertSameTraceSnapshot} from './skill-evidence.mjs';
+
+export function waitForDiagnosis(ctx, route, evidenceFile, complete) {
+ return poll(async () => {
+  try {
+   const result = await ctx.api(route);
+   writePrivate(path.join(ctx.root, 'private', evidenceFile), result);
+   return result;
+  } catch (error) {
+   if (error.status !== 409) throw error;
+   return null;
+  }
+ }, result => result && complete(result), 480000, 2000);
+}
+
 export async function diagnoseTrace(ctx,page,trace,shot){
  const {baseUrl,api,root,project}=ctx;
  await page.goto(baseUrl+`/trace?taskId=${trace.taskId}`);await page.locator(`a[href="/fault?taskId=${trace.taskId}"]`).first().click();await page.waitForURL(url=>url.pathname==='/fault'&&url.searchParams.get('taskId')===trace.taskId);
  const accepted=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/observe/executions/${trace.taskId}/agent-debug`&&r.request().method()==='POST');accepted.catch(()=>{});await page.getByRole('button',{name:'启动智能诊断',exact:true}).click();const response=await accepted;assert.ok(response.ok());const acceptedSnapshot=await response.json();writePrivate(path.join(root,'private/diagnosis-accepted.json'),acceptedSnapshot);
- const diagnosis=await poll(async()=>{const d=await api(`/api/observe/executions/${trace.taskId}/agent-debug`);writePrivate(path.join(root,'private/diagnosis.json'),d);return d;},value=>{if(value.row?.status==='failed')throw new Error(`Diagnosis failed: ${value.row.errorMessage}`);return value.row?.status==='done'&&value.report;},480000,2000);
+ const diagnosis=await waitForDiagnosis(ctx,`/api/observe/executions/${trace.taskId}/agent-debug`,'diagnosis.json',value=>{if(value.row?.status==='failed')throw new Error(`Diagnosis failed: ${value.row.errorMessage}`);return value.row?.status==='done'&&value.report;});
  const report=diagnosis.report;assert.equal(report.status,'done');assertDiagnosticBinding(acceptedSnapshot,diagnosis,trace.executionId);assert.ok(report.stats.llmCallCount>0);assert.ok(report.stats.stepCount>0);assert.ok(!report.skippedReason);
  const baseline=JSON.parse(fs.readFileSync(path.join(root,'private/baseline-trace.json'),'utf8'));const current=await api(`/api/observe/session?taskId=${encodeURIComponent(trace.taskId)}`);assertSameTraceSnapshot(baseline.interactions,current.interactions);
  const result=await command(process.execPath,['--import','tsx','-e',`const fs=require('node:fs');const {buildFaultPathSteps}=require('./src/lib/engine/observability/fault-path.ts');const trace=JSON.parse(fs.readFileSync(process.argv[1]));console.log(JSON.stringify(buildFaultPathSteps(trace.interactions,'zh').map(s=>({id:s.id,index:s.stepIndex}))));`,path.join(root,'private/baseline-trace.json')],{cwd:project,timeout:30000});assert.equal(result.code,0,'Cannot resolve original Trace anchors');const anchors=JSON.parse(result.output.trim());
