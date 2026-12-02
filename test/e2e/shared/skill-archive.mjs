@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { activeCoreWorkbenchCancellations } from '../../../src/lib/storage-core/workbench-results.ts';
+import { readExperimentEvidence } from './storage-evidence.mjs';
 
 export function stableHash(value) {
   const stable = item => Array.isArray(item) ? item.map(stable) : item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, stable(entry)])) : item;
@@ -42,30 +44,36 @@ export function candidateVerificationDiagnostics(database, username, record, dat
   } finally { db.close(); }
 }
 
-export function readArchivedVerification(database, username, record, dataset) {
+export async function readArchivedVerification(ctx, record, dataset) {
   const ref = record.sourceRefs.find(item => item.type === 'verification-result' && item.experimentDeleted && item.fullCoverage);
   assert.ok(ref?.experimentId, 'No archived candidate verification reference');
-  const db = new DatabaseSync(database, { readOnly: true });
-  try {
-    const experiment = db.prepare('SELECT * FROM Experiment WHERE id=? AND user=?').get(ref.experimentId, username);assert.ok(experiment?.deletedAt, 'Expected an archived experiment');assert.equal(experiment.status, 'done');
-    const snapshot = assertCandidateProof(experiment, username, record, dataset);const proof = snapshot.verification;
-    assert.equal(proof.candidateConfigHash, stableHash({ ...snapshot, verification: undefined }));
-    const source = db.prepare('SELECT * FROM Experiment WHERE id=? AND user=? AND deletedAt IS NULL').get(experiment.sourceExperimentId, username);assert.ok(source);
-    assert.equal(source.evaluatorIdsJson, experiment.evaluatorIdsJson);assert.equal(source.evaluatorConfigsJson, experiment.evaluatorConfigsJson);
-    assert.equal(proof.sourceHash, stableHash({ snapshot: source.configSnapshotJson, evaluators: source.evaluatorIdsJson, configs: source.evaluatorConfigsJson }));
-    const rows = id => db.prepare('SELECT id, executionId, datasetInput, input, referenceOutput, actualOutput FROM ExperimentCase WHERE experimentId=? AND deletedAt IS NULL ORDER BY id').all(id).map(item => ({ ...item, results: db.prepare('SELECT evaluatorId, status, verdict, score, pointsJson, humanScore FROM ExperimentEvalResult WHERE caseId=? ORDER BY evaluatorId').all(item.id) }));
-    assert.equal(proof.baselineHash, stableHash(rows(source.id)));assert.equal(proof.resultsHash, stableHash(rows(experiment.id)));
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ExperimentCancellation WHERE experimentId IN (?, ?)').get(source.id, experiment.id).count, 0);
-    const cases = db.prepare('SELECT * FROM ExperimentCase WHERE experimentId=? AND deletedAt IS NULL ORDER BY id').all(experiment.id);
-    const results = cases.flatMap(item => db.prepare('SELECT * FROM ExperimentEvalResult WHERE caseId=?').all(item.id));
-    return { ...experiment, configSnapshot: snapshot, cases, results, archivedEvidence: true };
-  } finally { db.close(); }
-}
-
-export function readFrozenSkillSnapshot(database, username, taskId) {
-  const db = new DatabaseSync(database, { readOnly: true });
-  try {
-    const task = db.prepare('SELECT configJson FROM GrayscaleTask WHERE id=? AND user=?').get(taskId, username);assert.ok(task, 'Frozen execution task missing');
-    const config = JSON.parse(task.configJson);const snapshot = config.skillSnapshots?.[config.boundSide || 'b'];assert.ok(snapshot?.files, 'Executed Skill snapshot missing');return snapshot;
-  } finally { db.close(); }
+  const archive = record.sourceRefs.find(item => item.type === 'verification-cleanup');
+  assert.ok(archive?.experimentIds?.includes(ref.experimentId), 'Expected an archived experiment');
+  const { experiment, executions } = await readExperimentEvidence(ctx, ref.experimentId);
+  assert.equal(experiment.status, 'done');
+  const snapshot = assertCandidateProof(experiment, ctx.account.username, record, dataset);
+  const proof = snapshot.verification;
+  assert.match(proof.controllerProof, /^[0-9a-f]{64}$/);
+  assert.equal(proof.candidateConfigHash, stableHash({ ...snapshot, verification: undefined }));
+  const { experiment: source } = await readExperimentEvidence(ctx, experiment.sourceExperimentId);
+  assert.equal(source.evaluatorIdsJson, experiment.evaluatorIdsJson);
+  assert.equal(source.evaluatorConfigsJson, experiment.evaluatorConfigsJson);
+  assert.equal(proof.sourceHash, stableHash({ snapshot: source.configSnapshotJson, evaluators: source.evaluatorIdsJson, configs: source.evaluatorConfigsJson }));
+  const rows = item => item.cases.filter(row => !row.deletedAt).sort((a, b) => a.id.localeCompare(b.id)).map(row => ({
+    id: row.id, executionId: row.executionId, datasetInput: row.datasetInput, input: row.input,
+    referenceOutput: row.referenceOutput, actualOutput: row.actualOutput,
+    results: [...row.results].sort((a, b) => a.evaluatorId.localeCompare(b.evaluatorId)).map(result => ({
+      evaluatorId: result.evaluatorId, status: result.status, verdict: result.verdict, score: result.score,
+      pointsJson: result.pointsJson, humanScore: result.humanScore, coreResult: result.coreResult,
+    })),
+  }));
+  assert.equal(proof.baselineHash, stableHash(rows(source)));
+  assert.equal(proof.resultsHash, stableHash(rows(experiment)));
+  assert.equal(activeCoreWorkbenchCancellations(source).length, 0);
+  assert.equal(activeCoreWorkbenchCancellations(experiment).length, 0);
+  const cases = experiment.cases.filter(row => !row.deletedAt).map(row => ({
+    ...row, taskId: row.taskId || executions.find(execution => execution.id === row.executionId)?.taskId,
+  }));
+  const results = cases.flatMap(row => row.results);
+  return { ...experiment, configSnapshot: snapshot, cases, results, archivedEvidence: true };
 }

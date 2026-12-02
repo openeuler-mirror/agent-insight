@@ -53,6 +53,7 @@ export async function prepareActionsJob({checkout=process.cwd(),imageRoot='/opt'
     const cache=path.join(project,'exclude/core-e2e/cache/npm');
     fs.cpSync(path.join(imageRoot,'fi-npm-cache'),cache,{recursive:true,verbatimSymlinks:true});
     Object.assign(env,{PLAYWRIGHT_BROWSERS_PATH:path.join(imageRoot,'browsers'),E2E_BROWSER_CHANNEL:'chromium',E2E_PYTHON:'/usr/bin/python3',AGENT_INSIGHT_RAS_PYTHON:path.join(imageRoot,'e2e-python/bin/python'),E2E_NPM_OFFLINE:'1',E2E_PREPARED_PLUGIN_DIR:path.join(imageRoot,'ras-plugin'),PIP_NO_INDEX:'1',PIP_FIND_LINKS:path.join(imageRoot,'wheels'),npm_config_cache:cache,npm_config_registry:'https://registry.npmjs.org',E2E_NPM_REGISTRY:'https://registry.npmjs.org',npm_config_offline:'true'});
+    if (phase === 'case') env.E2E_STORAGE_PYTHON = path.join(imageRoot, 'e2e-python/bin/python');
     const home=path.join(root,'prisma-home');fs.mkdirSync(home,{mode:0o700});
     if(dependencyMode==='project-lockfile'&&!locks[0].matches) {
       console.log('Project dependency lock changed; installing the checked-out lock in isolation');

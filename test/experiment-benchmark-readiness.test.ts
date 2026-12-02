@@ -16,25 +16,23 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createIsolatedDatabase } from './helpers/isolated-database';
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
-const database = createIsolatedDatabase();
 const { prisma } = require('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma');
 const { GET: listAgents } = require('@/app/api/experiments/agents/route') as typeof import('@/app/api/experiments/agents/route');
 const { normalizeExecutionConfig, describeProfile } = require('../packages/benchmark-protocol/execution.cjs');
 
-test.after(async () => { await prisma.$disconnect(); database.dispose(); });
-
 async function fixture(t: import('node:test').TestContext, options: { ready?: boolean; generic?: boolean; offline?: boolean } = {}) {
-  const clientId = `readiness-${t.name}`;
-  await ensureTestApiUsers(clientId);
+  const owner = 'benchmark-readiness';
+  const clientId = 'benchmark-client';
+  const core = await startIsolatedControlCore([owner]);
+  t.after(core.dispose);
   const config = normalizeExecutionConfig({ profiles: { 'xgovernor-local-docker': {
     sourceRevision: 'a'.repeat(40),
     runtimes: { 'pi-agent': { kind: 'pi', namespace: 'runtime_pi', agents: ['pi-agent'] } },
   } } });
-  await prisma.reliabilityClient.create({ data: {
-    clientId, user: clientId, name: 'readiness host', hostname: 'benchmark-host',
+  await core.run(owner, () => prisma.reliabilityClient.create({ data: {
+    clientId, user: owner, name: 'readiness host', hostname: 'benchmark-host',
     status: 'online', serviceHealth: 'healthy',
     lastSeenAt: new Date(options.offline ? Date.now() - 86_400_000 : Date.now()),
     capabilitiesJson: JSON.stringify({
@@ -49,10 +47,12 @@ async function fixture(t: import('node:test').TestContext, options: { ready?: bo
         ...(!options.ready ? { note: 'Docker 或 cgroup v2 未就绪' } : {}),
       }],
     }),
-  } });
-  t.after(async () => { await prisma.reliabilityClient.deleteMany({ where: { clientId } }); });
-  const response = await listAgents(testRequest(`http://localhost/api/experiments/agents?user=${encodeURIComponent(clientId)}`, clientId));
-  assert.equal(response.status, 200);
+  } }));
+  const request = new Request(`http://localhost/api/experiments/agents?user=${owner}`, {
+    headers: { authorization: `Bearer ${core.tokens[owner]}` },
+  });
+  const response = await listAgents(request);
+  assert.equal(response.status, 200, await response.clone().text());
   const body = await response.json();
   const agent = body.agents.find((item: { name: string }) => item.name === 'pi-agent');
   assert.ok(agent, 'Unready Benchmark-only clients must remain visible for diagnosis');

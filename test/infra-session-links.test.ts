@@ -17,10 +17,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isolateTestDatabase } from './helpers/isolated-test-db';
-isolateTestDatabase('infra-session-links');
 import { groupSessionInfraTargets, getSessionLinks, setSessionLinks } from '@/lib/infra/sessions';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { ensureCoreInfraSource, withCoreInfraRequest } from '@/lib/storage-core/infra';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 // --- 纯函数：按 (endpoint, model) 归并窗口 ---
 test('groupSessionInfraTargets：按 (endpoint,model) 归并，窗口取组内 min/max，丢弃无 endpoint', () => {
@@ -45,28 +44,35 @@ test('groupSessionInfraTargets：空输入返回空', () => {
 });
 
 // --- DB：人工覆盖集合的读写（按 rootExecutionId 覆盖） ---
-test('get/setSessionLinks：按 root 覆盖式保存与读取', async () => {
-  const root = 'test-root-' + 'links';
-  await prismaRaw.sessionInfraLink.deleteMany({ where: { rootExecutionId: root } });
-  try {
+test('get/setSessionLinks：按 root 覆盖式保存与读取', async (t) => {
+  const core = await startIsolatedControlCore(['infra-owner'], { worker: true });
+  t.after(core.dispose);
+  const root = 'test-root-links';
+  await core.importTrace('infra-owner', { id: root });
+  const response = await withCoreInfraRequest(core.request('infra-owner'), async () => {
+    const ids: string[] = [];
+    for (const name of ['s1', 's2', 's3']) {
+      const endpoint = `http://${name}.example.test:8000`;
+      ids.push((await ensureCoreInfraSource({ endpoint, scrapeUrl: `${endpoint}/metrics` })).id);
+    }
     assert.deepEqual(await getSessionLinks(root), [], '初始为空');
 
-    await setSessionLinks(root, [{ sourceId: 's1', model: 'Qwen' }, { sourceId: 's2', model: null }]);
+    await setSessionLinks(root, [{ sourceId: ids[0], model: 'Qwen' }, { sourceId: ids[1], model: null }]);
     let links = await getSessionLinks(root);
     assert.equal(links.length, 2);
-    assert.ok(links.some(l => l.sourceId === 's1' && l.model === 'Qwen'));
-    assert.ok(links.some(l => l.sourceId === 's2' && l.model === null));
+    assert.ok(links.some(l => l.sourceId === ids[0] && l.model === 'Qwen'));
+    assert.ok(links.some(l => l.sourceId === ids[1] && l.model === null));
 
     // 覆盖：再次 set 用新集合整体替换
-    await setSessionLinks(root, [{ sourceId: 's3', model: 'Llama' }]);
+    await setSessionLinks(root, [{ sourceId: ids[2], model: 'Llama' }]);
     links = await getSessionLinks(root);
     assert.equal(links.length, 1);
-    assert.equal(links[0].sourceId, 's3');
+    assert.equal(links[0].sourceId, ids[2]);
 
     // 清空
     await setSessionLinks(root, []);
     assert.deepEqual(await getSessionLinks(root), []);
-  } finally {
-    await prismaRaw.sessionInfraLink.deleteMany({ where: { rootExecutionId: root } });
-  }
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(response.status, 204, await response.text());
 });

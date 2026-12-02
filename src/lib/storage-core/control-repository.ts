@@ -92,6 +92,15 @@ async function read(kind:string,query:Row={},write=false,depth=0,directory=false
  if(tx)for(const row of candidates)if(!tx.operations.some(item=>item.kind===kind&&item.record_id===row.record_id))tx.rows.set(kind+'\0'+row.record_id,row);
  const projected=controlRows(candidates.map(row=>row.data),{...query,...(paginated?{skip:undefined,take:undefined}:{}),where:bodyWhere});const selected=new Set(projected);if(directory)return rows;return candidates.filter(row=>selected.has(row.data)).sort((a,b)=>projected.indexOf(a.data)-projected.indexOf(b.data));
 }
+async function retryStandaloneControl<T>(operation: () => Promise<T>): Promise<T> {
+ if (transactions.getStore()) return operation();
+ for (let attempt = 0; ; attempt++) {
+  try { return await operation(); }
+  catch (error) {
+   if (attempt === 2 || (error as { status?: number })?.status !== 409) throw error;
+  }
+ }
+}
 function defaults(kind:string,input:Row,old?:Row):Row{
  const now=new Date(),model=models[kind],data=Object.fromEntries(Object.entries(old||{}).filter(([key])=>key in model.fields));
  for(const [field,spec] of Object.entries(model.fields)){
@@ -182,7 +191,7 @@ function delegate(kind:string):any{
     for(const row of rows){if(name==='delete'||name==='deleteMany'){enqueue(kind,'delete',row.data,row);results.push(row.data);}else {const input=name==='upsert'?args.update:args.data;const data=defaults(kind,input,row.data);await requireVersionOwner(kind,data);const updated=enqueue(kind,'update',data,row);await nestedWrites(kind,input,data);results.push(updated);}}
     return name.endsWith('Many')?{count:results.length}:committedProjection(kind,results[0],args);
    };
-   return mutation&&!transactions.getStore()?transaction(run,true):run();
+   return retryStandaloneControl(() => mutation&&!transactions.getStore()?transaction(run,true):run());
   },['create','createMany','update','updateMany','upsert','delete','deleteMany'].includes(name));
  }});delegates.set(kind,value);return value;
 }

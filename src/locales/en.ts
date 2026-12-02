@@ -692,6 +692,7 @@ export const en = {
     signIn: 'Sign In',
     redirecting: 'Redirecting to organization login...',
     checkingLogin: 'Checking login status...',
+    modeTimeoutNotice: 'Login mode detection timed out; showing local account sign-in. If this deployment uses unified identity login, refresh the page or contact your administrator.',
     identitySignIn: 'Unified identity sign-in',
     identityLoginFailed: 'Unified identity login failed. Please try again.',
     identityRegionRestricted: 'This service is currently unavailable in your region.',

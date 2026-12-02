@@ -24,8 +24,8 @@ import { proposeOptionMigration } from '../packages/agent-runtime/option-migrati
 import { RuntimeOptionMigration } from '../src/components/eval/RuntimeOptionMigration'
 import { RuntimeParameterSnapshot } from '../src/components/eval/RuntimeParameterSnapshot'
 import { readSavedDefinition, runtimeOptionsState, savedOptionsToInputs } from '../src/lib/engine/experiment/runtime-options'
-import { createIsolatedDatabase } from './helpers/isolated-database'
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth'
+import { requireCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
 const current = loadRuntimeDefinitions().find(item => item.descriptor.runtimeKey === 'mcts')!.descriptor
 const legacy = validateDefinition({
@@ -89,20 +89,26 @@ test('confirmation is generic across runtimes and never guesses aliases, flatten
 })
 
 test('historical experiment API still displays its frozen names and reading or previewing reuse never rewrites stored snapshots', async t => {
-  const database = createIsolatedDatabase()
-  const { prisma } = await import('../src/lib/storage/prisma')
-  await ensureTestApiUsers('history-parameters')
+  const owner = 'history-parameters'
+  const core = await startIsolatedControlCore([owner])
+  t.after(core.dispose)
   const { GET } = await import('../src/app/api/experiments/[id]/route')
-  t.after(async () => { await prisma.$disconnect(); database.dispose() })
   const saved: AgentOptions = { runtimeKey: 'mcts', definitionDigest: legacy.definitionDigest,
     values: { maxIters: 1, branching: 1, tokenFuseLimit: 0 } }
   const frozen = JSON.stringify({ traceSource: 'generate', executionTarget: {
     workerId: 'historical-client', platform: 'pi-mcts', agent: 'pi-mcts',
     agentOptions: saved, agentParameterDefinition: legacy,
   } })
-  const experiment = await prisma.experiment.create({ data: { user: 'history-parameters', name: 'Historical parameters',
-    agentName: 'mcts-coordinator', type: 'single', evaluatorIdsJson: '[]', configSnapshotJson: frozen } })
-  const response = await GET(testRequest(`http://fixture.invalid/api/experiments/${experiment.id}?user=history-parameters`, 'history-parameters'),
+  const { experiment } = await withCoreExperiments(core.request(owner), async () => {
+    return await requireCoreExperimentContext().rpc('create', { experiment: {
+      name: 'Historical parameters', agentName: 'mcts-coordinator', type: 'single',
+      evaluatorIdsJson: '[]', configSnapshotJson: frozen,
+    } }) as { experiment: { id: string } }
+  })
+  const request = new Request(`http://localhost/api/experiments/${experiment.id}?user=${owner}`, {
+    headers: { authorization: `Bearer ${core.tokens[owner]}` },
+  })
+  const response = await GET(request,
     { params: Promise.resolve({ id: experiment.id }) })
   assert.equal(response.status, 200)
   const detail = await response.json()
@@ -114,5 +120,10 @@ test('historical experiment API still displays its frozen names and reading or p
   assert.equal(state.agentOptions, undefined)
   assert.ok(state.migration)
   assert.deepEqual(state.migration.options.values, saved.values)
-  assert.equal((await prisma.experiment.findUniqueOrThrow({ where: { id: experiment.id } })).configSnapshotJson, frozen)
+  const stored = await withCoreExperiments(core.request(owner), async () => {
+    return await requireCoreExperimentContext().rpc('read', { experiment_id: experiment.id }) as {
+      experiment: { configSnapshotJson: string }
+    }
+  })
+  assert.equal(stored.experiment.configSnapshotJson, frozen)
 })

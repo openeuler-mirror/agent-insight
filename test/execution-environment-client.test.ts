@@ -301,23 +301,26 @@ test('manual action, refresh failure or leaving during refresh cannot navigate a
   assert.deepEqual(left.errors, [])
 })
 
-test('late host refreshes cannot overwrite a newer result or mutate state after invalidation', async () => {
+test('host refreshes share pending reads and ignore stale results after confirmation or invalidation', async () => {
   const responses: Array<(response: Response) => void> = []
   const snapshots: unknown[][] = []
   const diagnostics: unknown[][] = []
   const sequence = { current: 0 }
   const preparation = { current: false }
   const refresh = evaluate<(confirmPreparation?: boolean) => Promise<unknown[]>>(wizardFunctions.refreshAgents, {
-    user: 'user', agentsRequestIdRef: sequence, traceAdvanceRef: preparation, apiFetch: () => new Promise(resolve => responses.push(resolve)),
+    user: 'user', agentsRequestIdRef: sequence, pendingAgents: { current: null },
+    traceAdvanceRef: preparation, apiFetch: () => new Promise(resolve => responses.push(resolve)),
     setAgents: (value: unknown[]) => snapshots.push(value),
     setTraceGenerationDiagnostics: (value: unknown[]) => diagnostics.push(value),
   })
   const old = refresh()
-  const ready = refresh()
+  const duplicate = refresh()
+  assert.equal(responses.length, 1)
+  const ready = refresh(true)
   responses[1](new Response(JSON.stringify({ agents: [{ name: 'ready-host' }], traceGenerationDiagnostics: [{ code: 'READY_FIXTURE' }] })))
   await ready
   responses[0](new Response(JSON.stringify({ agents: [{ name: 'old-host' }] })))
-  await old
+  assert.deepEqual(await duplicate, await old)
   assert.deepEqual(snapshots, [[{ name: 'ready-host' }]])
   assert.deepEqual(diagnostics, [[{ code: 'READY_FIXTURE' }]])
   const unmounted = refresh()

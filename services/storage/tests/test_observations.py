@@ -461,6 +461,15 @@ class ObservationTests(unittest.TestCase):
         sections=self.facts.bundles[-1][-1]
         self.assertEqual(sections['input'],'问题'*3000);self.assertEqual(sections['output'],'answer'*3000)
 
+    def test_trace_summary_preserves_multibyte_question_within_query_budget(self):
+        body=packet();attrs=body['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['attributes']
+        question='fixture marker: '+'问题'*130
+        attrs.append({'key':'legacy.session_query','value':{'stringValue':question}})
+        self.service.accept(self.tokens['alice'],'w',body);self.service.work_once('worker')
+        summary=json.loads(self.facts.summaries[-1]['attributes_json'])
+        self.assertEqual(summary['query'],question)
+        self.assertLessEqual(len(self.facts.summaries[-1]['attributes_json'].encode()),2048)
+
     def test_root_projection_wins_over_child_and_root_revision_can_correct_it(self):
         root=packet();attrs=root['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['attributes']
         attrs.append({'key':'gen_ai.response.model','value':{'stringValue':'root-model'}})

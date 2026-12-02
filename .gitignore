@@ -154,3 +154,5 @@ scripts/autogen_trace/build/
 scripts/autogen_trace/dist/
 scripts/autogen_trace/*.egg-info/
 .tmp/
+
+examples/coding-demo/test/acceptance.result.json

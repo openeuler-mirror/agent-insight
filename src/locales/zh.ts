@@ -692,6 +692,7 @@ export const zh = {
     signIn: 'Sign In',
     redirecting: '正在跳转到组织登录页...',
     checkingLogin: '正在检查登录状态...',
+    modeTimeoutNotice: '登录方式检测超时，已按本地账号登录展示。若本部署使用统一身份登录，请刷新页面或联系管理员。',
     identitySignIn: '统一身份登录',
     identityLoginFailed: '统一身份登录失败，请重试',
     identityRegionRestricted: '您的地区暂无法使用',

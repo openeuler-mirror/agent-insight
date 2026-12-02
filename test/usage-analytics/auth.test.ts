@@ -19,6 +19,7 @@ import test from 'node:test';
 
 import { getUsageAdminUsers, isUsageAdmin, gateUsageAdmin } from '@/lib/usage-analytics/auth';
 import { isAdminUser } from '@/lib/auth/admin';
+import { startIsolatedControlCore } from '../helpers/isolated-control-core';
 
 function withEnv(env: Record<string, string | undefined>, fn: () => void | Promise<void>) {
     const saved: Record<string, string | undefined> = {};
@@ -78,14 +79,15 @@ test('功能关闭时权限闸直接 disabled', async () => {
     );
 });
 
-test('伪造 ?user=admin 不能通过权限闸', async () => {
+test('伪造 ?user=admin 不能通过权限闸', async t => {
+    const core = await startIsolatedControlCore(['admin']);
+    t.after(core.dispose);
     await withEnv(
         { AGENT_INSIGHT_USAGE_ENABLED: '1', AGENT_INSIGHT_ADMIN_USERS: 'admin' },
         async () => {
-            // 没有 API Key，只有 query 中的 user —— resolveUser(request) 不读它
-            const gate = await gateUsageAdmin(new Request('http://x/api/admin/usage/summary?user=admin'));
-            assert.equal(gate.ok, false);
-            assert.equal(gate.reason, 'unauthenticated', '绝不能因 query user 认成 admin');
+            const { GET } = await import('@/app/api/admin/usage/summary/route');
+            const response = await GET(new Request('http://x/api/admin/usage/summary?user=admin'));
+            assert.equal(response.status, 401);
         }
     );
 });

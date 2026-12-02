@@ -14,29 +14,21 @@
  * limitations under the License.
  */
 
-import { createDiagnosisProgress, readDiagnosisProgress } from '@/lib/engine/agent-debug/progress-store';
+import { readDiagnosisProgress } from '@/lib/engine/agent-debug/progress-store';
 import { NextRequest, NextResponse } from 'next/server';
 
 import {
-  clearActiveAgentDebugBackgroundJob,
   getActiveAgentDebugBackgroundJob,
   hasActiveAgentDebugBackgroundJob,
-  setActiveAgentDebugBackgroundJob,
 } from '@/lib/engine/agent-debug/background-jobs';
-import { runAgentDebugDiagnosis } from '@/lib/engine/agent-debug/runner';
 import { AGENT_DEBUG_GENERATOR } from '@/lib/engine/agent-debug/runner';
 import {
   deleteAgentDebugReport,
   findAgentDebugReport,
-  markAgentDebugReportDone,
   markAgentDebugReportFailed,
   parseReportPayload,
-  upsertRunningAgentDebugReport,
 } from '@/lib/engine/agent-debug/report-store';
-import { hashInteractions } from '@/lib/engine/agent-debug/trace-adapter';
 import { resolveAgentDebugExecution } from '@/lib/engine/agent-debug/execution-resolver';
-import { withBackgroundOpencodeSlot } from '@/lib/engine/general-agent/concurrency-limiter';
-import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 
 import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
 import { handleCoreReport } from '@/lib/storage-core/report-handlers';

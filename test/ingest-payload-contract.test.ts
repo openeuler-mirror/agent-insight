@@ -16,6 +16,7 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
+import { startIsolatedControlCore } from "./helpers/isolated-control-core"
 
 /**
  * 上报正文契约：**打过去的东西，落到存储时还得在**。
@@ -157,46 +158,50 @@ test("opencode 上报 payload：斜杠命令保留 chat.message 中的用户原�
 
 // ── openclaw watcher：新旧地址都复用通用无损上传语义 ─────────────────────────
 
-test("openclaw 兼容入口原样委托通用 upload，并复用 400/401 身份错误", async () => {
+test("openclaw 兼容入口原样委托通用 upload，并复用正文和身份校验", async t => {
+  const owner = "openclaw-owner"
+  const core = await startIsolatedControlCore([owner])
+  t.after(core.dispose)
   const [{ POST: legacyPost }, { POST: canonicalPost }] = await Promise.all([
     import("@/app/api/ingest/openclaw/upload/route"),
     import("@/app/api/ingest/upload/route"),
   ])
   assert.equal(legacyPost, canonicalPost, "兼容入口必须直接复用 canonical handler，不能再转换 record")
 
-  const previousDefaultUser = process.env.AGENT_INSIGHT_DEFAULT_INGEST_USER
-  process.env.AGENT_INSIGHT_DEFAULT_INGEST_USER = ""
-  try {
-    const record = {
-      task_id: "ses_bridge_contract",
-      framework: "openclaw",
-      query: "你能做什么？",
-      final_result: "星期一",
-      interactions: [
-        { role: "user", content: "你能做什么？" },
-        { role: "assistant", content: "软件工程：代码编写、调试、重构、测试" },
-        { role: "user", content: "今天星期几？" },
-        { role: "assistant", content: "星期一" },
-      ],
-    }
-    const missingIdentity = await legacyPost(new Request("http://localhost/api/ingest/openclaw/upload", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(record),
-    }))
-    assert.equal(missingIdentity.status, 400)
-
-    const invalidKey = await legacyPost(new Request("http://localhost/api/ingest/openclaw/upload", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-witty-api-key": "invalid-openclaw-contract-key" },
-      body: JSON.stringify({ ...record, user: "untrusted-user" }),
-    }))
-    assert.equal(invalidKey.status, 401)
-    const rejection = await invalidKey.json()
-    assert.equal(rejection.error, "Invalid API key")
-    assert.doesNotMatch(JSON.stringify(rejection), /invalid-openclaw-contract-key|invalid-open/)
-  } finally {
-    if (previousDefaultUser === undefined) delete process.env.AGENT_INSIGHT_DEFAULT_INGEST_USER
-    else process.env.AGENT_INSIGHT_DEFAULT_INGEST_USER = previousDefaultUser
+  const record = {
+    task_id: "ses_bridge_contract",
+    framework: "openclaw",
+    query: "你能做什么？",
+    final_result: "星期一",
+    interactions: [
+      { role: "user", content: "你能做什么？" },
+      { role: "assistant", content: "软件工程：代码编写、调试、重构、测试" },
+      { role: "user", content: "今天星期几？" },
+      { role: "assistant", content: "星期一" },
+    ],
   }
+  const missingIdentity = await legacyPost(new Request("http://localhost/api/ingest/openclaw/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(record),
+  }))
+  assert.equal(missingIdentity.status, 401)
+
+  const fakeKey = "api_" + "x".repeat(43)
+  const invalidKey = await legacyPost(new Request("http://localhost/api/ingest/openclaw/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-witty-api-key": fakeKey },
+    body: JSON.stringify({ ...record, user: "untrusted-user" }),
+  }))
+  assert.equal(invalidKey.status, 401)
+  const rejection = await invalidKey.json()
+  assert.equal(rejection.error, "Collector authentication required")
+  assert.ok(!JSON.stringify(rejection).includes(fakeKey))
+
+  const malformed = await legacyPost(new Request("http://localhost/api/ingest/openclaw/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-witty-api-key": core.tokens[owner] },
+    body: "{",
+  }))
+  assert.equal(malformed.status, 400)
 })

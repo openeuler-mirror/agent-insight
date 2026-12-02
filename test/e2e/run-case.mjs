@@ -68,7 +68,7 @@ const stage = async (id, expected, fn) => {
   try { row.actual = await fn();row.status = 'PASS';if(lane&&['login','fixture'].includes(id))report.seededTraceIds=newTraceRows(traceRows(),previousTraceIds).map(t=>t.taskId); }
   catch (error) {
     row.status = stageFailureStatus(error);row.actual = redact(error.message, secrets);
-    try { const log=path.join(project,'server.log');if(fs.existsSync(log))row.diagnostics=applicationFailureDiagnostics(fs.readFileSync(log,'utf8')); } catch { row.diagnostics={unavailable:true}; }
+    try { const log=ctx.applicationLog;if(log&&fs.existsSync(log))row.diagnostics=applicationFailureDiagnostics(fs.readFileSync(log,'utf8')); } catch { row.diagnostics={unavailable:true}; }
     throw error;
   }
   finally { clearInterval(warning);row.endedAt = new Date().toISOString();Object.assign(current, scenarioResult(current.stages, values.case));persist();console.log(`${id}: ${row.status}`); }
@@ -100,7 +100,7 @@ const interrupted = async () => {
 const caseDeadline=setTimeout(interrupted,config.timeouts.caseMs);caseDeadline.unref();
 process.on('SIGTERM', interrupted);process.on('SIGINT', interrupted);
 try {
-  await stage('application', '安全启动隔离应用与当前 schema 数据库，不占用已有端口', async () => {
+  await stage('application', '在独立端口启动 Storage Core、ClickHouse 和隔离应用', async () => {
     if (process.platform === 'darwin' && fs.existsSync('/usr/bin/caffeinate')) {
       const guard = spawn('/usr/bin/caffeinate', ['-i', '-s', '-w', String(process.pid)], { detached: true, stdio: 'ignore' });
       await new Promise((resolve, reject) => { guard.once('spawn', resolve);guard.once('error', reject); });
@@ -123,7 +123,7 @@ try {
 } finally {
   if (shuttingDown) await new Promise(() => {});
   clearTimeout(caseDeadline);
-  if(fs.existsSync(path.join(project,'server.log')))fs.copyFileSync(path.join(project,'server.log'),path.join(root,'private/application.log'));
+  if(ctx.managedWeb && fs.existsSync(ctx.applicationLog))fs.copyFileSync(ctx.applicationLog,path.join(root,'private/application.log'));
   if(ctx.modelMock){report.modelMock=ctx.modelMock.evidence;await ctx.modelMock.close();}
   try { await stage('cleanup', '本轮前台客户端进程全部停止，其他用户的后台服务不受影响', async () => stopProcesses(ctx)); }
   catch (error) { report.cleanupError = redact(error.message, secrets);process.exitCode = 1; }

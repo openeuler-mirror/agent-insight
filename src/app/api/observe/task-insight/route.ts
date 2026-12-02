@@ -24,6 +24,7 @@ import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytic
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 import { resolveUser } from '@/lib/auth/auth';
 import { buildTaskInsight } from '@/lib/task-insight/aggregate';
 import {
@@ -93,6 +94,7 @@ export async function GET(req: Request) {
         const executionReader = analytics ?? prisma.execution;
         const { username } = analytics ?? await resolveUser(req, url.searchParams.get('user'));
         const userFilter = analytics ? {} : username ? { user: username } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(username || null, url.searchParams.get('includeDemo') === '1');
 
         const now = new Date();
         const range = normalizeRange(url.searchParams.get('range'));
@@ -101,6 +103,7 @@ export async function GET(req: Request) {
         const rows = await executionReader.findMany({
             where: {
                 ...userFilter,
+                ...demoFilter,
                 isSubagent: false,
                 ...(from ? { timestamp: { gte: from } } : {}),
             },

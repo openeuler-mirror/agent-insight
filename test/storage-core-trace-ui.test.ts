@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
-const baseline = '789e8d04';
+const baseline = '983eed111';
 const files = [
-    ['src/app/login/page.tsx', 'f69d560ffacab7004921d4a33c330729bda906851585c309d14e0ffcc9388093'],
-    ['src/components/shell/AppSidebar.tsx', '0bb56f83dba3f191b186dc902fe908c606054fafca887d170249ae69dbd949f1'],
-    ['src/lib/auth/auth-context.tsx', '4e17f9c38074ee6cdacb2c4480f7be31f7ab1ef0fe00d180abc9b49f7afca101'],
+    ['src/app/login/page.tsx', 'ea61cf185f1de1a4d3ff46926c095704120253cc5e33d7bfde138ef65bed8386'],
+    ['src/components/shell/AppSidebar.tsx', 'a5f635fc4f652a6f2ced7d01451c2d49aa3d49dea1160dc6957e78837e6116d2'],
+    ['src/lib/auth/auth-context.tsx', 'e80c13681d6e93ce9c55f899363d8c7eec7f8b634321039b6aebf2ea9bd9135e'],
 ] as const;
 
 for (const [file, expected] of files) {

@@ -84,14 +84,19 @@ async function fixture(t: TestContext, count: number) {
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(async () => {
-    await stopBenchmarkBackgroundWorkForTest()
-    rejectPreparation = false
-    if (created.experimentId) await prisma.experiment.update({ where: { id: created.experimentId }, data: { status: 'done' } })
-    await refreshBenchmarkImagePreparation()
-    if (created.experimentId) await prisma.experiment.delete({ where: { id: created.experimentId } })
-    if (created.datasetId) await prisma.agentEvalDataset.delete({ where: { id: created.datasetId } })
-    delete process.env.AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    try {
+      await stopBenchmarkBackgroundWorkForTest()
+      rejectPreparation = false
+      if (created.experimentId) {
+        await prisma.experiment.update({ where: { id: created.experimentId }, data: { status: 'done' } })
+        await refreshBenchmarkImagePreparation()
+        await prisma.experiment.delete({ where: { id: created.experimentId } })
+      }
+      if (created.datasetId) await prisma.agentEvalDataset.delete({ where: { id: created.datasetId } })
+    } finally {
+      delete process.env.AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    }
   })
   const created: { datasetId?: string; experimentId?: string } = {}
   const address = server.address() as { port: number }

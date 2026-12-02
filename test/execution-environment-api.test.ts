@@ -15,20 +15,31 @@
  */
 
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test as nodeTest } from 'node:test'
 import { createRequire } from 'node:module'
 import { createIsolatedDatabase } from './helpers/isolated-database'
+import { prisma as historical } from './helpers/historical-prisma'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
+import { withCoreDatasets } from '@/lib/storage-core/datasets'
+import { createAgentDatasetRecord } from '@/server/agent_datasets_storage'
+import { POST as prepareFromRoute } from '@/app/api/experiments/environment-preparations/route'
+import { GET as readFromRoute } from '@/app/api/experiments/environment-preparations/[taskId]/route'
 
 const require = createRequire(import.meta.url)
 const database = createIsolatedDatabase()
-const { prismaRaw: store } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
+const { prismaRaw: control } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 const { createInstallToken, registerClient } = require('../src/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { createEnvironmentPreparation, getEnvironmentPreparation } = require('../src/lib/engine/experiment/environment-preparation') as typeof import('@/lib/engine/experiment/environment-preparation')
 const { applyCommandStatus, assertPayloadSafe } = require('../src/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
 const { ACTION, PROTOCOL, contextDigest } = require('../packages/benchmark-protocol/environment.cjs')
 
-test.after(async () => { await store.$disconnect(); database.dispose() })
 const user = 'environment-api-test'
+const fixtures = new Set(['agentEvalDataset', 'experiment', 'experimentCase', 'experimentCancellation', 'benchmarkDataset', 'benchmarkDatasetCase', 'benchmarkExperimentBinding'])
+const store = new Proxy(control, { get: (target, key) => typeof key === 'string' && fixtures.has(key) ? Reflect.get(historical, key) : Reflect.get(target, key) })
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+nodeTest.before(async () => { core = await startIsolatedControlCore([user], { worker: true }) })
+nodeTest.after(async () => { try { await core?.dispose() } finally { await historical.$disconnect(); database.dispose() } })
+const test = (name: string, run: () => Promise<void>) => nodeTest(name, () => core.run(user, run))
 const dispatch = async () => ({ delivered: false, connected: false })
 let sequence = 0
 
@@ -155,7 +166,7 @@ test('late progress and ACK cannot overwrite a concurrent ready result or move t
     }
     try {
       const late = applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: lateStatus, result: { state: 'checking' } })
-      await snapshotRead
+      await Promise.race([snapshotRead, late.then(() => { throw new Error('Command did not reach the snapshot barrier') })])
       await applyCommandStatus({ clientId: input.clientId, commandId: task.taskId, status: finalStatus, result: { state: finalStatus === 'SUCCEEDED' ? 'ready' : 'preparing', issues: [] } })
       release()
       if (lateStatus === 'RECEIVED') {
@@ -166,6 +177,26 @@ test('late progress and ACK cannot overwrite a concurrent ready result or move t
       assert.equal(JSON.parse(row.resultJson!).state, finalStatus === 'SUCCEEDED' ? 'ready' : 'preparing')
     } finally { release(); delegate.findUnique = original }
   }
+})
+
+test('environment preparation routes load the authenticated Core dataset and return its command', async () => {
+  const input = await fixture()
+  const timestamp = new Date().toISOString()
+  await withCoreDatasets(core.request(user), () => createAgentDatasetRecord({
+    id: input.datasetId, user, name: 'Core environment dataset', description: '', targetAgent: '',
+    targetSkill: '', tags: [], fields: [], datasetKind: 'ideal_output', createdAt: timestamp, updatedAt: timestamp,
+    cases: [{ id: 'case-1', input: 'task', expectedOutput: '', evaluationFocus: '', tags: [], trajectory: '' }],
+  }))
+  const headers = new Headers(core.request(user).headers)
+  headers.set('content-type', 'application/json')
+  const base = 'http://localhost/api/experiments/environment-preparations'
+  const response = await prepareFromRoute(new Request(base, { method: 'POST', headers, body: JSON.stringify(input) }))
+  assert.equal(response.status, 202, await response.clone().text())
+  const task = await response.json()
+  assert.equal(task.state, 'checking')
+  const status = await readFromRoute(new Request(`${base}/${task.taskId}`, { headers }), { params: Promise.resolve({ taskId: task.taskId }) })
+  assert.equal(status.status, 200, await status.clone().text())
+  assert.equal((await status.json()).taskId, task.taskId)
 })
 
 const { createReuseEnvironmentPreparation } = require('../src/lib/engine/experiment/environment-preparation') as typeof import('@/lib/engine/experiment/environment-preparation')

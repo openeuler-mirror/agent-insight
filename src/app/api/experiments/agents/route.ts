@@ -1,4 +1,4 @@
-import {withCoreExperimentMutationRoute,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
+import {withCoreExperimentMutationRoute,requireCoreExperimentContext,type CoreExperimentContext} from '@/lib/storage-core/experiments';
 import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
@@ -25,6 +25,7 @@ import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, listClientTraceGene
 import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
 import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read-retry';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,7 +41,11 @@ async function listAgents(req: Request): Promise<Response> {
       return NextResponse.json({ error: 'user is required' }, { status: 401 });
     }
     const [grouped, faultInjectionTargets, genericTraceAvailability, benchmarkTargets] = await Promise.all([
-      coreAgentGroups(),
+      withCoreReadRetry(req, () => {
+        const context = requireCoreExperimentContext();
+        bindCoreReadIdentity(context.actor);
+        return coreAgentGroups(context);
+      }),
       listWorkerExecutionTargets(username),
       listClientTraceGenerationAvailability(username),
       Promise.all(listBenchmarkAdapters().map(async (manifest) => (
@@ -257,8 +262,7 @@ async function listAgents(req: Request): Promise<Response> {
   }
 }
 
-async function coreAgentGroups() {
-  const context = requireCoreExperimentContext();
+async function coreAgentGroups(context: CoreExperimentContext) {
   const records = await readCoreExperimentTraces(context, new URLSearchParams({ownership: 'user'}));
   const groups = new Map<string, {agentName: string; framework: string; ownTraces: number; _count: {agentName: number}}>();
   for (const row of records) {

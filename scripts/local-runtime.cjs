@@ -26,10 +26,24 @@ function port(value, fallback) {
   if (!Number.isInteger(number) || number < 1 || number > 65535) fail('端口必须为 1–65535 的整数');
   return number;
 }
-function identity(pid) {
+function legacyIdentity(pid) {
   if (!Number.isSafeInteger(pid) || pid < 2) return '';
   const result = spawnSync('ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'args='], { encoding: 'utf8' });
   return result.status === 0 ? result.stdout.trim() : '';
+}
+function identity(pid) {
+  if (process.platform !== 'linux') return legacyIdentity(pid);
+  if (!Number.isSafeInteger(pid) || pid < 2) return '';
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (fields[0] === 'Z') return '';
+    const command = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim();
+    return command && fields[19] ? `proc:${fields[19]} ${command}` : '';
+  } catch { return ''; }
+}
+function matchesIdentity(pid, recorded) {
+  return !!recorded && (recorded.startsWith('proc:') ? identity(pid) : legacyIdentity(pid)) === recorded;
 }
 function recordPath(home, name) { return path.join(home, 'run', `${name}.json`); }
 function record(home, name) {
@@ -39,7 +53,7 @@ function record(home, name) {
   if (value.home !== home || value.root !== ROOT) fail(`服务记录不属于当前项目：${file}`);
   return value;
 }
-function alive(value) { return !!value && !!value.identity && identity(value.pid) === value.identity; }
+function alive(value) { return !!value && matchesIdentity(value.pid, value.identity); }
 async function lock(home) {
   const dir = path.join(home, 'run', 'startup.lock');
   privateDir(path.dirname(dir));
@@ -49,7 +63,7 @@ async function lock(home) {
     const ownerFile = path.join(dir, 'owner.json');
     if (!fs.existsSync(ownerFile)) fail(`启动锁尚未就绪：${dir}；请稍后重试`);
     const owner = readPrivate(ownerFile);
-    if (identity(owner.pid) === owner.identity) fail('已有启动、停止或升级操作正在执行');
+    if (matchesIdentity(owner.pid, owner.identity)) fail('已有启动、停止或升级操作正在执行');
     // Rename rather than delete an unknown lock; concurrent reclaimers cannot both acquire it.
     fs.renameSync(dir, `${dir}.stale-${crypto.randomUUID()}`);
     fs.mkdirSync(dir, { mode: 0o700 });
@@ -164,6 +178,7 @@ function newConfiguration(home, env) {
 <listen_host>127.0.0.1</listen_host><http_port>${chPort}</http_port>
 <path>${xml(ch)}/data/</path><tmp_path>${xml(ch)}/tmp/</tmp_path><user_files_path>${xml(ch)}/user_files/</user_files_path>
 <logger><level>warning</level><console>true</console></logger>
+<memory_worker_use_cgroup>false</memory_worker_use_cgroup>
 <max_server_memory_usage>${memory * 1024 * 1024}</max_server_memory_usage><mark_cache_size>134217728</mark_cache_size>
 <background_pool_size>2</background_pool_size><background_schedule_pool_size>4</background_schedule_pool_size>
 <background_buffer_flush_schedule_pool_size>1</background_buffer_flush_schedule_pool_size><background_message_broker_schedule_pool_size>1</background_message_broker_schedule_pool_size><background_distributed_schedule_pool_size>1</background_distributed_schedule_pool_size>

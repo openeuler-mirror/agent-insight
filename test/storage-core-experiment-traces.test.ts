@@ -43,15 +43,24 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  const reads: URLSearchParams[] = [];
  const groups = [{id:'a',key:'A',variableValue:'m1'}, {id:'b',key:'B',variableValue:'m2'}];
  const {GET: agents} = await import('@/app/api/experiments/agents/route');
+ let groupReads = 0;
+ const ordinaryTraces = ['alice', 'bob'].map(user => ({user, agentName:'ordinary', framework:'opencode', upload_id:'ordinary-'+user}));
  const fetcher: typeof fetch = async (url, init) => {
    const parsed = new URL(String(url));
    if (parsed.pathname !== '/v1/compat/observe/data') return fetch(url, init);
    const query = parsed.searchParams;
    reads.push(query);
-   if (!query.has('agentName')) return Response.json({value:[
-     {user:'alice',agentName:'template',framework:'jiuwenswarm'}, {user:'bob',agentName:'template',framework:'jiuwenswarm'},
-     {user:'alice',agentName:'template',framework:'opencode'}, {user:'alice',agentName:'stale',framework:'jiuwenswarm'},
-   ]});
+   if (!query.has('agentName')) {
+     if (++groupReads === 1) return Response.json({code:'TRACE_INDEXING'}, {status:503});
+     return Response.json({value:[
+       {user:'alice',agentName:'template',framework:'jiuwenswarm'}, {user:'bob',agentName:'template',framework:'jiuwenswarm'},
+       {user:'alice',agentName:'template',framework:'opencode'}, {user:'alice',agentName:'stale',framework:'jiuwenswarm'}, ...ordinaryTraces,
+     ]});
+   }
+   if (query.get('agentName') === 'ordinary') {
+     assert.equal(query.has('traceUser'), false);
+     return Response.json({value:ordinaryTraces});
+   }
    assert.equal(query.get('workspace_id'), 'alice');
    assert.equal(query.get('agentName'), 'template');
    assert.equal(query.get('framework'), 'jiuwenswarm');
@@ -76,7 +85,15 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  const candidates = await withCoreExperiments(candidatesRequest,()=>agents(candidatesRequest),{fetcher});
  assert.equal(candidates.status,200);
  const payload = await candidates.json();
- assert.equal(payload.agents.find((item:{name:string})=>item.name===agent)?.traces,1);
+ assert.equal(groupReads, 2);
+ assert.equal(result.total, 1);
+ assert.equal(payload.agents.find((item:{name:string})=>item.name===agent)?.traces, result.total);
+ const ordinaryRequest = new Request('http://localhost/api/experiments/traces?agent=ordinary', {headers:request.headers});
+ const ordinaryResponse = await withCoreExperiments(ordinaryRequest,()=>GET(ordinaryRequest),{fetcher});
+ assert.equal(ordinaryResponse.status, 200);
+ const ordinary = await ordinaryResponse.json();
+ assert.equal(ordinary.total, 2);
+ assert.equal(payload.agents.find((item:{name:string})=>item.name==='ordinary')?.traces, ordinary.total);
  const cases = await withCoreExperiments(request,()=>initialEnterpriseComparisonCases('example-experiment',agent,groups),{fetcher});
  assert.deepEqual(cases.map(row=>[row.groupId,row.executionId]),[['a','trace-m1'],['b','trace-m2']]);
  const {requireCoreExperimentContext,runWithCoreExperimentContext} = await import('@/lib/storage-core/experiments');
