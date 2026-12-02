@@ -19,9 +19,24 @@
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const { getDataRoot } = require('./utils')
+
+/**
+ * Resolve the server log written by `agent-insight start`.
+ * `start.js` writes to `getDataRoot()/server.log`; older setups (and manual
+ * source runs) may still have `./server.log`. Prefer the data root, then fall
+ * back to cwd, and report the data-root path when neither exists.
+ */
+function resolveLogPath() {
+  const dataRootLog = path.join(getDataRoot(), 'server.log')
+  if (fs.existsSync(dataRootLog)) return dataRootLog
+  const cwdLog = path.join(process.cwd(), 'server.log')
+  if (fs.existsSync(cwdLog)) return cwdLog
+  return dataRootLog
+}
 
 async function run(options) {
-  const logPath = path.join(process.cwd(), 'server.log')
+  const logPath = resolveLogPath()
   
   if (!fs.existsSync(logPath)) {
     console.log('No log file found. The service may not have been started yet.')
@@ -51,4 +66,4 @@ async function run(options) {
   })
 }
 
-module.exports = { run }
+module.exports = { run, resolveLogPath }
