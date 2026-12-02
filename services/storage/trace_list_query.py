@@ -6,6 +6,11 @@ import logging
 import math
 import time
 import uuid
+import threading
+from pathlib import Path
+
+from .collector_sources import NAMESPACE, CollectorSources, _source_state, check_receipts
+from .observations import ObservationIngest
 
 from .contracts import identifier, canonical_json, content_hash
 from .control import Conflict
@@ -65,10 +70,62 @@ class ListPlan:
         return cls(mode,page,size,direction,filters,params.get('column',''))
 
 
+# PostgreSQL row versions avoid repeatedly decoding large Collector histories.
+# Cache only provenance needed for receipt checks, never grants or receipt states.
+_states = collections.OrderedDict()
+_state_lock = threading.Lock()
+
+
+def collector_states(snapshot, con, group):
+    ws = snapshot.workspace
+    routes = snapshot.routes
+    ids = [t for t in group if routes[t]['source_namespace']==NAMESPACE]
+    if not ids:return
+    control = snapshot.api.control
+    keys = {}
+    if getattr(control,'backend',None)=='postgresql' and not snapshot.enrich:
+        marks = ','.join('?' for _ in ids)
+        for row in con.execute('SELECT trace_id,xmin::text AS version,ctid::text AS pos FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+marks+')',(ws,*ids)):
+            t = row['trace_id']
+            key = (control,ws,t,row['version'],row['pos'],time.monotonic()//300)
+            keys[t] = key
+            snapshot.annotations[t] = (row['version'],row['pos'])
+            with _state_lock:
+                cached = _states.get(key)
+            if cached and cached[0]==routes[t]:snapshot.collectors[t]=cached[1]
+    missing = [t for t in ids if t not in snapshot.collectors]
+    if missing:
+        marks = ','.join('?' for _ in missing)
+        annotations = {r['trace_id']:dict(r) for r in con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+marks+')',(ws,*missing))}
+        for t in missing:
+            state = _source_state(routes[t],annotations.get(t),routes[t]['owner_principal_id'])
+            pending = state.get('pending')
+            compact = {k:state.get(k) for k in ('pending','actor_id','snapshot_ref','execution_retired')}
+            compact['operations'] = {pending:state.get('operations',{}).get(pending)} if pending else {}
+            snapshot.collectors[t] = compact
+            if t in keys:
+                with _state_lock:
+                    _states[keys[t]] = (routes[t],compact)
+                    if len(_states)>4096:_states.popitem(last=False)
+            else:snapshot.annotations[t]=annotations[t]
+    batch_ids = list({ref['batch_id'] for t in ids for op in snapshot.collectors[t]['operations'].values()
+                      if op and op['stage']=='committed' for ref in op['batch_refs']})
+    batches = {}
+    for i in range(0,len(batch_ids),BATCH_SIZE):
+        chunk = batch_ids[i:i+BATCH_SIZE]
+        marks = ','.join('?' for _ in chunk)
+        for row in con.execute('SELECT batch_id,state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id IN ('+marks+')',(ws,*chunk)):
+            batches[row['batch_id']] = row
+    sources = CollectorSources(control,ObservationIngest(control,None))
+    for t in ids:check_receipts(sources,con,ws,t,snapshot.collectors[t],batches)
+
+
 class BatchSnapshot:
     def __init__(self, api, token, workspace, ids=None, *, enrich=False):
         self.api, self.token, self.workspace = api, token, workspace
         self.routes = {}
+        self.collectors = {}
+        self.projected = set()
         self.annotations = {}
         self.aliases = collections.defaultdict(list)
         self.heads = {}
@@ -88,7 +145,7 @@ class BatchSnapshot:
                     self.routes[row['trace_id']] = dict(row)
             if ids is not None and set(ids) != set(self.routes):raise Forbidden('Trace access changed during batch read')
             if len(self.routes) > 100000:raise UseCompatibility('candidate_budget')
-            if any(row['source_namespace'].startswith(('collector.source.v1','trace.bundle.','agent.record.')) for row in self.routes.values()):
+            if any(row['source_namespace'].startswith(('trace.bundle.','agent.record.')) for row in self.routes.values()):
                 raise UseCompatibility('legacy_source')
             self._capture(con)
 
@@ -103,8 +160,12 @@ class BatchSnapshot:
             params = (ws,*group)
             for row in con.execute('SELECT * FROM deletion_requests WHERE workspace_id=? AND resource_kind=\'trace\' AND resource_id IN ('+marks+')',params):
                 if str(row['incarnation']) == str(self.routes[row['resource_id']]['incarnation']):raise Conflict('Trace deletion barrier')
-            for row in con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+marks+')',params):
-                self.annotations[row['trace_id']] = dict(row)
+            collector_states(self,con,group)
+            ordinary = [t for t in group if t not in self.collectors]
+            if ordinary:
+                placeholders = ','.join('?' for _ in ordinary)
+                for row in con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+placeholders+')',(ws,*ordinary)):
+                    self.annotations[row['trace_id']] = dict(row)
             for row in con.execute('SELECT * FROM trace_legacy_ids WHERE workspace_id=? AND trace_id IN ('+marks+') ORDER BY alias_kind,created_at_ms,alias_id',params):
                 self.aliases[row['trace_id']].append(dict(row))
             for row in con.execute('SELECT * FROM trace_tag_links WHERE workspace_id=? AND trace_id IN ('+marks+') ORDER BY trace_id,tag_id',params):
@@ -114,14 +175,15 @@ class BatchSnapshot:
             identities = [str(uuid.uuid5(uuid.NAMESPACE_URL,canonical_json(['trace-outcome/v1',ws,self.routes[t]['owner_principal_id'],t,self.routes[t]['incarnation']]))) for t in group]
             for row in con.execute('SELECT * FROM experiment_heads WHERE workspace_id=? AND experiment_id IN ('+marks+')',(ws,*identities)):
                 self.outcomes[row['experiment_id']] = dict(row)
+            self.projected.update(t for t,k in zip(group,identities) if k in self.outcomes)
             if self.enrich and metadata:
                 query = 'SELECT l.trace_id,t.*,p.normalized_login_name AS login_name FROM trace_tag_links l JOIN trace_tags t ON t.workspace_id=l.workspace_id AND t.tag_id=l.tag_id JOIN iam_principals p ON p.principal_id=t.owner_principal_id WHERE l.workspace_id=? AND l.trace_id IN ('+marks+') ORDER BY t.created_at_ms DESC,t.tag_id'
                 for row in con.execute(query,params):self.tags[row['trace_id']].append(metadata._dto(row,counts.get(row['tag_id'],0)))
-        if self.enrich and (self.outcomes or any(json.loads(row['extra_json']).get('outcome_reset') is not None for row in self.annotations.values())):
-            raise UseCompatibility('outcome_projection')
+        if self.enrich:
+            self.projected.update(t for t,row in self.annotations.items() if json.loads(row['extra_json']).get('outcome_reset') is not None)
 
     def recheck(self):
-        try:current = BatchSnapshot(self.api,self.token,self.workspace,list(self.routes),enrich=False)
+        try:current = BatchSnapshot(self.api,self.token,self.workspace,list(self.routes),enrich=bool(self.enrich and self.collectors))
         except UseCompatibility:raise Conflict('Trace source identity changed during batch read') from None
         if current.scope.fingerprint != self.scope.fingerprint:raise Forbidden('Authorization changed during batch read')
         if current.routes != self.routes or dict(current.aliases) != dict(self.aliases):raise Conflict('Trace identity changed during batch read')
@@ -129,7 +191,7 @@ class BatchSnapshot:
             raise TraceReadChanged('Trace metadata changed during batch read')
 
     def select(self, params):
-        selected = set(self.routes)
+        selected = {t for t in self.routes if self.collectors.get(t,{}).get('execution_retired') is not True}
         if params.get('traceUser'):selected = {t for t in selected if self.routes[t]['owner_login'] == params['traceUser']}
         tags = set(filter(None,(params.get('tagIds') or params.get('bizTag') or '').split(',')))
         if tags:
@@ -156,14 +218,35 @@ def optimized_read(api, token, workspace, params):
             rows = result['rows'][:plan.size]
             page = BatchSnapshot(api,token,workspace,[row['trace_id'] for row in rows],enrich=True)
             if page.scope.fingerprint != snapshot.scope.fingerprint:raise Forbidden('Authorization changed during pagination')
-            executions = facts.read_root_executions(workspace,[page.routes[row['trace_id']] for row in rows]) if api.analytics and rows else {}
+            ordinary = [r for t,r in page.routes.items() if t not in page.collectors]
+            executions = facts.read_root_executions(workspace,ordinary) if api.analytics and ordinary else {}
+            from .execution_metadata import select_execution
+            from .trace_analytics import MAX_EXECUTION_SOURCE_BYTES, AnalyticsTooLarge
+            budget = MAX_EXECUTION_SOURCE_BYTES
+            ingest = ObservationIngest(api.control,None)
+            for t,state in page.collectors.items():
+                if not api.analytics:continue
+                ref = state['snapshot_ref']
+                if not ref:
+                    page.projected.add(t)
+                    continue
+                budget -= Path(ref).stat().st_size
+                if budget<0:raise AnalyticsTooLarge('Collector page exceeds source budget')
+                executions[t] = select_execution(ingest._load(ref)['execution'])
+            overrides = {}
+            if page.projected:
+                special,_ = api._records(token,workspace,sorted(page.projected))
+                overrides = {r['_trace_id']:r for r in special}
+                if set(overrides)!=page.projected:raise TraceReadChanged('Trace projection changed')
             records = []
             for row in rows:
                 trace = row['trace_id'];route = page.routes[trace]
                 if row['trace_bucket'] != route['trace_bucket']:raise Forbidden('Trace bucket changed')
+                if trace in page.collectors and (str(row.get('revision'))!=str(page.heads.get(trace,{}).get('revision')) or row.get('workspace_id')!=workspace or row.get('source_namespace')!=NAMESPACE or row.get('native_trace_id')!=route['native_trace_id']):
+                    raise TraceReadChanged('Collector summary changed during pagination')
                 aliases = {key:next((a['alias_id'] for a in page.aliases.get(trace,[]) if a['alias_kind']==kind),trace) for kind,key in [('task','task_id'),('execution','execution_id')]}
                 properties = TraceMetadata._properties(page.annotations.get(trace),workspace,trace) if api.metadata else {}
-                record = record_from_summary(dict(row,created_at_ms=route['created_at_ms'],owner_principal_id=route['owner_principal_id']),aliases,properties,page.tags[trace],route['owner_login'],executions.get(trace))
+                record = overrides.get(trace) or record_from_summary(dict(row,created_at_ms=route['created_at_ms'],owner_principal_id=route['owner_principal_id']),aliases,properties,page.tags[trace],route['owner_login'],executions.get(trace))
                 records.append({key:value for key,value in record.items() if not key.startswith('_')})
             page.recheck()
             output = dict(records=records,page=plan.page,pageSize=plan.size,hasMore=len(result['rows'])>plan.size,canViewAllTraces=snapshot.grant.role in ('owner','admin'))
