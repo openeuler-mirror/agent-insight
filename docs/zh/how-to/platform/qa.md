@@ -71,7 +71,7 @@ CLI 支持 `start`、`stop`、`restart`、`status`、`logs`、`install` 子命�
 
 ### Q15. `--frameworks` 选项可以预选哪些遥测框架？传错会怎样？
 
-可预选的框架有：`opencode`、`openclaw`、`claude`、`codeagent`、`hermes`、`jiuwen`、`llamaindex`、`qoder`、`trae`、`actrail`、`pi-agent`、`codex`（逗号分隔，大小写不敏感）。若缺省或传入了不在此清单的框架名，CLI 会报 `Invalid framework list: <无效项>` 并以 exit code 1 退出。
+可预选的框架有：`opencode`、`openclaw`、`claude`、`codeagent`、`hermes`、`xiaoo`、`jiuwen`、`llamaindex`、`qoder`、`trae`、`actrail`、`pi-agent`、`qwencode`、`codex`（逗号分隔，大小写不敏感）。传入不在此清单的框架名时，CLI 会报 `Invalid framework list: <无效项>` 并以 exit code 1 退出；省略该参数时会在终端里进入交互式选择。
 
 ### Q15a. 安装采集插件后，OpenCode 在网络受限环境下启动缓慢怎么办？
 

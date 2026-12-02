@@ -38,7 +38,7 @@ Skip the manual setup: copy the prompt below into your coding agent (Claude Code
 ```text
 Install Agent Insight on this machine and connect the agents I use. Run the commands yourself.
 1. Read the "Supported Platforms" table in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md to see which agents Agent Insight supports and their install names, then match them against what is installed here (include yourself).
-2. In an empty directory (for example ~/agent-insight), run npx agent-insight install --frameworks <matched names, comma-separated>. A failed "步骤 5" (adding skills) at the end can be ignored. If the install fails, replace README.md in the URL from step 1 with docs/zh/how-to/platform/qa.md and follow its troubleshooting (that page is in Chinese).
+2. In an empty directory (for example ~/agent-insight), run npx agent-insight install --frameworks <matched names, comma-separated>. A failed "步骤 5" (adding skills) at the end can be ignored. If it reports "Invalid framework list", correct the names with the accepted values listed in docs/zh/how-to/platform/qa.md and retry; follow that page's troubleshooting for any other failure (it is in Chinese).
 3. Check that it works, then tell me how to open and use it.
 ```
 
