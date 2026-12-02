@@ -297,7 +297,7 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="本机 OpenCode 需要先准备沙箱挂载配置"))
 
-    def receive(self, with_evidence, exception=None, reward=1):
+    def receive(self, with_evidence, exception=None, reward=1, hooks=None):
         request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",
                                      self.root / "outbox", reliability={"condition": "tool-timeout"})
         client_run = self.root / "client-run"
@@ -306,11 +306,13 @@ class ReliabilityCommandTest(unittest.TestCase):
         agent = {"name": None, "import_path": benchmark.RELIABLE_OPENCODE_MOUNTED_IMPORT, "model_name": "fixture/probe",
                  "kwargs": {"native_agent": "build"}}
         (archive / "result.json").write_text(json.dumps({
-            "id": "trial-1", "task_name": "task-a", "config": {"agent": agent}, "agent_info": {"name": "reliable-opencode-mounted"},
+            "id": "trial-1", "trial_name": "task-a__trial", "task_name": "task-a", "config": {"agent": agent}, "agent_info": {"name": "reliable-opencode-mounted"},
             "finished_at": "2026-11-28T00:00:01", "agent_execution": {"finished_at": "2026-11-28T00:00:00"},
             "verifier_result": {"rewards": {"reward": reward}}, **({"exception_info": exception} if exception else {})}))
         if with_evidence:
             (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}], "confidence": 0.8}))
+        if hooks is not None:
+            (archive / "reliability/hooks.jsonl").write_text("".join(json.dumps(event) + "\n" for event in hooks))
         (client_run / "run.json").write_text(json.dumps({**request, "trialId": "trial-1",
                                                           "submissionHash": benchmark.tree_digest(archive)}))
         return benchmark.receive(self.store, request["runId"], client_run)
@@ -322,6 +324,30 @@ class ReliabilityCommandTest(unittest.TestCase):
         timeout = {"exception_type": "AgentTimeoutError", "exception_message": "Agent execution timed out",
                    "policy": {"should_retry": False, "should_grade": True, "has_valid_reward": True}}
         self.assertEqual(self.receive(with_evidence=True, exception=timeout, reward=0)["rewards"], {"reward": 0})
+
+    def test_watchdog_timeout_keeps_the_perturbed_verifier_zero_despite_provider_error(self):
+        exception = {"exception_type": "ApiRateLimitError", "policy": {
+            "should_retry": True, "should_grade": True, "has_valid_reward": False}}
+        common = {"run_id": "task-a__trial", "contract": "agent-hook/v1"}
+        hooks = [{**common, "hook": "bridge.ready", "payload": {"pid": 98}},
+                 {**common, "hook": "watchdog.stopped", "payload": {"pid": 98, "stopped": [98]}}]
+        receipt = self.receive(with_evidence=True, exception=exception, reward=0, hooks=hooks)
+        self.assertEqual(receipt["rewards"], {"reward": 0})
+        self.assertTrue(receipt["reliabilityEvidence"]["strict"])
+        trial = self.root / "original"
+        (trial / "agent").mkdir(parents=True)
+        archive = self.root / "client-run/submission"
+        (trial / "result.json").write_bytes((archive / "result.json").read_bytes())
+        log = trial / "agent/hooks.jsonl"
+        log.write_bytes((archive / "reliability/hooks.jsonl").read_bytes())
+        result = benchmark.completed_result(trial, accept_graded_failures=True)
+        self.assertEqual(result["exception_info"], exception)
+        for stop in [[], [{**hooks[1], "run_id": "another-trial"}],
+                     [{**hooks[1], "payload": {"pid": 98, "stopped": []}}]]:
+            with self.subTest(stop=stop):
+                log.write_text("".join(json.dumps(event) + "\n" for event in [hooks[0], *stop]))
+                with self.assertRaisesRegex(ValueError, "ApiRateLimitError"):
+                    benchmark.completed_result(trial, accept_graded_failures=True)
 
     def test_failures_without_a_valid_reward_are_still_rejected(self):
         setup = {"exception_type": "AgentSetupTimeoutError", "exception_message": "setup timed out",

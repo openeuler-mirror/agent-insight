@@ -22,12 +22,12 @@ if __package__:
     from .harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
     from .reliability import catalog as reliability_catalog, requested_rules
-    from .reliability.evidence import EVIDENCE_FILES, summarize
+    from .reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
 else:
     from harness_cache import CUSTOM_AGENTS, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT, XIAOO_AGENT, docker_output, harness_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
     from reliability import catalog as reliability_catalog, requested_rules
-    from reliability.evidence import EVIDENCE_FILES, summarize
+    from reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
 
 RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
 
@@ -158,14 +158,44 @@ def graded_failure(result):
     return bool(problem) and (problem.get("policy") or {}).get("has_valid_reward") is True
 
 
-def completed_result(trial, accept_graded_failures=False):
-    """Return a finished trial's result, rejecting exceptions unless they are graded failures and accepted.
+def watchdog_graded_failure(result, evidence_dir):
+    """Accept the verifier verdict when the answer watchdog ended a provider retry.
 
-    Reliability runs accept graded failures: an agent that timed out or crashed but was graded
-    counts as a wrong answer instead of being dropped from the evaluation.
+    Harbor may report the provider error encountered before the watchdog stopped
+    OpenCode. Match the stop to this trial and the bridge PID before counting it.
+    The caller still requires a finite verifier reward and an intact submission.
     """
+    problem = result.get("exception_info") or {}
+    policy = problem.get("policy") or {}
+    if not (policy.get("should_grade") is True and policy.get("should_retry") is True
+            and policy.get("has_valid_reward") is False):
+        return False
+    trial_name = result.get("trial_name")
+    if not trial_name:
+        return False
+    events = read_lines(evidence_dir / "hooks.jsonl")
+    if not events or events[0].get("hook") != "bridge.ready":
+        return False
+    ready = events[0]
+    pid = (ready.get("payload") or {}).get("pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    for event in events:
+        if event.get("contract") != CONTRACT or event.get("run_id") != trial_name:
+            return False
+    for event in events:
+        payload = event.get("payload") or {}
+        if (event.get("hook") == "watchdog.stopped" and payload.get("pid") == pid
+                and isinstance(payload.get("stopped"), list) and pid in payload["stopped"]):
+            return True
+    return False
+
+
+def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
+    """Read a finished trial and apply the reliability scoring rules to agent exceptions."""
     result = read_json(trial / "result.json")
-    accepted = accept_graded_failures and graded_failure(result)
+    accepted = accept_graded_failures and (graded_failure(result)
+                                          or watchdog_graded_failure(result, trial / evidence_directory))
     if (result.get("exception_info") and not accepted) or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
         message = problem.get("exception_message") or ""
@@ -637,7 +667,8 @@ def receive(store, run_id, client_run):
         shutil.copytree(client_run / "submission", archive, symlinks=True)
         if tree_digest(archive) != receipt["submissionHash"]:
             raise ValueError("Submission checksum mismatch")
-        result = completed_result(archive, accept_graded_failures="reliability" in request)
+        result = completed_result(archive, accept_graded_failures="reliability" in request,
+                                  evidence_directory="reliability")
         allowed = {"result.json", "artifacts", "verifier", "trajectory.json", "agent"} | ({"reliability"} if "reliability" in request else set())
         if {p.name for p in archive.iterdir()} - allowed:
             raise ValueError("Unexpected source trial file")

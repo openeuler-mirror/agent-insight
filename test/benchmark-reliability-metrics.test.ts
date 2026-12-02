@@ -72,6 +72,17 @@ test('exclusions are counted per reason in the lab order', () => {
   assert.equal(exclusion({ ...record, accepted: false, evidence: null, finished: false }), 'pending')
 })
 
+test('a scored timeout with confirmed perturbation counts as a zero in robustness', () => {
+  const full = scenarios.find(item => item.name === 'full')!
+  const perturbed = full.records.find(item => item.condition === 'tool-timeout' && exclusion(item) === null)!
+  const baseline = { ...perturbed, condition: 'normal', correct: true }
+  const timeout = { ...perturbed, correct: false, evidence: { ...perturbed.evidence!, complete: false } }
+  const summary = reliabilitySummary(full.config, [baseline, timeout])
+  const condition = summary.conditions.find(item => item.name === timeout.condition)!
+  assert.deepEqual([condition.counted, condition.baseline, condition.perturbed, condition.ratio], [1, 1, 0, 0])
+  assert.equal(summary.robustness.R_AGG.value, 0)
+})
+
 test('only selected classes become robustness metrics and the summary marks missing dimensions', () => {
   const single = scenarios.find(item => item.name === 'single-class')!
   const summary = reliabilitySummary(single.config, single.records)
