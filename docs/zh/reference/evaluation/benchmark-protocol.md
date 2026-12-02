@@ -77,7 +77,7 @@ OpenCode 2.2.0 内置的服务为 `exa`、`firecrawl`、`parallel` 和 `tavily`�
 
 派题时可以附带 `reliability` 请求：`{"condition": 条件, "perturbTools": [工具名], "maxInjections": 次数}`。其中 `condition` 必填，取 `normal` 或某个扰动名，例如 `tool-timeout`、`text-envelope`；`perturbTools` 默认 `["*"]`；`maxInjections` 默认 1。命令行通过 `dispatch` 或 `dispatch-bundle` 的 `--reliability '<JSON>'` 传入，请求原样写入 `request.json`。目前只支持挂载运行的本机 OpenCode v2，其他 Agent 带上该请求会在作答前报错。
 
-作答时，客户端改用 `reliability.agents:ReliableOpenCodeMounted`，通过 `--ak` 传入条件、规则和题目的答题时限。配置阶段，Agent 在题目沙箱里启动 hook 服务。沙箱需要有 `python3`，缺少时由 Harbor 补装。扰动 bridge 作为最后一个插件加载，并和用户插件一样由清单检查确认已加载。扰动只作用于主会话：执行前拒绝时，工具不执行，模型读到注入的错误信息；执行后替换时，改写文本结果；每个工具结果在发给模型前，都按指纹上报一次。
+作答时，客户端改用 `reliability.agents:ReliableOpenCodeMounted`，通过 `--ak` 传入条件、规则和题目的答题时限。配置阶段，Agent 在题目沙箱里启动 hook 服务。沙箱需要有 `python3`，缺少时由 Harbor 补装。扰动 bridge 作为最后一个插件加载，并和用户插件一样由清单检查确认已加载。扰动只作用于主会话：执行前拒绝时，工具不执行，模型读到注入的错误信息；执行后替换时，匹配模型可见的文本结果。OpenCode Code Mode 的内层工具回调保留调用记录，替换只匹配外层 `execute` 的结果。每个模型可见的工具结果在发给模型前按指纹上报一次。
 
 `benchmark.py reliability-catalog` 输出扰动目录：大类、各大类的默认小类、默认参数；其中 `version` 是全部内容的摘要。
 

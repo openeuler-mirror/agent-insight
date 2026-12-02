@@ -377,8 +377,10 @@ class ReliabilityCommandTest(unittest.TestCase):
 
 
 class ScriptedModel(BaseHTTPRequestHandler):
-    """OpenAI-compatible model: call ``shell`` once, then finish; records the tool results it reads."""
+    """OpenAI-compatible model that calls one configured tool and records its result."""
+
     seen = None
+    action = ("shell", {"command": "echo hi", "description": "say hi"})
 
     def log_message(self, *args):
         pass
@@ -389,8 +391,9 @@ class ScriptedModel(BaseHTTPRequestHandler):
         if body.get("tools"):
             self.seen.append(results)
         if body.get("tools") and not results:
+            name, arguments = self.action
             delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function",
-                     "function": {"name": "shell", "arguments": json.dumps({"command": "echo hi", "description": "say hi"})}}]}
+                     "function": {"name": name, "arguments": json.dumps(arguments)}}]}
             finish = "tool_calls"
         else:
             delta, finish = {"role": "assistant", "content": "Done."}, "stop"
@@ -457,7 +460,8 @@ class HookFeedbackLimitTest(unittest.TestCase):
 class OpenCodeV2BridgeTest(unittest.TestCase):
     """Drive the bridge inside the real OpenCode v2 against the real hook service."""
 
-    def run_condition(self, condition):
+    def run_condition(self, condition, *, action=None):
+        """Return hook events and provider-visible results from one scripted tool invocation."""
         root = Path(tempfile.mkdtemp(prefix="ih-rel-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
         agent_dir = root / "trial-1" / "agent"
@@ -476,7 +480,9 @@ class OpenCodeV2BridgeTest(unittest.TestCase):
         discovery = root / "discovery.json"
         discovery.write_text(json.dumps({"endpoint": server.url, "token": server.token, "logs": str(agent_dir)}))
         seen = []
-        model = ThreadingHTTPServer(("127.0.0.1", 0), type("Model", (ScriptedModel,), {"seen": seen}))
+        model = ThreadingHTTPServer(("127.0.0.1", 0), type("Model", (ScriptedModel,), {
+            "seen": seen, "action": action or ScriptedModel.action,
+        }))
         threading.Thread(target=model.serve_forever, daemon=True).start()
         self.addCleanup(model.server_close)
         self.addCleanup(model.shutdown)
@@ -521,6 +527,33 @@ class OpenCodeV2BridgeTest(unittest.TestCase):
         self.assert_conforms(agent_dir, rules)
         decision = next(e["decision"] for e in events if e["hook"] == "intervention.decided")
         self.assertEqual(seen[-1], [decision["payload"]["text"]])
+
+    def test_codemode_injects_into_outer_model_visible_result(self):
+        """Exercise every output perturbation on the same nested Code Mode call."""
+        # A compact object with ordered snake_case keys makes every JSON transform applicable.
+        code = (
+            "return JSON.stringify({"
+            "a_field: await tools.opencode.list_mcp_resources(), z_field: 'sample'"
+            "});"
+        )
+        action = ("execute", {"code": code})
+        for condition in sorted(reliability.CONDITIONS):
+            if reliability.REGISTRY[condition].hook != "tool.after":
+                continue
+            with self.subTest(condition=condition):
+                agent_dir, rules, events, seen = self.run_condition(condition, action=action)
+                returns = [e for e in events if e["hook"] == "tool.after"]
+                self.assertEqual([e["tool"] for e in returns], ["opencode_list_mcp_resources", "execute"])
+                self.assertEqual(returns[0]["call_id"], returns[1]["call_id"])
+                self.assertIsNone(returns[0]["payload"]["text"])
+                decisions = [e for e in events if e["hook"] == "intervention.decided"]
+                self.assertEqual([e["tool"] for e in decisions], ["execute"])
+                replacement = decisions[0]["decision"]["payload"]["text"]
+                self.assertNotEqual(replacement, returns[1]["payload"]["text"])
+                # OpenCode encodes an empty tool result using this placeholder in the provider request.
+                self.assertEqual(seen[-1], [replacement or "(no tool output)"])
+                self.assert_conforms(agent_dir, rules)
+                self.assertEqual(summarize(agent_dir, condition, rules)["modelFeedbackConfirmed"], 1)
 
 
 if __name__ == "__main__":

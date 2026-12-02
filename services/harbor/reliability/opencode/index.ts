@@ -112,6 +112,7 @@ export default {
     const primary = (event: any) => session !== undefined && event?.sessionID === session;
     const feedback = new Set<string>();
     const retries = new Set<string>();
+    const codeModeCalls = new Set<string>();
 
     await emit("bridge.ready", {}, { host: "opencode-v2", contract: "agent-hook/v1", pid: process.pid,
       scope: "main_session_plugin_hooks; not_wire_transport" });
@@ -124,7 +125,10 @@ export default {
       if (!primary(event)) return;
       const call = { tool: event.tool, callID: event.id };
       const decision = await emit("tool.before", call, { arguments: event.input ?? {} });
-      if (decision.action !== "error") return;
+      if (decision.action !== "error") {
+        if (call.tool === "execute" && call.callID) codeModeCalls.add(call.callID);
+        return;
+      }
       const message = decision.message ?? "";
       await applied(decision, call, message);
       throw new Error(message);
@@ -133,8 +137,9 @@ export default {
     await ctx.tool.hook("execute.after", async (event: any) => {
       if (!primary(event)) return;
       const call = { tool: event.tool, callID: event.id };
-      // Only a completed, text-only result is offered for replacement.
-      const text = event.status === "completed" ? resultText(event.result) : null;
+      // Code Mode children reuse the enclosing execute call ID. Only its outer result reaches the model.
+      const nested = call.tool !== "execute" && codeModeCalls.has(call.callID);
+      const text = event.status === "completed" && !nested ? resultText(event.result) : null;
       const decision = await emit("tool.after", call, { text });
       if (decision.action === "replace" && text !== null && typeof decision.payload?.text === "string") {
         event.result.content = [{ type: "text", text: decision.payload.text }];
