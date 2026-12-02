@@ -133,6 +133,7 @@ class BatchSnapshot:
         self.links = collections.defaultdict(list)
         self.tags = collections.defaultdict(list)
         self.enrich = enrich
+        self.pg_snapshot = None
         with api.control.read_transaction() as con:
             self.scope = api.iam._scope(con,token)
             self.grant = api.iam._workspace(self.scope,workspace,'read')
@@ -148,6 +149,8 @@ class BatchSnapshot:
             if any(row['source_namespace'].startswith(('trace.bundle.','agent.record.')) for row in self.routes.values()):
                 raise UseCompatibility('legacy_source')
             self._capture(con)
+            if self.collectors and getattr(api.control,'backend',None)=='postgresql':
+                self.pg_snapshot = con.execute('SELECT txid_current_snapshot()::text').fetchone()[0]
 
     def _capture(self, con):
         ws = self.workspace
@@ -183,6 +186,16 @@ class BatchSnapshot:
             self.projected.update(t for t,row in self.annotations.items() if json.loads(row['extra_json']).get('outcome_reset') is not None)
 
     def recheck(self):
+        # Identical MVCC visibility in two repeatable-read transactions means
+        # every captured row is unchanged. Credentials can still expire.
+        if self.pg_snapshot is not None:
+            with self.api.control.read_transaction() as con:
+                current_scope = self.api.iam._scope(con,self.token)
+                self.api.iam._workspace(current_scope,self.workspace,'read')
+                if current_scope.fingerprint != self.scope.fingerprint:
+                    raise Forbidden('Authorization changed during batch read')
+                if con.execute('SELECT txid_current_snapshot()::text').fetchone()[0]==self.pg_snapshot:
+                    return
         try:current = BatchSnapshot(self.api,self.token,self.workspace,list(self.routes),enrich=bool(self.enrich and self.collectors))
         except UseCompatibility:raise Conflict('Trace source identity changed during batch read') from None
         if current.scope.fingerprint != self.scope.fingerprint:raise Forbidden('Authorization changed during batch read')

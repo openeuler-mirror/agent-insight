@@ -53,7 +53,8 @@ def expressions(routes, plan):
 
 def query_trace_list(store, workspace, routes, plan):
     from .read_transitions import TraceReadChanged
-    if plan.mode == 'records':
+    collector_batch = len(routes)<=1200 and all(r.get('source_namespace')==NAMESPACE and len(r['trace_id'])<=36 for r in routes)
+    if plan.mode == 'records' or collector_batch:
         groups = [routes] if routes else []
     else:groups = [routes[i:i+BATCH_SIZE] for i in range(0,len(routes),BATCH_SIZE)]
     totals = collections.Counter()
@@ -70,8 +71,8 @@ def query_trace_list(store, workspace, routes, plan):
         expected = [(r['trace_id'],r.get('_head_revision')) for r in group if r.get('_head_revision') is not None]
         collectors = [r for r in group if r.get('source_namespace')==NAMESPACE]
         if collectors:
-            for i in range(0,len(collectors),BATCH_SIZE):
-                batch = collectors[i:i+BATCH_SIZE]
+            for i in range(0,len(collectors),1200):
+                batch = collectors[i:i+1200]
                 identities = {r['trace_id']:(r['native_trace_id'],str(r['_head_revision']),NAMESPACE)
                               for r in batch if r.get('_head_revision') is not None}
                 query = 'SELECT trace_id,native_trace_id,revision,source_namespace FROM obs_trace_current FINAL WHERE '+route_predicate(store,workspace,batch)+' AND is_deleted=0 FORMAT JSONEachRow'
