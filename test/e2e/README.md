@@ -46,6 +46,8 @@ node test/e2e/run.mjs --all --mode mock --ut
 
 ## 构建环境镜像
 
+正式流水线镜像的 IAM 授权、SWR 发布和 PR 验证见 [更新 PR 流水线环境镜像](../../docs/zh/how-to/platform/update-ci-environment-image.md)。
+
 `control/Dockerfile` 预装项目锁文件依赖、Prisma Client、Playwright Chromium、Python、PowerShell 和 OpenCode 原生客户端。用于 Actions Job 时，可构建 amd64 镜像并将运行用户设为 root，以适配平台的 Job 初始化；独立隔离执行器仍使用默认 UID 1000。
 
 ```bash
