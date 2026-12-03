@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
-  type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+  type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
 /** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
@@ -97,55 +97,40 @@ function impact(ratio: number): string {
   return `部分受影响：保持了基准运行表现的 ${pct(ratio)}`;
 }
 
-function MetricTable({ dimension }: { dimension: DimensionSummary }) {
+/** 两个维度共用指标表。鲁棒性的得分按扰动大类汇总，可附运行异常数。 */
+function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
+  const robustness = dimension.key === 'robustness';
   return (
-    <table aria-label={`${dimension.label}各项指标`} style={table}>
-      <thead><tr><th style={head}>指标</th><th style={head}>得分</th><th style={head}>含义</th></tr></thead>
+    <table aria-label={robustness ? '各扰动类型结果' : `${dimension.label}各项指标`} style={{ ...table, tableLayout: 'fixed' }}>
+      <thead>
+        <tr>
+          <th style={{ ...head, width: '29%' }}>{robustness ? '扰动类型' : '指标'}</th>
+          <th style={{ ...head, width: '19%' }}>得分</th>
+          <th style={head}>含义</th>
+        </tr>
+      </thead>
       <tbody>
-        {dimension.metrics.map((metric: MetricSummary) => {
-          const note = dataNote(metric, '道题');
+        {dimension.metrics.map(metric => {
+          const matchingConditions = robustness ? summary.conditions.filter(row => row.class === metric.name) : [];
+          const abnormal = matchingConditions.filter(row => row.counted === 0 && row.slots > row.excluded.pending).length;
+          const copy = robustness ? CLASS_COPY[metric.name] : undefined;
+          const note = dataNote(metric, robustness ? '种扰动' : '道题');
           return (
             <tr key={metric.name} title={`${metric.name}：${metric.help}${note ? '\n' + note : ''}`}>
-              <td style={cell}>{metric.title}</td>
-              <td style={{ ...cell, fontWeight: 600, whiteSpace: 'nowrap' }}>{metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}</td>
-              <td style={{ ...cell, ...secondary }}>
-                {metric.explain}
-                {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-/** 鲁棒性按扰动大类看分数：这一类扰动下还能保持多少正常表现；运行出现异常的扰动单独写明。 */
-function ClassTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
-  return (
-    <table aria-label="各扰动类型结果" style={table}>
-      <thead><tr><th style={head}>扰动类型</th><th style={head}>鲁棒性</th><th style={head}>是什么</th></tr></thead>
-      <tbody>
-        {dimension.metrics.map((metric: MetricSummary) => {
-          const rows = summary.conditions.filter(row => row.class === metric.name);
-          const abnormal = rows.filter(row => row.counted === 0 && row.slots > row.excluded.pending).length;
-          const copy = CLASS_COPY[metric.name];
-          return (
-            <tr key={metric.name} title={`${metric.name}：${metric.help}`}>
-              <td style={{ ...cell, whiteSpace: 'nowrap' }}>{classLabel(metric.name)}</td>
+              <td style={cell}>{robustness ? classLabel(metric.name) : metric.title}</td>
               <td style={{ ...cell, fontWeight: 600 }}>
-                {metric.value === null ? <span style={{ fontWeight: 400, ...muted }}>暂无</span> : pct(metric.value)}
+                {metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}
                 {abnormal > 0 && (
                   <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, ...muted }}>
-                    {abnormal === rows.length ? `${rows.length} 种扰动的运行都出现异常` : `${rows.length} 种扰动中 ${abnormal} 种运行出现异常`}
+                    {abnormal === matchingConditions.length ? `${matchingConditions.length} 种扰动的运行都出现异常`
+                      : `${matchingConditions.length} 种扰动中 ${abnormal} 种运行出现异常`}
                   </span>
                 )}
               </td>
               <td style={{ ...cell, ...secondary }}>
-                {copy ? <>
-                  {copy.description}
-                  <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{copy.example}</span>
-                </> : metric.explain}
+                {copy?.description ?? metric.explain}
+                {copy && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{copy.example}</span>}
+                {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
               </td>
             </tr>
           );
@@ -194,24 +179,27 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   );
 }
 
-/** 鲁棒性详情开头的"什么是扰动"：一句白话定义；每类扰动的说明和例子写在下面指标表的"含义"列。 */
-function PerturbationIntro() {
-  return (
-    <div aria-label="什么是扰动" style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--background-secondary)', fontSize: 12.5 }}>
-      <b>什么是扰动？</b><span style={secondary}>{PERTURBATION_EXPLAIN}</span>
-    </div>
-  );
-}
-
-/** 详情标题展示名称、得分及对应的衡量方法提示。 */
-function DetailHead({ label, value, help, children }: {
-  label: string; value: number | null; help?: string; children?: React.ReactNode;
+/** 右侧标题统一使用分数后的问号展示指标说明。 */
+function DetailHead({ label, value, children }: {
+  label: string; value: number | null; children: React.ReactNode;
 }) {
   return (
-    <div title={help} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
       <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
       <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
-      {children}
+      <Tooltip delayDuration={200} disableHoverableContent>
+        <TooltipTrigger asChild>
+          <button type="button" aria-label={`${label}怎么算`}
+            className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <CircleHelp className="size-4" aria-hidden />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
+          className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
+          <p className="font-semibold">怎么衡量{label}</p>
+          {children}
+        </TooltipContent>
+      </Tooltip>
     </div>
   );
 }
@@ -258,30 +246,21 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
         <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
           {panel('overall', <>
             <DetailHead label="总体可靠性" value={summary.reliability.value}>
-              <Tooltip delayDuration={200} disableHoverableContent>
-                <TooltipTrigger asChild>
-                  <button type="button" aria-label="总体可靠性怎么算"
-                    className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                    <CircleHelp className="size-4" aria-hidden />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
-                  className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
-                  <p className="font-semibold">怎么衡量总体可靠性</p>
-                  {scored.map(dimension => (
-                    <p key={dimension.key}><strong>{dimension.label}</strong>　{dimension.explain}。</p>
-                  ))}
-                  <p>{RELIABILITY_HELP}</p>
-                </TooltipContent>
-              </Tooltip>
+              {scored.map(dimension => (
+                <p key={dimension.key}><strong>{dimension.label}</strong>　{dimension.explain}。</p>
+              ))}
+              <p>{RELIABILITY_HELP}</p>
             </DetailHead>
             <p className="m-0 text-sm leading-relaxed text-foreground-secondary">{RELIABILITY_EXPLAIN}</p>
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
-            <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
-            {dimension.key === 'robustness' && <PerturbationIntro />}
+            <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
+              {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
+              <p>{dimension.explain}。</p>
+              <p>{dimension.help}</p>
+            </DetailHead>
             <div className="overflow-x-auto">
-              {dimension.key === 'robustness' ? <ClassTable dimension={dimension} summary={summary} /> : <MetricTable dimension={dimension} />}
+              <MetricTable dimension={dimension} summary={summary} />
             </div>
             {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
           </>))}

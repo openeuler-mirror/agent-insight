@@ -112,18 +112,23 @@ test('the result panel shows every dimension; each item opens its own details', 
   assert.ok(!html.includes('按条件明细'), '按条件明细不在默认视图')
 
   const consistency = render('consistency')
-  assert.doesNotMatch(consistency, /aria-label="总体可靠性怎么算"/)
+  assert.match(consistency, /<button[^>]+aria-label="一致性怎么算"/)
+  assert.doesNotMatch(consistency, /aria-label="(总体可靠性|鲁棒性)怎么算"/)
   for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
   assert.match(consistency, /title="OUTC：/)
 
   // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
   const robustness = render('robustness')
-  for (const part of ['aria-label="什么是扰动"', '扰动就是我们故意给 Agent 制造的小意外', 'aria-label="各扰动类型结果"', '例如：Agent 调用搜索工具',
+  assert.match(robustness, /<button[^>]+aria-label="鲁棒性怎么算"/)
+  assert.doesNotMatch(robustness, /什么是扰动|扰动就是我们故意给 Agent 制造的小意外/)
+  for (const part of ['aria-label="各扰动类型结果"', '例如：Agent 调用搜索工具',
     'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '运行异常：扰动没有施加', '2 种扰动中 1 种运行出现异常']) {
     assert.ok(robustness.includes(part), part)
   }
   // 大类给鲁棒性分数；小类写答对/答错，异常运行写明是什么异常，不说“没算进去”。
-  assert.match(robustness, /<th[^>]*>鲁棒性<\/th>/)
+  for (const view of [consistency, robustness]) {
+    assert.match(view, /<th[^>]*>得分<\/th><th[^>]*>含义<\/th>/)
+  }
   assert.match(robustness, /API 执行异常<\/td><td[^>]*>0\.0%/)
   const conditions = robustness.slice(robustness.indexOf('aria-label="按条件明细"'))
   assert.doesNotMatch(conditions, /保持率|正确率|\d+\.\d%</)
