@@ -18,7 +18,7 @@ export type DimensionDefinition = {
   inReliability: boolean
   /** 是否在结果页的“各项指标”中列出各指标。 */
   listed: boolean
-  /** 一句话的通俗说明，结果页显示在分数下面；计算口径写在 help，悬浮显示。 */
+  /** 供结果页悬浮说明使用的通俗解释。 */
   explain: string
   /** 计算口径，结果页悬浮显示。 */
   help: string
@@ -42,5 +42,5 @@ export const DIMENSIONS: DimensionDefinition[] = [
   },
 ]
 
-export const RELIABILITY_EXPLAIN = '一致性和鲁棒性的平均分，越高越可靠'
+export const RELIABILITY_EXPLAIN = '重复执行评测集任务，并在部分运行中加入扰动，衡量 Agent 的表现有多稳定。'
 export const RELIABILITY_HELP = '总体可靠性 = 一致性和鲁棒性分数的平均值。'

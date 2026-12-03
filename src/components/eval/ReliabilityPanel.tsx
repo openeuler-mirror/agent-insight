@@ -5,8 +5,7 @@
 // Harbor 可靠性评测结果区块：左边选、右边看。
 // - 左边：总体可靠性大数字，下面一根分段条——每个维度一段，每段最多占 1/n，按该维度得分填充，
 //   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度是可点击的行。结果页不展示正确率。
-// - 右边：总体可靠性的计算口径在问号里，各维度展示指标明细，鲁棒性附扰动定义与各扰动条件。
-//   左边已写的一句话说明和数据提示，右边不再重复。
+// - 右边：总体可靠性说明评测用途，计算口径在问号里；各维度展示指标明细。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
 import { useState } from 'react';
 import { CircleHelp } from 'lucide-react';
@@ -57,10 +56,10 @@ function CompositionBar({ dimensions }: { dimensions: DimensionSummary[] }) {
 
 type View = string;
 
-/** 左边的一行：色块、名称、得分、一句说明；选中时高亮。 */
-function NavRow({ id, selected, onSelect, swatch, label, value, explain, note }: {
+/** 左边的维度选项展示名称和得分，数据不全时显示状态提示。 */
+function NavRow({ id, selected, onSelect, swatch, label, value, note }: {
   id: View; selected: boolean; onSelect: (view: View) => void; swatch?: string;
-  label: string; value: number | null; explain: string; note?: string | null;
+  label: string; value: number | null; note?: string | null;
 }) {
   return (
     <button type="button" role="tab" id={`reliability-tab-${id}`} aria-selected={selected} aria-controls={`reliability-view-${id}`}
@@ -73,7 +72,6 @@ function NavRow({ id, selected, onSelect, swatch, label, value, explain, note }:
         border: swatch ? 0 : '1px solid var(--foreground-muted)' }} />
       <span style={{ fontSize: 13, fontWeight: 600 }}>{label}</span>
       <span style={{ fontSize: 13, fontWeight: 600 }}>{value === null ? <span style={muted}>暂无</span> : pct(value)}</span>
-      <span style={{ gridColumn: '2 / -1', fontSize: 11.5, ...muted }}>{explain}</span>
       {note && <span style={{ gridColumn: '2 / -1', fontSize: 11.5, color: 'var(--warning, var(--foreground-secondary))' }}>{note}</span>}
     </button>
   );
@@ -205,7 +203,7 @@ function PerturbationIntro() {
   );
 }
 
-/** 右边详情的标题：名称和得分。一句话说明和数据提示已在左边，这里不重复；口径悬浮显示。 */
+/** 详情标题展示名称、得分及对应的衡量方法提示。 */
 function DetailHead({ label, value, help, children }: {
   label: string; value: number | null; help?: string; children?: React.ReactNode;
 }) {
@@ -242,24 +240,23 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
         <div role="tablist" aria-label="可靠性指标" aria-orientation="vertical"
           style={{ flex: '0 1 280px', minWidth: 0, display: 'grid', gap: 4, alignContent: 'start' }}>
           <button type="button" role="tab" id="reliability-tab-overall" aria-selected={view === 'overall'} aria-controls="reliability-view-overall"
-            aria-label={`总体可靠性 ${pct(summary.reliability.value)}`} onClick={() => setView('overall')} title={RELIABILITY_HELP}
+            aria-label={`总体可靠性 ${pct(summary.reliability.value)}`} onClick={() => setView('overall')}
             style={{ display: 'grid', gap: 6, textAlign: 'left', padding: '10px', borderRadius: 8, cursor: 'pointer', font: 'inherit', color: 'inherit',
               border: `1px solid ${view === 'overall' ? 'var(--primary)' : 'transparent'}`,
               background: view === 'overall' ? 'color-mix(in srgb, var(--primary) 8%, transparent)' : 'none' }}>
             <span style={{ fontSize: 12, ...muted }}>总体可靠性</span>
             <span style={{ fontSize: 30, fontWeight: 650, lineHeight: 1.1 }}>{pct(summary.reliability.value)}</span>
             <CompositionBar dimensions={scored} />
-            <span style={{ fontSize: 11.5, ...muted }}>{RELIABILITY_EXPLAIN}</span>
             {overallNote && <span style={{ fontSize: 11.5, color: 'var(--warning, var(--foreground-secondary))' }}>{overallNote}</span>}
           </button>
           {scored.map((dimension, index) => (
             <NavRow key={dimension.key} id={dimension.key} selected={view === dimension.key} onSelect={setView} swatch={seriesColor(index)}
-              label={dimension.label} value={dimension.score!.value} explain={dimension.explain}
+              label={dimension.label} value={dimension.score!.value}
               note={dimension.score!.value !== null ? dataNote(dimension.score!, '项指标') : null} />
           ))}
         </div>
         <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
-          {panel('overall', (
+          {panel('overall', <>
             <DetailHead label="总体可靠性" value={summary.reliability.value}>
               <Tooltip delayDuration={200} disableHoverableContent>
                 <TooltipTrigger asChild>
@@ -278,7 +275,8 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
                 </TooltipContent>
               </Tooltip>
             </DetailHead>
-          ))}
+            <p className="m-0 text-sm leading-relaxed text-foreground-secondary">{RELIABILITY_EXPLAIN}</p>
+          </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
             {dimension.key === 'robustness' && <PerturbationIntro />}

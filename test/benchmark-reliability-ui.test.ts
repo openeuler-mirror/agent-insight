@@ -94,8 +94,10 @@ test('the result panel shows every dimension; each item opens its own details', 
   const summary = reliabilitySummary(config, records)
   const render = (initialView?: string) => renderToStaticMarkup(React.createElement(ReliabilityPanel, { summary, initialView }))
   const html = render()
-  // 左边：总体可靠性与各维度，每项一句一直显示的说明；结果页不展示正确率；指标代号只在悬浮提示里，不放进度条和 † 符号。
-  for (const text of ['总体可靠性', '一致性和鲁棒性的平均分', '同一道题多跑几次']) assert.ok(html.includes(text), text)
+  const leftNav = html.slice(html.indexOf('role="tablist"'), html.indexOf('role="tabpanel"'))
+  assert.match(leftNav, /总体可靠性/)
+  assert.doesNotMatch(leftNav, /重复执行评测集任务|同一道题多跑几次|还能保持多少正常表现|分数的平均值/)
+  assert.match(html.slice(html.indexOf('role="tabpanel"')), /重复执行评测集任务，并在部分运行中加入扰动，衡量 Agent 的表现有多稳定。/)
   assert.doesNotMatch(html, /正确率|额外参考|reliability-tab-accuracy/)
   assert.match(html, /role="tablist" aria-label="可靠性指标"/)
   assert.match(html, /id="reliability-tab-overall" aria-selected="true"/)
