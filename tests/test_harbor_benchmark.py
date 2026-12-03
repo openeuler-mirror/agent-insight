@@ -4,6 +4,7 @@ import io
 import base64
 from contextlib import redirect_stderr
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 import shutil
@@ -25,6 +26,20 @@ from services.harbor import benchmark, harness_cache, opencode_profile
 
 
 class HarborBenchmarkTest(unittest.TestCase):
+    @unittest.skipUnless(find_spec("harbor"), "requires the Harbor runtime")
+    def test_jiuwen_batch_preflight_defers_runtime_options_until_plugin_prepares_mounts(self):
+        from harbor.agents.factory import AgentFactory
+        from harbor.models.trial.config import AgentConfig
+
+        with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
+            from jiuwen_agent import JiuwenSwarm
+
+            config = AgentConfig(import_path="jiuwen_agent:JiuwenSwarm", model_name="fixture/model")
+            AgentFactory.run_preflight(config, skip_credential_checks=True)
+            unprepared = JiuwenSwarm.options_model.model_validate({})
+            with self.assertRaisesRegex(RuntimeError, "缺少已准备的 JiuwenSwarm"):
+                asyncio.run(JiuwenSwarm.install(SimpleNamespace(options=unprepared), None))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+from typing import Literal
 
 from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
 from harbor.agents.capabilities import AgentCapabilities
@@ -18,8 +19,9 @@ EXTENSION_FILES = ("extension.py", "extension.yaml")
 
 
 class JiuwenOptions(InstalledAgentOptions):
-    runtime_venv: str
-    runtime_source: str
+    # Harbor validates the Job before its plugin prepares the runtime for each sandbox.
+    runtime_venv: str | None = None
+    runtime_source: Literal["client-installation", "linux-cache"] | None = None
 
 
 class JiuwenSwarm(BaseInstalledAgent):
@@ -45,6 +47,8 @@ class JiuwenSwarm(BaseInstalledAgent):
         return f"test -x {bin_dir}/jiuwenswarm-process && PYTHONDONTWRITEBYTECODE=1 {bin_dir}/python -c {check}"
 
     async def install(self, environment):
+        if not self.options.runtime_venv or self.options.runtime_source is None:
+            raise RuntimeError("题目沙箱缺少已准备的 JiuwenSwarm 运行时")
         if not self.options.version or await self._detect_version(environment) != self.options.version:
             raise RuntimeError(f"题目沙箱无法运行客户端 JiuwenSwarm {self.options.version}，请检查挂载、解释器和原生依赖")
 
