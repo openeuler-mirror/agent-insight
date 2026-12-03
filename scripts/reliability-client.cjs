@@ -2711,7 +2711,8 @@ function recoverEnvironmentTasks(cfg) {
 }
 
 async function main() {
-  process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME = path.join(CLIENT_HOME, 'benchmark-runtime')
+  // 使用本机指定的 Harbor 环境，并为未配置的客户端提供独立的安装目录。
+  process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME ||= path.join(CLIENT_HOME, 'benchmark-runtime')
   const cfg = loadConfig()
   if (!cfg.insightBaseUrl || !cfg.clientId || !cfg.deviceCredential) {
     logErr('缺少 insightBaseUrl / clientId / deviceCredential，请先执行安装脚本完成注册')
