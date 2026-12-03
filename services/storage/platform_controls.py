@@ -266,6 +266,8 @@ class PlatformControls:
         if kind=='skillWorkbenchTask' and data.get('status') in {'pending','running'}:
             active=con.execute("SELECT record_id,metadata_json FROM platform_control_records WHERE workspace_id=? AND owner_principal_id=? AND kind='skillWorkbenchTask' AND parent_id=? AND state='active' AND status IN ('pending','running')",(workspace,scope.principal_id,data['sessionId'])).fetchall()
             if any(item['record_id']!=identity and not is_historical_control(con,workspace,kind,item['record_id']) and json.loads(item['metadata_json']).get('type')==data['type'] for item in active):raise Conflict('Workbench task type is already active')
+        unique=self._unique(kind,data);lookup=self._lookup(kind,data)
+        registering_client=kind=='reliabilityClient' and method=='create' and (self.capability or {}).get('type')=='install'
         for fields in MODELS[kind]['unique']:
             if fields==['id'] or any(data.get(field) is None for field in fields):continue
             candidates=con.execute("SELECT * FROM platform_control_records WHERE kind=? AND state='active'"+(" AND workspace_id=? AND owner_principal_id=?" if kind!='user' else ''),(kind,workspace,scope.principal_id) if kind!='user' else (kind,)).fetchall()
@@ -274,8 +276,15 @@ class PlatformControls:
                 if candidate['record_id']==identity and candidate['workspace_id']==workspace:continue
                 values=json.loads(candidate['metadata_json'])
                 if any(field not in values for field in fields):values=self._data(dict(candidate))
-                if all(values.get(field)==data[field] for field in fields):raise Conflict('Control unique key exists')
-        unique=self._unique(kind,data);lookup=self._lookup(kind,data)
+                if not all(values.get(field)==data[field] for field in fields):continue
+                if kind=='reliabilityClient' and fields==['user','machineId'] and is_historical_control(con,workspace,kind,candidate['record_id']):
+                    # Imported clients stay inert and keep their payload; only the live machine key is reusable.
+                    if candidate['unique_key'] is None:continue
+                    if registering_client and candidate['unique_key']==unique:
+                        con.execute('UPDATE platform_control_records SET unique_key=NULL,revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND kind=? AND record_id=?',
+                                    (max(self.control.clock(),candidate['updated_at_ms']),workspace,kind,candidate['record_id']))
+                        continue
+                raise Conflict('Control unique key exists')
         if unique and con.execute("SELECT 1 FROM platform_control_records WHERE workspace_id=? AND kind=? AND owner_principal_id=? AND unique_key=? AND record_id<>? AND state='active'",(workspace,kind,scope.principal_id,unique,identity)).fetchone():raise Conflict('Control unique key exists')
         if lookup and con.execute('SELECT 1 FROM platform_control_records WHERE kind=? AND lookup_hash=? AND NOT(workspace_id=? AND record_id=?)',(kind,lookup,workspace,identity)).fetchone():raise Conflict('Control lookup identity exists')
         files=self._validate_files(operation['file_bundle']) if kind=='skillVersion' and 'file_bundle' in operation else self._file_bundle(oldrow) if kind=='skillVersion' and oldrow else []
