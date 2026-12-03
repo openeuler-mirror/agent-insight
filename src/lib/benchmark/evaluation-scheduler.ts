@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import type { ReliabilityEvidence } from '../../../packages/benchmark-protocol/src/contracts'
 import { prisma } from '@/lib/storage/prisma'
 import { resolveAgentInsightDataPath } from '@/lib/env'
 import { loadProjectConfig } from '../../../packages/project-config/index.cjs'
@@ -12,6 +13,7 @@ import { platformBenchmarkConfig } from './project-config'
 import { harborCommand } from './harbor-command'
 import { benchmarkArtifactAbsolutePath } from './evaluation-preparation-service'
 import { scheduleBenchmarkEvaluationContinuation } from './evaluation-continuation-service'
+import { resolveHarborAnswerTimeout } from './reliability/answer-timeout'
 
 const running = new Map<string, AbortController>()
 function evaluatorConfig() {
@@ -26,7 +28,7 @@ export function cancelHarborEvaluation(id: string) {
 
 type EvaluationFailure = { code: string; message: string }
 /** 接收结果：分数或失败；可靠性评测另带客户端回传的证据摘要。 */
-type TrialGrade = ({ rewards: Record<string, number> } | { failure: EvaluationFailure }) & { reliabilityEvidence?: unknown }
+type TrialGrade = ({ rewards: Record<string, number> } | { failure: EvaluationFailure }) & { reliabilityEvidence?: ReliabilityEvidence }
 
 // 接收后登记为评测证据的提交物目录：Verifier 输出、Agent 原始输出与 OpenCode 自身日志（opencode.txt、opencode-server.log，过大时为只保留末尾的
 // *.tail.*），以及可靠性评测的证据（hooks.jsonl、summary.json）。
@@ -48,6 +50,11 @@ export async function persistTrialResult(id: string, grade: TrialGrade) {
   const primaryMetric = typeof value === 'number' ? { key: 'reward', aggregation: 'mean', value } : null
   const normalized = { status, score, verdict, summary, primaryMetric, nativeMetrics: rewards, evidence: {}, points: [] }
   const evaluation = await prisma.benchmarkEvaluation.findUniqueOrThrow({ where: { id }, include: { caseRun: true } })
+  const submittedEvidence = grade.reliabilityEvidence
+    ? { ...grade.reliabilityEvidence, answerTimedOut: undefined }
+    : null
+  const reliabilityEvidence = failure ? submittedEvidence
+    : await resolveHarborAnswerTimeout(evaluation.caseRunId, submittedEvidence)
   const evidence: Prisma.BenchmarkEvaluationArtifactCreateManyInput[] = []
   if (!failure || failure.code === 'VERIFIER_DEPENDENCY_TIMEOUT') {
     for (const { folder, kind, files } of EVIDENCE_FOLDERS) {
@@ -82,7 +89,7 @@ export async function persistTrialResult(id: string, grade: TrialGrade) {
     const { experimentId, experimentCaseId: caseId } = evaluation.caseRun
     await tx.benchmarkCaseRun.update({ where: { id: evaluation.caseRunId }, data: {
       status: failure ? 'evaluation_failed' : 'evaluated', failureCode: failure?.code || null, failureMessage: error, finishedAt: new Date(),
-      ...(grade.reliabilityEvidence !== undefined ? { reliabilityEvidenceJson: JSON.stringify(grade.reliabilityEvidence) } : {}),
+      ...(reliabilityEvidence ? { reliabilityEvidenceJson: JSON.stringify(reliabilityEvidence) } : {}),
     } })
     const result = { status, score, verdict, summary, errorMessage: error, humanScore: null, humanReason: null, humanBy: null, humanAt: null }
     await tx.experimentEvalResult.upsert({

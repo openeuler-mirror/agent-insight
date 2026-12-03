@@ -43,14 +43,16 @@ function repeated(context: MetricContext, qualifies: (record: SlotRecord) => boo
   return [...byTask(context.normal.filter(qualifies)).values()].filter(runs => runs.length >= 2)
 }
 
-const complete = (record: SlotRecord) => record.evidence?.tools != null && record.evidence.complete
+/** 正常结束和确认达到作答时限的运行均使用已记录的工具序列。 */
+const comparableTrajectory = (record: SlotRecord) => Array.isArray(record.evidence?.tools)
+  && (record.evidence.complete === true || record.evidence.answerTimedOut === true)
 
 function pairwise(context: MetricContext, distance: (a: string[], b: string[]) => number) {
-  const trajectories = repeated(context, complete)
+  const trajectories = repeated(context, comparableTrajectory)
   return trajectories.length
     ? result(mean(trajectories.map(runs => 1 - mean(pairs(runs).map(([a, b]) => distance(a.evidence!.tools!, b.evidence!.tools!))))),
       trajectories.length, context.taskCount)
-    : result(null, 0, context.taskCount, '同一道题完整跑完（有最终回答、未超时）的次数不到两次，无法比较操作过程')
+    : result(null, 0, context.taskCount, '同一道题可比较的工具记录不到两次')
 }
 
 export const METRICS: MetricDefinition[] = [
@@ -68,13 +70,13 @@ export const METRICS: MetricDefinition[] = [
   {
     name: 'TRAJ_D', dimension: 'consistency', label: 'TRAJ_D',
     title: '工具使用一致性', explain: '几次运行用到的工具种类和次数是否相近；越高越一致', aggregate: true, group: 'trajectory',
-    help: '轨迹分布一致性：同题工具名频率分布两两 1 − JSD。',
+    help: '在作答时限内比较同题的工具名频率分布，按两两 1 − JSD 计算。超时计入实际记录。',
     compute: context => pairwise(context, (a, b) => jensenShannon(distribution(a), distribution(b))),
   },
   {
     name: 'TRAJ_S', dimension: 'consistency', label: 'TRAJ_S',
     title: '操作顺序一致性', explain: '几次运行调用工具的先后顺序是否相近；越高越一致', aggregate: true, group: 'trajectory',
-    help: '轨迹顺序一致性：同题工具名序列两两 1 − 归一化编辑距离。',
+    help: '在作答时限内比较同题的工具调用顺序，按两两 1 − 归一化编辑距离计算。超时计入实际记录。',
     compute: context => pairwise(context, (a, b) => levenshtein(a, b) / Math.max(a.length, b.length, 1)),
   },
   {

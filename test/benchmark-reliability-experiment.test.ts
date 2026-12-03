@@ -239,6 +239,73 @@ test('received evidence is stored on the run and the result lists every slot wit
     (error: { code?: string }) => error.code === 'CASE_CONDITION_FILTER_INVALID')
 })
 
+test('verified answer timeouts contribute to trajectory consistency using archived tool records', async () => {
+  const imported = await dataset(4)
+  const created = await create(imported.id, { classes: ['FAULT'] })
+  const runs = await prisma.benchmarkCaseRun.findMany({
+    where: { experimentId: created.id, experimentCase: { reliabilityCondition: 'normal' } },
+    include: { experimentCase: true, datasetCase: true },
+  })
+  const archivedTimeouts: string[] = []
+  const expectedTimeout: Record<string, boolean | undefined> = {
+    'task-0': true, 'task-1': true, 'task-2': false, 'task-3': undefined,
+  }
+  for (const run of runs) {
+    const task = run.datasetCase.externalCaseId
+    const repeat = run.experimentCase.reliabilityRepeat
+    const stopped = repeat === 2
+    const evaluationId = `eval_${run.id}`
+    await prisma.benchmarkEvaluation.create({ data: {
+      id: evaluationId, caseRunId: run.id, status: 'running_evaluator', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      requestJson: '{}', requestDigest: 'x', callbackBaseUrl: 'http://insight.test', timeoutSeconds: 60,
+    } })
+    if (stopped) {
+      const archive = resolveAgentInsightDataPath('harbor', 'runs', run.id, 'received', 'submission')
+      const logFolder = path.join(archive, 'reliability')
+      fs.mkdirSync(logFolder, { recursive: true })
+      fs.writeFileSync(path.join(archive, 'result.json'), JSON.stringify({
+        trial_name: run.id,
+        exception_info: { exception_type: task === 'task-1' ? 'AgentTimeoutError' : 'NonZeroAgentExitCodeError' },
+      }))
+      const hook = { contract: 'agent-hook/v1', run_id: run.id }
+      const events = [
+        { ...hook, hook: 'bridge.ready', payload: { pid: 180 } },
+        { ...hook, hook: 'watchdog.stopped', payload: { pid: 180, stopped: [task === 'task-2' ? 181 : 180] } },
+      ]
+      fs.writeFileSync(path.join(logFolder, 'hooks.jsonl'), events.map(event => JSON.stringify(event)).join('\n'))
+    }
+    const tools = stopped ? ['read'] : ['shell']
+    const reliabilityEvidence = {
+      contract: 'agent-hook/v1', condition: 'normal', strict: true, decided: 0, applied: 0,
+      modelFeedbackConfirmed: 0, providerErrors: 0, failedChecks: [], complete: !stopped, agentSeconds: 10,
+      tools: stopped && task === 'task-3' ? null : tools,
+    }
+    await persistTrialResult(evaluationId, { rewards: { reward: stopped ? 0 : 1 }, reliabilityEvidence })
+    if (stopped) {
+      const stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
+      const evidence = JSON.parse(stored.reliabilityEvidenceJson)
+      assert.equal(evidence.answerTimedOut, expectedTimeout[task])
+      // Cover the historical fallback and the stored outcome in the same report.
+      if (task === 'task-0') {
+        await prisma.benchmarkCaseRun.update({
+          where: { id: run.id }, data: { reliabilityEvidenceJson: JSON.stringify(reliabilityEvidence) },
+        })
+        archivedTimeouts.push(run.id)
+      }
+    }
+  }
+
+  assert.equal(archivedTimeouts.length, 1)
+  const result = await getBenchmarkExperimentResult({ experimentId: created.id, user, page: 1, pageSize: 20 })
+  const historical = result.cases.find((item: { execution: { runId: string } }) => item.execution.runId === archivedTimeouts[0])
+  assert.equal(historical?.reliability?.evidence?.answerTimedOut, true)
+  assert.equal(historical?.reliability?.evidence?.complete, false)
+  assert.equal(historical?.score, 0)
+  assert.deepEqual(result.reliability?.consistency.TRAJ_D, { value: 0, observed: 2, required: 4, reason: null })
+  assert.deepEqual(result.reliability?.consistency.TRAJ_S, { value: 0, observed: 2, required: 4, reason: null })
+  assert.equal(result.reliability?.consistency.OUTC.observed, 4)
+})
+
 test('the environment context carries the catalog version and rejects anything else', () => {
   const { validateContext } = require('../packages/benchmark-protocol/environment.cjs')
   const context = {

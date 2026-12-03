@@ -26,7 +26,9 @@ import type {
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import type { FrozenReliabilityConfig, ReliabilityEvidence } from '../../../packages/benchmark-protocol/src/contracts'
 import { resolveAgentInsightDataPath } from '@/lib/env'
+import { mapConcurrent } from '@/lib/engine/experiment/execution-concurrency'
 import { reliabilitySummary, type SlotRecord } from './reliability-metrics'
+import { resolveHarborAnswerTimeout } from './reliability/answer-timeout'
 import { prisma } from '@/lib/storage/prisma'
 import type { ExtendedPrismaClient } from '@/lib/storage/prisma-client'
 
@@ -226,7 +228,7 @@ export async function getBenchmarkExperimentResult(input: {
   const latestRuns = Array.from(latestRunByCase.values())
     .sort((left, right) => left.ordinal - right.ordinal)
 
-  const rows = latestRuns.map((run) => {
+  const rows = await mapConcurrent(latestRuns, 8, async (run) => {
     const result = run.experimentCase.results[0]
     const evaluation = run.evaluations[0]
     const normalized = parseJson<Partial<NormalizedBenchmarkResult> | null>(
@@ -240,12 +242,16 @@ export async function getBenchmarkExperimentResult(input: {
     })
     const runFacts = parseJson<Record<string, unknown>>(run.runFactsJson, {})
     const condition = run.experimentCase.reliabilityCondition
+    const accepted = run.status === 'evaluated' && evaluation?.status === 'completed'
+    const evidence = frozen && condition ? readReliabilityEvidence(run.reliabilityEvidenceJson) : null
     const reliability = frozen && condition
       ? {
           condition,
           class: condition === 'normal' ? null : frozen.conditions[condition] ?? null,
           repeat: run.experimentCase.reliabilityRepeat ?? 1,
-          evidence: readReliabilityEvidence(run.reliabilityEvidenceJson),
+          evidence: accepted && condition === 'normal'
+            ? await resolveHarborAnswerTimeout(run.id, evidence)
+            : evidence,
         }
       : null
     return {
@@ -296,9 +302,9 @@ export async function getBenchmarkExperimentResult(input: {
             condition: reliability.condition,
             repeat: reliability.repeat,
             // 评分有效：Harbor 评测完成；正确：reward === 1（与 persistTrialResult 的 pass 判定一致）。
-            accepted: run.status === 'evaluated' && evaluation?.status === 'completed',
+            accepted,
             finished: TERMINAL_CASE_STATUSES.has(run.status),
-            correct: run.status === 'evaluated' && evaluation?.status === 'completed'
+            correct: accepted
               ? (normalized?.nativeMetrics as Record<string, unknown> | undefined)?.reward === 1
               : null,
             evidence: reliability.evidence,

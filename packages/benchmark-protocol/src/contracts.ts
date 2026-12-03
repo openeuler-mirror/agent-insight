@@ -130,6 +130,8 @@ export type ReliabilityEvidence = {
   failedChecks: { check: string; detail: string }[]
   tools: string[] | null
   complete: boolean
+  /** Harbor or its watchdog stopped the agent at the answer deadline. */
+  answerTimedOut?: boolean
   agentSeconds: number | null
 }
 
