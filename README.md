@@ -55,37 +55,29 @@ Model-dependent steps call user-configured external services. No AI model is emb
   <img src="docs/images/architecture.en.png" alt="Agent Insight architecture" />
 </p>
 
-### Agent Insight in the openJiuwen Architecture
-
-Agent Insight provides observability, evaluation, diagnosis, and optimization in openJiuwen. Its position is highlighted in the lower right of the architecture diagram.
-
-<p align="center">
-  <img src="docs/images/openjiuwen-architecture.png" alt="openJiuwen architecture with Agent Insight highlighted in the lower right" />
-</p>
-
 ## Supported Platforms
 
-| Agent platform | Collection method |
-|:---------------|:------------------|
-| OpenCode | Native plugin |
-| Claude Code | OTLP |
-| Qwen Code | Hook collector |
-| QwenPaw | Hook plugin |
-| Hermes | Native plugin |
-| Trae IDE | VS Code extension |
-| JiuwenSwarm | OTLP |
-| LangChain / LangGraph | OTLP |
-| LlamaIndex | OTLP |
-| Dify (Workflow / Agent trajectory) | OTLP |
-| OpenClaw | OTLP |
-| Codex | Hook collector |
-| Pi Agent | Hook collector |
-| Qoder CN | Native plugin |
-| DeepSeek Harness | Native plugin |
-| xiaoO | Hook collector |
-| CodeAgent | OTLP |
-| AcTrail | OTLP |
-| WorkBuddy | File collector |
+| Agent platform                     | Collection method |
+|:---------------------------------- |:----------------- |
+| OpenCode                           | Native plugin     |
+| Claude Code                        | OTLP              |
+| Qwen Code                          | Hook collector    |
+| QwenPaw                            | Hook plugin       |
+| Hermes                             | Native plugin     |
+| Trae IDE                           | VS Code extension |
+| JiuwenSwarm                        | OTLP              |
+| LangChain / LangGraph              | OTLP              |
+| LlamaIndex                         | OTLP              |
+| Dify (Workflow / Agent trajectory) | OTLP              |
+| OpenClaw                           | OTLP              |
+| Codex                              | Hook collector    |
+| Pi Agent                           | Hook collector    |
+| Qoder CN                           | Native plugin     |
+| DeepSeek Harness                   | Native plugin     |
+| xiaoO                              | Hook collector    |
+| CodeAgent                          | OTLP              |
+| AcTrail                            | OTLP              |
+| WorkBuddy                          | File collector    |
 
 ## Quick Start
 
@@ -156,14 +148,14 @@ Start with the [quick-start tutorial](docs/zh/tutorial/platform/01-quick-start.m
 
 Start at the [documentation index](docs/README.md). Existing documentation is primarily Chinese; see the [English translation status](docs/en/README.md).
 
-| Category | Contents |
-| --- | --- |
-| [Tutorials](docs/zh/tutorial/README.md) | Guided first tasks and complete examples |
-| [How-to guides](docs/zh/how-to/README.md) | Installation, configuration, operation, and extension |
-| [Reference](docs/zh/reference/README.md) | APIs, configuration, protocols, and data fields |
-| [Explanation](docs/zh/explanation/README.md) | Concepts, architecture, and responsibility boundaries |
-| [Agent RAS](docs/zh/explanation/reliability/agent-ras/README.md) / [Fault injection](docs/zh/explanation/reliability/agent-fault-injection/README.md) | Reliability documentation |
-| [Internal designs](design/README.md) | Requirements, proposals, plans, and historical material |
+| Category                                                                                                                                              | Contents                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| [Tutorials](docs/zh/tutorial/README.md)                                                                                                               | Guided first tasks and complete examples                |
+| [How-to guides](docs/zh/how-to/README.md)                                                                                                             | Installation, configuration, operation, and extension   |
+| [Reference](docs/zh/reference/README.md)                                                                                                              | APIs, configuration, protocols, and data fields         |
+| [Explanation](docs/zh/explanation/README.md)                                                                                                          | Concepts, architecture, and responsibility boundaries   |
+| [Agent RAS](docs/zh/explanation/reliability/agent-ras/README.md) / [Fault injection](docs/zh/explanation/reliability/agent-fault-injection/README.md) | Reliability documentation                               |
+| [Internal designs](design/README.md)                                                                                                                  | Requirements, proposals, plans, and historical material |
 
 ## Project Lifecycle
 
@@ -179,10 +171,10 @@ Contributions through bug reports, documentation, tests, and code are welcome.
 
 Choose the CLA and contribution guide for the community receiving your PR: **sign the openEuler CLA when contributing to openEuler, or the openJiuwen CLA when contributing to openJiuwen.**
 
-| Target community and repository | CLA signing page | Community contribution guide |
-| --- | --- | --- |
-| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight) | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0) | [openEuler contribution guide](https://www.openeuler.org/en/community/contribution/detail.html) |
-| [openJiuwen/agent-insight](https://gitcode.com/openJiuwen/agent-insight) | [openJiuwen CLA](https://clasign.osinfra.cn/sign/68ee0908765718ad08bab9ee) | [openJiuwen contribution guide](https://gitcode.com/openJiuwen/community/blob/main/README.md) |
+| Target community and repository                                          | CLA signing page                                                           | Community contribution guide                                                                    |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight)   | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0)  | [openEuler contribution guide](https://www.openeuler.org/en/community/contribution/detail.html) |
+| [openJiuwen/agent-insight](https://gitcode.com/openJiuwen/agent-insight) | [openJiuwen CLA](https://clasign.osinfra.cn/sign/68ee0908765718ad08bab9ee) | [openJiuwen contribution guide](https://gitcode.com/openJiuwen/community/blob/main/README.md)   |
 
 1. Open an issue in the target community's repository with the version, reproduction steps, and sanitized logs. Discuss larger feature changes before implementing them.
 2. Before contributing code, sign that community's CLA and read its contribution guide and this repository's [AGENTS.md](AGENTS.md).
