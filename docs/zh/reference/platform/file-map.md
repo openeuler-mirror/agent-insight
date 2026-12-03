@@ -40,8 +40,8 @@ changefreq: monthly
 | `engine/skill-issues/static-evaluator/index.ts` | skill-issues | `runStaticEvaluation`；`RunArgs`、`RunResult` |
 | `engine/skill-issues/static-evaluator/{linter,llm-evaluator,content-loader}.ts` | skill-issues | 静态合规扫描 |
 | `skill-workbench/*` | skill-workbench | Skill/版本资产导航、过程会话、生成/优化适配、候选根目录归一化、静态阻断自动 repair、快照评估、统一实验、A/B Case 配对聚合、跨会话优化记录、同源复测与发布；生成快照沿用旧生成发布门禁，上传与优化保留各自规则 |
-| `engine/agent-debug/types.ts` | agent-debug | `AgentDebugReportPayload`、`AgentDebugIssue`、`AgentDebugRootCause`、`DebugTurn` |
-| `engine/agent-debug/runner.ts` / `trace-adapter.ts`；`skills/agent-debug-diagnosis/scripts/{agentdebug_static,agentdebug_inspect,agentdebug_validate,detector_runner}.py` | agent-debug | 调试报告生成 |
+| `diagnosis/presentation.ts` | diagnosis | 轨迹事件、候选、证据、故障、运行状态与展示口径 |
+| `diagnosis/runs.ts`；`skills/agent-debug-diagnosis/scripts/diagnosis_stage.py` | diagnosis | 诊断任务编排、阶段提交与报告校验 |
 | `engine/observability/agent-trace.ts` | observability | `buildAgentCallTree`、`walkTree`、`findNode`、`formatTokens`；`AgentNode`、`AgentEvent`、`ToolCall` |
 | `engine/observability/flow-parser.ts` | observability | `ParsedFlowResult`、`TraceSkillAlignment`、`ExecutionMatchResult`（skill 流程对齐） |
 | `engine/observability/{claude-parser,openclaw-parser}.ts` | observability | 特定平台的 trace 解析 |
@@ -106,7 +106,7 @@ changefreq: monthly
 | `eval/ComparisonDetail.tsx`、`eval/MetricsPageClient.tsx`、`eval/SingleExecutionMetrics.tsx` | 对比明细与指标展示 |
 | `eval/AssetVersionPicker.tsx`、`eval/ExperimentAssetVersions.tsx`、`eval/AgentEvaluationVersions.tsx` | 评测资产版本选择与版本分析 |
 | `eval/ConversationEditor.tsx`、`eval/ToolCatalogEditor.tsx`、`eval/JsonParameterEditor.tsx` | 多轮对话编辑、工具目录编辑与 JSON 参数编辑 |
-| `observe/{AgentTraceView,TraceDrawer,AgentDebugCard}.tsx` | trace 可视化 + 调试；Langfuse observation 经专用投影进入原 Agent Trace 界面，其余框架继续使用 interactions 树 |
+| `observe/{AgentTraceView,TraceDrawer}.tsx` | trace 可视化 + 调试；Langfuse observation 经专用投影进入原 Agent Trace 界面，其余框架继续使用 interactions 树 |
 | `AgentDatasetCenter.tsx`、`DatasetItemsPage.tsx`、`EvaluatorsCenter.tsx` | 数据集与评测器管理 |
 | `config/{ModelConfigManager,ModelPricingManager,WebSearchConfig,AgentRuntimeSettings}.tsx` | 模型/定价/搜索配置与 Agent 运行时设置 |
 | `shell/{AppSidebar,AppTopBar,PageContainer,PageHeader}.tsx` | 应用外壳 |
@@ -130,5 +130,5 @@ changefreq: monthly
 | debug | `debug/{batch-tasks/*,grayscale-tasks/*,execute/*,history/*}` | 批量与灰度（A/B）执行编排 |
 | observe | `observe/{data,session,task-stats,task-insight,infra/*,executions/[executionId]/*,version-analysis/*}` | Observability data, infra observation, execution analysis, Trace tag binding, version-analysis aggregation, and root-trace token/task insight |
 | tags | `tags`、`tags/[id]` | Trace 用户标签定义 CRUD（版本标签 / 业务标签） |
-| fault | `fault/diagnosis/{session,stream}` | 故障诊断对话（agent-debug） |
+| 故障诊断 | `agent-debug/runs` | 诊断任务、进度、报告产物及原始证据 |
 | misc | `agents`、`agent-datasets/*`、`auth/*`、`dashboard/stats`、`guide`、`user-evaluators`、`background-tasks`、`evaluation/*` | 注册表、数据集、认证、仪表盘、引导 |

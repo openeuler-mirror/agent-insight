@@ -98,7 +98,9 @@ test('standalone packaging excludes migrated design files and preserves runtime 
   assert.equal(fs.readFileSync(path.join(root, 'design/platform/example.md'), 'utf8'), fixtureFiles['design/platform/example.md'])
   assert.equal(fs.readFileSync(path.join(standalone, 'server.js'), 'utf8'), 'server fixture')
   assert.equal(fs.readFileSync(path.join(standalone, 'scripts/llamaindex_extension/README.md'), 'utf8'), 'collector README fixture')
-  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/detector_runner.py')), true)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/detector_runner.py')), false)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/diagnosis_stage.py')), true)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/assets/fault-dimensions.json')), true)
   assert.equal(fs.readFileSync(path.join(standalone, 'licenses/fixture.txt'), 'utf8'), 'dependency license')
 })
 

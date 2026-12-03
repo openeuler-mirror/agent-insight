@@ -114,7 +114,7 @@ export default function QualityPage() {
         }, 40));
     }, []);
     const onDrillTrace = useCallback((executionId: string) => {
-        if (executionId) router.push(`/fault?executionId=${encodeURIComponent(executionId)}`);
+        if (executionId) router.push(`/agent-debug?executionId=${encodeURIComponent(executionId)}`);
     }, [router]);
     const onBucketClick = useCallback((b: TrendBucket) => {
         if (report) {

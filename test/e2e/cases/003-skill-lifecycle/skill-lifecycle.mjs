@@ -204,7 +204,7 @@ export async function completeSkillLifecycle(ctx) {
   await stage('persistence','新建数据集题目和参考答案、基线 Trace、原日志保持不变，诊断和发布结果可重读',async()=>{
     const restored=await api(`/api/agent-datasets/${dataset.id}?user=${encodeURIComponent(username)}`);assert.equal(datasetBusinessHash(restored),datasetHash);assert.deepEqual(datasetWrites,[{path:'/api/agent-datasets',method:'POST'}]);
     const originalTrace=JSON.parse(fs.readFileSync(path.join(root,'private/baseline-trace.json'),'utf8'));const restoredTrace=await api(`/api/observe/session?taskId=${encodeURIComponent(baseline.taskId)}`);assertSameTraceSnapshot(originalTrace.interactions,restoredTrace.interactions);assert.equal(hash(logFile),logHash);
-    const diagnostic=await api(`/api/observe/executions/${baseline.taskId}/agent-debug`);assert.equal(diagnostic.row.id,diagnosis.reportId);assert.equal(diagnostic.row.status,'done');page.off('request',observeDatasetWrites);
+    const diagnostic=await api('/api/agent-debug/runs?'+new URLSearchParams({runId:diagnosis.reportId}));assert.equal(diagnostic.runId,diagnosis.reportId);assert.equal(diagnostic.status,'done');page.off('request',observeDatasetWrites);
     return {datasetId:dataset.id,datasetHash,baselineTaskId:baseline.taskId,reportId:diagnosis.reportId,publishedVersion,originalLogUnchanged:true};
   });
 }

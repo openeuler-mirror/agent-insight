@@ -25,7 +25,7 @@ test('public diagnosis replay reaches its receipt before rebuilding latest froze
   '@/lib/diagnosis/http':{diagnosisRequestResponse:async(_request:Request,fn:Function)=>Response.json(await fn()),diagnosisUser:async()=> 'owner'},
   '@/lib/diagnosis/contracts':{diagnosisRequest:{parse:(body:unknown)=>body}},
   '@/lib/diagnosis/service':{buildSnapshot:()=>{throw Error('latest snapshot unavailable');}},
-  '@/lib/storage-core/diagnosis-consumer':{lookupCoreDiagnosisSubmission:async(id:string,caseId:string,input:Record<string,unknown>)=>{lookup++;assert.equal(id,'exp');assert.equal(caseId,'case');assert.equal(input.requestKey,'key');return {id:'committed-run',status:'done'};}},
+  '@/lib/diagnosis/core-run':{lookupAgentDebugEvaluation:async(id:string,caseId:string,_resultIds:string[],requestKey:string)=>{lookup++;assert.equal(id,'exp');assert.equal(caseId,'case');assert.equal(requestKey,'key');return {id:'committed-run',status:'done'};}},
  });
  const response=await route.POST(new Request('http://localhost/api/experiments/exp/cases/case/diagnoses',{method:'POST',body:JSON.stringify({resultIds:['result'],requestKey:'key',expectedInputHash:'a'.repeat(64)})}),{params:Promise.resolve({id:'exp',caseId:'case'})});
  assert.deepEqual(await response.json(),{runId:'committed-run',status:'done'});assert.equal(lookup,1);

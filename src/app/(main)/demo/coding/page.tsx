@@ -100,7 +100,7 @@ const COPY = {
     skillWorkbenchHint: '优化记录已写入「持续优化 → Skill」工作台。',
     summaryRecap: '过程回顾',
     summaryTrace: 'Trace 观测',
-    summaryDiagnosis: '智能诊断',
+    summaryDiagnosis: '故障诊断',
     summarySkill: 'Skill 优化',
     summaryEffect: '效果',
     summaryRound1: '第 1 轮',
@@ -146,9 +146,9 @@ const COPY = {
     runningStep: '正在执行…',
     runningHint: 'Agent 执行期间看不到中间过程，完成后这里会自动更新验收结果。',
     tracePending: 'Trace 在执行结束后入库，完成后即可直接打开。',
-    diagnoseHint: '点击后会立即启动平台智能诊断（AgentDebug），通常需要几分钟（取决于 Trace 规模），页面会自动刷新，不需要再去诊断页手动操作。',
+    diagnoseHint: '点击后会立即启动平台故障诊断，通常需要几分钟（取决于 Trace 规模），页面会自动刷新，不需要再去诊断页手动操作。',
     diagnosing: '正在生成诊断报告…',
-    diagnosingHint: 'AgentDebug 正在分析第 1 轮 Trace，页面每几秒自动刷新，完成后会冻结为本次诊断结论。',
+    diagnosingHint: '故障诊断正在分析第 1 轮 Trace，页面每几秒自动刷新，完成后会冻结为本次诊断结论。',
     diagnosisFailed: '诊断未能完成',
     diagnoseRetry: '重新诊断',
     diagnosisEmpty: '诊断已完成，但本次 Trace 没有可用于优化 Skill 的发现；示例会继续下一步。',
@@ -273,9 +273,9 @@ const COPY = {
     runningStep: 'Running…',
     runningHint: 'The agent run has no live view; acceptance results appear here when it finishes.',
     tracePending: 'The trace is ingested after the run ends and can be opened right away.',
-    diagnoseHint: 'Clicking starts the platform diagnosis (AgentDebug) immediately. It usually takes a few minutes depending on trace size, and this page refreshes automatically — no manual step on the diagnosis page.',
+    diagnoseHint: 'Clicking starts the platform fault diagnosis immediately. It usually takes a few minutes depending on trace size, and this page refreshes automatically — no manual step on the diagnosis page.',
     diagnosing: 'Generating the diagnosis report…',
-    diagnosingHint: 'AgentDebug is analysing the round 1 trace. This page refreshes every few seconds and freezes the result when done.',
+    diagnosingHint: 'Fault diagnosis is analysing the round 1 trace. This page refreshes every few seconds and freezes the result when done.',
     diagnosisFailed: 'The diagnosis could not finish',
     diagnoseRetry: 'Diagnose again',
     diagnosisEmpty: 'The diagnosis finished but found nothing to optimize in this trace; the demo continues to the next step.',
@@ -458,8 +458,11 @@ export default function CodingDemoPage() {
 
   useEffect(() => {
     if (!session || currentStatus !== 'running') return;
+    let pending = false;
     const timer = setInterval(() => {
-      refresh().catch(() => {});
+      if (pending) return;
+      pending = true;
+      refresh().catch(() => {}).finally(() => { pending = false; });
     }, 3000);
     return () => clearInterval(timer);
   }, [session, currentStatus, refresh]);
@@ -470,9 +473,14 @@ export default function CodingDemoPage() {
   useEffect(() => {
     if (!activeSessionId || !diagnosing) return;
     let cancelled = false;
+    let pending: AbortController | null = null;
     const poll = async () => {
+      if (pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      const deadline = setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
       try {
-        const response = await apiFetch(`/api/demo/coding/sessions/${activeSessionId}/diagnose`, { cache: 'no-store' });
+        const response = await apiFetch(`/api/demo/coding/sessions/${activeSessionId}/diagnose`, { cache: 'no-store', signal: controller.signal });
         const payload = await response.json().catch(() => null);
         if (cancelled) return;
         if (payload?.session) setData(prev => (prev ? { ...prev, session: payload.session } : prev));
@@ -480,10 +488,13 @@ export default function CodingDemoPage() {
         if (payload?.mode === 'empty') setNotice(payload.message || copy.diagnosisEmpty);
       } catch {
         // 单次轮询失败不改变状态，下一轮继续。
+      } finally {
+        clearTimeout(deadline);
+        pending = null;
       }
     };
     const timer = setInterval(() => { void poll(); }, 4000);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => { cancelled = true; clearInterval(timer); pending?.abort(); };
   }, [activeSessionId, diagnosing, copy.diagnosisFailed, copy.diagnosisEmpty]);
 
   // Skill 前后对比：版本号变化时重新拉取，优化步骤与对比步骤共用。
@@ -596,10 +607,15 @@ export default function CodingDemoPage() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.error?.message || copy.error);
       if (payload?.fallbackCommand) setFallback(payload.fallbackCommand);
-      await refresh();
+      if (payload?.session) {
+        setData(prev => prev ? { ...prev, session: payload.session, ...(payload.readiness ? { readiness: payload.readiness } : {}) } : prev);
+      } else {
+        await refresh();
+      }
       return payload;
     } catch (err) {
       setError(err instanceof Error ? err.message : copy.error);
+      await refresh().catch(() => {});
       return null;
     } finally {
       setBusy(false);
@@ -1022,6 +1038,13 @@ export default function CodingDemoPage() {
                       <button type="button" onClick={confirmStep} disabled={busy || optimizeBusy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
                         {busy || optimizeBusy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
                         {copy.continue}
+                      </button>
+                    )}
+
+                    {viewedStep === 'compare' && comparison && currentStatus === 'awaiting_confirmation' && (
+                      <button type="button" onClick={confirmStep} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                        {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+                        {zh ? '完成示例' : 'Finish demo'}
                       </button>
                     )}
 
@@ -1616,7 +1639,7 @@ function StepBody({
           <p className="text-xs">{zh ? '已冻结诊断报告' : 'Diagnosis report frozen'}: {session.state.diagnosisRunId}</p>
         )}
         {run?.executionId && (
-          <Link href={`/fault?taskId=${encodeURIComponent(run.executionId)}`} className="inline-flex items-center gap-1 text-primary">
+          <Link href={`/agent-debug?taskId=${encodeURIComponent(run.executionId)}`} className="inline-flex items-center gap-1 text-primary">
             {copy.openFault} <ArrowRight className="size-3.5" />
           </Link>
         )}
@@ -1687,7 +1710,6 @@ function StepBody({
     const v2 = comparison.columns.find(column => column.key === 'v2') || null;
     const round1 = latestRun(session, 'round1');
     const round2 = latestRun(session, 'round2');
-    const diagnosisRunId = session.state.diagnosisRunId;
     const workbenchId = session.state.skillWorkbenchSessionId;
     const initialSkill = skill?.versions.find(item => item.version === skill.initialVersion) || null;
     const currentSkill = skill?.versions.find(item => item.version === skill.currentVersion) || initialSkill;
@@ -1697,11 +1719,9 @@ function StepBody({
       if (!column || !baseline) return null;
       return Math.max(0, totalSymptoms - column.acceptance.symptomIds.length);
     };
-    const diagnosisLink = diagnosisRunId
-      ? `/fault?runId=${encodeURIComponent(diagnosisRunId)}`
-      : round1?.executionId
-        ? `/fault?taskId=${encodeURIComponent(round1.executionId)}`
-        : null;
+    const diagnosisLink = round1?.executionId
+      ? `/agent-debug?taskId=${encodeURIComponent(round1.executionId)}`
+      : null;
     const diagnosisCount = suggestions.length || v1?.findings.total || 0;
     return (
       <div className="space-y-3">
