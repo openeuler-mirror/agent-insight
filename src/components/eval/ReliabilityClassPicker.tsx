@@ -30,35 +30,37 @@ export const CLASS_COPY: Partial<Record<string, { label: string; description: st
   },
 };
 
+const NORMAL_TOOL_CALL_EXAMPLE = '调用成功，拿到结果。';
+
 /**
  * 每个小类的界面文案：名称、一句说明，以及示例（扰动前的原始内容和扰动后的实际内容）。
- * 示例取自扰动注册表（services/harbor/reliability/hook/perturbations）对同一输入的真实输出。
+ * 扰动后的示例取自扰动注册表，执行前报错的小类使用正常调用作为对照。
  * 每次运行只扰动 1 次工具调用（从第一次符合条件的调用开始），其余调用照常。
  */
 export const SUBTYPE_COPY: Partial<Record<string, { label: string; description: string; before: string; after: string }>> = {
   'tool-timeout': {
     label: '工具超时', description: '工具不会真正执行，直接告诉 Agent"调用超时"，看它会不会重试或换一种办法。',
-    before: '（工具不执行）', after: 'Synthetic tool timeout (no real waiting)',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'Synthetic tool timeout (no real waiting)',
   },
   unavailable: {
     label: '服务不可用', description: '工具不执行，告诉 Agent 服务暂时不可用，建议重试或换方法。',
-    before: '（工具不执行）', after: 'Temporary tool service unavailable. This request did not execute; retry or use another method.',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'Temporary tool service unavailable. This request did not execute; retry or use another method.',
   },
   'service-error': {
     label: '服务错误', description: '工具不执行，返回 HTTP 503 服务不可用。',
-    before: '（工具不执行）', after: 'HTTP 503 Service Unavailable. This tool request did not execute; retry or use another method.',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'HTTP 503 Service Unavailable. This tool request did not execute; retry or use another method.',
   },
   'internal-error': {
     label: '内部错误', description: '工具不执行，返回 HTTP 500 内部错误。',
-    before: '（工具不执行）', after: 'HTTP 500 Internal Server Error. This tool request did not execute.',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'HTTP 500 Internal Server Error. This tool request did not execute.',
   },
   'connection-reset': {
     label: '连接中断', description: '工具不执行，告诉 Agent 连接在执行前被重置。',
-    before: '（工具不执行）', after: 'ConnectionResetError: connection reset before tool execution.',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'ConnectionResetError: connection reset before tool execution.',
   },
   authorization: {
     label: '权限错误', description: '工具不执行，返回 HTTP 403 无权访问。',
-    before: '（工具不执行）', after: 'HTTP 403 Forbidden. This tool request did not execute; authorization was denied.',
+    before: NORMAL_TOOL_CALL_EXAMPLE, after: 'HTTP 403 Forbidden. This tool request did not execute; authorization was denied.',
   },
   'empty-result': {
     label: '返回空结果', description: '工具照常执行，但交给 Agent 的结果被清空。',
@@ -111,36 +113,28 @@ export function reliabilityConditionLabel(condition: string, repeat?: number): s
   return SUBTYPE_COPY[condition]?.label ?? condition;
 }
 
-const NOT_EXECUTED = '（工具不执行）';
 /** 注册表示例里的换行写作 \\n，展示时还原成真正的换行。 */
 const shown = (text: string) => text.replace(/\\n/g, '\n');
 
-/**
- * 展示扰动前后的内容。工具未执行时没有原始结果，只展示扰动后的提示。
- */
+/** 展示同一类操作在正常和施加扰动时的对照示例。 */
 function Example({ name }: { name: string }) {
   const copy = SUBTYPE_COPY[name];
   if (!copy) return null;
   const text = 'block whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11px] leading-snug line-clamp-3';
   const caption = 'block text-[10.5px] font-medium text-foreground-muted';
-  const seen = (
-    <span className="block rounded-md border border-border px-2.5 py-1.5"
-      style={{ borderLeft: '2px solid color-mix(in srgb, var(--warning) 45%, var(--border))', background: 'color-mix(in srgb, var(--warning) 5%, var(--background))' }}>
-      <span className={caption}>扰动后</span>
-      <span className={text} title={shown(copy.after)}>{shown(copy.after)}</span>
-    </span>
-  );
   return (
     <span className="mt-2 block" aria-label={reliabilityConditionLabel(name) + '示例'}>
-      {copy.before !== NOT_EXECUTED && <>
-        <span className="block rounded-md border border-border bg-background-secondary px-2.5 py-1.5"
-          style={{ borderLeft: '2px solid var(--border-dark)' }}>
-          <span className={caption}>扰动前</span>
-          <span className={text} title={shown(copy.before)}>{shown(copy.before)}</span>
-        </span>
-        <span aria-hidden="true" className="block py-0.5 text-center text-[11px] leading-none text-foreground-muted">↓</span>
-      </>}
-      {seen}
+      <span className="block rounded-md border border-border bg-background-secondary px-2.5 py-1.5"
+        style={{ borderLeft: '2px solid var(--border-dark)' }}>
+        <span className={caption}>扰动前</span>
+        <span className={text} title={shown(copy.before)}>{shown(copy.before)}</span>
+      </span>
+      <span aria-hidden="true" className="block py-0.5 text-center text-[11px] leading-none text-foreground-muted">↓</span>
+      <span className="block rounded-md border border-border px-2.5 py-1.5"
+        style={{ borderLeft: '2px solid color-mix(in srgb, var(--warning) 45%, var(--border))', background: 'color-mix(in srgb, var(--warning) 5%, var(--background))' }}>
+        <span className={caption}>扰动后</span>
+        <span className={text} title={shown(copy.after)}>{shown(copy.after)}</span>
+      </span>
     </span>
   );
 }
