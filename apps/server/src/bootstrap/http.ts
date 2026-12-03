@@ -201,6 +201,7 @@ import { createRasEventRecords } from '../../../../packages/core/observation/ada
 import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
+import { createTraceSummaryProjection } from '../../../../packages/core/observation/adapters/clickhouse-trace-summaries';
 import { createIndexedObservationBrowser } from '../../../../packages/core/observation/application/indexed-browser';
 import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
 import { traceTagExecutionLookup } from '../../../../packages/core/observation/application/trace-tags';
@@ -313,8 +314,9 @@ const authorizeCapture = async (...[req, requestedProject, requestId]: Parameter
 };
 const projectAdmin = (principalId: string) => principalId === 'observation-api' || !!accountService?.hasAdminRole(principalId);
 const traceReadPrincipal = (context: WorkspaceContext) => projectAdmin(context.principalId) ? undefined : context.principalId;
+const traceSummaries = createTraceSummaryProjection(runner, projector);
 const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
-  artifacts, reporter, logger, instanceId, leaseMs);
+  artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare);
 const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
   ? createProjectMembershipMock(principal => projectAdmin(principal) ? 'admin' : 'member')
   : undefined);
@@ -1001,7 +1003,7 @@ const traceTagController = createTraceTagController(traceTags, authorize, maxEva
 const observationRelationshipsMock = process.env.OBSERVATION_RELATIONSHIPS_MOCK === '1'
   ? createObservationRelationshipsMock({ observation: service }) : undefined;
 const rasRecords = createRasEventRecords(runner, (context, ids) => indexedBrowser.findByTaskIds(context, ids));
-const traceDeletion = createObservationDeletionRecords(runner, projector);
+const traceDeletion = createObservationDeletionRecords(runner, projector, traceSummaries);
 const corrections = registerTransactions(runner, 'workspace', 'observation.corrections');
 const persistFinalResult = corrections.transaction('save-final-result', async (db, context, executionId: string, output: string,
   admission: EvaluationTaskAdmission) => {

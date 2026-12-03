@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError, createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createLogger } from '../../../../packages/core/foundation/common/logging/runtime';
-import { migratePlatformStorage } from '../../../../packages/core/foundation/storage/platform-runtime';
+import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
+import { createPlatformStorage, migratePlatformStorage } from '../../../../packages/core/foundation/storage/platform-runtime';
+import { createTraceSummaryProjection } from '../../../../packages/core/observation/adapters/clickhouse-trace-summaries';
 import { databaseConfig, loggingConfig, storageAdapters } from './config';
 
 async function migrate() {
@@ -20,6 +22,17 @@ async function migrate() {
   }
   try {
     await migratePlatformStorage(configuration, storageAdapters());
+    const storage = createPlatformStorage({
+      ...configuration, artifactDirectory: process.env.OBS_ARTIFACT_DIRECTORY ?? process.cwd(), adapters: storageAdapters(),
+    });
+    try {
+      const summaries = createTraceSummaryProjection(storage.transactional.runner, storage.analytical.client);
+      await summaries.backfill({
+        projectId: DEFAULT_PROJECT_ID, workspaceId: DEFAULT_PROJECT_ID, principalId: 'storage-migration', requestId,
+      });
+    } finally {
+      await storage.close();
+    }
   } catch (error) {
     reporter.capture(new ApplicationError({ code: 'STORAGE_MIGRATION_FAILED', category: 'internal', retryable: false,
       safeMessage: 'Storage migration failed. Check the storage migration log before retrying.' }, { cause: error }),

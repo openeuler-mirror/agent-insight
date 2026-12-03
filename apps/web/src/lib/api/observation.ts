@@ -39,6 +39,9 @@ export interface TraceDetail {
   status: 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
   indexing?: boolean;
   spans: ObservationSpan[];
+  spanCount?: number;
+  nextSpanCursor?: string;
+  summaryTokens?: number;
 }
 
 export type TraceImportResult =
@@ -77,6 +80,12 @@ export function createObservationClient(transport: typeof fetch = fetch) {
     },
     detail(projectId: string, traceId: string, signal?: AbortSignal) {
       return request<TraceDetail>(`${base(projectId)}/${encodeURIComponent(traceId)}`, { signal });
+    },
+    spanPage(projectId: string, traceId: string, page: { cursor?: string; focus?: string }, signal?: AbortSignal) {
+      const params = new URLSearchParams({ spanLimit: '100' });
+      if (page.cursor) params.set('spanCursor', page.cursor);
+      if (page.focus) params.set('spanId', page.focus);
+      return request<TraceDetail>(`${base(projectId)}/${encodeURIComponent(traceId)}?${params}`, { signal });
     },
     importTrace(projectId: string, content: string | ArrayBuffer, signal?: AbortSignal) {
       return request<TraceImportResult>(`${base(projectId)}/imports`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: content, signal });

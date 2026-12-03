@@ -86,6 +86,17 @@ export interface ObservationTraceDetail extends ObservationTraceSummary, TraceDe
   readonly sourceKind?: string;
 }
 
+export interface TraceSpanPageQuery {
+  readonly limit: number;
+  readonly cursor?: string;
+  readonly focus?: string;
+}
+
+export interface ObservationTraceSpanPage extends ObservationTraceDetail {
+  readonly nextSpanCursor?: string;
+  readonly summaryTokens?: number;
+}
+
 export interface OtlpWireFormat {
   readonly media: 'json' | 'protobuf';
   readonly compression: 'identity' | 'gzip';
@@ -119,6 +130,7 @@ export interface ObservationService extends TraceTransferService, TraceEvidenceS
   getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
   getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
+  getTraceSpanPage(context: WorkspaceContext, id: string, page: TraceSpanPageQuery): Promise<ObservationTraceSpanPage>;
   listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }
 

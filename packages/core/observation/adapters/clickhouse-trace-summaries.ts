@@ -1,0 +1,98 @@
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
+import { defineStatement as sql } from '../../foundation/storage/statements';
+import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { executionFactsSql } from './clickhouse-browser-facts';
+import type { SummaryBasis } from '../application/trace-revision';
+import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';
+
+function table(structure: string, rows: readonly object[] = []) {
+  return { structure, rows };
+}
+
+const traceIdsPage = sql<'read', { projectId: string; after: string }, { trace_id: string }>('read', 'observation.summary-traces-page',
+  `SELECT DISTINCT trace_id FROM observation_trace_batches WHERE project_id=$1 AND trace_id>$2
+   ORDER BY trace_id LIMIT 64`, input => [input.projectId, input.after]);
+
+const baseTables = {
+  overlays: table('execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String), state Nullable(String), score Nullable(Float64)'),
+  ras_faults: table('task_id String'),
+};
+
+export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: ClickHouseHttp) {
+  const records = registerTransactions(runner, 'workspace', 'observation.trace-summary');
+  const analytics = registerAnalyticalOperations('workspace', 'observation.trace-summary');
+  const read = records.snapshot('prepare', (session, context, ids: readonly string[], pendingReceipt?: string) =>
+    readSummaryInputs(session, { projectId: context.projectId, traceIds: ids, pendingReceipt }));
+  const page = records.snapshot('backfill-page', (session, context, after: string) =>
+    session.query(traceIdsPage, { projectId: context.projectId, after }));
+  const append = analytics.append('publish', async (context, input: Awaited<ReturnType<typeof read>>,
+    masks: typeof input.masks) => {
+    for (const view of groupedSummaryViews(input.receipts)) {
+      if (!view.length) continue;
+      const versions = summaryVersions(view, masks);
+      await client.execute(`INSERT INTO observation_trace_summaries
+        ${executionFactsSql(true)}
+        SELECT {project:String},v.summary_revision,f.root_span_id,f.* EXCEPT(root_span_id)
+        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, { project: context.projectId },
+        undefined, {
+          ...baseTables,
+          published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
+          deletions: table('trace_id String, span_id String', masks),
+          summary_versions: table('trace_id String, summary_revision String', versions),
+        });
+    }
+  });
+
+  async function prepare(context: WorkspaceContext, traceIds: readonly string[], pendingReceipt?: string,
+    addedMasks: Awaited<ReturnType<typeof read>>['masks'] = []): Promise<SummaryBasis | undefined> {
+    if (!traceIds.length) return;
+    const inputs = await read(context, traceIds, pendingReceipt);
+    const masks = [...new Map([...inputs.masks, ...addedMasks].map(mask => [
+      mask.trace_id + ':' + mask.span_id, mask,
+    ])).values()];
+    await append(context, inputs, masks);
+    return { traceIds, signature: inputs.signature };
+  }
+
+  return {
+    prepare,
+    async backfill(context: WorkspaceContext) {
+      let after = '';
+      for (;;) {
+        const rows = await page(context, after);
+        if (!rows.length) return;
+        const ids = rows.map(row => row.trace_id);
+        await prepare(context, ids);
+        after = ids[ids.length - 1];
+      }
+    },
+    async purgeSuperseded(context: WorkspaceContext, traceId: string) {
+      const input = await read(context, [traceId]);
+      const current = input.masks.some(mask => mask.span_id === '') ? [] :
+        groupedSummaryViews(input.receipts).flatMap(receipts => summaryVersions(receipts, input.masks).map(item => item.summary_revision));
+      await client.execute(`DELETE FROM observation_trace_summaries
+        WHERE project_id={project:String} AND trace_key={trace:String}
+          AND NOT has({current:Array(String)},toString(summary_revision)) SETTINGS lightweight_deletes_sync=1`,
+      { project: context.projectId, trace: traceId, current: clickhouseArray(current) });
+    },
+  };
+}
+
+export const storedExecutionFactsSql = `WITH facts AS (
+  SELECT s.* REPLACE (
+    coalesce(overlay.query_text,s.input_text) AS input_text,
+    coalesce(overlay.final_result,s.output_text) AS output_text,
+    coalesce(overlay.label,s.label) AS label,
+    multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
+    overlay.score AS answer_score, if(overlay.score IS NULL,NULL,overlay.score>=0.8) AS answer_correct,
+    if(ras.task_id != '', 'abnormal', s.anomaly) AS anomaly
+  )
+  FROM (
+    SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
+      AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
+  ) AS s
+  LEFT ANY JOIN overlays AS overlay ON s.execution_key=overlay.execution_id
+  LEFT ANY JOIN ras_faults AS ras ON s.task_key=ras.task_id
+)`;

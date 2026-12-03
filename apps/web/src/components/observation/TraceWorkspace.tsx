@@ -38,6 +38,9 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const { t: translate, localeTag } = useI18n();
   const [detail, setDetail] = useState<TraceDetail>();
   const [detailLoading, setDetailLoading] = useState(false);
+  const [spanPageLoading, setSpanPageLoading] = useState(false);
+  const [spanPageError, setSpanPageError] = useState<unknown>();
+  const spanPageRequest = useRef<AbortController | undefined>(undefined);
   const [detailError, setDetailError] = useState<unknown>();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [refreshInterval, setRefreshInterval] = useState(5);
@@ -58,7 +61,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     const controller = detailRequest.current = new AbortController();
     setDetailLoading(true);
     try {
-      const value = await api.detail(projectId, initialTraceId, controller.signal);
+      const value = await api.spanPage(projectId, initialTraceId, { focus: initialSpanId }, controller.signal);
       if (controller.signal.aborted) return;
       setDetail(previous => previous?.revision === value.revision && previous.indexing === value.indexing ? previous : value);
       setDetailError(undefined);
@@ -69,16 +72,43 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
       if (detailRequest.current === controller) detailRequest.current = undefined;
       if (!controller.signal.aborted) setDetailLoading(false);
     }
-  }, [projectId, initialTraceId]);
+  }, [projectId, initialTraceId, initialSpanId]);
+
+  async function loadMoreSpans() {
+    if (!detail?.nextSpanCursor || spanPageRequest.current) return;
+    const controller = spanPageRequest.current = new AbortController();
+    const cursor = detail.nextSpanCursor;
+    setSpanPageLoading(true);
+    setSpanPageError(undefined);
+    try {
+      const value = await api.spanPage(projectId, initialTraceId, { cursor }, controller.signal);
+      if (!controller.signal.aborted) setDetail(previous => {
+        if (!previous || value.revision !== previous.revision || previous.nextSpanCursor !== cursor) return previous;
+        const spans = [...new Map([...previous.spans, ...value.spans].map(span => [span.spanId, span])).values()];
+        return { ...previous, spans, nextSpanCursor: value.nextSpanCursor };
+      });
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        if (failure instanceof ApiRequestError && failure.details.code === 'TRACE_SPAN_PAGE_STALE') void refreshDetail();
+        else setSpanPageError(failure);
+      }
+    } finally {
+      if (spanPageRequest.current === controller) spanPageRequest.current = undefined;
+      if (!controller.signal.aborted) setSpanPageLoading(false);
+    }
+  }
 
   useEffect(() => {
     setDetail(undefined);
     setDetailError(undefined);
     setLastRefreshed(undefined);
+    setSpanPageError(undefined);
+    setSpanPageLoading(false);
     setExporting(false); setExportError(undefined);
     void refreshDetail();
     return () => {
       detailRequest.current?.abort(); detailRequest.current = undefined;
+      spanPageRequest.current?.abort(); spanPageRequest.current = undefined;
       exportRequest.current?.abort();
     };
   }, [refreshDetail]);
@@ -149,6 +179,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     : detail?.spans ?? [], [childAgent, index, detail]);
   const paneIndex = useMemo(() => childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [childAgent, scopedSpans, index]);
   const usage = useMemo(() => traceUsage(scopedSpans, childAgent ?? traceRoot), [scopedSpans, childAgent, traceRoot]);
+  const totalTokens = childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
   const parentAgent = childAgent && ancestorAgent(index, childAgent.spanId);
   const childSpanId = childAgent?.spanId;
   const executionId = childSpanId ? initialTraceId + ':' + childSpanId : initialTraceId;
@@ -226,7 +257,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           {traceId && <TraceListTagCell key={executionId} projectId={projectId} executionId={executionId} mode="button" tags={tags} availableTags={availableTags}
             onTagsChanged={(_, updated) => setTags(updated)} onTagCreated={tag => setAvailableTags(previous => [...previous, tag])} />}
           {traceId && <span className="h-5 w-px bg-border" aria-hidden />}
-          {usage.total !== undefined && <MetricPill label={translate('tracePage.metricTokens')} value={usage.total.toLocaleString(localeTag)} />}
+          {totalTokens !== undefined && <MetricPill label={translate('tracePage.metricTokens')} value={totalTokens.toLocaleString(localeTag)} />}
           {traceId && <MetricPill label={translate('tracePage.metricDuration')} value={duration} />}
           {cost !== undefined && <MetricPill label={translate('tracePage.metricCost')} value={'$' + cost.toFixed(4)} />}
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -279,7 +310,9 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         <h2 className="mb-2 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId}
-          spanHref={spanHref} evidence={<div className="space-y-3">
+          spanHref={spanHref} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
+          spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}
+          evidence={<div className="space-y-3">
             {reliabilityError !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(reliabilityError)}</p>}
             <ExecutionEvidence key={executionId} projectId={projectId} traceId={detail.traceId} executionId={executionId} />
             <div className="flex flex-wrap gap-1.5">

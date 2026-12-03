@@ -70,7 +70,8 @@ export function createIndexedExecutionArchive(
     },
     async reliability(context, id) {
       const workspace = { ...context, workspaceId: context.projectId };
-      const { row } = await get(workspace, id);
+      const row = (await browser.listExecutions(workspace, { executionId: id, limit: 1, fields: 'light' })).items[0];
+      if (row?.executionId !== id) throw missing();
       const events = ras && row.taskId ? (await ras.listEvents(workspace, { taskIds: [row.taskId], limit: 200 })).events : [];
       const summary = summarizeRasEvents(events.map(row => ({ row, payload: JSON.parse(row.payloadJson) })));
       const anomalies = events.filter(event => event.type === 'anomaly');

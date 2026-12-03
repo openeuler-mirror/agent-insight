@@ -1,6 +1,7 @@
-import type { ObservationSpan, OtlpIntakeMetadata, OtlpWireFormat, TraceEvidence } from '../trace-service';
+import type { ObservationSpan, OtlpIntakeMetadata, OtlpWireFormat, TraceEvidence, TraceStatus } from '../trace-service';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { StorageOperation } from '../../foundation/storage';
+import type { SummaryBasis } from './trace-revision';
 
 export interface AcceptedBatch {
   receiptId: string;
@@ -32,13 +33,19 @@ export interface ObservationOperations {
   'observation.read-spans': StorageOperation<'analytical-query', 'workspace', {
     traceIds: readonly string[]; receiptIds: readonly string[];
   }, ObservationSpan[]>;
+  'observation.span-page': StorageOperation<'analytical-query', 'workspace', {
+    traceId: string; receiptIds: readonly string[]; masked: readonly string[]; revision: string; limit: number;
+    after?: { start: string; id: string }; focus?: string;
+  }, {
+    spans: ObservationSpan[]; anchors: ObservationSpan[]; count: number; root?: string; tokens?: number; status?: TraceStatus; name?: string; timestamp?: string;
+  }>;
   'observation.related-log-traces': StorageOperation<'analytical-query', 'workspace', {
     parentSessionId: string; excludeTraceId: string;
   }, string[]>;
   'observation.accept': Write<AcceptedBatch, BatchRow>;
   'observation.claim': Write<{ token: string; leaseMs: number }, BatchRow | undefined>;
   'observation.renew': Write<{ id: string; token: string; leaseMs: number }, boolean>;
-  'observation.finish': Write<{ id: string; token: string; errorId?: string; retryMs?: number }, boolean>;
+  'observation.finish': Write<{ id: string; token: string; errorId?: string; retryMs?: number; summaryBasis?: SummaryBasis }, boolean>;
   'observation.receipt': Read<{ id: string }, BatchRow | undefined>;
   'observation.trace-batches': Read<{ traceId: string }, readonly { receipt_id: string; principal_id: string; state: BatchRow['state'] }[]>;
   'observation.related-log-trace-batches': Read<{ traceIds: readonly string[]; expectedOwner: string },

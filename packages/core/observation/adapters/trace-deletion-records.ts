@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import type { SummaryBasis } from '../application/trace-revision';
+import type { createTraceSummaryProjection } from './clickhouse-trace-summaries';
+import { readSummaryInputs } from './trace-summary-versions';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
@@ -50,10 +53,11 @@ export async function lockTraceMutations(session: WriteSession, input: TraceIds)
   await session.lockRows(lock, input, 'exclusive');
 }
 
-export function createObservationDeletionRecords(runner: TransactionRunner<WorkspaceContext>, analytical: ClickHouseHttp) {
+export function createObservationDeletionRecords(runner: TransactionRunner<WorkspaceContext>, analytical: ClickHouseHttp,
+  summaries?: ReturnType<typeof createTraceSummaryProjection>) {
   const operations = registerTransactions(runner, 'workspace', 'observation.deletion');
   const analytics = registerAnalyticalOperations('workspace', 'observation.deletion');
-  const markDeleted = operations.transaction('record-deletions', async (session, context, entries: readonly TraceDeletion[]) => {
+  const markDeleted = operations.transaction('record-deletions', async (session, context, entries: readonly TraceDeletion[], basis?: SummaryBasis) => {
     const traceIds = entries.map(item => item.traceId).sort();
     const scope = { projectId: context.projectId, traceIds };
     await lockTraceMutations(session, scope);
@@ -66,6 +70,9 @@ export function createObservationDeletionRecords(runner: TransactionRunner<Works
     }
     if (receipts.some(receipt => receipt.state === 'accepted')) {
       throw observationError('OBSERVATION_DELETE_INDEXING', 'conflict', 'Wait until the selected Trace finishes indexing before deleting it.', true);
+    }
+    if (basis && (await readSummaryInputs(session, { ...scope, traceIds: basis.traceIds })).signature !== basis.signature) {
+      throw observationError('OBSERVATION_DELETE_INDEXING', 'conflict', 'Trace 已更新，请刷新后再删除。', true);
     }
     for (const item of entries) {
       const key = { projectId: context.projectId, traceId: item.traceId };
@@ -91,13 +98,19 @@ export function createObservationDeletionRecords(runner: TransactionRunner<Works
   return {
     async remove(context: WorkspaceContext, entries: readonly TraceDeletion[]) {
       if (entries.length > 2000) throw observationError('OBSERVATION_DELETE_LIMIT', 'payload-too-large', 'Select no more than 2000 Traces.');
-      await markDeleted(context, entries);
+      const partial = entries.filter(entry => entry.spanIds?.length);
+      const basis = partial.length && summaries
+        ? await summaries.prepare(context, partial.map(entry => entry.traceId), undefined, partial.flatMap(entry =>
+          entry.spanIds!.map(span_id => ({ trace_id: entry.traceId, span_id }))))
+        : undefined;
+      await markDeleted(context, entries, basis);
     },
     async workOnce(context: WorkspaceContext) {
       const token = randomUUID();
       const target = await claimPurge(context, token);
       if (!target) return false;
       await purgeSpans(context, target);
+      await summaries?.purgeSuperseded(context, target.traceId);
       await finishPurge(context, target, token);
       return true;
     },

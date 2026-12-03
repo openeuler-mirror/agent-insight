@@ -1,6 +1,6 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationSpan } from '../trace-service';
-import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
+import type { ObservationSpan, TraceStatus } from '../trace-service';
+import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/operation-host';
 import type { ObservationOperations as Catalog } from '../application/storage-operations';
@@ -8,6 +8,12 @@ import type { ObservationOperations as Catalog } from '../application/storage-op
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
 const spanId = /^[0-9a-f]{16}$/;
+const integerNs = /^\d{1,20}$/;
+const summaryRevision = /^[0-9a-f]{64}$/;
+
+function parseSpans(response: string): ObservationSpan[] {
+  return response.trim().split('\n').filter(Boolean).map(line => JSON.parse(JSON.parse(line).span) as ObservationSpan);
+}
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
@@ -70,7 +76,70 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
             GROUP BY trace_id,span_id ORDER BY trace_id,span_id FORMAT JSONEachRow`, {
             project: context.projectId, traces: '[' + input.traceIds.map(id => "'" + id + "'").join(',') + ']', receipts,
           });
-          return result.trim().split('\n').filter(Boolean).map(line => JSON.parse(JSON.parse(line).span) as ObservationSpan);
+          return parseSpans(result);
+        },
+      },
+    },
+    'observation.span-page': {
+      kind: 'analytical-query', scope: 'workspace',
+      parseInput(value: unknown) {
+        const input = record(value);
+        const after = record(input.after);
+        if (!matches(input.traceId, traceId) || !matches(input.revision, summaryRevision) ||
+            !Array.isArray(input.receiptIds) || !input.receiptIds.every(id => matches(id, receiptId)) ||
+            !Array.isArray(input.masked) || !input.masked.every(id => matches(id, spanId)) ||
+            typeof input.limit !== 'number' || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100 ||
+            (input.after !== undefined && (!matches(after.start, integerNs) || !matches(after.id, spanId))) ||
+            (input.focus !== undefined && !matches(input.focus, spanId))) invalidProjection();
+        return input as Catalog['observation.span-page']['input'];
+      },
+      handler: {
+        contract: { consistency: 'stable', binding: 'revision' },
+        async run(context, input) {
+          const scope = { project: context.projectId, trace: input.traceId, revision: input.revision, focus: input.focus ?? '',
+            receipts: clickhouseArray(input.receiptIds), masked: clickhouseArray(input.masked) };
+          const visible = `FROM observation_spans WHERE project_id={project:String} AND trace_id={trace:String}
+            AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
+          const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
+          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status FROM
+            observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
+              AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
+          const [rows, meta] = await Promise.all([
+            client.execute(`SELECT span FROM (SELECT toString(span_id) AS span_key,argMax(span_json,sequence_id) AS span,
+              toUInt64OrZero(JSONExtractString(span,'startTimeUnixNano')) AS start_ns ${visible} GROUP BY span_id)
+              ${resume} ORDER BY start_ns,span_key LIMIT {limit:UInt32} FORMAT JSONEachRow`,
+              { ...scope, start: input.after?.start ?? '', after: input.after?.id ?? '', limit: String(input.limit + 1) }),
+            client.execute(metaSql, scope),
+          ]);
+          const spans = parseSpans(rows);
+          const summary = meta.trim() ? JSON.parse(meta.trim()) as {
+            root: string; count: string | number; timestamp_ms: string | number; name: string; tokens: number | null; status: TraceStatus;
+          } : undefined;
+          const seen = new Map(spans.map(span => [span.spanId, span]));
+          const anchors: ObservationSpan[] = [];
+          async function load(ids: string[]) {
+            const need = ids.filter(id => matches(id, spanId) && !seen.has(id));
+            if (!need.length) return;
+            const entries = parseSpans(await client.execute(`SELECT argMax(span_json,sequence_id) AS span ${visible}
+              AND span_id IN ({ids:Array(String)}) GROUP BY span_id FORMAT JSONEachRow`, {...scope, ids: clickhouseArray(need)}));
+            for (const entry of entries) {
+              seen.set(entry.spanId, entry);
+              anchors.push(entry);
+            }
+          }
+          if (!input.after) {
+            await load([...new Set([summary?.root, input.focus].filter((id): id is string => Boolean(id)))]);
+            let span = input.focus ? seen.get(input.focus) : undefined;
+            const linked = new Set<string>();
+            while (span?.parentSpanId && linked.size < 16 && !linked.has(span.spanId)) {
+              linked.add(span.spanId);
+              await load([span.parentSpanId]);
+              span = seen.get(span.parentSpanId);
+            }
+          }
+          return { spans, anchors, count: Number(summary?.count ?? spans.length), root: summary?.root,
+            tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
+            timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },
       },
     },
@@ -95,7 +164,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
         },
       },
     },
-  } satisfies Pick<StorageOperationRegistry<Catalog>, 'observation.project-spans' | 'observation.read-spans' | 'observation.related-log-traces'>;
+  } satisfies Pick<StorageOperationRegistry<Catalog>, 'observation.project-spans' | 'observation.read-spans' | 'observation.span-page' | 'observation.related-log-traces'>;
   return createAnalyticalStore<Catalog>(registry, context => {
     if (!('projectId' in context) || context.projectId !== projectId ||
         !('workspaceId' in context) || context.workspaceId !== projectId) {

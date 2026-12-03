@@ -11,6 +11,7 @@ import type { ReadSession, TransactionHandlers, TransactionRunner } from '../../
 import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog } from '../application/storage-operations';
 import type { TraceEvidence } from '../trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
+import { readSummaryInputs } from './trace-summary-versions';
 
 type QueryInput<K extends keyof Catalog> = Catalog[K]['input'] & { projectId: string };
 type TraceReadScope = { readonly principalId?: string };
@@ -80,7 +81,7 @@ const renew = statement<'write', QueryInput<'observation.renew'>, never>(
 const finish = statement<'write', QueryInput<'observation.finish'>, never>(
   'write', 'observation.finish', `UPDATE observation_batches SET state=$4, error_id=$5, lease_token=NULL, lease_until=NULL,
     retry_after=clock_timestamp()+($6::integer*interval '1 millisecond') WHERE ${active}`, input => [
-    input.projectId,input.id,input.token,input.errorId ? (input.retryMs === undefined ? 'failed' : 'accepted') : 'indexed',
+    input.projectId,input.id,input.token,input.retryMs !== undefined ? 'accepted' : input.errorId ? 'failed' : 'indexed',
     input.errorId ?? null,input.retryMs ?? 0,
   ],
 );
@@ -132,7 +133,14 @@ const handlers = {
     return (await session.execute(renew, { ...input, projectId: context.projectId })).affectedRows === 1;
   } },
   'observation.finish': { guards, async run(context, session, input) {
-    return (await session.execute(finish, { ...input, projectId: context.projectId })).affectedRows === 1;
+    let retryMs = input.retryMs;
+    if (input.summaryBasis) {
+      const scope = { projectId: context.projectId, traceIds: input.summaryBasis.traceIds };
+      await lockTraceMutations(session, scope);
+      const current = await readSummaryInputs(session, { ...scope, pendingReceipt: input.id });
+      if (current.signature !== input.summaryBasis.signature) retryMs = 0;
+    }
+    return (await session.execute(finish, { ...input, projectId: context.projectId, retryMs })).affectedRows === 1;
   } },
   'observation.snapshot-save': {
     guards: [{ resource: 'observation_trace_snapshots', keyFields: ['project_id', 'principal_id', 'operation_key'], strategy: 'unique-key' }],

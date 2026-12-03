@@ -503,6 +503,35 @@
               "type": "string",
               "pattern": "^[0-9a-f]{32}$"
             }
+          },
+          {
+            "name": "spanLimit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            },
+            "description": "选择 Span 分页视图。默认详情形式仍返回完整已发布 Trace。"
+          },
+          {
+            "name": "spanCursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "description": "继续读取同一 Trace 修订的下一批 Span。"
+          },
+          {
+            "name": "spanId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{16}$"
+            },
+            "description": "首屏附带指定 Span 和有界的祖先链。"
           }
         ],
         "responses": {
@@ -533,6 +562,14 @@
                         "indexing": {
                           "type": "boolean",
                           "description": "该 Trace 还有批次在建立索引。"
+                        },
+                        "nextSpanCursor": {
+                          "type": "string",
+                          "description": "有更多 Span 时返回下一页游标。"
+                        },
+                        "summaryTokens": {
+                          "type": "number",
+                          "description": "当前 Trace 摘要中的 Token 总数。"
                         }
                       },
                       "required": [

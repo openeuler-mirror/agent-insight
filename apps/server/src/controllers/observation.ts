@@ -70,7 +70,21 @@ export function createObservationController(app: ObservationService, config: Opt
       const parts = route.split('/');
       const [type, id, suffix, extra] = parts;
       if (type === 'traces' && id && hexTrace.test(id)) {
-        if (!suffix && !extra) return json(res, 200, await app.getTraceDetail(context, id));
+        if (!suffix && !extra) {
+          const query = url.searchParams;
+          if (['spanLimit', 'spanCursor', 'spanId'].some(key => query.has(key))) {
+            const value = query.get('spanLimit') ?? '100';
+            const limit = Number(value);
+            const cursor = query.get('spanCursor') ?? undefined;
+            const focus = query.get('spanId') ?? undefined;
+            if (!/^[1-9]\d*$/.test(value) || limit > 100 || (cursor !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(cursor)) ||
+                (focus !== undefined && !/^[a-f0-9]{16}$/.test(focus))) {
+              throw observationError('TRACE_INVALID_PAGE', 'invalid-input', '分页参数格式错误。');
+            }
+            return json(res, 200, await app.getTraceSpanPage(context, id, { limit, ...(cursor && { cursor }), ...(focus && { focus }) }));
+          }
+          return json(res, 200, await app.getTraceDetail(context, id));
+        }
         if (parts.length === 3 && suffix === 'collaboration') {
           return json(res, 200, await app.getNativeCollaboration(context, id, nativeGraphPage(url.searchParams)));
         }

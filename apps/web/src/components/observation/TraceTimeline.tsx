@@ -38,13 +38,16 @@ function matchesSearch(row: SpanRow, term: string) {
     payload.calls, payload.reasoning, payload.prompt].some(item => spanPayloadText(item).toLowerCase().includes(term));
 }
 
-export function TraceTimeline({ index, fullIndex, projectId, initialSpanId, spanHref, evidence }: {
+export function TraceTimeline({ index, fullIndex, projectId, initialSpanId, spanHref, evidence, loadSpanPage, spanPageLoading, spanPageError }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
   projectId: string;
   initialSpanId?: string;
   spanHref(id: string): string;
   evidence?: ReactNode;
+  loadSpanPage?: () => void;
+  spanPageLoading?: boolean;
+  spanPageError?: string;
 }) {
   const { t, localeTag } = useI18n();
   const [selectedId, setSelectedId] = useState(initialSpanId ?? index.rootId);
@@ -324,7 +327,13 @@ export function TraceTimeline({ index, fullIndex, projectId, initialSpanId, span
             </li>;
           })}
           {rows.length === 0 && <li className="p-4 text-sm text-foreground-muted">{t('observation.trace-timeline.no-matching-steps')}</li>}
-          {renderLimit < rows.length && <li className="p-2"><Button size="sm" variant="outline" onClick={() => setLimit(renderLimit + pageSize)}>{t('observation.trace-workspace.load-more')}</Button></li>}
+          {(renderLimit < rows.length || loadSpanPage) && <li className="space-y-2 p-2">
+            <Button size="sm" variant="outline" disabled={spanPageLoading}
+              onClick={() => renderLimit < rows.length ? setLimit(renderLimit + pageSize) : loadSpanPage?.()}>
+              {t('observation.trace-workspace.load-more')}
+            </Button>
+            {spanPageError && <p role="alert" className="text-xs text-error">{spanPageError}</p>}
+          </li>}
         </ol>
       </section>
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">

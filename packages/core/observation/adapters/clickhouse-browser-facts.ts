@@ -135,7 +135,8 @@ export function executionFactsSql(includeSubagents: boolean) {
         arrayMap(s -> tuple(assumeNotNull(coalesce(${selectString('gen_ai.tool.name','toolName')},s.5)),
           ${spanDuration('s')},${attribute('otel.status_code','s.6')}='ERROR' OR ${attribute('status','s.6')}='error'),${toolSpans}) AS tools,
         ${text('faultType')} AS fault_type, ${text('faultSeverity')} AS fault_severity,
-        if(JSONType(attributes,'faultRecovered') = 'Bool', JSONExtractBool(attributes,'faultRecovered'), NULL) AS fault_recovered
+        if(JSONType(attributes,'faultRecovered') = 'Bool', JSONExtractBool(attributes,'faultRecovered'), NULL) AS fault_recovered,
+        root_key AS root_span_id
       FROM timing
       LEFT ANY JOIN overlays AS overlay ON timing.execution_key=overlay.execution_id
       LEFT ANY JOIN ras_faults AS ras ON timing.task_key=ras.task_id

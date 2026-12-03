@@ -73,6 +73,10 @@ Create the target PostgreSQL database, then run `npm run observation:migrate` fr
 
 Trace indexing, ordinary experiments, and OpenCode device delivery wake up on PostgreSQL notifications after the task transaction commits. Each API instance uses a dedicated listening connection and checks for pending work immediately on startup and reconnection. Device delivery also checks when the client sends `READY`. The idle fallback defaults to 10 seconds and can be adjusted with `OBS_WORK_FALLBACK_MS` (100–60000 milliseconds). PostgreSQL remains the source of truth for jobs, leases, and receipts. The fallback discovers jobs whose wakeup was missed or whose lease has expired.
 
+Trace lists filter, sort, and paginate against the ClickHouse `observation_trace_summaries` table. The indexer prepares summaries for the authorized receipt versions before publishing a batch. Before upgrading, back up both databases. Run `npm run observation:migrate` from a single deployment process and wait for the historical summary backfill to finish before starting the new API. The backfill can be rerun.
+
+The Trace details page requests up to 100 paginated spans at a time. A sub-agent deep link also includes the requested span and a bounded ancestor chain on the first page. Use Load more to continue. A changed Trace invalidates old cursors and prompts a refresh. Full Trace export remains an explicit action.
+
 ### Trace access
 
 Regular accounts can view and export their own Trace data and download their own raw receipts. Project administrators can read all data in the project. When multiple accounts contribute to the same Trace ID, each regular account sees only the spans it owns. PostgreSQL determines which indexed receipts the requester can read. ClickHouse searches and paginates the browser list and calculates dashboard aggregates over those receipts.

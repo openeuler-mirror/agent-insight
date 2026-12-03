@@ -89,6 +89,10 @@ tsc -p tsconfig.contracts.json
 
 Trace 索引、普通实验和 OpenCode 设备投递在任务事务提交后通过 PostgreSQL 通知唤醒。每个 API 实例用一条专用连接监听，启动和重连时立即补查。设备发送 `READY` 时也立即检查积压。空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。通知仅用于唤醒，任务、租约和回执仍以数据库为准。通知漏收或租约到期时，兜底扫描会重新发现可领取任务。
 
+链路追踪列表从 ClickHouse 的 `observation_trace_summaries` 筛选、排序和分页。索引 worker 先准备与可见回执版本匹配的摘要，再发布批次。升级时先备份两库，再由单个部署进程运行 `npm run observation:migrate`，该命令会为已索引的历史 Trace 回填摘要。等待回填成功后启动新版 API。回填可安全重跑。
+
+Trace 详情页每次请求最多 100 个分页 Span。进入子 Agent 深链接时，首批会补齐目标及有限的祖先。通过「加载更多」继续读取，Trace 更新时旧游标会提示重新加载。完整 Trace 导出仍通过独立操作执行。
+
 已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation.openapi.json)。
 
 ### 验证迁入的页面和接口
