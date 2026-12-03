@@ -228,6 +228,7 @@ import { createExperimentController } from '../controllers/experiments';
 import { createExperimentCatalog } from '../../../../packages/core/evaluation/application/experiment-catalog';
 import { createDeviceExecutionAuthorizer, createDeviceExecutionController } from '../controllers/device-execution';
 import { createDeviceExecutionSocket } from '../controllers/device-execution-socket';
+import { createWorkTrigger } from '../http/work-trigger';
 import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
@@ -1184,7 +1185,9 @@ const server = createServer((req, res) => {
     else res.destroy();
   });
 });
+const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
 const deviceSocket = createDeviceExecutionSocket(server, {
+  scanIntervalMs: workFallbackMs,
   projectId, authorize: authorizeDeviceExecution, claim: registeredDevice.gateway.claim,
   readyClients: (context, clientIds) => registeredCommandRecords.readyClients(context, clientIds, { type: deviceEvaluationKind, version: '1' }),
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
@@ -1211,7 +1214,35 @@ async function work(name: string, workOnce: (context: WorkspaceContext) => Promi
     }
   }
 }
-const workers = Promise.all([work('observation-worker', service.workOnce), work('evaluation-worker', experiments.workOnce),
+function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => Promise<boolean>) {
+  return createWorkTrigger(async () => {
+    while (running) {
+      const worked = await workOnce({
+        projectId, workspaceId: projectId, principalId: name, requestId: randomUUID(), signal: shutdownSignal.signal,
+      });
+      if (!worked) break;
+    }
+  }, error => reporter.capture(error, { requestId: randomUUID(), module: name, instanceId }));
+}
+
+const traceWorker = wakeableWorker('observation-worker', service.workOnce);
+const experimentWorker = wakeableWorker('evaluation-worker', experiments.workOnce);
+const wakeWorkers = () => { traceWorker.wake(); experimentWorker.wake(); };
+const workFallback = setInterval(wakeWorkers, workFallbackMs).unref();
+const workListener = storage.transactional.listenForWork({
+  wake(queue) {
+    switch (queue) {
+      case 'trace-index': traceWorker.wake(); break;
+      case 'ordinary-experiment': experimentWorker.wake(); break;
+      case 'device-execution': deviceSocket.wake(); break;
+    }
+  },
+  subscribed() { wakeWorkers(); deviceSocket.wake(); },
+  onError(error) { reporter.capture(error, { requestId: randomUUID(), module: 'work-notifications', instanceId }); },
+});
+wakeWorkers();
+
+const workers = Promise.all([
   work('evaluation-experiment-watch-worker', experimentWatch.workOnce),
   work('evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
     ...(!evaluationRequestsMockEnabled && evaluationJobs.handlers), ...(specialized === nativeSpecialized.service && nativeSpecialized.handlers),
@@ -1233,8 +1264,9 @@ function shutdown() {
   if (!running) return;
   running = false;
   shutdownSignal.abort();
-  const deliveryStopped = deviceSocket.close();
-  server.close(() => { void Promise.all([workers, deliveryStopped]).finally(() => storage.close()); });
+  clearInterval(workFallback);
+  const stopping = Promise.all([workers, deviceSocket.close(), workListener.close(), traceWorker.close(), experimentWorker.close()]);
+  server.close(() => { void stopping.finally(() => storage.close()); });
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);

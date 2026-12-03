@@ -1,6 +1,7 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { TransactionalStore } from '../../foundation/storage';
+import { notifyWork } from '../../foundation/storage/adapters/transactional/postgresql/work-notifications';
 import { createTransactionalStore } from '../../foundation/storage/operation-host';
 import type { StorageOperationRegistry } from '../../foundation/storage/storage-interfaces/operation-registry';
 import { defineStatement as statement } from '../../foundation/storage/statements';
@@ -120,6 +121,7 @@ const handlers = {
       }
       const inserted = await session.execute(insertBatch, { ...input, projectId: context.projectId, principalId: context.principalId });
       await session.execute(linkBatch, { projectId: context.projectId, batch: input });
+      await notifyWork(session, 'trace-index');
       return inserted.rows[0];
     },
   },

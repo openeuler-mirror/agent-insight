@@ -1,6 +1,8 @@
 import { hasStorageUniqueConflict } from '../../storage/transaction-failure';
+import { notifyWork } from '../../storage/adapters/transactional/postgresql/work-notifications';
 import type { CallContext } from '../../common/context/call-context';
 import type { Envelope, HandlerResult } from '../../device-protocol';
+import { deviceEvaluationKind } from '../../device-protocol/evaluation-execution';
 import { registerTransactions } from '../../storage/operation-host';
 import { defineStatement as statement } from '../../storage/statements';
 import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
@@ -120,6 +122,7 @@ export function createDeviceCommandRecords(runner: TransactionRunner<CallContext
   const runEnqueue = operations.transaction('enqueue', async (session, _context, scopedInput: Scope & NewCommand) => {
     const inserted = (await session.execute(insertCommand, scopedInput)).rows[0];
     if (!inserted) throw new Error('Missing inserted device command');
+    if (scopedInput.envelope.type === deviceEvaluationKind) await notifyWork(session, 'device-execution');
     return inserted.message_id;
   });
   const runEnqueueReadIdempotencyKey = operations.snapshot('enqueue-read-idempotency-key', async (

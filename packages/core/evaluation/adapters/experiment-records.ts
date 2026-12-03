@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/adapters/transactional/postgresql/work-notifications';
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -406,6 +407,7 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
         const queued = await session.execute(queueExperiment, { ...selector, jobId });
         if (!queued.affectedRows) throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         await activateExperimentWatch(session, selector);
+        await notifyWork(session, 'ordinary-experiment');
       }
       await session.execute(insertStart, { ...selector, jobId });
       return { id: jobId };
@@ -430,6 +432,7 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       if (previous) return previous;
       const { rows: [copied] } = await session.execute(copyExperiment, selector);
       if (!copied) throw failure('EXPERIMENT_NOT_FOUND', 'not-found', '找不到该实验。');
+      await notifyWork(session, 'ordinary-experiment');
       return { id: copied.experiment_id, runId: copied.job_id };
     });
   const replayCopyOperation = storage.snapshot('replay-copy',

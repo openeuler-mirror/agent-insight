@@ -87,6 +87,8 @@ tsc -p tsconfig.contracts.json
 
 独立启动时，先配置 `OBS_DATABASE_URL`、`OBS_CLICKHOUSE_URL` 和可选的 `OBS_CLICKHOUSE_DATABASE`，预建 PostgreSQL 目标库，再由单个进程执行 `npm run observation:migrate`。迁移建立事务表，并在需要时创建 ClickHouse 数据库和分析表。新部署自动使用 `default`，无需配置 `PROJECT_ID`。升级旧部署时，先在事务库、分析库和归档目录的副本上迁移旧范围（例如 `acceptance`）到 `default`。保持原主键关系和文件摘要，重算归档作用域与文件引用。登录并抽查旧 Trace 原始数据和实验后再切换服务地址。两个后端进程使用同一数据库和 `OBS_ARTIFACT_DIRECTORY`，共用 `OBS_TOKEN`，分别设置 `OBS_PORT` 和 `OBS_INSTANCE_ID`。用 `npm run observation:start` 启动。`GET /health` 检查进程存活。`GET /ready` 检查两库及所需表是否可读，失败时返回带定位编号的 503。迁移成功并通过就绪探针后再引流。生产默认输出 warn 及以上到 stdout。文件模式使用每实例独立的 `OBS_LOG_DIRECTORY`，可通过 `OBS_LOG_MAX_FILE_BYTES`、`OBS_LOG_MAX_TOTAL_BYTES`、`OBS_LOG_RETENTION_DAYS` 调整轮转。
 
+Trace 索引、普通实验和 OpenCode 设备投递在任务事务提交后通过 PostgreSQL 通知唤醒。每个 API 实例用一条专用连接监听，启动和重连时立即补查。设备发送 `READY` 时也立即检查积压。空闲扫描默认每 10 秒一次，可用 `OBS_WORK_FALLBACK_MS` 调整（100–60000 毫秒）。通知仅用于唤醒，任务、租约和回执仍以数据库为准。通知漏收或租约到期时，兜底扫描会重新发现可领取任务。
+
 已接通的 REST 路径、输入和错误响应见[观测 REST 契约](../../../../apps/server/rest-interfaces/observation.openapi.json)。
 
 ### 验证迁入的页面和接口

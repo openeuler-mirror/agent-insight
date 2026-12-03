@@ -6,6 +6,7 @@ import type { WorkspaceContext } from '../../../../packages/core/foundation/comm
 import { ApplicationError, httpStatusForError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { DeviceEvaluationCommand } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { createDeviceExecutionAuthorizer } from './device-execution';
+import { createWorkTrigger } from '../http/work-trigger';
 
 const commandPath = /^\/v1\/projects\/([A-Za-z0-9_-]{1,128})\/clients\/([A-Za-z0-9_-]{1,128})\/commands$/;
 
@@ -48,7 +49,6 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
   const devices = new Map<string, ConnectedDevice>();
   const upgrades = new Set<Duplex>();
   const shutdown = new AbortController();
-  let forwarding: Promise<void> | undefined;
 
   function connected(device: ConnectedDevice) {
     return !shutdown.signal.aborted && devices.get(device.clientId) === device && device.socket.readyState === WebSocket.OPEN;
@@ -70,6 +70,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         return;
       }
       device.ready = true;
+      forwarding.wake();
     });
   }
 
@@ -123,15 +124,11 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     }
   }
 
-  const scanner = setInterval(() => {
-    if (forwarding || shutdown.signal.aborted) return;
+  const forwarding = createWorkTrigger(async () => {
     const ready = new Map([...devices].filter(([, device]) => device.ready && connected(device)));
-    if (ready.size === 0) return;
-    const requestId = randomUUID();
-    forwarding = sendReady(ready, requestId).catch(error => {
-      if (!shutdown.signal.aborted) onError?.(error, requestId);
-    }).finally(() => { forwarding = undefined; });
-  }, options.scanIntervalMs ?? 500).unref();
+    if (ready.size > 0) await sendReady(ready, randomUUID());
+  }, error => onError?.(error, randomUUID()));
+  const scanner = setInterval(forwarding.wake, options.scanIntervalMs ?? 10_000).unref();
 
   const heartbeat = setInterval(() => {
     for (const device of devices.values()) {
@@ -146,6 +143,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
 
   server.on('upgrade', upgrade);
   return {
+    wake: forwarding.wake,
     async close() {
       shutdown.abort();
       server.off('upgrade', upgrade);
@@ -154,7 +152,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       for (const socket of upgrades) socket.destroy();
       for (const device of devices.values()) device.socket.terminate();
       socketServer.close();
-      await forwarding;
+      await forwarding.close();
     },
   };
 }

@@ -31,7 +31,7 @@ async function fixture(t: TestContext, options: Omit<Parameters<typeof createDev
   assert.ok(address && typeof address !== 'string');
   const http = `http://127.0.0.1:${address.port}/v1/projects/default/clients/${clientId}/commands`;
   const ws = http.replace('http:', 'ws:');
-  return { http, ws };
+  return { http, ws, wake: hub.wake };
 }
 
 function connect(t: TestContext, url: string, credential?: string) {
@@ -148,4 +148,26 @@ test('checks concurrently ready devices in one discovery request', { timeout: 50
   assert.equal(firstFrame.command.messageId, 'command-' + clientId);
   assert.equal(secondFrame.command.messageId, 'command-' + secondClient);
   assert.deepEqual(batches.at(-1)?.sort(), [clientId, secondClient].sort());
+});
+
+test('READY and a later queue wake trigger delivery before the fallback scan', { timeout: 5000 }, async t => {
+  let visible = false;
+  let resolveScan!: () => void;
+  const scanned = new Promise<void>(resolve => { resolveScan = resolve; });
+  const app = await fixture(t, {
+    authorize: authenticate,
+    async readyClients() {
+      resolveScan();
+      return visible ? [clientId] : [];
+    },
+    async claim() { return command; },
+    scanIntervalMs: 60_000,
+  });
+  const socket = connect(t, app.ws, token);
+  await once(socket, 'open');
+  const delivery = ready(socket);
+  await Promise.race([scanned, delay(400, undefined).then(() => assert.fail("READY did not start a scan"))]);
+  visible = true;
+  app.wake();
+  assert.deepEqual(await delivery, { type: 'COMMAND', command });
 });

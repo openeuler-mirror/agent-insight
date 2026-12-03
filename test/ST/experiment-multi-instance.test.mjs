@@ -37,8 +37,8 @@ async function start(t, env) {
   process.stdout.on('data', data => { output = (output + data).slice(-5000); });
   process.stderr.on('data', data => { output = (output + data).slice(-5000); });
   const closed = new Promise(resolve => process.once('close', resolve));
-  t.after(async () => {
-    if (process.exitCode !== null) return;
+  async function stop() {
+    if (process.exitCode !== null || process.signalCode !== null) return;
     process.kill('SIGTERM');
     const cutoff = new AbortController();
     try {
@@ -49,11 +49,13 @@ async function start(t, env) {
     } finally {
       cutoff.abort();
     }
-  });
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (process.exitCode !== null) break;
+  }
+  t.after(stop);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (process.exitCode !== null || process.signalCode !== null) break;
     try {
-      if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output };
+      if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output, stop };
     } catch {
       // The process can still be binding its socket.
     }
@@ -829,7 +831,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const list = await ok(b, path, 200);
     const listRow = list.items.find(item => item.id === saved.id);
     assert.equal(listRow?.state, 'completed');
-    assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false });
+    assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false, watchMode: false });
     const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
     await store.connect();
     const seedIds = Array.from({ length: 101 }, () => randomUUID());
@@ -1274,12 +1276,15 @@ test('experiment execution and scores are reproducible across two platform insta
     const payload = await artifactStore.put(context, [Buffer.from(JSON.stringify(input))]);
     const command = { messageId: 'ws-delivery-' + seed, correlationId: input.runId, type: 'evaluation.execute', version: '1', payload };
     const enqueue = { method: 'POST', key: command.messageId, body: command };
+    const delivered = pushedCommand(firstConnection.socket, 6000);
+    void delivered.catch(() => {});
+    await delay(100);
     assert.deepEqual(await ok(a, commandsPath, 202, enqueue), { id: command.messageId });
     assert.deepEqual(await ok(b, commandsPath, 202, enqueue), { id: command.messageId });
     const receiptPath = devicePath + '/messages/' + command.messageId;
     assert.deepEqual(await ok(a, receiptPath, 200), { messageId: command.messageId, state: 'queued' });
 
-    const first = await pushedCommand(firstConnection.socket, 6000);
+    const first = await delivered;
     assert.deepEqual(first, { ...command, attempt: 1, input });
     const disconnected = once(firstConnection.socket, 'close');
     firstConnection.socket.terminate();
@@ -1287,7 +1292,7 @@ test('experiment execution and scores are reproducible across two platform insta
 
     const recovered = openDeviceSocket(t, a, commandsPath, deviceToken);
     assert.equal(await recovered.status, 101);
-    const replay = await pushedCommand(recovered.socket, 38_000);
+    const replay = await pushedCommand(recovered.socket, 44_000);
     assert.deepEqual(replay, { ...first, attempt: 2 });
 
     async function deviceWrite(origin, route, method, body) {
@@ -1621,5 +1626,90 @@ test('experiment execution and scores are reproducible across two platform insta
       }
       assert.fail('Configured Workbench runtime did not generate a scored result');
     }
+  });
+
+  await t.test('recovers a missed wake and resumes durable jobs when both API instances restart', async t => {
+    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    await store.connect();
+    t.after(() => store.end());
+    const archives = createFilesystemArtifactStore(env.OBS_ARTIFACT_DIRECTORY);
+    const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'wakeup-recovery' };
+    const receiptPath = base + '/observation/trace-batches/';
+    const spanId = 'ab'.repeat(8);
+    function trace() {
+      const traceId = randomUUID().replaceAll('-', '');
+      const start = BigInt(Date.now()) * 1_000_000n;
+      return { traceId, body: { resourceSpans: [{ scopeSpans: [{ spans: [{
+        traceId, spanId, name: 'Answer', startTimeUnixNano: String(start), endTimeUnixNano: String(start + 1_000_000n),
+        attributes: [{ key: 'role', value: { stringValue: 'assistant' } },
+          { key: 'content', value: { stringValue: 'Shipped' } }],
+      }] }] }] } };
+    }
+    async function writeWithoutWake({ body, traceId }, expiredLease = false) {
+      const bytes = Buffer.from(JSON.stringify(body));
+      const artifact = await archives.put(context, [bytes]);
+      const receiptId = randomUUID();
+      await store.query('BEGIN');
+      try {
+        await store.query(`INSERT INTO observation_batches
+          (receipt_id,project_id,principal_id,source,receipt_key,content_digest,artifact_ref,raw_bytes,lease_token,lease_until,attempts)
+          VALUES($1,'default','observation-api','otlp',$1,$2,$3,$4,$5,$6,$7)`,
+        [receiptId, artifact.digest.slice(7), JSON.stringify({ ...artifact, otlpWire: 'json' }), bytes.length,
+          expiredLease ? randomUUID() : null, expiredLease ? new Date(Date.now() - 1000) : null, expiredLease ? 1 : 0]);
+        await store.query("INSERT INTO observation_trace_batches(project_id,trace_id,receipt_id) VALUES('default',$1,$2)", [traceId, receiptId]);
+        await store.query('COMMIT');
+      } catch (error) {
+        await store.query('ROLLBACK');
+        throw error;
+      }
+      return receiptId;
+    }
+    async function indexed(origin, id, timeout) {
+      const deadline = Date.now() + timeout;
+      do {
+        const receipt = await ok(origin, receiptPath + id, 200);
+        if (receipt.state === 'indexed') return;
+        assert.notEqual(receipt.state, 'failed', JSON.stringify(receipt));
+        await delay(100);
+      } while (Date.now() < deadline);
+      assert.fail('Trace was not indexed before the deadline');
+    }
+
+    await store.query('LISTEN agent_insight_work');
+    const pendingNotification = once(store, 'notification', { signal: AbortSignal.timeout(5000) });
+    const accepted = await ok(a, base + '/observation/traces', 202, { method: 'POST', body: trace().body });
+    assert.equal((await pendingNotification)[0].payload, 'trace-index');
+    await indexed(b, accepted.receiptId, 5000);
+
+    const silentTrace = trace();
+    const silentReceipt = await writeWithoutWake(silentTrace);
+    await indexed(b, silentReceipt, 13_000);
+    const traceDetail = await ok(b, base + '/observation/traces/' + silentTrace.traceId, 200);
+    const draft = await ok(a, path, 201, { method: 'POST', key: 'queued-before-restart', body: {
+      name: 'Queued before restart', plan: { ...assets, mode: 'score_only', evidence: [{
+        caseId: 'order', traceId: silentTrace.traceId, revision: traceDetail.revision, spanId,
+      }] },
+    } });
+
+    await Promise.all([first.stop(), second.stop()]);
+    const unindexed = await writeWithoutWake(trace(), true);
+    const { rowCount } = await store.query(`UPDATE evaluation_experiments
+      SET state='queued',queued_at=clock_timestamp(),job_id=$1 WHERE experiment_id=$2 AND state='draft'`, [randomUUID(), draft.id]);
+    assert.equal(rowCount, 1);
+    const restarted = await start(t, { ...env, OBS_WORK_FALLBACK_MS: '60000' });
+    await indexed(restarted.origin, unindexed, 6000);
+    const { rows: [indexedBatch] } = await store.query('SELECT attempts FROM observation_batches WHERE receipt_id=$1', [unindexed]);
+    assert.equal(indexedBatch.attempts, 2, 'only one new attempt claims the expired Trace lease');
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const report = await ok(restarted.origin, path + '/' + draft.id + '/report', 200);
+      if (report.job?.state === 'completed') {
+        assert.equal(report.job.completedCases, 1);
+        assert.equal(report.results[0].score, 100);
+        return;
+      }
+      assert.notEqual(report.job?.state, 'failed', JSON.stringify(report));
+      await delay(100);
+    }
+    assert.fail('Startup did not claim the persisted ordinary experiment');
   });
 });

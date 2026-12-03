@@ -7,6 +7,7 @@ import { createMemoryCache } from './adapters/cache/memory';
 import { migratePostgres } from './adapters/transactional/postgresql/maintenance';
 import { createPostgresReadiness } from './adapters/transactional/postgresql/readiness';
 import { createPostgresWireRunner } from './adapters/transactional/postgresql/session';
+import { listenForPostgresWork } from './adapters/transactional/postgresql/work-notifications';
 import { createStorageRuntime } from './runtime';
 import { readSchemaPlan, type SchemaMigration } from './schema-plan';
 
@@ -39,7 +40,12 @@ const providers = {
       const runner = createPostgresWireRunner<WorkspaceContext>(connectionString, schema);
       const readiness = createPostgresReadiness(connectionString, schema);
       return {
-        store: { runner, check: readiness.check },
+        store: {
+          runner, check: readiness.check,
+          listenForWork(listener: Parameters<typeof listenForPostgresWork>[1]) {
+            return listenForPostgresWork(connectionString, listener);
+          },
+        },
         close: async () => { await Promise.all([runner.close(), readiness.close()]); },
       };
     },
