@@ -58,7 +58,7 @@ function pairwise(context: MetricContext, distance: (a: string[], b: string[]) =
 export const METRICS: MetricDefinition[] = [
   {
     name: 'OUTC', dimension: 'consistency', label: 'OUTC',
-    title: '答案稳定性', explain: '同一道题跑几次，是否每次都答对或每次都答错；越高越稳定', aggregate: true,
+    title: '答案一致性', explain: '同一道题跑几次，是否每次都答对或每次都答错；越高越稳定', aggregate: true,
     help: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
     compute(context) {
       const outcome = repeated(context, () => true)
@@ -81,7 +81,7 @@ export const METRICS: MetricDefinition[] = [
   },
   {
     name: 'RES', dimension: 'consistency', label: 'RES',
-    title: '用时稳定性', explain: '几次运行的用时差别小不小；越高越稳定', aggregate: true,
+    title: '用时一致性', explain: '几次运行的用时差别小不小；越高越稳定', aggregate: true,
     help: '耗时一致性：每题答题耗时的 exp(−CV)。',
     compute(context) {
       const timed = repeated(context, record => record.evidence?.agentSeconds != null)

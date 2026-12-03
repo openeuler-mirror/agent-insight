@@ -71,7 +71,7 @@ export type MetricDefinition = {
   name: string
   dimension: string
   label: string
-  /** 结果页显示的通俗名称，如"答案稳定性"。 */
+  /** 结果页显示的通俗名称，如"答案一致性"。 */
   title: string
   /** 一句话的通俗说明，结果页一直显示。 */
   explain: string

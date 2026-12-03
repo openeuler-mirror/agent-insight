@@ -114,11 +114,11 @@ test('the result panel shows every dimension; each item opens its own details', 
   const consistency = render('consistency')
   const consistencyDimension = summary.dimensions.find(dimension => dimension.key === 'consistency')
   assert.match(consistencyDimension?.explain ?? '', /同一道题不加扰动多跑几次/)
-  assert.match(consistencyDimension?.help ?? '', /先把工具使用和操作顺序取平均.*答案稳定性和用时稳定性一起取平均/)
+  assert.match(consistencyDimension?.help ?? '', /先把工具使用一致性和操作顺序一致性取平均.*答案一致性和用时一致性一起取平均/)
   assert.doesNotMatch(consistency, /一致性公式|C·AGG = M\(/)
   assert.match(consistency, /<button[^>]+aria-label="一致性怎么算"/)
   assert.doesNotMatch(consistency, /aria-label="(总体可靠性|鲁棒性)怎么算"/)
-  for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
+  for (const text of ['答案一致性', '工具使用一致性', '操作顺序一致性', '用时一致性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
   assert.match(consistency, /title="OUTC：/)
 
   // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
