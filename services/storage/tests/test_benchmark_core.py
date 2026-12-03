@@ -78,6 +78,17 @@ class BenchmarkCoreTests(unittest.TestCase):
             binding=con.execute('SELECT * FROM benchmark_experiment_bindings').fetchone();self.assertNotEqual(binding['public_release_id'],binding['private_release_id'])
             self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],1)
 
+    def test_same_config_create_rejects_a_changed_dataset_in_the_creation_transaction(self):
+        self.save_dataset()
+        with self.assertRaisesRegex(Conflict, 'Dataset version changed'):
+            self.invoke(
+                'create', dataset_id='bench', expected_dataset_content_hash='sha256:'+'0'*64,
+                experiment={'id':'bexp','name':'Same config'}, adapter={'key':'fixture'},
+                operation_key='same-config',
+            )
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],0)
+
     def start(self):
         self.create();return self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',executor_callback_origin='http://localhost:3000',operation_key='start',**({'frozen_evaluators':{key:{'id':key,'origin':'custom'} for key in self.supplemental_evaluators}} if getattr(self,'supplemental_evaluators',[]) else {}))
     def claim(self):

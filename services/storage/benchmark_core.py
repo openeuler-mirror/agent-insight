@@ -191,7 +191,10 @@ class BenchmarkStore:
         if changed.rowcount:self.iam._touch_policy(con,ws)
 
     def _create_tx(self,con,token,ws,scope,body):
-        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id']);private=self._private_dataset(con,head)
+        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id'])
+        if 'expected_dataset_content_hash' in body and body['expected_dataset_content_hash'] != 'sha256:'+head['content_hash']:
+            raise Conflict('Benchmark Dataset version changed')
+        private=self._private_dataset(con,head)
         value=copy.deepcopy(body.get('experiment'));selection=body.get('selection',{'mode':'all'});config=copy.deepcopy(body.get('run_config',{}));adapter=copy.deepcopy(body.get('adapter'))
         if not isinstance(value,dict) or not isinstance(adapter,dict) or adapter.get('key')!=head['adapter_key'] or not isinstance(config,dict):raise ValueError('Verified Benchmark Experiment configuration required')
         cases=private['cases'];chosen=selection.get('caseIds') if selection.get('mode')=='explicit' else [row['id'] for row in cases] if selection.get('mode')=='all' else None
