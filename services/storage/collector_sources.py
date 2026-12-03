@@ -134,6 +134,26 @@ def graph_state(sources,con,workspace,op):
     return 'prepared' if any(state=='prepared' for state in states) else 'accepted'
 
 
+def check_receipts(sources,con,workspace,trace,state,batches=None):
+    pending=state.get('pending')
+    if pending:
+        op=state.get('operations',{}).get(pending)
+        if not isinstance(op,dict):raise CollectorSourcePending('Collector source receipt is unavailable')
+        if op['stage']=='committed':
+            states=[]
+            if op.get('graph_ref'):
+                graph=graph_state(sources,con,workspace,op)
+                if graph=='failed':raise CollectorSourcePending('Collector graph publication failed')
+                states.append(graph)
+            for ref in op['batch_refs']:
+                row=batches.get(ref['batch_id']) if batches is not None else con.execute('SELECT state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id=?',(workspace,ref['batch_id'])).fetchone()
+                if (row is None or row['principal_id']!=state['actor_id'] or row['packet_hash']!=ref['packet_hash'] or json.loads(row['trace_ids_json'])!=[trace]
+                        or row['state'] not in {'accepted','prepared','indexed','failed'}):raise CollectorSourcePending('Collector snapshot receipt differs')
+                states.append(row['state'])
+            if 'failed' in states:raise CollectorSourcePending('Collector snapshot publication failed')
+            if any(value in {'accepted','prepared'} for value in states):raise CollectorIndexing('Collector snapshot is not fully indexed')
+
+
 def indexed_boundary(control,workspace,candidates,*,identities=None):
     selected=[candidate for candidate in candidates if candidate.get('source_namespace')==NAMESPACE]
     if not selected:return {}
@@ -150,23 +170,8 @@ def indexed_boundary(control,workspace,candidates,*,identities=None):
             identity={'route':dict(route),'owner':owner[0] if owner else None,'aliases':aliases}
             if (identities or {}).get(trace) is not None and identities[trace]!=identity:raise Conflict('Collector read identity changed')
             annotation=con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id=?',(workspace,trace)).fetchone()
-            state=_source_state(dict(route),annotation,owner[0] if owner else None);pending=state.get('pending')
-            if pending:
-                op=state.get('operations',{}).get(pending)
-                if not isinstance(op,dict):raise CollectorSourcePending('Collector source receipt is unavailable')
-                if op['stage']=='committed':
-                    states=[]
-                    if op.get('graph_ref'):
-                        graph=graph_state(sources,con,workspace,op)
-                        if graph=='failed':raise CollectorSourcePending('Collector graph publication failed')
-                        states.append(graph)
-                    for ref in op['batch_refs']:
-                        row=con.execute('SELECT state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id=?',(workspace,ref['batch_id'])).fetchone()
-                        if (row is None or row['principal_id']!=state['actor_id'] or row['packet_hash']!=ref['packet_hash'] or json.loads(row['trace_ids_json'])!=[trace]
-                                or row['state'] not in {'accepted','prepared','indexed','failed'}):raise CollectorSourcePending('Collector snapshot receipt differs')
-                        states.append(row['state'])
-                    if 'failed' in states:raise CollectorSourcePending('Collector snapshot publication failed')
-                    if any(value in {'accepted','prepared'} for value in states):raise CollectorIndexing('Collector snapshot is not fully indexed')
+            state=_source_state(dict(route),annotation,owner[0] if owner else None)
+            check_receipts(sources,con,workspace,trace,state)
             head=con.execute("SELECT revision,content_hash FROM obs_entity_heads WHERE workspace_id=? AND trace_id=? AND entity_kind='trace' AND entity_id=?",(workspace,trace,trace)).fetchone()
             result[trace]={'revision':str(head['revision']) if head else None,'hash':head['content_hash'] if head else None,'bucket':route['trace_bucket'],'identity':identity}
             if state.get('execution_retired') is True:result[trace]['retired']=True

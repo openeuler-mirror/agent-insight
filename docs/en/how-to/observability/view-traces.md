@@ -2,6 +2,8 @@
 
 > The Chinese documentation (`docs/zh/how-to/observability/view-traces.md`) is the authoritative source. This page is a condensed English mirror of the trace viewing and import workflows.
 
+Collector records retain their source namespace. Timestamp lists, statistics and common facets use batch reads with access, receipt and revision checks. Reservations without a published summary do not contribute to totals. Complex filters retain compatibility reads. To roll back, set `trace_list_optimization.enabled` to `false` in the Storage Core configuration and restart the application.
+
 ## Viewing traces
 
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
