@@ -27,6 +27,8 @@ changefreq: "monthly"
 
 执行客户端将 `executor.yaml` 中的 `mirrors.common` 配置传给下载工具。`pypiIndexUrl` 对应 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`，供 pip 和 uv 获取 Python 包；`uvReleaseBaseUrl` 对应 `UV_INSTALLER_GITHUB_BASE_URL`，供支持该设置的安装脚本获取 uv；`pythonInstallMirror` 对应 `UV_PYTHON_INSTALL_MIRROR`，供 uv 获取 CPython。
 
+如果执行机已经安装了所需版本的 Harbor，可以在启动执行客户端时设置 `AGENT_INSIGHT_BENCHMARK_RUNTIME` 为该 Python 虚拟环境的目录。客户端核对 CLI 与 Python 包版本后，在环境检查和任务执行中复用它。
+
 实验向导的执行并发控制单个实验同时运行的 Harbor Trial 数。每个 Trial 在客户端先运行 Agent 作答，再运行 Verifier 评分。不同 Case 的作答和评分可以同时进行。Storage Core 派发新 Case 前，会检查同一工作区内正在执行、已提交待评分等仍占用额度的 Case。`platform.local.yaml` 的 `benchmarks.scheduling.maxPendingEvaluations` 限制工作区总额度，默认 256。`benchmarks.scheduling.maxPendingEvaluationsPerUser` 限制单个用户在该工作区的额度，默认 128。达到上限时暂缓派发新 Case。
 
 Harbor 客户端上传 Trial 结果后，平台直接校验作答归档、换算 Verifier 给出的分数并保存证据。

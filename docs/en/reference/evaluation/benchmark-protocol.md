@@ -23,6 +23,8 @@ When a selected client needs preparation, clicking **Next** after configuring an
 
 The execution client maps three `mirrors.common` settings in `executor.yaml` to download tools. `pypiIndexUrl` sets `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` for Python packages. `uvReleaseBaseUrl` sets `UV_INSTALLER_GITHUB_BASE_URL` for compatible uv installers. `pythonInstallMirror` sets `UV_PYTHON_INSTALL_MIRROR` for CPython downloads.
 
+If the execution host already has the required Harbor version, set `AGENT_INSIGHT_BENCHMARK_RUNTIME` to that Python virtual environment’s directory when starting the client. The client verifies the CLI and Python package versions before reusing the environment for readiness checks and Trial execution.
+
 The experiment wizard sets how many Harbor Trials can run at the same time in one experiment. In each Trial, the client runs the Agent first and then runs the Verifier. Agent execution and verification can overlap across different cases. Before dispatching another case, Storage Core counts cases that still occupy dispatch capacity in the workspace, including cases in progress and cases submitted for evaluation. In `platform.local.yaml`, `benchmarks.scheduling.maxPendingEvaluations` caps the workspace total at 256 by default, and `benchmarks.scheduling.maxPendingEvaluationsPerUser` caps each user at 128 by default. Dispatch waits when either limit is reached.
 
 After a Harbor client uploads its Trial result, the platform validates the submission archive, converts the Verifier score, and stores the evidence directly.
