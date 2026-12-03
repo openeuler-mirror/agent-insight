@@ -231,13 +231,12 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
   );
   return (
     <section aria-label="可靠性" className="reliability-panel"
-      style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, padding: 16,
-        marginBottom: 14, display: 'grid', gap: 12 }}>
+      style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, marginBottom: 14 }}>
       <style>{SERIES_CSS}</style>
-      <h3 style={{ margin: 0, paddingBottom: 10, borderBottom: '1px solid var(--border)', fontSize: 14, fontWeight: 700 }}>
+      <h3 style={{ margin: 0, padding: '11px 16px', borderBottom: '1px solid var(--border)', fontSize: 12.5, fontWeight: 600 }}>
         可靠性
       </h3>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'stretch' }}>
+      <div style={{ padding: '12px 16px 16px', display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'stretch' }}>
         <div role="tablist" aria-label="可靠性指标" aria-orientation="vertical"
           style={{ flex: '0 1 280px', minWidth: 0, display: 'grid', gap: 4, alignContent: 'start' }}>
           <button type="button" role="tab" id="reliability-tab-overall" aria-selected={view === 'overall'} aria-controls="reliability-view-overall"
