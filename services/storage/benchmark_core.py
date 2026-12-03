@@ -1516,7 +1516,15 @@ class BenchmarkStore:
         jobs_by_id={job['job_id']:job for job in jobs}
         trial_reporting={}
         def artifacts(job):
-            return [{'id':a['artifact_id'],'name':a['name'],'kind':a['kind'],'mediaType':a['media_type'],'sha256':'sha256:'+a['content_hash'],'sizeBytes':a['size_bytes']} for a in con.execute('SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',(ws,job['job_id']))]
+            rows = con.execute(
+                'SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',
+                (ws, job['job_id']),
+            )
+            return [{
+                'id': artifact['artifact_id'], 'name': artifact['name'], 'kind': artifact['kind'],
+                'mediaType': artifact['media_type'], 'sha256': 'sha256:' + artifact['content_hash'],
+                'sizeBytes': artifact['size_bytes'], 'createdAt': _iso(artifact['created_at_ms']),
+            } for artifact in rows]
         def runtime(job,completion,diagnostic):
             attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,job['work_item_id'])).fetchone();error=completion.get('error');error=error if isinstance(error,dict) else {}
             return {'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms']),'startedAt':_iso(attempt['started_at_ms']) if attempt else None,'finishedAt':_iso(attempt['finished_at_ms']) if attempt and attempt['finished_at_ms'] is not None else None,'lastProgressAt':diagnostic.get('occurredAt'),'progressJson':_json(diagnostic) if diagnostic and owner else None,'failureCode':error.get('code') or completion.get('failureCode') or diagnostic.get('failureCode'),'failureMessage':(error.get('message') or completion.get('failureMessage') or diagnostic.get('failureMessage')) if owner else None}

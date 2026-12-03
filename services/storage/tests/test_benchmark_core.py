@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from services.storage.tests import test_datasets as fixture
 from services.storage.iam import Forbidden,Unauthorized
@@ -408,6 +409,10 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(snapshot['experiment']['benchmarkBinding']['expectedCaseCount'],1)
         run=snapshot['benchmark_runs'][0];self.assertEqual(run['status'],'evaluated');self.assertEqual(run['datasetCase']['externalCaseId'],'external');self.assertEqual(run['experimentCase']['results'][0]['score'],80)
         self.assertEqual(json.loads(run['evaluations'][0]['normalizedResultJson']),normalized)
+        artifact = run['artifacts'][0]
+        with self.control.read_transaction() as con:
+            created_at_ms = con.execute('SELECT created_at_ms FROM benchmark_artifacts WHERE artifact_id=?', (artifact['id'],)).fetchone()[0]
+        self.assertEqual(round(datetime.fromisoformat(artifact['createdAt']).timestamp() * 1000), created_at_ms)
         text=json.dumps(view);self.assertNotIn('PRIVATE GOLD',text);self.assertNotIn('bcap_',text);self.assertNotIn('private_release_id',text)
 
     def test_benchmark_publish_execution_slot_keeps_native_projection_empty_and_owner_scope(self):
