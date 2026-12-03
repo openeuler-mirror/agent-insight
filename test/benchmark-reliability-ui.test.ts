@@ -105,10 +105,12 @@ test('the result panel shows every dimension; each item opens its own details', 
   assert.doesNotMatch(html, /每题正常|扰动：|<select|筛选/)
   // 右边只渲染选中的一项，高度随内容变化；默认是总体可靠性。
   assert.equal((html.match(/role="tabpanel"/g) || []).length, 1)
-  assert.ok(html.includes('怎么算'), '总体可靠性说明计算方式')
+  assert.match(html, /<button[^>]+aria-label="总体可靠性怎么算"/)
+  assert.doesNotMatch(html, /怎么衡量总体可靠性|各占一份，取平均/)
   assert.ok(!html.includes('按条件明细'), '按条件明细不在默认视图')
 
   const consistency = render('consistency')
+  assert.doesNotMatch(consistency, /aria-label="总体可靠性怎么算"/)
   for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
   assert.match(consistency, /title="OUTC：/)
 

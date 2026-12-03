@@ -5,10 +5,12 @@
 // Harbor 可靠性评测结果区块：左边选、右边看。
 // - 左边：总体可靠性大数字，下面一根分段条——每个维度一段，每段最多占 1/n，按该维度得分填充，
 //   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度是可点击的行。结果页不展示正确率。
-// - 右边：所选项的详情——怎么算、各项指标（名称、得分、含义），鲁棒性附扰动定义与各扰动条件。
+// - 右边：总体可靠性的计算口径在问号里，各维度展示指标明细，鲁棒性附扰动定义与各扰动条件。
 //   左边已写的一句话说明和数据提示，右边不再重复。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
 import { useState } from 'react';
+import { CircleHelp } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
@@ -204,11 +206,14 @@ function PerturbationIntro() {
 }
 
 /** 右边详情的标题：名称和得分。一句话说明和数据提示已在左边，这里不重复；口径悬浮显示。 */
-function DetailHead({ label, value, help }: { label: string; value: number | null; help: string }) {
+function DetailHead({ label, value, help, children }: {
+  label: string; value: number | null; help?: string; children?: React.ReactNode;
+}) {
   return (
     <div title={help} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
       <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
       <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
+      {children}
     </div>
   );
 }
@@ -254,15 +259,26 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
           ))}
         </div>
         <div style={{ flex: '1 1 360px', minWidth: 0, borderLeft: '1px solid var(--border)', paddingLeft: 20 }}>
-          {panel('overall', <>
-            <DetailHead label="总体可靠性" value={summary.reliability.value} help={RELIABILITY_HELP} />
-            <div style={{ fontSize: 12.5, ...secondary, display: 'grid', gap: 6 }}>
-              <p style={{ margin: 0 }}>
-                怎么算：{scored.map(dimension => dimension.label).join(' 和 ')}各占一份，取平均。
-                左边的横条分成 {scored.length} 段，每段代表一个维度，填满多少就是该维度的得分，所以整根条填满的比例就是总体可靠性。
-              </p>
-            </div>
-          </>)}
+          {panel('overall', (
+            <DetailHead label="总体可靠性" value={summary.reliability.value}>
+              <Tooltip delayDuration={200} disableHoverableContent>
+                <TooltipTrigger asChild>
+                  <button type="button" aria-label="总体可靠性怎么算"
+                    className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                    <CircleHelp className="size-4" aria-hidden />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
+                  className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
+                  <p className="font-semibold">怎么衡量总体可靠性</p>
+                  {scored.map(dimension => (
+                    <p key={dimension.key}><strong>{dimension.label}</strong>　{dimension.explain}。</p>
+                  ))}
+                  <p>{RELIABILITY_HELP}</p>
+                </TooltipContent>
+              </Tooltip>
+            </DetailHead>
+          ))}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null} help={dimension.help} />
             {dimension.key === 'robustness' && <PerturbationIntro />}

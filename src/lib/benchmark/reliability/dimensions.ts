@@ -43,4 +43,4 @@ export const DIMENSIONS: DimensionDefinition[] = [
 ]
 
 export const RELIABILITY_EXPLAIN = '一致性和鲁棒性的平均分，越高越可靠'
-export const RELIABILITY_HELP = '总体可靠性 = 各维度分数（一致性、鲁棒性）的可用值平均；缺少的维度不补 0，只用有数据的维度计算。'
+export const RELIABILITY_HELP = '总体可靠性 = 一致性和鲁棒性分数的平均值。'
