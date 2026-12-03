@@ -152,7 +152,11 @@ test('the result panel shows every dimension; each item opens its own details', 
   const caseTable = detail.slice(detail.indexOf('<table'), detail.indexOf('</table>'))
   assert.match(caseTable, /isReliabilityExperiment && <th[^>]*>扰动方式<\/th>/)
   assert.doesNotMatch(caseTable, />\s*(条件|第几次|证据)\s*<\/th>|ReliabilityEvidenceBadge/)
-  assert.match(caseTable, /colSpan=\{isHarbor \? \(isReliabilityExperiment \? 8 : 7\)/)
+  assert.match(caseTable, /isReliabilityExperiment \? \(\s*<th[^>]*>结果<\/th>\s*\) : <>\s*<th[^>]*>综合得分/)
+  assert.match(caseTable, /isReliabilityExperiment \? \(\s*<td[^>]*><ReliabilityCaseResult benchmark=\{c\.benchmark\} \/><\/td>/)
+  assert.match(caseTable, /colSpan=\{isReliabilityExperiment \? 6 : isHarbor \? 7/)
+  assert.match(detail, /benchmark\?\.runStatus !== 'evaluated' \|\| benchmark\.evaluationStatus !== 'completed'/)
+  assert.match(detail, /correct \? '√' : '×'/)
   assert.doesNotMatch(detail, /ReliabilityFilter|reliabilityFilter/)
 })
 

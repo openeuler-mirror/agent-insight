@@ -221,6 +221,22 @@ function fmtScore(v: number | null): string {
   return typeof v === 'number' ? String(v) : '—';
 }
 
+/** 按 Harbor 的原始评分显示可靠性单次运行的对错。 */
+function ReliabilityCaseResult({ benchmark }: { benchmark: ExperimentDetail['cases'][number]['benchmark'] }) {
+  const reward = benchmark?.nativeMetrics?.reward;
+  if (benchmark?.runStatus !== 'evaluated' || benchmark.evaluationStatus !== 'completed'
+    || typeof reward !== 'number' || !Number.isFinite(reward)) return null;
+
+  const correct = reward === 1;
+  const label = correct ? '答对' : '答错';
+  return (
+    <span role="img" aria-label={label} title={label}
+      style={{ fontSize: 16, fontWeight: 700, color: correct ? 'var(--success)' : 'var(--error)' }}>
+      {correct ? '√' : '×'}
+    </span>
+  );
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -783,9 +799,13 @@ export function ExperimentDetail({
                         <th style={STICKY_TH}>{benchmarkMetricPresentation?.label || '主指标'}</th>
                       )}
                       </>}
-                      <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
-                      <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
-                      <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
+                      {isReliabilityExperiment ? (
+                        <th style={{ ...STICKY_TH, width: 72, textAlign: 'center' }}>结果</th>
+                      ) : <>
+                        <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
+                        <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
+                        <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
+                      </>}
                       <th style={{ ...STICKY_TH, width: 128, textAlign: 'center', right: 0, zIndex: 2, boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)' }}>操作</th>
                     </tr>
                   </thead>
@@ -900,19 +920,23 @@ export function ExperimentDetail({
                           </td>
                         )}
                         </>}
-                        <td style={{ ...TD, fontWeight: 700 }}>
-                          {fmtScore(c.scores.overall)}
-                          {c.scores.adjusted > 0 && (
-                            <span
-                              title={`${c.scores.adjusted} 项评估被人工修正，该分数按人工分算`}
-                              style={{ marginLeft: 4, fontSize: 10, fontWeight: 600, color: 'var(--warning)' }}
-                            >
-                              人工
-                            </span>
-                          )}
-                        </td>
-                        <td style={TD}>{fmtScore(c.scores.res)}</td>
-                        <td style={TD}>{fmtScore(c.scores.traj)}</td>
+                        {isReliabilityExperiment ? (
+                          <td style={{ ...TD, textAlign: 'center' }}><ReliabilityCaseResult benchmark={c.benchmark} /></td>
+                        ) : <>
+                          <td style={{ ...TD, fontWeight: 700 }}>
+                            {fmtScore(c.scores.overall)}
+                            {c.scores.adjusted > 0 && (
+                              <span
+                                title={`${c.scores.adjusted} 项评估被人工修正，该分数按人工分算`}
+                                style={{ marginLeft: 4, fontSize: 10, fontWeight: 600, color: 'var(--warning)' }}
+                              >
+                                人工
+                              </span>
+                            )}
+                          </td>
+                          <td style={TD}>{fmtScore(c.scores.res)}</td>
+                          <td style={TD}>{fmtScore(c.scores.traj)}</td>
+                        </>}
                         <td style={{
                           ...TD, width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
                           background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',
@@ -959,7 +983,7 @@ export function ExperimentDetail({
                     {pagedRows.length === 0 && (
                       <tr>
                         <td
-                          colSpan={isHarbor ? (isReliabilityExperiment ? 8 : 7) : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
+                          colSpan={isReliabilityExperiment ? 6 : isHarbor ? 7 : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
                           style={{ ...TD, textAlign: 'center', color: 'var(--foreground-muted)' }}
                         >
                           无有效 Case，暂无评测结果
