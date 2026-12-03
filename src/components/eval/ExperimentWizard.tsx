@@ -3447,10 +3447,7 @@ export function ExperimentWizard({
                         {column.label}
                       </th>
                     ))}
-                    {reliabilityPreviewSlots && <>
-                      <th style={STICKY_TH}>运行条件</th>
-                      <th style={STICKY_TH}>第几次</th>
-                    </>}
+                    {reliabilityPreviewSlots && <th style={STICKY_TH}>扰动方式</th>}
                     <th style={STICKY_TH}>参考契约</th>
                   </tr></thead>
                   <tbody>
@@ -3480,10 +3477,9 @@ export function ExperimentWizard({
                             </td>
                           );
                         })}
-                        {slot && <>
+                        {slot && (
                           <td style={TD}>{reliabilityConditionLabel(slot.condition, slot.repeat)}</td>
-                          <td style={TD}>{slot.repeat}</td>
-                        </>}
+                        )}
                         <td style={TD}><span style={{ ...CHIP, color: 'var(--success)', background: 'var(--success-subtle)' }}>已内置 · 内容隐藏</span></td>
                       </tr>
                     ))}
