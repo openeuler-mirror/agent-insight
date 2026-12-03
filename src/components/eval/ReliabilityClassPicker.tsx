@@ -3,7 +3,8 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, CircleHelp } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { reliabilityClassConditions } from '@/lib/benchmark/reliability-slots';
 
 export type ReliabilityCatalogView = {
@@ -14,7 +15,7 @@ export type ReliabilityCatalogView = {
   defaults: { baselineRepeats: number; perturbedRepeats: number };
 };
 
-/** "扰动"的白话定义：向导和结果页第一次出现"扰动"的地方都显示它。 */
+/** 实验设计页中「扰动类型」的悬浮说明。 */
 export const PERTURBATION_EXPLAIN =
   '扰动就是我们故意给 Agent 制造的小意外：在它调用工具时，让 API 执行异常（超时、报错、返回空白），或者把工具返回的结果换个样子，看它遇到意外还能不能把题做对。每跑一遍只制造 1 次意外，其余照常。';
 
@@ -154,9 +155,20 @@ export function ReliabilityClassPicker({ catalog, error, selected, onChange, sel
 
   return (
     <div className={box} aria-label="扰动类型">
-      <div>
-        <div className="text-sm font-semibold">扰动类型 <span className="font-normal text-foreground-muted">· 至少选一类</span></div>
-        <p className="mt-1 leading-relaxed text-foreground-muted">{PERTURBATION_EXPLAIN}</p>
+      <div className="flex items-center gap-1.5">
+        <span className="text-sm font-semibold">扰动类型</span>
+        <Tooltip delayDuration={200} disableHoverableContent>
+          <TooltipTrigger asChild>
+            <button type="button" aria-label="什么是扰动"
+              className="inline-flex size-5 cursor-help items-center justify-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <CircleHelp className="size-4" aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
+            className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
+            {PERTURBATION_EXPLAIN}
+          </TooltipContent>
+        </Tooltip>
       </div>
       {catalog.classes.map((item) => {
         const copy = CLASS_COPY[item.key];
