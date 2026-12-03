@@ -297,7 +297,7 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="本机 OpenCode 需要先准备沙箱挂载配置"))
 
-    def receive(self, with_evidence, exception=None, reward=1, hooks=None):
+    def receive(self, with_evidence, exception=None, reward=1, hooks=None, condition=None):
         request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",
                                      self.root / "outbox", reliability={"condition": "tool-timeout"})
         client_run = self.root / "client-run"
@@ -310,7 +310,10 @@ class ReliabilityCommandTest(unittest.TestCase):
             "finished_at": "2026-11-28T00:00:01", "agent_execution": {"finished_at": "2026-11-28T00:00:00"},
             "verifier_result": {"rewards": {"reward": reward}}, **({"exception_info": exception} if exception else {})}))
         if with_evidence:
-            (archive / "reliability" / "summary.json").write_text(json.dumps({"strict": True, "rules": [{"method": "x"}], "confidence": 0.8}))
+            summary = {"strict": True, "rules": [{"method": "x"}], "confidence": 0.8}
+            if condition is not None:
+                summary["condition"] = condition
+            (archive / "reliability" / "summary.json").write_text(json.dumps(summary))
         if hooks is not None:
             (archive / "reliability/hooks.jsonl").write_text("".join(json.dumps(event) + "\n" for event in hooks))
         (client_run / "run.json").write_text(json.dumps({**request, "trialId": "trial-1",
@@ -319,6 +322,10 @@ class ReliabilityCommandTest(unittest.TestCase):
 
     def test_receive_returns_the_evidence_without_rules(self):
         self.assertEqual(self.receive(with_evidence=True)["reliabilityEvidence"], {"strict": True})
+
+    def test_receive_rejects_evidence_for_a_different_condition(self):
+        with self.assertRaisesRegex(ValueError, "evidence differs from the dispatched condition"):
+            self.receive(with_evidence=True, condition="line-numbers")
 
     def test_graded_agent_timeout_is_received_as_a_scored_run(self):
         timeout = {"exception_type": "AgentTimeoutError", "exception_message": "Agent execution timed out",

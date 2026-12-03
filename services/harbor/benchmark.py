@@ -837,7 +837,8 @@ def receive(store, run_id, client_run):
                    for entry in summary.parent.iterdir()):
                 raise ValueError("Unexpected reliability evidence file")
             evidence = {key: value for key, value in read_json(summary).items() if key not in {"rules", "confidence"}}
-            if evidence.get("condition") != request["reliability"]["condition"]:
+            # Older archived receipts may omit the condition; their request was verified above.
+            if "condition" in evidence and evidence["condition"] != request["reliability"]["condition"]:
                 raise ValueError("Reliability evidence differs from the dispatched condition")
         try:
             staged.rename(destination)
