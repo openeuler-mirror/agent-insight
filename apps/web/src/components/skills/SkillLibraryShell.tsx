@@ -1,12 +1,10 @@
 import type { ReactNode } from 'react';
 import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
 
-export function SkillLibraryShell({ projectId, children }: { projectId: string; children: ReactNode }) {
+export function SkillLibraryShell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
-      <WorkspaceNavigation active="/skills" projectId={projectId} />
+    <main className="flex min-h-screen min-w-0 flex-col">
       <PageContainer variant="wide">{children}</PageContainer>
-    </div>
+    </main>
   );
 }

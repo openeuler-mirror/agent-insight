@@ -1,3 +1,4 @@
+import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -50,7 +51,7 @@ async function main() {
   const request = createDeviceRequest({
     url: required('DEVICE_CLIENT_URL'),
     token: required('DEVICE_CLIENT_TOKEN'),
-    projectId: required('DEVICE_CLIENT_PROJECT_ID'),
+    projectId: deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID),
   }, '/platform/reliability/clients');
   const clientId = required('DEVICE_CLIENT_ID');
   const directory = required('DEVICE_RAS_CONFIG_DIRECTORY');

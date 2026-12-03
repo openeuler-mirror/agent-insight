@@ -17,12 +17,14 @@ const optimization = createOptimizationClient();
 const observation = createObservationClient();
 const select = 'ml-2 ' + insightSelectClass;
 
-export function GrayscaleSetup({ projectId, onCreated }: { projectId: string; onCreated: (id: string) => void }) {
+export function GrayscaleSetup({ projectId, initialSkill, initialVersion, onCreated }: {
+  projectId: string; initialSkill?: string; initialVersion?: number; onCreated: (id: string) => void;
+}) {
   const { t } = useI18n();
   const mutation = useEvaluationMutation();
-  const [skill, setSkill] = useState('');
+  const [skill, setSkill] = useState(initialSkill ?? '');
   const [control, setControl] = useState('');
-  const [trial, setTrial] = useState('');
+  const [trial, setTrial] = useState(initialVersion === undefined ? '' : String(initialVersion));
   const [source, setSource] = useState<'dataset' | 'trace'>('dataset');
   const [datasetId, setDatasetId] = useState('');
   const [executionTarget, setExecutionTarget] = useState('');

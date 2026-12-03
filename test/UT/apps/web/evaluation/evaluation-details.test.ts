@@ -47,3 +47,37 @@ test('the case reader rejects an unselected case in a score-only experiment', as
   await assert.rejects(() => readExperimentCase('project', 'experiment', 'unselected', undefined, transport),
     /WEB_EXPERIMENT_CASE_NOT_FOUND/);
 });
+
+test('the case reader uses pinned Trace evidence when the experiment has no dataset', async () => {
+  const evidence = { caseId: 'a', traceId: 'pinned', revision: 'original', spanId: 'span-a', referenceOutput: 'answer' };
+  const result = { caseId: 'a', traceId: 'pinned' };
+  const transport: typeof fetch = async url => {
+    assert.match(String(url), /\/report$/);
+    return Response.json({
+      experiment: { plan: { mode: 'score_only', evidence: [evidence] } },
+      results: [{ caseId: 'b' }, result],
+    });
+  };
+
+  const detail = await readExperimentCase('project', 'experiment', 'a', undefined, transport);
+  assert.equal(detail.item.expectedOutput, 'answer');
+  assert.deepEqual(detail.selectedTrace, evidence);
+  assert.deepEqual(detail.results, [result]);
+  await assert.rejects(() => readExperimentCase('project', 'experiment', 'b', undefined, transport), /WEB_EXPERIMENT_CASE_NOT_FOUND/);
+});
+
+test('a paired case uses the server-generated pair even when the comparison has a dataset', async () => {
+  const evidence = { caseId: 'pair:a', traceId: 'trace-a', revision: 'r1', spanId: 'span-a',
+    comparisonCaseId: 'pair', comparisonSide: 'a' };
+  const plan = { mode: 'score_only', evidence: [evidence], dataset: { id: 'dataset', revision: '1', digest: 'sha256:1' },
+    comparison: { agentName: 'build', modelA: 'A', modelB: 'B' },
+    comparisonPairs: [{ id: 'pair', input: 'Question', status: 'paired', caseA: 'pair:a', caseB: 'pair:b' }] };
+  const transport: typeof fetch = async url => {
+    assert.match(String(url), /\/report$/);
+    return Response.json({ experiment: { plan }, results: [{ caseId: 'pair:a', score: 100 }] });
+  };
+  const detail = await readExperimentCase('project', 'experiment', 'pair:a', undefined, transport);
+  assert.equal(detail.item.input, 'Question');
+  assert.equal(detail.selectedTrace?.comparisonSide, 'a');
+  assert.equal(detail.results.length, 1);
+});

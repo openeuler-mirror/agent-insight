@@ -1,18 +1,27 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
-import { PageHeader } from '@/components/shell/PageContainer';
+import { useCallback, useState, type ReactNode } from 'react';
+import { PageContainer } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
-import { createEvaluationInsightsApi, type QualityReport, type QualityWindow, type TimeRange } from '@/lib/api/evaluation-insights';
+import { createEvaluationInsightsApi, type QualityReport, type QualityWindow } from '@/lib/api/evaluation-insights';
+import { qualityBucketRange } from '@/lib/quality-trend';
 import { formatMetric, InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
+import { QualityTrendChart } from './QualityTrendChart';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 
 const api = createEvaluationInsightsApi();
 const dimensionNames = (t: Translate) => ({ process: t('evaluation.qualityInsights.process'), cost: t('evaluation.qualityInsights.cost'), error: t('evaluation.qualityInsights.errors') });
 const severityNames = (t: Translate) => ({ high: t('evaluation.qualityInsights.high'), medium: t('evaluation.qualityInsights.medium'), low: t('evaluation.qualityInsights.low') });
-const bucketLengths = { hour: 3_600_000, day: 86_400_000, week: 604_800_000 };
+const sections = [
+  { id: 'verdict', title: 'qualitySummary' }, { id: 'analysis', title: 'qualityDimensions' },
+  { id: 'problems', title: 'issuesLabel' }, { id: 'cost', title: 'qualityTrends' },
+  { id: 'process', title: 'processDetails' }, { id: 'exec', title: 'executionDetails' },
+] as const;
+type QualitySection = typeof sections[number]['id'];
+type FoldableSection = Extract<QualitySection, 'cost' | 'process' | 'exec'>;
 
 function QualityExecutions({ projectId, agent, skill, from, to }: {
   projectId: string; agent: string; skill: string; from: string; to: string;
@@ -25,7 +34,6 @@ function QualityExecutions({ projectId, agent, skill, from, to }: {
   const data = result?.data;
   return (
     <section className="space-y-2">
-      <h2 className="font-semibold">{t('evaluation.qualityInsights.executionDetails')}</h2>
       <p className="text-xs text-foreground-muted">
         {t('evaluation.qualityInsights.to', { value1: new Date(from).toLocaleString(localeTag), value2: new Date(to).toLocaleString(localeTag) })}
       </p>
@@ -83,14 +91,14 @@ function QualitySummary({ report }: { report: QualityReport }) {
   };
   return (
     <>
-      <section className="rounded-md border border-border p-4">
+      <section id="verdict" className="scroll-mt-16 rounded-md border border-border p-4">
         <h2 className="font-semibold">{t('evaluation.qualityInsights.qualitySummary')}</h2>
         <p className="mt-2 text-sm">{t('evaluation.qualityInsights.overallScore')} <strong>{formatMetric(report.composite.score, undefined, localeTag)}</strong> {t('evaluation.qualityInsights.traces', { status: statuses[report.composite.status] ?? report.composite.status, n: report.meta.n })}</p>
         {report.composite.capped && report.composite.cappedReason && <p className="mt-1 text-sm text-foreground-muted">{report.composite.cappedReason}</p>}
         {report.meta.lowSample && <p className="mt-1 text-sm text-foreground-muted">{t('evaluation.qualityInsights.sampleSizeIsInsufficient')}</p>}
         {report.meta.truncated && <p className="mt-1 text-sm text-foreground-muted">{t('evaluation.qualityInsights.thisReportUsesASubsetOf')}</p>}
       </section>
-      <section>
+      <section id="analysis" className="scroll-mt-16">
         <h2 className="mb-2 font-semibold">{t('evaluation.qualityInsights.qualityDimensions')}</h2>
         <ul className="grid gap-3 md:grid-cols-3">
           {(['process', 'cost', 'error'] as const).map(key => {
@@ -122,7 +130,7 @@ function QualitySummary({ report }: { report: QualityReport }) {
           })}
         </ul>
       </section>
-      <section>
+      <section id="problems" className="scroll-mt-16">
         <h2 className="mb-2 font-semibold">{t('evaluation.qualityInsights.issues', { total: report.problemCounts.total })}</h2>
         {report.problems.length ? (
           <ul className="space-y-2">
@@ -141,34 +149,79 @@ function QualitySummary({ report }: { report: QualityReport }) {
   );
 }
 
+function QualityEvidenceSection({ id, title, expanded, onToggle, children }: {
+  id: FoldableSection;
+  title: string;
+  expanded: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return <section id={id} className="scroll-mt-16 rounded-xl border border-border bg-card">
+    <h2 className="text-sm font-semibold">
+      <button className="flex w-full items-center justify-between px-4 py-3 text-left" type="button"
+        aria-expanded={expanded} aria-controls={id + '-content'} onClick={onToggle}>
+        {title}<span className="text-xs text-primary">{t('evaluation.qualityInsights.' + (expanded ? 'collapse' : 'expand'))}</span>
+      </button>
+    </h2>
+    <div id={id + '-content'} hidden={!expanded}>{expanded && <div className="border-t border-border p-4">{children}</div>}</div>
+  </section>;
+}
+
 function QualityDetails({ projectId, agent, skill, report }: { projectId: string; agent: string; skill: string; report: QualityReport }) {
   const { t, localeTag } = useI18n();
   const [bucket, setBucket] = useState<string>();
-  const range: TimeRange = bucket ? {
-    from: new Date(Math.max(Date.parse(bucket), Date.parse(report.meta.from))).toISOString(),
-    to: new Date(Math.min(Date.parse(bucket) + bucketLengths[report.trend.granularity], Date.parse(report.meta.to))).toISOString(),
-  } : report.meta;
+  const [open, setOpen] = useState({ cost: false, process: false, exec: false });
+  const range = (bucket && qualityBucketRange(bucket, report.trend.granularity, report.meta)) || report.meta;
+  const process = report.dimensions.process;
+  function jump(id: QualitySection) {
+    if (id === 'cost' || id === 'process' || id === 'exec') setOpen(previous => ({ ...previous, [id]: true }));
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  }
+  function toggle(id: FoldableSection) {
+    setOpen(previous => ({ ...previous, [id]: !previous[id] }));
+  }
   return (
     <div className="space-y-5">
+      <nav aria-label={t('evaluation.qualityInsights.sections')} className="sticky top-0 z-20 flex flex-wrap gap-1.5 bg-background py-2">
+        {sections.map(({ id, title }) => <button key={id} type="button" className="ai-btn-s rounded-full" onClick={() => jump(id)}>
+          {t('evaluation.qualityInsights.' + title)}
+        </button>)}
+      </nav>
       <QualitySummary report={report} />
-      <section>
-        <h2 className="mb-2 font-semibold">{t('evaluation.qualityInsights.qualityTrends')}</h2>
-        {report.trend.buckets.length ? (
-          <ul className="space-y-2">
-            {report.trend.buckets.map(point => (
-              <li key={point.bucket_ts} className="flex flex-wrap items-center gap-2 text-sm">
-                <Button size="sm" variant={bucket === point.bucket_ts ? 'default' : 'outline'} aria-pressed={bucket === point.bucket_ts}
-                  onClick={() => setBucket(previous => previous === point.bucket_ts ? undefined : point.bucket_ts)}>
-                  {new Date(point.bucket_ts).toLocaleString(localeTag)}
-                </Button>
-                <span>{t('evaluation.qualityInsights.tracesScoreErrors', { traces: point.n_traces, value2: formatMetric(point.composite, undefined, localeTag), errorCount: point.errorCount, value4: point.lowConfidence ? t('evaluation.qualityInsights.insufficientSamples') : '' })}</span>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-sm text-foreground-muted">{t('evaluation.qualityInsights.noTrendDataYet')}</p>}
-      </section>
-      <QualityExecutions key={JSON.stringify([range.from, range.to])} projectId={projectId} agent={agent} skill={skill}
-        from={range.from} to={range.to} />
+      <QualityEvidenceSection id="cost" title={t('evaluation.qualityInsights.qualityTrends')}
+        expanded={open.cost} onToggle={() => toggle('cost')}>
+        <QualityTrendChart trend={report.trend} selected={bucket} onSelect={point => {
+          if (!point.n_traces || !qualityBucketRange(point.bucket_ts, report.trend.granularity, report.meta)) return;
+          setBucket(point.bucket_ts);
+          jump('exec');
+        }} />
+      </QualityEvidenceSection>
+      <QualityEvidenceSection id="process" title={t('evaluation.qualityInsights.processDetails')}
+        expanded={open.process} onToggle={() => toggle('process')}>
+        <p className="mb-3 text-xs text-foreground-muted">{t('evaluation.qualityInsights.coverageValidSamples', {
+          value1: formatMetric(process.coverage * 100, '%', localeTag), n: process.n,
+        })}</p>
+        {process.metrics?.length ? <ul className="space-y-3">
+          {process.metrics.map(metric => <li key={metric.key} className="space-y-1.5 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{metric.label}</span>
+              {metric.priority && <span className="rounded bg-background-secondary px-1.5 text-[10px] text-foreground-muted">{metric.priority}</span>}
+              <span className="ml-auto tabular-nums">{formatMetric(metric.score, undefined, localeTag)}</span>
+            </div>
+            {metric.score === null ? <p className="text-xs text-foreground-muted">{metric.naReason || '—'}</p>
+              : <progress className="h-1.5 w-full accent-primary" max={100} value={metric.score} aria-label={metric.label} />}
+          </li>)}
+        </ul> : <p className="text-sm text-foreground-muted">{t('evaluation.qualityInsights.noProcessDetails')}</p>}
+      </QualityEvidenceSection>
+      <QualityEvidenceSection id="exec" title={t('evaluation.qualityInsights.executionDetails')}
+        expanded={open.exec} onToggle={() => toggle('exec')}>
+        {bucket && <Button type="button" size="sm" variant="outline" className="mb-2" onClick={() => setBucket(undefined)}>
+          {t('evaluation.qualityInsights.clearTrendBucket')}
+        </Button>}
+        <QualityExecutions key={JSON.stringify([range.from, range.to])} projectId={projectId} agent={agent} skill={skill}
+          from={range.from} to={range.to} />
+      </QualityEvidenceSection>
     </div>
   );
 }
@@ -188,36 +241,38 @@ export function QualityInsights({ projectId }: { projectId: string }) {
   }, [projectId, agent, window, skill]);
   return (
     <>
-      <PageHeader title={t('evaluation.qualityInsights.qualityMonitoring')} actions={agent &&
+      <WorkspaceTopBar title={t('evaluation.qualityInsights.qualityMonitoring')} actions={agent &&
         <Button size="sm" variant="outline" onClick={() => setRefresh(value => value + 1)}>{t('evaluation.qualityInsights.refresh')}</Button>
       } />
-      <InsightReadState state={options} loading={t('evaluation.qualityInsights.loadingFilters')} />
-      {options?.data && (
-        <>
-          {options.data.agents.length ? (
-            <div className="mb-4 flex flex-wrap gap-3">
-              <label className="grid gap-1 text-sm">Agent
-                <select value={agent} onChange={event => setSelection(event.target.value)} className={insightSelectClass}>
-                  {options.data.agents.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-                </select>
-              </label>
-              <label className="grid gap-1 text-sm">{t('evaluation.qualityInsights.timeRange')}
-                <select value={window} onChange={event => setWindow(event.target.value as QualityWindow)} className={insightSelectClass}>
-                  <option value="1d">{t('evaluation.qualityInsights.lastHours')}</option><option value="1w">{t('evaluation.qualityInsights.lastDays')}</option><option value="1m">{t('evaluation.qualityInsights.lastDays2')}</option>
-                </select>
-              </label>
-              <label className="grid gap-1 text-sm">Skill
-                <select value={skill} onChange={event => setSkill(event.target.value)} className={insightSelectClass}>
-                  <option value="">{t('evaluation.qualityInsights.allSkills')}</option>
-                  {options.data.skills.map(item => <option key={item}>{item}</option>)}
-                </select>
-              </label>
-            </div>
-          ) : <p className="text-sm text-foreground-muted">{t('evaluation.qualityInsights.noAgentsAvailableForAnalysis')}</p>}
-          {agent && <QualityReportPanel key={JSON.stringify([agent, window, skill, refresh])}
-            readReport={readReport} projectId={projectId} agent={agent} skill={skill} />}
-        </>
-      )}
+      <PageContainer variant="wide">
+        <InsightReadState state={options} loading={t('evaluation.qualityInsights.loadingFilters')} />
+        {options?.data && (
+          <>
+            {options.data.agents.length ? (
+              <div className="mb-4 flex flex-wrap gap-3">
+                <label className="grid gap-1 text-sm">Agent
+                  <select value={agent} onChange={event => setSelection(event.target.value)} className={insightSelectClass}>
+                    {options.data.agents.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm">{t('evaluation.qualityInsights.timeRange')}
+                  <select value={window} onChange={event => setWindow(event.target.value as QualityWindow)} className={insightSelectClass}>
+                    <option value="1d">{t('evaluation.qualityInsights.lastHours')}</option><option value="1w">{t('evaluation.qualityInsights.lastDays')}</option><option value="1m">{t('evaluation.qualityInsights.lastDays2')}</option>
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm">Skill
+                  <select value={skill} onChange={event => setSkill(event.target.value)} className={insightSelectClass}>
+                    <option value="">{t('evaluation.qualityInsights.allSkills')}</option>
+                    {options.data.skills.map(item => <option key={item}>{item}</option>)}
+                  </select>
+                </label>
+              </div>
+            ) : <p className="text-sm text-foreground-muted">{t('evaluation.qualityInsights.noAgentsAvailableForAnalysis')}</p>}
+            {agent && <QualityReportPanel key={JSON.stringify([agent, window, skill, refresh])}
+              readReport={readReport} projectId={projectId} agent={agent} skill={skill} />}
+          </>
+        )}
+      </PageContainer>
     </>
   );
 }

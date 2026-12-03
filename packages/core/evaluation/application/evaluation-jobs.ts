@@ -224,7 +224,7 @@ export function createEvaluationJobs({ records, datasets, configs, evaluators, r
           const scored = await evaluateExperimentCase(worker, record.id, item, scorers, runtime);
           for (const result of scored) {
             if (result.status === 'scored') results.push({ caseId: result.caseId, evaluator: result.evaluator,
-              score: result.score, minimum: result.minimum, maximum: result.maximum });
+              score: result.score, minimum: result.minimum, maximum: result.maximum, ...(result.evidence && { evidence: result.evidence }) });
             else {
               const { response } = reporter.capture(requestError('EVALUATION_RESULT_UNSCORED', 'invalid-content', result.reason),
                 { requestId: worker.requestId, module: reportKind, jobId: record.id });

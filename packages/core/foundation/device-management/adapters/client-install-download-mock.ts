@@ -60,7 +60,6 @@ const assetNames = {
     'package.json', 'index.js', 'cordis.patch.yml', 'process-lock.mjs', 'dsh-context-source.mjs', 'dsh-context-details.mjs', 'replay-compat.mjs',
   ],
   'example-messages': 'example-messages.json',
-  'goal-plus.assets': ['goal-plus-collector.zip'],
   'hermes-plugin': 'hermes-plugin.py',
   'jiuwen-extension': 'extension.py',
   'llamaindex-collector': 'agent-insight-llamaindex.zip',
@@ -73,12 +72,13 @@ const assetNames = {
   'opencode-uploader': 'opencode-uploader.js',
   'pi-agent.assets': [
     'pi-agent-bundle.zip', 'package.json', 'pi-agent-insight.ts', 'pi-trace-core.cjs', 'self-check.cjs', 'uninstall.cjs',
-    'install.cjs', 'trace-transport.cjs', 'install-modules.cjs', 'pi-trace-helpers.cjs', 'collaboration-transport.cjs',
+    'install.cjs', 'trace-transport.cjs', 'install-modules.cjs', 'pi-trace-helpers.cjs',
   ],
   'qoder-desktop-vsix': 'agent-insight-qoder.vsix',
   'qoder-jetbrains-plugin': 'agent-insight-qoder-jetbrains.zip',
   'qwencode-collector': ['configure.mjs', 'install.mjs'],
   'qwenpaw-collector': 'agent-insight-qwenpaw.zip',
+  'xiaoo-collector': 'xiaoo-collector.py',
   trae: 'agent-insight-trae-collector.vsix',
   'workbuddy-collector': [
     'workbuddy_setup.mjs', 'collector.mjs', 'session-registry.mjs', 'mapper.cjs', 'sdk-log.cjs', 'trace-transport.cjs',

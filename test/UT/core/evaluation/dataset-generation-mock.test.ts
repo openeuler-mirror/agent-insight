@@ -16,7 +16,7 @@ test('trace generation deduplicates source data, publishes a readable dataset an
   });
   const unreachable = async () => { throw new Error('unexpected base mutation'); };
   const datasets: DatasetService = {
-    async list() { return { items: [] }; }, get: unreachable, create: unreachable, replace: unreachable, remove: unreachable,
+    async list() { return { items: [] }; }, get: unreachable, create: unreachable, replace: unreachable, replaceGeneratedMetadata: unreachable, remove: unreachable,
   };
   const mock = createDatasetGenerationMock({
     datasets, now: () => now,

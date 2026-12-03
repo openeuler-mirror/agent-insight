@@ -1,7 +1,6 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import { SkillHistory } from '@/components/optimization/SkillHistory';
-import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -9,13 +8,13 @@ export async function generateMetadata() {
   return { title: t('web.pages.skillHistory') + ' · Agent Insight' };
 }
 
-export default async function SkillHistoryPage({ searchParams }: { searchParams: Promise<{ name?: string }> }) {
-  const { name } = await searchParams;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
-  return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      <WorkspaceNavigation active="/skill-history" projectId={projectId} />
-      <main className="min-w-0 flex-1"><PageContainer><SkillHistory projectId={projectId} initialName={typeof name === 'string' ? name : ''} /></PageContainer></main>
-    </div>
-  );
+export default async function SkillHistoryPage({ searchParams }: {
+  searchParams: Promise<{ name?: string; executionId?: string; taskId?: string }>;
+}) {
+  const { name, executionId, taskId } = await searchParams;
+  const locate = typeof executionId === 'string' && executionId.trim() ? { executionId: executionId.trim() }
+    : typeof taskId === 'string' && taskId.trim() ? { taskId: taskId.trim() } : undefined;
+  const projectId = getDeploymentProjectId();
+  return <main className="min-w-0 flex-1"><SkillHistory key={JSON.stringify([projectId, name, locate])}
+    projectId={projectId} initialName={typeof name === 'string' ? name : ''} initialExecution={locate} /></main>;
 }

@@ -1,6 +1,6 @@
 import type { CallContext } from '../../common/context/call-context';
 import type {
-  Delivery, DeviceCommandAck, DeviceCommandDeliveryService, DeviceCommandResult, DeviceCommandService,
+  Delivery, DeviceCommandAck, DeviceCommandKind, DeviceCommandDeliveryService, DeviceCommandResult, DeviceCommandService,
 } from '../device-command-service';
 import { commandError } from '../device-command-errors';
 import { normalizeCommand, validateIdentifier } from './delivery-state-rules';
@@ -9,7 +9,7 @@ import type { NewCommand, StoredDelivery } from './delivery-state-rules';
 export interface DeviceCommandRecords {
   enqueue(context: CallContext, clientId: string, input: NewCommand): Promise<string>;
   read(context: CallContext, clientId: string, messageId: string): Promise<StoredDelivery | undefined>;
-  claim(context: CallContext, clientId: string, leaseMs: number): Promise<StoredDelivery | undefined>;
+  claim(context: CallContext, clientId: string, leaseMs: number, kind?: DeviceCommandKind): Promise<StoredDelivery | undefined>;
   acknowledge(context: CallContext, clientId: string, messageId: string, ack: DeviceCommandAck): Promise<StoredDelivery>;
   complete(context: CallContext, clientId: string, messageId: string, result: DeviceCommandResult): Promise<StoredDelivery>;
 }
@@ -55,9 +55,9 @@ export function createDeviceCommands(
       await check(context, clientId, 'read', messageId);
       return receipt(requireDelivery(await records.read(context, clientId, messageId)));
     },
-    async claimNext(context, clientId) {
+    async claimNext(context, clientId, kind) {
       await check(context, clientId, 'deliver');
-      const claimed = await records.claim(context, clientId, leaseMs);
+      const claimed = await records.claim(context, clientId, leaseMs, kind);
       return claimed ? { ...claimed.envelope, attempt: claimed.attempt } : null;
     },
     async getCommand(context, clientId, messageId) {

@@ -85,6 +85,21 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     assert.equal(stored.messages.length, 4);
     assert.deepEqual(stored.messages.map(message => message.role), ['user', 'assistant', 'user', 'assistant']);
     assert.equal(stored.messages[1].content, parts.join(''));
+    assert.deepEqual(stored.messages[0].spanIds, [spanId]);
+
+    assert.equal((await post('sessions', { executionId, action: 'new' })).status, 400);
+    const created = await history.createSession(projectId, executionId, 'new-tab');
+    assert.notEqual(created.id, session.id);
+    assert.equal((await history.createSession(projectId, executionId, 'new-tab')).id, created.id);
+    const latest = await history.session(projectId, executionId, undefined, { includeHistory: true });
+    assert.equal(latest.session?.id, created.id);
+    assert.deepEqual(latest.messages, []);
+    assert.deepEqual(latest.sessions?.map(item => item.id), [created.id, session.id]);
+    await conversation.ask(projectId, { ...question, sessionId: created.id, message: 'Independent second conversation' }, 'ask', () => {});
+    const historical = await history.session(projectId, executionId, undefined, { sessionId: session.id });
+    assert.deepEqual(historical.messages, stored.messages);
+    assert.equal((await history.session(projectId, executionId)).session?.id, session.id);
+    assert.equal((await history.session(projectId, executionId, undefined, { sessionId: created.id })).messages[0].content, 'Independent second conversation');
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

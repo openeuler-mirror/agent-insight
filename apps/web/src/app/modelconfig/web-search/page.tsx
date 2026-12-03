@@ -1,5 +1,6 @@
-import { WebSearchSettings } from '@/components/platform/ModelConfiguration';
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { WebSearchSettings } from '@/components/platform/WebSearchSettings';
 
 export default function WebSearchConfigPage() {
-  return <WebSearchSettings projectId={process.env.OBS_PROJECT_ID ?? 'acceptance'} />;
+  return <WebSearchSettings projectId={getDeploymentProjectId()} />;
 }

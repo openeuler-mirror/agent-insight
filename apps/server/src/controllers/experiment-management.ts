@@ -1,22 +1,29 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
+import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
 import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/experiment-input';
 import type { ExperimentManagementReader } from '../../../../packages/core/evaluation/experiment-management-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationPage, readEvaluationRequest } from './evaluation-requests';
 import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
 import type { ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
+import type { ExperimentWatchService } from '../../../../packages/core/evaluation/experiment-watch-service';
 
 export function createExperimentManagementController(
   reader: ExperimentManagementReader, authorize: ProjectRequest, feedback?: Pick<ExperimentFeedbackService, 'withScoreAdjustments'>,
-  changes?: { rename: ExperimentService['rename']; maxBytes: number },
+  changes?: { rename: ExperimentService['rename']; stopWatch?: ExperimentWatchService['stop']; maxBytes: number },
 ) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/experiments\/([^/]+)$/.exec(url.pathname);
     if (!match || !isOrdinaryExperimentId(match[2]) || req.method !== 'GET' && !(req.method === 'PATCH' && changes)) return false;
     const context = await authorize(req, match[1], requestId);
     if (req.method === 'PATCH' && changes) {
-      const { name } = requestObject(await readEvaluationRequest(req, changes.maxBytes), ['name']);
+      const payload = requestObject(await readEvaluationRequest(req, changes.maxBytes), ['name', 'watchMode']);
+      if ('watchMode' in payload) {
+        if (payload.watchMode !== false || 'name' in payload || !changes.stopWatch) throw invalidEvaluationRequest();
+        json(res, 200, await changes.stopWatch(context, match[2]));
+        return true;
+      }
+      const { name } = payload;
       const result = await changes.rename(context, match[2], requestText(name, 100));
       json(res, 200, { name: result.name });
       return true;

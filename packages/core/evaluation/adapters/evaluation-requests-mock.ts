@@ -4,7 +4,7 @@ import type { ObservationTraceDetail } from '../../observation/trace-service';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
 import type { DatasetService } from '../dataset-service';
-import { createTraceBackflow } from '../application/trace-backflow';
+import { createTraceBackflow, type SelectBackflowExecutionTrace } from '../application/trace-backflow';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus,
   EvaluationPageQuery, EvaluationRequestService, TraceSource,
@@ -29,6 +29,7 @@ interface Owner {
 interface Dependencies {
   readonly readTrace: (context: WorkspaceContext, id: string) => Promise<ObservationTraceDetail>;
   readonly datasets: DatasetService;
+  readonly selectExecutionTrace?: SelectBackflowExecutionTrace;
   readonly now?: () => number;
 }
 
@@ -42,7 +43,7 @@ function resultPage<T>(items: readonly T[], page: EvaluationPageQuery) {
     ...(offset + page.limit < items.length && { nextCursor: String(offset + page.limit) }) };
 }
 
-export function createEvaluationRequestMock({ readTrace, datasets, now = Date.now }: Dependencies): EvaluationRequestService {
+export function createEvaluationRequestMock({ readTrace, datasets, selectExecutionTrace, now = Date.now }: Dependencies): EvaluationRequestService {
   const owners = new Map<string, Owner>();
   function owner(context: CallContext) {
     const key = JSON.stringify([context.projectId, context.principalId]);
@@ -82,7 +83,7 @@ export function createEvaluationRequestMock({ readTrace, datasets, now = Date.no
     return trace;
   }
 
-  const backflow = createTraceBackflow(readTrace, datasets);
+  const backflow = createTraceBackflow(readTrace, datasets, undefined, selectExecutionTrace);
 
   function readJob(context: CallContext, id: string) {
     const job = owner(context).jobs.get(id);

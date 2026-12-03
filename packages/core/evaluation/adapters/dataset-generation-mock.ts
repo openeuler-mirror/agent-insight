@@ -2,13 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationService, ObservationTraceSummary } from '../../observation/trace-service';
+import { validateDatasetMetadata } from '../dataset-input';
 import { requestError } from '../evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
 import type { DatasetDeletion, DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../dataset-generation-service';
 import type { DatasetCase, DatasetService, DatasetVersion } from '../dataset-service';
 
 interface GenerationRow {
-  readonly dataset: DatasetVersion;
+  dataset: DatasetVersion;
+  readonly priorVersions: Map<string, DatasetVersion>;
   readonly config: TraceDatasetGenerationConfig;
   readonly jobId: string;
   readonly createdAt: number;
@@ -35,6 +37,7 @@ export function createDatasetGenerationMock({
   const owners = new Map<string, Map<string, GenerationRow>>();
   const allIds = new Set<string>();
   const deletions = new Map<string, { owner: string; readyAt: number }>();
+  const metadataOperations = new Map<string, { fingerprint: string; version: DatasetVersion }>();
   const pending = new Map<string, { fingerprint: string; task: Promise<{ datasetId: string; jobId: string }> }>();
   const ownerKey = (context: WorkspaceContext) => JSON.stringify([context.workspaceId, context.projectId, context.principalId]);
   function rows(context: WorkspaceContext) {
@@ -123,7 +126,7 @@ export function createDatasetGenerationMock({
       { requestId: context.requestId, module: 'evaluation', jobId }).response;
     const error = cases.length ? null : { code, message, requestId: context.requestId, errorId: failure?.error_id ?? randomUUID() };
     allIds.add(datasetId);
-    rows(context).set(datasetId, { dataset, config, jobId, createdAt: now(), summary, error, hiddenSummary: false });
+    rows(context).set(datasetId, { dataset, priorVersions: new Map(), config, jobId, createdAt: now(), summary, error, hiddenSummary: false });
     return { datasetId, jobId };
   }
 
@@ -140,9 +143,11 @@ export function createDatasetGenerationMock({
     async get(context, id, revision) {
       if (!allIds.has(id)) return datasets.get(context, id, revision);
       const item = row(context, id);
-      if (item.deletionId || revision && revision !== '1') throw notFound();
+      if (item.deletionId) throw notFound();
       if (status(item).status !== 'published') throw conflict();
-      return structuredClone(item.dataset);
+      const selected = revision && revision !== item.dataset.revision ? item.priorVersions.get(revision) : item.dataset;
+      if (!selected) throw notFound();
+      return structuredClone(selected);
     },
     async list(context, { cursor, limit }) {
       const base = await datasets.list(context, { cursor, limit });
@@ -151,6 +156,30 @@ export function createDatasetGenerationMock({
       const combined = [...base.items, ...generated].sort((a, b) => a.id.localeCompare(b.id));
       const items = combined.slice(0, limit);
       return { items, ...(combined.length > limit || base.nextCursor ? { nextCursor: items.at(-1)?.id } : {}) };
+    },
+    async replaceGeneratedMetadata(context, id, revision, value, key) {
+      if (!allIds.has(id)) return datasets.replaceGeneratedMetadata(context, id, revision, value, key);
+      const metadata = validateDatasetMetadata(value);
+      const item = row(context, id);
+      if (status(item).status !== 'published') throw conflict();
+      const operation = JSON.stringify([ownerKey(context), key]);
+      const fingerprint = JSON.stringify([id, revision, metadata]);
+      const previous = metadataOperations.get(operation);
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) throw requestError('DATASET_OPERATION_CONFLICT', 'conflict', '该操作编号已用于其他评测集请求。');
+        return structuredClone(previous.version);
+      }
+      const current = item.dataset;
+      if (current.revision !== revision) {
+        throw requestError('DATASET_REVISION_CONFLICT', 'conflict', '评测集已更新，请重新加载后再编辑。');
+      }
+      const description = metadata.description ?? current.description;
+      const saved = { ...current, revision: String(BigInt(revision) + 1n), name: metadata.name, description, updatedAt: new Date(now()).toISOString(),
+        digest: 'sha256:' + createHash('sha256').update(JSON.stringify([current.digest, metadata.name, description])).digest('hex') };
+      item.priorVersions.set(revision, current);
+      item.dataset = saved;
+      metadataOperations.set(operation, { fingerprint, version: saved });
+      return structuredClone(saved);
     },
     async replace(context, id, revision, doc, key) {
       if (allIds.has(id)) throw requestError('DATASET_GENERATION_READ_ONLY', 'conflict', '生成的模拟评测集仅供读取。');

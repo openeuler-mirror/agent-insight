@@ -17,8 +17,12 @@ export function readSessionCookie(req: IncomingMessage, name: string) {
   }
 }
 
+export function bearerOf(req: IncomingMessage) {
+  return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? '')?.[1];
+}
+
 function tokenOf(req: IncomingMessage) {
-  if (req.headers.authorization !== undefined) return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1];
+  if (req.headers.authorization !== undefined) return bearerOf(req);
   return readSessionCookie(req, 'obs_session') ?? readSessionCookie(req, 'ai_account_session');
 }
 
@@ -35,6 +39,8 @@ export function createProjectAccess(access: AccessService) {
 }
 
 export type ProjectRequest = ReturnType<typeof createProjectAccess>;
+export type CaptureProjectRequest = (...input: Parameters<ProjectRequest>) =>
+  Promise<Awaited<ReturnType<ProjectRequest>> & { captureUsername?: string }>;
 
 export async function readJsonPayload(req: IncomingMessage, maxBytes: number, errors: {
   unsupportedMedia: () => Error;

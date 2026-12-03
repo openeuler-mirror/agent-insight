@@ -3,11 +3,15 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type { ObservationTraceDetail } from '../../observation/trace-service';
-import type { DiagnosisConversation, DiagnosisQuestion, ScopedDiagnosisService } from '../diagnosis-service';
+import type { DiagnosisConversation, DiagnosisQuestion, DiagnosisSession, ScopedDiagnosisService } from '../diagnosis-service';
 import { diagnosisError } from '../diagnosis-input';
 
 type Turn = { fingerprint: string; token?: string; expiresAt?: number; answer?: string };
-export type TraceConversationState = DiagnosisConversation & { turns: Record<string, Turn> };
+type SessionRegistration = { readonly session: DiagnosisSession; readonly request: string };
+export type TraceConversationState = Omit<DiagnosisConversation, 'sessions'> & {
+  turns: Record<string, Turn>;
+  registered?: readonly SessionRegistration[];
+};
 
 export function emptyTraceConversation(): TraceConversationState {
   return { session: null, messages: [], turns: {} };
@@ -48,41 +52,68 @@ function executionPrompt(trace: ObservationTraceDetail, question: DiagnosisQuest
 export function createTraceConversation(options: {
   matchesExecutionId(id: string): boolean;
   readExecution(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail | undefined>;
-  journal(id: string): SettingDocument<TraceConversationState>;
+  journal(id: string, sessionId?: string): SettingDocument<TraceConversationState>;
   complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
-}): Pick<ScopedDiagnosisService, 'matchesExecutionId' | 'getConversation' | 'ensureSession' | 'ask'> {
+}): Pick<ScopedDiagnosisService, 'matchesExecutionId' | 'getConversation' | 'ensureSession' | 'createSession' | 'ask'> {
   async function readTrace(context: WorkspaceContext, id: string) {
     const trace = await options.readExecution(context, id);
     if (!trace) throw diagnosisError('DIAGNOSIS_EXECUTION_NOT_FOUND', 'not-found', 'The recorded execution was not found.');
     return trace;
   }
-  function ensure(current: TraceConversationState, executionId: string) {
-    if (current.session) return current;
+  function newSession(executionId: string): DiagnosisSession {
     const createdAt = new Date().toISOString();
-    return { ...current, session: { id: 'diag-session-' + randomUUID(), executionId, createdAt, updatedAt: createdAt } };
+    return { id: 'diag-session-' + randomUUID(), executionId, createdAt, updatedAt: createdAt };
+  }
+
+  function registration(state: TraceConversationState, sessionId?: string): SessionRegistration | undefined {
+    if (sessionId === undefined || state.session?.id === sessionId) return;
+    const registered = state.registered?.find(item => item.session.id === sessionId);
+    if (!registered) throw sessionMissing();
+    return registered;
   }
 
   return {
     matchesExecutionId: options.matchesExecutionId,
-    async getConversation(context, id) {
+    async getConversation(context, id, selection) {
       await readTrace(context, id);
-      const { session, messages } = await options.journal(id).read(context);
-      return { session, messages };
+      const state = await options.journal(id).read(context);
+      const requested = selection?.sessionId ?? (selection?.includeHistory ? state.registered?.at(-1)?.session.id : undefined);
+      const selected = registration(state, requested);
+      const conversation = selected ? await options.journal(id, selected.session.id).read(context) : state;
+      return {
+        session: conversation.session ?? selected?.session ?? null,
+        messages: conversation.messages,
+        ...(selection?.includeHistory && { sessions: [
+          ...(state.registered ?? []).map(item => item.session).reverse(), ...(state.session ? [state.session] : []),
+        ] }),
+      };
     },
     async ensureSession(context, id) {
       await readTrace(context, id);
-      const result = await options.journal(id).update(context, current => ensure(current, id));
+      const result = await options.journal(id).update(context, current => current.session ? current : { ...current, session: newSession(id) });
       return result.session!;
+    },
+    async createSession(context, id, key) {
+      await readTrace(context, id);
+      const request = operationDigest(key);
+      const result = await options.journal(id).update(context, current => {
+        if (current.registered?.some(item => item.request === request)) return current;
+        return { ...current, registered: [...current.registered ?? [], { session: newSession(id), request }] };
+      });
+      return result.registered!.find(item => item.request === request)!.session;
     },
     async ask(context, command, key) {
       const trace = await readTrace(context, command.executionId);
       const spans = selectEvidence(trace, command);
-      const journal = options.journal(command.executionId);
+      const primary = options.journal(command.executionId);
+      const selected = command.sessionId === undefined ? undefined : registration(await primary.read(context), command.sessionId);
+      const journal = selected ? options.journal(command.executionId, selected.session.id) : primary;
       const lookup = operationDigest(key);
       const fingerprint = operationDigest([command.sessionId, command.message, [...command.spanIds ?? []].sort()]);
       const token = randomUUID();
       const state = await journal.update(context, current => {
-        if (command.sessionId && command.sessionId !== current.session?.id) throw sessionMissing();
+        const session = current.session ?? selected?.session;
+        if (command.sessionId && command.sessionId !== session?.id) throw sessionMissing();
         const past = current.turns[lookup];
         if (past && past.fingerprint !== fingerprint) {
           throw diagnosisError('DIAGNOSIS_IDEMPOTENCY_CONFLICT', 'conflict', 'This request key was already used for a different question.');
@@ -94,7 +125,7 @@ export function createTraceConversation(options: {
         if (completed.length >= 64) {
           throw diagnosisError('DIAGNOSIS_SESSION_LIMIT', 'conflict', 'The diagnosis conversation has reached its question limit.');
         }
-        const started = ensure(current, command.executionId);
+        const started = session ? { ...current, session } : { ...current, session: newSession(command.executionId) };
         const retryable = entries.filter(([id, turn]) => id !== lookup && turn.answer === undefined).slice(-31);
         return { ...started, turns: { ...Object.fromEntries([...completed, ...retryable]),
           [lookup]: { fingerprint, token, expiresAt: Date.now() + 150_000 } } };
@@ -114,7 +145,8 @@ export function createTraceConversation(options: {
           const createdAt = new Date().toISOString();
           return { ...current, session: { ...current.session, updatedAt: createdAt },
             turns: { ...current.turns, [lookup]: { fingerprint, answer: output } },
-            messages: [...current.messages, { id: randomUUID(), role: 'user', content: command.message, createdAt },
+            messages: [...current.messages, { id: randomUUID(), role: 'user', content: command.message, createdAt,
+              ...(command.spanIds?.length && { spanIds: [...command.spanIds] }) },
               { id: randomUUID(), role: 'assistant', content: output, createdAt }],
           };
         });

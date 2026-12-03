@@ -109,3 +109,12 @@ export function parseModelPrices(input: unknown): ModelPrice[] {
     };
   });
 }
+
+export function registryBaseUrl(value?: string): string | undefined {
+  if (!value || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && !url.search && !url.hash) {
+    return url.toString();
+  }
+  return undefined;
+}

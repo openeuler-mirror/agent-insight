@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
-import { createPlatformClientsApi, type DeviceStatus, type PlatformClient } from '@/lib/api/platform-clients';
+import { createPlatformClientsApi, type DeviceStatus } from '@/lib/api/platform-clients';
 
 import { ClientRasConfiguration } from './ClientRasConfiguration';
 
@@ -21,11 +21,11 @@ export function ClientInventory() {
   const [keyword, setKeyword] = useState('');
   const [query, setQuery] = useState<{ keyword: string; status?: DeviceStatus; page: number }>({ keyword: '', page: 1 });
   const [refresh, setRefresh] = useState(0);
-  const [selected, setSelected] = useState<PlatformClient>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const [closedDeviceId, setClosedDeviceId] = useState<string>();
   const [result, setResult] = useState<Result>();
   useEffect(() => {
     const request = new AbortController();
-    setResult(undefined);
     api.list({ ...query, pageSize }, request.signal).then(
       items => { if (!request.signal.aborted) setResult({ items }); },
       error => { if (!request.signal.aborted) setResult({ error }); },
@@ -33,78 +33,94 @@ export function ClientInventory() {
     return () => request.abort();
   }, [query, refresh]);
 
-  return (
-    <div className="space-y-4">
-      <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+  const data = result && 'items' in result ? result.items : undefined;
+  const selected = data?.items.find(item => item.id === selectedId) ?? data?.items[0];
+  const labels = statusLabels(t);
+
+  return <div className="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+    <aside className="space-y-3 rounded-xl border border-border bg-card p-3">
+      <h2 className="text-sm font-semibold">{t('platform.clientInventory.selectClient')}</h2>
+      <form className="space-y-2" onSubmit={event => {
         event.preventDefault();
         setQuery({ ...query, keyword: keyword.trim(), page: 1 });
       }}>
-        <label className="space-y-1 text-sm">
-          <span>{t('platform.clientInventory.clientNameOrHostname')}</span>
-          <Input value={keyword} onChange={event => setKeyword(event.target.value)} maxLength={200} />
-        </label>
-        <label className="space-y-1 text-sm">
-          <span>{t('platform.clientInventory.onlineStatus')}</span>
-          <select className="block h-9 rounded-md border border-input bg-background px-2" value={query.status ?? ''}
-            onChange={event => setQuery({ ...query, status: (event.target.value || undefined) as DeviceStatus | undefined, page: 1 })}>
-            <option value="">{t('platform.clientInventory.allStatuses')}</option>
-            {Object.entries(statusLabels(t)).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-          </select>
-        </label>
-        <Button type="submit">{t('platform.clientInventory.search')}</Button>
-        <Button type="button" variant="outline" onClick={() => setRefresh(value => value + 1)}>{t('platform.clientInventory.refresh')}</Button>
+        <Input value={keyword} onChange={event => {
+          const value = event.target.value;
+          const search = value.trim();
+          setKeyword(value);
+          setQuery(previous => previous.keyword === search ? previous : { ...previous, keyword: search, page: 1 });
+        }} maxLength={200}
+          aria-label={t('platform.clientInventory.clientNameOrHostname')} placeholder={t('platform.clientInventory.clientNameOrHostname')} />
+        <select className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          aria-label={t('platform.clientInventory.onlineStatus')} value={query.status ?? ''}
+          onChange={event => setQuery({ ...query, status: (event.target.value || undefined) as DeviceStatus | undefined, page: 1 })}>
+          <option value="">{t('platform.clientInventory.allStatuses')}</option>
+          {Object.entries(labels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select>
+        <div className="flex gap-2">
+          <Button type="submit" size="sm">{t('platform.clientInventory.search')}</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setRefresh(value => value + 1)}>{t('platform.clientInventory.refresh')}</Button>
+        </div>
       </form>
       {!result && <p role="status" className="text-sm text-foreground-muted">{t('platform.clientInventory.loadingClients')}</p>}
-      {result && 'error' in result && (
-        <div role="alert" className="space-y-2 rounded-md border border-border p-4">
-          <p className="text-sm text-error">{errorMessage(result.error)}</p>
-          {result.error instanceof ApiRequestError && result.error.status === 401 &&
-            <Link href="/login" className="text-sm text-primary hover:underline">{t('platform.clientInstall.connectToProject')}</Link>}
-        </div>
-      )}
-      {result && 'items' in result && (
-        <>
-          {result.items.items.length > 0 ? (
-            <div className="overflow-auto rounded-md border border-border">
-              <table className="w-full whitespace-nowrap text-left text-sm">
-                <thead className="bg-background-secondary text-foreground-muted">
-                  <tr>{[t('platform.clientInventory.client'), t('platform.clientInventory.hostname'), t('tracePage.filterStatus'), t('platform.clientInventory.lastSeen'), t('common.version'), t('platform.clientInventory.connectedFrameworks'), t('tracePage.columnActions')].map(label => <th className="p-3" key={label}>{label}</th>)}</tr>
-                </thead>
-                <tbody>
-                  {result.items.items.map(device => (
-                    <tr className="border-t border-border" key={device.id}>
-                      <td className="p-3">
-                        <p className="font-medium">{device.name}</p>
-                        <p className="text-xs text-foreground-muted">{device.id}{device.legacy && t('platform.clientInventory.existingWorker')}</p>
-                      </td>
-                      <td className="p-3">{device.hostname ?? '—'}</td>
-                      <td className="p-3">{statusLabels(t)[device.status] ?? device.status}</td>
-                      <td className="p-3"><time dateTime={device.lastSeenAt}>{new Date(device.lastSeenAt).toLocaleString(localeTag)}</time></td>
-                      <td className="p-3">{device.agentVersion ?? '—'}</td>
-                      <td className="p-3">{device.platforms.map(platform => platform.version ? `${platform.id} ${platform.version}` : platform.id).join('、') || '—'}</td>
-                      <td className="p-3">
-                        <Button type="button" size="sm" variant="outline" disabled={device.legacy || device.status === 'unbound'}
-                          aria-expanded={selected?.id === device.id}
-                          onClick={() => setSelected(device)}>{t('platform.clientInventory.rasConfiguration')}</Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {result && 'error' in result && <div role="alert" className="space-y-2 rounded-md border border-border p-3">
+        <p className="break-words text-sm text-error">{errorMessage(result.error)}</p>
+        {result.error instanceof ApiRequestError && result.error.status === 401 &&
+          <Link href="/login" className="text-sm text-primary hover:underline">{t('platform.clientInstall.connectToProject')}</Link>}
+      </div>}
+      {data?.items.length === 0 && <div className="space-y-2 p-2 text-sm text-foreground-muted">
+        <p>{t('platform.clientInventory.noClientsMatchTheCurrentFilters')}</p>
+        <p>{t('platform.clientInventory.installResident')}</p>
+        <Link href="/accessconfig/install" className="text-primary underline">{t('nav.accessInstall')}</Link>
+      </div>}
+      {data && <ul className="max-h-[55dvh] space-y-1.5 overflow-auto">
+        {data.items.map(device => <li key={device.id}>
+          <button type="button" onClick={() => { setSelectedId(device.id); setClosedDeviceId(undefined); }} aria-pressed={device.id === selected?.id}
+            className="block w-full rounded-lg border border-border px-3 py-2 text-left hover:bg-background-secondary aria-pressed:border-primary aria-pressed:bg-primary-subtle">
+            <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+              <span className={`size-2 shrink-0 rounded-full ${device.status === 'online' ? 'bg-success' : device.status === 'unbound' ? 'bg-warning' : 'bg-foreground-muted'}`} />
+              <span className="truncate" title={device.name}>{device.name || device.hostname || device.id}</span>
+            </span>
+            <span className="mt-1 block truncate text-xs text-foreground-muted">{device.hostname ?? '—'} · {labels[device.status]}</span>
+          </button>
+        </li>)}
+      </ul>}
+      {data && (data.total > data.pageSize || data.page > 1) && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <Button type="button" size="sm" variant="outline" disabled={data.page <= 1}
+          onClick={() => setQuery({ ...query, page: data.page - 1 })}>{t('dashboard.table.previous')}</Button>
+        <span>{t('platform.clientInventory.pagination', { page: data.page, total: data.total })}</span>
+        <Button type="button" size="sm" variant="outline" disabled={data.page * data.pageSize >= data.total}
+          onClick={() => setQuery({ ...query, page: data.page + 1 })}>{t('dashboard.table.next')}</Button>
+      </div>}
+    </aside>
+    <section className="min-h-96 min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+      {!selected ? <p className="p-6 text-sm text-foreground-muted">{t('platform.clientInventory.selectClient')}</p> : <>
+        <header className="space-y-2 border-b border-border p-4">
+          <h2 className="break-words text-lg font-semibold">{selected.name} · {selected.hostname || '—'}</h2>
+          <p className="break-all text-xs text-foreground-muted">
+            {selected.id} · {labels[selected.status]} · {t('platform.clientInventory.lastSeen')}{' '}
+            <time dateTime={selected.lastSeenAt}>{new Date(selected.lastSeenAt).toLocaleString(localeTag)}</time>
+          </p>
+          <dl className="grid gap-2 text-xs sm:grid-cols-2">
+            <div className="rounded-md border border-border bg-background-secondary p-2">
+              <dt className="text-foreground-muted">{t('common.version')}</dt>
+              <dd>{selected.agentVersion ?? '—'}{selected.legacy && ' · ' + t('platform.clientInventory.existingWorker')}</dd>
             </div>
-          ) : <p className="text-sm text-foreground-muted">{t('platform.clientInventory.noClientsMatchTheCurrentFilters')}</p>}
-          {(result.items.total > result.items.pageSize || result.items.page > 1) && (
-            <div className="flex items-center gap-3 text-sm">
-              <Button type="button" size="sm" variant="outline" disabled={result.items.page <= 1}
-                onClick={() => setQuery({ ...query, page: result.items.page - 1 })}>{t('dashboard.table.previous')}</Button>
-              <span>{t('platform.clientInventory.pagination', { page: result.items.page, total: result.items.total })}</span>
-              <Button type="button" size="sm" variant="outline" disabled={result.items.page * result.items.pageSize >= result.items.total}
-                onClick={() => setQuery({ ...query, page: result.items.page + 1 })}>{t('dashboard.table.next')}</Button>
+            <div className="rounded-md border border-border bg-background-secondary p-2">
+              <dt className="text-foreground-muted">{t('platform.clientInventory.connectedFrameworks')}</dt>
+              <dd>{selected.platforms.map(platform => platform.version ? platform.id + ' ' + platform.version : platform.id).join(', ') || '—'}</dd>
             </div>
-          )}
-        </>
-      )}
-      {selected && <ClientRasConfiguration key={selected.id} device={selected} close={() => setSelected(undefined)} />}
-    </div>
-  );
+          </dl>
+          {selected.legacy && <p className="mt-2 rounded-md border border-border bg-background-secondary p-2 text-xs text-foreground-muted">
+            {t('platform.clientRasConfiguration.legacyNoCredential')}
+          </p>}
+        </header>
+        {!selected.legacy && selected.status !== 'unbound' && <div className="p-4">
+          {closedDeviceId === selected.id ? <Button type="button" size="sm" variant="outline" onClick={() => setClosedDeviceId(undefined)}>
+            {t('platform.clientInventory.rasConfiguration')}
+          </Button> : <ClientRasConfiguration key={selected.id} device={selected} close={() => setClosedDeviceId(selected.id)} />}
+        </div>}
+      </>}
+    </section>
+  </div>;
 }

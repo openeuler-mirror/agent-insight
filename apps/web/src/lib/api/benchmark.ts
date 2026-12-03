@@ -20,6 +20,7 @@ export interface BenchmarkDataset {
   evaluatorKey: string;
   displayName: string;
   status: string;
+  supportsAdditionalEvaluators?: boolean;
   profileKey?: string;
   presentation?: BenchmarkPresentation;
 }
@@ -206,6 +207,15 @@ export function buildBenchmarkPlan(
 
 export function sameBenchmarkPreparation(left: BenchmarkSelection, right: BenchmarkSelection) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function benchmarkPreparationReference(
+  preparation: { selection: BenchmarkSelection; task: EnvironmentTask } | undefined,
+  selection: BenchmarkSelection,
+): PreparationReference | undefined {
+  if (preparation?.task.state !== 'ready' || !sameBenchmarkPreparation(preparation.selection, selection)) return undefined;
+  const { taskId, contextDigest } = preparation.task;
+  return { taskId, contextDigest };
 }
 
 export function createBenchmarkClient(transport: typeof fetch = fetch) {

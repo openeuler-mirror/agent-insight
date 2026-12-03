@@ -76,7 +76,9 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
   const make = (span: ObservationSpan, children: readonly ObservationSpan[], isSubagent: boolean): ObservedExecution => {
     const a = span.attributes;
     const framework = text(a.framework, a['agent_insight.framework'], a['agent.framework'], root.attributes.framework);
-    const modelSpans = children.filter(isModel);
+    const modelCandidates = children.filter(isModel);
+    const modelCalls = modelCandidates.filter(call => call.attributes['agent_insight.model.aggregate'] !== true);
+    const modelSpans = modelCalls.length ? modelCalls : modelCandidates;
     const toolSpans = children.filter(isTool);
     const models = modelSpans.flatMap(call => {
       const name = modelName(call);

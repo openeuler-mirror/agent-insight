@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/dataset-input';
-import type { DatasetDraft, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
+import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
 import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
 import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/evaluation-service';
-import { json, readJsonPayload } from '../http/project-request';
+import { parseDatasetJsonl } from '../../../../packages/core/evaluation/dataset-jsonl';
+import { json, readJsonPayload, readPayload } from '../http/project-request';
 import type { ProjectRequest } from '../http/project-request';
 
 function writeKey(req: IncomingMessage): string {
@@ -12,16 +13,33 @@ function writeKey(req: IncomingMessage): string {
   throw datasetError('DATASET_INVALID_OPERATION_KEY', 'invalid-input', '请求须提供有效的 Idempotency-Key。');
 }
 
-async function readDataset(req: IncomingMessage, maxBytes: number): Promise<DatasetDraft> {
+async function readDataset(req: IncomingMessage, maxBytes: number, allowJsonl = false): Promise<DatasetDraft> {
+  const tooLarge = () => datasetError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。');
+  if (allowJsonl && /^application\/x-ndjson(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') &&
+      (!req.headers['content-encoding'] || req.headers['content-encoding'] === 'identity')) {
+    const payload = await readPayload(req, maxBytes, tooLarge);
+    let text: string;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(payload); } catch {
+      throw datasetError('DATASET_INVALID_JSON', 'invalid-input', 'JSONL 须使用 UTF-8 编码。');
+    }
+    return parseDatasetJsonl(text);
+  }
   const bytes = await readJsonPayload(req, maxBytes, {
     unsupportedMedia: () => datasetError('DATASET_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。'),
-    tooLarge: () => datasetError('DATASET_PAYLOAD_TOO_LARGE', 'payload-too-large', '评测集超过大小限制。'),
+    tooLarge,
   });
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as DatasetDraft;
   } catch {
     throw datasetError('DATASET_INVALID_JSON', 'invalid-input', '评测集 JSON 格式错误。');
   }
+}
+
+function draftMatch(req: IncomingMessage): string {
+  const value = req.headers['if-match'];
+  const match = typeof value === 'string' && /^"([A-Za-z0-9_-]{1,128})"$/.exec(value);
+  if (!match) throw datasetError('DATASET_DRAFT_INVALID_REVISION', 'invalid-input', '请在 If-Match 中提供草稿版本。');
+  return match[1];
 }
 
 function datasetResponse(res: ServerResponse, status: number, version: DatasetVersion | BenchmarkDataset) {
@@ -34,9 +52,32 @@ export function createEvaluationController(service: DatasetService, config: {
   maxBodyBytes: number;
   evaluators: EvaluatorRegistry;
   benchmark?: BenchmarkService;
+  drafts?: DatasetDraftService;
 }) {
   const maxBytes = Math.min(config.maxBodyBytes, maxDatasetBytes);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
+    const draftRoute = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/datasets\/([^/]+)\/draft(?:\/(publish))?$/.exec(url.pathname);
+    if (draftRoute && config.drafts) {
+      const [, projectId, id, publish] = draftRoute;
+      const context = await config.authorize(req, projectId, requestId);
+      if (publish && req.method === 'POST') {
+        return datasetResponse(res, 200, await config.drafts.publishDraft(context, id, draftMatch(req), writeKey(req)));
+      }
+      if (!publish && req.method === 'GET') return json(res, 200, { draft: await config.drafts.getDraft(context, id) });
+      if (!publish && req.method === 'PUT') {
+        const body: unknown = await readDataset(req, maxBytes);
+        if (!body || typeof body !== 'object' || !('baseRevision' in body) || typeof body.baseRevision !== 'string' ||
+            !('content' in body) || Object.keys(body).length !== 2) {
+          throw datasetError('DATASET_DRAFT_INVALID', 'invalid-input', '请提供草稿内容与已发布版本。');
+        }
+        const draft = await config.drafts.saveDraft(context, id, body.baseRevision, draftMatch(req), body.content as DatasetDraft, writeKey(req));
+        return json(res, 200, { draft });
+      }
+      if (!publish && req.method === 'DELETE') {
+        await config.drafts.discardDraft(context, id, draftMatch(req));
+        return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      }
+    }
     const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(datasets|evaluators)(?:\/([^/]+))?$/.exec(url.pathname);
     if (!match) throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     const [, projectId, resource, id] = match;
@@ -68,14 +109,18 @@ export function createEvaluationController(service: DatasetService, config: {
     }
     if (req.method === 'POST' && !id) {
       const key = writeKey(req);
-      return datasetResponse(res, 201, await service.create(context, await readDataset(req, maxBytes), key));
+      return datasetResponse(res, 201, await service.create(context, await readDataset(req, maxBytes, true), key));
     }
     if (req.method === 'PATCH' && id) {
       const key = writeKey(req);
       const expected = req.headers['if-match'];
       const revision = typeof expected === 'string' && /^"([1-9][0-9]*)"$/.exec(expected)?.[1];
       if (!revision) throw datasetError('DATASET_INVALID_REVISION', 'invalid-input', '请在 If-Match 中提供当前版本。');
-      return datasetResponse(res, 200, await service.replace(context, id, revision, await readDataset(req, maxBytes), key));
+      const body = await readDataset(req, maxBytes);
+      if (url.searchParams.get('view') === 'metadata') {
+        return datasetResponse(res, 200, await service.replaceGeneratedMetadata(context, id, revision, body, key));
+      }
+      return datasetResponse(res, 200, await service.replace(context, id, revision, body, key));
     }
     if (req.method === 'DELETE' && id) {
       if (config.benchmark?.recognizesDataset(id)) {

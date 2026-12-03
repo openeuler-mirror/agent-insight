@@ -15,6 +15,22 @@ test('reads Skill execution history with the authenticated project scope', async
   assert.deepEqual((await api.history('project', '中文 / Skill', 'opaque+')).items, []);
 });
 
+test('loads a bookmarked execution within the selected Skill and project', async () => {
+  const selectors = [{ executionId: 'execution+' }, { taskId: 'task/1' }] as const;
+  const expected = [...selectors];
+  const api = createSkillWorkflowApi(async input => {
+    const url = new URL(String(input), 'http://test');
+    assert.equal(url.pathname, '/v1/projects/project/observation/observation-data');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      skill: '中文 / Skill', fields: 'light', limit: '1', ...expected.shift(),
+    });
+    return Response.json({ items: [{ executionId: 'execution+' }] });
+  });
+  for (const selector of selectors) {
+    assert.equal((await api.historyExecution('project', '中文 / Skill', selector))?.executionId, 'execution+');
+  }
+});
+
 test('handles fragmented server-sent chat text and requires a terminal event', async () => {
   const encoder = new TextEncoder();
   const parts = ['data: {"mode":"text","pay', 'load":"Ready"}\r\n\r\n', 'data: {"mode":"done"}\n\n'];

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +77,7 @@ test('dataset versions, retries and scope stay consistent across two platform in
     ...process.env,
     OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: 'datasets', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
     EVALUATION_BENCHMARK_MOCK: '1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-datasets-st-')),
   };
@@ -85,22 +85,22 @@ test('dataset versions, retries and scope stay consistent across two platform in
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
   const { origin: a } = first;
   const { origin: b } = second;
-  const path = '/v1/projects/datasets/evaluation/datasets';
-  async function request(origin, route, { method, key, revision, body, authorized = true } = {}) {
+  const path = '/v1/projects/default/evaluation/datasets';
+  async function request(origin, route, { method, key, revision, body, ndjson, authorized = true } = {}) {
     const headers = {};
     if (authorized) headers.Authorization = 'Bearer ' + token;
     if (key) headers['Idempotency-Key'] = key;
     if (revision) headers['If-Match'] = '"' + revision + '"';
     if (body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(origin + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    if (ndjson) headers['Content-Type'] = 'application/x-ndjson';
+    const response = await fetch(origin + route, { method, headers, body: ndjson ?? (body && JSON.stringify(body)), signal: AbortSignal.timeout(8000) });
     return [response.status, response.status === 204 ? undefined : await response.json()];
   }
 
-  const [catalogStatus, catalog] = await request(a, '/v1/projects/datasets/evaluation/evaluators');
+  const [catalogStatus, catalog] = await request(a, '/v1/projects/default/evaluation/evaluators');
   assert.equal(catalogStatus, 200);
-  assert.deepEqual(catalog.items.map(item => item.key), [
-    'preset-text-rouge', 'preset-text-exact-match', 'preset-text-entity-f1',
-  ]);
+  const builtins = JSON.parse(await readFile(join(root, 'extensions/evaluation/evaluators/registry.json'), 'utf8'));
+  assert.deepEqual(catalog.items, builtins.map(({ key, version, required }) => ({ key, version, required })));
   const doc = { name: 'Tool cases', cases: [{ id: 'query', input: 'Order status?', expectedOutput: 'Shipped' }] };
   const firstPair = await Promise.all([request(a, path, { method: 'POST', key: 'create', body: doc }),
     request(b, path, { method: 'POST', key: 'create', body: doc })]);
@@ -136,11 +136,36 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.equal(ordinary[0].revision, '2');
   assert.equal(ordinary[0].caseCount, 1);
   assert.equal(ordinary[0].cases, undefined);
-  assert.equal((await request(a, route.replace('/datasets/evaluation', '/foreign/evaluation')))[0], 403);
+  assert.equal((await request(a, route.replace('/projects/default/', '/projects/foreign/')))[0], 403);
   assert.equal((await request(a, route, { authorized: false }))[0], 401);
+  const draftPath = route + '/draft';
+  assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
+  const draftDocument = { ...updated, cases: [...doc.cases, { id: 'work', input: 'Draft case' }] };
+  const savedDraft = await request(a, draftPath, { method: 'PUT', revision: '0', key: 'test-draft-1',
+    body: { baseRevision: '2', content: draftDocument } });
+  assert.equal(savedDraft[0], 200);
+  assert.deepEqual(await request(b, draftPath), savedDraft);
+  assert.equal(savedDraft[1].draft.content.cases.length, 2);
+  assert.equal((await request(b, route))[1].cases.length, 1);
+  assert.equal((await request(b, draftPath, { method: 'PUT', revision: '0', key: 'stale-draft',
+    body: { baseRevision: '2', content: updated } }))[0], 409);
+  const publishedDraft = await request(b, draftPath + '/publish', { method: 'POST', revision: savedDraft[1].draft.revision, key: 'publish-draft' });
+  assert.equal(publishedDraft[0], 200);
+  assert.equal(publishedDraft[1].revision, '3');
+  assert.equal(publishedDraft[1].cases[1].input, 'Draft case');
+  assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
+  assert.deepEqual(await request(a, draftPath + '/publish', { method: 'POST', revision: savedDraft[1].draft.revision, key: 'publish-draft' }), publishedDraft);
+  assert.equal((await request(a, draftPath.replace('/projects/default/', '/projects/foreign/')))[0], 403);
+  const toDiscard = { method: 'PUT', revision: '0', key: 'draft-discard-check', body: { baseRevision: '3', content: draftDocument } };
+  const staged = await request(a, draftPath, toDiscard);
+  assert.equal(staged[0], 200);
+  assert.deepEqual(await request(b, draftPath, toDiscard), staged);
+  assert.equal((await request(b, draftPath, { method: 'DELETE', revision: 'old-revision' }))[0], 409);
+  assert.deepEqual(await request(b, draftPath, { method: 'DELETE', revision: staged[1].draft.revision }), [204, undefined]);
+  assert.deepEqual(await request(a, draftPath), [200, { draft: null }]);
 
   assert.equal((await request(a, route, { method: 'DELETE', authorized: false }))[0], 401);
-  assert.equal((await request(a, route.replace('/datasets/evaluation', '/foreign/evaluation'), { method: 'DELETE' }))[0], 403);
+  assert.equal((await request(a, route.replace('/projects/default/', '/projects/foreign/'), { method: 'DELETE' }))[0], 403);
   assert.deepEqual(await request(a, route, { method: 'DELETE' }), [204, undefined]);
   assert.deepEqual(await request(b, route, { method: 'DELETE' }), [204, undefined]);
   assert.equal((await request(b, route))[0], 404);
@@ -149,7 +174,17 @@ test('dataset versions, retries and scope stay consistent across two platform in
   assert.deepEqual(await request(b, path, { method: 'POST', key: 'create', body: doc }), firstPair[0]);
   assert.equal((await request(b, route, { method: 'PATCH', key: 'after-delete', revision: '2', body: updated }))[0], 404);
 
-  const [faultStatus, faultCatalog] = await request(a, '/v1/platform/reliability/fault-modes?projectId=datasets');
+  const ndjson = [
+    { type: 'dataset', schemaVersion: 1, name: 'Conversation dataset' },
+    { type: 'case', id: 'conversation', turns: [{ input: 'First' }, { input: 'Second', expectedOutput: 'Done' }] },
+  ].map(value => JSON.stringify(value)).join('\n');
+  const [importStatus, imported] = await request(b, path, { method: 'POST', key: 'jsonl-import', ndjson });
+  assert.equal(importStatus, 201);
+  assert.equal(imported.cases[0].input, 'First');
+  assert.deepEqual(imported.cases[0].values.turns.map(turn => turn.input), ['First', 'Second']);
+  assert.equal((await request(a, path, { method: 'POST', key: 'broken-import', ndjson: ndjson.split('\n')[0] + '\n{}' }))[0], 422);
+
+  const [faultStatus, faultCatalog] = await request(a, '/v1/platform/reliability/fault-modes?projectId=default');
   assert.equal(faultStatus, 200);
   const [faultMode] = faultCatalog.items;
   assert.equal(faultMode.id, 'benchmark-mock-delay');

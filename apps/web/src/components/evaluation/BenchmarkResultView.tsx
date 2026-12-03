@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Button } from '@/components/ui/button';
 import { benchmarkCaseStates, createBenchmarkClient } from '@/lib/api/benchmark';
 import type { BenchmarkArtifact, BenchmarkCaseState, BenchmarkReport, BenchmarkVerdict } from '@/lib/api/benchmark';
@@ -20,6 +20,19 @@ const stateNames = (t: Translate): Record<BenchmarkCaseState, string> => ({
   evaluated: t('evaluation.benchmarkResultView.scored'), evaluation_failed: t('evaluation.benchmarkResultView.evaluationFailed'), submission_invalid: t('evaluation.benchmarkResultView.invalidSubmission'),
   execution_failed: t('evaluation.benchmarkResultView.failed2'), dispatch_failed: t('evaluation.benchmarkResultView.dispatchFailed'), blocked: t('evaluation.benchmarkResultView.blocked'), cancelled: t('evaluation.benchmarkResultView.canceled'),
 });
+const heading: CSSProperties = {
+  textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600,
+  color: 'var(--foreground-muted)', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
+  background: 'var(--card-bg)', position: 'sticky', top: 0, zIndex: 1,
+};
+const cell: CSSProperties = {
+  padding: '9px 12px', fontSize: 12, color: 'var(--foreground)',
+  borderBottom: '1px solid var(--border)', verticalAlign: 'top',
+};
+const pinned = {
+  width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
+  background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',
+} as const;
 const select = 'block rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
 function Artifact({ projectId, artifact, evaluationId }: {
@@ -88,6 +101,7 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
   const [verdict, setVerdict] = useState<BenchmarkVerdict>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState<string>();
   useEffect(() => {
     const active = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -121,12 +135,12 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
     </div>}
     <div className="flex flex-wrap gap-2">
       <label className="space-y-1 text-sm">{t('evaluation.benchmarkResultView.runStatus')}<select className={select} value={status ?? ''} onChange={event => {
-        setStatus((event.target.value || undefined) as BenchmarkCaseState | undefined); setPage(1);
+        setStatus((event.target.value || undefined) as BenchmarkCaseState | undefined); setPage(1); setExpanded(undefined);
       }}>
         <option value="">{t('common.all')}</option>{benchmarkCaseStates.map(value => <option key={value} value={value}>{stateNames(t)[value]}</option>)}
       </select></label>
       <label className="space-y-1 text-sm">{t('evaluation.benchmarkResultView.verdict')}<select className={select} value={verdict ?? ''} onChange={event => {
-        setVerdict((event.target.value || undefined) as BenchmarkVerdict | undefined); setPage(1);
+        setVerdict((event.target.value || undefined) as BenchmarkVerdict | undefined); setPage(1); setExpanded(undefined);
       }}>
         <option value="">{t('common.all')}</option>{Object.entries(verdictNames(t)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
@@ -134,13 +148,50 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
     {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
     {loading && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkResultView.loadingBenchmarkResults')}</p>}
     {!loading && !error && report && (
-      report.cases.length ? <ul className="divide-y divide-border rounded-md border border-border">
-        {report.cases.map(item => <li key={item.caseId} className="p-4 text-sm">
-          <details>
-            <summary className="cursor-pointer font-medium">
-              {item.externalCaseId ?? item.caseId} · {stateNames(t)[item.runStatus]} · {item.outcome ? verdictNames(t)[item.outcome] : t('evaluation.benchmarkResultView.awaitingScoring')} · {item.score ?? '—'}
-            </summary>
-            <div className="mt-2 space-y-2">
+      report.cases.length ? <div className="overflow-x-auto rounded-[10px] border border-border bg-card">
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
+          <thead>
+            <tr>
+              <th scope="col" style={heading}>{t('evaluation.experimentWorkspace.case')}</th>
+              <th scope="col" style={heading}>{t('evaluation.benchmarkResultView.runStatus')}</th>
+              <th scope="col" style={heading}>{t('evaluation.benchmarkResultView.runSubmissions')}</th>
+              <th scope="col" style={heading}>{t('evaluation.benchmarkResultView.benchmarkMetrics')}</th>
+              <th scope="col" style={heading}>{t('evaluation.experimentAnalytics.overallScore')}</th>
+              <th scope="col" style={heading}>{t('evaluation.benchmarkResultView.verdict')}</th>
+              <th scope="col" style={{ ...heading, ...pinned, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.cases.map(item => {
+              const open = expanded === item.caseId;
+              const evidenceId = 'benchmark-case-' + item.caseId;
+              return <Fragment key={item.caseId}>
+                <tr>
+                  <td style={{ ...cell, maxWidth: 200 }} className="break-words font-medium">{item.externalCaseId ?? item.caseId}</td>
+                  <td style={cell}>{stateNames(t)[item.runStatus] ?? item.runStatus}</td>
+                  <td style={{ ...cell, maxWidth: 280 }} className="text-foreground-secondary">
+                    {item.submissions.length ? <>
+                      <p className="truncate" title={item.submissions.map(artifact => artifact.name).join('\n')}>
+                        {item.submissions.length} · {item.submissions.map(artifact => artifact.name).join(t('evaluation.shared.listSeparator'))}
+                      </p>
+                      <p className="mt-1 truncate text-xs text-foreground-muted" title={item.submissions.map(artifact => `${artifact.name} sha256:${artifact.sha256}`).join('\n')}>
+                        {item.submissions.map(artifact => `sha256:${artifact.sha256}`).join(' · ')}
+                      </p>
+                    </> : '—'}
+                  </td>
+                  <td style={cell}>{item.primaryMetric ? item.primaryMetric.key + ' · ' + String(item.primaryMetric.value ?? '—') : '—'}</td>
+                  <td style={{ ...cell, fontWeight: 700 }}>{item.score ?? '—'}</td>
+                  <td style={cell}>{item.outcome ? verdictNames(t)[item.outcome] : t('evaluation.benchmarkResultView.awaitingScoring')}</td>
+                  <td style={{ ...cell, ...pinned, textAlign: 'center' }}>
+                    <button type="button" aria-expanded={open} aria-controls={evidenceId}
+                      className="inline-flex cursor-pointer items-center whitespace-nowrap rounded-md border border-primary bg-card px-2.5 py-[3px] text-[11.5px] text-primary"
+                      onClick={() => setExpanded(open ? undefined : item.caseId)}>
+                      {t(open ? 'common.close' : 'evaluation.experimentAnalytics.details')}
+                    </button>
+                  </td>
+                </tr>
+                {open && <tr id={evidenceId}><td colSpan={7} className="border-b border-border p-3.5">
+                  <div className="space-y-2 text-sm">
               {item.summary && <p className="break-words">{item.summary}</p>}
               {item.failure && <p className="break-words text-error">{item.failure.message || t('evaluation.benchmarkResultView.runFailed')} · {item.failure.code}</p>}
               <p>{t('evaluation.benchmarkResultView.run', { runId: item.execution.runId, value2: item.execution.submissionSource ? ' · ' + item.execution.submissionSource : '' })}</p>
@@ -158,18 +209,21 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
                 {item.evidenceArtifacts.map(artifact => <Artifact key={artifact.artifactId} projectId={projectId} artifact={artifact}
                   evaluationId={item.evaluation?.evaluationId} />)}
               </ul></section>}
-            </div>
-          </details>
-        </li>)}
-      </ul> : <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkResultView.noResultsMatchTheSelectedFilters')}</p>
+                  </div>
+                </td></tr>}
+              </Fragment>;
+            })}
+          </tbody>
+        </table>
+      </div> : <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkResultView.noResultsMatchTheSelectedFilters')}</p>
     )}
     {report && !error && <div className="flex items-center gap-2 text-sm">
       <Button type="button" size="sm" variant="outline" disabled={loading || report.pagination.page <= 1}
-        onClick={() => setPage(report.pagination.page - 1)}>{t('evaluation.benchmarkResultView.previousPage')}</Button>
+        onClick={() => { setPage(report.pagination.page - 1); setExpanded(undefined); }}>{t('evaluation.benchmarkResultView.previousPage')}</Button>
       <span>{t('evaluation.benchmarkResultView.pageItems', { page: report.pagination.page, total: report.pagination.total })}</span>
       <Button type="button" size="sm" variant="outline"
         disabled={loading || report.pagination.page * report.pagination.pageSize >= report.pagination.total}
-        onClick={() => setPage(report.pagination.page + 1)}>{t('evaluation.benchmarkResultView.nextPage')}</Button>
+        onClick={() => { setPage(report.pagination.page + 1); setExpanded(undefined); }}>{t('evaluation.benchmarkResultView.nextPage')}</Button>
     </div>}
   </section>;
 }

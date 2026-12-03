@@ -1,3 +1,4 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import Link from 'next/link';
 import { SkillLibraryDetail } from '@/components/skills/SkillLibrary';
@@ -11,13 +12,13 @@ export default async function SkillDetailPage({ searchParams }: {
 }) {
   const { t } = await getServerI18n();
   const { name, version } = await searchParams;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
+  const projectId = getDeploymentProjectId();
   const selected = version === undefined ? undefined : Number(version);
   const validVersion = version === undefined || (typeof version === 'string' && /^(0|[1-9]\d*)$/.test(version) && Number.isSafeInteger(selected));
   const validName = typeof name === 'string' && !!name && name !== '.' && name !== '..';
 
   return (
-    <SkillLibraryShell projectId={projectId}>
+    <SkillLibraryShell>
       {validName && validVersion ?
         <SkillLibraryDetail key={JSON.stringify([projectId, name, selected])} projectId={projectId} name={name} version={selected} /> :
         <>

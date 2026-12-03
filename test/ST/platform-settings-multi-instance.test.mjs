@@ -67,12 +67,12 @@ test('native platform settings and fault catalog are available without Mock', { 
   t.after(() => compose('down', '-v', '--timeout', '3'));
   compose('up', '-d', '--wait', '--wait-timeout', '75', 'postgresql', 'clickhouse');
   const token = randomUUID();
-  const projectId = 'platform-acceptance';
+  const projectId = 'default';
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('_MOCK') && !name.startsWith('OBS_')));
   Object.assign(env, {
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
+    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-platform-st-')),
   });
   const modelRequests = [];

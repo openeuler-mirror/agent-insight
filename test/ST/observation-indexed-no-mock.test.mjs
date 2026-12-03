@@ -65,7 +65,7 @@ async function start(t, env) {
 }
 
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
-  const project = 'observation-real-' + randomUUID().slice(0, 12);
+  const project = 'default';
   const token = randomUUID() + randomUUID();
   let correctionEvidence;
   const provider = createHttpServer((req, res) => {
@@ -105,7 +105,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    AGENT_INSIGHT_TRUSTED_PROXY_HEADER: '', AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES: '',
     OBSERVATION_LANGFUSE_PUBLIC_KEY: project + '-collector',
     OBSERVATION_LANGFUSE_SECRET_KEY: randomUUID() + randomUUID(),
     OBSERVATION_OPENCODE_SKILL_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-opencode-sync-st-')),
@@ -113,7 +114,9 @@ test('real observation search, shared tags and measured fleet data work on Postg
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-observation-indexed-st-')),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
-  const [first, second] = await Promise.all([start(t, env), start(t, env)]);
+  const [first, second] = await Promise.all([start(t, { ...env, AGENT_INSIGHT_USAGE_ENABLED: '0',
+    AGENT_INSIGHT_TRUSTED_PROXY_HEADER: 'x-forwarded-for', AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES: '127.0.0.1' }),
+    start(t, { ...env, AGENT_INSIGHT_USAGE_ENABLED: '1' })]);
   const base = '/v1/projects/' + project + '/observation';
   async function json(target, route, method = 'GET', body, alternateProject = project) {
     const headers = { Authorization: 'Bearer ' + token };
@@ -128,10 +131,52 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(status, 200, JSON.stringify(result));
     return result;
   };
+  const usage = (target, path, init) => fetch(target.origin + '/v1/access/' + path, {
+    ...init, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+  });
+  assert.deepEqual(await (await usage(first, 'admin/usage/access')).json(), { enabled: false, isAdmin: true });
+  assert.deepEqual(await (await usage(second, 'admin/usage/access')).json(), { enabled: true, isAdmin: true });
+  assert.equal((await usage(first, 'admin/usage/summary')).status, 404);
+  assert.equal((await usage(second, 'admin/usage/summary')).status, 200);
+  const event = { eventId: 'disabled-usage-event', featureKey: 'trace', eventKey: 'search' };
+  assert.deepEqual(await (await usage(first, 'usage/events', { method: 'POST', body: JSON.stringify({ events: [event] }) })).json(),
+    { accepted: 0, dropped: 0 });
   assert.deepEqual((await read(first, '/observation-data')).items, []);
   assert.deepEqual(await read(first, '/tags'), { items: [] });
   const traceId = 'a9'.repeat(16);
   const projectBase = '/v1/projects/' + project;
+  const agentVersionRoute = projectBase + '/evaluation/agent-versions';
+  const identity = { platform: 'opencode', agentName: 'Test Agent & Tools' };
+  const versionQuery = '?' + new URLSearchParams(identity);
+  const versionHeaders = { Authorization: 'Bearer ' + token };
+  async function versionRequest(target, status, key, note) {
+    const response = await fetch(target.origin + agentVersionRoute + (key ? '' : versionQuery), key ? {
+      method: 'POST', headers: { ...versionHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ ...identity, note }),
+    } : { headers: versionHeaders });
+    const value = await response.json();
+    assert.equal(response.status, status, JSON.stringify(value));
+    return value;
+  }
+  assert.equal((await fetch(second.origin + agentVersionRoute + versionQuery)).status, 401);
+  assert.deepEqual((await versionRequest(first, 200)).versions.map(version => version.revision), ['1']);
+  const [firstVersion, retryVersion] = await Promise.all([
+    versionRequest(first, 201, 'agent-version-st-1', 'Prompts changed'),
+    versionRequest(second, 201, 'agent-version-st-1', 'Prompts changed'),
+  ]);
+  assert.deepEqual(firstVersion, retryVersion);
+  assert.equal(firstVersion.revision, '2');
+  const collision = await versionRequest(second, 409, 'agent-version-st-1', 'Other change');
+  assert.equal(collision.code, 'AGENT_EVALUATION_VERSION_KEY_CONFLICT');
+  assert.equal(typeof collision.error_id, 'string');
+  const declarations = await Promise.all([
+    versionRequest(first, 201, 'agent-version-st-2', 'Tool added'),
+    versionRequest(second, 201, 'agent-version-st-3', 'Prompt edited'),
+  ]);
+  assert.deepEqual(declarations.map(version => version.revision).sort(), ['3', '4']);
+  const history = await versionRequest(second, 200);
+  assert.deepEqual(history.versions.map(version => version.revision), ['4', '3', '2', '1']);
+  assert.equal(history.versions[2].note, 'Prompts changed');
   const retiredRoutes = [
     ['GET', '/observation/task-insight'],
     ['GET', '/observation/infra/sources/overview'],
@@ -187,6 +232,15 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(executions.items[0].tokens, 20);
   assert.equal(executions.items[0].framework, 'opencode');
   assert.equal(executions.items[0].toolCallCount, 1);
+  const { filterOptions } = await read(second, '/observation-data?summary=statistics&includeFilterOptions=true&scope=all');
+  assert.ok(filterOptions.frameworks.includes('opencode'), JSON.stringify(filterOptions));
+  assert.ok(filterOptions.agents.length > 0);
+  assert.ok(Array.isArray(filterOptions.users));
+  const filteredStats = await read(second, '/observation-data?summary=statistics&scope=main&limit=1&query=release%20evidence');
+  assert.deepEqual(filteredStats, { total: 1, failedCount: 0, avgLatencyMs: 900, toolErrorRate: 0 });
+  assert.deepEqual(await read(first, '/observation-data?summary=statistics&query=absent-record'),
+    { total: 0, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 });
+  assert.equal((await read(first, '/observation-data?summary=statistics&scope=subagent')).total, 0);
   assert.equal((await read(second, '/task-stats?taskId=release-42')).tokens, 20);
 
   const draft = { name: 'v1', description: null, kind: 'version', color: '#123456' };
@@ -277,56 +331,62 @@ test('real observation search, shared tags and measured fleet data work on Postg
     const ref = JSON.parse(saved[0].artifact_ref);
     assert.match(ref.id, /^[0-9a-f]{64}$/);
     const storedLog = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, scope, ref.id), 'utf8'));
-    assert.equal(storedLog[0].payload.body.stringValue, 'Readback sample');
+    assert.equal(storedLog.resourceLogs[0].scopeLogs[0].logRecords[0].body.stringValue, 'Readback sample');
     const metricRef = JSON.parse(saved[1].artifact_ref);
     const storedMetric = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, scope, metricRef.id), 'utf8'));
-    assert.equal(storedMetric[0].payload.gauge.dataPoints[0].asInt, '2');
+    assert.equal(storedMetric.resourceMetrics[0].scopeMetrics[0].metrics[0].gauge.dataPoints[0].asInt, '2');
   } finally {
     await store.end();
   }
 
   const frameworkBase = '/ingest/upload';
   const frameworkStart = Date.now() - 3_000;
-  const upload = { task_id: 'opencode-recorded-task', framework: 'opencode', timestamp: frameworkStart,
-    agentName: 'framework-agent', query: 'Read the build evidence', interactions: [
-      { role: 'user', timestamp: frameworkStart, content: 'Read the build evidence' },
-    ] };
-  const [firstUploadStatus, firstUpload] = await json(first, frameworkBase, 'POST', upload);
-  assert.equal(firstUploadStatus, 200, JSON.stringify(firstUpload));
-  assert.equal(firstUpload.in_progress, true);
-  const frameworkTrace = '/traces/' + firstUpload.upload_id;
-  let frameworkDetail;
+  const taskId = 'opencode-recorded-task';
+  const openCodeTrace = 'b3'.repeat(16);
+  const rootId = 'c3'.repeat(8);
+  const openCodeSpan = (id, name, offset, endOffset, attributes, parentSpanId) => ({
+    traceId: openCodeTrace, spanId: id, parentSpanId, name,
+    startTimeUnixNano: String(BigInt(frameworkStart + offset) * 1000000n),
+    endTimeUnixNano: String(BigInt(frameworkStart + endOffset) * 1000000n),
+    attributes: [attr('task.id', taskId), ...attributes.map(([key, value]) => attr(key, value))],
+  });
+  const exportOpenCode = spans => ({ resourceSpans: [{ resource: { attributes: [attr('service.name', 'opencode')] },
+    scopeSpans: [{ spans }] }] });
+  const live = openCodeSpan('c4'.repeat(8), 'execution.started', 0, 0,
+    [['executionStatus', 'in_progress'], ['input', 'Read the build evidence']], rootId);
+  const tool = openCodeSpan('c5'.repeat(8), 'read', 50, 500,
+    [['gen_ai.operation.name', 'execute_tool'], ['gen_ai.tool.name', 'read'], ['gen_ai.tool.call.id', 'evidence-tool'], ['gen_ai.tool.call.result', 'ok']], rootId);
+  const otlpPath = '/otlp/v1/traces';
+  assert.equal((await json(first, otlpPath, 'POST', exportOpenCode([tool])))[0], 200);
   const readFramework = async verify => {
     for (let attempt = 0; attempt < 50; attempt++) {
-      const [status, value] = await json(second, frameworkTrace);
+      const [status, value] = await json(second, '/traces/' + openCodeTrace);
       if (status === 200 && verify(value)) return value;
       await delay(100);
     }
-    throw new Error('Uploaded framework Trace did not become readable.');
+    throw new Error('Uploaded OpenCode Trace did not become readable.');
   };
-  frameworkDetail = await readFramework(detail => detail.status === 'running');
-  assert.equal(frameworkDetail.spans.filter(item => item.attributes.role === 'user').length, 1);
-  const additional = { ...upload, final_result: 'Evidence reviewed', interactions: [
-    ...upload.interactions,
-    { role: 'assistant', timestamp: frameworkStart + 500, content: 'Inspected the artifacts',
-      tool_calls: [{ id: 'evidence-tool', function: { name: 'read' }, output: 'ok' }] },
-  ] };
-  const [nextUploadStatus, nextUpload] = await json(second, frameworkBase, 'POST', additional);
-  assert.equal(nextUploadStatus, 200, JSON.stringify(nextUpload));
-  assert.equal(nextUpload.upload_id, firstUpload.upload_id);
-  assert.equal(nextUpload.in_progress, true);
-  assert.equal((await json(second, '/ingest/opencode/session-complete', 'POST', {
-    task_id: upload.task_id, completed_at: new Date(frameworkStart + 1_000).toISOString(),
-  }))[0], 200);
-  frameworkDetail = await readFramework(detail => detail.status === 'success' && detail.spans.some(item => item.attributes['agent_insight.framework.output']));
-  assert.equal(frameworkDetail.spans.filter(item => item.attributes.role === 'user').length, 1);
-  assert.equal((await json(first, frameworkBase, 'POST', upload))[1].in_progress, false);
-  assert.equal((await read(second, frameworkTrace)).status, 'success');
-  const frameworkRows = await read(first, '/observation-data?taskId=' + upload.task_id);
+  const earlyChild = await readFramework(detail => detail.spans.some(item => item.spanId === tool.spanId));
+  assert.equal(earlyChild.status, 'running');
+  assert.equal((await read(first, '/observation-data?taskId=' + taskId)).items[0].traceStatus, 'running');
+  assert.equal((await json(first, otlpPath, 'POST', exportOpenCode([live])))[0], 200);
+  const partial = await readFramework(detail => detail.spans.some(item => item.spanId === live.spanId));
+  assert.equal(partial.status, 'running');
+  const [retiredStatus, retired] = await json(first, frameworkBase, 'POST', { task_id: taskId, framework: 'opencode', interactions: [] });
+  assert.equal(retiredStatus, 400);
+  assert.equal(retired.code, 'OBSERVATION_OPENCODE_USE_OTLP');
+  assert.equal((await json(first, '/ingest/opencode/session-complete', 'POST', { task_id: taskId }))[0], 404);
+
+  const ended = openCodeSpan(rootId, 'Read the build evidence', 0, 1000,
+    [['gen_ai.operation.name', 'invoke_agent'], ['agent.name', 'framework-agent'], ['output', 'Evidence reviewed'], ['traceStatus', 'success']]);
+  assert.equal((await json(second, otlpPath, 'POST', exportOpenCode([ended, tool])))[0], 200);
+  const frameworkDetail = await readFramework(detail => detail.status === 'success');
+  assert.deepEqual(new Set(frameworkDetail.spans.map(item => item.spanId)), new Set([rootId, live.spanId, tool.spanId]));
+  const frameworkRows = await read(first, '/observation-data?taskId=' + taskId);
   assert.equal(frameworkRows.items[0].output, 'Evidence reviewed');
   assert.equal(frameworkRows.items[0].latencyMs, 1_000);
-  const frameworkSession = await read(first, '/session?executionId=' + firstUpload.upload_id);
-  assert.equal(frameworkSession.interactions.find(item => item.tool_calls)?.tool_calls[0].function.name, 'read');
+  const frameworkSession = await read(first, '/session?executionId=' + openCodeTrace);
+  assert.equal(frameworkSession.traceNodes.find(item => item.kind === 'execute_tool')?.attributes['gen_ai.tool.name'], 'read');
 
   const contextBody = { sessionId: 'observed-claude-task', items: [{ kind: 'system_prompt', text: 'Recorded context evidence' }] };
   const contextResponse = await json(first, '/ingest/claude/context', 'POST', contextBody);
@@ -363,14 +423,14 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const graphRoute = '/collaborations/' + report.collaborationId;
   assert.equal((await read(second, graphRoute)).events[0].fromAnchor.status, 'waiting_trace');
   const directBinding = { collaborationId: report.collaborationId, sessionId: 'observer', traceSessionId: traceId };
-  const taskBinding = { collaborationId: report.collaborationId, sessionId: 'reviewer', traceSessionId: upload.task_id };
+  const taskBinding = { collaborationId: report.collaborationId, sessionId: 'reviewer', traceSessionId: taskId };
   assert.equal((await json(first, bindRoute, 'POST', taskBinding))[0], 201);
   assert.equal((await json(second, '/collaborations/relink', 'POST', { collaborationId: report.collaborationId }))[1].status, 'pending');
   assert.equal((await json(second, bindRoute, 'POST', directBinding))[0], 201);
   const graph = await read(first, graphRoute);
   assert.equal(graph.resolutionComplete, true);
-  assert.deepEqual(graph.nodes.map(node => [node.sessionId,node.traceId]), [['reviewer',firstUpload.upload_id],['observer',traceId]]);
-  const step = frameworkDetail.spans.find(item => item.attributes.interaction?.tool_calls);
+  assert.deepEqual(graph.nodes.map(node => [node.sessionId,node.traceId]), [['reviewer',openCodeTrace],['observer',traceId]]);
+  const step = frameworkDetail.spans.find(item => item.attributes['gen_ai.tool.call.id'] === 'evidence-tool');
   assert.deepEqual(graph.events[0].fromAnchor, { status: 'confirmed', spanId: step.spanId });
   assert.equal((await read(second, '/collaborations')).items[0].eventCount, 1);
   assert.equal((await json(first, '/collaborations/relink', 'POST', { collaborationId: report.collaborationId }))[1].status, 'resolved');
@@ -400,7 +460,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
       status: 'settled', scoreReport: { aggregateScore: 0 }, iterations: [{ iteration: 1, disposition: 'accepted', score: 0, summary: 'Review evidence' }],
     }),
     snapshot('agent_session', agentSessionId, { runId, candidateId, agentSessionId }, {
-      nativeSessionId: upload.task_id, role: 'candidate-worker',
+      nativeSessionId: taskId, role: 'candidate-worker',
     }),
     snapshot('run', runId, { goalId, runId }, { state: 'failed', metricName: 'pass_rate', bestScore: 0 }),
     snapshot('goal', goalId, { goalId, goalRevision: 2 }, {
@@ -410,38 +470,36 @@ test('real observation search, shared tags and measured fleet data work on Postg
     snapshot('goal', goalId, { goalId, goalRevision: 1 }, { status: 'active', boundedGoal: 'Stale goal' },
       new Date(Date.parse(time) - 1000).toISOString()),
   ];
-  const batch = (records, source = goalSource) => ({ format: 'agent-insight.goal-plus-batch', version: 1, source, snapshots: records });
-  const submission = (target, records, source) => json(target, goalBase + '/snapshots', 'POST', batch(records, source));
-  const [goalIngest, goalReceipt] = await submission(first, snapshots, { ...goalSource, scanCompletedAt: time });
-  assert.equal(goalIngest, 200, JSON.stringify(goalReceipt));
-  assert.equal(goalReceipt.accepted, snapshots.length);
-  assert.equal((await submission(second, snapshots))[1].duplicate, snapshots.length);
-  assert.equal((await submission(second, [], { ...goalSource, workspaceFingerprint: 'sha256:' + '2'.repeat(64) }))[0], 409);
-  assert.equal((await submission(first, [{ ...snapshots[0], snapshotId: 'gpsnap_' + '0'.repeat(64) }]))[0], 422);
-  const sourceQuery = '?sourceId=' + goalSource.sourceId;
-  const detailRoute = goalBase + '/goals/' + goalId + sourceQuery;
-  assert.equal((await read(second, goalBase + '/sources')).sources[0].label, goalSource.label);
-  assert.equal((await read(second, goalBase + '/goals' + sourceQuery)).goals[0].runs[0].candidateCount, 1);
-  const { goal } = await read(second, detailRoute);
-  assert.equal(goal.currentRevision, 2);
-  assert.equal(goal.workItems[0].objective, 'password=[REDACTED]');
-  assert.equal(goal.runs[0].candidates[0].iterations[0].score, 0);
-  assert.equal(goal.completeness.status, 'complete');
-  assert.deepEqual(goal.links.map(link => link.execution.traceId), [traceId]);
-  const { trace: runTrace } = await read(second, goalBase + '/runs/' + runId + '/trace' + sourceQuery);
-  assert.deepEqual(runTrace.executions.map(link => link.execution.traceId), [firstUpload.upload_id]);
-  const [goalRelinkStatus, goalRelink] = await json(second, goalBase + '/relink', 'POST', { sourceId: goalSource.sourceId });
-  assert.equal(goalRelinkStatus, 200, JSON.stringify(goalRelink));
-  assert.deepEqual(goalRelink.correlation, { linked: 2, ambiguous: 0, unresolved: 0 });
-  assert.equal(goalRelink.collaborationProjection.projectedEvents, 1);
+  const historical = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  await historical.connect();
+  try {
+    const scope = [project, project, 'observation-api', goalSource.sourceId];
+    await historical.query(`INSERT INTO observation_goal_plus_sources
+      (project_id,workspace_id,principal_id,source_id,workspace_fingerprint,collector_version,last_seen_at,scan_completed_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`, [...scope, goalSource.workspaceFingerprint, goalSource.collectorVersion, time]);
+    for (const snapshot of snapshots) {
+      await historical.query(`INSERT INTO observation_goal_plus_snapshots
+        (project_id,workspace_id,principal_id,source_id,snapshot_id,kind,entity_key,revision,observed_at,body_json)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [...scope, snapshot.snapshotId, snapshot.kind, snapshot.objectKey, snapshot.parentKeys.goalRevision ?? 1,
+        snapshot.observedAt, JSON.stringify({ ...snapshot, contentMode: 'bounded' })]);
+    }
+  } finally {
+    await historical.end();
+  }
   const goalCollab = (await read(second, '/collaborations')).items.find(item => item.sourceType === 'goal-plus-semantic');
   assert.ok(goalCollab);
   const goalGraph = await read(second, '/collaborations/' + goalCollab.collaborationId);
   assert.equal(goalGraph.resolutionComplete, true);
   assert.equal(goalGraph.events[0].fromAnchor.status, 'not_provided');
-  assert.deepEqual(goalGraph.nodes.map(node => node.traceId), [traceId, firstUpload.upload_id]);
-  assert.equal((await json(second, detailRoute, 'GET', undefined, 'foreign'))[0], 403);
-  assert.equal((await fetch(second.origin + base + goalBase + '/snapshots', { method: 'OPTIONS' })).status, 204);
+  assert.deepEqual(goalGraph.nodes.map(node => node.traceId), [traceId, openCodeTrace]);
+  for (const path of ['/sources', '/goals', '/goals/' + goalId, '/runs/' + runId + '/trace']) {
+    assert.equal((await json(second, goalBase + path))[0], 404);
+  }
+  for (const path of ['/snapshots', '/relink']) {
+    assert.equal((await json(second, goalBase + path, 'POST', {}))[0], 404);
+  }
+  assert.equal((await json(second, goalBase + '/snapshots', 'OPTIONS'))[0], 404);
 
   const annotate = (target, patch) => json(target, '/data', 'PATCH', { executionId: traceId, ...patch });
   const annotations = await Promise.all([
@@ -634,10 +692,259 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const nextPage = await read(second, filtered + '&cursor=' + encodeURIComponent(firstPage.nextCursor));
   assert.deepEqual(nextPage.items.map(item => item.tokens), [2003]);
   assert.equal(nextPage.nextCursor, undefined);
+  const numbered = await read(second, filtered + '&page=2');
+  assert.deepEqual(numbered.items, nextPage.items);
+  const deepPage = await read(second, '/observation-data?query=bulk%20observation&sort=tokens&dir=desc&limit=20&page=100');
+  assert.deepEqual(deepPage.items.map(item => item.tokens), Array.from({ length: 20 }, (_, index) => 22 - index));
   const dashboard = await read(second, '/dashboard/stats?platform=capacity-platform');
   assert.equal(dashboard.health.todayCalls, 2005);
   assert.equal(dashboard.agents.find(agent => agent.name === 'capacity-agent').calls, 2005);
   assert.ok(dashboard.availablePlatforms.includes('capacity-platform'));
   const capacityAgents = await read(first, '/agents?platform=capacity-platform');
   assert.equal(capacityAgents.items.find(agent => agent.name === 'capacity-agent').todayCalls, 2005);
+
+  const nativeTraceId = 'fa'.repeat(16);
+  const nativeRoot = { ...span(rootSpanId, 'Standard OTLP trace', undefined, 3_000_000, []), traceId: nativeTraceId };
+  const nativeChild = { ...span(childSpanId, 'Standard OTLP child', rootSpanId, 1_000_000, []), traceId: nativeTraceId };
+  const tracePacket = item => ({ resourceSpans: [{ scopeSpans: [{ spans: [item] }] }] });
+  const native = '/otlp/v1/';
+  const nativeHeaders = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'native-json-trace' };
+  const nativeBody = JSON.stringify(tracePacket(nativeRoot));
+  async function assertNativeJson(target, signal, body, headers = nativeHeaders) {
+    const response = await fetch(target.origin + base + native + signal, { method: 'POST', headers, body });
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(response.headers.get('Content-Type'), /^application\/json/);
+    assert.deepEqual(await response.json(), {});
+  }
+  await assertNativeJson(first, 'traces', nativeBody, { ...nativeHeaders, 'X-Forwarded-For': '1.1.1.1, 8.8.8.8' });
+  await assertNativeJson(second, 'traces', nativeBody);
+  await assertNativeJson(first, 'traces', '{}', { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' });
+
+  async function assertNativeProtobuf(target, signal, fullType, input) {
+    const type = otlp.lookupType(fullType);
+    const binary = type.encode(type.fromObject(input)).finish();
+    const response = await fetch(target.origin + base + native + signal, { method: 'POST', body: gzipSync(binary),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/x-protobuf', 'Content-Encoding': 'gzip' } });
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(response.headers.get('Content-Type'), 'application/x-protobuf');
+    assert.equal((await response.arrayBuffer()).byteLength, 0);
+  }
+  await assertNativeProtobuf(second, 'traces', 'opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest',
+    tracePacket({ ...nativeChild, traceId: Buffer.from(nativeTraceId, 'hex'), spanId: Buffer.from(childSpanId, 'hex'),
+      parentSpanId: Buffer.from(rootSpanId, 'hex') }));
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const [status, detail] = await json(first, '/traces/' + nativeTraceId);
+    if (status === 200 && detail.spans.length === 2) {
+      assert.equal(detail.spans.find(item => item.spanId === childSpanId).parentSpanId, rootSpanId);
+      break;
+    }
+    if (attempt === 49) assert.fail('Both native OTLP batches must be readable across instances.');
+    await delay(100);
+  }
+
+  const nativeRow = await read(second, '/observation-data?traceId=' + nativeTraceId);
+  assert.equal(nativeRow.items[0].observedIp, '8.8.8.8');
+
+  const difyTraceId = 'df'.repeat(16);
+  const difySpans = [
+    { ...span(rootSpanId, 'core.app.apps.workflow.app_runner.WorkflowAppRunner.run', undefined, 30_000_000, []), traceId: difyTraceId },
+    { ...span(childSpanId, 'Dify model node', rootSpanId, 10_000_000, [
+      attr('node.type', 'llm'), attr('gen_ai.request.model', 'dify-sample'), attr('gen_ai.usage.input_tokens', 11),
+      attr('gen_ai.usage.output_tokens', 4), attr('output.value', '{"text":"Dispatched"}'),
+    ]), traceId: difyTraceId },
+    { ...span('d0'.repeat(8), 'Dify tool node', rootSpanId, 100_000, [attr('node.type', 'tool')]),
+      traceId: difyTraceId, status: { code: 2 } },
+  ];
+  await assertNativeJson(second, 'traces', JSON.stringify({ resourceSpans: [{
+    resource: { attributes: [attr('service.name', 'langgenius/dify'), attr('client.address', '1.1.1.1')] }, scopeSpans: [{ spans: difySpans }],
+  }] }), { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Forwarded-For': '1.1.1.1' });
+  let difyRow;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const result = await read(second, '/observation-data?framework=dify');
+    difyRow = result.items.find(item => item.traceId === difyTraceId);
+    if (difyRow) break;
+    await delay(100);
+  }
+  assert.ok(difyRow, 'native Dify must appear under the Dify filter');
+  assert.equal(difyRow.framework, 'dify');
+  assert.equal(difyRow.observedIp, undefined);
+  assert.equal(difyRow.tokens, 15);
+  assert.equal(difyRow.llmCalls, 1);
+  assert.equal(difyRow.toolCallCount, 1);
+  assert.equal(difyRow.toolCallErrorCount, 1);
+  const difyDetail = await read(second, '/traces/' + difyTraceId);
+  const difyModel = difyDetail.spans.find(item => item.spanId === childSpanId);
+  assert.equal(difyModel.parentSpanId, rootSpanId);
+  assert.equal(difyModel.attributes.output, '{"text":"Dispatched"}');
+
+  const collectorSampleId = 'fb'.repeat(16);
+  const legacyCollectorSpans = [
+    { ...span(rootSpanId, 'Order query', undefined, 20_000_000, [
+      attr('agent.insight.kind', 'agent'), attr('input.value', 'Check order'), attr('output.value', 'Shipped'),
+    ]), traceId: collectorSampleId },
+    { ...span(childSpanId, 'Model call', rootSpanId, 10_000_000, [
+      attr('agent.insight.kind', 'llm'), attr('llm.model_name', 'sample-model'), attr('llm.token_count.prompt', 12),
+      attr('llm.token_count.completion', 4),
+    ]), traceId: collectorSampleId },
+    { ...span('d1'.repeat(8), 'Tool call', rootSpanId, 5_000_000, [
+      attr('agent.insight.kind', 'tool'), attr('tool.name', 'lookup_order'), attr('tool.status', 'error'),
+    ]), traceId: collectorSampleId },
+  ];
+  await assertNativeJson(second, 'traces', JSON.stringify({ resourceSpans: [{
+    resource: { attributes: [attr('agent.insight.framework', 'codex'), attr('session.id', 'collector-sample-session')] },
+    scopeSpans: [{ spans: legacyCollectorSpans }],
+  }] }), { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' });
+  let collectorRow;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const result = await read(first, '/observation-data?framework=codex&taskId=collector-sample-session');
+    collectorRow = result.items.find(item => item.traceId === collectorSampleId);
+    if (collectorRow) break;
+    await delay(100);
+  }
+  assert.ok(collectorRow, 'A collector Trace can be found by framework and session');
+  assert.equal(collectorRow.input, 'Check order');
+  const searchedOutput = await read(first, '/observation-data?query=shipped&fields=light');
+  assert.ok(searchedOutput.items.some(row => row.traceId === collectorSampleId));
+  assert.equal(collectorRow.output, 'Shipped');
+  assert.equal(collectorRow.model, 'sample-model');
+  assert.equal(collectorRow.tokens, 16);
+  assert.equal(collectorRow.toolCallErrorCount, 1);
+
+  async function findExecution(framework, taskId) {
+    const query = new URLSearchParams({ framework, taskId });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const { items } = await read(second, '/observation-data?' + query);
+      if (items.length) return items[0];
+      await delay(100);
+    }
+    assert.fail('Missing indexed execution for ' + framework + ' ' + taskId);
+  }
+
+  const traceFrameworks = ['hermes', 'xiaoo', 'jiuwen', 'llamaindex', 'qoder', 'actrail', 'pi-agent',
+    'qwencode', 'codex', 'qwenpaw', 'mcts-xgovernor', 'workbuddy'];
+  const byFramework = traceFrameworks.map((framework, index) => {
+    const id = 'f1' + index.toString(16).padStart(30, '0');
+    return { resource: { attributes: [attr('agent.insight.framework', framework), attr('session.id', 'st-' + framework)] },
+      scopeSpans: [{ spans: [{ ...span(rootSpanId, framework + ' execution', undefined, 6_000_000,
+        [attr('agent.insight.kind', 'agent'), attr('input.value', 'fixture input'), attr('output.value', 'fixture output')]), traceId: id }] }] };
+  });
+  const openClawId = 'af'.repeat(16);
+  const openClawSession = 'st-openclaw';
+  byFramework.push({ resource: { attributes: [attr('service.name', 'openclaw')] }, scopeSpans: [{ spans: [
+    { ...span(rootSpanId, 'openclaw.run', undefined, 50_000_000, [attr('openclaw.sessionId', openClawSession)]), traceId: openClawId },
+    { ...span(childSpanId, 'openclaw.model.call', rootSpanId, 10_000_000, [
+      attr('gen_ai.request.model', 'native-openclaw-model'), attr('gen_ai.usage.input_tokens', 7), attr('gen_ai.usage.output_tokens', 3),
+    ]), traceId: openClawId },
+    { ...span('d2'.repeat(8), 'openclaw.model.usage', rootSpanId, 10_000_000, [
+      attr('openclaw.model', 'native-openclaw-model'), attr('openclaw.tokens.input', 7), attr('openclaw.tokens.output', 3),
+    ]), traceId: openClawId },
+  ] }] });
+  const postOptions = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  await assertNativeJson(first, 'traces', JSON.stringify({ resourceSpans: byFramework }), postOptions);
+  for (const framework of traceFrameworks) {
+    const matched = await findExecution(framework, 'st-' + framework);
+    assert.equal(matched.output, 'fixture output');
+  }
+  const openClaw = await findExecution('openclaw', openClawSession);
+  assert.equal(openClaw.model, 'native-openclaw-model');
+  assert.equal(openClaw.tokens, 10);
+  assert.equal(openClaw.llmCalls, 1);
+
+  const session = 'session-events-collector';
+  const logAt = (event, offset, fields, logBody) => ({
+    timeUnixNano: String(startTime + BigInt(offset)), attributes: [
+      attr('event.name', event), attr('session.id', session), ...Object.entries(fields).map(([key, value]) => attr(key, value)),
+    ],
+    body: { stringValue: logBody ?? event },
+  });
+  const logGroup = (framework, logRecords) => ({
+    resource: { attributes: [attr('service.name', framework)] }, scopeLogs: [{ logRecords }],
+  });
+  const call = logAt('claude_code.api_request', 2, { model: 'claude-fixture', input_tokens: 7, output_tokens: 3 });
+  const terminalLogs = [
+    logGroup('claude-code', [call, logAt('claude_code.assistant_response', 3, { response: 'Claude checked the order' })]),
+    logGroup('CodeAgentOC', [logAt('api_response', 2, { model: 'codeagent-fixture', input_token_count: 8,
+      output_token_count: 4, response_text: 'CodeAgent checked the order' })]),
+    logGroup('deepseek-harness', [logAt('assistant/message', 2, { 'event.type': 'assistant/message' },
+      JSON.stringify({ message: { source: { model: 'deepseek-fixture' }, content: [{ type: 'text', text: 'Harness checked the order' }] },
+        usage: { inputTokens: 9, outputTokens: 4 } }))]),
+  ];
+  await assertNativeJson(second, 'logs', JSON.stringify({ resourceLogs: terminalLogs }), postOptions);
+  await assertNativeJson(first, 'logs', JSON.stringify({ resourceLogs: [
+    logGroup('claude-code', [logAt('claude_code.user_prompt', 0, { prompt: 'Check the order' }), call]),
+  ] }), postOptions);
+  for (const [framework, tokens, output] of [
+    ['claudecode', 10, 'Claude checked the order'], ['codeagent', 12, 'CodeAgent checked the order'],
+    ['deepseek-harness', 13, 'Harness checked the order'],
+  ]) {
+    const row = await findExecution(framework, session);
+    assert.equal(row.llmCalls, 1);
+    assert.equal(row.tokens, tokens);
+    assert.equal(row.output, output);
+  }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const row = await findExecution('claudecode', session);
+    if (row.spanCount === 3) {
+      assert.equal(row.input, 'Check the order');
+      const detail = await read(second, '/traces/' + row.traceId);
+      assert.equal(detail.spans.find(span => span.spanId === detail.rootSpanId)?.attributes.input, 'Check the order');
+      break;
+    }
+    if (attempt === 49) assert.fail('late prompt must join the same session without duplicating the model event');
+    await delay(100);
+  }
+
+  const [traeStatus, trae] = await json(first, '/ingest/upload', 'POST', { task_id: 'trae-snapshot', framework: 'trae',
+    timestamp: Date.now(), query: 'Check order from Trae', final_result: 'Trae checked the order', interactions: [] });
+  assert.equal(traeStatus, 200, JSON.stringify(trae));
+  assert.equal((await findExecution('trae', 'trae-snapshot')).traceId, trae.upload_id);
+
+  const packetLog = content => ({ resourceLogs: [{ resource: { attributes: [attr('service.name', 'standard-otel')] },
+    scopeLogs: [{ scope: { name: 'standard-instrumentation', version: '1.2' },
+      logRecords: [{ timeUnixNano: startNano, body: { stringValue: content } }] }] }] });
+  const packetMetric = count => ({ resourceMetrics: [{ resource: { attributes: [attr('service.name', 'standard-otel')] },
+    scopeMetrics: [{ scope: { name: 'standard-instrumentation' },
+      metrics: [{ name: 'otel_std_requests', gauge: { dataPoints: [{ asInt: count }] } }] }] }] });
+  await assertNativeJson(first, 'logs', JSON.stringify(packetLog('native-json')));
+  await assertNativeJson(first, 'metrics', JSON.stringify(packetMetric('4')));
+  await assertNativeProtobuf(second, 'logs', 'opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest', packetLog('native-protobuf'));
+  await assertNativeProtobuf(second, 'metrics', 'opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest', packetMetric('5'));
+
+  const malformed = await fetch(first.origin + base + native + 'logs', { method: 'POST', headers: nativeHeaders, body: '{"resourceLogs":"broken"}' });
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.headers.get('X-Error-Code'), 'OBSERVATION_TELEMETRY_INVALID');
+  assert.ok(malformed.headers.get('X-Error-Id'));
+  assert.equal(typeof (await malformed.json()).message, 'string');
+  const rejected = await fetch(second.origin + base.replace(project, 'foreign') + native + 'metrics', {
+    method: 'POST', headers: nativeHeaders, body: JSON.stringify(packetMetric('6')),
+  });
+  assert.equal(rejected.status, 403);
+  assert.ok(rejected.headers.get('X-Error-Id'));
+
+  const archiveDb = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  await archiveDb.connect();
+  try {
+    const { rows: batches } = await archiveDb.query(
+      'SELECT receipt_id FROM observation_batches WHERE project_id=$1 AND receipt_key=$2', [project, 'native-json-trace']);
+    assert.equal(batches.length, 1);
+    const archived = await fetch(second.origin + base + '/trace-batches/' + batches[0].receipt_id + '/raw',
+      { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(archived.status, 200);
+    assert.equal(await archived.text(), nativeBody);
+    const { rows: entries } = await archiveDb.query(
+      'SELECT signal_kind,record_count,artifact_ref FROM observation_telemetry_batches WHERE project_id=$1', [project]);
+    const folder = createHash('sha256').update(JSON.stringify([project, project])).digest('hex');
+    const logBodies = [];
+    const metricCounts = [];
+    for (const entry of entries) {
+      const archive = JSON.parse(await readFile(join(env.OBS_ARTIFACT_DIRECTORY, folder, JSON.parse(entry.artifact_ref).id), 'utf8'));
+      const scope = archive.resourceLogs ? archive.resourceLogs[0].scopeLogs[0] : archive.resourceMetrics[0].scopeMetrics[0];
+      if (scope.scope?.name !== 'standard-instrumentation') continue;
+      assert.equal(entry.record_count, 1);
+      if (entry.signal_kind === 'logs') logBodies.push(scope.logRecords[0].body.stringValue);
+      else metricCounts.push(scope.metrics[0].gauge.dataPoints[0].asInt);
+    }
+    assert.deepEqual(logBodies.sort(), ['native-json', 'native-protobuf']);
+    assert.deepEqual(metricCounts.sort(), ['4', '5']);
+  } finally { await archiveDb.end(); }
 });

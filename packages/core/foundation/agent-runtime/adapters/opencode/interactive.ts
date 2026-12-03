@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApplicationError } from '../../../common/errors/runtime';
-import type { InteractionReply } from '../../console-service';
-import type { RuntimePrompt } from '../../interactive-service';
+import type { InteractionReply, RuntimePrompt } from '../../interactive-service';
 import type { ProviderDialog } from '../dialog-records';
 
 type Row = Record<string, unknown>;

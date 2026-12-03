@@ -1,6 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { UsageAccessGate } from '@/components/usage/UsageAccessGate';
 
 export const dynamic = 'force-dynamic';
@@ -9,16 +8,10 @@ export async function generateMetadata() {
   return { title: t('web.pages.usage') + ' · Agent Insight' };
 }
 
-export default function UsagePage() {
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
-  return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      <WorkspaceNavigation active="/usage" projectId={projectId} />
-      <main className="min-w-0 flex-1">
-        <PageContainer variant="canvas">
-          <UsageAccessGate />
-        </PageContainer>
-      </main>
-    </div>
-  );
+export default async function UsagePage() {
+  const { t } = await getServerI18n();
+  return <main className="flex min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={t('nav.usageAnalytics')} />
+    <UsageAccessGate />
+  </main>;
 }

@@ -20,12 +20,14 @@ export function TraceTagEditor({ projectId, traceId }: { projectId: string; trac
       <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         {open ? translate('observation.trace-tag-editor.collapse-tag-editor') : translate('observation.trace-tag-editor.edit-execution-tags')}
       </Button>
-      {open && <Editor projectId={projectId} traceId={traceId} />}
+      {open && <TraceExecutionTagForm projectId={projectId} traceId={traceId} />}
     </section>
   );
 }
 
-function Editor({ projectId, traceId }: { projectId: string; traceId: string }) {
+export function TraceExecutionTagForm({ projectId, traceId, executionId: listedExecutionId, onChanged }: {
+  projectId: string; traceId: string; executionId?: string; onChanged?: (tags: ExecutionTag[]) => void;
+}) {
   const { t: translate } = useI18n();
   const [executionId, setExecutionId] = useState<string>();
   const [attached, setAttached] = useState<ExecutionTag[]>([]);
@@ -47,7 +49,7 @@ function Editor({ projectId, traceId }: { projectId: string; traceId: string }) 
     const active = new AbortController();
     async function load() {
       try {
-        const id = await api.findExecution(projectId, traceId, active.signal);
+        const id = listedExecutionId ?? await api.findExecution(projectId, traceId, active.signal);
         const [tags, inventory] = await Promise.all([api.tags(projectId, id, active.signal), catalog.tags(projectId, active.signal)]);
         if (active.signal.aborted) return;
         apply(tags);
@@ -61,7 +63,7 @@ function Editor({ projectId, traceId }: { projectId: string; traceId: string }) 
     }
     void load();
     return () => { active.abort(); mutation.current?.abort(); };
-  }, [projectId, traceId]);
+  }, [projectId, traceId, listedExecutionId]);
 
   async function change(run: (signal: AbortSignal) => Promise<ExecutionTag[]>) {
     if (mutation.current) return;
@@ -70,7 +72,10 @@ function Editor({ projectId, traceId }: { projectId: string; traceId: string }) 
     setBusy(true);
     try {
       const tags = await run(active.signal);
-      if (!active.signal.aborted) apply(tags);
+      if (!active.signal.aborted) {
+        apply(tags);
+        onChanged?.(tags);
+      }
     } catch (failure) {
       if (!active.signal.aborted) setError(failure);
     } finally {

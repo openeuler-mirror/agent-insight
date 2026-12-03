@@ -290,7 +290,13 @@
                         },
                         "rejudgeState": {
                           "type": "string",
-                          "enum": ["queued", "running", "succeeded", "failed", "cancelled"]
+                          "enum": [
+                            "queued",
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "cancelled"
+                          ]
                         },
                         "rejudgeError": {
                           "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
@@ -359,73 +365,6 @@
           }
         },
         "x-production-scope": "调用者的标注持久保存。修改 finalResult 会在同一事务写标注与结果重评任务。观测记录展示当前任务状态和得分。原始 Trace 保持原样。"
-      }
-    },
-    "/v1/projects/{projectId}/observation/goal-plus/runs/{runId}/trace": {
-      "get": {
-        "operationId": "ObservationService_getGoalPlusRunTrace",
-        "x-implementation-status": "implemented",
-        "summary": "读取 Goal Plus 指定运行关联的执行记录",
-        "description": "按数据源和运行 ID 读取，排除已被替换的关联，按执行 ID 去重。",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "runId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "sourceId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "读取 Goal Plus 指定运行关联的执行记录",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "trace": {
-                      "$ref": "#/components/schemas/GoalPlusRunTrace"
-                    }
-                  },
-                  "required": [
-                    "trace"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "标准错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/v1/projects/{projectId}/observation/task-stats": {
@@ -701,141 +640,6 @@
           "alerts",
           "recent",
           "availablePlatforms"
-        ]
-      },
-      "GoalPlusRunTrace": {
-        "type": "object",
-        "properties": {
-          "runId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "state": {
-            "type": "string"
-          },
-          "goal": {
-            "type": "object",
-            "properties": {
-              "goalPlusId": {
-                "type": "string",
-                "minLength": 1
-              },
-              "boundedGoal": {
-                "type": "string",
-                "nullable": true
-              }
-            },
-            "required": [
-              "goalPlusId",
-              "boundedGoal"
-            ]
-          },
-          "executions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "role": {
-                  "type": "string"
-                },
-                "linkMethod": {
-                  "type": "string"
-                },
-                "linkState": {
-                  "type": "string"
-                },
-                "priority": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "execution": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "traceId": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "taskId": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "query": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "framework": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "model": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "agentName": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "subagentName": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "timestamp": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "latency": {
-                      "type": "number"
-                    },
-                    "tokens": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "cost": {
-                      "type": "number"
-                    },
-                    "answerScore": {
-                      "type": "number"
-                    },
-                    "isAnswerCorrect": {
-                      "type": "boolean",
-                      "nullable": true
-                    },
-                    "parentExecutionId": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "rootExecutionId": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "agentSessionId": {
-                      "type": "string",
-                      "nullable": true
-                    }
-                  },
-                  "required": [
-                    "id"
-                  ]
-                }
-              },
-              "required": [
-                "role",
-                "linkMethod",
-                "linkState",
-                "execution"
-              ]
-            }
-          }
-        },
-        "required": [
-          "runId",
-          "state",
-          "goal",
-          "executions"
         ]
       },
       "TaskStatistics": {

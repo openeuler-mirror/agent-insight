@@ -1,11 +1,5 @@
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 
-export interface GoalPlusSource {
-  sourceId: string;
-  label?: string | null;
-  lastSeenAt: string;
-}
-
 export interface GoalPlusCompleteness {
   status: 'collecting' | 'complete' | 'partial' | 'unsupported';
   expectedNativeExecutions: number;
@@ -26,11 +20,6 @@ interface GoalPlusHeader {
   currentRevision: number;
   observedAt: string;
   completeness: GoalPlusCompleteness;
-}
-
-export interface GoalPlusSummary extends GoalPlusHeader {
-  source: { sourceId: string; label?: string | null };
-  runs: { runId: string; state: string; candidateCount: number }[];
 }
 
 export interface GoalPlusTraceLink {
@@ -88,12 +77,6 @@ interface GoalPlusRun {
   links: GoalPlusTraceLink[];
   candidates: GoalPlusCandidate[];
   agentSessions: { agentSessionId: string; links: GoalPlusTraceLink[] }[];
-}
-
-export interface GoalPlusRunTrace {
-  runId: string;
-  state: string;
-  executions: GoalPlusTraceLink[];
 }
 
 export interface GoalPlusDetail extends GoalPlusHeader {
@@ -155,12 +138,7 @@ export interface NativeTraceCollaborationService {
   getNativeCollaboration(context: WorkspaceContext, traceId: string, page: { offset: number; limit: number }): Promise<CollaborationPage>;
 }
 
-export interface GoalPlusRelink {
-  readonly correlation: { linked: number; ambiguous: number; unresolved: number };
-  readonly collaborationProjection: { collaborations: number; projectedEvents: number; linkedEndpoints: number; ambiguousMainSessions: number };
-}
-
-export interface ObservationRelationshipsService {
+export interface ReportedCollaborationsService {
   recordCollaboration(context: WorkspaceContext, input: CollaborationEventInput): Promise<{
     collaborationId: string; eventId: string; result: 'created' | 'duplicate'; receivedAt: string;
     fromAnchor: CollaborationEvent['fromAnchor']; traceResolution: { from: string; to: string }; detailApiPath: string;
@@ -168,26 +146,15 @@ export interface ObservationRelationshipsService {
   bindCollaboration(context: WorkspaceContext, input: CollaborationBindingInput): Promise<CollaborationBindingInput & {
     result: 'created' | 'duplicate'; createdAt: string;
   }>;
-  recordSnapshots(context: WorkspaceContext, input: GoalPlusSnapshotBatch): Promise<GoalPlusSnapshotReceipt>;
-  listSources(context: WorkspaceContext): Promise<GoalPlusSource[]>;
-  listGoals(context: WorkspaceContext, sourceId?: string): Promise<GoalPlusSummary[]>;
-  getGoal(context: WorkspaceContext, sourceId: string, goalId: string): Promise<GoalPlusDetail>;
-  getRunTrace(context: WorkspaceContext, sourceId: string, runId: string): Promise<GoalPlusRunTrace>;
-  relinkGoalSource(context: WorkspaceContext, sourceId: string): Promise<GoalPlusRelink>;
   listCollaborations(context: WorkspaceContext, page: { cursor?: string; limit: number }): Promise<{ items: readonly CollaborationSummary[]; nextCursor: string | null }>;
   getCollaboration(context: WorkspaceContext, collaborationId: string, page: { offset: number; limit: number }): Promise<CollaborationPage>;
   relinkCollaboration(context: WorkspaceContext, collaborationId: string): Promise<{ status: 'resolved' | 'pending'; collaborationId: string }>;
 }
 
-export type ReportedCollaborationsService = Pick<ObservationRelationshipsService,
-  'recordCollaboration' | 'bindCollaboration' | 'listCollaborations' | 'getCollaboration' | 'relinkCollaboration'>;
 export interface GoalPlusCollaborationProjection {
   list(context: WorkspaceContext): Promise<CollaborationSummary[]>;
   detail(context: WorkspaceContext, collaborationId: string, page: { offset: number; limit: number }): Promise<CollaborationPage | undefined>;
 }
-
-export type GoalPlusObservationService = Pick<ObservationRelationshipsService,
-  'recordSnapshots' | 'listSources' | 'listGoals' | 'getGoal' | 'getRunTrace' | 'relinkGoalSource'>;
 
 export interface CollaborationEventInput {
   readonly collaborationId: string;
@@ -218,33 +185,4 @@ export interface GoalPlusSnapshot {
   readonly contentHash: string;
   readonly sourceSchemaVersion?: number;
   readonly contentMode?: 'bounded' | 'metadata-only';
-}
-
-export interface GoalPlusSnapshotIssue {
-  readonly index: number;
-  readonly snapshotId?: string;
-  readonly code: string;
-  readonly message: string;
-}
-
-export interface GoalPlusSnapshotBatch {
-  readonly source: Omit<GoalPlusSource, 'lastSeenAt'> & {
-    readonly lastSeenAt?: string;
-    readonly workspaceFingerprint?: string;
-    readonly collectorVersion?: string;
-    readonly semanticCheckpoint?: Readonly<Record<string, unknown>>;
-  };
-  readonly snapshots: readonly GoalPlusSnapshot[];
-  readonly indices?: readonly number[];
-  readonly invalid?: readonly GoalPlusSnapshotIssue[];
-}
-
-export interface GoalPlusSnapshotReceipt {
-  readonly status: 'accepted' | 'partially_accepted' | 'rejected';
-  readonly accepted: number;
-  readonly duplicate: number;
-  readonly rejected: readonly GoalPlusSnapshotIssue[];
-  readonly retryable: boolean;
-  readonly correlation?: GoalPlusRelink['correlation'];
-  readonly collaborationProjection?: GoalPlusRelink['collaborationProjection'];
 }

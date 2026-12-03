@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
+import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
+import { projectFrameworkLogSpans } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
+import { parseObservedLogs } from '../../../../packages/core/observation/observation-telemetry-input';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const source = new URL('../../../../extensions/observation/agent-runtimes/deepseek-harness/index.js', import.meta.url);
+const context = { projectId: 'default', workspaceId: 'default', principalId: 'fixture', requestId: 'fixture' };
+const origin = 'https://preview.example';
+const traces = '/v1/projects/default/observation/otlp/v1/traces';
+const token = 'synthetic-harness-credential-20261202';
+
+test('Harness release registers supported platforms and configures paired OTLP Logs for both profiles', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'agent-insight-dsh-installer-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const distribution = join(scratch, 'distribution');
+  const built = spawnSync(process.execPath, [join(root, 'deploy/collectors/build-deepseek-harness.mjs'), distribution],
+    { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const files = createFilesystemInstallDownloads(distribution);
+  assert.deepEqual(await files.listFrameworks?.('linux'), ['deepseek-harness']);
+  assert.deepEqual(await files.listFrameworks?.('macos'), ['deepseek-harness']);
+  assert.deepEqual(await files.listFrameworks?.('windows'), []);
+  const artifact = await files.getInstaller(context, { variant: 'standard', platform: 'linux', frameworks: ['deepseek-harness'] });
+  const fixture = join(scratch, 'bin', 'dsh');
+  mkdirSync(dirname(fixture), { recursive: true });
+  writeFileSync(join(dirname(fixture), 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  writeFileSync(fixture, String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') console.log(process.env.FIXTURE_VERSION);
+else if (args[0] === 'plugin' && args[3] === 'add') {
+  if (!fs.existsSync(args[4] + '/index.js')) process.exit(2);
+  fs.appendFileSync(process.env.FIXTURE_CALLS, args[2] + '\n');
+} else if (args[2] === '--dump-config') {
+  console.log('- id: agent-insight-deepseek-harness-observability');
+} else process.exit(2);
+`, { mode: 0o700 });
+  const home = join(scratch, 'harness'), calls = join(scratch, 'calls');
+  const profile = join(home, '.env');
+  mkdirSync(home);
+  writeFileSync(profile, 'USER_SETTING=kept\nAGENT_INSIGHT_DSH_LIVE=0\nAGENT_INSIGHT_BASE_URL=https://legacy.example\nAGENT_INSIGHT_API_KEY=old-private-value\n');
+  const run = (version: string, bytes = artifact.bytes) => spawnSync('bash', [], { input: bytes, encoding: 'utf8',
+    env: { PATH: dirname(fixture) + ':' + process.env.PATH, DSH_HOME: home, AGENT_INSIGHT_HOME: join(scratch, 'insight'),
+      AGENT_INSIGHT_OTLP_TRACES_URL: origin + traces, AGENT_INSIGHT_CAPTURE_TOKEN: token, FIXTURE_VERSION: version, FIXTURE_CALLS: calls } });
+
+  const original = readFileSync(profile, 'utf8');
+  assert.notEqual(run('unknown').status, 0);
+  assert.equal(readFileSync(profile, 'utf8'), original);
+  const tampered = Buffer.from(artifact.bytes.toString().replace(/"data":"[^"]+"/, '"data":"aW52YWxpZA=="'));
+  const invalidBundle = run('0.1.0-rc.8', tampered);
+  assert.notEqual(invalidBundle.status, 0);
+  assert.match(invalidBundle.stderr, /integrity verification/);
+  assert.equal(readFileSync(profile, 'utf8'), original);
+  const result = run('0.1.0-rc.8');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!(result.stdout + result.stderr).includes(token));
+  assert.equal(readFileSync(calls, 'utf8'), 'headless\nweb\n');
+  const settings = parseEnv(readFileSync(profile, 'utf8'));
+  assert.equal(settings.USER_SETTING, 'kept');
+  assert.equal(settings.AGENT_INSIGHT_API_KEY, undefined);
+  assert.deepEqual(JSON.parse(settings.AGENT_INSIGHT_DSH_CAPTURE!), {
+    endpoint: origin + traces.replace(/traces$/, 'logs'), token, live: false,
+  });
+  assert.equal(statSync(profile).mode & 0o777, 0o600);
+  const exported = await files.getAsset(context, {key:'deepseek-harness.assets',file:'cordis.patch.yml'});
+  assert.match(exported.bytes.toString(), /Authorization/);
+  assert.doesNotMatch(exported.bytes.toString(), /x-witty-api-key|\/api\/ingest\//);
+});
+
+test('Harness runtime keeps native metadata and redaction without sending raw TTL-dependent attachments', async t => {
+  const key = 'AGENT_INSIGHT_DSH_CAPTURE';
+  const original = process.env[key];
+  const scratch = mkdtempSync(join(tmpdir(), 'agent-insight-dsh-logs-'));
+  t.after(() => {
+    if (original === undefined) delete process.env[key];
+    else process.env[key] = original;
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const handler: { event?: Function; stop?: Function } = {};
+  const received: { path: string; authorization?: string; body: string }[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push({ path: req.url!, authorization: req.headers.authorization, body: Buffer.concat(chunks).toString() });
+    res.writeHead(200, {'Content-Type':'application/json'}).end('{}');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const logs = traces.replace(/traces$/, 'logs');
+  process.env[key] = JSON.stringify({ endpoint:'http://127.0.0.1:' + address.port + logs, token, live:true });
+  const { apply } = await import(source.href);
+  apply({
+    on(name: string, callback: Function) { if (name === 'session/event') handler.event = callback; },
+    effect(callback: Function) { handler.stop = callback(); },
+    logger: { warn: () => {} },
+  }, { live: true, telemetryDirectory: scratch, contextSource: async () => ({ status: 'unavailable' }) });
+  assert.ok(handler.event && handler.stop);
+  const session = { id:'fixture', header:{ parentSession:'parent-session' }, inheritedEventCount:0 };
+  const time = Date.now();
+  handler.event(session, { type:'assistant/message', seq:1,time,data:{ message:{ source:{model:'fixture-model'}, content:[{type:'text',text:'normal body Bearer fake-secret'}] },usage:{inputTokens:10,outputTokens:2} } });
+  handler.event(session, { type:'compaction/summary', seq:2,time,data:{ summary:'short-lived-summary', rawOutput:'short-lived-raw',compactionId:'retained-id' } });
+  await handler.stop();
+  assert.ok(received.length >= 2);
+  assert.ok(received.every(r => r.path === logs && r.authorization === 'Bearer ' + token));
+  const wire = received.map(r => r.body).join('\n');
+  assert.doesNotMatch(wire, /fake-secret|short-lived-summary|short-lived-raw|old-private/);
+  assert.match(wire, /retained-id/);
+  const projected = projectFrameworkLogSpans(context, received.flatMap(r => parseObservedLogs(JSON.parse(r.body))));
+  assert.ok(projected.some(span => span.name === 'assistant/message' && span.attributes.output === 'normal body Bearer [REDACTED]' &&
+    span.attributes['gen_ai.request.model'] === 'fixture-model' && span.attributes['session.parent_id'] === 'parent-session'));
+});

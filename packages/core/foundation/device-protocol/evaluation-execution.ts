@@ -2,6 +2,8 @@ import type { ApiError } from '../common/errors/safe-error';
 import type { Envelope } from './schemas/messages';
 
 export const deviceEvaluationKind = 'evaluation.execute';
+export const maximumDeviceEvaluationResultBytes = 2 * 1024 ** 2;
+export const maximumDeviceEvaluationTraceSpans = 1024;
 
 export interface DeviceEvaluationInput {
   readonly runId: string;

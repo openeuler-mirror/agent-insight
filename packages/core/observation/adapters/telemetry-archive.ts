@@ -7,7 +7,7 @@ import type { ArtifactStore } from '../../foundation/storage';
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { observationError } from '../observation-errors';
-import type { ObservationTelemetryService, ObservedLog, ObservedMetric } from '../observation-telemetry-service';
+import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../observation-telemetry-service';
 
 type TelemetryBatch = Pick<WorkspaceContext, 'projectId'|'workspaceId'|'principalId'> & {
   kind: 'logs' | 'metrics';
@@ -28,14 +28,14 @@ export function createObservationTelemetryArchive(db: TransactionRunner<Workspac
     await session.execute(persist, { ...context, kind, digest, ref, count });
   });
 
-  async function save(context: WorkspaceContext, kind: TelemetryBatch['kind'], rows: readonly (ObservedLog|ObservedMetric)[]) {
-    if (!rows.length) return;
-    const bytes = Buffer.from(JSON.stringify(rows));
+  async function save(context: WorkspaceContext, kind: TelemetryBatch['kind'], count: number, envelope: OtlpTelemetryEnvelope) {
+    if (!count) return;
+    const bytes = Buffer.from(JSON.stringify(envelope));
     const digest = createHash('sha256').update(bytes).digest('hex');
     async function* content() { yield bytes; }
     try {
       const ref = await artifacts.put(context, content());
-      await recordBatch(context, kind, digest, ref, rows.length);
+      await recordBatch(context, kind, digest, ref, count);
     } catch (error) {
       if (hasStorageUniqueConflict(error, 'observation_telemetry_batches_pkey')) return;
       throw observationError('OBSERVATION_TELEMETRY_STORE_UNAVAILABLE', 'unavailable', 'The telemetry archive is temporarily unavailable.', true, error);
@@ -43,8 +43,8 @@ export function createObservationTelemetryArchive(db: TransactionRunner<Workspac
   }
 
   return {
-    async recordLogs(context, logs) {
-      await save(context, 'logs', logs);
+    async recordLogs(context, logs, envelope) {
+      await save(context, 'logs', logs.length, envelope);
       const byFramework = new Map<string, { received: number; sessions: Set<string> }>();
       const sessions = new Set<string>();
       for (const log of logs) {
@@ -58,8 +58,8 @@ export function createObservationTelemetryArchive(db: TransactionRunner<Workspac
           framework, { received: count.received, sessions: [...count.sessions] },
         ])) };
     },
-    async recordMetrics(context, metrics) {
-      await save(context, 'metrics', metrics);
+    async recordMetrics(context, metrics, envelope) {
+      await save(context, 'metrics', metrics.length, envelope);
       return { status: 'accepted', model: metrics[0]?.model, endpoint: metrics[0]?.endpoint,
         metrics: {
           gauges: metrics.filter(item => item.kind === 'gauge').length,

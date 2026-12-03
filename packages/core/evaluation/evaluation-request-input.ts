@@ -1,7 +1,7 @@
 import type { ErrorCategory } from '../foundation/common/errors/error-code';
 import { ApplicationError } from '../foundation/common/errors/runtime';
 import type { DatasetField, DatasetValue } from './dataset-service';
-import type { DatasetBackflowRequest, DatasetBackflowTarget, EvaluationJobSpec, TraceSource } from './evaluation-requests-service';
+import type { DatasetBackflowRequest, DatasetBackflowTarget, EvaluationJobSpec, TraceBackflowSource, TraceSource } from './evaluation-requests-service';
 
 export function requestError(code: string, category: ErrorCategory, safeMessage: string) {
   return new ApplicationError({ code, category, safeMessage, retryable: false });
@@ -47,6 +47,11 @@ export function parseEvaluationTraceSource(value: unknown): TraceSource {
     ...(record.revision !== undefined && { revision: matching(record.revision, /^[0-9a-f]{64}$/) }) };
 }
 
+export function parseTraceBackflowSource(value: unknown): TraceBackflowSource {
+  const { spanId, ...source } = requestObject(value, ['traceId', 'revision', 'spanId']);
+  return { ...parseEvaluationTraceSource(source), ...(spanId !== undefined && { spanId: matching(spanId, /^[0-9a-f]{16}$/) }) };
+}
+
 function parseField(value: unknown): DatasetField {
   const row = requestObject(value, ['key', 'label', 'type']);
   const { type } = row;
@@ -76,7 +81,7 @@ export function parseBackflow(value: unknown): DatasetBackflowRequest {
     target: parseBackflowTarget(body.target),
     cases: requestItems(body.cases, 1, 100).map(item => {
       const row = requestObject(item, ['source', 'values']);
-      const source = parseEvaluationTraceSource(row.source);
+      const source = parseTraceBackflowSource(row.source);
       if (!source.revision) throw invalidEvaluationRequest();
       return { source: { ...source, revision: source.revision }, values: requestObject(row.values) as Record<string, DatasetValue> };
     }),

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../observation/trace-service';
 import type { DatasetCase, DatasetDraft, DatasetField, DatasetService, DatasetValue } from '../dataset-service';
-import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceCaseDraft, TraceSource } from '../evaluation-requests-service';
+import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../evaluation-requests-service';
 import { maxDatasetBytes } from '../dataset-input';
 import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
 import { traceValues } from './evaluation-requests';
@@ -24,6 +24,8 @@ export interface DatasetBackflowJournal {
   reserve(context: WorkspaceContext, key: string, operation: DatasetBackflowOperation): Promise<DatasetBackflowOperation>;
 }
 
+export type SelectBackflowExecutionTrace = (trace: ObservationTraceDetail, spanId: string) => ObservationTraceDetail | undefined;
+
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
 function text(value: DatasetValue | undefined) {
@@ -44,14 +46,30 @@ export function createTraceBackflow(
   readTrace: (context: WorkspaceContext, id: string) => Promise<ObservationTraceDetail>,
   datasets: DatasetService,
   journal?: DatasetBackflowJournal,
+  selectExecutionTrace?: SelectBackflowExecutionTrace,
 ): Pick<EvaluationRequestService, 'prepareTraceDraft' | 'saveBackflow'> {
-  async function prepareTraceDraft(context: WorkspaceContext, source: TraceSource): Promise<TraceCaseDraft> {
+  async function prepareTraceDraft(context: WorkspaceContext, source: TraceBackflowSource): Promise<TraceCaseDraft> {
     const trace = await readTrace(context, source.traceId);
     if (source.revision !== undefined && trace.revision !== source.revision) {
       throw requestError('EVALUATION_TRACE_CHANGED', 'conflict', 'Trace 已更新，请先读取当前版本。');
     }
-    const values = traceValues(trace);
-    return { source: { traceId: trace.traceId, revision: trace.revision }, values,
+    const scoped = source.spanId === undefined ? trace : selectExecutionTrace?.(trace, source.spanId);
+    const selected = source.spanId === undefined ? undefined : scoped?.spans.find(span => span.spanId === source.spanId);
+    if (!scoped || (source.spanId !== undefined && !selected)) {
+      throw requestError('EVALUATION_TRACE_SPAN_NOT_FOUND', 'not-found', 'Trace 中没有找到指定的子 Agent 执行。');
+    }
+    const selectedSpanIds = selected ? new Set(scoped.spans.map(span => span.spanId)) : undefined;
+    const spans = selectedSpanIds ? trace.spans.filter(span => selectedSpanIds.has(span.spanId)).map(span =>
+      span.spanId === scoped.rootSpanId ? { ...span, parentSpanId: undefined } : span) : trace.spans;
+    const extracted = traceValues({ ...scoped, spans });
+    const lastReply = selected ? scoped.spans.filter(span => span.attributes.role === 'assistant')
+      .reduce<typeof selected | undefined>((latest, span) => !latest || BigInt(latest.startTimeUnixNano) <= BigInt(span.startTimeUnixNano) ? span : latest, undefined) : undefined;
+    const values = selected ? { ...extracted,
+      input: (selected.attributes.query ?? selected.attributes.input ?? selected.attributes['input.value'] ?? extracted.input) as DatasetValue,
+      output: (selected.attributes.finalResult ?? selected.attributes.output ?? selected.attributes['output.value'] ??
+        lastReply?.attributes.output ?? lastReply?.attributes['output.value'] ?? lastReply?.attributes.content ?? null) as DatasetValue,
+    } : extracted;
+    return { source: { traceId: trace.traceId, revision: trace.revision, ...(selected && { spanId: selected.spanId }) }, values,
       warnings: values.output === null ? ['TRACE_OUTPUT_MISSING'] : [] };
   }
 

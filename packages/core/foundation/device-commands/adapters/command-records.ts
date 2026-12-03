@@ -6,6 +6,7 @@ import { defineStatement as statement } from '../../storage/statements';
 import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
 import { requireDelivery } from '../application/commands';
 import type { DeviceCommandRecords } from '../application/commands';
+import type { DeviceCommandKind } from '../device-command-service';
 import { acknowledgeDelivery, finishDelivery, staleAttempt } from '../application/delivery-state-rules';
 import { commandError } from '../device-command-errors';
 import type { NewCommand, StoredDelivery } from '../application/delivery-state-rules';
@@ -51,14 +52,26 @@ const lockMessage = statement<'lock', Identity, Row>(
   input => [input.projectId, input.clientId, input.messageId],
 );
 
-const eligible = `${inScope} AND state = 'queued' AND (lease_until IS NULL OR lease_until <= clock_timestamp())`;
-const claimMessage = statement<'write', Scope & { leaseMs: number }, Row>(
+const queued = `state = 'queued' AND (lease_until IS NULL OR lease_until <= clock_timestamp())`;
+const ofKind = (type: string, version: string) =>
+  `(${type}::varchar IS NULL OR (envelope::json ->> 'type' = ${type} AND envelope::json ->> 'version' = ${version}))`;
+const eligible = `${inScope} AND ${queued} AND ${ofKind('$4', '$5')}`;
+const claimMessage = statement<'write', Scope & { leaseMs: number; kind?: DeviceCommandKind }, Row>(
   'write', 'device-commands.claim-message', `UPDATE device_command_deliveries
     SET attempt = attempt + 1, lease_until = clock_timestamp() + ($3::integer * interval '1 millisecond')
     WHERE ${eligible} AND message_id = (
       SELECT message_id FROM device_command_deliveries WHERE ${eligible} ORDER BY queued_at, message_id LIMIT 1
     ) RETURNING ${fields}`,
-  input => [input.projectId, input.clientId, input.leaseMs],
+  input => [input.projectId, input.clientId, input.leaseMs, input.kind?.type ?? null, input.kind?.version ?? null],
+);
+
+const readReadyClients = statement<'read', { projectId: string; clientIds: readonly string[]; kind?: DeviceCommandKind }, { client_id: string }>(
+  'read', 'device-commands.read-ready-clients', `SELECT candidate.client_id
+    FROM unnest($2::varchar[]) AS candidate(client_id)
+    WHERE EXISTS (SELECT 1 FROM device_command_deliveries
+      WHERE project_id = $1 AND device_command_deliveries.client_id = candidate.client_id AND ${queued} AND ${ofKind('$3', '$4')})
+    ORDER BY candidate.client_id`,
+  input => [input.projectId, input.clientIds, input.kind?.type ?? null, input.kind?.version ?? null],
 );
 
 const saveTransition = statement<'write', Identity & StoredDelivery & { requireActiveLease: boolean }, never>(
@@ -88,8 +101,9 @@ function scoped(context: CallContext, clientId: string): Scope {
   return { projectId: context.projectId, clientId };
 }
 
-/** 装配时仅交给 DeviceCommandService，服务负责核验调用者与设备身份。 */
-export function createDeviceCommandRecords(runner: TransactionRunner<CallContext>): DeviceCommandRecords {
+export function createDeviceCommandRecords(runner: TransactionRunner<CallContext>): DeviceCommandRecords & {
+  readyClients(context: CallContext, clientIds: readonly string[], kind?: DeviceCommandKind): Promise<string[]>;
+} {
   const operations = registerTransactions(runner, 'project', 'foundation.device-commands');
   const runTransition = operations.transaction('transition', async (
     session, _context, identity: Identity, apply: (previous: StoredDelivery) => StoredDelivery,
@@ -115,8 +129,11 @@ export function createDeviceCommandRecords(runner: TransactionRunner<CallContext
     session, context, clientId: string, messageId: string,
   ) => fromRow((await session.query(readMessage, { ...scoped(context, clientId), messageId }))[0]));
   const runClaim = operations.transaction('claim', async (
-    session, context, clientId: string, leaseMs: number,
-  ) => fromRow((await session.execute(claimMessage, { ...scoped(context, clientId), leaseMs })).rows[0]));
+    session, context, clientId: string, leaseMs: number, kind?: DeviceCommandKind,
+  ) => fromRow((await session.execute(claimMessage, { ...scoped(context, clientId), leaseMs, kind })).rows[0]));
+  const runReadReadyClients = operations.snapshot('read-ready-clients', async (
+    session, context, clientIds: readonly string[], kind?: DeviceCommandKind,
+  ) => (await session.query(readReadyClients, { projectId: context.projectId, clientIds, kind })).map(row => row.client_id));
 
   async function transition(
     context: CallContext,
@@ -144,8 +161,11 @@ export function createDeviceCommandRecords(runner: TransactionRunner<CallContext
     read(context, clientId, messageId) {
       return runRead(context, clientId, messageId);
     },
-    claim(context, clientId, leaseMs) {
-      return runClaim(context, clientId, leaseMs);
+    claim(context, clientId, leaseMs, kind) {
+      return runClaim(context, clientId, leaseMs, kind);
+    },
+    async readyClients(context, clientIds, kind) {
+      return clientIds.length ? runReadReadyClients(context, [...new Set(clientIds)], kind) : [];
     },
     acknowledge(context, clientId, messageId, ack) {
       return transition(context, clientId, messageId, previous => acknowledgeDelivery(previous, ack), ack.attempt !== undefined);

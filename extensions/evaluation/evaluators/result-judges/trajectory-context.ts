@@ -1,0 +1,86 @@
+import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import { asRecord, enclosingAgent, isAgentSpan, isModelSpan, isToolSpan, toolStatus, traceRoot } from '../trace-evidence';
+
+function text(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  return value == null ? '' : JSON.stringify(value)?.trim() ?? '';
+}
+
+function firstText(...values: unknown[]): string {
+  return values.map(text).find(Boolean) ?? '';
+}
+
+function isTool(span: ObservationSpan): boolean {
+  return isToolSpan(span) || span.attributes.role === 'tool';
+}
+
+function outputOf(span: ObservationSpan): string {
+  const a = span.attributes;
+  return firstText(a['gen_ai.tool.call.result'], a['gen_ai.tool.output'], a.output, a['output.value'],
+    a['agent_insight.framework.output'], a.content, a.finalResult);
+}
+
+export interface TraceToolContext {
+  content: string;
+  toolName: string;
+  toolCallId?: string;
+  status?: 'success' | 'error';
+  interactionIndex: number;
+  agentNodeId: string;
+}
+
+export function traceToolContexts(spans: readonly ObservationSpan[], finalResult: string): TraceToolContext[] {
+  const byId = new Map(spans.map(span => [span.spanId, span]));
+  const root = traceRoot(spans);
+  const rootAgent = root && isAgentSpan(root) ? root.spanId : 'root';
+  const scopes = spans.map(span => isAgentSpan(span) ? span.spanId : enclosingAgent(span, byId)?.spanId ?? rootAgent);
+  const normalized = (value: string) => value.replace(/\s+/gu, ' ').trim();
+  const target = normalized(finalResult);
+  const producers = spans.flatMap((span, index) => {
+    if (!target || (!isModelSpan(span) && !isTool(span))) return [];
+    const output = normalized(outputOf(span));
+    if (!output || !(output.includes(target) || target.includes(output))) return [];
+    return [{ span, index, exact: output === target }];
+  });
+  producers.sort((a, b) => Number(b.exact) - Number(a.exact) ||
+    Number(isModelSpan(b.span)) - Number(isModelSpan(a.span)) || b.index - a.index);
+  const producer = producers[0];
+  const agentNodeId = producer ? scopes[producer.index] : rootAgent;
+  const limit = producer?.index ?? spans.length - 1;
+  const compaction = spans.reduce((latest, span, index) => index < limit && scopes[index] === agentNodeId &&
+    (span.name === 'compaction' || asRecord(span.attributes.interaction).type === 'compaction') ? index : latest, -1);
+  return spans.flatMap((span, index) => {
+    if (index <= compaction || index > limit || scopes[index] !== agentNodeId || !isTool(span)) return [];
+    const content = outputOf(span);
+    if (!content) return [];
+    const a = span.attributes;
+    const raw = firstText(toolStatus(span), a.toolStatus).toLowerCase();
+    const status = /error|fail|cancel/.test(raw) ? 'error' as const
+      : /ok|success|complete/.test(raw) ? 'success' as const : undefined;
+    return [{ content, status, toolName: firstText(a['gen_ai.tool.name'], a.toolName, span.name),
+      toolCallId: firstText(a['gen_ai.tool.call.id'], a.toolCallId) || undefined, interactionIndex: index, agentNodeId }];
+  });
+}
+
+export function traceSystemInstructions(spans: readonly ObservationSpan[]): string[] {
+  const instructions = new Set<string>();
+  for (const span of spans) {
+    const a = span.attributes;
+    if (a.role === 'system' || /^(?:system[ ._-]prompt|system)$/i.test(span.name)) {
+      const text = firstText(a.content, a.input, a.output, a['system.prompt']);
+      if (text) instructions.add(text.slice(0, 8_000));
+    }
+    const captured = asRecord(a.interaction);
+    for (const messages of [a.requestMessages, captured.requestMessages, a['gen_ai.input.messages']]) {
+      if (!Array.isArray(messages)) continue;
+      for (const message of messages) {
+        const entry = asRecord(message);
+        if (entry.role !== 'system') continue;
+        const text = firstText(entry.content, entry.parts);
+        if (text) instructions.add(text.slice(0, 8_000));
+      }
+    }
+    if (instructions.size >= 4) break;
+  }
+  return [...instructions].slice(0, 4);
+}

@@ -10,7 +10,7 @@
       "get": {
         "operationId": "downloadClientInstaller",
         "summary": "下载指定操作系统及框架的客户端安装脚本",
-        "description": "脚本可包含公开的平台地址和框架标识。凭据在设备侧单独配置，脚本、URL 和服务端诊断日志不包含凭据。常驻客户端在设备启动时接收一次性安装令牌。",
+        "description": "独立账号可使用个人上报 Key 下载组合安装器。标准安装执行明确选择的框架；自动安装在本机提示选择当前可用框架。常驻客户端使用设备登记令牌。",
         "security": [
           {
             "ProjectSession": []
@@ -34,13 +34,12 @@
                 "auto",
                 "codex",
                 "deepseek-harness",
-                "goal-plus",
                 "mcts-xgovernor",
                 "pi-agent",
                 "ras-client"
               ]
             },
-            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, goal-plus, pi-agent。"
+            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, pi-agent。"
           },
           {
             "name": "platform",
@@ -112,6 +111,134 @@
             }
           }
         }
+      },
+      "post": {
+        "operationId": "issuePersonalCollectorInstallAccess",
+        "summary": "获取当前账号的客户端安装权限和可用资产",
+        "description": "独立账号登录后发起。个人 Key 可下载组合安装脚本和上报 OTLP，响应禁止缓存。frameworks 记录当前发布包在两个命令卡支持的框架。",
+        "security": [
+          {
+            "AccountSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "installerKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "auto",
+                "codex",
+                "deepseek-harness",
+                "mcts-xgovernor",
+                "pi-agent",
+                "ras-client"
+              ]
+            },
+            "description": "设备选择。Linux 和 macOS 支持所有变体。Windows 支持 standard, auto, codex, pi-agent。"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linux",
+                "macos",
+                "windows"
+              ]
+            }
+          },
+          {
+            "name": "frameworks",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              }
+            },
+            "description": "standard 至少提交一个框架。auto 可在下载后由终端选择。专用安装器忽略此参数。Windows 禁用 Dify 和 MCTS 组合。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前账号上报 Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "apiKey",
+                    "frameworks"
+                  ],
+                  "properties": {
+                    "apiKey": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "frameworks": {
+                      "type": "object",
+                      "required": [
+                        "linux",
+                        "windows"
+                      ],
+                      "properties": {
+                        "linux": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "windows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "macos": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "autoGen": {
+                      "type": "object",
+                      "required": [
+                        "filename"
+                      ],
+                      "properties": {
+                        "filename": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "当前账号不支持个人采集"
+          }
+        }
       }
     },
     "/v1/platform/install-assets/{assetKey}": {
@@ -133,7 +260,6 @@
                 "codex.assets",
                 "deepseek-harness.assets",
                 "example-messages",
-                "goal-plus.assets",
                 "hermes-plugin",
                 "jiuwen-extension",
                 "llamaindex-collector",
@@ -162,7 +288,7 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$"
             },
-            "description": "file 仅为当前资产的已登记文件标识。禁止路径、任意文件读取或目录遍历。所需文件标识 bundle = ras, client; codex.assets = codex-collector-bundle.zip, install-modules.cjs, trace-transport.cjs, codex-trace-core.cjs, config-core.cjs, hook-handler.cjs, relay.cjs, install.cjs, uninstall.cjs, self-check.cjs, build-vsix.cjs, extension-package.json, extension.cjs, ide-trace-core.cjs, extension.vsixmanifest, Content_Types.xml; deepseek-harness.assets = package.json, index.js, cordis.patch.yml, process-lock.mjs, dsh-context-source.mjs, dsh-context-details.mjs, replay-compat.mjs; goal-plus.assets = goal-plus-collector.zip; mcts-xgovernor.assets = mcts-xgovernor-collector.zip; pi-agent.assets = pi-agent-bundle.zip, package.json, pi-agent-insight.ts, pi-trace-core.cjs, self-check.cjs, uninstall.cjs, install.cjs, trace-transport.cjs, install-modules.cjs, pi-trace-helpers.cjs, collaboration-transport.cjs; qwencode-collector = configure.mjs, install.mjs; workbuddy-collector = workbuddy_setup.mjs, collector.mjs, session-registry.mjs, mapper.cjs, sdk-log.cjs, trace-transport.cjs。"
+            "description": "file 仅为当前资产的已登记文件标识。禁止路径、任意文件读取或目录遍历。所需文件标识 bundle = ras, client; codex.assets = codex-collector-bundle.zip, install-modules.cjs, trace-transport.cjs, codex-trace-core.cjs, config-core.cjs, hook-handler.cjs, relay.cjs, install.cjs, uninstall.cjs, self-check.cjs, build-vsix.cjs, extension-package.json, extension.cjs, ide-trace-core.cjs, extension.vsixmanifest, Content_Types.xml; deepseek-harness.assets = package.json, index.js, cordis.patch.yml, process-lock.mjs, dsh-context-source.mjs, dsh-context-details.mjs, replay-compat.mjs; mcts-xgovernor.assets = mcts-xgovernor-collector.zip; pi-agent.assets = pi-agent-bundle.zip, package.json, pi-agent-insight.ts, pi-trace-core.cjs, self-check.cjs, uninstall.cjs, install.cjs, trace-transport.cjs, install-modules.cjs, pi-trace-helpers.cjs, collaboration-transport.cjs; qwencode-collector = configure.mjs, install.mjs; workbuddy-collector = workbuddy_setup.mjs, collector.mjs, session-registry.mjs, mapper.cjs, sdk-log.cjs, trace-transport.cjs。"
           }
         ],
         "security": [

@@ -3,9 +3,9 @@ import type { WorkspaceContext } from '../foundation/common/context/call-context
 import type { OtlpWireFormat } from './trace-service';
 
 export interface LangfuseTraceIntake {
-  authenticate(input: { projectId: string; publicKey: string; secretKey: string; requestId: string }): WorkspaceContext;
+  authenticate(input: { projectId: string; publicKey: string; secretKey: string; requestId: string }): WorkspaceContext | Promise<WorkspaceContext>;
   ingest(context: WorkspaceContext, content: Uint8Array, wire?: OtlpWireFormat): Promise<{
-    status: 'accepted'; received: number; sessions: string[];
+    status: 'accepted'; received: number; sessions: readonly string[];
   }>;
 }
 

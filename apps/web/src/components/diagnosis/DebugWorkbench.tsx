@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { InsightReadState, insightSelectClass, useInsightRead } from '@/components/evaluation/InsightReadState';
 import { useEvaluationMutation } from '@/components/evaluation/useEvaluationMutation';
-import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { createDebugWorkbenchApi, type DebugDraft, type DebugHistoryDraft, type DebugJob, type DebugOutput } from '@/lib/api/debug-workbench';
 import { createOptimizationClient } from '@/lib/api/optimization';
@@ -39,8 +38,8 @@ function Job({ id, job }: { id: string; job: DebugJob }) {
   </div>;
 }
 
-export function DebugWorkbench({ projectId, initialSkill, initialVersion }: {
-  projectId: string; initialSkill?: string; initialVersion?: number;
+export function DebugWorkbench({ projectId, initialSkill, initialVersion, backHref }: {
+  projectId: string; initialSkill?: string; initialVersion?: number; backHref: string;
 }) {
   const { t: translate, localeTag } = useI18n();
   const mutation = useEvaluationMutation();
@@ -131,12 +130,9 @@ export function DebugWorkbench({ projectId, initialSkill, initialVersion }: {
 
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-3 text-sm">
-      <Link className="text-primary hover:underline" href="/fault">{translate('diagnosis.debug-workbench.back-to-execution-diagnosis')}</Link>
+      <Link className="text-primary hover:underline" href={backHref}>{translate('diagnosis.debug-workbench.back-to-execution-diagnosis')}</Link>
       <Link className="text-primary hover:underline" href="/skill-eval">{translate('diagnosis.debug-workbench.back-to-skill-evaluation')}</Link>
     </div>
-    <PageHeader title={translate('diagnosis.debug-workbench.agent-debug-runs')} actions={<Button size="sm" variant="outline" asChild>
-      <Link href="/diagnosis-runs/agent-runtime">{translate('diagnosis.debug-workbench.run-a-platform-agent')}</Link>
-    </Button>} />
     <form className="space-y-3 rounded-md border border-border p-4" onSubmit={submit}>
       <label className="grid gap-1 text-sm">{translate('diagnosis.debug-workbench.debug-input')}<textarea className="min-h-24 rounded-md border border-border bg-background p-2"
         value={query} onChange={event => setQuery(event.target.value)} maxLength={20000} required /></label>

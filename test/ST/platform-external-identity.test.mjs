@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const root = new URL('../../', import.meta.url);
 const platform = 'https://insight.test';
-const projectId = 'external-test';
+const projectId = 'default';
 const clientId = 'insight-oidc-test';
 const secret = 'synthetic-oidc-client-credential';
 const organizationSecret = 'verified-organization-cookie';
@@ -181,7 +181,7 @@ test('native organization and OIDC authenticate through real TLS providers with 
   Object.assign(env, {
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: projectId, OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1',
+    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1',
     OBS_ARTIFACT_DIRECTORY: dir, NODE_EXTRA_CA_CERTS: caPath, PLATFORM_EXTERNAL_LOGIN_ORIGIN: platform,
   });
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
@@ -246,7 +246,7 @@ test('native organization and OIDC authenticate through real TLS providers with 
   assert.equal(restored.status, 200);
   assert.notEqual((await restored.json()).principalId, identity.principalId);
 
-  await t.test('interactive Console and generator replies reach the scoped native OpenCode session', async () => {
+  await t.test('interactive Skill generator replies reach the scoped native OpenCode session', async () => {
     const interactive = { ...oidc, PLATFORM_INTERACTIVE_OPENCODE_ORIGIN: issuer, PLATFORM_INTERACTIVE_OPENCODE_PASSWORD: interactivePassword };
     const [start, answer] = await Promise.all([launch(interactive, cleanups), launch(interactive, cleanups)]);
     const auth = 'Bearer ' + env.OBS_TOKEN;
@@ -280,36 +280,7 @@ test('native organization and OIDC authenticate through real TLS providers with 
         if (item.value.event === expected) return item.value.data;
       }
     }
-    const stream = '/v1/platform/agent/stream';
     const response = (host, scope, data, requestKey) => post(host, '/v1/platform/agent/respond', { projectId, scope, ...data }, requestKey);
-    const console = events(await post(start, stream, { projectId, query: 'Ask and confirm.', interactionTimeoutMs: 5000 }, 'interactive-console'));
-    const { streamId } = await waitFor(console, 'ready');
-    const scope = { kind: 'agent-stream', streamId };
-    const { requestId } = await waitFor(console, 'question');
-    const question = { requestId, kind: 'question', reply: [['Global']] };
-    assert.equal((await response(answer, { ...scope, streamId: 'invalid' }, question, 'wrong-scope')).status, 404);
-    const otherAccount = await fetch(answer + '/v1/platform/agent/respond', { method: 'POST',
-      headers: { Cookie: session, 'Content-Type': 'application/json', 'Idempotency-Key': 'wrong-actor' },
-      body: JSON.stringify({ projectId, scope, ...question }),
-    });
-    assert.equal(otherAccount.status, 404);
-    assert.equal((await response(answer, scope, question, 'exact-question')).status, 200);
-    assert.equal((await response(start, scope, question, 'exact-question')).status, 200);
-    assert.equal((await response(start, scope, { ...question, reply: null }, 'changed-answer')).status, 409);
-    const permission = await waitFor(console, 'permission');
-    assert.equal((await response(answer, scope, { requestId: permission.requestId, kind: 'permission', reply: 'once' }, 'exact-permission')).status, 200);
-    assert.equal((await waitFor(console, 'done')).output, 'Interactive provider response.');
-    assert.deepEqual(dialogReplies, [[['Global']], 'once']);
-
-    const timeout = events(await post(start, stream, { projectId, query: 'Question expires.', interactionTimeoutMs: 100 }, 'interactive-timeout'));
-    const inactiveScope = { kind: 'agent-stream', streamId: (await waitFor(timeout, 'ready')).streamId };
-    const waiting = await waitFor(timeout, 'question');
-    const expired = await waitFor(timeout, 'interaction_timeout');
-    assert.equal(expired.error.code, 'RUNTIME_INTERACTION_TIMEOUT');
-    assert.ok(expired.error.error_id && expired.error.request_id);
-    assert.equal((await response(answer, inactiveScope, { requestId: waiting.requestId, kind: 'question', reply: null }, 'late-answer')).status, 404);
-    await waitFor(timeout, 'done');
-
     const generator = '/v1/projects/' + projectId + '/optimization/skill-generator';
     const created = await post(start, generator + '/sessions', { title: 'Interactive draft' }, 'interactive-draft');
     assert.equal(created.status, 201);
@@ -318,7 +289,16 @@ test('native organization and OIDC authenticate through real TLS providers with 
       { threadId: sessionId, message: 'Generator interaction acceptance', scenario: 'general' }, 'interactive-generator'));
     const generating = await waitFor(dialogue, 'question');
     const draft = { kind: 'generator', sessionId };
-    assert.equal((await response(answer, draft, { requestId: generating.requestId, kind: 'question', reply: [['Global']] }, 'generator-question')).status, 200);
+    const question = { requestId: generating.requestId, kind: 'question', reply: [['Global']] };
+    assert.equal((await response(answer, { ...draft, sessionId: 'invalid' }, question, 'wrong-scope')).status, 404);
+    const otherAccount = await fetch(answer + '/v1/platform/agent/respond', { method: 'POST',
+      headers: { Cookie: session, 'Content-Type': 'application/json', 'Idempotency-Key': 'wrong-actor' },
+      body: JSON.stringify({ projectId, scope: draft, ...question }),
+    });
+    assert.equal(otherAccount.status, 404);
+    assert.equal((await response(answer, draft, question, 'generator-question')).status, 200);
+    assert.equal((await response(start, draft, question, 'generator-question')).status, 200);
+    assert.equal((await response(start, draft, { ...question, reply: null }, 'generator-question')).status, 409);
     const approval = await waitFor(dialogue, 'permission');
     assert.equal((await response(answer, draft, { requestId: approval.requestId, kind: 'permission', reply: 'once' }, 'generator-permission')).status, 200);
     await waitFor(dialogue, 'done');

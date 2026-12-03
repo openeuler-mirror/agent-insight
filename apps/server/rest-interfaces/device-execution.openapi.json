@@ -10,8 +10,15 @@
       ],
       "get": {
         "operationId": "claimDeviceEvaluation",
-        "summary": "领取一条待执行评测命令",
+        "summary": "建立评测命令 WebSocket 或领取一条命令",
+        "description": "常驻客户端使用同一路径和设备 Bearer 升级到 WebSocket。一次性客户端可使用普通 GET。",
+        "x-websocket": {
+          "fromDevice": { "type": "READY" },
+          "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
+          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过既有 REST 确认和回传。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。"
+        },
         "responses": {
+          "101": { "description": "WebSocket 握手完成，后续消息遵循 x-websocket 定义。" },
           "200": {
             "description": "当前投递的命令。没有待执行命令时返回空数组。",
             "content": {
@@ -39,7 +46,7 @@
       "put": {
         "operationId": "acknowledgeDeviceEvaluation",
         "summary": "确认设备已经保存命令",
-        "description": "最大请求体 4 KiB。设备提交领取响应中的命令编号、投递次数和已保存输入的内容摘要。",
+        "description": "最大请求体 4 KiB。设备提交推送或领取响应中的命令编号、投递次数和已保存输入的内容摘要。",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandAck" } } }
@@ -58,7 +65,7 @@
       "post": {
         "operationId": "finishDeviceEvaluation",
         "summary": "回传设备执行结果及 Trace",
-        "description": "最大请求体 2 MiB。成功结果携带 OTLP JSON，Trace ID 和执行 Span ID 使用命令中分配的值。执行输出放在该 Span 的 output 属性中。",
+        "description": "最大请求体 2 MiB。成功结果包含一个 OTLP Trace，最多 1024 个 Span。Trace ID 和根 Span ID 使用命令中分配的值。根 Span 携带运行、用例、设备编号和最终输出。每个子 Span 的 ID 唯一，并通过父 Span 连接到根。",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ExecutionResult" } } }
@@ -150,7 +157,7 @@
               "trace": {
                 "type": "object",
                 "required": ["resourceSpans"],
-                "properties": { "resourceSpans": { "type": "array", "items": { "type": "object" } } }
+                "properties": { "resourceSpans": { "type": "array", "minItems": 1, "items": { "type": "object" } } }
               }
             }
           },

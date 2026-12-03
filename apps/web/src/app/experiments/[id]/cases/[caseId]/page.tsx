@@ -1,7 +1,10 @@
+import { notFound } from 'next/navigation';
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import { ExperimentCaseDetail } from '@/components/evaluation/ExperimentCaseDetail';
+import { experimentCasePage, type ExperimentCasePageQuery } from '@/lib/experiment-case-page';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -9,15 +12,25 @@ export async function generateMetadata() {
   return { title: t('web.pages.experimentCase') + ' · Agent Insight' };
 }
 
-export default async function ExperimentCasePage({ params }: { params: Promise<{ id: string; caseId: string }> }) {
-  const { id, caseId } = await params;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
+export default async function ExperimentCasePage({ params, searchParams }: {
+  params: Promise<{ id: string; caseId: string }>;
+  searchParams: Promise<ExperimentCasePageQuery>;
+}) {
+  const [{ id, caseId: segment }, query] = await Promise.all([params, searchParams]);
+  let caseId: string;
+  try {
+    caseId = decodeURIComponent(segment);
+  } catch {
+    notFound();
+  }
+  const projectId = getDeploymentProjectId();
+  const { t } = await getServerI18n();
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      <WorkspaceNavigation active="/experiments" projectId={projectId} />
       <main className="min-w-0 flex-1">
-        <PageContainer>
-          <ExperimentCaseDetail key={JSON.stringify([id, caseId])} projectId={projectId} id={id} caseId={caseId} />
+        <WorkspaceTopBar title={t('evaluation.experimentParity.caseTitle')} />
+        <PageContainer className="min-w-0 max-w-full overflow-x-hidden [&>*]:min-w-0 [&>*]:max-w-full [&>*]:shrink-0">
+          <ExperimentCaseDetail key={JSON.stringify([id, caseId])} projectId={projectId} id={id} caseId={caseId} returnPage={experimentCasePage(query)} />
         </PageContainer>
       </main>
     </div>

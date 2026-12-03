@@ -1,3 +1,4 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import { AccessConfigShell } from '@/components/platform/AccessConfigShell';
 import { ClientInstall } from '@/components/platform/ClientInstall';
@@ -10,5 +11,5 @@ export async function generateMetadata() {
 
 export default async function AccessInstallPage() {
   const { t } = await getServerI18n();
-  return <AccessConfigShell title={t('web.pages.install')}><ClientInstall projectId={process.env.OBS_PROJECT_ID ?? 'acceptance'} /></AccessConfigShell>;
+  return <AccessConfigShell title={t('web.pages.install')}><ClientInstall projectId={getDeploymentProjectId()} /></AccessConfigShell>;
 }

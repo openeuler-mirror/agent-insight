@@ -6,12 +6,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { benchmarkColumnText, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation } from '@/lib/api/benchmark';
-import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
+import { benchmarkColumnText, benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient } from '@/lib/api/benchmark';
+import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
 import { createEvaluationClient } from '@/lib/api/evaluation';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
 import { errorMessage } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
+import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 
 const benchmarkApi = createBenchmarkClient();
 const experiments = createEvaluationClient();
@@ -43,14 +44,19 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function BenchmarkExperimentForm({ projectId, dataset, evaluators, children }: {
+export function BenchmarkExperimentForm({ projectId, dataset, evaluators, children, initialPlan, initialName }: {
   projectId: string;
   dataset: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
   children: ReactNode;
+  initialPlan?: BenchmarkPlan;
+  initialName?: string;
 }) {
   const { t } = useI18n();
   const router = useRouter();
+  const [step, setStep] = useState(1);
+  const [name, setName] = useState(initialName ?? '');
+  const advanceOnReady = useRef(false);
   const [targets, setTargets] = useState<BenchmarkTarget[]>();
   const [targetIndex, setTargetIndex] = useState(-1);
   const [agent, setAgent] = useState('');
@@ -58,31 +64,49 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
   const [runtimeJson, setRuntimeJson] = useState('{}');
-  const [timeoutSeconds, setTimeoutSeconds] = useState(900);
-  const [concurrency, setConcurrency] = useState(1);
-  const [additionalEvaluators, setAdditionalEvaluators] = useState<EvaluatorRef[]>([]);
+  const [timeoutSeconds, setTimeoutSeconds] = useState(initialPlan?.timeoutSeconds ?? 900);
+  const [concurrency, setConcurrency] = useState(initialPlan?.concurrency ?? 1);
+  const [additionalEvaluators, setAdditionalEvaluators] = useState<EvaluatorRef[]>(initialPlan?.additionalEvaluators ?? []);
   const [preparationRefresh, refreshPreparation] = useState(0);
   const [query, setQuery] = useState('');
-  const [caseIds, setCaseIds] = useState<string[]>([]);
+  const [caseIds, setCaseIds] = useState<string[]>(initialPlan?.caseIds ?? []);
   const [preparation, setPreparation] = useState<{ selection: BenchmarkSelection; task: EnvironmentTask }>();
   const [saved, setSaved] = useState<string>();
+  const [draftId, setDraftId] = useState<string>();
+  const restoredTarget = useRef(false);
   const [error, setError] = useState('');
   const [targetError, setTargetError] = useState('');
   const [revision, refreshTargets] = useState(0);
   const [busy, setBusy] = useState<'preparing' | 'creating'>();
   const pending = useRef<AbortController>(undefined);
   const preparationRequest = useRef<{ content: string; key: string }>(undefined);
-  const request = useRef<{ content: string; key: string }>(undefined);
+  const request = useRef<{ content: string; key: string; startKey: string }>(undefined);
   useEffect(() => () => pending.current?.abort(), []);
 
   useEffect(() => {
     const active = new AbortController();
     const { id, revision, digest } = dataset;
     benchmarkApi.targets(projectId, { id, revision, digest }, active.signal).then(value => {
-      if (!active.signal.aborted) setTargets(value.items);
+      if (active.signal.aborted) return;
+      setTargets(value.items);
+      if (initialPlan && !restoredTarget.current) {
+        restoredTarget.current = true;
+        const index = value.items.findIndex(item => item.clientId === initialPlan.clientId && item.platform === initialPlan.platform &&
+          item.agents.includes(initialPlan.agent));
+        if (index < 0) return;
+        setTargetIndex(index);
+        setAgent(initialPlan.agent);
+        setModel(initialPlan.model);
+        const options = initialPlan.agentOptions;
+        if (options) {
+          setRuntimeKey(options.runtimeKey);
+          setValues(options.values);
+          setRuntimeJson(JSON.stringify(options.values, null, 2));
+        }
+      }
     }).catch(failure => { if (!active.signal.aborted) setTargetError(errorMessage(failure)); });
     return () => active.abort();
-  }, [projectId, dataset, revision]);
+  }, [projectId, dataset, revision, initialPlan]);
 
   const taskId = preparation?.task.taskId;
   const checking = preparation?.task.state === 'checking' || preparation?.task.state === 'preparing';
@@ -98,6 +122,9 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
         setPreparation(previous => previous?.task.taskId === id ? { ...previous, task } : previous);
         if (task.state === 'checking' || task.state === 'preparing') {
           timer = setTimeout(() => void check(id), 1500);
+        } else if (advanceOnReady.current) {
+          advanceOnReady.current = false;
+          if (task.state === 'ready') setStep(current => current === 2 ? 3 : current);
         }
       } catch (failure) {
         if (!active.signal.aborted) setError(errorMessage(failure));
@@ -118,12 +145,17 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   const matched = dataset.cases.filter(item => !query.trim() ||
     searchPaths.some(path => benchmarkColumnText(item, path).toLowerCase().includes(query.trim().toLowerCase())));
 
+  function resetPreparation() {
+    advanceOnReady.current = false;
+    setPreparation(undefined);
+  }
+
   function configure(definition?: BenchmarkRuntimeDefinition) {
     setRuntimeKey(definition?.runtimeKey ?? '');
     setValues(Object.fromEntries((definition?.parameters ?? []).flatMap(parameter =>
       parameter.default === undefined ? [] : [[parameter.key, parameter.default]])));
     setRuntimeJson(JSON.stringify(definition?.configuration?.defaults ?? {}, null, 2));
-    setPreparation(undefined);
+    resetPreparation();
   }
 
   function selectTarget(index: number, chosenAgent?: string) {
@@ -182,8 +214,13 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       if (!active.signal.aborted) {
         preparationRequest.current = undefined;
         setPreparation({ selection: selected, task });
+        if (task.state !== 'checking' && task.state !== 'preparing' && advanceOnReady.current) {
+          advanceOnReady.current = false;
+          if (task.state === 'ready') setStep(current => current === 2 ? 3 : current);
+        }
       }
     } catch (failure) {
+      advanceOnReady.current = false;
       if (!active.signal.aborted) setError(errorMessage(failure));
     } finally {
       pending.current = undefined;
@@ -191,29 +228,63 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     }
   }
 
+  function navigate(step: number) {
+    advanceOnReady.current = false;
+    setError('');
+    setStep(step);
+  }
+
+  function nextStep() {
+    if (pending.current || (step === 2 && checking) || benchmark?.status !== 'ready') return;
+    if (step === 1 && !name.trim()) {
+      setError(t('evaluation.benchmarkExperimentForm.enterAnExperimentName') + ' · WEB_BENCHMARK_NAME');
+      return;
+    }
+    if (step === 2) {
+      try {
+        const selected = selection();
+        buildBenchmarkPlan(dataset, benchmark.adapterKey, benchmark.evaluatorKey, selected);
+        if (!benchmarkPreparationReference(preparation, selected)) {
+          if (!target?.canPrepare) {
+            throw new Error(t('evaluation.benchmarkExperimentForm.prepareTheEnvironmentForTheSelected') + ' · WEB_BENCHMARK_ENVIRONMENT');
+          }
+          advanceOnReady.current = true;
+          void prepare();
+          return;
+        }
+      } catch (failure) {
+        setError(errorMessage(failure));
+        return;
+      }
+    }
+    navigate(step + 1);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || benchmark?.status !== 'ready' || !target) return;
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
-    if (!name) { setError(t('evaluation.benchmarkExperimentForm.enterAnExperimentName') + ' · WEB_BENCHMARK_NAME'); return; }
+    if (step < 4) { nextStep(); return; }
+    if (pending.current || benchmark?.status !== 'ready' || !target || !name.trim()) return;
     setError('');
     const active = new AbortController();
     pending.current = active;
     setBusy('creating');
     try {
       const selected = selection();
-      const ready = preparation?.task.state === 'ready' && sameBenchmarkPreparation(preparation.selection, selected);
-      if (!target.ready && !ready) {
+      const environment = benchmarkPreparationReference(preparation, selected);
+      if (!environment) {
         throw new Error(t('evaluation.benchmarkExperimentForm.prepareTheEnvironmentForTheSelected') + ' · WEB_BENCHMARK_ENVIRONMENT');
       }
       const plan = buildBenchmarkPlan(
         { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
-        benchmark.adapterKey, benchmark.evaluatorKey, selected, ready ? preparation.task : undefined,
+        benchmark.adapterKey, benchmark.evaluatorKey, selected, environment,
       );
-      const draft = { name, plan: { ...plan, ...(additionalEvaluators.length && { additionalEvaluators }) } };
+      const draft = { name: name.trim(), plan: { ...plan, ...(additionalEvaluators.length && { additionalEvaluators }) } };
       const content = JSON.stringify(draft);
-      if (request.current?.content !== content) request.current = { content, key: crypto.randomUUID() };
+      if (request.current?.content !== content) request.current = { content, key: crypto.randomUUID(), startKey: crypto.randomUUID() };
       const created = await experiments.createExperiment(projectId, draft, request.current.key, active.signal);
+      if (active.signal.aborted) return;
+      setDraftId(created.id);
+      await experiments.startExperiment(projectId, created.id, request.current.startKey, active.signal);
       if (active.signal.aborted) return;
       setSaved(created.id);
       router.push('/experiments/' + encodeURIComponent(created.id));
@@ -225,139 +296,198 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     }
   }
 
-  return <form className="max-w-4xl space-y-4 rounded-lg border border-border bg-background p-5" onSubmit={submit}>
-    <fieldset className="space-y-4" disabled={!!busy || !!saved}>
-      {children}
-      <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.experimentName')}<Input name="name" required maxLength={100} /></label>
-      {benchmark ? <div className="space-y-1 text-sm">
-        <p className="font-medium">{benchmark.displayName}</p>
-        <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.officialEvaluator', { evaluatorKey: (benchmark.presentation?.evaluator?.displayName ?? benchmark.evaluatorKey) ?? '' })}</p>
-        {benchmark.status !== 'ready' && <p role="alert" className="text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsNotReady') + ' · WEB_BENCHMARK_DATASET_UNREADY'}</p>}
-        {benchmark.presentation?.execution?.notice && <p>{benchmark.presentation.execution.notice}</p>}
-      </div> : <p role="alert" className="text-sm text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsMissingItsBenchmark') + ' · WEB_BENCHMARK_DATASET'}</p>}
-      {benchmark && <details className="space-y-2 rounded-md border border-border p-3 text-sm">
-        <summary className="cursor-pointer font-medium">{t('evaluation.benchmarkExperimentForm.additionalEvaluators')}</summary>
-        {evaluators.filter(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
-          !item.required.includes('reference')).map(item => <label key={item.key + '@' + item.version} className="flex items-center gap-2">
-          <input type="checkbox" checked={additionalEvaluators.some(ref => ref.key === item.key && ref.version === item.version)}
-            onChange={event => {
-              const checked = event.target.checked;
-              setAdditionalEvaluators(previous => checked ? [...previous, { key: item.key, version: item.version }]
-                : previous.filter(ref => ref.key !== item.key || ref.version !== item.version));
-            }} />
-          {item.key} · {item.version}
-        </label>)}
-        {!evaluators.some(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
-          !item.required.includes('reference')) && <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noAdditionalEvaluatorsAreAvailable')}</p>}
-      </details>}
-      <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.devicesAndPlatforms')}
-        <select className={field} value={targetIndex} onChange={event => selectTarget(Number(event.target.value))} required>
-          <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
-          {targets?.map((item, index) => <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
-            {item.name} · {item.platform}{item.hostname ? ' · ' + item.hostname : ''} · {item.ready ? t('evaluation.benchmarkExperimentForm.ready') : item.canPrepare ? t('evaluation.benchmarkExperimentForm.setupRequired') : t('evaluation.benchmarkExperimentForm.unavailable')}
-          </option>)}
-        </select>
-      </label>
-      {targetError && <p role="alert" className="text-sm text-error">{targetError}</p>}
-      {!targets && !targetError && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
-      {targets?.flatMap(item => item.unavailableReasons.map(reason =>
-        <p key={item.clientId + ':' + item.platform + ':' + reason} className="text-sm text-foreground-muted">{item.name} · {reason}</p>))}
-      <Button type="button" size="sm" variant="outline" onClick={() => {
-        selectTarget(-1); setTargets(undefined); setTargetError(''); refreshTargets(value => value + 1);
-      }}>{t('evaluation.benchmarkExperimentForm.refreshExecutionTargets')}</Button>
-      {target && <>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.agentToRun')}<select className={field} required value={agent}
-            onChange={event => selectTarget(targetIndex, event.target.value)}>
-            {target.agents.map(value => <option key={value}>{value}</option>)}
-          </select></label>
-          <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.model')}<select className={field} value={model} onChange={event => {
-            setModel(event.target.value); setPreparation(undefined);
-          }}>
-            <option value="">{t('evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
-            {target.models.map(value => <option key={value}>{value}</option>)}
-          </select></label>
-        </div>
-        {target.executionProfile && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.runConfiguration', { key: target.executionProfile.label ?? target.executionProfile.key })}</p>}
-        {runtimes.length > 1 && <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.runtimeParameterTemplate')}
-          <select className={field} value={runtime?.runtimeKey} onChange={event => configure(runtimes.find(item => item.runtimeKey === event.target.value))}>
-            {runtimes.map(item => <option key={item.runtimeKey} value={item.runtimeKey}>{item.displayName}</option>)}
+  const summaries = [
+    dataset.name,
+    target ? target.name + ' · ' + agent : t('evaluation.experimentForm.runAndScore'),
+    t('evaluation.benchmarkExperimentForm.hiddenReference'),
+    benchmark?.presentation?.evaluator?.displayName ?? benchmark?.evaluatorKey ?? '—',
+  ];
+  return <form noValidate onSubmit={submit}>
+    <ExperimentStepper currentStep={step} availableThrough={step} summaries={summaries} disabled={!!busy || !!saved}
+      onNavigate={navigate} />
+    <fieldset className="space-y-4 rounded-xl border border-border bg-card px-4 py-3" disabled={!!busy || !!saved}>
+      {step === 1 && <section className="space-y-4">
+        <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.experimentName')}<Input name="name" required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+        {children}
+        {benchmark ? <div className="space-y-1 text-sm">
+          <p className="font-medium">{benchmark.displayName}</p>
+          <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.officialEvaluator', { evaluatorKey: (benchmark.presentation?.evaluator?.displayName ?? benchmark.evaluatorKey) ?? '' })}</p>
+          {benchmark.status !== 'ready' && <p role="alert" className="text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsNotReady') + ' · WEB_BENCHMARK_DATASET_UNREADY'}</p>}
+          {benchmark.presentation?.execution?.notice && <p>{benchmark.presentation.execution.notice}</p>}
+        </div> : <p role="alert" className="text-sm text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsMissingItsBenchmark') + ' · WEB_BENCHMARK_DATASET'}</p>}
+      </section>}
+      {step === 2 && <section className="space-y-4">
+        <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.devicesAndPlatforms')}
+          <select className={field} value={targetIndex} onChange={event => selectTarget(Number(event.target.value))} required>
+            <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
+            {targets?.map((item, index) => <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
+              {item.name} · {item.platform}{item.hostname ? ' · ' + item.hostname : ''} · {item.ready ? t('evaluation.benchmarkExperimentForm.ready') : item.canPrepare ? t('evaluation.benchmarkExperimentForm.setupRequired') : t('evaluation.benchmarkExperimentForm.unavailable')}
+            </option>)}
           </select>
-        </label>}
-        {runtime && <fieldset className="space-y-3 rounded-md border border-border px-3 py-2">
-          <legend className="px-1 text-sm font-medium">{runtime.displayName}</legend>
-          {runtime.presets.length > 0 && <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.applyPreset')}
-            <select className={field} defaultValue="" onChange={event => {
-              const preset = runtime.presets.find(item => item.key === event.target.value);
-              if (!preset) { configure(runtime); return; }
-              setValues(previous => ({ ...previous, ...preset.values }));
-              setRuntimeJson(JSON.stringify(preset.values, null, 2));
-              setPreparation(undefined);
+        </label>
+        {targetError && <p role="alert" className="text-sm text-error">{targetError}</p>}
+        {!targets && !targetError && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
+        {targets?.flatMap(item => item.unavailableReasons.map(reason =>
+          <p key={item.clientId + ':' + item.platform + ':' + reason} className="text-sm text-foreground-muted">{item.name} · {reason}</p>))}
+        <Button type="button" size="sm" variant="outline" onClick={() => {
+          selectTarget(-1); setTargets(undefined); setTargetError(''); refreshTargets(value => value + 1);
+        }}>{t('evaluation.benchmarkExperimentForm.refreshExecutionTargets')}</Button>
+        {target && <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.agentToRun')}<select className={field} required value={agent}
+              onChange={event => selectTarget(targetIndex, event.target.value)}>
+              {target.agents.map(value => <option key={value}>{value}</option>)}
+            </select></label>
+            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.model')}<select className={field} value={model} onChange={event => {
+              setModel(event.target.value); resetPreparation();
             }}>
-              <option value="">{t('evaluation.benchmarkExperimentForm.default')}</option>
-              {runtime.presets.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
-            </select></label>}
-          {runtime.configuration ? <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.runtimeParametersJson')}
-            <textarea className={field + ' font-mono'} value={runtimeJson} rows={6}
-              onChange={event => { setRuntimeJson(event.target.value); setPreparation(undefined); }} required />
-          </label> : runtime.parameters.map(parameter => <RuntimeParameter key={parameter.key} definition={parameter}
-            value={values[parameter.key]} onChange={value => {
-              setValues(previous => {
-                const next = { ...previous };
-                if (value === undefined) { delete next[parameter.key]; return next; }
-                return { ...next, [parameter.key]: value };
-              });
-              setPreparation(undefined);
-            }} />)}
-        </fieldset>}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
-            required value={timeoutSeconds} onChange={event => {
-              setTimeoutSeconds(Number(event.target.value)); setPreparation(undefined);
-            }} /></label>
-          <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.concurrency')}<Input type="number" min={1} max={1024}
-            required value={concurrency} onChange={event => {
-              setConcurrency(Number(event.target.value)); setPreparation(undefined);
-            }} /></label>
+              <option value="">{t('evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
+              {target.models.map(value => <option key={value}>{value}</option>)}
+            </select></label>
+          </div>
+          {target.executionProfile && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.runConfiguration', { key: target.executionProfile.label ?? target.executionProfile.key })}</p>}
+          {runtimes.length > 1 && <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.runtimeParameterTemplate')}
+            <select className={field} value={runtime?.runtimeKey} onChange={event => configure(runtimes.find(item => item.runtimeKey === event.target.value))}>
+              {runtimes.map(item => <option key={item.runtimeKey} value={item.runtimeKey}>{item.displayName}</option>)}
+            </select>
+          </label>}
+          {runtime && <fieldset className="space-y-3 rounded-md border border-border px-3 py-2">
+            <legend className="px-1 text-sm font-medium">{runtime.displayName}</legend>
+            {runtime.presets.length > 0 && <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.applyPreset')}
+              <select className={field} defaultValue="" onChange={event => {
+                const preset = runtime.presets.find(item => item.key === event.target.value);
+                if (!preset) { configure(runtime); return; }
+                setValues(previous => ({ ...previous, ...preset.values }));
+                setRuntimeJson(JSON.stringify(preset.values, null, 2));
+                resetPreparation();
+              }}>
+                <option value="">{t('evaluation.benchmarkExperimentForm.default')}</option>
+                {runtime.presets.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+              </select></label>}
+            {runtime.configuration ? <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.runtimeParametersJson')}
+              <textarea className={field + ' font-mono'} value={runtimeJson} rows={6}
+                onChange={event => { setRuntimeJson(event.target.value); resetPreparation(); }} required />
+            </label> : runtime.parameters.map(parameter => <RuntimeParameter key={parameter.key} definition={parameter}
+              value={values[parameter.key]} onChange={value => {
+                setValues(previous => {
+                  const next = { ...previous };
+                  if (value === undefined) { delete next[parameter.key]; return next; }
+                  return { ...next, [parameter.key]: value };
+                });
+                resetPreparation();
+              }} />)}
+          </fieldset>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
+              required value={timeoutSeconds} onChange={event => {
+                setTimeoutSeconds(Number(event.target.value)); resetPreparation();
+              }} /></label>
+            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.concurrency')}<Input type="number" min={1} max={1024}
+              required value={concurrency} onChange={event => {
+                setConcurrency(Number(event.target.value)); resetPreparation();
+              }} /></label>
+          </div>
+        </>}
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">{t('evaluation.benchmarkExperimentForm.casesOfSelected', { length: caseIds.length, caseCount: dataset.caseCount })}</legend>
+          <Input aria-label={t('evaluation.benchmarkExperimentForm.filterCases')} placeholder={benchmark?.presentation?.caseTable.searchPlaceholder ?? t('evaluation.benchmarkExperimentForm.filterCases')} value={query}
+            onChange={event => setQuery(event.target.value)} />
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={!matched.length} onClick={() => {
+              setCaseIds(previous => [...new Set([...previous, ...matched.map(item => item.id)])]); resetPreparation();
+            }}>{t('evaluation.benchmarkExperimentForm.selectFilteredCases')}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!caseIds.length} onClick={() => {
+              setCaseIds([]); resetPreparation();
+            }}>{t('evaluation.benchmarkExperimentForm.clearSelection')}</Button>
+          </div>
+          <ul className="max-h-64 overflow-auto divide-y divide-border rounded-md border border-border">
+            {matched.map(item => <li key={item.id}><label className="flex gap-2 p-2 text-sm">
+              <input type="checkbox" checked={caseIds.includes(item.id)} onChange={event => {
+                const checked = event.target.checked;
+                setCaseIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
+                resetPreparation();
+              }} />
+              <span className="min-w-0 break-words">{item.externalCaseId ?? item.id} · {item.input.slice(0, 180)}</span>
+            </label></li>)}
+          </ul>
+          {!matched.length && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noMatchingCases')}</p>}
+        </fieldset>
+        {target?.canPrepare && <Button type="button" variant="outline" onClick={() => void prepare()}
+          disabled={benchmark?.status !== 'ready' || !caseIds.length || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
+        {preparation && <div aria-live="polite" className="space-y-1 text-sm">
+          <p role={preparation.task.state === 'failed' || preparation.task.state === 'needs_action' ? 'alert' : 'status'}>
+            {preparation.task.message} · {preparation.task.taskId}
+            {(preparation.task.state === 'failed' || preparation.task.state === 'needs_action') && !preparation.task.issues.length && ' · WEB_BENCHMARK_ENVIRONMENT'}
+          </p>
+          {preparation.task.issues.map(issue => <p key={issue.code} className="text-error">{issue.message} · {issue.code}</p>)}
+        </div>}
+        {checking && error && <Button type="button" size="sm" variant="outline"
+          onClick={() => { setError(''); refreshPreparation(value => value + 1); }}>{t('evaluation.benchmarkExperimentForm.refreshSetupProgress')}</Button>}
+      </section>}
+      {step === 3 && <section className="space-y-4">
+        <h2 className="text-sm font-semibold">{benchmark?.presentation?.referencePanel?.title || t('evaluation.benchmarkExperimentForm.confirmContract')}</h2>
+        {benchmark?.presentation?.referencePanel?.description && <p className="text-sm text-foreground-muted">{benchmark.presentation.referencePanel.description}</p>}
+        <div className="rounded-md border border-border bg-background-secondary px-3 py-2 text-sm text-foreground-muted">
+          {t('evaluation.benchmarkExperimentForm.hiddenReferenceDescription')}
         </div>
-      </>}
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">{t('evaluation.benchmarkExperimentForm.casesOfSelected', { length: caseIds.length, caseCount: dataset.caseCount })}</legend>
-        <Input aria-label={t('evaluation.benchmarkExperimentForm.filterCases')} placeholder={benchmark?.presentation?.caseTable.searchPlaceholder ?? t('evaluation.benchmarkExperimentForm.filterCases')} value={query}
-          onChange={event => setQuery(event.target.value)} />
-        <div className="flex gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={!matched.length} onClick={() => {
-            setCaseIds(previous => [...new Set([...previous, ...matched.map(item => item.id)])]); setPreparation(undefined);
-          }}>{t('evaluation.benchmarkExperimentForm.selectFilteredCases')}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={!caseIds.length} onClick={() => {
-            setCaseIds([]); setPreparation(undefined);
-          }}>{t('evaluation.benchmarkExperimentForm.clearSelection')}</Button>
+        <div className="max-h-96 overflow-auto rounded-md border border-border">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 bg-background-secondary text-foreground-muted"><tr>
+              <th scope="col" className="px-3 py-2">Case</th>
+              <th scope="col" className="px-3 py-2">{t('evaluation.experimentCaseDetail.input')}</th>
+              <th scope="col" className="px-3 py-2">{t('evaluation.benchmarkExperimentForm.referenceContract')}</th>
+            </tr></thead>
+            <tbody className="divide-y divide-border">
+              {dataset.cases.filter(item => caseIds.includes(item.id)).map(item => <tr key={item.id}>
+                <td className="px-3 py-2">{item.externalCaseId ?? item.id}</td>
+                <td className="max-w-xl break-words px-3 py-2">{item.input}</td>
+                <td className="min-w-36 px-3 py-2"><span className="rounded bg-success-subtle px-2 py-1 text-xs text-success">{t('evaluation.benchmarkExperimentForm.hiddenReference')}</span></td>
+              </tr>)}
+            </tbody>
+          </table>
         </div>
-        <ul className="max-h-64 overflow-auto divide-y divide-border rounded-md border border-border">
-          {matched.map(item => <li key={item.id}><label className="flex gap-2 p-2 text-sm">
-            <input type="checkbox" checked={caseIds.includes(item.id)} onChange={event => {
-              const checked = event.target.checked;
-              setCaseIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
-              setPreparation(undefined);
-            }} />
-            <span className="min-w-0 break-words">{item.externalCaseId ?? item.id} · {item.input.slice(0, 180)}</span>
-          </label></li>)}
-        </ul>
-        {!matched.length && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noMatchingCases')}</p>}
-      </fieldset>
-      {target?.canPrepare && <Button type="button" variant="outline" onClick={() => void prepare()}
-        disabled={benchmark?.status !== 'ready' || !caseIds.length || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
-      {preparation && <div aria-live="polite" className="space-y-1 text-sm">
-        <p>{preparation.task.message} · {preparation.task.taskId}</p>
-        {preparation.task.issues.map(issue => <p key={issue.code} className="text-error">{issue.message} · {issue.code}</p>)}
-      </div>}
+      </section>}
+      {step === 4 && <section className="space-y-4">
+        <div className="grid gap-3 rounded-md border border-border bg-background-secondary p-3 text-sm md:grid-cols-2">
+          <p className="break-words font-semibold">{name}</p>
+          <p>{dataset.name} · v{dataset.revision}</p>
+          <p>{target?.name} · {agent}{model && ' · ' + model}</p>
+          <p>{t('evaluation.benchmarkExperimentForm.casesOfSelected', { length: caseIds.length, caseCount: dataset.caseCount })}</p>
+        </div>
+        {benchmark && <div className="space-y-1 rounded-md border border-border p-3 text-sm">
+          <p className="font-semibold">{t('evaluation.benchmarkExperimentForm.officialEvaluator', { evaluatorKey: benchmark.presentation?.evaluator?.displayName ?? benchmark.evaluatorKey })}</p>
+          {benchmark.presentation?.evaluator?.description && <p className="text-foreground-muted">{benchmark.presentation.evaluator.description}</p>}
+        </div>}
+        {benchmark?.supportsAdditionalEvaluators && <details className="space-y-2 rounded-md border border-border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">{t('evaluation.benchmarkExperimentForm.additionalEvaluators')}</summary>
+          {evaluators.filter(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
+            !item.required.includes('reference')).map(item => <label key={item.key + '@' + item.version} className="flex items-center gap-2">
+            <input type="checkbox" checked={additionalEvaluators.some(ref => ref.key === item.key && ref.version === item.version)}
+              onChange={event => {
+                const checked = event.target.checked;
+                setAdditionalEvaluators(previous => checked ? [...previous, { key: item.key, version: item.version }]
+                  : previous.filter(ref => ref.key !== item.key || ref.version !== item.version));
+              }} />
+            {item.key} · {item.version}
+          </label>)}
+          {!evaluators.some(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
+            !item.required.includes('reference')) && <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noAdditionalEvaluatorsAreAvailable')}</p>}
+        </details>}
+      </section>}
       {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
-      {checking && error && <Button type="button" size="sm" variant="outline"
-        onClick={() => { setError(''); refreshPreparation(value => value + 1); }}>{t('evaluation.benchmarkExperimentForm.refreshSetupProgress')}</Button>}
-      <Button type="submit" disabled={benchmark?.status !== 'ready' || !target || !agent || !caseIds.length || checking ||
-        (!target.ready && preparation?.task.state !== 'ready')}>
-        {busy === 'creating' ? t('evaluation.benchmarkExperimentForm.creating') : t('evaluation.benchmarkExperimentForm.createBenchmarkExperiment')}
-      </Button>
+      {draftId && error && <Link className="text-sm text-primary hover:underline" href={`/experiments/${encodeURIComponent(draftId)}`}>{t('evaluation.experimentList.openDraft')}</Link>}
+      <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+        {step > 1 && <Button type="button" size="sm" variant="outline" onClick={() => navigate(step - 1)}>
+          ← {t('evaluation.experimentWizard.previous')}
+        </Button>}
+        {step < 4 ? <Button type="button" size="sm" onClick={nextStep} disabled={benchmark?.status !== 'ready' || (step === 2 && checking)}>
+          {step === 2 && (checking || busy === 'preparing')
+            ? t('evaluation.benchmarkExperimentForm.checkingEnvironment')
+            : t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) }) + ' →'}
+        </Button> : <Button type="submit" size="sm" disabled={benchmark?.status !== 'ready' || !target || !!saved}>
+          {busy === 'creating' ? t('evaluation.benchmarkExperimentForm.creating') : t('evaluation.experimentWorkspace.startExperiment')}
+        </Button>}
+      </div>
     </fieldset>
     {saved && <Link className="text-sm text-primary hover:underline" href={'/experiments/' + encodeURIComponent(saved)}>{t('evaluation.benchmarkExperimentForm.openAndStartTheExperiment')}</Link>}
   </form>;

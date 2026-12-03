@@ -64,13 +64,23 @@ export function createDiagnosisController(
       const query = url.searchParams.get('executionId');
       if (query && !service.matchesExecutionId(query)) return false;
       const context = await authorize(req, projectId, requestId);
-      json(res, 200, await service.getConversation(context, diagnosisIdentifier(query, 'execution ID')));
+      const requestedSession = url.searchParams.get('sessionId');
+      const history = url.searchParams.get('includeHistory');
+      if (history !== null && history !== 'true' && history !== 'false') {
+        throw diagnosisError('DIAGNOSIS_INVALID_INPUT', 'invalid-input', 'Set includeHistory to true or false.');
+      }
+      json(res, 200, await service.getConversation(context, diagnosisIdentifier(query, 'execution ID'), {
+        sessionId: requestedSession === null ? undefined : diagnosisIdentifier(requestedSession, 'session ID'),
+        includeHistory: history === 'true',
+      }));
       return true;
     }
     if (path === '/diagnosis/sessions' && req.method === 'POST') {
       const context = await authorize(req, projectId, requestId);
-      const executionId = diagnosisSessionInput(await readBody(req, maxBodyBytes));
-      json(res, 201, { session: await service.ensureSession(context, executionId) });
+      const { executionId, newSession } = diagnosisSessionInput(await readBody(req, maxBodyBytes));
+      const session = newSession ? await service.createSession(context, executionId, idempotencyKey(req))
+        : await service.ensureSession(context, executionId);
+      json(res, 201, { session });
       return true;
     }
     if (path === '/diagnosis/streams' && req.method === 'POST') {

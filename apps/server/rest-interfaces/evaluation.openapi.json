@@ -13,6 +13,225 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/evaluation/datasets/{datasetId}/draft": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDatasetDraft",
+        "summary": "读取数据集草稿",
+        "responses": {
+          "200": {
+            "description": "当前草稿，未创建时 draft 为 null。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDraftView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveDatasetDraft",
+        "summary": "暂存数据集编辑",
+        "responses": {
+          "200": {
+            "description": "当前草稿，未创建时 draft 为 null。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDraftView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "草稿版本，首次写入时为 \"0\"。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[A-Za-z0-9_-]{1,128}\"$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "baseRevision",
+                  "content"
+                ],
+                "properties": {
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$"
+                  },
+                  "content": {
+                    "$ref": "#/components/schemas/DatasetDraft"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardDatasetDraft",
+        "summary": "放弃数据集草稿",
+        "responses": {
+          "204": {
+            "description": "已清除草稿"
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "草稿版本，首次写入时为 \"0\"。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[A-Za-z0-9_-]{1,128}\"$"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/datasets/{datasetId}/draft/publish": {
+      "parameters": [
+        {
+          "name": "projectId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        {
+          "name": "datasetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "publishDatasetDraft",
+        "summary": "发布草稿为新版本",
+        "responses": {
+          "200": {
+            "description": "已发布的不可变数据集版本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "草稿版本，首次写入时为 \"0\"。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[A-Za-z0-9_-]{1,128}\"$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          }
+        ]
+      }
+    },
     "/v1/projects/{projectId}/evaluation/datasets": {
       "parameters": [
         {
@@ -129,8 +348,7 @@
                 {
                   "$ref": "#/components/schemas/MultiturnDatasetLine"
                 }
-              ],
-              "x-implementation-status": "contract-only"
+              ]
             }
           }
         },
@@ -351,8 +569,14 @@
       "patch": {
         "operationId": "replaceDataset",
         "summary": "保存评测集的新版本",
-        "description": "提交完整的可编辑评测集文档，并通过 If-Match 指明编辑所基于的版本。编辑器读取目前版本、在界面修改所需字段，再提交完整内容和 If-Match，未改字段保留。可靠性用例按当前部署的故障模式目录校验，目录不可用返回 DATASET_FAULT_REGISTRY_UNAVAILABLE（503）。",
+        "description": "提交完整的可编辑评测集文档，并通过 If-Match 指明编辑所基于的版本。编辑器读取目前版本、在界面修改所需字段，再提交完整内容和 If-Match，未改字段保留。可靠性用例按当前部署的故障模式目录校验，目录不可用返回 DATASET_FAULT_REGISTRY_UNAVAILABLE（503）。view=metadata 时仅允许修改已发布 Trace 数据集的名称与描述，保留用例、字段和生成任务记录。",
         "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "description": "传 metadata 时提交 GeneratedDatasetMetadata。省略时提交完整 DatasetDraft。",
+            "schema": { "type": "string", "enum": ["metadata"] }
+          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -377,7 +601,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DatasetDraft"
+                "anyOf": [
+                  { "$ref": "#/components/schemas/DatasetDraft" },
+                  { "$ref": "#/components/schemas/GeneratedDatasetMetadata" }
+                ]
               }
             }
           }
@@ -577,7 +804,11 @@
       ],
       "get": {
         "operationId": "listExperiments",
-        "summary": "列出最近创建的最多 100 个实验",
+        "summary": "按创建时间读取当前调用人的实验。未传分页参数时使用默认列表。",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 } }
+        ],
         "responses": {
           "200": {
             "description": "实验列表",
@@ -589,6 +820,7 @@
                     "items"
                   ],
                   "properties": {
+                    "total": { "type": "integer", "minimum": 0, "description": "分页查询时返回的当前调用人实验总数" },
                     "items": {
                       "type": "array",
                       "items": {
@@ -749,13 +981,21 @@
           "required": true,
           "schema": {
             "type": "string",
-            "format": "uuid"
+            "minLength": 1
           }
         }
       ],
       "get": {
         "operationId": "getExperimentReport",
         "summary": "查询运行状态及评分",
+        "parameters": [
+          {
+            "name": "includeBaseline",
+            "in": "query",
+            "description": "实验详情页请求同评测基线趋势时传 true。只返回当前用户可见的已完成可比实验。",
+            "schema": { "type": "boolean", "default": false }
+          }
+        ],
         "responses": {
           "200": {
             "description": "实验与已发布的结果",
@@ -926,6 +1166,34 @@
       }
     },
     "schemas": {
+      "DatasetDraftView": {
+        "type": "object",
+        "required": [
+          "draft"
+        ],
+        "properties": {
+          "draft": {
+            "nullable": true,
+            "type": "object",
+            "required": [
+              "baseRevision",
+              "revision",
+              "content"
+            ],
+            "properties": {
+              "baseRevision": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "content": {
+                "$ref": "#/components/schemas/DatasetDraft"
+              }
+            }
+          }
+        }
+      },
       "DatasetField": {
         "type": "object",
         "required": [
@@ -957,6 +1225,7 @@
       },
       "DatasetCase": {
         "type": "object",
+        "description": "普通和轨迹用例在参考输出非空时允许提交空输入。可靠性用例必须提供非空输入。",
         "required": [
           "input"
         ],
@@ -1005,6 +1274,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "GeneratedDatasetMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+          "description": { "type": "string", "maxLength": 200 }
+        }
       },
       "DatasetDraft": {
         "type": "object",
@@ -1243,12 +1521,23 @@
           }
         }
       },
+      "ExperimentExecutionCaseIds": {
+        "type": "array",
+        "description": "从指定评测集版本选取的用例 ID。省略时执行该版本的全部用例。平台按评测集顺序固定执行范围。",
+        "minItems": 1,
+        "maxItems": 100,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
       "ExperimentPlan": {
         "oneOf": [
           {
             "type": "object",
             "required": [
-              "dataset",
               "evaluators",
               "mode",
               "evidence"
@@ -1256,6 +1545,7 @@
             "properties": {
               "dataset": {
                 "type": "object",
+                "description": "已有 Trace 评分可省略评测集。每条 evidence 会从指定 Trace 版本固定输入与输出，并可附参考答案。",
                 "required": [
                   "id",
                   "revision",
@@ -1302,8 +1592,45 @@
                   "score_only"
                 ]
               },
+              "watch": {
+                "type": "object",
+                "description": "选择一个 Agent，可从零条 Trace 启动。仅监听当前调用者的新完成主 Trace。不能与评测集或模型对比一起使用。",
+                "required": ["agentName"],
+                "properties": {
+                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 }
+                }
+              },
+              "comparison": {
+                "type": "object",
+                "description": "同一 Agent 的两个模型。创建请求提供空 evidence，由服务按输入、Skill 和版本匹配并固定 Trace。",
+                "required": ["agentName", "modelA", "modelB"],
+                "properties": {
+                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "modelA": { "type": "string", "minLength": 1, "maxLength": 256 },
+                  "modelB": { "type": "string", "minLength": 1, "maxLength": 256 }
+                }
+              },
+              "comparisonPairs": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "input", "status"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "input": { "type": "string" },
+                    "status": { "type": "string", "enum": ["paired", "unpaired", "incomparable"] },
+                    "reason": { "type": "string", "enum": ["skill", "skill_version", "output"] },
+                    "traceA": { "type": "string" },
+                    "traceB": { "type": "string" },
+                    "caseA": { "type": "string" },
+                    "caseB": { "type": "string" }
+                  }
+                }
+              },
               "evidence": {
                 "type": "array",
+                "description": "普通评分需指定至少一条证据。监听可为空，比较由服务生成证据。",
                 "items": {
                   "type": "object",
                   "required": [
@@ -1327,10 +1654,34 @@
                     "spanId": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{16}$"
+                    },
+                    "comparisonSide": { "readOnly": true, "type": "string", "enum": ["a", "b"] },
+                    "comparisonCaseId": { "readOnly": true, "type": "string" },
+                    "referenceOutput": {
+                      "type": "string",
+                      "maxLength": 200000,
+                      "description": "本次实验使用的参考答案。"
+                    },
+                    "contextSource": {
+                      "type": "object",
+                      "description": "当目标用例没有 Tool/Skill 目录时，从指定来源用例读取目录并随实验保存。",
+                      "required": ["dataset", "caseId"],
+                      "properties": {
+                        "dataset": {
+                          "type": "object",
+                          "required": ["id", "revision", "digest"],
+                          "properties": {
+                            "id": { "type": "string", "format": "uuid" },
+                            "revision": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+                            "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+                          }
+                        },
+                        "caseId": { "type": "string", "minLength": 1, "maxLength": 128 }
+                      }
                     }
                   }
                 },
-                "minItems": 1,
+                "minItems": 0,
                 "maxItems": 100
               }
             }
@@ -1391,6 +1742,9 @@
                 "enum": [
                   "execute_then_score"
                 ]
+              },
+              "caseIds": {
+                "$ref": "#/components/schemas/ExperimentExecutionCaseIds"
               },
               "executionTarget": {
                 "type": "string"
@@ -1457,6 +1811,29 @@
                 "enum": [
                   "device_execute_then_score"
                 ]
+              },
+              "caseIds": {
+                "$ref": "#/components/schemas/ExperimentExecutionCaseIds"
+              },
+              "agentVersion": {
+                "type": "object",
+                "description": "记录选定的 Agent 评测版本。设备继续使用实际安装的 Agent。",
+                "required": ["id", "revision", "digest"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^agent-[0-9a-f]{64}$"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
               },
               "executionTarget": {
                 "type": "string"
@@ -1549,6 +1926,17 @@
               "failed",
               "cancelled"
             ]
+          },
+          "listSummary": {
+            "type": "object",
+            "required": ["caseCount", "overallScore", "partial"],
+            "properties": {
+              "caseCount": { "type": "integer", "minimum": 0 },
+              "overallScore": { "type": "number", "nullable": true },
+              "partial": { "type": "boolean" },
+              "watchMode": { "type": "boolean", "description": "Whether the ordinary experiment is currently watching for new Traces." },
+              "agentName": { "type": "string" }
+            }
           }
         }
       },
@@ -1565,7 +1953,8 @@
               "maximum"
             ],
             "properties": {
-              "caseId": {
+              "humanScore": { "type": "number", "minimum": 0, "maximum": 100 },
+          "caseId": {
                 "type": "string"
               },
               "evaluator": {
@@ -1658,6 +2047,23 @@
           }
         ]
       },
+      "ExperimentBaselinePoint": {
+        "type": "object",
+        "required": ["experimentId", "name", "createdAt", "value", "scoredCases", "totalCases", "isCurrent"],
+        "properties": {
+          "experimentId": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "agentName": { "type": "string" },
+          "agentVersion": { "type": "string", "description": "该实验登记的 Agent 版本号。" },
+          "model": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "value": { "type": "number", "description": "已评分结果的平均生效分，包含人工修正。" },
+          "scoredCases": { "type": "integer", "minimum": 1 },
+          "totalCases": { "type": "integer", "minimum": 1 },
+          "isCurrent": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
       "ExperimentReport": {
         "type": "object",
         "required": [
@@ -1707,6 +2113,12 @@
                 "type": "string"
               }
             }
+          },
+          "baselineTrend": {
+            "type": "array",
+            "description": "按时间从早到晚，最多 50 个点。普通实验对照模式、评测集版本、用例、参考答案配置、上下文来源和评估器版本。Benchmark 对照数据集摘要、适配器、官方评估器和用例集。",
+            "maxItems": 50,
+            "items": { "$ref": "#/components/schemas/ExperimentBaselinePoint" }
           },
           "results": {
             "type": "array",

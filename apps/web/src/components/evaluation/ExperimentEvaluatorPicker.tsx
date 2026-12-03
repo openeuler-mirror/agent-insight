@@ -1,0 +1,176 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+'use client';
+
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { useI18n } from '@/i18n/provider';
+import type { Translate } from '@/i18n/messages';
+import type { EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
+import {
+  conflictsWithSelectedCompletion, evaluatorSelectionIssue, maximumExperimentEvaluators,
+  requiresExperimentToolCatalog, sameEvaluator, selectedEvaluatorIssue, type ExperimentEvaluatorContext, type ExperimentEvaluatorIssue,
+} from '@/lib/experiment-evaluator-selection';
+import { evaluatorLabels } from './EvaluatorCatalog';
+import { CheckMark } from './ExperimentStepper';
+import { presetMetadata } from './PresetEvaluatorPresentation';
+
+const sources = ['all', 'preset', 'custom'] as const;
+type Source = typeof sources[number];
+const pageSize = 12;
+
+function evaluatorSource(key: string): Exclude<Source, 'all'> {
+  return key.startsWith('custom:') || key.startsWith('custom-') ? 'custom' : 'preset';
+}
+
+function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
+  return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
+}
+
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, onChange }: {
+  evaluators: readonly EvaluatorDescriptor[];
+  selected: readonly EvaluatorRef[];
+  summary: readonly [string, string][];
+  context: ExperimentEvaluatorContext;
+  onChange: (refs: EvaluatorRef[]) => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const [source, setSource] = useState<Source>('all');
+  const [page, setPage] = useState(1);
+  const labels = evaluatorLabels(t);
+  const search = query.trim().toLocaleLowerCase();
+  const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
+  const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [
+    ...evaluators.map(card => ({ card, issue: evaluatorSelectionIssue(card, context) })),
+    ...unavailable.map(reference => ({ card: { ...reference, required: [] }, issue: { code: 'versionUnavailable' as const } })),
+  ];
+  const filtered = cards.filter(({ card }) => {
+    const copy = labels[card.key];
+    return (source === 'all' || source === evaluatorSource(card.key)) &&
+      [card.key, copy?.name, copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
+  });
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const selectedCount = t('evaluation.experimentParity.selectedEvaluators', { count: selected.length });
+  const selectionIssue = selectedEvaluatorIssue(evaluators, selected, context);
+
+  function remove(reference: EvaluatorRef) {
+    onChange(selected.filter(item => !sameEvaluator(item, reference)));
+  }
+
+  return <section>
+    <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
+    <p className="mb-3 text-xs text-foreground-muted">{t('evaluation.experimentParity.evaluatorHelp')}</p>
+    <dl className="mb-3.5 grid gap-px overflow-hidden rounded-[10px] border border-border bg-border"
+      style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
+      {summary.map(([label, value]) => <div key={label} className="bg-background-secondary px-3 py-2.5">
+        <dt className="mb-[3px] text-[10px] text-foreground-muted">{label}</dt>
+        <dd className="max-h-[180px] overflow-auto text-xs font-bold wrap-anywhere">{value}</dd>
+      </div>)}
+    </dl>
+    <p className="mb-3 text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentParity.evaluatorRequirements')}</p>
+    <div className="mb-3 flex flex-wrap items-center gap-3">
+      <Input className="max-w-sm" type="search" aria-label={t('evaluation.experimentParity.searchEvaluators')}
+        placeholder={t('evaluation.experimentParity.searchEvaluators')} value={query}
+        onChange={event => { setQuery(event.target.value); setPage(1); }} />
+      <label className="flex items-center gap-2 text-xs">
+        {t('evaluation.experimentParity.evaluatorSource')}
+        <select value={source} className="h-[34px] rounded-lg border border-input-border bg-background px-2.5 text-sm"
+          onChange={event => { setSource(event.target.value as Source); setPage(1); }}>
+          {sources.map(value => <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
+        </select>
+      </label>
+      <span aria-live="polite" className="ml-auto text-xs text-foreground-muted">{selectedCount}</span>
+    </div>
+    {selected.length > 0 && <ul aria-label={selectedCount} className="mb-3 flex flex-wrap gap-1.5">
+      {selected.map(item => {
+        const name = labels[item.key]?.name ?? item.key;
+        const unregistered = unavailable.some(reference => sameEvaluator(item, reference));
+        const title = unregistered ? name + ' · v' + item.version : name;
+        return <li key={item.key + '@' + item.version}>
+          <button type="button" className="rounded-md border border-primary-border bg-primary-subtle px-2 py-1 text-xs text-primary"
+            aria-label={t('evaluation.experimentParity.removeEvaluator', { name: title })} onClick={() => remove(item)}>
+            {title} <span aria-hidden="true">×</span>
+          </button>
+        </li>;
+      })}
+    </ul>}
+    {selectionIssue && <p role="status" className="mb-3 text-xs text-warning">{issueText(t, selectionIssue)}</p>}
+    {!filtered.length && <p className="py-4 text-sm text-foreground-muted">{t('evaluation.evaluatorLibrary.noMatches')}</p>}
+    <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }}>
+      {visible.map(({ card, issue }) => {
+        const checked = selected.some(ref => sameEvaluator(ref, card));
+        const name = labels[card.key]?.name ?? card.key;
+        const metadata = card.version === '1.0.0' ? presetMetadata(card.key) : undefined;
+        const trajectory = metadata ? metadata.target === 'trajectory' : card.required.includes('trajectory');
+        const incompatible = conflictsWithSelectedCompletion(card.key, selected);
+        const reason = issue ? issueText(t, issue)
+          : incompatible ? issueText(t, { code: 'conflictingCompletion' })
+          : !checked && selected.length >= maximumExperimentEvaluators ? issueText(t, { code: 'selectionLimit', total: maximumExperimentEvaluators })
+          : undefined;
+        const disabled = !checked && Boolean(reason);
+        const tags = [
+          t('evaluation.experimentParity.source.' + evaluatorSource(card.key)),
+          ...(metadata ? [t(metadata.type === 'llm' ? 'evaluation.evaluatorLibrary.judge' : 'evaluation.presetParity.code')] : []),
+          t('evaluation.evaluatorLibrary.' + (trajectory ? 'trajectory' : 'result')),
+          ...(card.required.includes('reference') ? [t('evaluation.evaluatorLibrary.reference')] : []),
+          ...(requiresExperimentToolCatalog(card.key) ? [t('evaluation.evaluatorLibrary.toolCatalog')] : []),
+        ];
+        return <button type="button" key={card.key + '@' + card.version} aria-pressed={checked}
+          title={reason} disabled={disabled}
+          onClick={() => checked ? remove(card) : onChange([...selected, { key: card.key, version: card.version }])}
+          className="rounded-[11px] border px-[15px] py-[13px] text-left transition-colors focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-55"
+          style={{ background: checked ? 'var(--primary-subtle)' : 'var(--card-bg)',
+            borderColor: checked ? 'var(--primary)' : 'var(--border)',
+            boxShadow: checked ? '0 8px 24px var(--shadow-primary)' : 'none' }}>
+          {reason && context.mode === 'comparison' && <span className="mb-2 block rounded-md border border-warning bg-warning-subtle px-2.5 py-1.5 text-[11px] text-warning">
+            {reason}
+          </span>}
+          <span className="flex items-center gap-2">
+            <span className={'min-w-0 flex-1 truncate text-[13px] font-extrabold ' + (checked ? 'text-primary' : 'text-foreground')}>{name}</span>
+            <span aria-hidden="true" className={'grid size-[15px] shrink-0 place-items-center rounded-[4px] border-[1.5px] ' +
+              (checked ? 'border-primary bg-primary text-primary-foreground' : 'border-border-dark')}>
+              {checked && <CheckMark size={10} />}
+            </span>
+          </span>
+          <span className="mt-[5px] line-clamp-2 min-h-[33px] text-[11px] leading-normal text-foreground-muted">
+            {labels[card.key]?.description ?? card.key}
+          </span>
+          <span className="mt-2 flex flex-wrap gap-[5px]">
+            {tags.map(tag => <span key={tag} className="rounded-md bg-background-secondary px-2 py-0.5 text-[10.5px] font-semibold text-foreground-secondary">{tag}</span>)}
+          </span>
+          {reason && context.mode !== 'comparison' && <span className="mt-2 block text-[11px] text-foreground-secondary">{reason}</span>}
+        </button>;
+      })}
+    </div>
+    {pageCount > 1 && <nav aria-label={t('evaluation.evaluatorLibrary.pagination')} className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+      <span className="text-foreground-muted">{t('evaluation.experimentParity.evaluatorTotal', { total: filtered.length })}</span>
+      <div className="ml-auto flex items-center gap-3">
+        <Button type="button" variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>
+          {t('evaluation.benchmarkResultView.previousPage')}
+        </Button>
+        <span aria-live="polite">{t('evaluation.evaluatorLibrary.page', { page: currentPage, pages: pageCount })}</span>
+        <Button type="button" variant="outline" size="sm" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>
+          {t('evaluation.benchmarkResultView.nextPage')}
+        </Button>
+      </div>
+    </nav>}
+  </section>;
+}

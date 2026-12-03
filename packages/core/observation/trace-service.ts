@@ -92,9 +92,30 @@ export interface OtlpWireFormat {
   readonly maxBytes: number;
 }
 
+export interface AcceptedOtlpTraces {
+  readonly receipt: TraceBatchReceipt;
+  readonly spanCount: number;
+  readonly traceIds: readonly string[];
+}
+
+export interface OtlpIntakeMetadata {
+  readonly observedIp?: string;
+  readonly captureUsername?: string;
+}
+
+export interface OtlpTraceIntake {
+  acceptOtlpExport(context: WorkspaceContext, content: Uint8Array, key?: string, wire?: OtlpWireFormat,
+    metadata?: OtlpIntakeMetadata): Promise<AcceptedOtlpTraces | undefined>;
+}
+
+export interface NormalizedTraceIntake {
+  acceptSpans(context: WorkspaceContext, spans: readonly ObservationSpan[], namespace?: string): Promise<TraceBatchReceipt>;
+}
+
 export interface ObservationService extends TraceTransferService, TraceEvidenceService, NativeTraceCollaborationService {
   getFrozenSnapshot(context: WorkspaceContext, traceId: string | undefined, artifact: Pick<ArtifactRef, 'id' | 'revision' | 'digest'>): Promise<TraceEvidence>;
-  acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string, wire?: OtlpWireFormat): Promise<TraceBatchReceipt>;
+  acceptOtlp(context: WorkspaceContext, content: Uint8Array, key?: string, wire?: OtlpWireFormat,
+    metadata?: OtlpIntakeMetadata): Promise<TraceBatchReceipt>;
   getReceipt(context: WorkspaceContext, id: string): Promise<TraceBatchReceipt>;
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
   getTraceDetail(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;

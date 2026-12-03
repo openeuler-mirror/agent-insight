@@ -130,7 +130,7 @@ export function GrayscaleTaskDetails({ projectId, taskId, refresh, onChanged }: 
   );
 }
 
-export function GrayscaleEvaluation({ projectId }: { projectId: string }) {
+export function GrayscaleEvaluation({ projectId, skill, version }: { projectId: string; skill?: string; version?: number }) {
   const { t } = useI18n();
   const [id, setId] = useState('');
   const [create, setCreate] = useState(false);
@@ -138,16 +138,16 @@ export function GrayscaleEvaluation({ projectId }: { projectId: string }) {
   const reload = useCallback(() => setRefresh(value => value + 1), []);
   const read = useCallback((signal: AbortSignal) => api.grayscaleTasks(projectId, signal), [projectId, refresh]);
   const result = useInsightRead(read);
-  const items = result?.data?.items ?? [];
+  const items = result?.data?.items.filter(item => (!skill || item.skillName === skill) && (version === undefined || item.skillVersion === version)) ?? [];
   const selected = items.find(item => item.id === id) ?? items[0];
   return (
     <>
-      <Link href="/skill-eval" className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.grayscaleEvaluation.backToSkillEvaluation')}</Link>
+      <Link href={skill ? '/skill-eval?' + new URLSearchParams({ skill, ...(version !== undefined && { version: String(version) }) }) : '/skill-eval'} className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.grayscaleEvaluation.backToSkillEvaluation')}</Link>
       <PageHeader title={t('evaluation.grayscaleEvaluation.aBEvaluation')} actions={<>
         <Button size="sm" type="button" onClick={() => setCreate(value => !value)}>{create ? t('evaluation.grayscaleEvaluation.closeForm') : t('evaluation.grayscaleEvaluation.newTask')}</Button>
         <Button variant="outline" size="sm" onClick={reload}>{t('evaluation.grayscaleEvaluation.refresh')}</Button>
       </>} />
-      {create && <GrayscaleSetup projectId={projectId} onCreated={value => { setId(value); setCreate(false); reload(); }} />}
+      {create && <GrayscaleSetup projectId={projectId} initialSkill={skill} initialVersion={version} onCreated={value => { setId(value); setCreate(false); reload(); }} />}
       <InsightReadState state={result} loading={t('evaluation.grayscaleEvaluation.loadingABTasks')} />
       {result?.data && !selected && <p className="text-sm text-foreground-muted">{t('evaluation.grayscaleEvaluation.noABEvaluationTasksYet')}</p>}
       {selected && (

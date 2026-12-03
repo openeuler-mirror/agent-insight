@@ -37,13 +37,21 @@ const receipt = statement<'read', QueryInput<'observation.receipt'> & TraceReadS
   'read', 'observation.receipt', `SELECT * FROM observation_batches WHERE project_id=$1 AND receipt_id=$2
     AND ($3::varchar IS NULL OR principal_id=$3)`, input => [input.projectId,input.id,input.principalId ?? null],
 );
-const traceBatches = statement<'read', QueryInput<'observation.trace-batches'> & TraceReadScope, { receipt_id: string; state: BatchRow['state'] }>(
-  'read', 'observation.trace-batches', `SELECT b.receipt_id, b.state FROM observation_trace_batches t
+const traceBatches = statement<'read', QueryInput<'observation.trace-batches'> & TraceReadScope, { receipt_id: string; principal_id: string; state: BatchRow['state'] }>(
+  'read', 'observation.trace-batches', `SELECT b.receipt_id, b.principal_id, b.state FROM observation_trace_batches t
     JOIN observation_batches b ON (b.project_id,b.receipt_id)=(t.project_id,t.receipt_id)
     WHERE t.project_id=$1 AND t.trace_id=$2 AND ($3::varchar IS NULL OR b.principal_id=$3)
       AND NOT EXISTS (SELECT 1 FROM observation_trace_deletions d
         WHERE d.project_id=t.project_id AND d.trace_id=t.trace_id AND d.span_id='')
     ORDER BY b.sequence_id`, input => [input.projectId,input.traceId,input.principalId ?? null],
+);
+const relatedLogTraceBatches = statement<'read', QueryInput<'observation.related-log-trace-batches'>, { trace_id: string; receipt_id: string }>(
+  'read', 'observation.related-log-trace-batches', `SELECT t.trace_id,b.receipt_id FROM observation_trace_batches t
+    JOIN observation_batches b ON (b.project_id,b.receipt_id)=(t.project_id,t.receipt_id)
+    WHERE t.project_id=$1 AND t.trace_id=ANY($2::varchar[]) AND b.principal_id=$3 AND b.state='indexed'
+      AND NOT EXISTS (SELECT 1 FROM observation_trace_deletions d
+        WHERE d.project_id=t.project_id AND d.trace_id=t.trace_id AND d.span_id='')
+    ORDER BY t.trace_id,b.sequence_id`, input => [input.projectId,input.traceIds,input.expectedOwner],
 );
 const listTraces = statement<'read', QueryInput<'observation.list'>, { trace_id: string; receipt_id: string }>(
   'read', 'observation.list', `WITH indexed_traces AS (
@@ -184,6 +192,13 @@ export function createObservationTransactions(runner: TransactionRunner<Workspac
     'observation.trace-batches': { kind: 'snapshot', scope, parseInput: input, handler: {
       async run(context, session, input) {
         return session.query(traceBatches, { ...input, projectId, principalId: traceReadPrincipal(context) });
+      },
+    } },
+    'observation.related-log-trace-batches': { kind: 'snapshot', scope, parseInput: input, handler: {
+      async run(context, session, input) {
+        const visiblePrincipal = traceReadPrincipal(context);
+        if (visiblePrincipal !== undefined && visiblePrincipal !== input.expectedOwner) return [];
+        return session.query(relatedLogTraceBatches, { ...input, projectId });
       },
     } },
     'observation.list': { kind: 'snapshot', scope, parseInput: input, handler: {

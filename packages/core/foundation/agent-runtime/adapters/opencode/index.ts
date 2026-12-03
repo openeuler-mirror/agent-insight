@@ -154,7 +154,7 @@ function verifyConfig(output: Buffer, configPath: string, configDirectory: strin
   }
 }
 
-function assistantText(output: Buffer): string {
+function assistantResult(output: Buffer) {
   try {
     const textByMessage = new Map<string, string[]>();
     let sawStep = false;
@@ -189,8 +189,8 @@ function assistantText(output: Buffer): string {
     // OpenCode v2 can emit only the finalized text event on a completed run.
     if (!sawStep) completedMessage = completedTextMessage;
     const text = completedMessage ? textByMessage.get(completedMessage)?.join('') : undefined;
-    if (!text?.trim()) throw processFailure();
-    return text;
+    if (!text?.trim() || !sessionId) throw processFailure();
+    return { text, sessionId };
   } catch {
     throw processFailure();
   }
@@ -249,7 +249,7 @@ export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimePro
         const output = await runStandalone([
           'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build', '--title', 'Evaluation case',
         ], environment, input.prompt);
-        return { text: assistantText(output), artifacts: [] };
+        return { ...assistantResult(output), artifacts: [] };
       } finally {
         await rm(temp, { recursive: true, force: true });
       }

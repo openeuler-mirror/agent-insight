@@ -30,6 +30,12 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "description": "registry 允许调用者在自己的模型注册面板读取不含身份验证信息的服务地址。",
+            "schema": { "type": "string", "enum": ["registry"] }
           }
         ],
         "responses": {
@@ -316,6 +322,11 @@
           },
           "model": {
             "type": "string"
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "仅在当前用户的 registry 视图提供已校验的服务地址。地址不含用户信息、查询参数或片段。"
           },
           "credentialConfigured": {
             "type": "boolean",

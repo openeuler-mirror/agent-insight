@@ -19,11 +19,17 @@ test('downloads only explicitly configured distribution files and their exact pu
   await symlink(join(external, 'secret.txt'), join(directory, 'release', 'link.txt'));
   await writeFile(join(directory, 'manifest.json'), JSON.stringify({
     version: 1,
-    installers: [{ variant: 'standard', platform: 'linux', frameworks: ['opencode'], path: 'release/opencode.sh' }],
+    installers: [
+      { variant: 'standard', platform: 'linux', frameworks: ['opencode'], path: 'release/opencode.sh' },
+      { variant: 'standard', platform: 'linux', frameworks: ['claude'], path: 'release/missing.sh' },
+      { variant: 'codex', platform: 'linux', frameworks: [], path: 'release/opencode.sh' },
+    ],
     assets: [{ key: 'bundle', file: 'client', path: 'release/client.tar.gz' },
       { key: 'untrusted', path: 'release/link.txt' }],
   }));
   const artifacts = createFilesystemInstallDownloads(directory);
+  assert.deepEqual(await artifacts.listFrameworks?.('linux'), ['opencode', 'codex']);
+  assert.deepEqual(await artifacts.listFrameworks?.('windows'), []);
   assert.equal((await artifacts.getInstaller(context, { variant: 'standard', platform: 'linux', frameworks: ['opencode'] })).filename, 'opencode.sh');
   assert.deepEqual((await artifacts.getAsset(context, { key: 'bundle', file: 'client' })).bytes, bundle);
   const unavailable = (error: unknown) => error instanceof ApplicationError && error.definition.code === 'INSTALL_ARTIFACT_NOT_AVAILABLE';

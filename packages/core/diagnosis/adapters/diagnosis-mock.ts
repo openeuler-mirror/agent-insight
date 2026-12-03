@@ -26,6 +26,7 @@ interface Scope {
   readonly runs: Map<string, MockRun>;
   readonly operations: Map<string, { fingerprint: string; id: string }>;
   conversation?: MockConversation;
+  readonly newConversations: Map<string, MockConversation>;
 }
 
 function conflict() {
@@ -58,18 +59,27 @@ export function createDiagnosisMock({
     let scope = scopes.get(key);
     if (!scope) {
       if (scopes.size >= 32) throw capacity();
-      scope = { runs: new Map(), operations: new Map() };
+      scope = { runs: new Map(), operations: new Map(), newConversations: new Map() };
       scopes.set(key, scope);
     }
     return scope;
   }
 
-  function ensureConversation(scope: Scope): MockConversation {
-    if (scope.conversation) return scope.conversation;
+  function createConversation(): MockConversation {
     const createdAt = iso(now());
     const session = { id: 'mock-diagnosis-session-' + randomUUID(), executionId, createdAt, updatedAt: createdAt };
-    scope.conversation = { session, messages: [], replies: new Map() };
-    return scope.conversation;
+    return { session, messages: [], replies: new Map() };
+  }
+
+  function ensureConversation(scope: Scope): MockConversation {
+    return scope.conversation ??= createConversation();
+  }
+
+  function selectedConversation(scope: Scope | undefined, sessionId?: string) {
+    if (sessionId === undefined || scope?.conversation?.session.id === sessionId) return scope?.conversation;
+    const item = [...scope?.newConversations.values() ?? []].find(item => item.session.id === sessionId);
+    if (item) return item;
+    throw diagnosisError('DIAGNOSIS_SESSION_NOT_FOUND', 'not-found', 'The diagnosis session does not belong to this execution.');
   }
 
   function readRun(run: MockRun): DiagnosisRun {
@@ -108,21 +118,34 @@ export function createDiagnosisMock({
       if (!run) throw missingRun();
       return structuredClone(readRun(run));
     },
-    async getConversation(context, id) {
+    async getConversation(context, id, selection) {
       requireExecution(id);
-      const conversation = scopes.get(keyOf(context))?.conversation;
-      return conversation ? structuredClone({ session: conversation.session, messages: conversation.messages }) : { session: null, messages: [] };
+      const scope = scopes.get(keyOf(context));
+      const registered = [...scope?.newConversations.values() ?? []].reverse();
+      const conversation = selectedConversation(scope, selection?.sessionId ?? (selection?.includeHistory ? registered[0]?.session.id : undefined));
+      return structuredClone({
+        session: conversation?.session ?? null, messages: conversation?.messages ?? [],
+        ...(selection?.includeHistory && { sessions: [...registered.map(item => item.session),
+          ...(scope?.conversation ? [scope.conversation.session] : [])] }),
+      });
     },
     async ensureSession(context, id) {
       requireExecution(id);
       return { ...ensureConversation(writableScope(context)).session };
     },
+    async createSession(context, id, key) {
+      requireExecution(id);
+      const scope = writableScope(context);
+      const previous = scope.newConversations.get(key);
+      if (previous) return { ...previous.session };
+      if (scope.newConversations.size >= 64) throw capacity();
+      const conversation = createConversation();
+      scope.newConversations.set(key, conversation);
+      return { ...conversation.session };
+    },
     async ask(context, question, key) {
       requireExecution(question.executionId);
-      const existing = scopes.get(keyOf(context))?.conversation;
-      if (question.sessionId !== undefined && question.sessionId !== existing?.session.id) {
-        throw diagnosisError('DIAGNOSIS_SESSION_NOT_FOUND', 'not-found', 'The diagnosis session does not belong to this execution.');
-      }
+      const existing = selectedConversation(scopes.get(keyOf(context)), question.sessionId);
       if (question.spanIds?.some(id => !availableSpans.has(id))) {
         throw diagnosisError('DIAGNOSIS_SPAN_NOT_FOUND', 'not-found', 'A referenced Span does not belong to this execution.');
       }
@@ -137,7 +160,8 @@ export function createDiagnosisMock({
       const timestamp = iso(now());
       const chunks = ['Simulated diagnosis: inspect the tool result recorded in this execution. ',
         'Verify its output before marking the task complete.'];
-      conversation.messages.push({ id: randomUUID(), role: 'user', content: question.message, createdAt: timestamp },
+      conversation.messages.push({ id: randomUUID(), role: 'user', content: question.message, createdAt: timestamp,
+        ...(question.spanIds?.length && { spanIds: [...question.spanIds] }) },
         { id: randomUUID(), role: 'assistant', content: chunks.join(''), createdAt: timestamp });
       conversation.session = { ...conversation.session, updatedAt: timestamp };
       const answer = { sessionId: conversation.session.id, chunks };

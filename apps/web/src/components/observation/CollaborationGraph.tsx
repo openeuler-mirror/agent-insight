@@ -10,13 +10,13 @@ type Selection = { kind: 'node' | 'event'; id: string };
 interface Point { x: number; y: number }
 
 const MAX_NODES = 200;
-const NODE_WIDTH = 156;
-const NODE_HEIGHT = 48;
+const NODE_WIDTH = 190;
+const NODE_HEIGHT = 60;
 
 function buildGraph(nodes: CollaborationNode[], events: CollaborationEvent[]) {
   const visible = nodes.slice(0, MAX_NODES);
-  const radius = Math.max(150, visible.length * 30);
-  const size = radius * 2 + NODE_WIDTH * 2;
+  const radius = Math.max(230, visible.length * 35);
+  const size = radius * 2 + 260;
   const center = size / 2;
   const positions = new Map(visible.map((node, index) => {
     const angle = index * 2 * Math.PI / visible.length - Math.PI / 2;
@@ -88,13 +88,13 @@ export function CollaborationGraph({ nodes, events, selection, onSelect }: {
   return (
     <section aria-label={translate('observation.collaboration-graph.collaboration-graph')} className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Button variant="outline" size="sm" disabled={zoom <= 0.25} onClick={() => setZoom(Math.max(0.25, zoom / 1.4))}>{translate('observation.collaboration-graph.zoom-out')}</Button>
+        <Button variant="outline" size="sm" disabled={zoom <= 0.1} onClick={() => setZoom(Math.max(0.1, zoom / 1.4))}>{translate('observation.collaboration-graph.zoom-out')}</Button>
         <span>{Math.round(zoom * 100)}%</span>
         <Button variant="outline" size="sm" disabled={zoom >= 2} onClick={() => setZoom(Math.min(2, zoom * 1.4))}>{translate('observation.collaboration-graph.zoom-in')}</Button>
         <Button variant="ghost" size="sm" onClick={() => setZoom(1)}>{translate('observation.collaboration-graph.reset')}</Button>
         {nodes.length > MAX_NODES && <span className="text-foreground-muted">{translate('observation.collaboration-graph.showing-the-first')}{" "}{MAX_NODES}{" "}{translate('observation.collaboration-graph.nodes-see-the-event-list-for-other-relationships')}</span>}
       </div>
-      <div className="max-h-[640px] overflow-auto rounded-md border border-border bg-background-secondary">
+      <div className="max-h-[640px] overflow-auto rounded-md border border-[var(--card-border)] bg-card">
         <svg width={size * zoom} height={size * zoom} viewBox={`0 0 ${size} ${size}`} className="text-foreground">
           <defs><marker id={arrow} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
             <path d="M0,0 L8,4 L0,8 Z" fill="currentColor" />
@@ -109,7 +109,7 @@ export function CollaborationGraph({ nodes, events, selection, onSelect }: {
               <path d={path} fill="none" stroke="transparent" strokeWidth={18} />
               <path d={path} fill="none" stroke="currentColor" strokeWidth={2}
                 strokeDasharray={item.fromAnchor.status === 'confirmed' ? undefined : '5 4'} markerEnd={`url(#${arrow})`} />
-              <text x={label.x} y={label.y} textAnchor="middle" fontSize={12} fill="currentColor" stroke="var(--background-secondary)"
+              <text x={label.x} y={label.y} textAnchor="middle" fontSize={12} fill="currentColor" stroke="var(--card-bg)"
                 strokeWidth={4} paintOrder="stroke">{truncate(item.description, 22)}</text>
             </g>;
           })}
@@ -122,7 +122,7 @@ export function CollaborationGraph({ nodes, events, selection, onSelect }: {
               onClick={activate} onKeyDown={event => keyActivation(event, activate)} className="cursor-pointer">
               <rect x={point.x - NODE_WIDTH / 2} y={point.y - NODE_HEIGHT / 2} width={NODE_WIDTH} height={NODE_HEIGHT} rx={8}
                 fill="var(--background)" stroke={chosen ? 'var(--primary)' : 'var(--border)'} strokeWidth={2} />
-              <text x={point.x} y={point.y - 1} textAnchor="middle" fill="currentColor" fontSize={14}>{truncate(node.name, 18)}</text>
+              <text x={point.x} y={point.y - 1} textAnchor="middle" fill="currentColor" fontSize={14}>{truncate(node.name, 22)}</text>
               <text x={point.x} y={point.y + 15} textAnchor="middle" fill="currentColor" fontSize={11}>
                 {node.traceResolution === 'resolved' ? translate('observation.collaboration-graph.linked-trace') : translate('observation.collaboration-graph.waiting-for-a-linked-trace')}
               </text>

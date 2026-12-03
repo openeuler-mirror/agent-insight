@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
+import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const require = createRequire(import.meta.url);
+const context = { projectId: 'default', workspaceId: 'default', principalId: 'fixture', requestId: 'fixture' };
+const tracePath = '/v1/projects/default/observation/otlp/v1/traces';
+const token = 'synthetic-codex-capture-key-20261202';
+
+test('published Codex installers preserve the profile and collect using the authenticated loopback relay', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'agent-insight-codex-install-'));
+  t.after(() => rmSync(scratch, { recursive:true, force:true }));
+  const distribution = join(scratch, 'dist');
+  const built = spawnSync(process.execPath, [join(root, 'deploy/collectors/build-codex.mjs'), distribution],
+    { encoding:'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  const files = createFilesystemInstallDownloads(distribution);
+  for (const platform of ['linux', 'macos', 'windows'] as const) {
+    assert.deepEqual(await files.listFrameworks?.(platform), ['codex']);
+  }
+  const unix = await files.getInstaller(context, {platform:'linux',variant:'standard',frameworks:['codex']});
+  const win = await files.getInstaller(context, {platform:'windows',variant:'standard',frameworks:['codex']});
+  assert.equal(win.filename.endsWith('.ps1'), true);
+  assert.ok(win.bytes.toString().includes('$LASTEXITCODE'));
+  const bundle = await files.getAsset(context, {key:'codex.assets',file:'codex-collector-bundle.zip'});
+  assert.equal(bundle.bytes.subarray(0, 4).toString('hex'), '504b0304');
+
+  const wire: { authorization?: string; path?: string; payload: unknown }[] = [];
+  const receiver = createServer(async (req,res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    wire.push({ authorization:req.headers.authorization, path:req.url, payload:JSON.parse(Buffer.concat(chunks).toString()) });
+    res.writeHead(200,{'Content-Type':'application/json'}).end('{}');
+  });
+  await new Promise<void>(resolve => receiver.listen(0,'127.0.0.1',resolve));
+  t.after(() => receiver.close());
+  const address=receiver.address();
+  assert.ok(address && typeof address !== 'string');
+  const endpoint = 'http://127.0.0.1:' + address.port + tracePath;
+  const bin=join(scratch,'bin'), home=join(scratch,'codex-home'), insight=join(scratch,'insight');
+  mkdirSync(home);
+  mkdirSync(bin);
+  writeFileSync(join(bin,'codex'),'#!/bin/sh\nprintf "codex-cli 0.171.0\\n"\n',{mode:0o700});
+  writeFileSync(join(home,'config.toml'),'model = "my-model"\n');
+  const env = { PATH:bin+':'+process.env.PATH, CODEX_HOME:home, AGENT_INSIGHT_HOME:insight,
+    AGENT_INSIGHT_OTLP_TRACES_URL:endpoint, AGENT_INSIGHT_CAPTURE_TOKEN:token };
+  const portProbe = createServer();
+  await new Promise<void>(resolve => portProbe.listen(0, '127.0.0.1', resolve));
+  const port = portProbe.address();
+  assert.ok(port && typeof port !== 'string');
+  await new Promise<void>((resolve, reject) => portProbe.close(error => error ? reject(error) : resolve()));
+  const installed = spawnSync('bash',['-s','--','--no-start','--relay-port',String(port.port)], {input:unix.bytes,env,encoding:'utf8'});
+  assert.equal(installed.status,0,installed.stderr);
+  assert.ok(!(installed.stderr+installed.stdout).includes(token));
+  const collector=join(insight,'collectors/codex');
+  const configPath=join(collector,'config.json');
+  const config=JSON.parse(readFileSync(configPath,'utf8'));
+  assert.equal(config.endpoint,endpoint);
+  assert.equal(config.apiKey,token);
+  assert.equal(statSync(configPath).mode & 0o777,0o600);
+  assert.match(readFileSync(join(home,'config.toml'),'utf8'),/model = "my-model"/);
+  assert.ok(JSON.parse(readFileSync(join(home,'hooks.json'),'utf8')).hooks.UserPromptSubmit.length > 0);
+  const assets = JSON.parse(readFileSync(join(collector,'install-state.json'),'utf8'));
+  assert.ok(assets.vsixPath?.endsWith('.vsix'));
+  assert.equal(readFileSync(assets.vsixPath).subarray(0,4).toString('hex'),'504b0304');
+  assert.ok(readFileSync(assets.vsixPath).includes(Buffer.from('extension/ide-trace-core.cjs')));
+
+  const { createRelay, loadCollectorConfig }=require(join(collector,'relay.cjs'));
+  const local = await createRelay({config:loadCollectorConfig(configPath),port:0,stateDir:join(scratch,'relay-state')});
+  await local.start();
+  t.after(() => local.stop());
+  const base = 'http://127.0.0.1:'+local.address().port;
+  assert.equal((await fetch(base+'/status')).status,401);
+  const headers={'content-type':'application/json','x-agent-insight-relay':config.installSecret};
+  const hook= (event: Record<string, unknown>) => fetch(base+'/hook',{method:'POST',headers,body:JSON.stringify({
+    session_id:'fixture-session',cwd:scratch,...event,
+  })});
+  await hook({hook_event_name:'UserPromptSubmit',prompt:'codex fixture prompt'});
+  await hook({hook_event_name:'Stop',last_assistant_message:'codex fixture result'});
+  assert.equal((await fetch(base+'/flush',{method:'POST',headers,body:'{}'})).status,200);
+  assert.ok(wire.length);
+  assert.ok(wire.every(batch=>batch.path===tracePath && batch.authorization==='Bearer '+token));
+  const spans=wire.flatMap(batch=>parseOtlp(batch.payload));
+  assert.ok(spans.some(span=>JSON.stringify(span).includes('codex fixture prompt')));
+  assert.ok(spans.some(span=>JSON.stringify(span).includes('codex fixture result')));
+
+  const { createAppServerProtocolObserver, deliverLifecycleEvent }=require(join(collector,'app-server-proxy.cjs'));
+  const observer=createAppServerProtocolObserver({
+    onEvent: (event:unknown) => deliverLifecycleEvent(event, { ...config, relayPort:local.address().port }),
+  });
+  await observer.observeMessage({id:1,method:'thread/start',params:{}},'client');
+  await observer.observeMessage({id:1,result:{thread:{id:'fixture-thread'}}});
+  await observer.observeMessage({id:2,method:'turn/start',params:{threadId:'fixture-thread',input:[{type:'text',text:'app server fixture prompt'}]}},'client');
+  await observer.observeMessage({id:2,result:{turn:{id:'fixture-turn'}}});
+  await observer.observeMessage({method:'turn/completed',params:{threadId:'fixture-thread',turn:{id:'fixture-turn',status:'completed'}}});
+  let completed;
+  for (let attempt = 0; attempt < 10 && !completed; attempt++) {
+    await fetch(base+'/flush',{method:'POST',headers,body:'{}'});
+    completed = wire.flatMap(batch=>parseOtlp(batch.payload)).find(span =>
+      span.attributes['codex.execution.id'] === 'fixture-thread:turn:fixture-turn' &&
+      span.attributes['codex.execution.status'] === 'completed');
+    if (!completed) await wait(30);
+  }
+  assert.ok(completed);
+  assert.match(JSON.stringify(completed), /app server fixture prompt/);
+});
+
+test('Codex keeps existing exporter details private and refuses incompatible nested and inline config', () => {
+  const { installOtelBlock } = require(join(root,'extensions/observation/agent-runtimes/codex/collector/config-core.cjs'));
+  for (const config of [
+    '[otel]\nexporter = { otlp-http = { endpoint = "https://collector.example", headers = { Authorization = "private-foreign-token" } } }\n',
+    '[otel.exporter.otlp-http]\nendpoint = "https://collector.example"\n',
+    'otel = { exporter = "none" }\n',
+  ]) {
+    const result = installOtelBlock(config, { relayPort:43191, installSecret:'relay-fixture-value' });
+    assert.equal(result.source, config);
+    assert.equal(result.conflict, true);
+    assert.ok(!result.reason.includes('private-foreign-token'));
+  }
+});

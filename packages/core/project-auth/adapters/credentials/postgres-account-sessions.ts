@@ -26,6 +26,10 @@ const accountWhere = 'project_id=$1 AND username=$2';
 const accountParams = ({ projectId, username }: AccountKey) => [projectId, username];
 const lookup = stmt<'read', AccountKey, AccountRow>('read', 'access.local-account.lookup',
   'SELECT ' + accountFields + ' FROM platform_local_accounts WHERE ' + accountWhere, accountParams);
+const captureAccount = stmt<'read', { projectId: string; principalId: string }, Pick<AccountRow, 'username' | 'revision'>>(
+  'read', 'access.local-account.capture', `SELECT username,revision FROM platform_local_accounts
+    WHERE project_id=$1 AND principal_id=$2 AND NOT disabled AND NOT needs_password_setup`,
+  input => [input.projectId, input.principalId]);
 const lock = stmt<'lock', AccountKey, AccountRow>('lock', 'access.local-account.lock',
   'SELECT ' + accountFields + ' FROM platform_local_accounts WHERE ' + accountWhere, accountParams);
 const list = stmt<'read', string, Omit<AccountRow, keyof PasswordVerifier>>('read', 'access.local-account.list',
@@ -125,7 +129,7 @@ function accountSummary(row: Omit<AccountRow, keyof PasswordVerifier>): AccountS
 }
 
 export function createPostgresAccountSessions(runner: TransactionRunner<WorkspaceContext>, settings: Settings):
-  AccountSessionService & { membership: ProjectMembershipService } {
+  AccountSessionService & { membership: ProjectMembershipService; captureAccount(principalId: string): Promise<Pick<AccountRow, 'username' | 'revision'> | undefined> } {
   const operations = registerTransactions(runner, 'workspace', 'project-auth.local-accounts');
   const runLookupAdministrator = operations.snapshot('lookup-administrator', db => db.query(lookup, adminKey));
   const runProvisionAdministrator = operations.transaction('provision-administrator', async (db, _context, password: PasswordVerifier) => {
@@ -134,6 +138,8 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
     if (!created?.is_admin) throw new Error('Local account administrator differs from persisted configuration.');
   });
   const runAuthenticate = operations.snapshot('authenticate', (db, _context, session: string) => authorized(db, session));
+  const runCaptureAccount = operations.snapshot('capture-account', async (db, _context, principalId: string) =>
+    (await db.query(captureAccount, { projectId, principalId }))[0]);
   const runLogin = operations.transaction('reserve-login-attempt', async db => {
     const [reserved] = (await db.execute(reserveAttempt, projectId)).rows;
     if (reserved?.attempts === 1) await db.execute(expireSessions, projectId);
@@ -278,6 +284,7 @@ export function createPostgresAccountSessions(runner: TransactionRunner<Workspac
 
   return {
     membership: createPostgresProjectMembership(runner, projectId, ensureAccount),
+    captureAccount: principalId => runCaptureAccount(operationContext(), principalId),
     async authenticate(session, requestedProject) {
       await ensureAccount();
       const account = await runAuthenticate(operationContext(), session);

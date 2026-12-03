@@ -57,18 +57,19 @@ if (args[0] === 'api') {
   } else if (prompt === 'too-big') {
     process.stdout.write('x'.repeat(2 * 1024 * 1024));
   } else {
-    const event = (type, part) => console.log(JSON.stringify({ type, sessionID: 'session', part: { messageID: 'msg', ...part } }));
+    const event = (type, part, sessionID = 'session') => console.log(JSON.stringify({ type, sessionID, part: { messageID: 'msg', ...part } }));
     event('step_start', {});
     event('text', { type: 'text', text: ' fixture answer ' });
     if (prompt === 'provider-error') event('error', { message: 'SENSITIVE_PROVIDER_DETAIL' });
-    if (prompt !== 'unfinished') event('step_finish', { reason: prompt === 'length' ? 'length' : 'stop' });
+    if (prompt !== 'unfinished') event('step_finish', { reason: prompt === 'length' ? 'length' : 'stop' },
+      prompt === 'mixed-session' ? 'other-session' : undefined);
   }
 }
 `, { mode: 0o700 });
   return { ...options, binary };
 }
 
-test('runs a standalone process with isolated config and preserves exact assistant text', async t => {
+test('runs a standalone process with isolated config and preserves the assistant text and session ID', async t => {
   const options = await protocolBinary(t);
   const original = process.env.INSIGHT_RUNTIME_PLATFORM_SECRET;
   process.env.INSIGHT_RUNTIME_PLATFORM_SECRET = 'platform-credential';
@@ -77,7 +78,8 @@ test('runs a standalone process with isolated config and preserves exact assista
     else process.env.INSIGHT_RUNTIME_PLATFORM_SECRET = original;
   });
   const runtime = createOpenCodeRuntime(options);
-  const result = await runtime.run(context, { agentKey: 'opencode', prompt: '--auto' });
+  const { sessionId, ...result } = await runtime.run(context, { agentKey: 'opencode', prompt: '--auto' });
+  assert.equal(sessionId, 'session');
   assert.deepEqual(result, { text: ' fixture answer ', artifacts: [] });
   const cwd = await readFile(join(options.root, 'cwd'), 'utf8');
   await assert.rejects(readdir(cwd), { code: 'ENOENT' });
@@ -85,7 +87,7 @@ test('runs a standalone process with isolated config and preserves exact assista
 
 test('fails on malformed or unfinished runs without publishing partial text or provider details', async t => {
   const runtime = createOpenCodeRuntime(await protocolBinary(t));
-  for (const prompt of ['unfinished', 'provider-error', 'length', 'too-big']) {
+  for (const prompt of ['unfinished', 'provider-error', 'length', 'mixed-session', 'too-big']) {
     await assert.rejects(runtime.run(context, { agentKey: 'opencode', prompt }), error => {
       assert.match(String(error), /OpenCode/);
       assert.doesNotMatch(String(error), /SENSITIVE_PROVIDER_DETAIL|fixture answer/u);

@@ -6,7 +6,8 @@ import { benchmarkError } from '../benchmark-input';
 import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords,
 } from '../application/benchmark-native-records';
-import type { BenchmarkEnvironment } from '../benchmark-service';
+import type { BenchmarkEnvironment, BenchmarkExperiment } from '../benchmark-service';
+import { settledBenchmarkStates } from '../application/benchmark';
 
 type Owned = { projectId: string; workspaceId: string; principalId: string };
 type Select = Owned & { id: string };
@@ -27,8 +28,52 @@ const locate = `SELECT run_id,experiment_id,workspace_id,owner_id FROM ${caseTab
 
 const readExperiment = statement<'read', Select, TextRow>('read', 'benchmark.experiment-read', experimentRead, selected);
 const lockExperiment = statement<'lock', Select, TextRow>('lock', 'benchmark.experiment-lock', experimentRead, selected);
-const listExperiments = statement<'read', Owned, TextRow>('read', 'benchmark.experiment-list',
-  `SELECT record_json FROM ${experimentTable} WHERE ${owner} ORDER BY created_at DESC,experiment_id LIMIT 200`, values);
+const listExperiments = statement<'read', Owned & { ids?: readonly string[] }, TextRow>('read', 'benchmark.experiment-list',
+  `SELECT record_json FROM ${experimentTable} WHERE ${owner}
+    AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[])) ORDER BY created_at DESC,experiment_id LIMIT 200`,
+  c => [...values(c), c.ids ?? null]);
+type BaselineRow = {
+  experiment_id: string;
+  experiment_json: string;
+  value: number;
+  scored_cases: number;
+  total_cases: number;
+};
+const baseline = statement<'read', Owned & { experiment: BenchmarkExperiment }, BaselineRow>(
+  'read', 'benchmark.experiment-baseline',
+  `WITH current_experiment AS (
+      SELECT created_at AS cutoff FROM ${experimentTable} WHERE ${exp}
+    ), comparable AS (
+      SELECT experiment_id, record_json::jsonb->'experiment' AS experiment, created_at
+      FROM ${experimentTable} CROSS JOIN current_experiment
+      WHERE ${owner} AND (created_at<cutoff OR (created_at=cutoff AND experiment_id<=$4))
+        AND record_json::jsonb->>'runId' IS NOT NULL
+        AND COALESCE(record_json::jsonb->>'cancelled', 'false')<>'true'
+        AND record_json::jsonb->'experiment'->'plan'->'dataset'=$5::jsonb
+        AND record_json::jsonb->'experiment'->'plan'->>'adapterKey'=$6
+        AND record_json::jsonb->'experiment'->'plan'->>'evaluatorKey'=$7
+        AND jsonb_array_length(record_json::jsonb->'experiment'->'plan'->'caseIds')=$8
+        AND record_json::jsonb->'experiment'->'plan'->'caseIds' @> $9::jsonb
+      ORDER BY created_at DESC, experiment_id DESC LIMIT 200
+    ), aggregates AS (
+      SELECT e.experiment_id,
+        AVG((c.record_json::jsonb->'result'->>'score')::double precision) FILTER (WHERE c.state='evaluated') AS value,
+        COUNT(c.record_json::jsonb->'result'->>'score') FILTER (WHERE c.state='evaluated')::int AS scored_cases,
+        COUNT(*)::int AS total_cases
+      FROM comparable e JOIN ${caseTable} c ON e.experiment_id=c.experiment_id
+      WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.owner_id=$3
+      GROUP BY e.experiment_id
+      HAVING COUNT(*)=$8 AND COUNT(*) FILTER (WHERE c.state=ANY($10::varchar[]))=$8
+    )
+    SELECT e.experiment::text AS experiment_json, a.* FROM comparable e
+    JOIN aggregates a ON e.experiment_id=a.experiment_id WHERE a.value IS NOT NULL
+    ORDER BY e.created_at DESC, e.experiment_id DESC LIMIT 50`,
+  c => {
+    const { id, plan } = c.experiment;
+    return [...values(c), id, JSON.stringify(plan.dataset), plan.adapterKey, plan.evaluatorKey,
+      plan.caseIds.length, JSON.stringify(plan.caseIds), settledBenchmarkStates];
+  },
+);
 const findByKey = statement<'read', Select, TextRow & { create_digest: string }>('read', 'benchmark.experiment-receipt',
   `SELECT create_digest,record_json FROM ${experimentTable} WHERE ${owner} AND create_key=$4`, selected);
 const addExperiment = statement<'write', Select & { key: string; hash: string; row: NativeBenchmarkExperiment }, never>('write',
@@ -119,11 +164,21 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     async (session, context, id: string) =>
       data<NativeBenchmarkExperiment>((await session.query(readExperiment, { ...context, id }))[0]));
   const listExperimentsOperation = storage.snapshot('list-experiments',
-    async (session, context) =>
-      (await session.query(listExperiments, context)).map(row => data<NativeBenchmarkExperiment>(row)));
+    async (session, context, ids?: readonly string[]) =>
+      (await session.query(listExperiments, { ...context, ids })).map(row => data<NativeBenchmarkExperiment>(row)));
   const listCasesOperation = storage.snapshot('list-cases',
     async (session, context, id: string) =>
       (await session.query(listCases, { ...context, id })).map(row => data<NativeBenchmarkCase>(row)));
+  const baselineOperation = storage.snapshot('experiment-baseline',
+    async (session, context, experiment: BenchmarkExperiment) => {
+      const rows = await session.query(baseline, { ...context, experiment });
+      return rows.map(row => {
+        const item = JSON.parse(row.experiment_json) as BenchmarkExperiment;
+        return { experimentId: row.experiment_id, name: item.name, createdAt: item.createdAt,
+          agentName: item.plan.agent, model: item.plan.model, value: Math.round(row.value * 10) / 10,
+          scoredCases: row.scored_cases, totalCases: row.total_cases, isCurrent: experiment.id === row.experiment_id };
+      }).reverse();
+    });
   const createPreparationOperation = storage.transaction('create-preparation',
     async (session, context, preparation: BenchmarkEnvironment, requestHash: string) => {
       const key = { ...context, id: preparation.taskId };
@@ -190,6 +245,7 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     getExperiment: getExperimentOperation,
     list: listExperimentsOperation,
     listCases: listCasesOperation,
+    baseline: baselineOperation,
     changeExperiment,
     createPreparation: createPreparationOperation,
     getPreparation: getPreparationOperation,

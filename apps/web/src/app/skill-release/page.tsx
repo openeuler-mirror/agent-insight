@@ -7,7 +7,6 @@ export async function generateMetadata() {
   return { title: t('web.pages.skillRelease') + ' · Agent Insight' };
 }
 
-export default async function Page() {
-  const { t } = await getServerI18n();
-  return <FeaturePreviewPage active="/skill-release" title={t('web.pages.skillRelease')} description={t('web.pages.releaseHelp')} />;
+export default function Page() {
+  return <FeaturePreviewPage feature="skill-release" />;
 }

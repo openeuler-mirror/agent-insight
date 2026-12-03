@@ -26,7 +26,8 @@ const days = grouped("to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD')", 'us
 const features = grouped('feature_key', 'usage.features');
 const behaviors = grouped('event_key', 'usage.behaviors');
 
-export function createStoredUsage(runner: TransactionRunner<CallContext>, isAdmin: (context: CallContext) => boolean, now = Date.now): UsageService {
+export function createStoredUsage(runner: TransactionRunner<CallContext>, isAdmin: (context: CallContext) => boolean,
+  { enabled, now = Date.now }: { enabled: boolean; now?: () => number }): UsageService {
   const operations = registerTransactions(runner, 'project', 'foundation.usage');
   const runRecord = operations.transaction('record', async (
     session, _context,
@@ -50,6 +51,9 @@ export function createStoredUsage(runner: TransactionRunner<CallContext>, isAdmi
   }));
 
   function bounds(context: CallContext, range: UsageRange, feature?: string): Window {
+    if (!enabled) throw new ApplicationError({
+      code: 'USAGE_DISABLED', category: 'not-found', safeMessage: 'Usage statistics are disabled.', retryable: false,
+    });
     if (!isAdmin(context)) throw new ApplicationError({
       code: 'USAGE_ADMIN_REQUIRED', category: 'forbidden', safeMessage: 'Usage statistics require administrator access.', retryable: false,
     });
@@ -64,8 +68,9 @@ export function createStoredUsage(runner: TransactionRunner<CallContext>, isAdmi
       trend: trend.map(row => ({ date: row.key, uses: Number(row.uses) })) };
   }
   return {
-    getAccess: context => ({ enabled: true, isAdmin: isAdmin(context) }),
-    record(context, events) {
+    getAccess: context => ({ enabled, isAdmin: isAdmin(context) }),
+    async record(context, events) {
+      if (!enabled) return { accepted: 0, dropped: 0 };
       const time = now();
       const input = events.flatMap(event => {
         const at = event.occurredAt ? Date.parse(event.occurredAt) : time;

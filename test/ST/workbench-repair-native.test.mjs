@@ -76,14 +76,14 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
   const providerOrigin = 'http://127.0.0.1:' + provider.address().port;
-  const project = 'workbench';
+  const project = 'default';
   const token = randomBytes(32).toString('base64url');
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !name.includes('_MOCK') && !/^(?:OBS_|PLATFORM_|EVALUATION_|DIAGNOSIS_|OPTIMIZATION_|BENCHMARK_|DEVICE_)/.test(name)));
   Object.assign(env, {
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
+    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'native-workbench-st-')),
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     PLATFORM_MODEL_ALLOWED_ORIGINS: providerOrigin,

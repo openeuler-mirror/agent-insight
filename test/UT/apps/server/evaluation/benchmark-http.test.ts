@@ -11,6 +11,7 @@ import { createEvaluationController } from '../../../../../apps/server/src/contr
 import { createExperimentController } from '../../../../../apps/server/src/controllers/experiments';
 import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
 import { createBenchmarkMock } from '../../../../../packages/core/evaluation/adapters/benchmark-mock';
+import { createExperimentCatalog } from '../../../../../packages/core/evaluation/application/experiment-catalog';
 import type { BenchmarkDataset, BenchmarkExperiment, BenchmarkReport, BenchmarkTarget, BenchmarkEnvironment } from '../../../../../packages/core/evaluation/benchmark-service';
 import type { DatasetService, DatasetVersion } from '../../../../../packages/core/evaluation/dataset-service';
 import type { ExperimentService } from '../../../../../packages/core/evaluation/experiment-service';
@@ -32,7 +33,7 @@ test('Benchmark REST uses actual shared entry points, preserves the normal handl
   const uncalled = () => { throw new Error('Not part of the Benchmark smoke workflow'); };
   const datasets: DatasetService = {
     list: async (_context, inputs) => ({ items: inputs.cursor ? [] : [regularDataset] }),
-    get: async () => regularDataset, create: uncalled, replace: uncalled, remove: uncalled,
+    get: async () => regularDataset, create: uncalled, replace: uncalled, replaceGeneratedMetadata: uncalled, remove: uncalled,
   };
   let regularCreations = 0;
   const experiments: ExperimentService = {
@@ -42,7 +43,7 @@ test('Benchmark REST uses actual shared entry points, preserves the normal handl
     start: uncalled, report: uncalled, cancel: uncalled, rename: uncalled, listExecutionTargets: () => [],
   };
   const benchmarkController = createBenchmarkController(benchmark, authorize);
-  const experimentController = createExperimentController(experiments, authorize, benchmark);
+  const experimentController = createExperimentController(experiments, authorize, createExperimentCatalog(experiments, benchmark), benchmark);
   const evaluationController = createEvaluationController(datasets, {
     authorize, maxBodyBytes: 1024 * 1024, evaluators: createBuiltinEvaluatorRegistry(), benchmark,
   });
@@ -86,6 +87,15 @@ test('Benchmark REST uses actual shared entry points, preserves the normal handl
   }
 
   try {
+    const invalidTrend = await read<{ code: string; error_id: string; request_id: string }>(
+      await get(evaluation + '/experiments/test/report?includeBaseline=maybe'), 400);
+    assert.equal(invalidTrend.code, 'EXPERIMENT_REPORT_QUERY_INVALID');
+    assert.ok(invalidTrend.error_id);
+    assert.equal(invalidTrend.request_id, 'test-request');
+    const invalidDiagnosis = await read<{ code: string }>(await post(
+      '/projects/' + project + '/diagnosis/experiments/test/cases/case-1/diagnoses',
+      { preview: true, resultIds: Array.from({ length: 31 }, (_, index) => 'result-' + index) }), 400);
+    assert.equal(invalidDiagnosis.code, 'CASE_DIAGNOSIS_INVALID');
     const list = await read<{ items: BenchmarkDataset[]; nextCursor: string }>(await get(evaluation + '/datasets?limit=1'), 200);
     const [catalogEntry] = list.items;
     assert.equal(catalogEntry.datasetKind, 'benchmark');
@@ -118,6 +128,11 @@ test('Benchmark REST uses actual shared entry points, preserves the normal handl
     assert.equal(regularCreations, 0);
     const experimentPath = evaluation + '/experiments/' + experiment.id;
     const { items } = await read<{ items: BenchmarkExperiment[] }>(await get(evaluation + '/experiments'), 200);
+    const page = await read<{ items: BenchmarkExperiment[]; total: number }>(await get(evaluation + '/experiments?limit=1&offset=0'), 200);
+    assert.equal(page.total, 1);
+    assert.equal(page.items[0].id, experiment.id);
+    assert.deepEqual(await read(await get(evaluation + '/experiments?limit=1&offset=1'), 200), { items: [], total: 1 });
+    assert.equal((await get(evaluation + '/experiments?limit=101')).status, 400);
     assert.equal(items[0].id, experiment.id);
     assert.equal((await post(experimentPath + '/runs', undefined, 'start-benchmark')).status, 202);
     const overview = await read<{ job: { state: string } }>(await get(experimentPath + '/report'), 200);

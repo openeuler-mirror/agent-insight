@@ -93,10 +93,11 @@ export function createExperimentManagementApi(transport: typeof fetch = fetch) {
   }
 
   return {
-    listCases(projectId: string, id: string, query: { caseId?: string; cursor?: string } = {}, signal?: AbortSignal) {
+    listCases(projectId: string, id: string, query: { caseId?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
       const params = new URLSearchParams();
       if (query.caseId) params.set('caseId', query.caseId);
       if (query.cursor) params.set('cursor', query.cursor);
+      if (query.limit !== undefined) params.set('limit', String(query.limit));
       return read<ExperimentManagement>(
         makePath(projectId, id) + (params.size ? '?' + params : ''), 'GET', signal,
       );

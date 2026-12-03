@@ -1,0 +1,174 @@
+import type { ObservationSpan } from '../api/observation';
+
+export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'span'] as const;
+export type TraceKind = typeof traceKinds[number];
+
+function toolArguments(fields: ObservationSpan['attributes']) {
+  const value = fields['gen_ai.tool.call.arguments'] ?? fields.input;
+  if (typeof value === 'string' && (value.length > 2_000_000 || !value.trimStart().startsWith('{'))) return {};
+  try {
+    const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+export function traceSpanKind(span: ObservationSpan): TraceKind {
+  const fields = span.attributes;
+  const operation = fields['gen_ai.operation.name'];
+  if (fields.kind === 'agent' || typeof fields.executionId === 'string' || operation === 'invoke_agent' || operation === 'create_agent' || operation === 'execute_agent') return 'agent';
+  if (fields.kind === 'task' || operation === 'delegate_task') return 'task';
+  if (fields.kind === 'skill' || typeof fields['skill.name'] === 'string' || operation === 'execute_skill') return 'skill';
+  if (fields.kind === 'tool' || operation === 'execute_tool') {
+    const framework = spanText(fields['agent.framework'], fields['agent.insight.framework'], fields['agent_insight.framework']);
+    if (framework === 'opencode') {
+      const tool = spanText(fields['gen_ai.tool.name'], fields.toolName)?.toLowerCase();
+      if (tool === 'task') return 'task';
+      if (tool === 'skill' || tool === 'load_skill') return 'skill';
+    }
+    return 'tool';
+  }
+  if (fields.kind === 'llm' || fields.kind === 'model' || operation === 'chat' || operation === 'generate_content' || operation === 'text_completion') return 'model';
+  return fields.role ? 'message' : 'span';
+}
+
+export function spanText(...items: unknown[]): string | undefined {
+  return items.find((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
+export function traceSpanName(span: ObservationSpan) {
+  const fields = span.attributes;
+  const kind = traceSpanKind(span);
+  if (kind === 'agent') return spanText(fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
+  if (kind === 'tool') return spanText(fields['gen_ai.tool.name'], fields.toolName, span.name);
+  if (kind === 'skill') {
+    const name = spanText(fields['skill.name'], fields.skillName);
+    if (name) return name;
+    const args = toolArguments(fields);
+    return spanText(args.skill, args.name, args.skill_name, args.skillName, args.id, span.name);
+  }
+  if (kind === 'message' && fields.role === 'user') {
+    const payload = traceSpanPayload(span);
+    const message = spanText(payload.content, payload.input);
+    const firstLine = message?.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+    if (firstLine) return firstLine;
+  }
+  return spanText(span.name);
+}
+
+export function traceSpanFailed(span: ObservationSpan) {
+  const fields = span.attributes;
+  return [fields['otel.status_code'], fields.status, fields.traceStatus, fields.toolStatus].some(value =>
+    typeof value === 'string' && ['error', 'failed', 'interrupted', 'timed_out', 'status_code_error'].includes(value.toLowerCase()));
+}
+
+export function spanNumber(...values: unknown[]) {
+  for (const value of values) {
+    const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    if (Number.isFinite(number) && number >= 0) return number;
+  }
+}
+
+export function traceSpanUsage(span: ObservationSpan) {
+  const fields = span.attributes;
+  const input = spanNumber(fields['gen_ai.usage.input_tokens'], fields.inputTokens, fields.input_tokens);
+  const output = spanNumber(fields['gen_ai.usage.output_tokens'], fields.outputTokens, fields.output_tokens);
+  const cacheRead = spanNumber(fields['gen_ai.usage.cache_read.input_tokens'], fields.cacheReadTokens);
+  const cacheWrite = spanNumber(fields['gen_ai.usage.cache_creation.input_tokens'], fields.cacheWriteTokens);
+  const total = spanNumber(fields['gen_ai.usage.total_tokens'], fields.totalTokens, fields.tokens) ??
+    (input !== undefined || output !== undefined ? (input ?? 0) + (output ?? 0) : undefined);
+  return { input, output, cacheRead, cacheWrite, total };
+}
+
+export function traceUsage(spans: readonly ObservationSpan[], primary?: ObservationSpan) {
+  const usage = spans.filter(span => traceSpanKind(span) === 'model').map(traceSpanUsage);
+  const reported = primary && traceSpanUsage(primary);
+  if (!usage.length && reported) return reported;
+  const sum = (key: keyof ReturnType<typeof traceSpanUsage>) => {
+    const values = usage.flatMap(row => row[key] === undefined ? [] : [row[key]]);
+    return values.length ? values.reduce((total, value) => total + value, 0) : reported?.[key];
+  };
+  return { input: sum('input'), output: sum('output'), cacheRead: sum('cacheRead'), cacheWrite: sum('cacheWrite'), total: sum('total') };
+}
+
+export function traceSpanPayload(span: ObservationSpan) {
+  const fields = span.attributes;
+  const embedded = fields.interaction;
+  const interaction = embedded && typeof embedded === 'object' ? embedded as Record<string, unknown> : {};
+  return {
+    input: fields.input ?? fields.query ?? fields['gen_ai.tool.call.arguments'] ?? interaction.input ?? fields['gen_ai.input.messages'],
+    output: fields.output ?? fields.finalResult ?? fields['gen_ai.tool.call.result'] ?? interaction.output ?? fields['gen_ai.output.messages'],
+    content: interaction.content ?? fields.content,
+    calls: interaction.tool_calls ?? interaction.parts ?? fields.toolCalls,
+    reasoning: interaction.reasoning ?? interaction.reasoning_content ?? fields.reasoning,
+    prompt: fields['gen_ai.system_instructions'] ?? fields.systemPrompt ?? interaction.system,
+    hooks: fields.hookContexts ?? fields.hookContext ?? interaction.hookContexts,
+  };
+}
+
+export function spanPayloadText(value: unknown) {
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? '';
+}
+
+export function indexTraceSpans(spans: readonly ObservationSpan[], rootSpanId?: string) {
+  const items = spans.map(span => ({
+    span, kind: traceSpanKind(span),
+    start: BigInt(span.startTimeUnixNano),
+    end: span.endTimeUnixNano === undefined ? undefined : BigInt(span.endTimeUnixNano),
+    tokens: traceSpanUsage(span).total,
+  })).sort((a, b) => a.start === b.start ? a.span.spanId.localeCompare(b.span.spanId) : a.start < b.start ? -1 : 1);
+  const byId = new Map(items.map(item => [item.span.spanId, item]));
+  const first = items[0]?.start ?? 0n;
+  const last = items.reduce((latest, item) => (item.end ?? item.start) > latest ? item.end ?? item.start : latest, first);
+  const children = new Map<string | undefined, string[]>();
+  for (const { span } of items) {
+    const parentId = span.parentSpanId && byId.has(span.parentSpanId) ? span.parentSpanId : undefined;
+    const siblings = children.get(parentId) ?? [];
+    siblings.push(span.spanId);
+    children.set(parentId, siblings);
+  }
+  const ordered: { id: string; depth: number; parentId?: string }[] = [];
+  const stack: typeof ordered = [];
+  const visited = new Set<string>();
+  function walk(id: string) {
+    stack.push({ id, depth: 0 });
+    while (stack.length) {
+      const row = stack.pop()!;
+      if (visited.has(row.id)) continue;
+      visited.add(row.id);
+      ordered.push(row);
+      const nested = children.get(row.id) ?? [];
+      for (let index = nested.length - 1; index >= 0; index--) {
+        stack.push({ id: nested[index], depth: row.depth + 1, parentId: row.id });
+      }
+    }
+  }
+  const primary = rootSpanId && byId.has(rootSpanId) ? rootSpanId : children.get(undefined)?.[0];
+  if (primary) walk(primary);
+  for (const id of children.get(undefined) ?? []) walk(id);
+  for (const id of byId.keys()) if (!visited.has(id)) walk(id);
+  const rowById = new Map(ordered.map(row => [row.id, row]));
+  return { items, byId, ordered, rowById, children, first, duration: last - first, rootId: primary ?? ordered[0]?.id };
+}
+
+export function traceDescendants(data: ReturnType<typeof indexTraceSpans>, id: string) {
+  const index = data.ordered.findIndex(row => row.id === id);
+  if (index < 0) return [];
+  const root = data.ordered[index];
+  let end = index + 1;
+  while (end < data.ordered.length && data.ordered[end].depth > root.depth) end++;
+  return data.ordered.slice(index + 1, end).map(row => data.byId.get(row.id)!);
+}
+
+export function defaultTraceBranches(index: ReturnType<typeof indexTraceSpans>) {
+  const expanded = new Set<string>();
+  const agentDepth = new Map<string, number>();
+  for (const row of index.ordered) {
+    const parentDepth = row.parentId ? agentDepth.get(row.parentId) ?? 0 : 0;
+    const isAgent = index.byId.get(row.id)?.kind === 'agent';
+    agentDepth.set(row.id, parentDepth + Number(isAgent));
+    if (index.children.get(row.id)?.length && (isAgent || parentDepth <= 2)) expanded.add(row.id);
+  }
+  return expanded;
+}

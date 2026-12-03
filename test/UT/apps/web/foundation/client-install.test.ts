@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createClientInstallApi } from '../../../../../apps/web/src/lib/api/client-install';
+import { autoGenPackageCommands, collectorInstallCommand, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
 test('downloads the selected installer without credentials in its URL', async () => {
   const api = createClientInstallApi(async (input, init) => {
@@ -37,10 +38,12 @@ test('downloads dedicated installers and allowlisted assets without accepting a 
   });
   await scripts.downloadVariant('ras-client', 'linux', []);
   await api.downloadAsset('codex.assets', 'codex-collector-bundle.zip');
+  await scripts.downloadAsset('xiaoo-collector');
   await assert.rejects(api.downloadAsset('codex.assets', '../local.env'), /WEB_UNKNOWN_INSTALL_ASSET/);
   assert.deepEqual(calls, [
     '/v1/platform/installers/ras-client?platform=linux',
     '/v1/platform/install-assets/codex.assets?file=codex-collector-bundle.zip',
+    '/v1/platform/install-assets/xiaoo-collector',
   ]);
 });
 
@@ -53,4 +56,172 @@ test('creates a device enrollment token with an HTTPS session without putting it
     return Response.json({ installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z', commands: {} }, { status: 201 });
   }, 'https:');
   assert.deepEqual(await api.enrollmentToken('macos'), { installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z' });
+});
+
+test('copied OpenTelemetry and Dify settings use the same project scoped receiver', () => {
+  const setup = otlpExporterConfig('https://example.test/', 'project');
+  const base = 'https://example.test/v1/projects/project/observation/otlp';
+  assert.equal(setup.traceEndpoint, base + '/v1/traces');
+  assert.deepEqual(setup.environment.split('\n'), [
+    'OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf', 'OTEL_EXPORTER_OTLP_ENDPOINT=' + base,
+    'OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20replace-with-personal-api-key',
+  ]);
+  assert.deepEqual(setup.difyEnvironment.split('\n'), [
+    'ENABLE_OTEL=true', 'OTEL_EXPORTER_TYPE=otlp', 'OTEL_EXPORTER_OTLP_PROTOCOL=http',
+    'OTLP_BASE_ENDPOINT=' + base, 'OTLP_TRACE_ENDPOINT=' + base + '/v1/traces',
+    'OTLP_METRIC_ENDPOINT=' + base + '/v1/metrics', 'OTLP_API_KEY=replace-with-personal-api-key',
+  ]);
+  assert.deepEqual(setup.difyAgentEnvironment.split('\n'), [
+    'DIFY_AGENT_TRAJECTORY_ENABLED=true',
+    'DIFY_AGENT_TRAJECTORY_OTLP_TRACES_ENDPOINT=' + base + '/v1/traces',
+    'DIFY_AGENT_TRAJECTORY_OTLP_HEADERS={"Authorization":"Bearer replace-with-personal-api-key"}',
+  ]);
+});
+
+test('every installable framework has a project reporting target and channels are shared', () => {
+  const origin = 'https://platform.example';
+  const project = 'example';
+  const available = Object.keys(supportedFrameworks);
+  assert.equal(Object.hasOwn(installerVariants, 'goal-plus'), false);
+  assert.equal(Object.hasOwn(installAssets, 'goal-plus.assets'), false);
+  assert.deepEqual(collectorReportingTargets(origin, project, ['goal-plus']), []);
+  for (const name of available) {
+    const routes = collectorReportingTargets(origin, project, [name]);
+    assert.ok(routes.length, 'missing project reporting target for ' + name);
+    assert(routes.every(route => route.url.startsWith(origin + '/v1/projects/example/observation/')));
+  }
+  const routes = collectorReportingTargets(origin, project, ['claude', 'deepseek-harness', 'codeagent', 'trae', 'opencode', 'codex', 'pi-agent', 'dify', 'qwencode', 'mcts-xgovernor']);
+  assert.deepEqual(routes.find(route => route.key === 'logs')?.frameworks, ['claude', 'deepseek-harness', 'codeagent', 'qwencode']);
+  assert.deepEqual(routes.find(route => route.key === 'snapshot')?.frameworks, ['trae']);
+  assert.deepEqual(routes.find(route => route.key === 'traces')?.frameworks, ['opencode', 'codex', 'pi-agent', 'dify', 'qwencode', 'mcts-xgovernor']);
+  assert.equal(routes.find(route => route.key === 'bindings')?.url, origin + '/v1/projects/example/observation/ingest/collaborations/sessions');
+  assert.deepEqual(routes.find(route => route.key === 'bindings')?.frameworks, ['mcts-xgovernor']);
+});
+
+test('OpenCode displays the project collector configuration', () => {
+  assert.equal(otlpExporterConfig('https://platform.example/', 'example').openCodeEnvironment, [
+    'AGENT_INSIGHT_PLATFORM_URL=https://platform.example',
+    'PROJECT_ID=example',
+    'AGENT_INSIGHT_CAPTURE_TOKEN=replace-with-personal-api-key',
+  ].join('\n'));
+});
+
+test('xiaoO uses the project OTLP Trace endpoint and Bearer credential setting', () => {
+  assert.deepEqual(otlpExporterConfig('https://platform.example/', 'example').xiaooEnvironment.split('\n'), [
+    'AGENT_INSIGHT_OTLP_TRACES_URL=https://platform.example/v1/projects/example/observation/otlp/v1/traces',
+    'AGENT_INSIGHT_CAPTURE_TOKEN=replace-with-personal-api-key',
+  ]);
+});
+
+test('default OpenCode setup works without entering or exporting a project ID', () => {
+  const platform = 'https://platform.example';
+  const token = 'local-collector-test-token';
+  const settings = openCodeExportSettings({ AGENT_INSIGHT_PLATFORM_URL: platform, AGENT_INSIGHT_CAPTURE_TOKEN: token }, '/test');
+  assert.equal(settings?.endpoint.href, platform + '/v1/projects/default/observation/otlp/v1/traces');
+  assert.doesNotMatch(otlpExporterConfig(platform, 'default').openCodeEnvironment, /^PROJECT_ID=/m);
+  assert.match(otlpExporterConfig(platform, 'deployed-scope').openCodeEnvironment, /^PROJECT_ID=deployed-scope$/m);
+});
+
+test('the one-line collector command authenticates the download without exposing a project setting or putting the key in the URL', () => {
+  assert.equal(collectorInstallCommand('https://platform.example', 'standard', 'macos', ['opencode'], 'sample-personal-key'),
+    "(set -o pipefail; curl -fsS -H 'Authorization: Bearer sample-personal-key' 'https://platform.example/v1/platform/installers/standard?platform=macos&frameworks=opencode' | bash)");
+});
+
+test('downloads the same personal installer from advanced options while keeping device enrollment session based', async () => {
+  const credentials: (string | null)[] = [];
+  const api = createClientInstallApi(async (_input, init) => {
+    credentials.push(new Headers(init?.headers).get('authorization'));
+    return new Response('script', { headers: { 'content-type': 'application/octet-stream' } });
+  });
+  await api.downloadVariant('standard', 'linux', ['opencode', 'claude'], undefined, 'personal-fixture');
+  await api.downloadVariant('ras-client', 'linux', [], undefined, 'personal-fixture');
+  assert.deepEqual(credentials, ['Bearer personal-fixture', null]);
+});
+
+test('loads account installation access independently of installer selections', async () => {
+  const apiKey = 'aic1_sample.' + 'a'.repeat(43);
+  const frameworks = { linux: ['opencode', 'dify'], windows: ['opencode'] };
+  const autoGen = { filename: 'agent_insight_autogen-0.1.0-py3-none-any.whl' };
+  const api = createClientInstallApi(async (input, init) => {
+    assert.equal(input, '/v1/platform/installers/auto?platform=linux');
+    assert.equal(init?.method, 'POST');
+    assert.equal(init?.credentials, 'same-origin');
+    return Response.json({ apiKey, frameworks, autoGen });
+  });
+  assert.deepEqual(await api.installationAccess(), { apiKey, frameworks, autoGen });
+  const invalidMetadata = createClientInstallApi(async () => Response.json({ apiKey, autoGen: { filename: '../secret' } }));
+  assert.deepEqual(await invalidMetadata.installationAccess(), { apiKey });
+});
+
+test('supports both installers, terminal selection, quoted overrides and platform capability checks', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  const initial = integrationInstallCommands(origin, ['opencode'], key);
+  assert.match(initial.linux!, /\/standard\?platform=linux&frameworks=opencode/);
+  assert.match(initial.windows!, /\/standard\?platform=windows&frameworks=opencode/);
+  assert.match(initial.windows!, /Authorization = 'Bearer sample-key'/);
+  const auto = integrationInstallCommands(origin, [], key);
+  assert.match(auto.linux!, /\/auto\?platform=linux'/);
+  assert.match(auto.windows!, /\/auto\?platform=windows'/);
+  const dify = integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: "https://dify.example/a'b/v1/traces" });
+  assert.equal(dify.showWindows, false);
+  assert.ok(dify.linux?.endsWith("| AGENT_INSIGHT_DIFY_ENDPOINT='https://dify.example/a'\\''b/v1/traces' bash)"));
+  const mcts = integrationInstallCommands(origin, ['mcts-xgovernor'], key, { mctsRepository: "/opt/team's MCTS" });
+  assert.ok(mcts.linux?.endsWith("| AGENT_INSIGHT_MCTS_REPO_DIR='/opt/team'\\''s MCTS' bash)"));
+  assert.equal(integrationInstallCommands(origin, ['mcts-xgovernor'], key).invalid, 'mcts');
+  assert.equal(integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: 'https://name:password@example.test/run' }).invalid, 'dify');
+  const unsupported = integrationInstallCommands(origin, ['llamaindex'], key, { frameworks: { linux: ['llamaindex'], windows: [] } });
+  assert.ok(unsupported.linux);
+  assert.equal(unsupported.showWindows, true);
+  assert.equal(unsupported.windows, undefined);
+
+  const frameworks = { linux: ['opencode', 'xiaoo'], macos: ['opencode'], windows: ['opencode'] };
+  const portable = integrationInstallCommands(origin, ['opencode'], key, { frameworks });
+  assert.equal(portable.macosAvailable, true);
+  assert.match(portable.linux!, /uname -s/);
+  assert.match(portable.linux!, /Darwin.*macos/);
+  const linuxOnly = integrationInstallCommands(origin, ['xiaoo'], key, { frameworks });
+  assert.equal(linuxOnly.macosAvailable, false);
+  assert.match(linuxOnly.linux!, /\/standard\?platform=linux&frameworks=xiaoo/);
+  assert.doesNotMatch(linuxOnly.linux!, /uname -s/);
+  const macOnly = integrationInstallCommands(origin, ['opencode'], key, { frameworks: { ...frameworks, linux: [] } });
+  assert.equal(macOnly.linuxAvailable, false);
+  assert.equal(macOnly.macosAvailable, true);
+  assert.match(macOnly.linux!, /\/standard\?platform=macos&frameworks=opencode/);
+});
+
+test('copies scoped Langfuse variables with the verified username and key, and protects the AutoGen asset download', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  assert.equal(langfuseTraceConfig(origin, 'project', { username: 'account-user', apiKey: key }).environment, [
+    'LANGFUSE_BASE_URL=https://platform.example/v1/projects/project/observation/langfuse',
+    'LANGFUSE_PUBLIC_KEY=account-user',
+    'LANGFUSE_SECRET_KEY=sample-key',
+    'LANGFUSE_OTEL_COMPRESSION=none',
+  ].join('\n'));
+  const filename = 'agent_insight_autogen-0.1.0-py3-none-any.whl';
+  const commands = autoGenPackageCommands(origin, filename, key)!;
+  assert.match(commands.install, /Authorization: Bearer sample-key/);
+  assert.match(commands.install, /\/v1\/platform\/install-assets\/autogen-package\?file=agent_insight_autogen-0\.1\.0-py3-none-any\.whl/);
+  assert.match(commands.install, /python -m pip install/);
+  assert.match(commands.refresh, /--force-reinstall --no-deps --no-cache-dir/);
+  assert.match(commands.refresh, /python -m pip check/);
+  assert.equal(autoGenPackageCommands(origin, '../secret', key), undefined);
+});
+
+test('Claude native sender uses the project logs receiver and explicit exporter config', () => {
+  const config = otlpExporterConfig('https://platform.example', 'example').claudeEnvironment;
+  assert(config.includes('CLAUDE_CODE_ENABLE_TELEMETRY=1'));
+  assert(config.includes('OTEL_LOGS_EXPORTER=otlp'));
+  assert(config.includes('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://platform.example/v1/projects/example/observation/otlp/v1/logs'));
+  assert(config.includes('OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer replace-with-personal-api-key"'));
+});
+
+test('an enrollment token expires at the server deadline and rejects an invalid timestamp', () => {
+  const deadline = '2026-11-28T10:25:00Z';
+  const time = Date.parse(deadline);
+  assert.equal(enrollmentTokenExpired(deadline, time - 1), false);
+  assert.equal(enrollmentTokenExpired(deadline, time), true);
+  assert.equal(enrollmentTokenExpired(deadline, time + 1), true);
+  assert.equal(enrollmentTokenExpired('invalid', time), true);
 });

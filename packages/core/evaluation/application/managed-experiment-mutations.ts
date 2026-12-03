@@ -4,8 +4,9 @@ import type { ObservationTraceDetail } from '../../observation/trace-service';
 import type { DatasetService } from '../dataset-service';
 import type { EvaluatorRegistry } from '../evaluation-service';
 import type { AppendExperimentCase, ExperimentCaseManagement, ManagedExperimentMutationService } from '../experiment-management-service';
-import type { CaseResult, CaseTraceSelection, ExperimentCase, ExperimentState, FrozenExperimentPlan } from '../experiment-service';
+import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
 import { requestError } from '../evaluation-request-input';
+import { readExperimentCaseInputs } from './experiment-case-context';
 import { type ExperimentEvidence, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 
 type Page = { cursor?: string; limit: number };
@@ -17,7 +18,7 @@ export type ManagedExperimentSnapshot = {
   plan: FrozenExperimentPlan;
   results: readonly CaseResult[];
 };
-type Addition = { selection: CaseTraceSelection; frozen: ExperimentCase; results: readonly CaseResult[] };
+type Addition = { selection: ScoreExperimentCase; frozen: ExperimentCase; results: readonly CaseResult[] };
 export interface ManagedExperimentMutationsRepository {
   read(context: WorkspaceContext, id: string): Promise<ManagedExperimentSnapshot>;
   replay(context: WorkspaceContext, id: string, key: string, fingerprint: string): Promise<Result | undefined>;
@@ -42,7 +43,7 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 const textKey = (value: string) => value.normalize('NFKC').trim();
 const conflict = (code: string, message: string) => requestError(code, 'conflict', message);
 const editable = (snapshot: ManagedExperimentSnapshot) => {
-  if (snapshot.plan.mode !== 'score_only') throw conflict('EXPERIMENT_TRACE_MODE_REQUIRED', '仅支持对已有 Trace 的普通实验追加或补扫用例。');
+  if (snapshot.plan.mode !== 'score_only' || snapshot.plan.comparison) throw conflict('EXPERIMENT_TRACE_MODE_REQUIRED', '仅支持对已有 Trace 的普通实验追加或补扫用例。');
   if (snapshot.state === 'queued' || snapshot.state === 'running' || snapshot.state === 'cancelled') {
     throw conflict('EXPERIMENT_STATE_CONFLICT', '当前实验状态无法追加用例。');
   }
@@ -65,6 +66,7 @@ function outputSpan(trace: ObservationTraceDetail) {
 export function createManagedExperimentMutations({ records, datasets, evidence, evaluators, observation }: Dependencies): ManagedExperimentMutationService {
   async function version(context: WorkspaceContext, snapshot: ManagedExperimentSnapshot) {
     const { dataset } = snapshot.plan;
+    if (!dataset) return undefined;
     const stored = await datasets.get(context, dataset.id, dataset.revision);
     if (stored.digest !== dataset.digest) throw conflict('EVALUATION_DATASET_CHANGED', '实验使用的评测集版本不匹配。');
     return stored;
@@ -76,7 +78,11 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     if (prior) return prior;
     const snapshot = await records.read(context, id);
     const plan = editable(snapshot);
-    const rows = (await version(context, snapshot)).cases;
+    const dataset = await version(context, snapshot);
+    const rows = dataset?.cases ?? [];
+    if (scanning && !plan.dataset) {
+      throw conflict('EXPERIMENT_DATASET_REQUIRED_FOR_RESCAN', '补扫需要固定评测集以匹配用例。');
+    }
     const existing = new Map(plan.evidence.map(item => [item.caseId, item]));
     const candidates = new Map<string, AppendExperimentCase>();
     let reused = 0;
@@ -110,7 +116,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     }
     const byCase = new Map(rows.map(item => [item.id, item]));
     const additions: Addition[] = [];
-    const scorers = getExperimentEvaluators(evaluators, plan.evaluators);
+    const scorers = getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory));
     for (const input of candidates.values()) {
       const old = existing.get(input.caseId);
       if (old) {
@@ -123,19 +129,19 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
         continue;
       }
       const row = byCase.get(input.caseId);
-      if (!row) throw requestError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '固定评测集版本中不存在该用例。');
+      if (plan.dataset && !row) throw requestError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '固定评测集版本中不存在该用例。');
       const trace = await observation.getTraceDetail(context, input.traceId);
-      if (trace.indexing || trace.revision !== input.revision || traceQuery(trace) !== textKey(row.input)) {
+      if (trace.indexing || trace.revision !== input.revision || (row && traceQuery(trace) !== textKey(row.input))) {
         throw conflict('EXPERIMENT_CASE_TRACE_MISMATCH', 'Trace 版本或输入与评测用例不一致。');
       }
       const saved = await evidence.readOutputs(context, input, 'managed-append:' + hash([id, key, input.traceId, input.revision]));
       const actual = saved.outputs.get(input.spanId);
       if (actual == null) throw conflict('EXPERIMENT_TRACE_OUTPUT_MISSING', '所选 Span 没有可评分的输出。');
-      const frozen = { id: row.id, input: row.input, output: actual, reference: input.referenceOutput ?? row.expectedOutput,
-        traceId: trace.traceId, artifact: saved.artifact };
-      const { caseId, traceId, revision, spanId } = input;
-      additions.push({ selection: { caseId, traceId, revision, spanId }, frozen,
-        results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers) });
+      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', output: actual, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
+        traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill) };
+      const { caseId, traceId, revision, spanId, referenceOutput } = input;
+      additions.push({ selection: { caseId, traceId, revision, spanId, ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,
+        results: snapshot.state === 'draft' ? [] : await evaluateExperimentCase(context, id, frozen, scorers, undefined, undefined, evidence.readTrajectory) });
     }
     if (plan.cases.length + additions.length > 100 ||
         Buffer.byteLength(JSON.stringify([...plan.cases, ...additions.map(entry => entry.frozen)])) > 4 * 1024 * 1024) {

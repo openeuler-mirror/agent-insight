@@ -72,6 +72,7 @@ test('device command lifecycle across two services and real ' + engine, { timeou
   try {
     const first = deliveryClient(firstRunner);
     const second = deliveryClient(secondRunner);
+    const readyClients = createDeviceCommandRecords(secondRunner).readyClients;
     const context = { projectId: 'alpha', principalId: 'device-A', requestId: 'smoke' };
     const peerProject = { ...context, projectId: 'beta' };
     const message = {
@@ -82,11 +83,17 @@ test('device command lifecycle across two services and real ' + engine, { timeou
     const outcome = { messageId: message.messageId, outcome: 'processed', result: message.payload };
 
     await t.test('scopes concurrent enqueue and replays an unchanged request', async () => {
+      assert.deepEqual(await readyClients(context, ['device-A', 'device-B']), []);
       const replies = await Promise.all([
         first.enqueue(context, 'device-A', message, 'idem'),
         second.enqueue(context, 'device-A', message, 'idem'),
       ]);
       assert.deepEqual(replies, [{ id: message.messageId }, { id: message.messageId }]);
+      assert.deepEqual(await readyClients(context, ['device-A', 'device-A', 'device-B']), ['device-A']);
+      assert.deepEqual(await readyClients(peerProject, ['device-A']), []);
+      const otherKind = { type: 'evaluation.execute', version: '1' };
+      assert.deepEqual(await readyClients(context, ['device-A'], otherKind), []);
+      assert.equal(await second.claimNext(context, 'device-A', otherKind), null);
       await assert.rejects(second.enqueue(context, 'device-A', { ...message, version: '2' }, 'idem'),
         errorCode('DEVICE_COMMAND_ENQUEUE_CONFLICT'));
       await assert.rejects(second.enqueue(context, 'device-A', message, 'different-key'),
@@ -100,7 +107,9 @@ test('device command lifecycle across two services and real ' + engine, { timeou
       await assert.rejects(first.acknowledge(context, 'device-A', message.messageId, ack), errorCode('DEVICE_COMMAND_NOT_DELIVERED'));
       const claims = (await Promise.all([first.claimNext(context, 'device-A'), second.claimNext(context, 'device-A')])).filter(Boolean);
       assert.deepEqual(claims, [{ ...message, attempt: 1 }]);
+      assert.deepEqual(await readyClients(context, ['device-A']), []);
       await delay(leaseMs + 100);
+      assert.deepEqual(await readyClients(context, ['device-A']), ['device-A']);
       await assert.rejects(first.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 1 }),
         errorCode('DEVICE_COMMAND_ATTEMPT_STALE'));
       assert.deepEqual(await second.claimNext(context, 'device-A'), { ...message, attempt: 2 });
@@ -114,6 +123,7 @@ test('device command lifecycle across two services and real ' + engine, { timeou
       assert.equal((await first.acknowledge(context, 'device-A', message.messageId, ack)).state, 'received');
       assert.equal((await second.acknowledge(context, 'device-A', message.messageId, { ...ack, attempt: 2 })).state, 'received');
       assert.equal(await second.claimNext(context, 'device-A'), null);
+      assert.deepEqual(await readyClients(context, ['device-A']), []);
     });
 
     await t.test('persists a terminal result and rejects a different retry', async () => {

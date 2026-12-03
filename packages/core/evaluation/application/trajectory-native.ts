@@ -38,13 +38,15 @@ function selectText(spans: readonly ObservationSpan[], fields: readonly string[]
   return '';
 }
 
-function traceInput(trace: ObservationTraceDetail) {
+type TrajectorySource = Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>;
+
+function traceInput(trace: TrajectorySource) {
   const root = trace.spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId);
   return selectText(root, ['query', 'taskInput', 'input', 'input.value', 'gen_ai.prompt'], 4_000) ||
     selectText(trace.spans.filter(span => span.attributes.role === 'user'), ['content', 'input', 'input.value'], 4_000);
 }
 
-function summarize(trace: ObservationTraceDetail, specification?: DatasetCase): TrajectoryJudgementInput {
+export function summarizeTrajectoryEvidence(trace: TrajectorySource, specification?: DatasetCase): TrajectoryJudgementInput {
   const chronological = trace.spans.filter(span => span.spanId !== trace.rootSpanId)
     .sort((a, b) => a.startTimeUnixNano.length - b.startTimeUnixNano.length ||
       a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
@@ -169,7 +171,7 @@ export function createNativeTrajectory(options: {
   function source(runId: string, target: Target, trace: ObservationTraceDetail, reference?: {
     datasetId: string; item: DatasetCase;
   }): TrajectoryEntry {
-    const evidence = summarize(trace, reference?.item);
+    const evidence = summarizeTrajectoryEvidence(trace, reference?.item);
     if (trace.indexing || !trace.spans.length) throw trajectoryError('TRAJECTORY_TRACE_NOT_READY', 'conflict', 'Trace 尚未完成索引。');
     if (!evidence.steps.length && !evidence.output) {
       throw trajectoryError('TRAJECTORY_EVIDENCE_REQUIRED', 'invalid-content', 'Trace 缺少可用于评测的步骤和输出。');

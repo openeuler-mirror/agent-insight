@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { FleetWindow } from '@/lib/api/agent-overview';
 import { createFleetDrilldown, type FleetAgent, type FleetBreakdowns, type FleetReliability } from '@/lib/api/fleet-drilldown';
@@ -117,12 +117,16 @@ function SlowRuns({ runs }: { runs: FleetAgent['slowTraces'] }) {
     rows={runs.map(row => [runLink(row, row.query), count(localeTag, row.latency), count(localeTag, row.avgLlmMs), row.ok ? translate('observation.fleet-drilldown.success') : translate('observation.fleet-drilldown.failed')])} />;
 }
 
-function AgentDrilldown({ projectId, window, name, onClose }: {
-  projectId: string; window: FleetWindow; name: string; onClose: () => void;
+function AgentDrilldown({ projectId, window, name, platform, onClose }: {
+  projectId: string; window: FleetWindow; name: string; platform?: string; onClose: () => void;
 }) {
   const { t: translate, localeTag } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const [openedAt] = useState(Date.now);
   const [data, setData] = useState<FleetAgent>();
   const [error, setError] = useState<unknown>();
+  useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     const controller = new AbortController();
     api.agent(projectId, window, name, controller.signal).then(
@@ -131,9 +135,22 @@ function AgentDrilldown({ projectId, window, name, onClose }: {
     );
     return () => controller.abort();
   }, [projectId, window, name]);
-  return <section className="space-y-4 rounded-md border border-border p-4">
-    <div className="flex justify-between gap-2"><h2 className="break-all font-semibold">{name}{" "}{translate('observation.fleet-drilldown.agent-details')}</h2>
-      <Button variant="outline" size="sm" onClick={onClose}>{translate('observation.fleet-drilldown.close')}</Button></div>
+  const traceFilters = new URLSearchParams({ agentName: name });
+  if (platform) traceFilters.set('framework', platform);
+  if (window === '1m') traceFilters.set('timeFrom', new Date(openedAt - 30 * 86_400_000).toISOString());
+  else traceFilters.set('time', window === '1d' ? '24h' : '7d');
+  return <dialog ref={dialog} aria-labelledby={title} onClose={onClose}
+    onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+    className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(560px,92vw)] max-w-none overflow-y-auto overscroll-contain border-l border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-foreground/25">
+    <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-background px-4 py-3">
+      <h2 id={title} className="min-w-0 break-all font-semibold">{name}{" "}{translate('observation.fleet-drilldown.agent-details')}</h2>
+      <div className="flex shrink-0 gap-2">
+        <Button variant="outline" size="sm" asChild><Link href={`/trace?${traceFilters}`}>{translate('observation.fleet-drilldown.view-trace')}</Link></Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => dialog.current?.close()}>{translate('observation.fleet-drilldown.close')}</Button>
+      </div>
+    </header>
+    <section className="space-y-4 p-4">
+    {platform && <p className="text-xs text-foreground-muted">{translate('observation.fleet-drilldown.combined-agent-details')}</p>}
     <Report error={error} loading={!data} />
     {data && (data.found ? <>
       <p className="text-sm">Trace {count(localeTag, data.stats.traces)}{" "}{translate('observation.fleet-drilldown.success-rate')}{" "}{pct(localeTag, data.stats.successRate)} · Token {count(localeTag, data.stats.totalTokens)}
@@ -160,10 +177,53 @@ function AgentDrilldown({ projectId, window, name, onClose }: {
       <MetricsTable title={translate('observation.fleet-drilldown.failure-details')} headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]} rows={[...data.errTypes.tool, ...data.errTypes.judge].map(row => [row.label, row.count])} />
       <SlowRuns runs={data.slowTraces} />
     </> : <p className="text-sm text-foreground-muted">{translate('observation.fleet-drilldown.no-execution-data-for-this-agent-in-the')}</p>)}
+    </section>
+  </dialog>;
+}
+
+function RecoveryShare({ recoveredTraces, unrecoveredTraces }: Pick<FleetReliability['kpi'], 'recoveredTraces' | 'unrecoveredTraces'>) {
+  const { t, localeTag } = useI18n();
+  const total = recoveredTraces + unrecoveredTraces;
+  const recoveredShare = total ? recoveredTraces / total : 0;
+  const segments = [
+    { label: t('observation.fleet-drilldown.recovered'), count: recoveredTraces, color: 'var(--success)', offset: 0 },
+    { label: t('observation.fleet-drilldown.not-recovered-2'), count: unrecoveredTraces, color: 'var(--error)', offset: recoveredShare },
+  ];
+  return <section className="min-w-0 space-y-2 rounded-md border border-border p-4">
+    <h3 className="text-sm font-semibold">{t('observation.fleet-drilldown.recovery-distribution')}</h3>
+    <p className="text-xs text-foreground-muted">{t('observation.fleet-drilldown.recovery-distribution-hint')}</p>
+    {total > 0 ? <div className="flex min-h-40 flex-wrap items-center justify-evenly gap-4 p-2">
+      <svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true" className="max-w-full">
+        <circle cx="90" cy="90" r="65" fill="none" stroke="var(--border)" strokeWidth="22" />
+        {segments.filter(segment => segment.count > 0).map(segment => {
+          const share = 100 * segment.count / total;
+          return <circle key={segment.label} cx="90" cy="90" r="65" fill="none" stroke={segment.color}
+            strokeWidth="22" pathLength="100" strokeDasharray={`${share} ${100 - share}`}
+            strokeDashoffset={-100 * segment.offset} transform="rotate(-90 90 90)">
+            <title>{segment.label} {count(localeTag, segment.count)}</title>
+          </circle>;
+        })}
+        <text x="90" y="83" textAnchor="middle" fill="var(--foreground-muted)" fontSize="11">{t('observation.fleet-drilldown.anomalies-2')}</text>
+        <text x="90" y="109" textAnchor="middle" fill="var(--foreground)" fontSize="24" fontWeight="800">{count(localeTag, total)}</text>
+      </svg>
+      <dl className="flex min-w-32 max-w-48 flex-1 flex-col gap-3 text-xs">
+        {segments.map(segment => <div key={segment.label} className="flex items-center gap-2">
+          <dt className="flex items-center gap-2 text-foreground-secondary">
+            <span className="size-2.5 shrink-0 rounded-sm" style={{ background: segment.color }} aria-hidden="true" />
+            {segment.label}
+          </dt>
+          <dd className="ml-auto whitespace-nowrap font-mono font-semibold tabular-nums">
+            {count(localeTag, segment.count)} · {(segment.count / total).toLocaleString(localeTag, { style: 'percent', maximumFractionDigits: 1 })}
+          </dd>
+        </div>)}
+      </dl>
+    </div> : <p className="grid min-h-40 place-items-center text-center text-sm text-foreground-muted">{t('observation.fleet-drilldown.no-ras-faults')}</p>}
   </section>;
 }
 
-function Reliability({ projectId, window }: { projectId: string; window: FleetWindow }) {
+function Reliability({ projectId, window, refresh, selectAgent }: {
+  projectId: string; window: FleetWindow; refresh: number; selectAgent: (name: string, platform: string) => void;
+}) {
   const { t: translate, localeTag } = useI18n();
   const [data, setData] = useState<FleetReliability>();
   const [error, setError] = useState<unknown>();
@@ -179,7 +239,7 @@ function Reliability({ projectId, window }: { projectId: string; window: FleetWi
       failure => { if (!controller.signal.aborted) setError(failure); },
     ).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [projectId, window, platform, agent]);
+  }, [projectId, window, platform, agent, refresh]);
   return <div className="space-y-4">
     <Report error={error} loading={loading} />
     {data && <>
@@ -194,16 +254,26 @@ function Reliability({ projectId, window }: { projectId: string; window: FleetWi
       {!loading && error === undefined && <>
         <p className="text-sm">Trace {data.kpi.totalTraces}{" "}{translate('observation.fleet-drilldown.anomalies')}{" "}{data.kpi.faultTraces}{" "}{translate('observation.fleet-drilldown.anomaly-rate')}{" "}{pct(localeTag, data.kpi.faultRate)}
           {' · '}{translate('observation.fleet-drilldown.recovered')}{" "}{data.kpi.recoveredTraces}{" "}{translate('observation.fleet-drilldown.recovery-rate')}{" "}{pct(localeTag, data.kpi.recoveryRate)}{" "}{translate('observation.fleet-drilldown.not-recovered')}{" "}{data.kpi.unrecoveredTraces}</p>
-        <FleetChart title={translate('observation.fleet-drilldown.anomaly-trend')} rows={data.trend} label={row => row.label} series={[
-          { key: 'faults', label: translate('observation.fleet-drilldown.anomalies-2'), color: 'error' },
-          { key: 'recovered', label: translate('observation.fleet-drilldown.recovered'), color: 'success' },
-        ]} />
+        <div className="grid gap-3 lg:grid-cols-2">
+          <FleetChart title={translate('observation.fleet-drilldown.anomaly-trend')} rows={data.trend} label={row => row.label} series={[
+            { key: 'faults', label: translate('observation.fleet-drilldown.anomalies-2'), color: 'error' },
+            { key: 'recovered', label: translate('observation.fleet-drilldown.recovered'), color: 'success' },
+          ]} />
+          <RecoveryShare recoveredTraces={data.kpi.recoveredTraces} unrecoveredTraces={data.kpi.unrecoveredTraces} />
+        </div>
         <MetricsTable title={translate('observation.fleet-drilldown.anomaly-trend')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.anomalies-2'), translate('observation.fleet-drilldown.recovered')]} rows={data.trend.map(row => [row.label, row.faults, row.recovered])} />
         <MetricsTable title={translate('observation.fleet-drilldown.severity')} headers={[translate('observation.fleet-drilldown.level'), translate('observation.fleet-drilldown.anomalies-2')]} rows={data.severity.map(row => [row.label, row.count])} />
         <MetricsTable title={translate('observation.fleet-drilldown.fault-mode')} headers={[translate('observation.fleet-drilldown.mode'), translate('observation.fleet-drilldown.total'), translate('observation.fleet-drilldown.recovered'), translate('observation.fleet-drilldown.not-recovered-2')]}
           rows={data.modes.map(row => [row.kind, row.total, row.recovered, row.unrecovered])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={['Agent', translate('observation.fleet-drilldown.platform'), 'Trace', translate('observation.fleet-drilldown.anomalies-2'), translate('observation.fleet-drilldown.anomaly-rate-2'), translate('observation.fleet-drilldown.recovery-rate-2')]}
-          rows={data.agents.map(row => [row.name, row.platform, row.traces, row.faults, pct(localeTag, row.faultRate), pct(localeTag, row.recoveryRate)])} />
+        <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={['Agent',
+          translate('observation.fleet-drilldown.platform'), 'Trace', translate('observation.fleet-drilldown.anomalies-2'),
+          translate('observation.fleet-drilldown.anomaly-rate-2'), translate('observation.fleet-drilldown.recovery-rate-2'),
+          translate('tracePage.columnActions')]}
+          rows={data.agents.map(row => [row.name, row.platform, row.traces, row.faults, pct(localeTag, row.faultRate),
+            row.faults ? pct(localeTag, row.recoveryRate) : '—',
+            <Button type="button" variant="ghost" size="sm" aria-label={row.name + ' ' + translate('observation.fleet-drilldown.view-agent')}
+              onClick={() => selectAgent(row.name, row.platform)}>{translate('observation.fleet-drilldown.view-agent')}</Button>,
+          ])} />
         <MetricsTable title={translate('observation.fleet-drilldown.execution-failures')} headers={['Agent', 'Trace', translate('observation.fleet-drilldown.failed'), translate('observation.fleet-drilldown.error-rate')]}
           rows={data.failureSupplement.failAgents.map(row => [row.name, row.total, row.fail, pct(localeTag, row.errorRate)])} />
         <MetricsTable title={translate('observation.fleet-drilldown.failure-details')} headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]}
@@ -318,23 +388,25 @@ function BreakdownContent({ tab, data, selectAgent }: { tab: Exclude<FleetTab,'r
   </>;
 }
 
-export function FleetDrilldown({ projectId, window, tab }: { projectId: string; window: FleetWindow; tab: FleetTab }) {
+export function FleetDrilldown({ projectId, window, tab, refresh }: { projectId: string; window: FleetWindow; tab: FleetTab; refresh: number }) {
   const [data, setData] = useState<FleetBreakdowns>();
   const [error, setError] = useState<unknown>();
-  const [agent, setAgent] = useState('');
+  const [agent, setAgent] = useState<{ name: string; platform?: string }>();
   useEffect(() => {
     if (tab === 'reliability') return;
     const controller = new AbortController();
     api.breakdowns(projectId, window, controller.signal).then(
-      result => { if (!controller.signal.aborted) setData(result); },
+      result => { if (!controller.signal.aborted) { setData(result); setError(undefined); } },
       failure => { if (!controller.signal.aborted) setError(failure); },
     );
     return () => controller.abort();
-  }, [projectId, window, tab]);
-  if (tab === 'reliability') return <Reliability projectId={projectId} window={window} />;
+  }, [projectId, window, tab, refresh]);
+  const selectAgent = (name: string, platform?: string) => setAgent({ name, platform });
   return <div className="space-y-5">
-    <Report error={error} loading={!data} />
-    {data && <BreakdownContent tab={tab} data={data} selectAgent={setAgent} />}
-    {agent && <AgentDrilldown key={agent} name={agent} projectId={projectId} window={window} onClose={() => setAgent('')} />}
+    {tab === 'reliability' ? <Reliability projectId={projectId} window={window} refresh={refresh} selectAgent={selectAgent} /> : <>
+      <Report error={error} loading={!data} />
+      {data && <BreakdownContent tab={tab} data={data} selectAgent={selectAgent} />}
+    </>}
+    {agent && <AgentDrilldown key={agent.name} {...agent} projectId={projectId} window={window} onClose={() => setAgent(undefined)} />}
   </div>;
 }

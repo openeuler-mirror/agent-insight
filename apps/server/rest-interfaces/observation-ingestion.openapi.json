@@ -14,11 +14,281 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/observation/otlp/v1/traces": {
+      "post": {
+        "operationId": "ObservationOtlp_exportTrace",
+        "x-implementation-status": "implemented",
+        "summary": "接收 OTLP/HTTP traces",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "ExportTraceServiceRequest",
+                "properties": {
+                  "resourceSpans": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "ExportTraceServiceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OtlpExportAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "409": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "default": {
+            "$ref": "#/components/responses/OtlpExportError"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/otlp/v1/logs": {
+      "post": {
+        "operationId": "ObservationOtlp_exportLogs",
+        "x-implementation-status": "implemented",
+        "summary": "接收 OTLP/HTTP logs",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "ExportLogsServiceRequest",
+                "properties": {
+                  "resourceLogs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "ExportLogsServiceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OtlpExportAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "default": {
+            "$ref": "#/components/responses/OtlpExportError"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/otlp/v1/metrics": {
+      "post": {
+        "operationId": "ObservationOtlp_exportMetrics",
+        "x-implementation-status": "implemented",
+        "summary": "接收 OTLP/HTTP metrics",
+        "security": [
+          {
+            "ProjectBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "gzip"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "ExportMetricsServiceRequest",
+                "properties": {
+                  "resourceMetrics": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            },
+            "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "ExportMetricsServiceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OtlpExportAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpExportError"
+          },
+          "default": {
+            "$ref": "#/components/responses/OtlpExportError"
+          }
+        }
+      }
+    },
     "/v1/projects/{projectId}/observation/ingest/claude/context": {
       "post": {
         "operationId": "ObservationIngest_supplementClaudeContext",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据提交上下文补充项和 OpenCode 会话结束状态，保存在进程内。",
+        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据提交上下文补充项和 会话交互，保存在进程内。",
         "x-production-scope": "补充项按作用域和会话去重持久化，匹配上报会话后写入真实 Trace。",
         "summary": "补充 Claude Code 会话上下文",
         "security": [
@@ -961,384 +1231,6 @@
         "x-production-scope": "持久保存明确上报的会话绑定；Trace 查询按确切 Trace 编号或唯一任务编号关联。"
       }
     },
-    "/v1/projects/{projectId}/observation/goal-plus/snapshots": {
-      "post": {
-        "operationId": "ObservationIngest_recordGoalPlusSnapshots",
-        "x-implementation-status": "implemented",
-        "summary": "上报 Goal Plus 快照批次",
-        "description": "每批最多 100 个快照和 4 MiB，单个快照最多 256 KiB。逐条报告无效项，只重试需要再提交的项目。空批次可以上报扫描完成点。",
-        "security": [
-          {
-            "ProjectBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "format": {
-                    "type": "string",
-                    "enum": [
-                      "agent-insight.goal-plus-batch"
-                    ]
-                  },
-                  "version": {
-                    "type": "integer",
-                    "enum": [
-                      1
-                    ]
-                  },
-                  "source": {
-                    "type": "object",
-                    "properties": {
-                      "sourceId": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 160
-                      },
-                      "workspaceFingerprint": {
-                        "type": "string",
-                        "pattern": "^sha256:[a-f0-9]{64}$"
-                      },
-                      "collectorVersion": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 80
-                      },
-                      "label": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 160
-                      },
-                      "scanCompletedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "semanticCheckpoint": {
-                        "type": "object",
-                        "additionalProperties": true
-                      }
-                    },
-                    "required": [
-                      "sourceId",
-                      "workspaceFingerprint",
-                      "collectorVersion"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "snapshots": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "format": {
-                          "type": "string",
-                          "enum": [
-                            "agent-insight.goal-plus-snapshot"
-                          ]
-                        },
-                        "version": {
-                          "type": "integer",
-                          "enum": [
-                            1
-                          ]
-                        },
-                        "snapshotId": {
-                          "type": "string",
-                          "pattern": "^gpsnap_[a-f0-9]{64}$"
-                        },
-                        "sourceId": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 160
-                        },
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "goal",
-                            "goal_event",
-                            "frozen_spec",
-                            "run",
-                            "candidate",
-                            "agent_session",
-                            "best",
-                            "report_meta"
-                          ]
-                        },
-                        "objectKey": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 240
-                        },
-                        "parentKeys": {
-                          "type": "object",
-                          "properties": {
-                            "goalId": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
-                            "specId": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
-                            "runId": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
-                            "candidateId": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
-                            "agentSessionId": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 240
-                            },
-                            "goalRevision": {
-                              "type": "integer",
-                              "minimum": 1
-                            }
-                          },
-                          "additionalProperties": false
-                        },
-                        "sourceSchemaVersion": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "contentHash": {
-                          "type": "string",
-                          "pattern": "^sha256:[a-f0-9]{64}$"
-                        },
-                        "observedAt": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "payload": {
-                          "type": "object",
-                          "additionalProperties": true
-                        },
-                        "redaction": {
-                          "type": "object",
-                          "properties": {
-                            "contentMode": {
-                              "type": "string",
-                              "enum": [
-                                "bounded",
-                                "metadata-only"
-                              ]
-                            },
-                            "truncatedFields": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "maxLength": 240
-                              },
-                              "maxItems": 256
-                            },
-                            "removedFields": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "maxLength": 240
-                              },
-                              "maxItems": 256
-                            }
-                          },
-                          "required": [
-                            "contentMode",
-                            "truncatedFields",
-                            "removedFields"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": [
-                        "format",
-                        "version",
-                        "snapshotId",
-                        "sourceId",
-                        "kind",
-                        "objectKey",
-                        "parentKeys",
-                        "contentHash",
-                        "observedAt",
-                        "payload",
-                        "redaction"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "maxItems": 100
-                  }
-                },
-                "required": [
-                  "format",
-                  "version",
-                  "source",
-                  "snapshots"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "上报 Goal Plus 快照批次",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GoalPlusIngestReceipt"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "来源 ID 已绑定不同的工作区指纹。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "批次超出大小上限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "快照批次结构无效或全部快照无法接收",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                    },
-                    {
-                      "$ref": "#/components/schemas/GoalPlusIngestReceipt"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "标准错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "options": {
-        "operationId": "ObservationIngest_goalPlusSnapshotsPreflight",
-        "x-implementation-status": "implemented",
-        "summary": "检查采集来源是否允许跨域上报 Goal Plus 快照",
-        "description": "返回部署配置允许的来源和请求头。实际 POST 按对应操作校验凭据。",
-        "security": [],
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "Origin",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Access-Control-Request-Method",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Access-Control-Request-Headers",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "检查采集来源是否允许跨域上报 Goal Plus 快照",
-            "headers": {
-              "Access-Control-Allow-Origin": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Access-Control-Allow-Headers": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Access-Control-Allow-Methods": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Vary": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "标准错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/projects/{projectId}/observation/ingest/upload": {
       "post": {
         "operationId": "ObservationIngest_importFrameworkInteractions",
@@ -1346,7 +1238,7 @@
         "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据把交互转换为真实 OTLP Trace 并索引，运行状态使用进程内记录。",
         "x-production-scope": "框架和任务标识在同一调用者作用域内对应稳定 Trace 编号，已接收交互使用真实 OTLP 索引。",
         "summary": "归档框架交互记录",
-        "description": "通用上传和 OpenClaw 上传共用同一处理逻辑。以授权方身份存储项目数据。已删除的 OpenCode 会话可返回 skipped。",
+        "description": "通用上传和 OpenClaw 上传共用同一处理逻辑。以授权方身份存储项目数据。OpenCode 客户端使用项目 OTLP Trace 入口。",
         "security": [
           {
             "ProjectBearer": []
@@ -1414,9 +1306,6 @@
                         "minimum": 0
                       }
                     ]
-                  },
-                  "opencode_cli_completed": {
-                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1468,98 +1357,6 @@
                   },
                   "required": [
                     "success"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "标准错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "fault-history.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/projects/{projectId}/observation/ingest/opencode/session-complete": {
-      "post": {
-        "operationId": "ObservationIngest_completeOpenCodeSession",
-        "x-implementation-status": "implemented",
-        "x-mock-scope": "OBSERVATION_INGEST_MOCK=1；使用项目凭据提交上下文补充项和 OpenCode 会话结束状态，保存在进程内。",
-        "x-production-scope": "持久保存结束时间并索引完成事件。重复请求或随后重报交互保留首次结束时间。",
-        "summary": "标记 OpenCode 会话完成",
-        "description": "客户端提交最后一批交互后补报会话结束时间，重复上报归入同一会话。",
-        "security": [
-          {
-            "ProjectBearer": []
-          },
-          {
-            "DeviceBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "task_id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "completed_at": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                },
-                "required": [
-                  "task_id"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "标记 OpenCode 会话完成",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    },
-                    "task_id": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "endTime": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "success",
-                    "task_id",
-                    "endTime"
                   ]
                 }
               }
@@ -3358,76 +3155,6 @@
         },
         "additionalProperties": false
       },
-      "GoalPlusIngestReceipt": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "accepted",
-              "partially_accepted",
-              "rejected"
-            ]
-          },
-          "accepted": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "duplicate": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "rejected": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "index": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "snapshotId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "code": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "message": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "index",
-                "code",
-                "message"
-              ]
-            }
-          },
-          "correlation": {
-            "$ref": "goal-plus.openapi.json#/components/schemas/RelinkCorrelation"
-          },
-          "collaborationProjection": {
-            "allOf": [
-              {
-                "$ref": "goal-plus.openapi.json#/components/schemas/RelinkProjection"
-              }
-            ],
-            "nullable": true
-          },
-          "retryable": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "status",
-          "accepted",
-          "duplicate",
-          "rejected",
-          "retryable"
-        ]
-      },
       "RasEvent": {
         "type": "object",
         "properties": {
@@ -3481,6 +3208,59 @@
           "type",
           "deliveryId"
         ]
+      }
+    },
+    "responses": {
+      "OtlpExportAccepted": {
+        "description": "已受理全部数据，按请求编码返回空的 OTLP ExportServiceResponse。Trace 异步索引。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "maxProperties": 0
+            }
+          },
+          "application/x-protobuf": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "OtlpExportError": {
+        "description": "请求未受理，按请求编码返回 OTLP Status。使用定位编号检索平台日志。",
+        "headers": {
+          "X-Error-Id": {
+            "schema": {
+              "type": "string"
+            }
+          },
+          "X-Error-Code": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "application/x-protobuf": {
+            "schema": {
+              "type": "string",
+              "format": "binary",
+              "description": "google.rpc.Status"
+            }
+          }
+        }
       }
     }
   }

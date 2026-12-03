@@ -1,8 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exchangeSession } from '../../../../../apps/web/src/lib/api/session';
+import { clearSession, exchangeSession, traceLoginRedirect } from '../../../../../apps/web/src/lib/api/session';
 
 const request = (origin = 'http://localhost:4311') => new Request('http://localhost:4311/session', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ token: 'onboarding-token-private' }) });
+
+test('redirects signed-out Trace visits to login while preserving the link and query', async () => {
+  const options = { apiUrl: 'http://127.0.0.1:4310', projectId: 'default', transport: async () => assert.fail('No session to check') };
+  const target = new URL('http://localhost:43953/trace/abc?spanId=0123456789abcdef');
+  const redirect = await traceLoginRedirect(target, undefined, options);
+  const login = new URL(redirect!, target);
+  assert.equal(login.pathname, '/login');
+  assert.equal(login.searchParams.get('returnTo'), '/trace/abc?spanId=0123456789abcdef');
+});
+
+test('requests sign-in for an expired Trace session and allows valid sessions', async () => {
+  const target = new URL('http://localhost:43953/trace');
+  const options = (status: number) => ({
+    apiUrl: 'http://127.0.0.1:4310', projectId: 'default', transport: async (url: RequestInfo | URL, init?: RequestInit) => {
+      assert.equal(url, 'http://127.0.0.1:4310/v1/projects/default/access/identity');
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-session');
+      assert.equal(init?.cache, 'no-store');
+      return new Response(null, { status });
+    },
+  });
+  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(401)), '/login?returnTo=%2Ftrace');
+  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(200)), undefined);
+  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(503)), undefined);
+});
 
 test('rejects cross-origin session exchange before checking a token', async () => {
   let called = false;
@@ -45,4 +69,38 @@ test('marks HTTPS session cookies Secure', async () => {
   const incoming = new Request('https://insight.example/session', { method: 'POST', headers: { origin: 'https://insight.example', 'content-type': 'application/json' }, body: JSON.stringify({ token: 'onboarding-token-private' }) });
   const response = await exchangeSession(incoming, { apiUrl: 'http://127.0.0.1:4310', projectId: 'acceptance', transport: async () => new Response('{"items":[]}') });
   assert.match(response.headers.get('set-cookie')!, /; Secure$/);
+});
+
+test('clears the private browser credentials only on same-origin sign-out', async () => {
+  const endpoint = 'https://insight.example/session';
+  const submit = (origin: string) => clearSession(new Request(endpoint, { method: 'DELETE', headers: { origin } }));
+  const foreign = submit('https://different.example');
+  assert.equal(foreign.status, 403);
+  assert.equal(foreign.headers.has('set-cookie'), false);
+
+  const local = submit('https://insight.example');
+  assert.equal(local.status, 204);
+  const cookies = local.headers.getSetCookie();
+  assert.deepEqual(cookies.map(cookie => cookie.split('=', 1)[0]),
+    ['obs_session', 'ai_account_session', 'ai_password_setup']);
+  assert(cookies.every(cookie => cookie.includes('Max-Age=0') && cookie.includes('HttpOnly') && cookie.includes('Secure')));
+  assert.match(cookies[2], /Path=\/v1\/auth\/password;/);
+});
+
+test('clears account session and password setup cookies on same-origin HTTP loopback sign-out', () => {
+  const browserHost = '127.0.0.1:4311';
+  const incoming = new Request('http://localhost:4311/session', {
+    method: 'DELETE', headers: { host: browserHost, origin: `http://${browserHost}` },
+  });
+  const result = clearSession(incoming);
+  assert.equal(result.status, 204);
+  const cookies = result.headers.getSetCookie();
+  assert.deepEqual(cookies.map(cookie => cookie.split('=', 1)[0]), ['obs_session', 'ai_account_session', 'ai_password_setup']);
+  assert(cookies.every(cookie => cookie.includes('Max-Age=0') && cookie.includes('HttpOnly') && !cookie.includes('Secure')));
+  assert.match(cookies[2], /Path=\/v1\/auth\/password;/);
+
+  const remote = clearSession(new Request('http://insight.example/session', {
+    method: 'DELETE', headers: { origin: 'http://insight.example' },
+  }));
+  assert(remote.headers.getSetCookie().slice(1).every(cookie => cookie.includes('Secure')));
 });

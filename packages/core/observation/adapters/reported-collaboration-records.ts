@@ -65,27 +65,42 @@ const missing = () => observationError('OBSERVATION_RELATIONSHIP_NOT_FOUND','not
 const stamp = (date: Date) => date.toISOString();
 const data = (value: unknown): Record<string,unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string,unknown> : {};
 
-function matchesLocator(span: ObservationSpan, locator: Record<string,unknown>) {
-  if (typeof locator.spanId === 'string') return span.spanId === locator.spanId;
-  if (locator.recordType !== 'tool' || (typeof locator.name !== 'string' && typeof locator.recordId !== 'string')) return false;
+function interactionTools(span: ObservationSpan) {
   const interaction = data(span.attributes.interaction);
   const calls = Array.isArray(interaction.tool_calls) ? interaction.tool_calls : [];
   const parts = Array.isArray(interaction.parts) ? interaction.parts.filter(item => data(item).type === 'tool') : [];
-  const named = (name: unknown, id: unknown) =>
-    (locator.name === undefined || name === locator.name) && (locator.recordId === undefined || id === locator.recordId);
-  return (span.attributes['gen_ai.operation.name'] === 'execute_tool' &&
-    named(span.attributes['gen_ai.tool.name'], span.attributes['gen_ai.tool.call.id'])) || [...calls,...parts].some(raw => {
+  return [...calls, ...parts].map(raw => {
     const item = data(raw);
-    return named(item.tool ?? item.name ?? data(item.function).name, item.id ?? item.callID ?? item.tool_call_id);
+    return { name: item.tool ?? item.name ?? data(item.function).name, ids: [item.id, item.callID, item.tool_call_id] };
   });
+}
+
+function matchesLocator(span: ObservationSpan, locator: Record<string, unknown>) {
+  if (typeof locator.spanId === 'string') return span.spanId === locator.spanId;
+  if (locator.recordType !== 'tool' || (typeof locator.name !== 'string' && typeof locator.recordId !== 'string')) return false;
+  const named = (name: unknown, ids: unknown[]) =>
+    (locator.name === undefined || name === locator.name) && (locator.recordId === undefined || ids.includes(locator.recordId));
+  return (span.attributes['gen_ai.operation.name'] === 'execute_tool' &&
+    named(span.attributes['gen_ai.tool.name'], [span.attributes['gen_ai.tool.call.id']])) ||
+    interactionTools(span).some(call => named(call.name, call.ids));
 }
 
 function anchor(input: CollaborationEventInput, trace: { spans: readonly ObservationSpan[] } | undefined): CollaborationEvent['fromAnchor'] {
   if (input.fromLocator == null) return { status: 'not_provided' };
   if (!trace) return { status: 'waiting_trace' };
-  const matches = trace.spans.filter(span => matchesLocator(span, data(input.fromLocator)));
-  if (matches.length === 1) return { status: 'confirmed', spanId: matches[0].spanId };
-  if (matches.length > 1) return { status: 'ambiguous', candidates: matches.map(item => ({ spanId: item.spanId, name: item.name })) };
+  const locator = data(input.fromLocator);
+  const matches = trace.spans.filter(span => matchesLocator(span, locator));
+  const byId = new Map(matches.map(span => [span.spanId, span]));
+  const anchors = matches.filter(span => {
+    if (typeof locator.spanId === 'string' || span.attributes['gen_ai.operation.name'] !== 'execute_tool' || !span.parentSpanId) return true;
+    const name = span.attributes['gen_ai.tool.name'];
+    const callId = span.attributes['gen_ai.tool.call.id'];
+    const parent = byId.get(span.parentSpanId);
+    if (!parent || typeof name !== 'string' || !name || typeof callId !== 'string' || !callId) return true;
+    return !interactionTools(parent).some(call => call.name === name && call.ids.includes(callId));
+  });
+  if (anchors.length === 1) return { status: 'confirmed', spanId: anchors[0].spanId };
+  if (anchors.length > 1) return { status: 'ambiguous', candidates: anchors.map(item => ({ spanId: item.spanId, name: item.name })) };
   return { status: 'not_found' };
 }
 

@@ -10,7 +10,7 @@ import type {
 } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { datasetError } from '../dataset-input';
 import type { DatasetPersistence, DatasetWrite } from '../application/datasets';
-import type { DatasetCase, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../dataset-service';
+import type { DatasetCase, DatasetDraftSnapshot, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../dataset-service';
 
 interface Scope {
   projectId: string;
@@ -87,10 +87,10 @@ const insertHead = statement<'write', DatasetKey & { timestamp: string; source?:
     (project_id, workspace_id, owner_id, dataset_id, revision, created_at, generation_source) VALUES ($1,$2,$3,$4,1,$5,$6)`,
   input => [...datasetValues(input), input.timestamp, input.source ?? 'manual'],
 );
-const updateHead = statement<'write', RevisionKey & { expectedRevision: string }, never>(
+const updateHead = statement<'write', RevisionKey & { expectedRevision: string; generationSource?: 'manual' | 'trace' }, never>(
   'write', 'evaluation.update-dataset-head', `UPDATE evaluation_datasets SET revision=$5
-    WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND dataset_id=$4 AND revision=$6 AND deleted_at IS NULL AND generation_source='manual'`,
-  input => [...datasetValues(input), input.revision, input.expectedRevision],
+    WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND dataset_id=$4 AND revision=$6 AND deleted_at IS NULL AND generation_source=$7`,
+  input => [...datasetValues(input), input.revision, input.expectedRevision, input.generationSource ?? 'manual'],
 );
 const removeHead = statement<'write', DatasetKey, never>(
   'write', 'evaluation.remove-dataset-head', `UPDATE evaluation_datasets SET deleted_at=COALESCE(deleted_at, CURRENT_TIMESTAMP)
@@ -111,6 +111,41 @@ const insertRevision = statement<'write', RevisionKey & DatasetWrite, never>(
     ];
   },
 );
+
+type StoredDraft = DatasetDraftSnapshot & { digest: string };
+const draftValues = (input: DatasetKey) => [input.projectId, input.ownerId, `evaluation.dataset-draft:${input.id}`];
+const draftWhere = 'project_id=$1 AND owner_id=$2 AND setting_key=$3';
+const draftSelect = 'SELECT payload_json FROM platform_setting_documents WHERE ' + draftWhere;
+const selectDraft = statement<'read', DatasetKey, { payload_json: string }>('read', 'evaluation.read-dataset-draft', draftSelect, draftValues);
+const lockDraft = statement<'lock', DatasetKey, { payload_json: string }>('lock', 'evaluation.lock-dataset-draft', draftSelect, draftValues);
+const reserveDraft = statement<'write', DatasetKey, never>('write', 'evaluation.reserve-dataset-draft', `
+  INSERT INTO platform_setting_documents (project_id,owner_id,setting_key,payload_json) VALUES ($1,$2,$3,'null')
+  ON CONFLICT (project_id,owner_id,setting_key) DO NOTHING`, draftValues);
+const writeDraft = statement<'write', DatasetKey & { value: StoredDraft | null }, never>(
+  'write', 'evaluation.write-dataset-draft',
+  'UPDATE platform_setting_documents SET payload_json=$4 WHERE ' + draftWhere,
+  input => [...draftValues(input), JSON.stringify(input.value)],
+);
+
+const draftConflict = () => datasetError('DATASET_DRAFT_REVISION_CONFLICT', 'conflict', '评测集草稿已更新，请重新加载。');
+const headConflict = () => datasetError('DATASET_REVISION_CONFLICT', 'conflict', '评测集已更新，请重新加载后再编辑。');
+
+async function writableVersion(session: ReadSession, target: DatasetKey) {
+  const version = await readVersion(session, target);
+  if (!version) throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集。');
+  if (version.readOnly) throw datasetError('DATASET_GENERATION_READ_ONLY', 'conflict', '生成的评测集仅供读取。');
+  return version;
+}
+
+function draftSnapshot(draft: StoredDraft): DatasetDraftSnapshot {
+  return { baseRevision: draft.baseRevision, revision: draft.revision, content: draft.content };
+}
+
+async function lockStoredDraft(session: WriteSession, target: DatasetKey): Promise<StoredDraft | null> {
+  await session.execute(reserveDraft, target);
+  const [row] = await session.lockRows(lockDraft, target, 'exclusive');
+  return JSON.parse(row.payload_json) as StoredDraft | null;
+}
 
 function summary(row: DatasetRow): DatasetSummary {
   return {
@@ -151,10 +186,14 @@ type SaveVersion = {
   readonly revision: string;
   readonly requestDigest: string;
   readonly expectedRevision?: string;
+  readonly generatedMetadata?: true;
 };
 type ReplayVersion = Pick<SaveVersion, 'requestDigest'> & { readonly operationKey: string };
 type ListDatasets = { readonly cursor: string; readonly limit: number };
 type GetVersion = { readonly id: string; readonly revision?: string };
+type SaveDraft = { readonly draft: DatasetWrite; readonly baseRevision: string; readonly expectedDraft: string };
+type TargetDraft = { readonly id: string; readonly expectedDraft: string };
+type PublishDraft = TargetDraft & { readonly operationKey: string; readonly requestDigest: string };
 
 interface DatasetStorageOperations {
   'evaluation.dataset.save-version': StorageOperation<'transaction', 'workspace', SaveVersion, DatasetVersion>;
@@ -162,6 +201,10 @@ interface DatasetStorageOperations {
   'evaluation.dataset.list-datasets': StorageOperation<'snapshot', 'workspace', ListDatasets, readonly DatasetSummary[]>;
   'evaluation.dataset.get-version': StorageOperation<'snapshot', 'workspace', GetVersion, DatasetVersion | undefined>;
   'evaluation.dataset.remove-dataset': StorageOperation<'transaction', 'workspace', string, boolean>;
+  'evaluation.dataset.get-draft': StorageOperation<'snapshot', 'workspace', string, DatasetDraftSnapshot | null>;
+  'evaluation.dataset.save-draft': StorageOperation<'transaction', 'workspace', SaveDraft, DatasetDraftSnapshot>;
+  'evaluation.dataset.discard-draft': StorageOperation<'transaction', 'workspace', TargetDraft, void>;
+  'evaluation.dataset.publish-draft': StorageOperation<'transaction', 'workspace', PublishDraft, DatasetVersion>;
 }
 
 function invalidStorageInput() {
@@ -179,6 +222,7 @@ function isRevision(value: unknown): value is string {
 function parseSaveVersion(value: unknown): SaveVersion {
   if (!isRecord(value) || !isRevision(value.revision) ||
       (value.expectedRevision !== undefined && !isRevision(value.expectedRevision)) ||
+      (value.generatedMetadata !== undefined && (value.generatedMetadata !== true || value.expectedRevision === undefined)) ||
       typeof value.requestDigest !== 'string' || !isRecord(value.draft)) throw invalidStorageInput();
   const { draft } = value;
   if (typeof draft.id !== 'string' || !draft.id || typeof draft.digest !== 'string' ||
@@ -188,6 +232,16 @@ function parseSaveVersion(value: unknown): SaveVersion {
   }
   return value as SaveVersion;
 }
+
+function parseDraftTarget(input: unknown): TargetDraft {
+  if (!isRecord(input) || typeof input.id !== 'string' || !input.id ||
+      typeof input.expectedDraft !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.expectedDraft)) throw invalidStorageInput();
+  return { id: input.id, expectedDraft: input.expectedDraft };
+}
+
+const draftGuard = {
+  resource: 'platform_setting_documents', keyFields: ['project_id', 'owner_id', 'setting_key'], strategy: 'row-lock',
+} as const;
 
 export function createDatasetTransactions(runner: TransactionRunner<WorkspaceContext>, projectId: string): DatasetPersistence {
   function authorize(context: WorkspaceContext) {
@@ -207,16 +261,18 @@ export function createDatasetTransactions(runner: TransactionRunner<WorkspaceCon
           { resource: 'evaluation_dataset_operations', keyFields: ['project_id', 'workspace_id', 'owner_id', 'operation_key'], strategy: 'unique-key' },
           { resource: 'evaluation_datasets', keyFields: ['project_id', 'workspace_id', 'owner_id', 'dataset_id', 'revision'], strategy: 'conditional-write' },
         ],
-        async run(context, session, { draft, revision, requestDigest, expectedRevision }) {
+        async run(context, session, { draft, revision, requestDigest, expectedRevision, generatedMetadata }) {
           const owner = scope(context);
           await session.execute(reserveOperation, { ...owner, operationKey: draft.operationKey, id: draft.id, revision, requestDigest });
           const version = { ...owner, ...draft, revision };
           if (expectedRevision) {
-            const changed = await session.execute(updateHead, { ...version, expectedRevision });
+            const changed = await session.execute(updateHead, {
+              ...version, expectedRevision, generationSource: generatedMetadata ? 'trace' : 'manual',
+            });
             if (!changed.affectedRows) {
               const current = await readVersion(session, { ...owner, id: draft.id });
               if (!current) throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集。');
-              if (current.readOnly) throw datasetError('DATASET_GENERATION_READ_ONLY', 'conflict', '生成的评测集仅供读取。');
+              if (current.readOnly && !generatedMetadata) throw datasetError('DATASET_GENERATION_READ_ONLY', 'conflict', '生成的评测集仅供读取。');
               throw datasetError('DATASET_REVISION_CONFLICT', 'conflict', '评测集已更新，请重新加载后再编辑。');
             }
           } else {
@@ -272,6 +328,103 @@ export function createDatasetTransactions(runner: TransactionRunner<WorkspaceCon
       },
       handler: { run: (context, session, input) => readVersion(session, { ...scope(context), ...input }) },
     },
+    'evaluation.dataset.get-draft': {
+      kind: 'snapshot', scope: 'workspace',
+      parseInput(input) {
+        if (typeof input !== 'string' || !input) throw invalidStorageInput();
+        return input;
+      },
+      handler: {
+        async run(context, session, id) {
+          const target = { ...scope(context), id };
+          const version = await writableVersion(session, target);
+          const [row] = await session.query(selectDraft, target);
+          const draft = row ? JSON.parse(row.payload_json) as StoredDraft | null : null;
+          // A stale draft remains available for discard after a parallel metadata publication.
+          return version && draft ? draftSnapshot(draft) : null;
+        },
+      },
+    },
+    'evaluation.dataset.save-draft': {
+      kind: 'transaction', scope: 'workspace',
+      parseInput(input) {
+        if (!isRecord(input) || !isRevision(input.baseRevision) || typeof input.expectedDraft !== 'string') throw invalidStorageInput();
+        const { draft } = parseSaveVersion({ draft: input.draft, revision: '1', requestDigest: '' });
+        return { draft, baseRevision: input.baseRevision, expectedDraft: input.expectedDraft };
+      },
+      handler: {
+        guards: [draftGuard],
+        async run(context, session, { draft, baseRevision, expectedDraft }) {
+          const target = { ...scope(context), id: draft.id };
+          const previous = await lockStoredDraft(session, target);
+          const current = await writableVersion(session, target);
+          if (previous?.revision === draft.operationKey) {
+            if (previous.baseRevision !== baseRevision || previous.digest !== draft.digest) throw draftConflict();
+            return draftSnapshot(previous);
+          }
+          if (current.revision !== baseRevision || (previous && previous.baseRevision !== baseRevision)) throw headConflict();
+          if ((previous?.revision ?? '0') !== expectedDraft) throw draftConflict();
+          const value = { baseRevision, revision: draft.operationKey, content: draft.document, digest: draft.digest };
+          await session.execute(writeDraft, { ...target, value });
+          return draftSnapshot(value);
+        },
+      },
+    },
+    'evaluation.dataset.discard-draft': {
+      kind: 'transaction', scope: 'workspace', parseInput: parseDraftTarget,
+      handler: {
+        guards: [draftGuard],
+        async run(context, session, { id, expectedDraft }) {
+          const target = { ...scope(context), id };
+          const draft = await lockStoredDraft(session, target);
+          await writableVersion(session, target);
+          if (!draft) return;
+          if (draft.revision !== expectedDraft) throw draftConflict();
+          await session.execute(writeDraft, { ...target, value: null });
+        },
+      },
+    },
+    'evaluation.dataset.publish-draft': {
+      kind: 'transaction', scope: 'workspace',
+      parseInput(input) {
+        if (!isRecord(input) || typeof input.operationKey !== 'string' || typeof input.requestDigest !== 'string') throw invalidStorageInput();
+        return { ...parseDraftTarget(input), operationKey: input.operationKey, requestDigest: input.requestDigest };
+      },
+      handler: {
+        guards: [
+          draftGuard,
+          { resource: 'evaluation_dataset_operations', keyFields: ['project_id', 'workspace_id', 'owner_id', 'operation_key'], strategy: 'unique-key' },
+          { resource: 'evaluation_datasets', keyFields: ['project_id', 'workspace_id', 'owner_id', 'dataset_id', 'revision'], strategy: 'conditional-write' },
+        ],
+        async run(context, session, { id, expectedDraft, operationKey, requestDigest }) {
+          const target = { ...scope(context), id };
+          const draft = await lockStoredDraft(session, target);
+          const [existing] = await session.query(getOperation, { ...target, operationKey });
+          if (existing) {
+            if (existing.request_digest !== requestDigest) throw draftConflict();
+            const original = await readVersion(session, { ...target, revision: existing.revision });
+            if (!original) throw new Error('Dataset publication receipt does not reference a version');
+            return original;
+          }
+          if (!draft || draft.revision !== expectedDraft) throw draftConflict();
+          if (draft.baseRevision === '9223372036854775807') throw datasetError('DATASET_REVISION_LIMIT', 'conflict', '此评测集已达到版本上限。');
+          const revision = String(BigInt(draft.baseRevision) + 1n);
+          const version: RevisionKey & DatasetWrite = { ...target, revision, operationKey, digest: draft.digest,
+            document: draft.content, timestamp: new Date().toISOString() };
+          await session.execute(reserveOperation, { ...version, requestDigest });
+          const changed = await session.execute(updateHead, { ...version, expectedRevision: draft.baseRevision });
+          if (!changed.affectedRows) {
+            await writableVersion(session, target);
+            throw headConflict();
+          }
+          await session.execute(insertRevision, version);
+          await session.execute(writeDraft, { ...target, value: null });
+          const saved = await readVersion(session, version);
+          if (!saved) throw new Error('Dataset revision could not be read after publication');
+          return saved;
+        },
+      },
+    },
     'evaluation.dataset.remove-dataset': {
       kind: 'transaction', scope: 'workspace',
       parseInput(input) {
@@ -288,18 +441,18 @@ export function createDatasetTransactions(runner: TransactionRunner<WorkspaceCon
   };
   const storage = createTransactionalStore<DatasetStorageOperations>(runner, registry, authorize);
 
-  async function writeVersion(context: WorkspaceContext, draft: DatasetWrite, expectedRevision?: string) {
+  async function writeVersion(context: WorkspaceContext, draft: DatasetWrite, expectedRevision?: string, generatedMetadata?: true) {
     authorize(context);
     if (expectedRevision === '9223372036854775807') {
       throw datasetError('DATASET_REVISION_LIMIT', 'conflict', '此评测集已达到版本上限。');
     }
     const revision = expectedRevision ? String(BigInt(expectedRevision) + 1n) : '1';
     const requestDigest = createHash('sha256').update(JSON.stringify([
-      expectedRevision ? 'replace' : 'create', expectedRevision ? draft.id : null, expectedRevision ?? null, draft.digest,
+      generatedMetadata ? 'generated-metadata' : expectedRevision ? 'replace' : 'create', expectedRevision ? draft.id : null, expectedRevision ?? null, draft.digest,
     ])).digest('hex');
 
     try {
-      return await storage.transaction('evaluation.dataset.save-version', context, { draft, revision, requestDigest, expectedRevision });
+      return await storage.transaction('evaluation.dataset.save-version', context, { draft, revision, requestDigest, expectedRevision, generatedMetadata });
     } catch (error) {
       if (!hasStorageUniqueConflict(error)) throw error;
       const replay = await storage.read('evaluation.dataset.replay-version', context, { operationKey: draft.operationKey, requestDigest });
@@ -312,7 +465,24 @@ export function createDatasetTransactions(runner: TransactionRunner<WorkspaceCon
     list: (context, cursor, limit) => storage.read('evaluation.dataset.list-datasets', context, { cursor, limit }),
     get: (context, id, revision) => storage.read('evaluation.dataset.get-version', context, { id, revision }),
     create: writeVersion,
-    replace: (context, input) => writeVersion(context, input, input.expectedRevision),
+    replace: (context, input) => writeVersion(context, input, input.expectedRevision, input.generatedMetadata),
     remove: (context, id) => storage.transaction('evaluation.dataset.remove-dataset', context, id),
+    drafts: {
+      get: (context, id) => storage.read('evaluation.dataset.get-draft', context, id),
+      save: (context, draft, baseRevision, expectedDraft) =>
+        storage.transaction('evaluation.dataset.save-draft', context, { draft, baseRevision, expectedDraft }),
+      discard: (context, id, expectedDraft) => storage.transaction('evaluation.dataset.discard-draft', context, { id, expectedDraft }),
+      async publish(context, id, expectedDraft, operationKey) {
+        const requestDigest = createHash('sha256').update(JSON.stringify(['publish-draft', id, expectedDraft])).digest('hex');
+        try {
+          return await storage.transaction('evaluation.dataset.publish-draft', context, { id, expectedDraft, operationKey, requestDigest });
+        } catch (error) {
+          if (!hasStorageUniqueConflict(error)) throw error;
+          const replay = await storage.read('evaluation.dataset.replay-version', context, { operationKey, requestDigest });
+          if (!replay) throw error;
+          return replay;
+        }
+      },
+    },
   };
 }

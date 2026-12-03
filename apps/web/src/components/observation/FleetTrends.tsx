@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
+import { CircleHelp } from 'lucide-react';
 import { FleetDrilldown, type FleetTab } from './FleetDrilldown';
 import { ObservationMetricChart, type ObservationChartSeries } from './ObservationMetricChart';
 import { useEffect, useState } from 'react';
-import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { createAgentOverviewApi, type FleetMetrics, type FleetTrends as TrendResponse, type FleetWindow } from '@/lib/api/agent-overview';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
@@ -23,22 +24,54 @@ const seconds = (translate: Translate, localeTag: string, value: number) => numb
 const money = (localeTag: string, value: number, currency: string) => value.toLocaleString(localeTag, {
   style: 'currency', currency, maximumFractionDigits: 6,
 });
-const metrics = (translate: Translate, localeTag: string): { key: keyof FleetMetrics; label: string; format?: (value: number, currency: string) => string }[] => ([
-  { key: 'traces', label: translate('observation.fleet-trends.trace-count') },
-  { key: 'successRate', label: translate('observation.fleet-trends.success-rate'), format: ((...values: Parameters<typeof percent> extends [unknown, ...infer Rest] ? Rest : never) => percent(localeTag, ...values)) },
-  { key: 'p95Latency', label: translate('observation.fleet-trends.p95-end-to-end-latency'), format: ((...values: Parameters<typeof seconds> extends [unknown, unknown, ...infer Rest] ? Rest : never) => seconds(translate, localeTag, ...values)) },
-  { key: 'activeAgents', label: translate('observation.fleet-trends.active-agents') },
-  { key: 'activeModels', label: translate('observation.fleet-trends.active-models') },
-  { key: 'toolCalls', label: translate('observation.fleet-trends.tool-call') },
-  { key: 'toolErrorRate', label: translate('observation.fleet-trends.tool-error-rate'), format: ((...values: Parameters<typeof percent> extends [unknown, ...infer Rest] ? Rest : never) => percent(localeTag, ...values)) },
-  { key: 'llmCalls', label: translate('observation.fleet-trends.model-call') },
-  { key: 'totalTokens', label: translate('observation.fleet-trends.total-tokens') },
-  { key: 'inputTokens', label: translate('observation.fleet-trends.input-tokens') },
-  { key: 'outputTokens', label: translate('observation.fleet-trends.output-tokens') },
-  { key: 'totalCost', label: translate('observation.fleet-trends.total-cost'), format: ((...values: Parameters<typeof money> extends [unknown, ...infer Rest] ? Rest : never) => money(localeTag, ...values)) },
-  { key: 'cacheHitRate', label: translate('observation.fleet-trends.cache-hit-rate'), format: ((...values: Parameters<typeof percent> extends [unknown, ...infer Rest] ? Rest : never) => percent(localeTag, ...values)) },
-  { key: 'cacheSavedUsd', label: translate('observation.fleet-trends.cache-cost-savings'), format: ((...values: Parameters<typeof money> extends [unknown, ...infer Rest] ? Rest : never) => money(localeTag, ...values)) },
-]);
+const metricCards: {
+  key: keyof FleetMetrics;
+  group: 'system' | 'tools' | 'models';
+  label: string;
+  format?: 'percentage' | 'duration' | 'currency';
+  goodWhenUp?: boolean;
+  tone?: string;
+}[] = [
+  { key: 'traces', group: 'system', label: 'trace-count' },
+  { key: 'successRate', group: 'system', label: 'success-rate', format: 'percentage', goodWhenUp: true, tone: 'text-success' },
+  { key: 'p95Latency', group: 'system', label: 'p95-end-to-end-latency', format: 'duration', goodWhenUp: false, tone: 'text-warning' },
+  { key: 'activeAgents', group: 'system', label: 'active-agents' },
+  { key: 'activeModels', group: 'system', label: 'active-models' },
+  { key: 'toolCalls', group: 'tools', label: 'tool-call' },
+  { key: 'toolErrorRate', group: 'tools', label: 'tool-error-rate', format: 'percentage', goodWhenUp: false, tone: 'text-error' },
+  { key: 'totalTokens', group: 'models', label: 'total-tokens' },
+  { key: 'llmCalls', group: 'models', label: 'model-call' },
+  { key: 'cacheHitRate', group: 'models', label: 'cache-hit-rate', format: 'percentage', goodWhenUp: true, tone: 'text-success' },
+  { key: 'totalCost', group: 'models', label: 'total-cost', format: 'currency', goodWhenUp: false, tone: 'text-warning' },
+];
+
+function FleetSummary({ trends }: { trends: TrendResponse }) {
+  const { t, localeTag } = useI18n();
+  return <dl className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5">
+    {metricCards.map(({ key, group, label, format, goodWhenUp, tone }) => {
+      const current = trends.kpi.current[key];
+      const previous = trends.kpi.previous[key];
+      const delta = previous ? Math.round(((current - previous) / previous) * 1000) / 10 : undefined;
+      const deltaTone = !delta || goodWhenUp === undefined ? 'text-foreground-muted' :
+        (delta > 0) === goodWhenUp ? 'text-success' : 'text-error';
+      const currentValue = format === 'percentage' ? percent(localeTag, current)
+        : format === 'duration' ? seconds(t, localeTag, current)
+        : format === 'currency' ? money(localeTag, current, trends.currency)
+        : number(localeTag, current);
+      return <div key={key} className="flex flex-col gap-1.5 rounded-[10px] border border-border bg-card px-3.5 py-3">
+        <dt className="flex items-center gap-1.5 text-[11px] text-foreground-muted">
+          <span className="shrink-0 text-[9px] opacity-70">{t('observation.fleet-trends.group-' + group)}</span>
+          {t('observation.fleet-trends.' + label)}
+        </dt>
+        <dd className={`font-mono text-[22px] leading-none font-extrabold tabular-nums ${tone ?? 'text-foreground'}`}>{currentValue}</dd>
+        <dd className={`text-[11px] ${deltaTone}`} title={t('observation.fleet-trends.previous-equivalent-period')}>
+          {delta === undefined || delta === 0 ? <>{t('observation.fleet-trends.period-change')} {delta === 0 ? '±0%' : '—'}</>
+            : <>{delta > 0 ? '▲' : '▼'} {percent(localeTag, Math.abs(delta))}<span className="ml-1 text-[9.5px] text-foreground-muted">{t('observation.fleet-trends.period-change')}</span></>}
+        </dd>
+      </div>;
+    })}
+  </dl>;
+}
 
 function FleetTrendCharts({ trends }: { trends: TrendResponse }) {
   const { t, localeTag } = useI18n();
@@ -88,21 +121,10 @@ function TrendMetrics({ trends }: { trends: TrendResponse }) {
   const { t: translate, localeTag } = useI18n();
   return (
     <>
-      <h2 className="mb-2 font-semibold">{translate('observation.fleet-trends.system-metrics')}</h2>
       {trends.kpi.current.traces === 0 && <p className="mb-3 text-sm text-foreground-muted">{translate('observation.fleet-trends.no-traces-in-the-selected-period')}</p>}
       {trends.pricingMissingModels.length > 0 && (
         <p className="mb-3 break-words text-sm text-foreground-muted">{translate('observation.fleet-trends.pricing-is-unavailable-for-these-models-cost-estimates')}{trends.pricingMissingModels.join('、')}</p>
       )}
-      <dl className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {metrics(translate, localeTag).map(({ key, label, format = ((...values: Parameters<typeof number> extends [unknown, ...infer Rest] ? Rest : never) => number(localeTag, ...values)) }) => (
-          <div key={key} className="rounded-md border border-border bg-background-secondary p-4">
-            <dt className="text-sm text-foreground-muted">{label}</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{format(trends.kpi.current[key], trends.currency)}</dd>
-            <dd className="text-xs text-foreground-muted">{translate('observation.fleet-trends.previous-equivalent-period')}{" "}{format(trends.kpi.previous[key], trends.currency)}</dd>
-          </div>
-        ))}
-      </dl>
-      <h2 className="mb-2 font-semibold">{translate('observation.fleet-trends.system-trends')}</h2>
       <FleetTrendCharts trends={trends} />
       {trends.buckets.length ? (
         <div className="overflow-auto rounded-md border border-border">
@@ -134,48 +156,73 @@ function TrendMetrics({ trends }: { trends: TrendResponse }) {
 }
 
 export function FleetTrends({ projectId }: { projectId: string }) {
-  const { t: translate } = useI18n();
+  const { t: translate, localeTag } = useI18n();
   const [window, setWindow] = useState<FleetWindow>('1w');
   const [tab, setTab] = useState<'trends' | FleetTab>('trends');
   const [result, setResult] = useState<{ data: TrendResponse } | { error: unknown }>();
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    if (tab !== 'trends') return;
     const request = new AbortController();
     void api.trends(projectId, window, request.signal).then(
       data => { if (!request.signal.aborted) setResult({ data }); },
       error => { if (!request.signal.aborted) setResult({ error }); },
     );
     return () => request.abort();
-  }, [projectId, window, refresh, tab]);
+  }, [projectId, window, refresh]);
 
-  return (
-    <>
-      <PageHeader title={translate('observation.fleet-trends.observability-dashboard')} actions={
-        <Button variant="outline" size="sm" onClick={() => { setResult(undefined); setRefresh(value => value + 1); }}>{translate('observation.fleet-trends.refresh')}</Button>
-      } />
-      <label className="mb-4 flex items-center gap-2 text-sm">{translate('observation.fleet-trends.time-range')}
-        <select className="rounded-md border border-border bg-background px-2 py-1.5" value={window} onChange={event => {
-          setResult(undefined);
-          setWindow(event.target.value as FleetWindow);
-        }}>
-          <option value="1d">{translate('observation.fleet-trends.last-24-hours')}</option><option value="1w">{translate('observation.fleet-trends.last-7-days')}</option><option value="1m">{translate('observation.fleet-trends.last-30-days')}</option>
-        </select>
-      </label>
-      <div className="mb-4 flex flex-wrap gap-2" aria-label={translate('observation.fleet-trends.dashboard-section')}>
-        {tabs(translate).map(({ key, label }) => <Button key={key} type="button" size="sm" variant={key === tab ? 'default' : 'outline'}
-          aria-pressed={key === tab} onClick={() => { if (key !== tab) { setResult(undefined); setTab(key); } }}>{label}</Button>)}
+  useEffect(() => {
+    const timer = globalThis.setInterval(() => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1);
+    }, 30_000);
+    return () => globalThis.clearInterval(timer);
+  }, []);
+
+  const trends = result && 'data' in result ? result.data : undefined;
+  const threshold = trends?.errorThreshold;
+  const hasErrorAlert = trends && threshold !== undefined && trends.buckets.some(bucket => bucket.errorRate > threshold);
+  const ranges = [
+    ['1d', 'last-24-hours'], ['1w', 'last-7-days'], ['1m', 'last-30-days'],
+  ] as const;
+
+  return <div className="min-w-0">
+    <WorkspaceTopBar title={translate('nav.dashboard')} actions={<>
+      <span title={translate('observation.parity.dashboardMetricNote')} aria-label={translate('observation.parity.dashboardMetricNote')} role="img"
+        className="mr-0.5 inline-flex text-foreground-muted"><CircleHelp size={14} aria-hidden /></span>
+      <Button size="sm" variant="outline" className="h-7 rounded-full border-border px-2.5 text-[11px] text-foreground-muted shadow-none"
+        onClick={() => setRefresh(value => value + 1)}>
+        <span className="size-[7px] rounded-full bg-success" aria-hidden />
+        {translate('observation.fleet-trends.live-refresh')}
+      </Button>
+      <div className="flex gap-1 rounded-lg border border-border bg-card p-0.5" aria-label={translate('observation.fleet-trends.time-range')}>
+        {ranges.map(([range, label]) => <Button key={range} size="sm" type="button"
+          variant={range === window ? 'default' : 'ghost'} aria-pressed={range === window}
+          onClick={() => { if (range !== window) { setResult(undefined); setWindow(range); } }}>
+          {translate('observation.fleet-trends.' + label)}
+        </Button>)}
       </div>
-      {tab !== 'trends' ? <FleetDrilldown key={JSON.stringify([tab, window, refresh])} tab={tab} projectId={projectId} window={window} /> : <>
-      {!result && <p role="status" className="text-sm text-foreground-muted">{translate('observation.fleet-trends.reading-system-trends')}</p>}
+    </>} />
+    <div className="flex flex-col gap-4 p-[22px]">
+      {!result && <p role="status" className="grid min-h-[122px] place-items-center rounded-xl border border-border bg-card text-xs text-foreground-muted">
+        {translate('observation.fleet-trends.reading-system-trends')}</p>}
       {result && 'error' in result && <div role="alert" className="space-y-2 rounded-md border border-border p-4">
         <p className="break-words text-sm text-error">{errorMessage(result.error)}</p>
         {result.error instanceof ApiRequestError && result.error.status === 401 &&
-          <Link href="/login" className="text-sm text-primary hover:underline">{translate('observation.fleet-trends.connect-to-project')}</Link>}
+          <Link href={'/login?' + new URLSearchParams({ returnTo: '/dashboard' })} className="text-sm text-primary hover:underline">{translate('observation.fleet-trends.connect-to-project')}</Link>}
       </div>}
-      {result && 'data' in result && <TrendMetrics trends={result.data} />}
-      </>}
-    </>
-  );
+      {trends && <FleetSummary trends={trends} />}
+      <div className="flex flex-wrap gap-0.5 border-b border-border" aria-label={translate('observation.fleet-trends.dashboard-section')}>
+        {tabs(translate).map(({ key, label }) => <button key={key} type="button" aria-pressed={key === tab}
+          className={`relative -mb-px border-b-2 px-[15px] py-[9px] text-[12.5px] ${key === tab
+            ? 'border-primary font-bold text-primary' : 'border-transparent font-medium text-foreground-secondary hover:text-foreground'}`}
+          onClick={() => setTab(key)}>
+          {label}
+          {key === 'trends' && hasErrorAlert && <span className="absolute top-1.5 right-1 size-1.5 rounded-full bg-error"
+            title={translate('observation.metric-chart.error-threshold', { threshold: percent(localeTag, trends?.errorThreshold ?? 0) })} />}
+        </button>)}
+      </div>
+      {tab !== 'trends' ? <FleetDrilldown key={`${tab}:${window}`} tab={tab} projectId={projectId} window={window} refresh={refresh} />
+        : trends && <TrendMetrics trends={trends} />}
+    </div>
+  </div>;
 }

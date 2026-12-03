@@ -118,12 +118,12 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TraceSource"
+                "$ref": "#/components/schemas/TraceBackflowSource"
               }
             }
           }
         },
-        "description": "可按 Trace 当前版本取数据，或显式指定版本。只生成草稿，不创建评测集。"
+        "description": "可按 Trace 当前版本取数据，或显式指定版本。携带 spanId 时仅生成该子 Agent 的用例草稿。"
       }
     },
     "/v1/projects/{projectId}/evaluation/datasets/backflow": {
@@ -251,7 +251,7 @@
                       "type": "object",
                       "properties": {
                         "source": {
-                          "$ref": "#/components/schemas/ResolvedTraceSource"
+                          "$ref": "#/components/schemas/ResolvedTraceBackflowSource"
                         },
                         "values": {
                           "type": "object",
@@ -1312,11 +1312,33 @@
         ],
         "additionalProperties": false
       },
+      "TraceBackflowSource": {
+        "type": "object",
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "spanId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "当前 Trace 下的子 Agent 根 Span ID。省略时使用整个 Trace。"
+          }
+        },
+        "required": [
+          "traceId"
+        ],
+        "additionalProperties": false
+      },
       "TraceDraft": {
         "type": "object",
         "properties": {
           "source": {
-            "$ref": "#/components/schemas/ResolvedTraceSource"
+            "$ref": "#/components/schemas/ResolvedTraceBackflowSource"
           },
           "values": {
             "type": "object",
@@ -1735,6 +1757,10 @@
           },
           "maximum": {
             "type": "number"
+          },
+          "evidence": {
+            "type": "object",
+            "description": "评估器随评分产生的可选证据。内容随评估器和版本而定。"
           }
         },
         "required": [
@@ -1768,7 +1794,7 @@
         ],
         "additionalProperties": false
       },
-      "ResolvedTraceSource": {
+      "ResolvedTraceBackflowSource": {
         "type": "object",
         "properties": {
           "traceId": {
@@ -1778,6 +1804,11 @@
           "revision": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "spanId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$",
+            "description": "当前 Trace 下的子 Agent 根 Span ID。省略时使用整个 Trace。"
           }
         },
         "required": [

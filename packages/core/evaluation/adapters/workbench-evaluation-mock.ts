@@ -54,7 +54,7 @@ interface ExperimentRecord {
   readonly draft: WorkbenchExperimentDraft;
   readonly caseIds: string[];
   readonly inputs: DatasetCase[];
-  plan: ExperimentPlan;
+  plan: ExperimentPlan & { dataset: NonNullable<ExperimentPlan['dataset']> };
   watch?: { enabled: boolean; nextTraceAt?: number; captured: boolean };
   readonly finishedCases: Map<string, Partial<Record<'a' | 'b', number>>>;
   readonly resultRetries: Map<string, { readonly readyAt: number }>;
@@ -334,7 +334,7 @@ export function createWorkbenchEvaluationMock(options: {
       });
     }
     const evals = draft.evaluators ?? [{ key: evaluator.key, version: evaluator.version }];
-    const plan: ExperimentPlan = draft.traceSource === 'existing' && draft.preset === 'use-case'
+    const plan: ExperimentRecord['plan'] = draft.traceSource === 'existing' && draft.preset === 'use-case'
       ? { mode: 'score_only', dataset: data, evaluators: evals, evidence: draft.evidence }
       : { mode: 'execute_then_score', dataset: data, evaluators: evals, executionTarget: draft.executionTarget };
     const grayscaleTaskId = 'executionTarget' in draft ? workbenchMockIds.execution + randomUUID() : undefined;

@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -93,14 +94,14 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const a = 'http://127.0.0.1:' + aPort;
   const b = 'http://127.0.0.1:' + bPort;
   const scorerUrl = 'http://127.0.0.1:' + scorerPort;
-  const project = 'native-benchmark';
+  const project = 'default';
   const projectToken = randomBytes(32).toString('base64url');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !key.includes('_MOCK') && !/^(?:OBS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
   Object.assign(env, {
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: project, OBS_TOKEN: projectToken,
+    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: projectToken,
     OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'),
     EVALUATION_BENCHMARK_MANIFEST: manifest, EVALUATION_BENCHMARK_SIGNING_KEY: randomBytes(32).toString('base64url'),
     EVALUATION_BENCHMARK_EVALUATOR_URL: scorerUrl, BENCHMARK_EVALUATOR_ADMISSION_TOKEN: randomBytes(32).toString('base64url'),
@@ -187,6 +188,27 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     await api(b, artifact, 401, { token: null });
   }
   assert.equal(scored.metrics.averageScore.value, 50);
+  const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  await store.connect();
+  const [newer, older] = [randomUUID(), randomUUID()];
+  try {
+    const plan = JSON.stringify({ mode: 'score_only', dataset: { id: randomUUID(), revision: '1', digest: hash('list dataset') },
+      evaluators: [{ key: 'preset-text-exact-match', version: '1.0.0' }], evidence: [] });
+    await store.query(`INSERT INTO evaluation_experiments (
+      project_id, workspace_id, owner_id, experiment_id, name, plan_json, view_plan_json,
+      create_key, request_digest, created_at, total_cases
+    ) SELECT project_id, workspace_id, owner_id, candidate.id, 'Ordinary before or after Benchmark', $4, $4, candidate.id,
+      $5, created_at + candidate.shift, 1 FROM benchmark_native_experiments
+      CROSS JOIN (VALUES ($2::varchar, interval '1 second'), ($3::varchar, interval '-1 second')) candidate(id, shift)
+      WHERE experiment_id=$1`, [job.id, newer, older, plan, hash(plan).slice(7)]);
+    const first = await api(a, evaluation + '/experiments?limit=2&offset=0', 200);
+    assert.equal(first.total, 3);
+    assert.deepEqual(first.items.map(item => item.id), [newer, job.id]);
+    assert.deepEqual(first.items[1].listSummary, { caseCount: 2, overallScore: 50, partial: false, agentName: 'opencode' });
+    const next = await api(b, evaluation + '/experiments?limit=2&offset=2', 200);
+    assert.equal(next.total, 3);
+    assert.deepEqual(next.items.map(item => item.id), [older]);
+  } finally { await store.end(); }
   assert.equal(scored.progress.coverageRate, 100);
   const diagnosis = projectPath + '/diagnosis/experiments/' + job.id + '/cases/wrong/diagnoses';
   const listed = await api(a, diagnosis, 200);
@@ -202,10 +224,36 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const findings = await api(b, projectPath + '/diagnosis/runs/' + diagnosed.id, 200);
   assert.ok(findings.findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation.endsWith(': 0.')));
   assert.ok(findings.report.digest.startsWith('sha256:'));
+  assert.deepEqual(findings.caseSnapshot, { experimentId: job.id, caseId: 'wrong', inputHash: preview.inputHash, ...preview.snapshot });
+  const background = await api(a, diagnosis, 202, { ...submit, key: 'benchmark-case-background', body: { ...submit.body, background: true } });
+  assert.equal(background.state, 'queued');
+  assert.deepEqual(await api(b, diagnosis, 202, { ...submit, key: 'benchmark-case-background', body: { ...submit.body, background: true } }), background);
+  const completed = await waitFor('Background diagnosis is visible across instances', async () => {
+    const run = await api(b, projectPath + '/diagnosis/runs/' + background.id, 200);
+    return run.state === 'completed' ? run : undefined;
+  }, [first, second], 40);
+  assert.deepEqual(completed.caseSnapshot, findings.caseSnapshot);
+  assert.deepEqual(completed.progress.map(step => [step.module, step.state]), [
+    ['evaluation', 'completed'], ['benchmark', 'completed'], ['report', 'completed'],
+  ]);
+  assert.equal((await api(b, diagnosis, 200)).runs[0].id, background.id);
   const wrongProject = await api(b, reportPath.replace(projectPath, '/v1/projects/unrelated'), 403);
   assert.equal(wrongProject.code, 'PROJECT_FORBIDDEN');
   await second.stop();
   const restarted = child(t, 'apps/server/src/bootstrap/http.ts', { ...env, OBS_PORT: String(bPort) });
   await waitFor('Restarted platform exposes its health endpoint', () => health(b), [restarted], 80);
   assert.deepEqual(await api(b, reportPath, 200), scored);
+  const copied = await api(b, evaluation + '/experiments/' + job.id + '/copies', 202, {
+    method: 'POST', key: 'native-benchmark-baseline-copy',
+    body: { environment: { taskId: preparation.taskId, contextDigest: preparation.contextDigest } },
+  });
+  await waitFor('Copied Benchmark is evaluated', async () =>
+    (await api(a, benchmark + '/experiments/' + copied.id, 200)).progress.completed === 2, [first, restarted, scorer, worker]);
+  const comparable = evaluation + '/experiments/' + copied.id + '/report?includeBaseline=true';
+  const points = (await api(a, comparable, 200)).baselineTrend;
+  assert.deepEqual(points.map(({ experimentId, value, scoredCases, totalCases, isCurrent }) =>
+    [experimentId, value, scoredCases, totalCases, isCurrent]), [
+    [job.id, 50, 2, 2, false], [copied.id, 50, 2, 2, true],
+  ]);
+  assert.deepEqual((await api(b, comparable, 200)).baselineTrend, points);
 });

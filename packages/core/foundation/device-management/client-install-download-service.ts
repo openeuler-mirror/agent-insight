@@ -1,7 +1,7 @@
 import type { CallContext } from '../common/context/call-context';
 
 export type InstallerPlatform = 'linux' | 'macos' | 'windows';
-export type InstallerVariant = 'standard' | 'auto' | 'codex' | 'deepseek-harness' | 'goal-plus' |
+export type InstallerVariant = 'standard' | 'auto' | 'codex' | 'deepseek-harness' |
   'mcts-xgovernor' | 'pi-agent' | 'ras-client';
 
 export interface InstallerSelection {
@@ -19,4 +19,13 @@ export interface InstallDownload {
 export interface ClientInstallDownloadService {
   getInstaller(context: CallContext, selection: InstallerSelection): Promise<InstallDownload>;
   getAsset(context: CallContext, selection: { key: string; file?: string }): Promise<InstallDownload>;
+  listFrameworks?(platform: InstallerPlatform): Promise<readonly string[]>;
+}
+
+export interface PersonalInstallService {
+  available(context: CallContext): Promise<{
+    frameworks: { linux: readonly string[]; macos?: readonly string[]; windows: readonly string[] };
+    autoGen?: { filename: string };
+  }>;
+  installer(context: CallContext, selection: InstallerSelection, key: string): Promise<InstallDownload>;
 }

@@ -60,7 +60,7 @@ async function start(t, env) {
 }
 
 test('native evaluation jobs, Skill workflows and experiment management across PostgreSQL and ClickHouse', { timeout: 150_000 }, async t => {
-  const project = 'specialized-' + randomUUID().slice(0, 10);
+  const project = 'default';
   const token = randomUUID() + randomUUID();
   const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], { cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' },
@@ -115,7 +115,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: dir,
+    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: dir,
     PLATFORM_MODEL_ALLOWED_ORIGINS: origin, PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   };
   execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });

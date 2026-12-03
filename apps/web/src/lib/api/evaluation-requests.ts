@@ -3,6 +3,7 @@ import { requestJson, requestResponse } from './json-request';
 import { traceFilterParams } from './trace-operations';
 import type { TraceFilters } from './trace-operations';
 import type { ApiError, TraceSummary } from './observation';
+import type { AgentSummary } from './agent-overview';
 import type { TraceCaseSource } from './dataset-backflow';
 
 export interface DeviceSelection {
@@ -59,7 +60,7 @@ export interface EvaluationJobStatus {
 }
 
 export type EvaluationJobResult = { caseId: string; evaluator: { key: string; version: string } } &
-  ({ score: number; minimum: number; maximum: number } | { error: ApiError });
+  ({ score: number; minimum: number; maximum: number; evidence?: Record<string, unknown> } | { error: ApiError });
 
 export function createEvaluationRequests(transport: typeof fetch = fetch) {
   const project = (projectId: string) => '/v1/projects/' + encodeURIComponent(projectId);
@@ -81,11 +82,51 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
     return response.json().catch(() => undefined) as Promise<unknown>;
   }
 
+  async function agents(projectId: string, signal?: AbortSignal): Promise<ExperimentAgents> {
+    const result = await requestJson(transport, evaluation(projectId) + '/execution-targets?view=agents', signal) as ExperimentAgents | undefined;
+    if (!Array.isArray(result?.agents)) throw apiError();
+    return result;
+  }
+
+  async function observedAgents(projectId: string, signal?: AbortSignal) {
+    const observed = new Map<string, Set<string>>();
+    const cursors = new Set<string>();
+    const query = new URLSearchParams({ agentType: 'main', sort: 'nameAsc' });
+    let cursor: string | undefined;
+    do {
+      if (cursor) query.set('cursor', cursor);
+      const result = page<Pick<AgentSummary, 'name' | 'platform'>>(await requestJson(transport,
+        project(projectId) + '/observation/agents?' + query, signal));
+      for (const { name, platform } of result.items) {
+        if (typeof name !== 'string' || !name.trim()) continue;
+        const frameworks = observed.get(name) ?? new Set<string>();
+        if (typeof platform === 'string' && platform.trim()) frameworks.add(platform);
+        observed.set(name, frameworks);
+      }
+      cursor = result.nextCursor;
+      if (cursor) {
+        if (cursors.has(cursor)) throw apiError();
+        cursors.add(cursor);
+      }
+    } while (cursor);
+    return observed;
+  }
+
   return {
-    async agents(projectId: string, signal?: AbortSignal): Promise<ExperimentAgents> {
-      const result = await requestJson(transport, evaluation(projectId) + '/execution-targets?view=agents', signal) as ExperimentAgents | undefined;
-      if (!Array.isArray(result?.agents)) throw apiError();
-      return result;
+    agents,
+    async wizardAgents(projectId: string, signal?: AbortSignal) {
+      const [devices, history] = await Promise.allSettled([agents(projectId, signal), observedAgents(projectId, signal)]);
+      signal?.throwIfAborted();
+      const candidateByName = new Map((devices.status === 'fulfilled' ? devices.value.agents : []).map(agent => [agent.name, agent]));
+      if (history.status === 'fulfilled') for (const [name, platforms] of history.value) {
+        const candidate = candidateByName.get(name);
+        candidateByName.set(name, {
+          name, executable: false, targets: [], ...candidate,
+          frameworks: [...new Set([...(candidate?.frameworks ?? []), ...platforms])],
+        });
+      }
+      const errors = [devices, history].flatMap(source => source.status === 'rejected' ? [source.reason as unknown] : []);
+      return { agents: [...candidateByName.values()].sort((a, b) => a.name.localeCompare(b.name)), errors };
     },
     async traces(projectId: string, filters: TraceFilters & { model?: string; ok?: boolean }, cursor?: string, signal?: AbortSignal) {
       const query = traceFilterParams(filters);

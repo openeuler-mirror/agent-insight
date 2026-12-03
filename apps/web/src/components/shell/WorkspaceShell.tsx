@@ -1,0 +1,66 @@
+'use client';
+
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useI18n } from '@/i18n/provider';
+import { WorkspaceNavigation } from './WorkspaceNavigation';
+
+const preference = 'sidebar_collapsed';
+
+const SidebarToggle = createContext<ReactNode>(null);
+
+export function WorkspaceTopBar({ title, actions, fallback = false }: { title?: ReactNode; actions?: ReactNode; fallback?: boolean }) {
+  const toggle = useContext(SidebarToggle);
+  return <header data-workspace-topbar={fallback ? 'fallback' : 'page'} className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-card px-6 py-2">
+    {toggle}
+    {title && <h1 className="mr-auto text-sm font-semibold">{title}</h1>}
+    {actions}
+  </header>;
+}
+
+export function WorkspaceShell({ children, projectId }: { children: ReactNode; projectId: string }) {
+  const pathname = usePathname();
+  const { t } = useI18n();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem(preference) === 'true'); } catch {}
+  }, []);
+
+  useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  if (pathname === '/login') return children;
+
+  const desktopLabel = t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
+  const mobileLabel = t(mobileOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar');
+  const DesktopIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const MobileIcon = mobileOpen ? PanelLeftClose : PanelLeftOpen;
+  const toggleStyle = 'size-7 shrink-0 items-center justify-center rounded-md text-foreground-secondary hover:bg-background-secondary focus-visible:ring-2 focus-visible:ring-ring';
+
+  function toggleDesktop() {
+    const value = !collapsed;
+    setCollapsed(value);
+    try { localStorage.setItem(preference, String(value)); } catch {}
+  }
+
+  const toggle = <>
+    <button type="button" className={`${toggleStyle} hidden md:inline-flex`} aria-label={desktopLabel} title={desktopLabel}
+      aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={toggleDesktop}><DesktopIcon size={16} /></button>
+    <button type="button" className={`${toggleStyle} inline-flex md:hidden`} aria-label={mobileLabel} title={mobileLabel}
+      aria-expanded={mobileOpen} aria-controls="workspace-sidebar" onClick={() => setMobileOpen(open => !open)}><MobileIcon size={16} /></button>
+  </>;
+
+  return <SidebarToggle.Provider value={toggle}>
+    <div className="workspace-shell">
+      <div className="workspace-sidebar-slot" data-mobile-open={mobileOpen}>
+        <WorkspaceNavigation projectId={projectId} isCollapsed={collapsed && !mobileOpen} />
+      </div>
+      <div className="workspace-content">
+        <WorkspaceTopBar fallback />
+        {children}
+      </div>
+    </div>
+  </SidebarToggle.Provider>;
+}

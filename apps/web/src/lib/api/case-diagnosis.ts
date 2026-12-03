@@ -7,21 +7,26 @@ export interface CaseDiagnosisRun {
   createdAt: string;
 }
 
-interface CaseDiagnosisResult {
+export interface CaseDiagnosisResult {
   id: string;
   evaluator: string;
   version?: string;
   score: number | null;
   summary?: string;
+  evidence?: Record<string, unknown>;
+  humanScore?: number | null;
+  humanReason?: string | null;
 }
 
 export interface CaseDiagnosisPreview {
   inputHash: string;
   snapshot: {
+    experimentName?: string;
     input: string;
     actualOutput: string;
     referenceOutput: string | null;
     traceId?: string;
+    traceRevision?: string;
     interactionCount: number;
     results: CaseDiagnosisResult[];
     artifacts?: { id: string; name: string; digest: string; evaluationId?: string }[];
@@ -41,20 +46,37 @@ export function createCaseDiagnosisApi(transport: typeof fetch = fetch) {
     return body as T;
   }
 
+  const preview = (projectId: string, id: string, caseId: string, resultIds: string[], signal?: AbortSignal) =>
+    call<CaseDiagnosisPreview>(base(projectId, id, caseId), signal, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resultIds, preview: true }),
+    });
+
+  const start = (projectId: string, id: string, caseId: string, resultIds: string[], expectedInputHash: string, key: string, signal?: AbortSignal) =>
+    call<{ id: string; state: CaseDiagnosisRun['state'] }>(base(projectId, id, caseId), signal, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ resultIds, expectedInputHash, background: true }),
+    });
+
   return {
     list(projectId: string, id: string, caseId: string, signal?: AbortSignal) {
       return call<{ runs: CaseDiagnosisRun[]; candidates: CaseDiagnosisResult[] }>(base(projectId, id, caseId), signal);
     },
-    preview(projectId: string, id: string, caseId: string, resultIds: string[], signal?: AbortSignal) {
-      return call<CaseDiagnosisPreview>(base(projectId, id, caseId), signal, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resultIds, preview: true }),
-      });
-    },
-    start(projectId: string, id: string, caseId: string, resultIds: string[], expectedInputHash: string, key: string, signal?: AbortSignal) {
-      return call<{ id: string; state: CaseDiagnosisRun['state'] }>(base(projectId, id, caseId), signal, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-        body: JSON.stringify({ resultIds, expectedInputHash }),
-      });
+    preview,
+    start,
+    async rerun(projectId: string, snapshot: {
+      experimentId: string; caseId: string; inputHash: string; results: readonly { id: string }[];
+    }, key: string, signal?: AbortSignal) {
+      const { experimentId, caseId, inputHash } = snapshot;
+      const resultIds = snapshot.results.map(result => result.id);
+      const current = await preview(projectId, experimentId, caseId, resultIds, signal);
+      if (current.inputHash !== inputHash) {
+        throw createUiError('web.errors.caseDiagnosis.inputChanged', 'WEB_CASE_DIAGNOSIS_INPUT_CHANGED');
+      }
+      const response = await start(projectId, experimentId, caseId, resultIds, inputHash, key, signal);
+      if (typeof response.id !== 'string' || !response.id) {
+        throw createUiError('web.errors.caseDiagnosis.apiResponseError', 'WEB_API_RESPONSE_ERROR');
+      }
+      return response;
     },
   };
 }

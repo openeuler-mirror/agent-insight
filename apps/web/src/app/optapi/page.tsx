@@ -7,7 +7,6 @@ export async function generateMetadata() {
   return { title: t('web.pages.optimizationApi') + ' · Agent Insight' };
 }
 
-export default async function Page() {
-  const { t } = await getServerI18n();
-  return <FeaturePreviewPage active="/optapi" title={t('web.pages.optimizationApi')} description={t('web.pages.optimizationApiHelp')} />;
+export default function Page() {
+  return <FeaturePreviewPage feature="optapi" />;
 }

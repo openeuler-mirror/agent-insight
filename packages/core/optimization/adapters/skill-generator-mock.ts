@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { InteractionReply } from '../../foundation/agent-runtime/console-service';
+import type { InteractionReply } from '../../foundation/agent-runtime/interactive-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import { filePath, filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
 import type { GeneratorAttachment, GeneratorChat, GeneratorInteraction, GeneratorPublication, GeneratorSession, GeneratorSettings, SkillGeneratorService } from '../skill-generator-service';

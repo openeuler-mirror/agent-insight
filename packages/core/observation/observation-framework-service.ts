@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
-import type { ObservationValue } from './trace-service';
+import type { ObservationValue, OtlpIntakeMetadata } from './trace-service';
 
 export interface FrameworkInteraction {
   readonly type?: string;
@@ -28,11 +28,8 @@ export interface FrameworkContextItem {
 }
 
 export interface ObservationFrameworkService {
-  uploadInteractions(context: WorkspaceContext, upload: FrameworkUpload): Promise<{
+  uploadInteractions(context: WorkspaceContext, upload: FrameworkUpload, metadata?: Pick<OtlpIntakeMetadata, 'captureUsername'>): Promise<{
     success: true; upload_id: string; in_progress: boolean; auto_evaluation: boolean; message: string;
-  }>;
-  completeOpenCodeSession(context: WorkspaceContext, taskId: string, completedAt?: string): Promise<{
-    success: true; task_id: string; endTime: string;
   }>;
   supplementClaudeContext(context: WorkspaceContext, sessionId: string, items: readonly FrameworkContextItem[]): Promise<{
     status: 'accepted'; received: number; stored: number; truncated: number; sessionId: string;

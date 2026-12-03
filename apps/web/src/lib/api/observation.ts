@@ -34,6 +34,7 @@ export interface ObservationSpan {
 
 export interface TraceDetail {
   traceId: string;
+  rootSpanId?: string;
   revision: string;
   status: 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
   indexing?: boolean;
@@ -105,6 +106,9 @@ const serviceErrorLabels: Record<string, string> = {
   DATA_GENERATION_NO_CASES: 'web.errors.datasetGeneration.noCases',
   DATASET_PAYLOAD_TOO_LARGE: 'web.errors.datasetGeneration.datasetSizeLimit',
   EXPERIMENT_RETRY_TARGET_INVALID: 'web.errors.experimentManagement.retryTargetInvalid',
+  EXPERIMENT_PAGE_INVALID: 'web.errors.experimentManagement.pageInvalid',
+  EXPERIMENT_REPORT_QUERY_INVALID: 'web.errors.experimentManagement.reportQueryInvalid',
+  CASE_DIAGNOSIS_INVALID: 'web.errors.experimentManagement.caseDiagnosisInvalid',
   EXPERIMENT_RETRY_CANCELLED_UNSUPPORTED: 'web.errors.experimentManagement.retryCancelled',
   EXPERIMENT_RETRY_STATE_CONFLICT: 'web.errors.experimentManagement.retryStateConflict',
   EXPERIMENT_RETRY_IN_PROGRESS: 'web.errors.experimentManagement.retryInProgress',
@@ -149,9 +153,7 @@ const serviceErrorLabels: Record<string, string> = {
   EVALUATION_CONFIG_ROUTING_MODEL_INVALID: 'web.errors.evaluationConfiguration.routingModelInvalid',
   EVALUATION_CONFIG_MODEL_REQUIRED: 'web.errors.evaluationConfiguration.modelRequired',
   EVALUATION_CONFIG_OUTCOME_MODEL_INVALID: 'web.errors.evaluationConfiguration.outcomeModelInvalid',
-  GOAL_PLUS_RECORD_NOT_FOUND: 'web.errors.goalPlus.recordNotFound',
   GOAL_PLUS_TRACE_LOOKUP_LIMIT: 'web.errors.goalPlus.traceLookupLimit',
-  GOAL_PLUS_SOURCE_CONFLICT: 'web.errors.goalPlus.sourceConflict',
   OPTIMIZATION_CANDIDATE_STATE_CONFLICT: 'web.errors.migration.OPTIMIZATION_CANDIDATE_STATE_CONFLICT',
   OPTIMIZATION_CANDIDATE_EVIDENCE_REQUIRED: 'web.errors.migration.OPTIMIZATION_CANDIDATE_EVIDENCE_REQUIRED',
   OPTIMIZATION_CANDIDATE_RUNTIME_REQUIRED: 'web.errors.migration.OPTIMIZATION_CANDIDATE_RUNTIME_REQUIRED',
@@ -188,6 +190,11 @@ const serviceErrorLabels: Record<string, string> = {
   GRAYSCALE_TRACE_VERSION_REQUIRED: 'web.errors.migration.GRAYSCALE_TRACE_VERSION_REQUIRED',
   GRAYSCALE_OUTPUT_INVALID: 'web.errors.migration.GRAYSCALE_OUTPUT_INVALID',
   GRAYSCALE_OUTPUT_UNSCORED: 'web.errors.migration.GRAYSCALE_OUTPUT_UNSCORED',
+  EXPERIMENT_COMPARISON_GROUP_EMPTY: 'web.errors.migration.EXPERIMENT_COMPARISON_GROUP_EMPTY',
+  EXPERIMENT_COMPARISON_SCAN_LIMIT: 'web.errors.migration.EXPERIMENT_COMPARISON_SCAN_LIMIT',
+  EXPERIMENT_COMPARISON_UNAVAILABLE: 'web.errors.migration.EXPERIMENT_COMPARISON_UNAVAILABLE',
+  EXPERIMENT_JUDGE_MODEL_UNAVAILABLE: 'web.errors.migration.EXPERIMENT_JUDGE_MODEL_UNAVAILABLE',
+  EXPERIMENT_DATASET_REQUIRED_FOR_RESCAN: 'web.errors.migration.EXPERIMENT_DATASET_REQUIRED_FOR_RESCAN',
   EXPERIMENT_TRACE_MODE_REQUIRED: 'web.errors.migration.EXPERIMENT_TRACE_MODE_REQUIRED',
   EXPERIMENT_RESCAN_LIMIT: 'web.errors.migration.EXPERIMENT_RESCAN_LIMIT',
   EXPERIMENT_CASE_DUPLICATE: 'web.errors.migration.EXPERIMENT_CASE_DUPLICATE',
@@ -203,6 +210,9 @@ const serviceErrorLabels: Record<string, string> = {
   DOCUMENT_PDF_INVALID: 'web.errors.platform.pdfTextInvalid',
   DOCUMENT_PDF_PARSER_UNAVAILABLE: 'web.errors.platform.pdfParserUnavailable',
   FAULT_MODE_FILTER_INVALID: 'web.errors.platform.faultModeFilterInvalid',
+  AGENT_EVALUATION_VERSION_INVALID: 'evaluation.agentVersions.invalid',
+  AGENT_EVALUATION_VERSION_KEY_CONFLICT: 'evaluation.agentVersions.operationConflict',
+  EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
 };
 
 export function localizedServiceError(code: string, fallback: string): string {

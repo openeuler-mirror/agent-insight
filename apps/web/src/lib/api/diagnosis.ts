@@ -1,5 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { ApiRequestError, type ApiError } from './observation';
+import type { CaseDiagnosisPreview } from './case-diagnosis';
 
 interface AssetRef {
   id: string;
@@ -12,13 +13,22 @@ export interface DiagnosisEvidence {
   traceId?: string;
 }
 
+export interface DiagnosisSkillBaseline {
+  name: string;
+  version: number;
+  digest?: string;
+}
+
 export interface DiagnosisRun {
   id: string;
   state: 'queued' | 'running' | 'completed' | 'failed';
   analyzer?: { key: string; version: string };
   evidence?: DiagnosisEvidence[];
   report?: AssetRef;
-  findings?: { code: string; explanation: string; evidence: DiagnosisEvidence[] }[];
+  caseSnapshot?: CaseDiagnosisPreview['snapshot'] & { experimentId: string; caseId: string; inputHash: string };
+  progress?: { module: 'evaluation' | 'trace' | 'benchmark' | 'report'; state: 'running' | 'completed' | 'failed' }[];
+  skills?: DiagnosisSkillBaseline[];
+  findings?: { code: string; explanation: string; evidence: DiagnosisEvidence[]; skill?: DiagnosisSkillBaseline }[];
   failure?: ApiError;
 }
 

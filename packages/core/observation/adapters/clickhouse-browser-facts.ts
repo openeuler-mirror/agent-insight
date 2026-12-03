@@ -48,7 +48,7 @@ export function executionFactsSql(includeSubagents: boolean) {
       SELECT trace_key,
         arraySort(s -> s.1, groupArray(tuple(span_key, parent_key, start_ns, end_ns, span_name, attributes, is_agent))) AS trace_spans,
         min(start_ns) AS trace_start,
-        argMin(span_key, tuple(parent_key != '', if(parent_key = '', 0, start_ns), span_key)) AS root_key
+        argMin(span_key, tuple(parent_key != '', parent_key != '' AND span_name != 'execution.started', start_ns, span_key)) AS root_key
       FROM spans GROUP BY trace_key
     ),
     paths AS (
@@ -69,7 +69,9 @@ export function executionFactsSql(includeSubagents: boolean) {
         if(is_subagent, concat(trace_key,':',current_span.1),trace_key) AS execution_key,
         ${includeSubagents ? `if(is_subagent, arrayFilter((s, owner) -> owner = indexOfAssumeSorted(span_keys,current_span.1),
           trace_spans,owners),trace_spans)` : 'trace_spans'} AS measured_spans,
-        arrayFilter(s -> ${isModel('s.6')}, measured_spans) AS language_spans,
+        arrayFilter(s -> ${isModel('s.6')}, measured_spans) AS model_candidates,
+        arrayFilter(s -> NOT JSONExtractBool(s.6,'agent_insight.model.aggregate'), model_candidates) AS direct_model_calls,
+        if(empty(direct_model_calls), model_candidates, direct_model_calls) AS language_spans,
         arrayFilter(s -> ${isTool('s.6')}, measured_spans) AS tool_spans,
         intDiv(if(is_subagent,current_span.3,trace_start),1000000) AS timestamp_ms,
         current_span.6 AS attributes,
@@ -103,7 +105,8 @@ export function executionFactsSql(includeSubagents: boolean) {
         ${text('traceUser','user','enduser.id')} AS trace_user,
         ${text('sourceKind','agent_insight.source')} AS source_kind,
         if(${attribute('ownership')} = 'system' OR ${attribute('agentOwnership')} = 'system','system','user') AS ownership,
-        multiIf(NOT is_subagent AND NOT empty(completions),'success',reported_execution='in_progress','running',
+        multiIf(NOT is_subagent AND NOT empty(completions),'success',
+          NOT is_subagent AND framework='opencode' AND root_span.2 != '','running',reported_execution='in_progress','running',
           reported_execution='completed','success',reported_execution IN ('failed','interrupted'),reported_execution,
           reported_trace IN ('running','timed_out','success','failed','interrupted'),reported_trace,
           ${attribute('otel.status_code')}='ERROR','failed',current_span.4 IS NOT NULL OR JSONType(attributes,'executionId')='String','success','running') AS trace_status,

@@ -1,11 +1,14 @@
 'use client';
 
 import { useI18n } from '@/i18n/provider';
+import { cn } from '@/lib/utils';
 import type { Translate } from '@/i18n/messages';
 import { SkillBenchmarkGeneration } from './SkillBenchmarkGeneration';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, FolderUp, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { InsightReadState, useInsightRead } from '@/components/evaluation/InsightReadState';
 import { Button } from '@/components/ui/button';
@@ -13,12 +16,14 @@ import { Input } from '@/components/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 import type { OptimizationSkill, SkillVersionFiles } from '@/lib/api/optimization';
 import { createSkillLibraryClient, type SkillLog } from '@/lib/api/skill-library';
+import { skillEvaluationHref } from '@/lib/skill-evaluation-navigation';
 import { SkillEnterpriseSync, SkillImport, SkillVersionActions } from './SkillLibraryActions';
 import { SkillFilePreview, SkillFlowPanel } from './SkillVersionInspection';
+import { SkillCatalogCard, skillUrl } from './SkillCatalogCard';
 
 const api = createSkillLibraryClient();
 type Result<T> = { value: T } | { error: unknown };
-type Page<T> = { items: T[]; nextCursor?: string };
+type Page<T> = { items: T[]; nextCursor?: string; total?: number };
 
 function RequestError({ error }: { error: unknown }) {
   const { t } = useI18n();
@@ -59,7 +64,7 @@ function usePages<T>(read: (signal: AbortSignal, cursor?: string) => Promise<Pag
       const page = await read(controller.signal, nextCursor);
       const existing = new Set(items.map(keyOf));
       if (!controller.signal.aborted) {
-        setResult({ value: { items: [...items, ...page.items.filter(item => !existing.has(keyOf(item)))], nextCursor: page.nextCursor } });
+        setResult({ value: { ...page, items: [...items, ...page.items.filter(item => !existing.has(keyOf(item)))] } });
       }
     } catch (error) {
       if (!controller.signal.aborted) setPageError({ details: error });
@@ -73,62 +78,138 @@ function usePages<T>(read: (signal: AbortSignal, cursor?: string) => Promise<Pag
   return { result, page, loading, pageError, loadMore };
 }
 
-function skillUrl(name: string, version?: number) {
-  const query = new URLSearchParams({ name });
-  if (version !== undefined) query.set('version', String(version));
-  return `/skill-detail?${query}`;
-}
-
 export function SkillLibraryCatalog({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const router = useRouter();
+  const [method, setMethod] = useState<'upload' | 'generate' | 'sync'>('upload');
+  const [enterpriseEnabled, setEnterpriseEnabled] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    void api.enterpriseSyncStatus(projectId, request.signal).then(
+      status => { if (!request.signal.aborted) setEnterpriseEnabled(status.enabled); },
+      () => {},
+    );
+    return () => request.abort();
+  }, [projectId]);
   const [revision, refresh] = useState(0);
-  const [filters, setFilters] = useState<{ search: string; category: string; source: 'all' | 'uploaded' | 'generated' }>({
-    search: '', category: '', source: 'all',
-  });
-  const read = useCallback((signal: AbortSignal, cursor?: string) => api.listSkills(projectId, signal, cursor, filters),
-    [projectId, revision, filters]);
+  const [search, setSearch] = useState('');
+  const [settledSearch, setSettledSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [source, setSource] = useState<'all' | 'uploaded' | 'generated'>('all');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledSearch(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const read = useCallback((signal: AbortSignal, cursor?: string) => api.listSkills(projectId, signal, cursor, { search: settledSearch, category, source }),
+    [projectId, revision, settledSearch, category, source]);
   const { result, page, loading, pageError, loadMore } = usePages(read, item => item.name);
   const entries = page?.items;
+  function createSkill() {
+    setMethod('upload');
+    dialog.current?.showModal();
+  }
+
 
   return <>
-    <PageHeader title={t('nav.catalog')} />
-    <SkillImport projectId={projectId} onUploaded={(name, version) => router.push(skillUrl(name, version))} />
-    <SkillEnterpriseSync projectId={projectId} onSynchronized={() => refresh(value => value + 1)} />
-    <form className="flex flex-wrap items-end gap-2 text-sm" onSubmit={event => {
-      event.preventDefault();
-      const form = new FormData(event.currentTarget);
-      const source = form.get('source') === 'uploaded' ? 'uploaded' : form.get('source') === 'generated' ? 'generated' : 'all';
-      setFilters({ search: String(form.get('search') ?? '').trim(), category: String(form.get('category') ?? '').trim(), source });
-    }}>
-      <label>{t('skills.skillLibrary.nameOrDescription')}<Input name="search" maxLength={100} /></label>
-      <label>{t('dashboard.groupBy')}<Input name="category" maxLength={80} /></label>
-      <label>{t('quality.problems.source')}<select className="block rounded-md border border-border bg-background p-2 text-sm" name="source">
-        <option value="all">{t('common.all')}</option><option value="uploaded">{t('skills.skillLibrary.uploaded')}</option><option value="generated">{t('skills.skillLibrary.generatedByPlatform')}</option>
-      </select></label>
-      <Button type="submit" size="sm" variant="outline">{t('skills.skillLibrary.findSkills')}</Button>
-    </form>
-    {!result && <p role="status" className="text-sm text-foreground-muted">{t('skills.skillLibrary.loadingSkills')}</p>}
-    {result && 'error' in result && <RequestError error={result.error} />}
-    {page && (
-      <div className="space-y-4">
-        {!entries?.length ? (
-          <p className="text-sm text-foreground-muted">{t('skills.skillLibrary.noMatchingSkills')}</p>
-        ) : (
-          <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {entries.map(item => <li key={item.name} className="space-y-2 rounded-md border border-border bg-background-secondary p-4">
-              <h2 className="break-words font-medium"><Link href={skillUrl(item.name)} className="text-primary hover:underline">{item.name}</Link></h2>
-              {item.description && <p className="break-words text-sm text-foreground-muted">{item.description}</p>}
-              <p className="text-xs text-foreground-muted">{item.category ? `${item.category} · ` : ''}{' ' + t('skills.skillLibrary.currentVersionV')}{item.activeVersion} · {item.versions.length}{' ' + t('skills.skillLibrary.versions')}</p>
-            </li>)}
-          </ul>
-        )}
-        {page.nextCursor && <Button variant="outline" onClick={loadMore} disabled={loading}>{loading ? t('optimization.skillOptimization.loading') : t('optimization.skillOptimization.loadMore')}</Button>}
-        {pageError && <RequestError error={pageError.details} />}
+    <WorkspaceTopBar title={t('nav.skillManagement')} actions={
+      <Button size="sm" variant="outline" asChild><Link href="/skills">{t('skillWorkbench.skillWorkbench.skillWorkbench')}</Link></Button>
+    } />
+    <dialog ref={dialog} aria-labelledby="skill-create-dialog-title" aria-describedby="skill-create-dialog-help"
+      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+      className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-[560px] overflow-hidden rounded-xl border border-border bg-card p-0 text-foreground shadow-xl backdrop:bg-black/30">
+      <div className="flex max-h-[90dvh] flex-col">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
+          <div>
+            <h2 id="skill-create-dialog-title" className="font-semibold">{t('skills.management.create')}</h2>
+            <p id="skill-create-dialog-help" className="mt-1 text-sm text-foreground-muted">{t('optimization.parity.createSkillHelp')}</p>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => dialog.current?.close()}>{t('common.close')}</Button>
+        </header>
+        <div className="flex flex-col gap-4 overflow-y-auto bg-background-secondary px-5 py-4">
+          <div role="group" aria-label={t('skills.management.create')} className={cn('grid gap-2', enterpriseEnabled ? 'grid-cols-3' : 'grid-cols-2')}>
+            <MethodPickerTile icon={FolderUp} title={t('skills.management.upload')} description={t('skill.uploadDescription')}
+              selected={method === 'upload'} onSelect={() => setMethod('upload')} />
+            <MethodPickerTile icon={Sparkles} title={t('skills.management.generate')} description={t('optimization.parity.generateSkillHelp')}
+              selected={method === 'generate'} onSelect={() => setMethod('generate')} />
+            {enterpriseEnabled && <MethodPickerTile icon={RefreshCw} title={t('skills.management.sync')} description={t('optimization.parity.syncSkillHelp')}
+              selected={method === 'sync'} onSelect={() => setMethod('sync')} />}
+          </div>
+          <div className="rounded-lg border border-border bg-card px-4 py-4">
+            {method === 'upload' && <SkillImport projectId={projectId} onUploaded={(name, version) => {
+              dialog.current?.close();
+              router.push(skillUrl(name, version));
+            }} />}
+            {method === 'generate' && <Button asChild size="sm"><Link href="/skill-generator" onClick={() => dialog.current?.close()}>{t('skills.management.generate')}</Link></Button>}
+            {method === 'sync' && enterpriseEnabled && <SkillEnterpriseSync projectId={projectId} onSynchronized={() => refresh(value => value + 1)} />}
+          </div>
+        </div>
       </div>
-    )}
+    </dialog>
+    <form className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-2.5"
+      onSubmit={event => {
+        event.preventDefault();
+        setSettledSearch(search.trim());
+        setCategory(String(new FormData(event.currentTarget).get('category') ?? '').trim());
+      }}>
+      <div className="shrink-0 pr-2">
+        <h2 className="text-sm font-semibold">{t('optimization.skillOptimization.skillList')}</h2>
+        <p className="mt-0.5 text-[11px] text-foreground-muted">{t('optimization.parity.manageLocalAndEnterprise')}</p>
+      </div>
+      <Input name="search" maxLength={100} value={search} onChange={event => setSearch(event.target.value)}
+        className="h-8 min-w-36 grow lg:max-w-72" placeholder={t('skills.skillLibrary.nameOrDescription')}
+        aria-label={t('skills.skillLibrary.nameOrDescription')} />
+      <Input name="category" maxLength={80} placeholder={t('optimization.parity.allCategories')}
+        aria-label={t('optimization.parity.allCategories')} className="h-8 w-32" defaultValue={category}
+        onBlur={event => setCategory(event.target.value.trim())} />
+      <select name="source" value={source} aria-label={t('quality.problems.source')}
+        onChange={event => setSource(event.target.value as typeof source)}
+        className="h-8 rounded-md border border-border bg-background px-2 text-xs">
+        <option value="all">{t('common.all')}</option>
+        <option value="uploaded">{t('skills.skillLibrary.uploaded')}</option>
+        <option value="generated">{t('skills.skillLibrary.generatedByPlatform')}</option>
+      </select>
+      <div className="ml-auto flex flex-wrap items-center gap-3">
+        {page?.total !== undefined && <span className="text-xs text-foreground-muted">{t('dashboard.table.totalRecords', { count: page.total })}</span>}
+        <Button size="sm" type="button" onClick={createSkill}><Plus size={14} aria-hidden />{t('skills.management.create')}</Button>
+      </div>
+    </form>
+    {!result && <p role="status" className="py-12 text-center text-xs text-foreground-muted">{t('skills.skillLibrary.loadingSkills')}</p>}
+    {result && 'error' in result && <RequestError error={result.error} />}
+    {page && <div className="space-y-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-3.5">
+        {entries?.map(skill => <SkillCatalogCard key={skill.name} projectId={projectId} skill={skill} onChanged={() => refresh(value => value + 1)} />)}
+        <button type="button" className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background-secondary px-5 py-8 text-foreground-muted hover:border-primary hover:text-primary" onClick={createSkill}>
+          <span className="flex size-10 items-center justify-center rounded-full border border-dashed border-border text-lg" aria-hidden>+</span>
+          <span className="text-xs font-medium">{t('skills.management.create')}</span>
+          <span className="text-[10px]">{t('optimization.parity.addSkillTile')}</span>
+        </button>
+        {!entries?.length && <p className="col-span-full py-8 text-center text-xs text-foreground-muted">{t('skills.skillLibrary.noMatchingSkills')}</p>}
+      </div>
+      {page.nextCursor && <Button variant="outline" onClick={loadMore} disabled={loading}>{loading ? t('optimization.skillOptimization.loading') : t('optimization.skillOptimization.loadMore')}</Button>}
+      {pageError && <RequestError error={pageError.details} />}
+    </div>}
+
   </>;
 }
+function MethodPickerTile({ icon: Icon, title, description, selected, onSelect }: {
+  icon: typeof FolderUp; title: string; description: string; selected: boolean; onSelect: () => void;
+}) {
+  return <button type="button" aria-pressed={selected} onClick={onSelect}
+    className={cn('group relative flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors',
+      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      selected ? 'border-primary bg-primary-subtle ring-1 ring-primary' : 'border-border bg-card hover:border-foreground-muted')}>
+    <span className="flex w-full items-center justify-between">
+      <span className={cn('grid size-8 place-items-center rounded-md transition-colors', selected ? 'bg-primary text-primary-foreground' : 'bg-primary-subtle text-primary')}>
+        <Icon className="size-4" aria-hidden />
+      </span>
+      {selected && <Check className="size-4 text-primary" aria-hidden />}
+    </span>
+    <span className="text-sm font-semibold text-foreground">{title}</span>
+    <span className="text-xs text-foreground-secondary">{description}</span>
+  </button>;
+}
+
 
 function VersionContents({ projectId, skill, version, reload, versionRemoved }: {
   projectId: string; skill: OptimizationSkill; version: number; reload: () => void; versionRemoved: () => void;
@@ -151,7 +232,11 @@ function VersionContents({ projectId, skill, version, reload, versionRemoved }: 
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-semibold">{t('skills.skillLibrary.versionFiles')}</h2>
-        <Button asChild variant="outline"><Link href={`/skill-opt/${encodeURIComponent(name)}/${version}`}>{t('optimization.skillOptimization.openOptimizationWorkspace')}</Link></Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><Link href={skillEvaluationHref(name, version, false)}>{t('web.nav.skillEvaluation')}</Link></Button>
+          <Button asChild variant="outline"><Link href={'/skill-history?' + new URLSearchParams({ name })}>{t('web.nav.skillHistory')}</Link></Button>
+          <Button asChild variant="outline"><Link href={`/skill-opt/${encodeURIComponent(name)}/${version}`}>{t('optimization.skillOptimization.openOptimizationWorkspace')}</Link></Button>
+        </div>
       </div>
       {summary?.changeLog && <p className="text-sm text-foreground-muted">{summary.changeLog}</p>}
       {!result ? <p role="status" className="text-sm text-foreground-muted">{t('skills.skillLibrary.loadingVersionFiles')}</p> :
@@ -159,7 +244,7 @@ function VersionContents({ projectId, skill, version, reload, versionRemoved }: 
           <div className="space-y-4">
             <SkillVersionActions projectId={projectId} skill={skill} version={version} content={result.value.content}
               onChanged={reload} onVersionCreated={nextVersion => router.push(skillUrl(name, nextVersion))}
-              onSkillRemoved={() => router.replace('/skills')} onVersionRemoved={versionRemoved} />
+              onSkillRemoved={() => router.replace('/config/skills')} onVersionRemoved={versionRemoved} />
             <SkillFilePreview projectId={projectId} name={name} version={version} files={result.value.files} content={result.value.content} />
             <SkillFlowPanel projectId={projectId} name={name} version={version} />
             {skill.canManage && <SkillBenchmarkGeneration projectId={projectId} name={name} version={version} />}
@@ -297,12 +382,12 @@ export function SkillLibraryDetail({ projectId, name, version }: { projectId: st
   const selected = version ?? skill?.activeVersion;
   return <>
     <PageHeader title={name} description={skill?.description}
-      actions={<Button asChild variant="outline"><Link href="/skills">{t('skills.skillLibrary.backToSkillManagement')}</Link></Button>} />
+      actions={<Button asChild variant="outline"><Link href="/config/skills">{t('skills.skillLibrary.backToSkillManagement')}</Link></Button>} />
     {!result && <p role="status" className="text-sm text-foreground-muted">{t('skills.skillLibrary.loadingSkills')}</p>}
     {result && 'error' in result && <RequestError error={result.error} />}
     {skill && selected !== undefined && (
       <div className="space-y-6">
-        <nav aria-label={t('skills.skillLibrary.viewSkillVersions')} className="flex flex-wrap gap-2 text-sm">
+        <nav id="skill-versions" aria-label={t('skills.skillLibrary.viewSkillVersions')} className="flex flex-wrap gap-2 text-sm">
           {skill.versions.map(item => (
             <Link key={item.version} href={skillUrl(name, item.version)} aria-current={item.version === selected ? 'page' : undefined}
               className="rounded-md border border-border px-3 py-1.5 hover:border-primary aria-[current=page]:border-primary aria-[current=page]:text-primary">

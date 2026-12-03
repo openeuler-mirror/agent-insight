@@ -4,6 +4,8 @@ import type { ExecutionArchiveReliability } from '../../observation/execution-ar
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/observation-browser-service';
 import { diagnosisError } from '../diagnosis-input';
+import type { DiagnosisSkillBaseline } from '../diagnosis-service';
+import { collectDiagnosisSkills } from './analyze-trace';
 
 type Faults = ExecutionArchiveReliability['faults'];
 interface EvidenceStep {
@@ -24,7 +26,7 @@ export interface ArchivedDebugEvidence {
   totalSteps: number;
   steps: EvidenceStep[];
   faults: Faults;
-  skill?: { name: string; version: number };
+  skill?: DiagnosisSkillBaseline;
 }
 
 const maxSteps = 200;
@@ -62,17 +64,11 @@ function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
 }
 
 function identifySkill(spans: readonly ObservationSpan[]) {
-  const pinned = new Map<string, { name: string; version: number }>();
-  for (const span of spans) {
-    const { attributes } = span;
-    const name = attributes['skill.name'] ?? attributes.skillName;
-    const raw = attributes['skill.version'] ?? attributes.skillVersion;
-    const version = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : 0;
-    if (typeof name === 'string' && name.length <= 200 && name.trim() && Number.isSafeInteger(version) && version > 0) {
-      pinned.set(JSON.stringify([name, version]), { name, version });
-    }
-  }
-  return pinned.size === 1 ? [...pinned.values()][0] : undefined;
+  const skills = collectDiagnosisSkills(spans);
+  const [first] = skills;
+  if (!first || !skills.every(skill => skill.name === first.name && skill.version === first.version)) return;
+  const digests = [...new Set(skills.flatMap(skill => skill.digest ? [skill.digest] : []))];
+  return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }) };
 }
 
 export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: Faults, projection: ObservationExecutionProjection): ArchivedDebugEvidence {

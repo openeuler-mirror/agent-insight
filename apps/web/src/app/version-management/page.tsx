@@ -1,8 +1,9 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import Link from 'next/link';
 import { VersionManagement } from '@/components/observation/VersionManagement';
-import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
+import { PageContainer } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
+import { VersionWorkspaceTabs } from '@/components/observation/VersionWorkspaceTabs';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -12,15 +13,10 @@ export async function generateMetadata() {
 
 export default async function VersionManagementPage() {
   const { t } = await getServerI18n();
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
-  return <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-    <WorkspaceNavigation active="/version-management" projectId={projectId} />
-    <main className="min-w-0 flex-1">
-      <PageContainer>
-        <PageHeader title={t('web.pages.versionManagement')} description={t('web.pages.manageVersionsHelp')}
-          actions={<Link href="/version-analysis" className="text-sm text-primary hover:underline">{t('web.pages.versionAnalysis')}</Link>} />
-        <VersionManagement projectId={projectId} />
-      </PageContainer>
-    </main>
-  </div>;
+  const projectId = getDeploymentProjectId();
+  return <main className="flex min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={t('web.pages.versionManagement')} />
+    <VersionWorkspaceTabs active="management" />
+    <PageContainer variant="wide"><VersionManagement projectId={projectId} /></PageContainer>
+  </main>;
 }

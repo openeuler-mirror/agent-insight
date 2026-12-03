@@ -87,7 +87,6 @@
       "patch": {
         "operationId": "updateExperimentMetadata",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "普通实验原生支持重命名。停止持续评测仅适用于 EVALUATION_WORKBENCH_MOCK=1 下的工作台模拟实验。",
         "summary": "重命名实验或停止自动跟踪",
         "responses": {
           "200": {
@@ -177,7 +176,7 @@
             }
           }
         },
-        "x-native-scope": "wb-native-exp- 工作台实验支持真实结果查询、重命名、停止 Watch Mode、追加和补扫 Trace 等操作。"
+        "x-native-scope": "普通实验和工作台实验均支持重命名或停止已开启的持续评估。"
       },
       "delete": {
         "operationId": "deleteManagedExperiment",
@@ -420,7 +419,7 @@
             }
           }
         ],
-        "description": "重新发现符合原实验约定的 Trace，已存在的记录复用，运行中返回 409。",
+        "description": "按固定评测集匹配 Trace 输入。已存在的记录复用，运行中或实验无固定评测集时返回 409。",
         "x-native-scope": "普通 Trace 评分实验根据固定评测集的用例输入，从本人归档查找新 Trace。工作台使用其已保存的选择条件。"
       }
     },
@@ -525,7 +524,7 @@
             }
           }
         ],
-        "description": "服务端按固定评测集版本校验 caseId 与 Trace 对应输入。评分从指定版本与 Span 读取实际输出。未传 referenceOutput 时沿用固定评测集参考答案，重放相同选择复用原用例。",
+        "description": "实验有固定评测集时，服务端校验 caseId 和 Trace 的对应输入。无评测集时从指定 Trace 版本固定输入，用 caseId 标识新增用例。评分从指定 Trace 版本与 Span 读取输出。未传 referenceOutput 时沿用固定评测集参考答案或空参考。重放相同选择复用原用例。",
         "x-native-scope": "普通 Trace 评分实验验证固定版本、Case 输入及 Trace 证据，已有结果保留。工作台同样支持向已有 Trace 评分实验追加。"
       }
     },

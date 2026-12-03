@@ -8,7 +8,7 @@ import { createEvaluationWorker } from '../../../../apps/client/src/bootstrap/ev
 import { DeviceRequestError, validateCommand } from '../../../../apps/client/src/communication/evaluation-channel';
 import { openEvaluationSpool } from '../../../../apps/client/src/communication/evaluation-spool';
 import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
-import type { DeviceEvaluationCommand } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import type { DeviceEvaluationCommand, DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const input = {
   runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16),
@@ -85,28 +85,47 @@ test('replays a stored result under a renewed attempt using identical Trace byte
   assert.deepEqual(await spool.pending(), []);
 });
 
-test('rejects a changed command before acknowledgement and uses exact Agent output in the Trace', async () => {
+function nativeTrace(stages = 3) {
+  const root = 'b'.repeat(16);
+  const child = 'c'.repeat(16);
+  const time = { startTimeUnixNano: '1000000', endTimeUnixNano: '2000000' };
+  const unit = { traceId: 'a'.repeat(32), ...time, attributes: [] };
+  return { resourceSpans: [{
+    resource: { attributes: [] },
+    scopeSpans: [{ scope: { name: 'agent-insight.opencode' }, spans: [
+      { ...unit, spanId: root, name: 'invoke_agent build' },
+      { ...unit, spanId: child, parentSpanId: root, name: 'invoke_agent explore' },
+      { ...unit, spanId: 'd'.repeat(16), parentSpanId: child, name: 'read' },
+    ].slice(0, stages) }],
+  }] };
+}
+
+test('rejects a changed command and correlates a native parent/child Trace without altering output', async () => {
   assert.throws(() => validateCommand({ ...command, input: { ...input, prompt: 'mismatch' } }, 'project'), /DEVICE_COMMAND_DIGEST_MISMATCH/);
   assert.throws(() => validateCommand(command, 'foreign-project'), /DEVICE_COMMAND_INVALID/);
   const handler = createEvaluationHandler({
-    key: 'opencode', version: '1.0.0',
-    async run(_context, args) {
+    async execute(args) {
       assert.equal(args.prompt, input.prompt);
-      return { text: ' fixture answer \n', artifacts: [] };
+      return { text: ' fixture answer \n', trace: nativeTrace() };
     },
-  }, { projectId: 'project', clientId: 'device-test' });
+  }, { clientId: 'device-test' });
   const result = await handler(command);
   assert.equal(result.outcome, 'processed');
   if (result.outcome !== 'processed') throw new Error('unexpected failure');
   const trace = result.trace as { resourceSpans: { scopeSpans: { spans: {
-    traceId: string; spanId: string; startTimeUnixNano: string; endTimeUnixNano: string;
+    traceId: string; spanId: string; parentSpanId?: string; name: string; startTimeUnixNano: string;
     attributes: { key: string; value: { stringValue: string } }[];
   }[] }[] }[] };
-  const [span] = trace.resourceSpans[0].scopeSpans[0].spans;
-  assert.equal(span.traceId, input.traceId);
-  assert.equal(span.spanId, input.spanId);
-  assert.ok(BigInt(span.endTimeUnixNano) >= BigInt(span.startTimeUnixNano));
-  assert.equal(span.attributes.find(attribute => attribute.key === 'output')?.value.stringValue, ' fixture answer \n');
+  const [root, child, tool] = trace.resourceSpans[0].scopeSpans[0].spans;
+  assert.ok([root, child, tool].every(span => span.traceId === input.traceId));
+  assert.equal(root.spanId, input.spanId);
+  assert.equal(root.startTimeUnixNano, '1000000');
+  assert.equal(child.parentSpanId, root.spanId);
+  assert.equal(tool.parentSpanId, child.spanId);
+  assert.equal(tool.name, 'read');
+  assert.deepEqual(Object.fromEntries(root.attributes.map(attribute => [attribute.key, attribute.value.stringValue])), {
+    output: ' fixture answer \n', 'evaluation.run_id': input.runId, 'evaluation.case_id': input.caseId, 'device.id': 'device-test',
+  });
 });
 
 test('the local spool lock rejects a second worker and can be acquired again after release', {
@@ -128,13 +147,94 @@ test('the local spool lock rejects a second worker and can be acquired again aft
 test('runs the model pinned in an advanced device command', async () => {
   let selectedModel: string | undefined;
   const handle = createEvaluationHandler({
-    key: 'opencode', version: '1.0.0',
-    async run(_context, args) {
+    async execute(args) {
       selectedModel = args.model;
-      return { text: 'done', artifacts: [] };
+      return { text: 'done', trace: nativeTrace(1) };
     },
-  }, { projectId: 'project', clientId: 'device-test' });
+  }, { clientId: 'device-test' });
   const result = await handle({ ...command, input: { ...input, model: 'local/selected' } });
   assert.equal(result.outcome, 'processed');
   assert.equal(selectedModel, 'local/selected');
+});
+
+test('durably stores a device evaluation result larger than one MiB', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const spool = await openEvaluationSpool(dir, 'fixture');
+  const result = { messageId: command.messageId, attempt: 1, outcome: 'processed' as const, trace: { content: 'x'.repeat(1_100_000) } };
+  await spool.save({ command, result });
+  assert.deepEqual((await spool.pending())[0].result, result);
+});
+
+test('a command interrupted after starting is reported without executing its tools again', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const spool = await openEvaluationSpool(dir, 'fixture');
+  let deliveries = 0;
+  const channel = {
+    async poll() { return deliveries++ === 0 ? [command] : []; },
+    async ack() {},
+    async upload(result: DeviceEvaluationResult) {
+      assert.equal(result.outcome, 'failed');
+      if (result.outcome === 'failed') assert.equal(result.error.code, 'DEVICE_EVALUATION_INTERRUPTED');
+    },
+  };
+  await assert.rejects(createEvaluationWorker(spool, channel, async () => { throw new Error('process stopped'); }).work(), /process stopped/);
+  const restored = await openEvaluationSpool(dir, 'fixture');
+  assert.equal(await createEvaluationWorker(restored, channel, async () => { throw new Error('unexpected repeat'); }).work(), true);
+  assert.deepEqual(await restored.pending(), []);
+});
+
+test('a permanently rejected Trace becomes a terminal device failure', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const spool = await openEvaluationSpool(dir, 'fixture');
+  const results: string[] = [];
+  const worker = createEvaluationWorker(spool, {
+    async poll() { return [command]; },
+    async ack() {},
+    async upload(result) {
+      results.push(result.outcome);
+      if (result.outcome === 'processed') throw new DeviceRequestError(400, 'DEVICE_TRACE_INVALID');
+      assert.equal(result.error.code, 'DEVICE_TRACE_INVALID');
+      assert.deepEqual((await spool.pending())[0].result, result);
+    },
+  }, async () => ({ messageId: command.messageId, attempt: 1, outcome: 'processed', trace: nativeTrace() }));
+  assert.equal(await worker.work(), true);
+  assert.deepEqual(results, ['processed', 'failed']);
+  assert.deepEqual(await spool.pending(), []);
+});
+
+test('reports a Trace whose Span count exceeds the inbox limit before uploading', async () => {
+  const trace = nativeTrace(1);
+  const spans = trace.resourceSpans[0].scopeSpans[0].spans;
+  const root = spans[0];
+  for (let i = 1; i <= 1024; i++) {
+    spans.push({ ...root, spanId: i.toString(16).padStart(16, '0'), parentSpanId: root.spanId });
+  }
+  const handle = createEvaluationHandler({ async execute() { return { text: 'done', trace }; } }, { clientId: 'device-test' });
+  const result = await handle(command);
+  assert.equal(result.outcome, 'failed');
+  if (result.outcome === 'failed') assert.equal(result.error.code, 'DEVICE_EVALUATION_TRACE_TOO_LARGE');
+});
+
+test('does not execute a completed command again after its local record has been removed', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const spool = await openEvaluationSpool(dir, 'fixture');
+  let executions = 0;
+  let completed = false;
+  const worker = createEvaluationWorker(spool, {
+    async poll() { return [command]; },
+    async ack(): Promise<'processed' | 'received'> { return completed ? 'processed' : 'received'; },
+    async upload() { completed = true; },
+  }, async () => {
+    executions++;
+    return { messageId: command.messageId, attempt: command.attempt, outcome: 'processed', trace: nativeTrace() };
+  });
+  assert.equal(await worker.work(), true);
+  assert.deepEqual(await spool.pending(), []);
+  assert.equal(await worker.work(), true);
+  assert.equal(executions, 1);
+  assert.deepEqual(await spool.pending(), []);
 });

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Page } from '../../foundation/common/shared-interfaces/pagination';
-import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceSearchClause } from '../observation-browser-service';
+import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceListStatistics, TraceSearchClause } from '../observation-browser-service';
 import { observationError } from '../observation-errors';
 
 function clauseValue(row: ObservedExecution, column: string) {
@@ -61,7 +61,7 @@ export function matchesSelector(row: ObservedExecution, selector: ExecutionSelec
 export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQuery): boolean {
   const term = q.query?.toLowerCase();
   const timestamp = Date.parse(row.timestamp);
-  if (term && ![row.input, row.taskId, row.executionId, row.traceId].some(text => text?.toLowerCase().includes(term))) return false;
+  if (term && ![row.input, row.output, row.taskId, row.executionId, row.traceId].some(text => text?.toLowerCase().includes(term))) return false;
   return (q.timeFrom === undefined || timestamp >= q.timeFrom) && (q.timeTo === undefined || timestamp < q.timeTo) &&
     (!q.tagIds || q.tagIds.every(id => row.tags?.some(tag => tag.id === id))) &&
     (!q.executionId || row.executionId === q.executionId) && (!q.taskId || row.taskId === q.taskId) &&
@@ -83,11 +83,11 @@ export function compareExecutions(left: ObservedExecution, right: ObservedExecut
 }
 
 export function readObservationPage<T>(
-  context: WorkspaceContext, rows: readonly T[], q: { readonly cursor?: string }, key: (row: T) => string, limit: number,
+  context: WorkspaceContext, rows: readonly T[], q: { readonly cursor?: string; readonly page?: number }, key: (row: T) => string, limit: number,
 ): Page<T> {
-  const { cursor, ...filters } = q;
+  const { cursor, page, ...filters } = q;
   const scope = createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, context.principalId, filters])).digest('base64url');
-  let from = 0;
+  let from = ((page ?? 1) - 1) * limit;
   if (cursor) {
     const invalid = () => observationError('OBSERVATION_CURSOR_INVALID', 'invalid-input', 'The cursor does not match the selected query.');
     const [digest, id, extra] = cursor.split('.');
@@ -100,4 +100,32 @@ export function readObservationPage<T>(
   const last = items.at(-1);
   return from + limit < rows.length && last !== undefined
     ? { items, nextCursor: scope + '.' + Buffer.from(key(last)).toString('base64url') } : { items };
+}
+
+export function summarizeTraceList(rows: readonly ObservedExecution[], includeFilterOptions = false): TraceListStatistics {
+  const choices = (values: (string | undefined)[]) =>
+    [...new Set(values.filter((value): value is string => !!value))].sort().slice(0, 200);
+  const filterOptions = includeFilterOptions ? {
+    frameworks: choices(rows.map(row => row.framework ?? row.platform)),
+    sources: choices(rows.map(row => row.sourceKind)),
+    agents: choices(rows.map(row => row.agentName)),
+    users: choices(rows.map(row => row.traceUser)),
+  } : undefined;
+  let failedCount = 0;
+  let latencyMs = 0;
+  let tools = 0;
+  let failures = 0;
+  for (const row of rows) {
+    if (row.traceStatus === 'failed') failedCount += 1;
+    latencyMs += row.latencyMs ?? 0;
+    tools += row.toolCallCount ?? 0;
+    failures += row.toolCallErrorCount ?? 0;
+  }
+  return {
+    total: rows.length,
+    ...(filterOptions && { filterOptions }),
+    failedCount,
+    avgLatencyMs: rows.length ? latencyMs / rows.length : 0,
+    toolErrorRate: tools ? Math.round(failures * 1000 / tools) / 10 : 0,
+  };
 }

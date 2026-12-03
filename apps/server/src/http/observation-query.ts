@@ -65,13 +65,18 @@ export function parseObservedExecutionQuery(params: URLSearchParams): ObservedEx
   const timeFrom = readDate(params.get('timeFrom'));
   const timeTo = readDate(params.get('timeTo'));
   const limit = Number(params.get('limit') ?? '50');
+  const pageText = params.get('page');
+  const page = pageText === null ? undefined : Number(pageText);
+  if (page !== undefined && (!/^[1-9]\d*$/.test(pageText!) || !Number.isSafeInteger(page * limit) || text.cursor)) {
+    throw observationQueryInvalid();
+  }
   const ok = readOption(params.get('ok'), ['true', 'false']);
   if (Object.values(text).some(value => value === '') || [text.executionId, text.taskId, text.traceId].filter(Boolean).length > 1 ||
       (timeFrom !== undefined && timeTo !== undefined && timeFrom >= timeTo) || !Number.isInteger(limit) || limit < 1 || limit > 200) {
     throw observationQueryInvalid();
   }
   return {
-    ...text, timeFrom, timeTo, limit,
+    ...text, timeFrom, timeTo, limit, page,
     tagIds: params.get('tagIds')?.split(',').filter(Boolean),
     scope: readOption(params.get('scope'), ['main', 'subagent', 'all']),
     ownership: readOption(params.get('ownership'), ['user', 'system']),

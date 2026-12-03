@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { lockEvaluationSpool } from './evaluation-spool-lock';
 
 const filename = /^[A-Za-z0-9_-]{1,128}\.json$/;
-const maximumRecordBytes = 1024 * 1024;
+const defaultMaximumRecordBytes = 1024 * 1024;
 
 async function privateDirectory(directory: string) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -14,7 +14,9 @@ async function privateDirectory(directory: string) {
   }
 }
 
-export async function openDeviceSpool<StoredRecord extends { readonly command: { readonly messageId: string } }>(root: string, scope: string) {
+export async function openDeviceSpool<StoredRecord extends { readonly command: { readonly messageId: string } }>(
+  root: string, scope: string, maximumRecordBytes = defaultMaximumRecordBytes,
+) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(scope)) throw new Error('DEVICE_CLIENT_STATE_SCOPE_INVALID');
   const base = resolve(root);
   await privateDirectory(base);

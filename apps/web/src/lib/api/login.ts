@@ -1,4 +1,5 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
+import { allowsHttpLoopbackAccount, readLoginMode } from './account-transport';
 import { requestResponse } from './json-request';
 import type { Translate } from '../../i18n/messages';
 import { ApiRequestError, errorMessage } from './observation';
@@ -7,6 +8,7 @@ export type LoginMode = 'project' | 'standalone' | 'organization' | 'idaas_oauth
 type LoginState = 'authenticated' | 'password_setup';
 const returnDefault = '/trace';
 const origin = 'https://agent-insight.invalid';
+const passwordLoginPath = '/v1/auth/apikey';
 
 function safeIdentifier(value: string | null): value is string {
   return !!value && /^[a-z0-9_-]{1,80}$/i.test(value);
@@ -79,9 +81,14 @@ function unreadable() {
   return createUiError("web.errors.login.apiResponseError", "WEB_API_RESPONSE_ERROR");
 }
 
-export function createLoginClient(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol) {
+export function createLoginClient(
+  transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname,
+) {
   async function login(path: string, signal?: AbortSignal, init?: RequestInit): Promise<LoginState> {
-    if (protocol !== 'https:') throw createUiError("web.errors.login.httpsRequired", "WEB_HTTPS_REQUIRED");
+    if (protocol !== 'https:' &&
+        (path !== passwordLoginPath || !await allowsHttpLoopbackAccount(transport, protocol, hostname, signal))) {
+      throw createUiError("web.errors.login.httpsRequired", "WEB_HTTPS_REQUIRED");
+    }
     try {
       const response = await requestResponse(transport, path, signal, init);
       const data = await response.json().catch(() => undefined);
@@ -94,8 +101,7 @@ export function createLoginClient(transport: typeof fetch = fetch, protocol = gl
 
   return {
     async mode(signal?: AbortSignal): Promise<LoginMode> {
-      const response = await requestResponse(transport, '/v1/auth/login-mode', signal);
-      const data = await response.json().catch(() => undefined);
+      const data = await readLoginMode(transport, signal);
       if (data?.mode !== 'project' && data?.mode !== 'standalone' && data?.mode !== 'organization' && data?.mode !== 'idaas_oauth') throw unreadable();
       return data.mode;
     },
@@ -105,7 +111,7 @@ export function createLoginClient(transport: typeof fetch = fetch, protocol = gl
       });
     },
     password(username: string, password: string, signal?: AbortSignal) {
-      return login('/v1/auth/apikey', signal, {
+      return login(passwordLoginPath, signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }),
       });
     },

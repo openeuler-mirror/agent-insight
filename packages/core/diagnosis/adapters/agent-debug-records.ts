@@ -6,7 +6,7 @@ import { defineStatement as statement } from '../../foundation/storage/statement
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { diagnosisError } from '../diagnosis-input';
 
-export type NativeDebugKind = 'debug' | 'skills' | 'workbench';
+export type NativeDebugKind = 'debug' | 'skills' | 'workbench' | 'case-diagnosis';
 type Status = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 type DocumentKind = 'match' | 'imported' | 'history';
 interface Scope { projectId: string; workspaceId: string; ownerId: string; kind: NativeDebugKind | DocumentKind }
@@ -40,6 +40,7 @@ interface DocumentRow { record_id: string; subject_id: string; payload_json: str
 interface OperationRow { record_id: string; fingerprint: string }
 
 const owned = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND kind=$4';
+export const caseDiagnosisJobPrefix = 'case-diagnosis-run-';
 const scope = (context: WorkspaceContext, kind: Scope['kind']): Scope => ({
   projectId: context.projectId, workspaceId: context.workspaceId, ownerId: context.principalId, kind,
 });
@@ -48,6 +49,9 @@ const keyed = (s: Key) => [...scopeValues(s), s.id];
 const opFields = (s: Operation) => [...scopeValues(s), s.key];
 const selectJob = 'SELECT * FROM diagnosis_native_jobs WHERE ' + owned + ' AND job_id=$5';
 const getJob = statement<'read', Key, JobRow>('read', 'native-debug.job', selectJob, keyed);
+const listJobs = statement<'read', Key, Pick<JobRow, 'job_id' | 'status' | 'created_at'>>('read', 'native-debug.list-subject-jobs',
+  'SELECT job_id,status,created_at FROM diagnosis_native_jobs WHERE ' + owned +
+  ' AND subject_id=$5 ORDER BY created_at DESC,job_id DESC LIMIT 10', keyed);
 const getHead = statement<'read', Key, { job_id: string | null }>('read', 'native-debug.read-head',
   'SELECT job_id FROM diagnosis_native_heads WHERE ' + owned + ' AND subject_id=$5', keyed);
 const lockHead = statement<'lock', Key, { job_id: string | null }>('lock', 'native-debug.lock-head',
@@ -80,8 +84,13 @@ const extendJob = statement<'write', Key & { token: string; leaseMs: number }, n
   "UPDATE diagnosis_native_jobs SET lease_until=clock_timestamp()+($7::integer*interval '1 millisecond') WHERE " +
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
   s => [...keyed(s), s.token, s.leaseMs]);
+const updateJobProgress = statement<'write', Key & { token: string; progress: unknown }, never>('write', 'native-debug.progress',
+  'UPDATE diagnosis_native_jobs SET result_json=$7 WHERE ' +
+  owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
+  s => [...keyed(s), s.token, JSON.stringify(s.progress)]);
 const settleJob = statement<'write', Key & { token: string; status: Status; result?: unknown; error?: ApiError }, never>('write', 'native-debug.settle',
-  'UPDATE diagnosis_native_jobs SET status=$7,result_json=$8,error_json=$9,finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE ' +
+  "UPDATE diagnosis_native_jobs SET status=$7,result_json=COALESCE($8, CASE WHEN kind='case-diagnosis' THEN result_json END)," +
+  'error_json=$9,finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE ' +
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
   s => [...keyed(s), s.token, s.status, s.result === undefined ? null : JSON.stringify(s.result), s.error ? JSON.stringify(s.error) : null]);
 const cancelJob = statement<'write', Key, never>('write', 'native-debug.cancel',
@@ -140,6 +149,9 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
     return head?.job_id ? readOne(db, { ...ownedKey, id: head.job_id }) : undefined;
   });
   const runJob = operations.snapshot('job', (db, context, kind: NativeDebugKind, id: string) => readOne(db, { ...scope(context, kind), id }));
+  const runList = operations.snapshot('list-subject-jobs', async (db, context, kind: NativeDebugKind, id: string) =>
+    (await db.query(listJobs, { ...scope(context, kind), id })).map(row =>
+      ({ id: row.job_id, status: row.status, createdAt: iso(row.created_at)! })));
   const runPreviouslySubmitted = operations.snapshot('previously-submitted', async (db, context, kind: NativeDebugKind, key: string, digest: string) => {
     const ownedKey = scope(context, kind);
     const id = await replay(db, { ...ownedKey, key, digest });
@@ -151,7 +163,7 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
     const prior = await reserve(db, op, id);
     if (prior) return (await readOne(db, { ...ownedKey, id: prior }))!;
     const subjectId = data.subjectId ?? id;
-    if (data.subjectId) {
+    if (data.subjectId && kind !== 'case-diagnosis') {
       const headKey = { ...ownedKey, id: subjectId };
       await db.execute(reserveHead, headKey);
       const [head] = await db.lockRows(lockHead, headKey, 'exclusive');
@@ -181,6 +193,8 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
   });
   const runRenew = operations.transaction('renew', async (db, context, job: StoredNativeDebugJob, leaseMs: number) => (await db.execute(extendJob,
     { ...scope(context, job.kind), id: job.id, token: job.leaseToken!, leaseMs })).affectedRows > 0);
+  const runProgress = operations.transaction('progress', async (db, context, job: StoredNativeDebugJob, progress: unknown) =>
+    (await db.execute(updateJobProgress, { ...scope(context, job.kind), id: job.id, token: job.leaseToken!, progress })).affectedRows > 0);
   const runSettle = operations.transaction('settle', async (
     db, context, job: StoredNativeDebugJob, error: ApiError | undefined, result: unknown,
   ) => (await db.execute(settleJob, {
@@ -226,11 +240,14 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
     job(context: WorkspaceContext, kind: NativeDebugKind, id: string) {
       return runJob(context, kind, id);
     },
+    list(context: WorkspaceContext, kind: NativeDebugKind, subjectId: string) {
+      return runList(context, kind, subjectId);
+    },
     async previouslySubmitted(context: WorkspaceContext, kind: NativeDebugKind, key: string, digest: string) {
       return runPreviouslySubmitted(context, kind, key, digest);
     },
     async submit(context: WorkspaceContext, kind: NativeDebugKind, data: Submission) {
-      const id = 'diagnostic-job-' + randomUUID();
+      const id = (kind === 'case-diagnosis' ? caseDiagnosisJobPrefix : 'diagnostic-job-') + randomUUID();
       return runSubmit(context, kind, id, data);
     },
     async clearReport(context: WorkspaceContext, subjectId: string) {
@@ -241,6 +258,9 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
     },
     async renew(context: WorkspaceContext, job: StoredNativeDebugJob, leaseMs: number) {
       return runRenew(context, job, leaseMs);
+    },
+    progress(context: WorkspaceContext, job: StoredNativeDebugJob, progress: unknown) {
+      return runProgress(context, job, progress);
     },
     async settle(context: WorkspaceContext, job: StoredNativeDebugJob, result: unknown, error?: ApiError) {
       return runSettle(context, job, error, result);

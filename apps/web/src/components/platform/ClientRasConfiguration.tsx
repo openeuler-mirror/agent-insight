@@ -2,7 +2,7 @@
 
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
@@ -19,6 +19,30 @@ const stateLabels = (t: Translate): Record<string, string> => ({
   write_failed: t('platform.clientRasConfiguration.writeFailed'), load_failed: t('platform.clientRasConfiguration.loadFailed'), version_mismatch: t('platform.clientRasConfiguration.versionMismatch'),
 });
 
+const deliverySteps = ['saved', 'sync_notified', 'pulling', 'written', 'ras_loaded'] as const;
+const failedSteps: Record<string, number> = {
+  notify_failed: 1, pull_failed: 2, write_failed: 3, load_failed: 4, version_mismatch: 4,
+};
+
+function DeliveryProgress({ platform, delivery }: { platform: string; delivery: RasConfigView['delivery'] }) {
+  const { t } = useI18n();
+  const labels = stateLabels(t);
+  const failed = failedSteps[delivery.status];
+  const current = failed ?? (delivery.status === 'sync_pending' ? 0 : deliverySteps.findIndex(step => step === delivery.status));
+  return <section className="space-y-2 rounded-[10px] border border-border p-3">
+    <h3 className="text-sm font-semibold">{t('platform.clientRasConfiguration.syncStatus')} <span className="font-normal text-foreground-muted">· {platform}</span></h3>
+    <ol className="flex flex-wrap gap-1.5">
+      {deliverySteps.map((step, index) => <li key={step} aria-current={current === index ? 'step' : undefined}
+        className={`rounded-lg border px-2.5 py-1.5 text-xs ${current === index && failed !== undefined
+          ? 'border-error-border bg-error-subtle text-error'
+          : index <= current ? 'border-primary-border bg-primary-subtle text-primary' : 'border-border text-foreground-muted'}`}>
+        {labels[step]}
+      </li>)}
+    </ol>
+    {delivery.error && <p role="status" className="break-words text-xs text-error">{delivery.error.code} · {delivery.error.message}</p>}
+  </section>;
+}
+
 function FieldInput({ field, value, change }: { field: RasField; value: RasValue; change: (value: RasValue) => void }) {
   const { t } = useI18n();
   if (field.type === 'boolean') return <input type="checkbox" checked={value === true} onChange={event => change(event.target.checked)} />;
@@ -34,7 +58,11 @@ function FieldInput({ field, value, change }: { field: RasField; value: RasValue
     step={field.type === 'number' ? 'any' : undefined} onChange={event => change(event.target.value)} />;
 }
 
-function ConfigEditor({ clientId, platform }: { clientId: string; platform: string }) {
+function ConfigEditor({ clientId, platform, remember }: {
+  clientId: string;
+  platform: string;
+  remember: (view: RasConfigView) => void;
+}) {
   const { t, locale } = useI18n();
   const [schema, setSchema] = useState<RasConfigSchema>();
   const [view, setView] = useState<RasConfigView>();
@@ -53,12 +81,13 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
         if (request.signal.aborted) return;
         setSchema(nextSchema);
         setView(nextView);
+        remember(nextView);
         setDraft(rasDraft(nextSchema, nextView.effectiveConfig));
       },
       failure => { if (!request.signal.aborted) setError(failure); },
     );
     return () => request.abort();
-  }, [clientId, platform, reload]);
+  }, [clientId, platform, reload, remember]);
 
   const deliveryStatus = view?.delivery.status;
   const revision = view?.revision;
@@ -74,6 +103,7 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
           setError(new Error(t('platform.clientRasConfiguration.thisConfigurationChangedReloadItAndTryAgain')));
           return;
         }
+        remember(updated);
         setView(previous => previous?.revision === updated.revision ? { ...previous, delivery: updated.delivery } : previous);
         timer = setTimeout(refresh, 3000);
       } catch (failure) {
@@ -82,9 +112,11 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
     }
     timer = setTimeout(refresh, 3000);
     return () => { request.abort(); clearTimeout(timer); };
-  }, [busy, clientId, platform, deliveryStatus, revision]);
+  }, [busy, clientId, platform, deliveryStatus, revision, remember, t]);
 
   const changes = schema ? buildRasOverride(schema, draft) : undefined;
+  const current = schema && view && buildRasOverride(schema, rasDraft(schema, view.effectiveConfig));
+  const dirty = current && changes && (changes.errors.length > 0 || JSON.stringify(current.diff) !== JSON.stringify(changes.diff));
   const invalidFields = new Map(changes?.errors.map(item => [item.key, item.message]));
 
   function fieldLabel(field: RasField) {
@@ -111,6 +143,7 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
         : result.status === 'sync_pending' ? '' : stateLabels(t)[result.status] ?? result.status);
       const next = await api.read(clientId, platform);
       setView(next);
+      remember(next);
       setDraft(rasDraft(schema, next.effectiveConfig));
     } catch (failure) {
       setError(failure);
@@ -133,7 +166,10 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
             <div className="flex gap-2"><dt>{t('platform.clientRasConfiguration.configurationVersion')}</dt><dd>{schema.configVersion}{' ' + t('platform.clientRasConfiguration.revision') + ' '}{view.revision}</dd></div>
             <div className="flex gap-2"><dt>{t('platform.clientRasConfiguration.syncStatus')}</dt><dd>{stateLabels(t)[view.delivery.status] ?? view.delivery.status}</dd></div>
           </dl>
-          {view.delivery.error && <p role="status" className="break-words text-sm text-error">{view.delivery.error.code} · {view.delivery.error.message}</p>}
+          <div className="rounded-[10px] border border-border bg-background-secondary px-3 py-2.5 text-sm">
+            {t('platform.clientRasConfiguration.configurationSource', { platform })}
+            {dirty && <span className="ml-2 text-xs text-primary">· {t('platform.clientRasConfiguration.unsavedChanges')}</span>}
+          </div>
           <fieldset disabled={busy} className="space-y-4">
             <legend className="sr-only">{t('platform.clientRasConfiguration.rasConfigurationFields')}</legend>
             {schema.sections.map(section => (
@@ -153,7 +189,8 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
               </section>
             ))}
           </fieldset>
-          <div className="flex flex-wrap gap-2">
+          <DeliveryProgress platform={platform} delivery={view.delivery} />
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
             <Button type="button" disabled={busy || invalidFields.size > 0} onClick={() => void mutate('save')}>{t('platform.clientRasConfiguration.saveOnly')}</Button>
             <Button type="button" disabled={busy || invalidFields.size > 0} onClick={() => void mutate('publish')}>{t('platform.clientRasConfiguration.saveAndSync')}</Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => void mutate('sync')}>{t('platform.clientRasConfiguration.syncSavedConfiguration')}</Button>
@@ -169,9 +206,29 @@ function ConfigEditor({ clientId, platform }: { clientId: string; platform: stri
 
 export function ClientRasConfiguration({ device, close }: { device: PlatformClient; close: () => void }) {
   const { t } = useI18n();
-  const platforms = device.platforms.length === 0 ? ['opencode'] :
-    [...new Set(device.platforms.map(item => item.id).filter(id => supported.has(id)))];
+  const platformIds = device.platforms.length === 0 ? 'opencode' :
+    [...new Set(device.platforms.map(item => item.id).filter(id => supported.has(id)))].join(',');
+  const platforms = platformIds ? platformIds.split(',') : [];
   const [platform, setPlatform] = useState(platforms[0] ?? '');
+  const [summaries, setSummaries] = useState<Record<string, RasConfigView>>({});
+  const remember = useCallback((view: RasConfigView) => {
+    setSummaries(old => ({ ...old, [view.platform]: view }));
+  }, []);
+
+  useEffect(() => {
+    if (!platformIds) return;
+    const controller = new AbortController();
+    for (const name of platformIds.split(',')) {
+      if (name === platform) continue;
+      void api.read(device.id, name, controller.signal).then(view => {
+        if (!controller.signal.aborted) {
+          setSummaries(old => old[name] ? old : { ...old, [name]: view });
+        }
+      }, () => {});
+    }
+    return () => controller.abort();
+  }, [device.id, platformIds, platform]);
+
   return (
     <section className="space-y-3 rounded-md border border-border p-4" aria-label={t('platform.clientRasConfiguration.clientRasConfiguration')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -180,11 +237,25 @@ export function ClientRasConfiguration({ device, close }: { device: PlatformClie
       </div>
       {platform ? (
         <>
-          <label className="flex items-center gap-3 text-sm">{t('nav.filterPlatform')}<select value={platform} className="h-9 rounded-md border border-border bg-background px-2" onChange={event => setPlatform(event.target.value)}>
-              {platforms.map(item => <option key={item} value={item}>{item}</option>)}
-            </select>
-          </label>
-          <ConfigEditor key={platform} clientId={device.id} platform={platform} />
+          <div className="flex flex-wrap gap-2 border-b border-border pb-3" aria-label={t('nav.filterPlatform')}>
+            {platforms.map(item => {
+              const summary = summaries[item];
+              const count = summary && Object.values(summary.fieldSources).filter(source => source === 'client_override').length;
+              return <button type="button" key={item} aria-pressed={platform === item} onClick={() => setPlatform(item)}
+                className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-border px-2.5 py-1.5 text-xs hover:bg-background-secondary aria-pressed:border-primary aria-pressed:bg-primary-subtle">
+                <span className="font-semibold">{item}</span>
+                {summary && <>
+                  <span className="rounded-full border border-border px-2 py-0.5">{count
+                    ? t('platform.clientRasConfiguration.overriddenFields', { count })
+                    : t('platform.clientRasConfiguration.noOverrides')}</span>
+                  <span className="rounded-full border border-border px-2 py-0.5">
+                    {stateLabels(t)[summary.delivery.status] ?? summary.delivery.status}
+                  </span>
+                </>}
+              </button>;
+            })}
+          </div>
+          <ConfigEditor key={platform} clientId={device.id} platform={platform} remember={remember} />
         </>
       ) : <p className="text-sm text-foreground-muted">{t('platform.clientRasConfiguration.thisClientDidNotReportAFrameworkThat')}</p>}
     </section>

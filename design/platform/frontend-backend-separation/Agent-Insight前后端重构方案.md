@@ -43,7 +43,7 @@ flowchart TB
     API --> OPT
     API -->|"设备领取、确认、回传结果"| INFRA
     API --> AUTH
-    EVAL --> ENTRY["评测调度接口 EvaluationScheduler"]
+    EVAL --> ENTRY["评测作业接口 EvaluationRequestService"]
     ENTRY -->|"首期实现"| SCHED["本地执行与评测调度"]
     SCHED -->|"需要在指定设备执行"| INFRA
     DIAG --> AGENT
@@ -100,7 +100,7 @@ flowchart TB
 | 界面语言 | 登录页和主导航共用语言切换。前端 i18n 从 `apps/web/src/i18n/` 下的中英文 JSON 读取文案，并在浏览器中保留选择。词典随前端构建发布。 |
 | UT 与 ST | 单元测试放在 `test/UT/<模块>/`。系统测试直接放在 `test/ST/`，每个用例验证一条完整流程，例如采集器上报 Trace 后用户能在页面查到。Benchmark 发布的 Case 随业务资产交付。 |
 | foundation 的依赖 | 业务模块按需引用 foundation；其子模块内部单向依赖。客户端按需引用 device-protocol 的共享代码，交付时核对依赖。 |
-| 谁启动评测 | 启动实验由 Controller 调用 ExperimentService.start；直接提交评测作业则调用 EvaluationScheduler.submit。服务启动时由 `composition.ts` 注入本地评测实现，评测模块负责执行、记录进度和返回结果。 |
+| 谁启动评测 | 启动实验由 Controller 调用 ExperimentService.start；直接提交评测作业则调用 EvaluationRequestService.submit。服务启动时装配对应 worker，评测模块负责执行、记录进度和返回结果。 |
 
 ### 2.4 设备管理员怎样使用本机 CLI
 
@@ -167,7 +167,7 @@ agent-insight/
 │       │       ├── list-traces.ts
 │       │       └── freeze-trace.ts
 │       ├── evaluation/
-│       │   ├── evaluation-service.ts  # ExperimentService、EvaluationScheduler；扩展接口 Evaluator、Benchmark
+│       │   ├── evaluation-service.ts  # 评测器及注册契约，实验和作业另有各自服务契约
 │       │   ├── application/
 │       │   │   ├── evaluation-jobs.ts
 │       │   │   ├── run-evaluation.ts       # 按 Case 执行与评分，更新评测作业进度
@@ -382,7 +382,7 @@ sequenceDiagram
 | 模块 | 其他模块可以调用什么 | 谁来提供具体实现 |
 | --- | --- | --- |
 | E0 观测 | `TraceService`：登记已保存的上报批次、查询 Trace、取得指定版本的数据引用。 | 框架接入方实现 `ObservationAdapter`，将来源数据转成标准 Span；数据处理扩展实现 `ObservationProcessor`。 |
-| E1 评测 | `ExperimentService`：创建实验、启动运行、读取报告。`EvaluationScheduler`：提交、查询、取消评测作业及读取结果。前者管理实验，后者也服务于直接提交作业的调用方。 | 评估器作者实现 `Evaluator.evaluate()`；Benchmark 接入方提供测试任务定义及所需适配。标准评测集可以直接登记数据文件。 |
+| E1 评测 | `ExperimentService`：创建实验、启动运行、读取报告。`EvaluationRequestService`：提交、查询、取消评测作业及读取结果。独立调度接口后续按实际扩展需求评审。 | 评估器作者实现 `Evaluator.evaluate()`；Benchmark 接入方提供测试任务定义及所需适配。标准评测集可以直接登记数据文件。 |
 | E2 诊断 | `DiagnosisService`：发起诊断、查询状态和报告。 | 分析器作者实现 `DiagnosisAnalyzer.analyze()`，分析指定数据并返回发现。 |
 | E3 优化 | `OptimizationService`：生成候选、发起复测。 | 候选生成由优化模块内部实现；复测调用 E1。 |
 | E4 设备命令 | `DeviceCommandService`：登记待发命令、查询收件或处理状态。 | 平台实现命令服务；`DeviceTransport` 约定领取、确认、上报，设备处理函数实现 `MessageHandler.handle()`。 |
@@ -405,6 +405,10 @@ SDK 草案中的四个方法名建议改得更明确：`report()` → `getReport
 | 本机临时数据 | 解析缓存可放在各实例内存中。设备连接由建立它的进程持有，设备命令及回执另存到共享存储。 | B 缓存未命中时从原始数据重算。设备连在 A 时，B 发起的推送须到达 A。A 退出后，设备重连后，平台补投未确认命令，客户端按命令编号识别重复投递。 |
 
 首期评测可以直接在平台进程内执行，同样在返回“已受理”前保存任务。以后采用独立执行进程时，继续按同一任务编号领取、查询和写回。（见数据库专项《Agent-Insight 数据库切换与表结构设计方案》）
+
+普通实验按固定用例顺序执行。每完成一个用例，在同一事务保存该用例的全部结果并增加已完成用例数，写入时核对领取编号、有效期和用例位置。接管方从尚未完成的用例继续。取消或失败后保留已保存的用例结果。事务库升级调整结果字段的状态约束，草稿和排队状态仍无结果，完成和失败状态仍要求保存结果。升级保留已有实验记录。
+
+普通实验的持续评估沿用创建、启动和报告接口，可从空用例列表启动，也可先评估用户选中的已有 Trace。事务库按项目、工作区、所有者和实验保存监听启用时间、分页位置、下次扫描时间和领取有效期。后台只扫描该所有者已索引的 Trace，对启动后所选主 Agent 成功完成的 Trace 固定其版本与输出 Span 后评分。以实验和 Trace ID 去重，在同一事务更新实验用例、结果和完成数。停止监听沿用实验设置接口，持久停用监听并撤回领取资格，进行中的结果在写回时会再次检查。新增监听表保留普通实验原有的数据和接口。
 
 ## 4. 扩展接入
 
@@ -731,6 +735,14 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 页面 API 按业务模块命名。项目入口形如 `/v1/projects/{projectId}/evaluation/jobs`；采集器和设备同样使用新版路径。采集器配置项目的上报 URL，发送 OTLP 数据；登录回调归 /v1/auth。九组核心工作流的参数表、输出和流程图、旧能力映射及源码统一见[REST 接口评审总表](目标REST接口总表与存量行为覆盖.md)。模块调用与扩展类型见[TypeScript 契约稿](Agent-Insight平台SDK.d.ts)。
 
+首版部署固定使用 `default`。REST 保留项目路径段，前端和客户端自动使用该值。账号、数据和凭据在服务端仍按项目与身份校验。独立账号可在客户端安装页生成个人上报 Key，安装脚本将 Key 写入本机配置。服务端校验其账号状态及凭据修订版本，接收 OTLP 上报后按账号归属记录。旧部署在事务库、分析库和归档副本上一起迁移范围，完成历史数据和归档读回后再切换。
+
+#### Agent 评测版本
+
+Agent 概览的「评测版本」由评测模块提供。首次读取显示初始版本。登记外部版本号（选填）和变更说明后，平台为该项目、登录身份和 Agent 追加一个版本。历史版本可以逐个读回。使用设备执行普通实验时，可固定所选 Agent 的版本标识、修订号和摘要。实验服务核对三个字段和所选 Agent，设备继续使用实际安装的 Agent。
+
+版本使用已有事务存储。各平台实例对同一 Agent 的登记按该 Agent 的记录加锁。相同幂等键和内容会返回原版本，复用幂等键登记不同内容会返回冲突。[Agent 评测版本 REST 契约](../../../apps/server/rest-interfaces/agent-evaluation-versions.openapi.json)
+
 ### 6.2 重试、收件确认与任务状态
 
 <details><summary>展开接口约定与调用示例</summary>
@@ -802,7 +814,7 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 
 普通实验的评论和人工分按项目、工作区、所有者及实验保存，人工分作为结果附加信息读取。自定义评估器采用目录版本处理并发写入，发布版本关联不可变 Skill 文件。评测配置保存手工要点和上传原文。重新解析通过持久化作业调用已配置的模型，实例退出后可由其他实例接管。路由补齐保留逐条结果和失败编号。Trace 回流先按幂等键保存选定版本和拟写入内容，再通过评测集版本接口保存用例。两个步骤中断后可以按原请求续做。
 
-普通实验可以按原来保存的评测集版本、Trace 和评估器复测。新实验及运行保留独立编号。用例规则诊断保存指定版本的 Trace 快照及所选评分。
+普通实验可以按原来保存的评测集版本、Trace 和评估器复测。新实验及运行保留独立编号。提交用例诊断时保存确认的输入输出、Trace 证据版本、评分和人工修订。诊断页面可以在任务执行时查询评测证据、Trace 或 Benchmark 产物检查及报告生成的实际进度。页面选中和已记录 Skill 版本有明确关联的发现后，可使用该版本及所填约束生成候选草案。
 
 已有 Trace 的批量评测保存选定版本、参考答案及运行回执。执行方领取任务并按注册版本调用结果评估器，另一实例可在租约过期后继续处理。依赖参考答案的评估器缺少答案时记录用例错误。零分仍表示评分过程正常完成。数据集下发执行属于另外的评测流程。
 
@@ -862,15 +874,47 @@ Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产�
 
 #### 实验执行与评分
 
-- 创建实验时核对评测集版本、摘要和评估器版本。使用已有 Trace 时，为用例选定 Trace 的版本和包含输出的 Span，并保存快照引用及输出。执行后评分使用平台登记的运行时和固定的用例输入。评估器读取固定的参考答案。
+- 创建实验时核对评测集版本、摘要和评估器版本。使用已有 Trace 时，为用例选定 Trace 的版本和包含输出的 Span，并保存快照引用及输出。可以按 Trace 输入批量导入参考答案和缺少的 Tool/Skill 目录。已有标注及目录继续使用。本次导入的目录由评测后端读取指定的来源评测集版本，随用例保存并传给评估器。执行后评分使用平台登记的运行时和固定的用例输入。
 - 启动请求在事务库登记一次运行。平台实例领取带有效期的执行权，执行期间续期。失效实例无法写回。取消使当前租约失效，后台检测后中止执行。首轮在同一事务发布整份评分，实例退出时接管方从头执行该运行。
 - 页面通过实验列表、创建、启动、取消和报告接口访问。验收同时覆盖复用已有 Trace、用 OpenCode 执行后评分、重复启动、跨实例读回和跨项目拒绝。
-- 当前实验报告提供每个用例与评估器的得分或未评分原因。OpenCode 执行端禁用工具。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)
+- 当前实验报告提供每个用例与评估器的得分或未评分原因。平台内置的纯文本 OpenCode 运行时禁用工具。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation.openapi.json)
 
 #### 设备执行与 Trace 归档
 
-实验按运行和用例生成稳定的命令编号及 Trace ID。设备使用独立凭据领取命令，持久保存后确认收件，再运行 OpenCode。设备保存包含实际起止时间和回答的 OTLP Span，并通过设备入口回传。平台核对命令编号、投递次数和 Trace 标识，受理归档后保存结果引用。评测模块等到指定回执索引完成，再从该回执的原始批次取输出评分。同一 Trace 新增的其他上报不会改变已选定的评分输入。报告从用例结果链接到 Trace 详情。
+普通实验的设备客户端通过现有命令路径建立 WebSocket，沿用设备专用 Bearer。设备空闲时发送一次 `READY` 表示可接收一个任务，平台从共享队列取得投递租约后发送包含完整命令的 `COMMAND`。设备持久化命令后调用既有 REST 确认接口，完成后调用结果回传接口。重新连接后再次声明就绪，平台可以在未确认租约到期后以原命令编号和新投递次数重发。设备按命令编号和负载摘要恢复已保存结果，并用服务端终态阻止已完成命令再次执行。
+
+实例批量读取本机就绪连接对应的可投递设备编号。队列通过现有索引筛选已提交且租约已到期的命令，随后沿用原子领取和确认。验收验证 A 实例入队、B 实例推送，设备断线连到 A 后重获同一命令，旧尝试不能确认，重复命令只执行一次。旧版 REST 领取可供已有客户端和一次性执行使用。
+
+普通设备实验由注册设备在配置的本地工作目录发起新 OpenCode 会话。会话沿用本地配置的模型、Agent、Skill、MCP 和工具权限。现有 OpenCode 采集器收集模型、工具及子 Agent 事件，设备复用采集器的编码将完整 OTLP Trace 通过现有任务回执提交。设备适配用例命令指定的 Trace 和根 Span 标识，保留其余 Span 的父子关系。
+
+评测模块校验归属、投递次数、唯一根、Span 标识和父子关系，随后复用观测归档与既有用例证据读回。仍可受理此前设备提交的单 Span 回执。验收覆盖真实工具及子 Agent、跨实例读回、现有回执重放以及不属于该命令或断开的 Trace。
+
+实验按运行和用例生成稳定的命令编号及 Trace ID。设备使用独立凭据领取命令，持久保存后确认收件，再运行 OpenCode。设备保存包含起止时间和回答的根 Span，以及实际采集到的子 Agent、工具与模型 Span，再通过设备入口回传。平台核对命令编号、投递次数和 Trace 标识，受理归档后保存结果引用。评测模块等到指定回执索引完成，再从该回执的原始批次取输出评分。同一 Trace 新增的其他上报不会改变已选定的评分输入。报告从用例结果链接到 Trace 详情。
 
 设备使用本地记录恢复已确认但未回传结果的命令。重放同一结果复用原归档回执。当前部署通过配置绑定一台设备，取消实验会停止等待并阻止其评分发布。设备本地记录丢失时，平台无法自动把已确认的命令重投给另一台设备。
 
 已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。
+
+### 6.8 统一 Agent 遥测上报
+
+原生 OpenTelemetry SDK、Collector 使用下列 OTLP/HTTP 地址，三类信号均使用有权写入该项目的采集凭据。平台根据路径及凭据确定项目、工作区和上报者。
+
+| 信号 | HTTP 入口 | 持久化和读取 |
+| --- | --- | --- |
+| Traces | `POST /v1/projects/{projectId}/observation/otlp/v1/traces` | 原始请求进入共享产物存储，PostgreSQL 登记批次及索引状态，ClickHouse 保存可查询的 Span。 |
+| Logs | `POST /v1/projects/{projectId}/observation/otlp/v1/logs` | 产物库存储日志及 OpenTelemetry 资源和采集范围，PostgreSQL 登记归档。 |
+| Metrics | `POST /v1/projects/{projectId}/observation/otlp/v1/metrics` | 产物库存储指标及 OpenTelemetry 资源和采集范围，PostgreSQL 登记归档。 |
+
+三类信号支持 JSON 和 Protobuf，可用 gzip 压缩。批次受理后使用请求的编码返回 HTTP 200 和空的 OTLP 响应。错误响应使用 OTLP 的 Status 格式，响应头 `X-Error-Code` 和 `X-Error-Id` 用于关联平台日志。Trace 完成异步索引后可查询。
+
+框架自有格式由框架处理器生成同一套 Span，走相同的批次受理和索引流程。RAS、协作事件、命令收件和结果回传按各自的业务接口处理。日志和指标先做归档，按属性及时间查询可复用独立的分析投影。新版以 OTLP 信封归档，已保存的批次保留原样，旧批次跨格式重传可能形成一份新归档。
+
+Dify 原生 OTLP 使用同一个项目入口。观测适配器保留 Span 标识、父子关系和原始字段，从 Dify 的模型节点、工具节点、输入输出和用量字段生成平台统一字段。Langfuse 的入口负责专用凭据校验，读取统一受理接口返回的 Span 数和 Trace ID 生成响应。 Dify Agent 的独立轨迹导出也使用同一项目入口。平台按 OTLP 自带的 Trace ID 和父子关系展示轨迹，Dify 自带的租户、应用和节点执行 ID 作为业务属性保留。
+
+已有 Agent Insight 采集器可将 OTLP 目的地址和凭据指向此入口。观测层识别采集器声明的框架，将其会话、模型、Token、工具及输入输出字段映射到平台统一字段。显式上报的 GenAI 字段优先，原始属性仍可在 Trace 详情查看。
+
+Claude Code、CodeAgent 和 DeepSeek Harness 在统一 Logs 入口归档事件。含有效会话标识和时间的事件按已鉴权的项目、工作区、上报者、框架及会话生成稳定 Trace ID，并生成可重复提交的事件 Span。原生日志中的模型、工具、用量和输入输出用于统一观测页面，原始日志保留在归档。OpenCode 和 Trae 会话快照走现有快照受理。OpenCode 通过调用和会话 ID 还原工具、模型和子 Agent。Claude Code 用原生日志中的提示和 Agent 来源关联子 Agent。DeepSeek Harness 用父会话 ID 连接同一上报者的 Trace。OpenClaw 可以使用原生 Span，旧版也可从指定本机会话导出模型、工具和子 Agent。存在实际模型调用时用实际调用统计 Token，只有用量汇总时保留汇总值。
+
+已安装的采集器若需要旧地址或旧认证头，可通过设备上的本机转发进程接入项目入口。转发进程从本机收到并校验旧采集器凭据，使用配置的项目 Bearer 凭据发送请求。平台的 REST 契约保持项目级路径。发布包生成、安装和框架运行验收跟随各采集器的交付进度。
+
+验收时用 JSON 和 Protobuf 上报 Trace、Log、Metric，从另一实例读取 Trace 并核对两库和共享归档。覆盖错误请求、无权项目和重发。

@@ -1,17 +1,15 @@
 import { readOtlpPayload } from '../http/otlp-json';
-import { decodeOtlpWire } from '../../../../packages/core/observation/otlp-wire';
-import { parseFrameworkCompletion, parseFrameworkSupplement, parseFrameworkUpload } from '../../../../packages/core/observation/observation-framework-input';
+import { parseFrameworkSupplement, parseFrameworkUpload } from '../../../../packages/core/observation/observation-framework-input';
 import type { ObservationFrameworkService } from '../../../../packages/core/observation/observation-framework-service';
-import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/observation-telemetry-input';
-import type { ObservationTelemetryService } from '../../../../packages/core/observation/observation-telemetry-service';
+import type { TelemetryIngestionService } from '../../../../packages/core/observation/telemetry-ingestion-service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { observationError } from '../../../../packages/core/observation/observation-errors';
 import type { ObservationRasService, RasEventInput } from '../../../../packages/core/observation/observation-ras-service';
 import type { ObservationValue } from '../../../../packages/core/observation/trace-service';
-import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
+import { json, readJsonPayload, type CaptureProjectRequest, type ProjectRequest } from '../http/project-request';
 
 const preflightRoutes = new Set([
-  'ingest/claude/context', 'ingest/collaborations/events', 'goal-plus/snapshots', 'logs', 'metrics', 'traces',
+  'ingest/claude/context', 'ingest/collaborations/events', 'logs', 'metrics', 'traces',
   'ingest/ras-events', 'langfuse/api/public/otel/v1/traces',
 ]);
 const acceptedHeaders = ['Authorization', 'Content-Type', 'Content-Encoding', 'Idempotency-Key', 'X-Langfuse-Public-Key', 'X-Langfuse-Secret-Key'];
@@ -49,11 +47,13 @@ export function createObservationIngestController(
   options: {
     readonly maxBodyBytes: number;
     readonly corsOrigins: readonly string[];
-    readonly telemetry?: ObservationTelemetryService;
+    readonly authorizeCapture?: CaptureProjectRequest;
+    readonly telemetry?: TelemetryIngestionService;
     readonly framework?: ObservationFrameworkService;
   },
 ) {
   const allow = new Set(options.corsOrigins);
+  const authorizeCapture: CaptureProjectRequest = options.authorizeCapture ?? authorize;
   async function body(req: IncomingMessage) {
     const bytes = await readJsonPayload(req, options.maxBodyBytes, {
       unsupportedMedia: () => observationError('OBSERVATION_RAS_MEDIA_UNSUPPORTED', 'unsupported-media', 'Provide a JSON request body.'),
@@ -63,17 +63,6 @@ export function createObservationIngestController(
     try { payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw invalidEvent(); }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw invalidEvent();
     return payload as Record<string, unknown>;
-  }
-
-  async function telemetryPayload(req: IncomingMessage, signal: 'logs' | 'metrics') {
-    const { bytes, wire } = await readOtlpPayload(req, options.maxBodyBytes, 'OBSERVATION_TELEMETRY', { protobuf: signal === 'metrics' });
-    try { return decodeOtlpWire(bytes, signal, wire); }
-    catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE') {
-        throw observationError('OBSERVATION_TELEMETRY_TOO_LARGE', 'payload-too-large', 'The telemetry envelope exceeds the size limit.');
-      }
-      throw observationError('OBSERVATION_TELEMETRY_INVALID', 'invalid-input', 'Provide a valid OTLP payload.');
-    }
   }
 
   function crossOrigin(req: IncomingMessage, res: ServerResponse) {
@@ -105,25 +94,28 @@ export function createObservationIngestController(
     }
     if (req.method === 'POST' && preflightRoutes.has(route) && req.headers.origin && allow.has(req.headers.origin)) crossOrigin(req, res);
     if (req.method === 'POST' && options.framework &&
-        ['ingest/claude/context', 'ingest/upload', 'ingest/opencode/session-complete'].includes(route)) {
+        ['ingest/claude/context', 'ingest/upload'].includes(route)) {
       if (!req.headers.authorization) throw observationError('AUTH_REQUIRED', 'unauthenticated', 'Provide an authorized capture credential.');
-      const context = await authorize(req, projectId, requestId);
+      const context = await authorizeCapture(req, projectId, requestId);
       const payload = await body(req);
       if (route === 'ingest/claude/context') {
         const { sessionId, items } = parseFrameworkSupplement(payload);
         json(res, 200, await options.framework.supplementClaudeContext(context, sessionId, items));
-      } else if (route === 'ingest/opencode/session-complete') {
-        const { taskId, completedAt } = parseFrameworkCompletion(payload);
-        json(res, 200, await options.framework.completeOpenCodeSession(context, taskId, completedAt));
-      } else json(res, 200, await options.framework.uploadInteractions(context, parseFrameworkUpload(payload)));
+      } else {
+        const upload = parseFrameworkUpload(payload);
+        if (upload.framework.trim().toLowerCase() === 'opencode') {
+          throw observationError('OBSERVATION_OPENCODE_USE_OTLP', 'invalid-input', 'Send OpenCode traces through the project OTLP Trace endpoint.');
+        }
+        const metadata = context.captureUsername ? { captureUsername: context.captureUsername } : undefined;
+        json(res, 200, await options.framework.uploadInteractions(context, upload, metadata));
+      }
       return true;
     }
     if (req.method === 'POST' && (route === 'logs' || route === 'metrics') && options.telemetry) {
       if (!req.headers.authorization) throw observationError('AUTH_REQUIRED', 'unauthenticated', 'Provide an authorized capture credential.');
       const context = await authorize(req, projectId, requestId);
-      const payload = await telemetryPayload(req, route);
-      json(res, 200, route === 'logs' ? await options.telemetry.recordLogs(context, parseObservedLogs(payload)) :
-        await options.telemetry.recordMetrics(context, parseObservedMetrics(payload)));
+      const { bytes, wire } = await readOtlpPayload(req, options.maxBodyBytes, 'OBSERVATION_TELEMETRY', { protobuf: route === 'metrics' });
+      json(res, 200, await options.telemetry.ingestOtlp(context, { signal: route, content: bytes, wire }));
       return true;
     }
     if (!req.method || !['GET', 'POST', 'DELETE'].includes(req.method) || route !== 'ingest/ras-events') return false;

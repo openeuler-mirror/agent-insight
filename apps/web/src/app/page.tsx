@@ -1,3 +1,5 @@
 import { redirect } from 'next/navigation';
 
-export default function Home() { redirect('/quickstart'); }
+export default function Home() {
+  redirect('/trace');
+}

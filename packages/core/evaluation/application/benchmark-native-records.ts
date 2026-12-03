@@ -1,5 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
+import type { ExperimentBaselinePoint } from '../experiment-service';
 import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest, BenchmarkNormalizedResult,
 } from '../benchmark-service';
@@ -40,7 +41,8 @@ export interface BenchmarkCaseLocator {
 export interface NativeBenchmarkRecords {
   create(context: WorkspaceContext, row: NativeBenchmarkExperiment, key: string, hash: string, cases: readonly NativeBenchmarkCase[]): Promise<NativeBenchmarkExperiment>;
   getExperiment(context: WorkspaceContext, id: string): Promise<NativeBenchmarkExperiment>;
-  list(context: WorkspaceContext): Promise<NativeBenchmarkExperiment[]>;
+  list(context: WorkspaceContext, ids?: readonly string[]): Promise<NativeBenchmarkExperiment[]>;
+  baseline(context: WorkspaceContext, experiment: BenchmarkExperiment): Promise<ExperimentBaselinePoint[]>;
   listCases(context: WorkspaceContext, id: string): Promise<NativeBenchmarkCase[]>;
   changeExperiment<T>(context: WorkspaceContext, id: string, change: (row: NativeBenchmarkExperiment, cases: NativeBenchmarkCase[]) =>
     { value: T; added?: NativeBenchmarkCase[] }): Promise<T>;

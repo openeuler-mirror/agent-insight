@@ -13,12 +13,16 @@ export async function readExperimentCase(
   const report = await api.getExperimentReport(projectId, experimentId, signal);
   const { experiment, results } = report;
   const { plan } = experiment;
-  const dataset = await api.get(projectId, plan.dataset.id, plan.dataset.revision, signal);
-  if (dataset.id !== plan.dataset.id || dataset.revision !== plan.dataset.revision || dataset.digest !== plan.dataset.digest) {
+  const comparison = plan.mode === 'score_only' ? plan.comparisonPairs : undefined;
+  const asset = comparison ? undefined : plan.dataset;
+  const dataset = asset && await api.get(projectId, asset.id, asset.revision, signal);
+  if (asset && (!dataset || dataset.id !== asset.id || dataset.revision !== asset.revision || dataset.digest !== asset.digest)) {
     throw createUiError("web.errors.evaluationDetails.caseDatasetMismatch", "WEB_CASE_DATASET_MISMATCH");
   }
-  const item = dataset.cases.find(entry => entry.id === caseId);
   const selectedTrace = plan.mode === 'score_only' ? plan.evidence.find(entry => entry.caseId === caseId) : undefined;
+  const item = dataset ? dataset.cases.find(entry => entry.id === caseId)
+    : selectedTrace && { id: caseId, input: comparison?.find(pair => pair.id === selectedTrace.comparisonCaseId)?.input ?? '',
+      expectedOutput: selectedTrace.referenceOutput ?? '' };
   if (!item || (plan.mode === 'score_only' && !selectedTrace)) {
     throw createUiError("web.errors.evaluationDetails.experimentCaseNotFound", "WEB_EXPERIMENT_CASE_NOT_FOUND");
   }

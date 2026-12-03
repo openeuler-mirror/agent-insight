@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { experimentError, isOrdinaryExperimentId, parseExperimentDraft } from '../../../../packages/core/evaluation/experiment-input';
 import { isBenchmarkDraft, parseBenchmarkDraft } from '../../../../packages/core/evaluation/benchmark-input';
 import type { BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
-import type { ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
+import type { ExperimentCatalogService, ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
+import { experimentListQuery, experimentReportOptions } from '../http/evaluation-query';
 
 function operationKey(req: IncomingMessage) {
   const key = req.headers['idempotency-key'];
@@ -25,7 +26,9 @@ async function experimentBody(req: IncomingMessage) {
   }
 }
 
-export function createExperimentController(experiments: ExperimentService, authorize: ProjectRequest, benchmark?: BenchmarkService) {
+export function createExperimentController(
+  experiments: ExperimentService, authorize: ProjectRequest, catalog: ExperimentCatalogService, benchmark?: BenchmarkService,
+) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const match = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(experiments|execution-targets)(?:\/([^/]+)\/(report|runs|cancellation|copies))?$/.exec(url.pathname);
     if (!match) return false;
@@ -41,8 +44,7 @@ export function createExperimentController(experiments: ExperimentService, autho
     }
     if (resource !== 'experiments') return false;
     if (!id && req.method === 'GET') {
-      const regular = await experiments.list(context);
-      json(res, 200, { items: benchmark ? [...await benchmark.listExperiments(context), ...regular] : regular });
+      json(res, 200, await catalog.listExperiments(context, experimentListQuery(url.searchParams)));
       return true;
     }
     if (!id && req.method === 'POST') {
@@ -55,7 +57,9 @@ export function createExperimentController(experiments: ExperimentService, autho
       return true;
     }
     if (id && suffix === 'report' && req.method === 'GET') {
-      json(res, 200, benchmark?.recognizesExperiment(id) ? await benchmark.overview(context, id) : await experiments.report(context, id));
+      const options = experimentReportOptions(url.searchParams);
+      json(res, 200, benchmark?.recognizesExperiment(id) ? await benchmark.overview(context, id, options) :
+        await experiments.report(context, id, options));
       return true;
     }
     if (id && suffix === 'runs' && req.method === 'POST') {

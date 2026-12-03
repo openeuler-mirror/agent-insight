@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createModelConfigClient, type ModelConnectionInput, type ModelProtocol, type ModelSettings, type ModelSummary } from '@/lib/api/model-config';
+import { LLM_PROVIDERS, type LlmProvider } from '@/lib/model-provider-catalog';
 import { errorMessage } from '@/lib/api/observation';
 
 const api = createModelConfigClient();
@@ -29,15 +30,18 @@ function customHeaders(t: Translate, raw: string): Record<string, string> {
   }));
 }
 
-export function RegisteredModelEditor({ projectId, model, finished, close }: {
+export function RegisteredModelEditor({ projectId, model, preset, finished, close }: {
   projectId: string;
   model?: ModelSummary;
+  preset?: LlmProvider;
   finished: (settings: ModelSettings, status: string) => void;
   close: () => void;
 }) {
   const { t } = useI18n();
-  const [provider, setProvider] = useState(model?.provider ?? 'custom');
-  const [protocol, setProtocol] = useState<ModelProtocol>(model?.protocol ?? 'openai-compatible');
+  const [provider, setProvider] = useState(model?.provider ?? (preset && providers.includes(preset.id) ? preset.id : 'custom'));
+  const [protocol, setProtocol] = useState<ModelProtocol>(model?.protocol ?? (preset?.id === 'anthropic' ? 'anthropic' : 'openai-compatible'));
+  const modelPreset = preset ?? LLM_PROVIDERS.find(item => item.id === model?.provider && item.id !== 'custom');
+  const [modelName, setModelName] = useState(model?.model ?? modelPreset?.defaultModel ?? '');
   const [clearKey, setClearKey] = useState(false);
   const [clearHeaders, setClearHeaders] = useState(false);
   const [phase, setPhase] = useState<'test' | 'save'>();
@@ -67,7 +71,7 @@ export function RegisteredModelEditor({ projectId, model, finished, close }: {
       if (!Number.isInteger(seconds) || seconds < 10 || seconds > 300) throw invalid(t('platform.registeredModelEditor.theConnectionTestTimeoutMustBeBetween10'));
       const config: ModelConnectionInput = { provider, protocol, model: modelId, testTimeoutMs: seconds * 1000 };
       if (baseUrl) config.baseUrl = baseUrl;
-      const changedDestination = model && (baseUrl || provider !== model.provider || protocol !== (model.protocol ?? 'openai-compatible'));
+      const changedDestination = model && ((baseUrl && new URL(baseUrl).toString() !== model.baseUrl) || provider !== model.provider || protocol !== (model.protocol ?? 'openai-compatible'));
       const apiKey = value('apiKey');
       const headers = value('headers');
       if (clearKey || apiKey || changedDestination) config.apiKey = clearKey ? null : apiKey || null;
@@ -97,7 +101,7 @@ export function RegisteredModelEditor({ projectId, model, finished, close }: {
       <h3 className="font-medium">{model ? t('platform.registeredModelEditor.editModel') : t('platform.modelConfiguration.registeredModels')}</h3>
       <fieldset disabled={phase !== undefined} className="grid gap-3 sm:grid-cols-2">
         <legend className="sr-only">{t('platform.registeredModelEditor.modelConnectionSettings')}</legend>
-        <label className="space-y-1 text-sm"><span>{t('platform.modelConfiguration.configurationName')}</span><Input name="name" defaultValue={model?.name} required maxLength={120} /></label>
+        <label className="space-y-1 text-sm"><span>{t('platform.modelConfiguration.configurationName')}</span><Input name="name" defaultValue={model?.name ?? (modelPreset?.id === 'custom' ? '' : modelPreset?.label)} required maxLength={120} /></label>
         <label className="space-y-1 text-sm">
           <span>{t('platform.modelConfiguration.provider')}</span>
           <select value={provider} className="block h-9 w-full rounded-md border border-border bg-background px-2"
@@ -108,9 +112,9 @@ export function RegisteredModelEditor({ projectId, model, finished, close }: {
             {[...new Set([...providers, provider])].map(item => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
-        <label className="space-y-1 text-sm"><span>{t('platform.registeredModelEditor.modelName')}</span><Input name="model" defaultValue={model?.model} required maxLength={200} /></label>
+        <label className="space-y-1 text-sm"><span>{t('platform.registeredModelEditor.modelName')}</span><Input name="model" value={modelName} onChange={event => setModelName(event.target.value)} required maxLength={200} /></label>
         <label className="space-y-1 text-sm"><span>{t('platform.registeredModelEditor.serviceUrl')}</span>
-          <Input name="baseUrl" type="url" placeholder={model ? t('platform.registeredModelEditor.leaveBlankToUseTheSavedUrl') : t('platform.registeredModelEditor.defaultProviderUrlOrCustomUrl')} maxLength={2000} />
+          <Input name="baseUrl" type="url" defaultValue={model ? undefined : modelPreset?.baseUrl} placeholder={model ? model.baseUrl ?? t('platform.registeredModelEditor.leaveBlankToUseTheSavedUrl') : t('platform.registeredModelEditor.defaultProviderUrlOrCustomUrl')} maxLength={2000} />
         </label>
         <label className="space-y-1 text-sm">
           <span>{t('platform.registeredModelEditor.apiProtocol')}</span>
@@ -130,6 +134,15 @@ export function RegisteredModelEditor({ projectId, model, finished, close }: {
           <Input name="headers" type="password" autoComplete="new-password" disabled={clearHeaders}
             placeholder={model ? t('platform.registeredModelEditor.leaveBlankToKeepSavedHeaders') : t('config.controlFlow.optional')} maxLength={32768} />
         </label>
+        {!!modelPreset?.suggestedModels.length && <div className="space-y-2 sm:col-span-2">
+          <p className="text-xs text-foreground-muted">{t('platform.providerPicker.suggestions')}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {modelPreset.suggestedModels.map(id => <Button type="button" key={id} size="sm"
+              variant={modelName === id ? 'default' : 'outline'} aria-pressed={modelName === id} onClick={() => setModelName(id)}>{id}</Button>)}
+          </div>
+        </div>}
+        {modelPreset?.docsUrl && <a className="text-xs text-primary hover:underline sm:col-span-2"
+          href={modelPreset.docsUrl} target="_blank" rel="noopener noreferrer">{t('platform.webSearch.documentation')}</a>}
         {model && <>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearKey} onChange={event => setClearKey(event.target.checked)} />{t('platform.registeredModelEditor.clearApiKey')}</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearHeaders} onChange={event => setClearHeaders(event.target.checked)} />{t('platform.registeredModelEditor.clearCustomHeaders')}</label>

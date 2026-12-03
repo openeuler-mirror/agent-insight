@@ -2,45 +2,89 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ExperimentAdvancedTarget } from './ExperimentAdvancedTarget';
-import { ExperimentTraceFilter, type ExperimentTraceFilters } from './ExperimentTraceFilter';
-import { createEvaluationRequests, type DeviceSelection } from '@/lib/api/evaluation-requests';
+import { experimentTracePeriod, type ExperimentTraceFilters } from '@/lib/experiment-trace-source';
+import { ExperimentTraceSelection, type ExperimentTraceChoice } from './ExperimentTraceSelection';
+import { ExperimentExecutionCases } from './ExperimentExecutionCases';
+import { createEvaluationRequests, type DeviceSelection, type ExperimentAgent } from '@/lib/api/evaluation-requests';
+import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
+import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 import { BenchmarkExperimentForm } from './BenchmarkExperimentForm';
+import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient } from '@/lib/api/evaluation';
+import {
+  createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
+} from '@/lib/api/agent-evaluation-versions';
 import type {
   DatasetSummary, DatasetVersion, EvaluatorDescriptor, EvaluatorRef,
-  ExecutionTarget, ExperimentDraft, ExperimentEvidence, ExperimentPlan,
+  ExecutionTarget, Experiment, ExperimentDraft, ExperimentEvidence, ExperimentPlan,
 } from '@/lib/api/evaluation';
 import { createObservationClient, errorMessage } from '@/lib/api/observation';
-import type { ObservationSpan, TraceDetail, TraceSummary } from '@/lib/api/observation';
+import type { TraceDetail } from '@/lib/api/observation';
+import { automaticTraceSource, formatExperimentTimestamp, type AutomaticExperimentMode } from '@/lib/experiment-automatic';
+import { evaluatorSelectionContext, selectedEvaluatorIssue } from '@/lib/experiment-evaluator-selection';
+import { experimentSpanOutput as outputOf } from '@/lib/experiment-reference-import';
 import { useI18n } from '@/i18n/provider';
 
 const api = createEvaluationClient();
 const observation = createObservationClient();
 const requests = createEvaluationRequests();
+const agentVersionsApi = createAgentEvaluationVersionApi();
+const wizardField: React.CSSProperties = {
+  width: '100%', height: 34, padding: '0 10px', fontSize: 13, borderRadius: 8,
+  border: '1px solid var(--input-border)', background: 'var(--input-bg)', color: 'var(--foreground)',
+};
+const wizardLabel: React.CSSProperties = {
+  display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--foreground-muted)',
+  textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 7,
+};
 const selectStyle = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
+type ExperimentMode = 'score_only' | 'execute_then_score' | AutomaticExperimentMode;
+const maxExperimentCases = 100;
+const modeLabels: Record<ExperimentMode, string> = {
+  score_only: 'evaluation.experimentForm.scoreExistingTraces',
+  execute_then_score: 'evaluation.experimentForm.runAndScore',
+  watch: 'evaluation.experimentAutomatic.watch',
+  comparison: 'evaluation.experimentAutomatic.comparison',
+};
+const nativeWatchEvaluators: EvaluatorDescriptor[] = [
+  { key: 'preset-agent-trace-quality', version: '1.0.0', required: ['trajectory'] },
+  { key: 'preset-agent-task-completion', version: '1.0.0', required: ['trajectory'] },
+];
 
-function outputOf(span: ObservationSpan): unknown {
-  const { attributes } = span;
-  if (attributes.output !== null && attributes.output !== undefined) return attributes.output;
-  if (attributes.role === 'assistant' || attributes.role === 'tool') return attributes.content;
-  return undefined;
+function automaticEvaluators(mode: AutomaticExperimentMode, evaluators: EvaluatorDescriptor[], hasDataset: boolean) {
+  const judges = mode === 'watch' ? nativeWatchEvaluators : [nativeWatchEvaluators[1]];
+  if (mode === 'watch') {
+    return judges.map(judge => evaluators.find(candidate => candidate.key === judge.key && candidate.version === judge.version) ?? judge);
+  }
+  const eligible = evaluators.filter(item =>
+    item.key === judges[0].key && item.version === judges[0].version ||
+    !item.required.includes('trajectory') && (hasDataset || !item.required.includes('reference')));
+  return eligible.some(item => item.key === judges[0].key && item.version === judges[0].version) ? eligible : [...eligible, ...judges];
 }
 
-export function SpanPicker({ projectId, item, traces, onChange }: {
+function preferredOutput(trace: TraceDetail) {
+  const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
+  if (root && outputOf(root) != null) return root;
+  return trace.spans.findLast(span => span.attributes.role === 'assistant' && outputOf(span) != null) ??
+    trace.spans.findLast(span => span.attributes.role !== 'tool' && outputOf(span) != null);
+}
+
+export function SpanPicker({ projectId, item, traces, onChange, initial }: {
   projectId: string;
-  item: DatasetVersion['cases'][number];
-  traces: TraceSummary[];
+  item: Pick<DatasetVersion['cases'][number], 'id' | 'input'>;
+  traces: ExperimentTraceChoice[];
   onChange: (evidence?: ExperimentEvidence) => void;
+  initial?: ExperimentEvidence;
 }) {
   const { t } = useI18n();
-  const [traceId, setTraceId] = useState('');
+  const [traceId, setTraceId] = useState(initial?.traceId ?? '');
   const [detail, setDetail] = useState<TraceDetail>();
-  const [spanId, setSpanId] = useState('');
+  const [spanId, setSpanId] = useState(initial?.spanId ?? '');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const traceInputId = useId();
@@ -68,7 +112,7 @@ export function SpanPicker({ projectId, item, traces, onChange }: {
 
   return (
     <li className="space-y-2 rounded-md border border-border p-3">
-      <p className="break-words text-sm font-medium">{item.input || item.id}</p>
+      {(item.input || item.id) && <p className="break-words text-sm font-medium">{item.input || item.id}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1 text-sm">
           <label htmlFor={traceInputId}>Trace</label>
@@ -81,6 +125,8 @@ export function SpanPicker({ projectId, item, traces, onChange }: {
             onChange();
           }}>
             <option value="">{t('evaluation.experimentForm.noTrace')}</option>
+            {traceId && !traces.some(trace => trace.traceId === traceId) &&
+              <option value={traceId}>{traceId}</option>}
             {traces.map(trace => <option key={trace.traceId} value={trace.traceId}>{trace.name} · {trace.traceId}</option>)}
           </select>
         </div>
@@ -89,7 +135,7 @@ export function SpanPicker({ projectId, item, traces, onChange }: {
           <select id={spanInputId} className={selectStyle} value={spanId} disabled={!spans.length} onChange={event => {
             const id = event.target.value;
             setSpanId(id);
-            onChange(id && detail ? { caseId: item.id, traceId, revision: detail.revision, spanId: id } : undefined);
+            onChange(id && detail ? { caseId: item.id || traceId, traceId, revision: detail.revision, spanId: id } : undefined);
           }}>
             <option value="">{loading ? t('evaluation.experimentForm.loading') : t('evaluation.experimentForm.selectAnOutput')}</option>
             {spans.map(span => <option key={span.spanId} value={span.spanId}>{span.name} · {span.spanId}</option>)}
@@ -103,12 +149,30 @@ export function SpanPicker({ projectId, item, traces, onChange }: {
   );
 }
 
-export function ExperimentForm({ projectId, initialDataset }: {
+
+export function ExperimentForm({ projectId, initialDataset, source }: {
   projectId: string;
   initialDataset?: { id: string; revision?: string };
+  source?: Experiment;
 }) {
   const { t } = useI18n();
   const router = useRouter();
+  const plan = source?.plan;
+  const initialWatch = plan?.mode === 'score_only' ? plan.watch : undefined;
+  const initialComparison = plan?.mode === 'score_only' ? plan.comparison : undefined;
+  const initialEvidence = plan?.mode === 'score_only' && !initialComparison ? plan.evidence : [];
+  const initialDevice = plan?.mode === 'device_execute_then_score'
+    ? { targetKey: plan.executionTarget, selection: plan.deviceSelection } : undefined;
+  const initialCaseIds = plan?.mode === 'execute_then_score' || plan?.mode === 'device_execute_then_score' ? plan.caseIds : undefined;
+  const [agents, setAgents] = useState<ExperimentAgent[]>();
+  const [agentErrors, setAgentErrors] = useState<string[]>([]);
+  const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialDevice?.selection.agent ?? source?.listSummary?.agentName ?? '';
+  const [agentName, setAgentName] = useState(initialAgent);
+  const [step, setStep] = useState(1);
+  const [visited, setVisited] = useState(1);
+  const [name, setName] = useState<string>();
+  const [openedAt] = useState(() => new Date());
+  const experimentNameText = name ?? source?.name ?? t('evaluation.experimentForm.defaultName', { time: formatExperimentTimestamp(openedAt) });
   const [assets, setAssets] = useState<{
     datasets: DatasetSummary[];
     nextDatasetCursor?: string;
@@ -117,24 +181,76 @@ export function ExperimentForm({ projectId, initialDataset }: {
   }>();
   const [datasetId, setDatasetId] = useState(initialDataset?.id ?? '');
   const [pinnedRevision, setPinnedRevision] = useState(initialDataset?.revision);
-  const [dataset, setDataset] = useState<DatasetVersion>();
-  const [mode, setMode] = useState<'score_only' | 'execute_then_score'>('score_only');
-  const [refs, setRefs] = useState<EvaluatorRef[]>([]);
-  const [target, setTarget] = useState('');
-  const [advancedTarget, setAdvancedTarget] = useState<{ targetKey: string; selection: DeviceSelection }>();
-  const [traceFilters, setTraceFilters] = useState<ExperimentTraceFilters>();
-  const [tracePage, setTracePage] = useState<{ items: TraceSummary[]; nextCursor?: string }>();
-  const [traceError, setTraceError] = useState('');
-  const [loadingTraces, setLoadingTraces] = useState(false);
-  const [mappings, setMappings] = useState<ReadonlyMap<string, ExperimentEvidence>>(() => new Map());
+  const [loadedDataset, setDataset] = useState<DatasetVersion>();
+  const revision = pinnedRevision ?? assets?.datasets.find(item => item.id === datasetId)?.revision;
+  const dataset = loadedDataset?.id === datasetId && (!revision || loadedDataset.revision === revision) ? loadedDataset : undefined;
+  const [executionCaseSelection, setExecutionCaseSelection] = useState<{ datasetKey: string; ids: ReadonlySet<string> }>();
+  const [mode, setMode] = useState<ExperimentMode>(initialWatch ? 'watch' : initialComparison ? 'comparison'
+    : plan ? (plan.mode === 'execute_then_score' || plan.mode === 'device_execute_then_score' ? 'execute_then_score' : 'score_only')
+      : initialDataset?.id ? 'execute_then_score' : 'score_only');
+  const [modelA, setModelA] = useState(initialComparison?.modelA ?? '');
+  const [modelB, setModelB] = useState(initialComparison?.modelB ?? '');
+  const modelOptionsId = useId();
+  const [modelOptions, setModelOptions] = useState<{ agentName: string; models: readonly string[] }>();
+  const [refs, setRefs] = useState<EvaluatorRef[]>(plan && plan.mode !== 'benchmark' ? plan.evaluators : []);
+  const [target, setTarget] = useState(plan?.mode === 'execute_then_score' ? plan.executionTarget : '');
+  const [advancedTarget, setAdvancedTarget] = useState<{ targetKey: string; selection: DeviceSelection } | undefined>(initialDevice);
+  const [versionChoice, setVersionChoice] = useState<{ scope: string; reference: AgentEvaluationVersionRef | null } | undefined>(
+    plan?.mode === 'device_execute_then_score' && plan.agentVersion
+      ? { scope: JSON.stringify([projectId, plan.deviceSelection.platform, plan.deviceSelection.agent]), reference: plan.agentVersion }
+      : undefined,
+  );
+  const [versionHistory, setVersionHistory] = useState<{ scope: string; versions?: AgentEvaluationVersion[]; error?: string }>();
+  const versionPlatform = advancedTarget?.selection.platform;
+  const versionAgent = advancedTarget?.selection.agent;
+  const versionScope = JSON.stringify([projectId, versionPlatform, versionAgent]);
+  const availableVersions = versionHistory?.scope === versionScope ? versionHistory : undefined;
+  const selectedAgentVersion = versionChoice?.scope === versionScope
+    ? versionChoice.reference : availableVersions?.versions?.[0];
+  const [traceFilters, setTraceFilters] = useState<ExperimentTraceFilters | undefined>(() => experimentTracePeriod('7d'));
+  const [selectedTraceInputs, setSelectedTraceInputs] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [selectingTraces, setSelectingTraces] = useState(0);
+  const traceSelections = useRef(new Map<string, AbortController>());
+  const [mappings, setMappings] = useState<ReadonlyMap<string, ExperimentEvidence>>(() => new Map(initialEvidence.map(value => [value.caseId, value])));
   const [error, setError] = useState('');
   const [datasetError, setDatasetError] = useState('');
   const [loadingDatasets, setLoadingDatasets] = useState(false);
   const [saving, setSaving] = useState(false);
-  const creation = useRef<{ content: string; key: string }>(undefined);
+  const [savedId, setSavedId] = useState<string>();
+  const creation = useRef<{ content: string; key: string; startKey: string }>(undefined);
   const pending = useRef<AbortController>(undefined);
   const datasetsRequest = useRef<AbortController>(undefined);
-  const tracesRequest = useRef<AbortController>(undefined);
+  const manualTraceSelection = mode === 'score_only' || mode === 'watch';
+  const automatic = mode === 'watch' || mode === 'comparison' ? automaticTraceSource(mode, agentName, modelA, modelB) : undefined;
+  const eligibleEvaluators = assets
+    ? mode === 'watch' || mode === 'comparison' ? automaticEvaluators(mode, assets.evaluators, Boolean(dataset)) : assets.evaluators
+    : [];
+  const selectedRefs = automatic ? refs.filter(ref => eligibleEvaluators.some(item =>
+    item.key === ref.key && item.version === ref.version)) : refs;
+  const datasetKey = dataset ? dataset.id + '@' + dataset.revision : '';
+  const savedCaseIds = datasetKey === (plan?.dataset ? plan.dataset.id + '@' + plan.dataset.revision : '') ? initialCaseIds : undefined;
+  const selectedExecutionCaseIds = useMemo<ReadonlySet<string>>(() => executionCaseSelection?.datasetKey === datasetKey
+    ? executionCaseSelection.ids : new Set(savedCaseIds ?? dataset?.cases.map(item => item.id)), [datasetKey, dataset, executionCaseSelection, savedCaseIds]);
+  const referenceCases = dataset ? dataset.cases.filter(item =>
+    mode === 'execute_then_score' ? selectedExecutionCaseIds.has(item.id) : mode === 'comparison' || mappings.has(item.id))
+    : [...mappings.values()].map(item => ({
+      id: item.caseId, input: selectedTraceInputs.get(item.traceId) ?? item.traceId, expectedOutput: '',
+    }));
+  const step4Context = evaluatorSelectionContext({
+    mode, allowTrajectory: mode !== 'execute_then_score' || Boolean(advancedTarget), datasetKind: dataset?.datasetKind,
+    cases: referenceCases, mappings,
+  });
+  const step4Evaluators = assets ? [...assets.evaluators, ...eligibleEvaluators.filter(candidate =>
+    !assets.evaluators.some(item => item.key === candidate.key && item.version === candidate.version))] : [];
+  const step4Issue = selectedEvaluatorIssue(step4Evaluators, selectedRefs, step4Context);
+  const observedModels = modelOptions?.agentName === agentName ? modelOptions.models : [];
+
+  function setSelectedExecutionCaseIds(next: ReadonlySet<string> | ((previous: ReadonlySet<string>) => ReadonlySet<string>)) {
+    setExecutionCaseSelection(previous => ({
+      datasetKey, ids: typeof next === 'function'
+        ? next(previous?.datasetKey === datasetKey ? previous.ids : selectedExecutionCaseIds) : next,
+    }));
+  }
 
   useEffect(() => {
     const active = new AbortController();
@@ -148,15 +264,44 @@ export function ExperimentForm({ projectId, initialDataset }: {
         evaluators: evaluators.items, targets: targets.items,
       });
     }).catch(failure => { if (!active.signal.aborted) setError(errorMessage(failure)); });
+    const selections = traceSelections.current;
     return () => {
       active.abort();
       pending.current?.abort();
       datasetsRequest.current?.abort();
-      tracesRequest.current?.abort();
+      for (const request of selections.values()) request.abort();
+      selections.clear();
     };
   }, [projectId]);
 
-  const revision = pinnedRevision ?? assets?.datasets.find(item => item.id === datasetId)?.revision;
+  useEffect(() => {
+    const active = new AbortController();
+    setAgents(undefined);
+    setAgentErrors([]);
+    requests.wizardAgents(projectId, active.signal).then(value => {
+      if (!active.signal.aborted) {
+        setAgents(value.agents);
+        setAgentErrors(value.errors.map(errorMessage));
+      }
+    }).catch(failure => {
+      if (!active.signal.aborted) {
+        setAgents([]);
+        setAgentErrors([errorMessage(failure)]);
+      }
+    });
+    return () => active.abort();
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!versionPlatform || !versionAgent) return;
+    const active = new AbortController();
+    agentVersionsApi.list(projectId, { platform: versionPlatform, agentName: versionAgent }, active.signal).then(
+      value => { if (!active.signal.aborted) setVersionHistory({ scope: versionScope, versions: value.versions }); },
+      failure => { if (!active.signal.aborted) setVersionHistory({ scope: versionScope, error: errorMessage(failure) }); },
+    );
+    return () => active.abort();
+  }, [projectId, versionAgent, versionPlatform, versionScope]);
+
   useEffect(() => {
     if (!datasetId) return;
     const active = new AbortController();
@@ -167,23 +312,17 @@ export function ExperimentForm({ projectId, initialDataset }: {
   }, [projectId, datasetId, revision]);
 
   useEffect(() => {
-    if (mode !== 'score_only') return;
+    if (mode !== 'comparison' || !agentName) return;
     const active = new AbortController();
-    setLoadingTraces(true);
-    setTraceError('');
-    const source = traceFilters ? requests.traces(projectId, traceFilters, undefined, active.signal) : observation.list(projectId, active.signal);
-    source.then(page => {
-      if (!active.signal.aborted) setTracePage(page);
-    }).catch(failure => {
-      if (!active.signal.aborted) setTraceError(errorMessage(failure));
-    }).finally(() => {
-      if (!active.signal.aborted) setLoadingTraces(false);
+    requests.traces(projectId, { agentName }, undefined, active.signal).then(page => {
+      if (!active.signal.aborted) setModelOptions({
+        agentName, models: [...new Set(page.items.flatMap(trace => trace.model ? [trace.model] : []))].sort(),
+      });
+    }).catch(() => {
+      if (!active.signal.aborted) setModelOptions({ agentName, models: [] });
     });
-    return () => {
-      active.abort();
-      tracesRequest.current?.abort();
-    };
-  }, [projectId, mode, traceFilters]);
+    return () => active.abort();
+  }, [projectId, mode, agentName]);
 
   async function loadMoreDatasets() {
     const cursor = assets?.nextDatasetCursor;
@@ -206,67 +345,183 @@ export function ExperimentForm({ projectId, initialDataset }: {
     }
   }
 
-  async function loadMoreTraces() {
-    const cursor = tracePage?.nextCursor;
-    if (!cursor || loadingTraces) return;
-    const active = new AbortController();
-    tracesRequest.current = active;
-    setLoadingTraces(true);
-    setTraceError('');
-    try {
-      const page = traceFilters
-        ? await requests.traces(projectId, traceFilters, cursor, active.signal)
-        : await observation.list(projectId, active.signal, cursor);
-      if (!active.signal.aborted) setTracePage(previous => ({
-        items: [...(previous?.items ?? []), ...page.items],
-        nextCursor: page.nextCursor,
-      }));
-    } catch (failure) {
-      if (!active.signal.aborted) setTraceError(errorMessage(failure));
-    } finally {
-      if (!active.signal.aborted) setLoadingTraces(false);
+  function clearTraceSelections() {
+    for (const request of traceSelections.current.values()) request.abort();
+    traceSelections.current.clear();
+    setSelectingTraces(0);
+    setMappings(new Map());
+    setSelectedTraceInputs(new Map());
+  }
+
+  async function selectTrace(traceId: string, taskInput?: string, batchSignal?: AbortSignal): Promise<boolean> {
+    if (batchSignal?.aborted) return false;
+    if (mappings.has(traceId)) {
+      setMappings(previous => {
+        const updated = new Map(previous);
+        updated.delete(traceId);
+        return updated;
+      });
+      setSelectedTraceInputs(previous => {
+        if (!previous.has(traceId)) return previous;
+        const next = new Map(previous);
+        next.delete(traceId);
+        return next;
+      });
+      return true;
     }
+    if (traceSelections.current.has(traceId)) return false;
+    if (mappings.size + traceSelections.current.size >= maxExperimentCases) {
+      setError(t('evaluation.experimentForm.tooManyTraces'));
+      return false;
+    }
+
+    const active = new AbortController();
+    const signal = batchSignal ? AbortSignal.any([active.signal, batchSignal]) : active.signal;
+    traceSelections.current.set(traceId, active);
+    setSelectingTraces(traceSelections.current.size);
+    setError('');
+    try {
+      const detail = await observation.detail(projectId, traceId, signal);
+      if (signal.aborted) return false;
+      const span = preferredOutput(detail);
+      if (!span || detail.indexing) {
+        setError(t('evaluation.experimentForm.traceOutputUnavailable'));
+        return false;
+      }
+      const selection = { caseId: traceId, traceId, revision: detail.revision, spanId: span.spanId };
+      setMappings(previous => new Map(previous).set(selection.caseId, selection));
+      if (taskInput) setSelectedTraceInputs(previous => new Map(previous).set(traceId, taskInput));
+      return true;
+    } catch (failure) {
+      if (!signal.aborted) setError(errorMessage(failure));
+      return false;
+    } finally {
+      if (traceSelections.current.get(traceId) === active) {
+        traceSelections.current.delete(traceId);
+        setSelectingTraces(traceSelections.current.size);
+      }
+    }
+  }
+
+  function changeMode(next: ExperimentMode) {
+    if (next === mode) return;
+    if (next === 'comparison' || (next === 'watch' && datasetId)) {
+      clearTraceSelections();
+    }
+    setError('');
+    setMode(next);
+    if (next === 'watch') {
+      setDatasetId('');
+      setDataset(undefined);
+      setPinnedRevision(undefined);
+      setDatasetError('');
+    }
+  }
+
+  const designIssue = !experimentNameText.trim() ? 'evaluation.experimentForm.enterAnExperimentName'
+    : !agentName.trim() ? 'evaluation.experimentAutomatic.selectAgent'
+      : datasetId && dataset?.id !== datasetId ? 'evaluation.experimentForm.selectADataset' : undefined;
+
+  function nextStep() {
+    if (step === 1 && designIssue) {
+      setError(t(designIssue));
+      return;
+    }
+    if ((step === 1 && mode === 'comparison' || step === 2) && automatic?.error) {
+      setError(t('evaluation.experimentAutomatic.' + automatic.error));
+      return;
+    }
+    if (step === 2 && mode === 'score_only' && !mappings.size) {
+      setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
+      return;
+    }
+    if (step === 2 && mode === 'execute_then_score' && (!dataset || !target && !advancedTarget)) {
+      setError(t(dataset ? 'evaluation.experimentForm.selectAnExecutionTarget' : 'evaluation.experimentForm.selectADataset'));
+      return;
+    }
+    if (step === 2 && mode === 'execute_then_score' &&
+        (!selectedExecutionCaseIds.size || selectedExecutionCaseIds.size > maxExperimentCases)) {
+      setError(t('evaluation.experimentParity.selectExecutionCases', { max: maxExperimentCases }));
+      return;
+    }
+    setError('');
+    setVisited(value => Math.max(value, step + 1));
+    setStep(step + 1);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current) return;
+    if (step < 4) { nextStep(); return; }
+    if (designIssue) { setError(t(designIssue)); return; }
     setError('');
-    if (!dataset || dataset.id !== datasetId || dataset.datasetKind === 'benchmark' || !refs.length) {
-      setError(t('evaluation.experimentForm.selectADatasetAndAtLeast'));
+    if (!selectedRefs.length) {
+      setError(t('evaluation.experimentForm.selectAnEvaluator'));
       return;
     }
-    const evidence = dataset.cases.flatMap(item => {
+    if (step4Issue) {
+      setError(t('evaluation.experimentParity.gate.' + step4Issue.code, {
+        missing: step4Issue.missing ?? 0, total: step4Issue.total ?? 0,
+      }));
+      return;
+    }
+    if (automatic?.error) {
+      setError(t('evaluation.experimentAutomatic.' + automatic.error));
+      return;
+    }
+    if ((datasetId && dataset?.id !== datasetId) || dataset?.datasetKind === 'benchmark') {
+      setError(t('evaluation.experimentForm.selectADataset'));
+      return;
+    }
+    const evidence = dataset ? dataset.cases.flatMap(item => {
       const selected = mappings.get(item.id);
       return selected ? [selected] : [];
-    });
-    if (mode === 'score_only' && (evidence.length < 1 || evidence.length > 100)) {
+    }) : [...mappings.values()];
+    if (mode === 'score_only' && (evidence.length < 1 || evidence.length > maxExperimentCases)) {
       setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
       return;
     }
-    if (mode === 'execute_then_score' && ((!target && !advancedTarget) || dataset.caseCount < 1 || dataset.caseCount > 100)) {
+    if (mode === 'execute_then_score' && (!dataset || (!target && !advancedTarget))) {
       setError(t('evaluation.experimentForm.selectAnExecutionTargetAndA'));
       return;
     }
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
-    if (!name) {
-      setError(t('evaluation.experimentForm.enterAnExperimentName'));
+    if (mode === 'execute_then_score' && (!selectedExecutionCaseIds.size || selectedExecutionCaseIds.size > maxExperimentCases)) {
+      setError(t('evaluation.experimentParity.selectExecutionCases', { max: maxExperimentCases }));
       return;
     }
-    const base = { dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, evaluators: refs };
-    const plan: ExperimentPlan = mode === 'score_only'
-      ? { ...base, mode, evidence }
-      : advancedTarget
-        ? { ...base, mode: 'device_execute_then_score', executionTarget: advancedTarget.targetKey, deviceSelection: advancedTarget.selection }
-        : { ...base, mode, executionTarget: target };
-    const draft: ExperimentDraft = { name, plan };
+    const experimentName = experimentNameText.trim();
+    const asset = dataset && { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
+    const agentVersion = selectedAgentVersion && {
+      id: selectedAgentVersion.id, revision: selectedAgentVersion.revision, digest: selectedAgentVersion.digest,
+    };
+    let nextPlan: ExperimentPlan;
+    if (automatic?.watch) {
+      nextPlan = { mode: 'score_only', evaluators: selectedRefs, evidence, watch: automatic.watch };
+    } else if (automatic?.comparison) {
+      nextPlan = { mode: 'score_only', evaluators: selectedRefs, evidence: [], comparison: automatic.comparison, ...(asset && { dataset: asset }) };
+    } else if (mode === 'score_only') {
+      nextPlan = { mode, evaluators: selectedRefs, evidence, ...(asset && { dataset: asset }) };
+    } else if (asset) {
+      const caseIds = referenceCases.map(item => item.id);
+      const selection = caseIds.length === dataset?.cases.length ? {} : { caseIds };
+      nextPlan = advancedTarget
+        ? { mode: 'device_execute_then_score', dataset: asset, evaluators: selectedRefs, executionTarget: advancedTarget.targetKey, ...selection,
+            deviceSelection: advancedTarget.selection, ...(agentVersion && { agentVersion }) }
+        : { mode: 'execute_then_score', dataset: asset, evaluators: selectedRefs, executionTarget: target, ...selection };
+    } else {
+      return;
+    }
+    const draft: ExperimentDraft = { name: experimentName, plan: nextPlan };
     const content = JSON.stringify(draft);
-    if (creation.current?.content !== content) creation.current = { content, key: crypto.randomUUID() };
+    if (creation.current?.content !== content) creation.current = { content, key: crypto.randomUUID(), startKey: crypto.randomUUID() };
     const active = new AbortController();
     pending.current = active;
     setSaving(true);
     try {
       const saved = await api.createExperiment(projectId, draft, creation.current.key, active.signal);
+      if (active.signal.aborted) return;
+      setSavedId(saved.id);
+      await api.startExperiment(projectId, saved.id, creation.current.startKey, active.signal);
       if (!active.signal.aborted) router.push(`/experiments/${encodeURIComponent(saved.id)}`);
     } catch (failure) {
       if (!active.signal.aborted) setError(errorMessage(failure));
@@ -282,17 +537,23 @@ export function ExperimentForm({ projectId, initialDataset }: {
   }
 
   const selectedDataset = assets.datasets.find(item => item.id === datasetId);
+  const selectedAgent = agents?.find(agent => agent.name === agentName);
   const datasetFields = <>
-    <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.datasetVersion')}
-      <select className={selectStyle} value={datasetId} onChange={event => {
+    <label className="block">
+      <span style={wizardLabel}>{t('evaluation.experimentForm.optionalDataset')}</span>
+      <select style={wizardField} value={datasetId} onChange={event => {
+        const nextDatasetId = event.target.value;
         setDataset(undefined);
         setDatasetError('');
-        setMappings(new Map());
+        setExecutionCaseSelection(undefined);
+        clearTraceSelections();
         setAdvancedTarget(undefined);
         setPinnedRevision(undefined);
-        setDatasetId(event.target.value);
-      }} required>
-        <option value="">{t('evaluation.experimentForm.selectADataset')}</option>
+        setRefs([]);
+        setDatasetId(nextDatasetId);
+        if (mode !== 'comparison') setMode(nextDatasetId ? 'execute_then_score' : 'score_only');
+      }}>
+        <option value="">{t('evaluation.experimentForm.noDataset')}</option>
         {datasetId && !selectedDataset && <option value={datasetId}>{dataset?.name ?? datasetId} · v{dataset?.revision ?? revision ?? t('evaluation.experimentForm.latest')}</option>}
         {assets.datasets.map(item => <option key={item.id} value={item.id}>
           {item.name} · v{item.id === datasetId && pinnedRevision ? pinnedRevision : item.revision}{item.datasetKind === 'benchmark' ? ' · Benchmark' : ''}
@@ -305,45 +566,128 @@ export function ExperimentForm({ projectId, initialDataset }: {
     {datasetError && <p role="alert" className="break-words text-sm text-error">{datasetError}</p>}
   </>;
   if (dataset?.datasetKind === 'benchmark' && dataset.id === datasetId) {
-    return <BenchmarkExperimentForm key={dataset.id + '@' + dataset.revision} projectId={projectId} dataset={dataset} evaluators={assets.evaluators}>
+    return <BenchmarkExperimentForm key={dataset.id + '@' + dataset.revision} projectId={projectId} dataset={dataset} evaluators={assets.evaluators}
+      initialPlan={plan?.mode === 'benchmark' && plan.dataset.id === dataset.id ? plan : undefined} initialName={experimentNameText}>
       {datasetFields}
     </BenchmarkExperimentForm>;
   }
 
-  return (
-    <form className="max-w-4xl space-y-4 rounded-lg border border-border bg-background p-5" onSubmit={submit}>
-      <fieldset disabled={saving} className="space-y-4">
-        <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.experimentName')}
-          <Input name="name" required maxLength={100} />
-        </label>
-        {datasetFields}
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{t('evaluation.experimentForm.evaluatorsUpTo')}</legend>
-          {assets.evaluators.map(({ key, version }) => {
-            const checked = refs.some(ref => ref.key === key && ref.version === version);
-            return (
-              <label key={key + '@' + version} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={checked} disabled={!checked && refs.length >= 3} onChange={event => {
-                  const checked = event.target.checked;
-                  setRefs(previous => checked
-                    ? [...previous, { key, version }]
-                    : previous.filter(ref => ref.key !== key || ref.version !== version));
-                }} />
-                {key} · {version}
-              </label>
-            );
-          })}
-        </fieldset>
-        <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.runMode')}
-          <select className={selectStyle} value={mode} onChange={event => {
-            setMappings(new Map());
-            setAdvancedTarget(undefined);
-            setMode(event.target.value === 'execute_then_score' ? 'execute_then_score' : 'score_only');
-          }}>
-            <option value="score_only">{t('evaluation.experimentForm.scoreExistingTraces')}</option>
-            <option value="execute_then_score">{t('evaluation.experimentForm.runAndScore')}</option>
-          </select>
-        </label>
+  const summaries = [
+    [experimentNameText, dataset?.name].filter(Boolean).join(' · '),
+    t(modeLabels[mode]),
+    referenceCases.length ? t('evaluation.experimentParity.caseCount', { count: referenceCases.length }) : '—',
+    selectedRefs.length ? selectedRefs.map(ref => ref.key).join(' · ') : '—',
+  ];
+  const sourceSummary = mode === 'watch' ? t('evaluation.experimentAutomatic.watchInitialCount', { count: mappings.size })
+    : mode === 'comparison' ? modelA.trim() + ' / ' + modelB.trim()
+    : t(mode === 'score_only' ? 'evaluation.experimentParity.scoreCases' : 'evaluation.experimentParity.executeCases', {
+      count: mode === 'score_only' ? mappings.size : selectedExecutionCaseIds.size,
+    });
+  return <form onSubmit={submit} noValidate>
+    <ExperimentStepper currentStep={step} availableThrough={visited} summaries={summaries} disabled={saving}
+      onNavigate={next => {
+        if (next > 1 && designIssue) { setStep(1); setError(t(designIssue)); return; }
+        setStep(next);
+        setError('');
+      }} />
+    <fieldset disabled={saving} className="min-w-0 rounded-xl border border-border bg-card px-[15px] py-[13px]">
+      {step === 1 && <section className="space-y-4">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 14, marginBottom: 16 }}>
+          <label className="block">
+            <span style={wizardLabel}>{t('evaluation.experimentForm.experimentName')}</span>
+            <input name="name" style={wizardField} required maxLength={100} value={experimentNameText}
+              placeholder={t('evaluation.experimentParity.namePlaceholder')} onChange={event => setName(event.target.value)} />
+          </label>
+          <div>
+            <label className="block">
+              <span style={wizardLabel}>{t('evaluation.experimentForm.requiredAgent')}</span>
+              <select style={wizardField} value={agentName} required onChange={event => {
+                setAgentName(event.target.value);
+                setModelA('');
+                setModelB('');
+                clearTraceSelections();
+                setAdvancedTarget(undefined);
+              }}>
+                <option value="">{t('evaluation.experimentForm.chooseAgent')}</option>
+                {agentName && !selectedAgent && <option value={agentName}>{agentName}</option>}
+                {agents?.map(agent => <option key={agent.name} value={agent.name}>
+                  {agent.label || agent.name}
+                  {agent.frameworks.length ? ' · ' + agent.frameworks.join(' / ') : ''}
+                  {agent.traces ? ' · ' + t('evaluation.experimentParity.agentTraces', { count: agent.traces }) : ''}
+                  {agent.targets.length ? ' · ' + t('evaluation.experimentParity.agentTargets', { count: agent.targets.length }) : ''}
+                </option>)}
+              </select>
+            </label>
+            <p className="mt-1 text-[10px] text-foreground-muted">{t('evaluation.experimentParity.agentHelp')}</p>
+            {!agents && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.experimentParity.loadingAgents')}</p>}
+            {agents?.length === 0 && !agentErrors.length &&
+              <p className="text-xs text-foreground-muted">{t('evaluation.experimentParity.noAgentCandidates')}</p>}
+            {agentErrors.map((message, index) => <p key={index} role="alert" className="break-words text-xs text-error">{message}</p>)}
+          </div>
+        </div>
+        {mode !== 'watch' && <div className="space-y-2">{datasetFields}</div>}
+        <div>
+          <span style={wizardLabel}>{t('evaluation.experimentParity.experimentType')}</span>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline"
+              className={mode !== 'comparison' ? 'border-primary-border bg-primary-subtle text-primary' : 'bg-background-secondary text-foreground-muted'}
+              aria-pressed={mode !== 'comparison'} onClick={() => {
+                if (mode === 'comparison') changeMode(datasetId ? 'execute_then_score' : 'score_only');
+              }}>
+              {t('evaluation.experimentParity.singleGroup')}
+            </Button>
+            <Button type="button" size="sm" variant="outline"
+              className={mode === 'comparison' ? 'border-group-a-border bg-group-a-subtle text-group-a' : 'bg-background-secondary text-foreground-muted'}
+              aria-pressed={mode === 'comparison'} onClick={() => changeMode('comparison')}>
+              {t('evaluation.experimentAutomatic.comparison')}
+            </Button>
+          </div>
+        </div>
+        {mode === 'comparison' && <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-sm">
+              {t('evaluation.experimentAutomatic.modelA')}
+              <Input list={modelOptionsId} value={modelA} maxLength={256} onChange={event => setModelA(event.target.value)} />
+            </label>
+            <label className="block space-y-1 text-sm">
+              {t('evaluation.experimentAutomatic.modelB')}
+              <Input list={modelOptionsId} value={modelB} maxLength={256} onChange={event => setModelB(event.target.value)} />
+            </label>
+          </div>
+          <datalist id={modelOptionsId}>{observedModels.map(model => <option key={model} value={model} />)}</datalist>
+        </>}
+      </section>}
+      {step === 2 && <section className="space-y-3">
+        {mode === 'comparison' ? <div className="rounded-lg border border-border bg-background-secondary p-3 text-sm">
+          <h2 className="mb-1 font-semibold">{t('evaluation.experimentTraceSource.automaticPairing')}</h2>
+          <p className="text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentTraceSource.pairingHelp', {
+            agent: selectedAgent?.label || agentName || '—', modelA: modelA.trim() || '—', modelB: modelB.trim() || '—',
+          })}</p>
+        </div> : <>
+          <h2 className="text-sm font-semibold">{t('evaluation.experimentTraceSource.title')}</h2>
+          <p className="text-xs text-foreground-muted">{t(mode === 'execute_then_score'
+            ? 'evaluation.experimentTraceSource.generateHelp' : 'evaluation.experimentTraceSource.chooseHelp')}</p>
+          <div role="group" aria-label={t('evaluation.experimentTraceSource.title')} className="inline-flex flex-wrap gap-1 rounded-lg border border-border p-1">
+            <Button type="button" size="sm" aria-pressed={manualTraceSelection} variant={manualTraceSelection ? 'default' : 'ghost'}
+              onClick={() => { if (!manualTraceSelection) changeMode('score_only'); }}>{t('evaluation.experimentTraceSource.choose')}</Button>
+            <Button type="button" size="sm" aria-pressed={mode === 'execute_then_score'} variant={mode === 'execute_then_score' ? 'default' : 'ghost'}
+              disabled={!dataset || selectingTraces > 0} title={!dataset ? t('evaluation.experimentTraceSource.requiresDataset') : undefined}
+              onClick={() => changeMode('execute_then_score')}>{t('evaluation.experimentTraceSource.generate')}</Button>
+          </div>
+          {manualTraceSelection && <label className={'flex items-start gap-2.5 rounded-lg border p-3 text-xs ' +
+            (mode === 'watch' ? 'border-primary bg-primary-subtle' : 'border-border bg-card')}>
+            <input type="checkbox" className="mt-0.5 shrink-0 accent-primary" checked={mode === 'watch'} disabled={!agentName}
+              onChange={event => changeMode(event.target.checked ? 'watch' : 'score_only')} />
+            <span>
+              <span className="mr-2 font-semibold">{t('evaluation.experimentTraceSource.watch')}</span>
+              <span className="text-foreground-secondary">{t(agentName
+                ? 'evaluation.experimentAutomatic.watchHelp' : 'evaluation.experimentTraceSource.watchNeedsAgent')}</span>
+              {agentName && dataset && <span className="ml-1 text-foreground-secondary">
+                {t('evaluation.experimentTraceSource.watchRemovesDataset')}
+              </span>}
+            </span>
+          </label>}
+        </>}
         {mode === 'execute_then_score' && !assets.targets.length && <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.noExecutionTargetsAreConfiguredFor')}</p>}
         {mode === 'execute_then_score' && <>
           <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.executionTarget')}
@@ -354,37 +698,95 @@ export function ExperimentForm({ projectId, initialDataset }: {
               </option>)}
             </select>
           </label>
-          <ExperimentAdvancedTarget key={dataset?.datasetKind ?? 'default'} projectId={projectId}
-            reliability={dataset?.datasetKind === 'reliability'} onChange={value => {
+          <ExperimentAdvancedTarget key={JSON.stringify([dataset?.datasetKind, agentName])} projectId={projectId} scopedAgent={agentName}
+            reliability={dataset?.datasetKind === 'reliability'} initialTarget={advancedTarget} onChange={value => {
               setAdvancedTarget(value);
               if (value) setTarget('');
             }} />
+          {advancedTarget && <div className="space-y-2">
+            {availableVersions?.error && <p role="alert" className="text-sm text-error">{availableVersions.error}</p>}
+            {availableVersions?.versions ? <>
+              <label className="block space-y-1 text-sm">{t('evaluation.agentVersions.version')}
+                <select className={selectStyle} value={selectedAgentVersion?.revision ?? ''} onChange={event => {
+                  const reference = availableVersions.versions?.find(item => item.revision === event.target.value);
+                  setVersionChoice({ scope: versionScope, reference: reference ?? null });
+                }}>
+                  <option value="">{t('evaluation.agentVersions.unrecorded')}</option>
+                  {selectedAgentVersion && !availableVersions.versions.some(item => item.revision === selectedAgentVersion.revision) &&
+                    <option value={selectedAgentVersion.revision}>v{selectedAgentVersion.revision}</option>}
+                  {availableVersions.versions.map((item, index) => <option value={item.revision} key={item.revision}>
+                    {index === 0 ? t('evaluation.agentVersions.latest', { version: item.revision }) : 'v' + item.revision}
+                    {item.externalVersion ? ' · ' + item.externalVersion : ''}
+                  </option>)}
+                </select>
+              </label>
+              <p className="text-xs text-foreground-muted">{t('evaluation.agentVersions.experimentHelp')}</p>
+            </> : !availableVersions?.error && <p role="status" className="text-xs text-foreground-muted">{t('common.loading')}</p>}
+          </div>}
         </>}
-        {mode === 'score_only' && dataset && (
-          <section className="space-y-2" aria-label={t('evaluation.experimentForm.selectTraceOutputsForCases')}>
-            <h2 className="text-sm font-medium">{t('evaluation.experimentForm.casesAndTraceOutputs')}</h2>
+        {mode === 'execute_then_score' && dataset && <ExperimentExecutionCases cases={dataset.cases}
+          selected={selectedExecutionCaseIds} onChange={setSelectedExecutionCaseIds} />}
+        {manualTraceSelection && (mode !== 'watch' || agentName) && <ExperimentTraceSelection
+          projectId={projectId} agentName={agentName} watch={mode === 'watch'} filters={traceFilters} onFiltersChange={setTraceFilters}
+          selectedInputs={selectedTraceInputs} selectedIds={new Set(mappings.keys())} pending={traceSelections.current}
+          pendingCount={selectingTraces} onToggle={selectTrace} onClear={clearTraceSelections}
+          renderBindings={dataset ? traces => <div className="space-y-2">
+            <h3 className="text-sm font-medium">{t('evaluation.experimentForm.casesAndTraceOutputs')}</h3>
             <p className="text-xs text-foreground-muted">{t('evaluation.experimentForm.linkToCasesScoringUsesThe')}</p>
-            <ExperimentTraceFilter loading={loadingTraces} onApply={setTraceFilters} />
-            {traceError && <p role="alert" className="break-words text-sm text-error">{traceError}</p>}
-            {loadingTraces && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.experimentForm.loadingTraces')}</p>}
-            {!loadingTraces && tracePage?.items.length === 0 &&
-              <Link className="text-sm text-primary hover:underline" href="/trace">{t('evaluation.experimentForm.importATraceFirst')}</Link>}
-            <ul className="space-y-2">
-              {dataset.cases.map(item => <SpanPicker key={dataset.id + '@' + dataset.revision + ':' + item.id}
-                projectId={projectId} item={item} traces={tracePage?.items ?? []} onChange={value => setMappings(previous => {
-                  const next = new Map(previous);
-                  if (value) next.set(item.id, value);
-                  else next.delete(item.id);
-                  return next;
-                })} />)}
-            </ul>
-            {tracePage?.nextCursor && <Button type="button" variant="outline" size="sm" disabled={loadingTraces}
-              onClick={() => void loadMoreTraces()}>{t('evaluation.experimentForm.loadMoreTraces')}</Button>}
+            <ul className="space-y-2">{dataset.cases.map(item => <SpanPicker key={dataset.id + '@' + dataset.revision + ':' + item.id}
+              projectId={projectId} item={item} traces={traces} initial={mappings.get(item.id)} onChange={value => setMappings(previous => {
+                const next = new Map(previous);
+                if (value) next.set(item.id, value); else next.delete(item.id);
+                return next;
+              })} />)}</ul>
+          </div> : undefined} />}
+      </section>}
+      {step === 3 && (manualTraceSelection
+        ? <TraceExpectedAnswers projectId={projectId} name={experimentNameText} agentName={agentName} dataset={dataset}
+          cases={referenceCases} datasets={assets.datasets} nextDatasetPage={assets.nextDatasetCursor}
+          loadingDatasets={loadingDatasets} onLoadDatasets={() => void loadMoreDatasets()} mappings={mappings}
+          onApply={updates => setMappings(previous => new Map([...previous, ...updates]))} />
+        : mode === 'comparison' && !dataset
+          ? <section className="space-y-3">
+            <h2 className="text-sm font-semibold">{t('evaluation.experimentWizard.expectedAnswers')}</h2>
+            <p className="text-sm text-foreground-muted">{t('evaluation.experimentAnswers.comparisonNoDataset')}</p>
           </section>
-        )}
-        {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
-        <Button type="submit" disabled={!dataset || !refs.length || saving}>{saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentForm.createExperiment')}</Button>
-      </fieldset>
-    </form>
-  );
+          : <DatasetExpectedAnswers cases={referenceCases} dataset={dataset} comparison={mode === 'comparison'} />)}
+      {step === 4 && <ExperimentEvaluatorPicker evaluators={step4Evaluators} selected={selectedRefs} onChange={setRefs}
+        context={step4Context} summary={[
+          [t('evaluation.experimentForm.experimentName'), experimentNameText || '—'],
+          [t('evaluation.experimentList.agent'), advancedTarget?.selection.agent ?? (selectedAgent?.label || agentName || '—')],
+          [t('evaluation.experimentForm.datasetVersion'), dataset ? dataset.name + ' · v' + dataset.revision : '—'],
+          [t('evaluation.experimentWizard.traceSource'), sourceSummary],
+          [t('evaluation.experimentWizard.expectedAnswers'), mode === 'comparison' && !dataset
+            ? t('evaluation.experimentAutomatic.noReference')
+            : step4Context.referenceCount + ' / ' + step4Context.caseCount],
+          ...(mode === 'execute_then_score' ? [[t('evaluation.experimentForm.executionTarget'), advancedTarget?.targetKey ?? (target || '—')] as [string, string]] : []),
+          ...(mode === 'execute_then_score' && advancedTarget ? [[t('evaluation.experimentParity.hostAndModel'),
+            t('evaluation.experimentParity.hostModelValue', {
+              host: selectedAgent?.targets.find(item => item.clientId === advancedTarget.selection.clientId)?.hostname ||
+                selectedAgent?.targets.find(item => item.clientId === advancedTarget.selection.clientId)?.host || advancedTarget.selection.clientId,
+              platform: advancedTarget.selection.platform,
+              model: advancedTarget.selection.model || t('evaluation.experimentAdvancedTarget.deviceDefault'),
+            })] as [string, string]] : []),
+          ...(mode === 'execute_then_score' && selectedAgentVersion ? [[t('evaluation.agentVersions.version'),
+            'v' + selectedAgentVersion.revision] as [string, string]] : []),
+        ]} />}
+      {error && <p role="alert" className="mt-3 break-words text-sm text-error">{error}</p>}
+      {savedId && error && <Link className="text-sm text-primary hover:underline" href={`/experiments/${encodeURIComponent(savedId)}`}>{t('evaluation.experimentList.openDraft')}</Link>}
+      <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+        {step > 1 && <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setStep(value => value - 1); }}>
+          ← {t('evaluation.experimentWizard.previous')}
+        </Button>}
+        {step < 4 ? <Button key="advance" type="button" size="sm" onClick={event => {
+          event.preventDefault();
+          nextStep();
+        }} disabled={selectingTraces > 0 || (step === 1 && Boolean(designIssue || (mode === 'comparison' && automatic?.error)))}>
+          {t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) })} →
+        </Button> : <Button key="submit" type="submit" size="sm" disabled={(mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || !selectedRefs.length || saving || selectingTraces > 0}>
+          {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWorkspace.startExperiment')}
+        </Button>}
+      </div>
+    </fieldset>
+  </form>;
 }

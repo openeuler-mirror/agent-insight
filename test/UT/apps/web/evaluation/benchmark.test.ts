@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation } from '../../../../../apps/web/src/lib/api/benchmark';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',
@@ -17,6 +17,15 @@ test('preserves selected cases, canonical dataset identity, and execution settin
   });
   assert.throws(() => buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', { ...selection, caseIds: ['case-1', 'case-1'] }), /WEB_BENCHMARK_CASES/);
   assert.equal(sameBenchmarkPreparation(selection, { ...selection, timeoutSeconds: 700 }), false);
+});
+
+test('advances with preparation proof only for the exact ready Benchmark configuration', () => {
+  const reference = { taskId: 'prepared', contextDigest: 'sha256:context' };
+  const preparation = { selection, task: { ...reference, state: 'ready' as const, message: '', issues: [] } };
+  assert.deepEqual(benchmarkPreparationReference(preparation, selection), reference);
+  assert.equal(benchmarkPreparationReference({ ...preparation, task: { ...preparation.task, state: 'preparing' } }, selection), undefined);
+  assert.equal(benchmarkPreparationReference(preparation, { ...selection, caseIds: ['case-2'] }), undefined);
+  assert.equal(benchmarkPreparationReference(preparation, { ...selection, model: 'different-model' }), undefined);
 });
 
 test('uses the project, dataset revision, status filter and scoped artifact references', async () => {

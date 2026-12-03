@@ -1,0 +1,69 @@
+.promptAddBtn {
+  width: 100%;
+  min-height: 44px;
+  border: 1px dashed var(--input-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  color: var(--foreground-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.promptAddBtn:hover {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  background: color-mix(in srgb, var(--primary) 6%, var(--background));
+  color: var(--foreground);
+}
+
+.promptCard {
+  border: 1px solid var(--input-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.promptCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--foreground) 2%, var(--background));
+}
+
+.promptCardTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground-muted);
+  letter-spacing: 0.04em;
+}
+
+.promptCardAction {
+  border: none;
+  background: transparent;
+  color: var(--foreground-muted);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.promptCardAction:hover {
+  color: var(--foreground);
+}
+
+.promptCardTextarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  border: none;
+  outline-offset: -2px;
+  resize: vertical;
+  background: transparent;
+  color: var(--foreground);
+  padding: 12px 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}

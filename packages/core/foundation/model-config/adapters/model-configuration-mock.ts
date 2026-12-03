@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
-import { modelConfigError } from '../model-configuration-input';
+import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type { ModelConfigurationService, ModelConnection, ModelPrice, ModelSettings, ModelSummary, SearchProvider } from '../model-configuration-service';
 
 interface StoredModel {
@@ -17,9 +17,12 @@ interface Settings {
   hasSearchKey: boolean;
 }
 
-function view(state: Settings): ModelSettings {
+function view(state: Settings, registry = false): ModelSettings {
   return structuredClone({
-    configs: [...state.models.values()].map(row => row.summary), activeConfigId: state.active,
+    configs: [...state.models.values()].map(row => {
+      const endpoint = registry ? registryBaseUrl(row.baseUrl) : undefined;
+      return { ...row.summary, ...(endpoint && { baseUrl: endpoint }) };
+    }), activeConfigId: state.active,
     searchProvider: state.searchProvider, searchCredentialConfigured: state.hasSearchKey,
   });
 }
@@ -54,8 +57,8 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
   }
 
   return {
-    async readSettings(context) {
-      return view(settings(context));
+    async readSettings(context, selectedView) {
+      return view(settings(context), selectedView === 'registry');
     },
     async updateSettings(context, change) {
       const state = settings(context);

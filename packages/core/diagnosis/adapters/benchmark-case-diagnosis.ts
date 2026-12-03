@@ -28,6 +28,7 @@ export function createBenchmarkCaseDiagnosisReader(benchmark: Pick<BenchmarkServ
       ...row.evidenceArtifacts.map(artifact => ({ id: artifact.artifactId, name: artifact.name, digest: artifact.sha256, evaluationId })),
     ];
     return {
+      experimentName: experiment.name,
       input: item.input,
       actualOutput: content ? new TextDecoder().decode(content.bytes.subarray(0, previewBytes)) : '',
       referenceOutput: item.expectedOutput || null,

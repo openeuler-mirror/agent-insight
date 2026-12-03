@@ -1,78 +1,88 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  operatorsForTraceColumn, parseTraceClauses, traceColumns, type TraceClauseDraft,
-} from '@/lib/api/trace-clauses';
+import { errorMessage } from '@/lib/api/observation';
+import { operatorsForTraceColumn, traceClauseFromDraft, traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
+import type { TraceFilterOptions } from '@/lib/api/trace-operations';
 import { useI18n } from '@/i18n/provider';
 
-const selectStyle = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
-type Row = TraceClauseDraft & { id: number };
+const selectStyle = 'h-8 w-full rounded-md border border-input bg-background px-2 text-xs';
 
-function localTime(value: string) {
-  const time = new Date(value);
-  return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
+export function TraceClauseEditor({ field, onAdd, options }: {
+  field: typeof traceColumns[number]; onAdd: (clause: TraceClause) => void; options?: TraceFilterOptions;
+}) {
+  const { t, localeTag } = useI18n();
+  const alternatives = useId();
+  const [column, , type, nullable] = field;
+  const operators = operatorsForTraceColumn(type, nullable);
+  const [operator, setOperator] = useState(type === 'text' ? 'contains' : type === 'number' ? '>' : operators[0]);
+  const [value, setValue] = useState(type === 'boolean' ? 'true' : '');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [candidateQuery, setCandidateQuery] = useState('');
+  const [error, setError] = useState<unknown>();
+  const choices = column === 'framework' ? options?.frameworks
+    : column === 'sourceKind' ? options?.sources : column === 'agentName' ? options?.agents : undefined;
+  const usesCandidates = type === 'options' && Boolean(choices?.length);
+  const needsValue = operator !== 'is null' && operator !== 'is not null';
 
-export function TraceClauseEditor({ initial, onChange }: { initial?: string; onChange: (rows: TraceClauseDraft[]) => void }) {
-  const { t: translate } = useI18n();
-  const [rows, setRows] = useState<Row[]>([]);
-  const next = useRef(0);
-  useEffect(() => {
-    if (!initial) return;
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     try {
-      const parsed = parseTraceClauses(initial).map(({ column, operator, value }) => ({
-        id: next.current++, column, operator,
-        value: column === 'timestamp' && typeof value === 'string' ? localTime(value) :
-          Array.isArray(value) ? value.join(',') : String(value ?? ''),
-      }));
-      setRows(parsed);
-      onChange(parsed);
-    } catch {}
-  }, [initial, onChange]);
-
-  function update(changed: Row[]) {
-    setRows(changed);
-    onChange(changed);
+      const values = usesCandidates ? [...picked, ...value.split(',').map(item => item.trim())] : value;
+      onAdd(traceClauseFromDraft({ column, operator, value: values }));
+      setError(undefined);
+      if (type !== 'boolean') setValue('');
+      setPicked([]);
+      setCandidateQuery('');
+    } catch (failure) {
+      setError(failure);
+    }
   }
 
-  return <details open={rows.length > 0 || undefined} className="rounded-md border border-border p-3 text-sm">
-    <summary className="cursor-pointer">{translate('observation.trace-clause-editor.advanced-filter')}{rows.length > 0 && translate('observation.trace-clause-editor.punctuation', { value: String(rows.length) })}</summary>
-    <div className="mt-3 space-y-3">
-      {rows.map(row => {
-        const field = traceColumns.find(item => item[0] === row.column) ?? traceColumns[0];
-        function replace(values: Partial<TraceClauseDraft>) {
-          update(rows.map(item => item.id === row.id ? { ...item, ...values } : item));
-        }
-        return <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)_auto]" key={row.id}>
-          <select className={selectStyle} aria-label={translate('observation.trace-clause-editor.filter-fields')} value={row.column} onChange={event => {
-            const column = traceColumns.find(item => item[0] === event.target.value) ?? traceColumns[0];
-            replace({ column: column[0], operator: operatorsForTraceColumn(column[2], column[3])[0],
-              value: column[2] === 'boolean' ? 'true' : '' });
-          }}>
-            {traceColumns.map(([value, label]) => <option key={value} value={value}>{translate(label)}</option>)}
-          </select>
-          <select className={selectStyle} aria-label={translate('observation.trace-clause-editor.filter-operator')} value={row.operator} onChange={event => replace({ operator: event.target.value })}>
-            {operatorsForTraceColumn(field[2], field[3]).map(value => <option key={value} value={value}>{value}</option>)}
-          </select>
-          <div>
-            {row.operator !== 'is null' && row.operator !== 'is not null' && (field[2] === 'boolean'
-              ? <select className={selectStyle} aria-label={translate('observation.trace-clause-editor.filter-boolean')} value={row.value} onChange={event => replace({ value: event.target.value })}>
-                <option value="true">{translate('observation.trace-clause-editor.yes')}</option><option value="false">{translate('observation.trace-clause-editor.no')}</option>
-              </select>
-              : <Input aria-label={translate('observation.trace-clause-editor.filter-value')} type={field[2] === 'time' ? 'datetime-local' : field[2] === 'number' ? 'number' : 'text'}
-                step={field[2] === 'number' ? 'any' : undefined} value={row.value}
-                placeholder={field[2] === 'array' || field[2] === 'options' ? translate('observation.trace-clause-editor.separate-values-with-commas') : undefined}
-                onChange={event => replace({ value: event.target.value })} />)}
-          </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => update(rows.filter(item => item.id !== row.id))}>{translate('observation.trace-clause-editor.remove')}</Button>
-        </div>;
-      })}
-      <Button type="button" variant="outline" size="sm"
-        onClick={() => update([...rows, { id: next.current++, column: 'query', operator: 'contains', value: '' }])}>{translate('observation.trace-clause-editor.add-condition')}</Button>
-      {rows.length > 1 && <p className="text-foreground-muted">{translate('observation.trace-clause-editor.records-must-match-all-conditions')}</p>}
-    </div>
-  </details>;
+  return <form onSubmit={add} className="grid gap-2">
+    <select className={selectStyle} aria-label={t('observation.trace-clause-editor.filter-operator')} value={operator}
+      onChange={event => { setOperator(event.target.value); setError(undefined); }}>
+      {operators.map(id => <option key={id} value={id}>{t('traceFilter.operator.' + id)}</option>)}
+    </select>
+    {needsValue && (type === 'boolean'
+      ? <select className={selectStyle} aria-label={t('observation.trace-clause-editor.filter-boolean')} value={value}
+        onChange={event => setValue(event.target.value)}>
+        <option value="true">{t('observation.trace-clause-editor.yes')}</option>
+        <option value="false">{t('observation.trace-clause-editor.no')}</option>
+      </select>
+      : usesCandidates ? <fieldset className="min-w-0 space-y-1">
+        <legend className="sr-only">{t('observation.trace-clause-editor.filter-value')}</legend>
+        <Input aria-label={t('observation.trace-clause-editor.search-candidates')}
+          placeholder={t('observation.trace-clause-editor.search-candidates')} value={candidateQuery}
+          onChange={event => setCandidateQuery(event.target.value)} />
+        <div className="max-h-40 space-y-0.5 overflow-auto overscroll-contain">
+          {choices?.filter(choice => choice.toLocaleLowerCase(localeTag).includes(candidateQuery.trim().toLocaleLowerCase(localeTag)))
+            .map(choice => <label key={choice} className="flex items-center gap-2 break-all rounded px-2 py-1 text-xs hover:bg-background-secondary">
+              <input type="checkbox" className="accent-primary" checked={picked.includes(choice)}
+                onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setPicked(previous => checked ? [...previous, choice] : previous.filter(item => item !== choice));
+                }} />
+              {choice}
+            </label>)}
+        </div>
+        <label className="block space-y-1 text-xs text-foreground-muted">
+          {t('observation.trace-clause-editor.manual-value')}
+          <Input placeholder={t('observation.trace-clause-editor.separate-values-with-commas')} value={value}
+            onChange={event => setValue(event.target.value)} />
+        </label>
+      </fieldset>
+      : <Input aria-label={t('observation.trace-clause-editor.filter-value')} type={type === 'time' ? 'datetime-local'
+        : type === 'number' ? 'number' : 'text'} step={type === 'number' ? 'any' : undefined} value={value}
+        list={choices?.length ? alternatives : undefined}
+        placeholder={type === 'array' || type === 'options' ? t('observation.trace-clause-editor.separate-values-with-commas') : undefined}
+        onChange={event => setValue(event.target.value)} />)}
+    {!usesCandidates && !!choices?.length && <datalist id={alternatives}>{choices.map(choice => <option key={choice} value={choice} />)}</datalist>}
+    {error !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(error)}</p>}
+    <Button type="submit" size="sm" className="h-8 text-xs" disabled={usesCandidates && needsValue && !picked.length && !value.trim()}>
+      {t('observation.trace-clause-editor.add-condition')}
+    </Button>
+  </form>;
 }

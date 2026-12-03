@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { test } from 'node:test';
+import { createDeviceEvaluation } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
+import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
+import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+
+const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
+const deviceId = 'device-1';
+const device = { ...context, principalId: 'device:' + deviceId };
+const selection = { clientId: deviceId, platform: 'opencode', agent: 'opencode', model: 'local/main' };
+const input = { runId: 'run-1', caseId: 'case-1', prompt: 'Inspect the source', timeoutMs: 1000, deviceSelection: selection };
+const messageId = createHash('sha256').update(JSON.stringify([context.projectId, input.runId, input.caseId])).digest('hex');
+const traceId = messageId.slice(0, 32);
+const rootId = messageId.slice(32, 48);
+const attempt = 2;
+const childId = 'a'.repeat(16);
+const toolId = 'b'.repeat(16);
+const receipt = { receiptId: 'trace-receipt', state: 'indexed' as const, sha256: 'recorded-sha256' };
+
+const attributes = (fields: Record<string, string>) => Object.entries(fields).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+const root = {
+  traceId, spanId: rootId, name: 'OpenCode: case execution', startTimeUnixNano: '100', endTimeUnixNano: '500',
+  attributes: attributes({
+    'evaluation.run_id': input.runId, 'evaluation.case_id': input.caseId, 'device.id': deviceId,
+    'gen_ai.request.model': selection.model, output: 'agent final answer',
+  }),
+};
+const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_agent explore', attributes: attributes({ output: 'child answer' }) };
+const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
+const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
+
+function fixture() {
+  const stored = new Map<string, Buffer>();
+  const archived: unknown[] = [];
+  let delivery: Delivery = { messageId, state: 'received' };
+  let raw: Uint8Array | undefined;
+  const create = async (body: AsyncIterable<Uint8Array>) => {
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of body) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    const id = createHash('sha256').update(bytes).digest('hex');
+    stored.set(id, bytes);
+    return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
+  };
+  const commandInput = { runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
+    traceId, spanId: rootId, model: selection.model };
+  const subject = createDeviceEvaluation({
+    artifacts: {
+      put: (_, body) => create(body),
+      async read(_, artifact) {
+        const bytes = stored.get(artifact.id);
+        assert.ok(bytes);
+        return (async function* () { yield bytes; })();
+      },
+      async remove() { assert.fail('Unexpected removal'); },
+    },
+    commands: {
+      async enqueue(_, target, command) {
+        assert.equal(target, deviceId);
+        assert.equal(command.messageId, messageId);
+        return { id: messageId };
+      },
+      async getReceipt() { return delivery; },
+      async claimNext() { return null; },
+      async getCommand(_, target, commandId) {
+        assert.equal(target, deviceId);
+        assert.equal(commandId, messageId);
+        const payload = await create((async function* () { yield Buffer.from(JSON.stringify(commandInput)); })());
+        return { messageId, attempt, correlationId: input.runId, type: deviceEvaluationKind, version: '1', payload };
+      },
+      async acknowledge() { return { messageId, state: 'received' }; },
+      async complete(_, target, commandId, result) {
+        assert.equal(target, deviceId);
+        assert.equal(commandId, messageId);
+        assert.equal(result.attempt, attempt);
+        assert.equal(result.outcome, 'processed');
+        delivery = { messageId, state: 'processed', result: result.result };
+        return delivery;
+      },
+    },
+    observation: {
+      async acceptOtlp(owner, bytes, key) {
+        assert.equal(owner.principalId, 'experiment-owner');
+        assert.equal(key, 'device-execution:' + messageId);
+        raw = bytes;
+        archived.push(JSON.parse(Buffer.from(bytes).toString('utf8')));
+        return receipt;
+      },
+      async getReceipt(owner, id) {
+        assert.equal(owner.principalId, 'experiment-owner');
+        assert.equal(id, receipt.receiptId);
+        return receipt;
+      },
+      async getRaw(owner, id) {
+        assert.equal(owner.principalId, 'experiment-owner');
+        assert.equal(id, receipt.receiptId);
+        assert.ok(raw);
+        return raw;
+      },
+    },
+    traceOwner: async (_, runId) => {
+      assert.equal(runId, input.runId);
+      return 'experiment-owner';
+    },
+  });
+
+  return {
+    complete: (trace: unknown, deliveryAttempt = attempt) => subject.gateway.complete(device, deviceId, {
+      messageId, attempt: deliveryAttempt, outcome: 'processed', trace,
+    }),
+    execute: () => subject.executor.executeCase(context, input),
+    archived,
+  };
+}
+
+test('archives one complete device Trace across resources and scopes and returns the recorded root output for scoring', async () => {
+  const subject = fixture();
+  const trace = { resourceSpans: [scope(tool), { scopeSpans: [{ spans: [child] }, { spans: [root] }] }] };
+
+  assert.equal((await subject.complete(trace)).state, 'processed');
+  assert.deepEqual(subject.archived, [trace]);
+
+  const executed = await subject.execute();
+  assert.equal(executed.text, 'agent final answer');
+  assert.equal(executed.traceId, traceId);
+});
+
+test('keeps old single-span device results readable', async () => {
+  const subject = fixture();
+  await subject.complete({ resourceSpans: [scope(root)] });
+  assert.equal((await subject.execute()).text, 'agent final answer');
+});
+
+test('rejects unrelated, disconnected, or malformed spans before archiving any bytes', async () => {
+  const badPackets = [
+    ['mixed trace IDs', [root, child, { ...tool, traceId: 'f'.repeat(32) }]],
+    ['duplicate span', [root, child, child]],
+    ['missing parent', [root, tool]],
+    ['second root', [root, { ...child, parentSpanId: undefined }]],
+    ['root parent', [{ ...root, parentSpanId: toolId }, child, tool]],
+    ['cycle', [root, { ...child, parentSpanId: toolId }, tool]],
+    ['self parent', [root, { ...child, parentSpanId: childId }]],
+    ['invalid span ID', [root, { ...child, spanId: 'bad' }]],
+    ['zero span ID', [root, { ...child, spanId: '0'.repeat(16) }]],
+    ['invalid parent ID', [root, { ...child, parentSpanId: 'bad' }]],
+    ['incorrect scenario root', [{ ...root, spanId: 'c'.repeat(16) }]],
+    ['incorrect root model', [{ ...root, attributes: root.attributes.map(pair =>
+      pair.key === 'gen_ai.request.model' ? { ...pair, value: { stringValue: 'different/model' } } : pair) }]],
+    ['over limit', [root, ...Array.from({ length: 1_024 }, (_, index) => ({
+      ...child, spanId: (index + 1).toString(16).padStart(16, '0'),
+    }))]],
+  ] as const;
+  const subject = fixture();
+
+  for (const [label, spans] of badPackets) {
+    await assert.rejects(subject.complete({ resourceSpans: [scope(...spans)] }),
+      error => error instanceof ApplicationError && error.definition.code === 'DEVICE_TRACE_INVALID', label);
+  }
+  await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }, attempt - 1),
+    error => error instanceof ApplicationError && error.definition.code === 'DEVICE_COMMAND_ATTEMPT_STALE');
+  assert.deepEqual(subject.archived, []);
+});

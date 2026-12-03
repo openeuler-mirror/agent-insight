@@ -17,6 +17,7 @@
 import type { ApiError } from '../foundation/common/errors/safe-error';
 import type { ArtifactRef } from '../foundation/common/shared-interfaces/artifact-ref';
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
+import type { CaseDiagnosisSnapshot } from './case-diagnosis-service';
 
 export interface DiagnosisAnalyzer<Input, Result> {
   readonly ref: { readonly key: string; readonly version: string };
@@ -41,16 +42,33 @@ export interface DiagnosisInput {
   readonly analyzer?: DiagnosisAnalyzerRef;
 }
 
+export type DiagnosisModule = 'evaluation' | 'trace' | 'benchmark' | 'report';
+
+export interface DiagnosisModuleProgress {
+  readonly module: DiagnosisModule;
+  readonly state: 'running' | 'completed' | 'failed';
+}
+
+export interface DiagnosisSkillBaseline {
+  readonly name: string;
+  readonly version: number;
+  readonly digest?: string;
+}
+
 export interface DiagnosisRun {
   readonly id: string;
   readonly state: 'queued' | 'running' | 'completed' | 'failed';
   readonly analyzer?: DiagnosisAnalyzerRef;
   readonly evidence?: readonly DiagnosisEvidence[];
   readonly report?: DiagnosisArtifact;
+  readonly caseSnapshot?: CaseDiagnosisSnapshot;
+  readonly progress?: readonly DiagnosisModuleProgress[];
+  readonly skills?: readonly DiagnosisSkillBaseline[];
   readonly findings?: readonly {
     readonly code: string;
     readonly explanation: string;
     readonly evidence: readonly DiagnosisEvidence[];
+    readonly skill?: DiagnosisSkillBaseline;
   }[];
   readonly failure?: ApiError;
 }
@@ -64,12 +82,19 @@ export interface DiagnosisSession {
 
 export interface DiagnosisConversation {
   readonly session: DiagnosisSession | null;
+  readonly sessions?: readonly DiagnosisSession[];
   readonly messages: readonly {
     readonly id: string;
     readonly role: 'user' | 'assistant';
     readonly content: string;
+    readonly spanIds?: readonly string[];
     readonly createdAt: string;
   }[];
+}
+
+export interface DiagnosisConversationSelection {
+  readonly sessionId?: string;
+  readonly includeHistory?: boolean;
 }
 
 export interface DiagnosisQuestion {
@@ -90,8 +115,9 @@ export interface DiagnosisRunService {
 }
 
 export interface DiagnosisService extends DiagnosisRunService {
-  getConversation(context: WorkspaceContext, executionId: string): Promise<DiagnosisConversation>;
+  getConversation(context: WorkspaceContext, executionId: string, selection?: DiagnosisConversationSelection): Promise<DiagnosisConversation>;
   ensureSession(context: WorkspaceContext, executionId: string): Promise<DiagnosisSession>;
+  createSession(context: WorkspaceContext, executionId: string, key: string): Promise<DiagnosisSession>;
   ask(context: WorkspaceContext, question: DiagnosisQuestion, key: string): Promise<DiagnosisAnswer>;
 }
 

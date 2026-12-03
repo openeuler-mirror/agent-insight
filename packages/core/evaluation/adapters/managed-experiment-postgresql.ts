@@ -126,6 +126,9 @@ export function createManagedExperimentRecords(runner: TransactionRunner<Workspa
     if (!row) throw missing();
     if (row.state === 'queued' || row.state === 'running' || (await db.query(activeRetry, query)).length) throw changed();
     const snapshot = unpack(row);
+    if (snapshot.plan.mode === 'score_only' && snapshot.plan.comparison) {
+      throw requestError('EXPERIMENT_COMPARISON_CASE_IMMUTABLE', 'conflict', '不能从模型对比中单独删除一个配对用例。');
+    }
     const cases = snapshot.plan.cases.filter(item => item.id !== caseId);
     if (cases.length === snapshot.plan.cases.length) {
       throw requestError('EXPERIMENT_CASE_NOT_FOUND','not-found','未找到该实验的用例。');

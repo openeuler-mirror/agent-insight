@@ -9,6 +9,7 @@ import type {
 } from '../benchmark-service';
 import { benchmarkError } from '../benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
+import { summarizeExperimentList } from './experiment-list';
 import { createNativeBenchmarkCallbacks } from './benchmark-native-callbacks';
 import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
 
@@ -207,10 +208,15 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const row = await records.create(context, draftRecord(draft), 'create:' + benchmarkFingerprint(keyValue(key)), benchmarkFingerprint(draft), []);
       return row.experiment;
     },
-    async listExperiments(context) {
-      return Promise.all((await records.list(context)).map(async record => {
+    async listExperiments(context, ids) {
+      return Promise.all((await records.list(context, ids)).map(async record => {
         const rows = record.runId ? await records.listCases(context, record.experiment.id) : [];
-        return { ...record.experiment, state: status(record, rows) };
+        const state = status(record, rows);
+        const { plan } = record.experiment;
+        const listSummary = summarizeExperimentList(state, plan.caseIds.length, rows.map(({ result }) =>
+          result.runStatus === 'evaluated' && result.score !== null
+            ? { status: 'scored', score: result.score } : { status: 'unscored' }));
+        return { ...record.experiment, state, listSummary: { ...listSummary, agentName: plan.agent } };
       }));
     },
     async start(context, id, key) {
@@ -227,9 +233,12 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         return { value: { id: record.runId }, added: runRows(record) };
       });
     },
-    async overview(context, id) {
+    async overview(context, id, options) {
       const { record, rows } = await recordView(context, id);
-      return overview(record, rows);
+      const report = overview(record, rows);
+      if (!options?.includeBaseline || report.job?.state !== 'completed' || !report.results.length) return report;
+      const baselineTrend = await records.baseline(context, record.experiment);
+      return { ...report, ...(baselineTrend.length > 0 && { baselineTrend }) };
     },
     async cancel(context, id) {
       return records.changeExperiment(context, id, (record, rows) => {

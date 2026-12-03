@@ -1,0 +1,686 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* Skill Optimization — list page (skopt-list-*) + optimize page (skopt-*) */
+
+/* ═══════════════════════════════════════════════════════════════
+   List page  /skill-opt
+   ═══════════════════════════════════════════════════════════════ */
+
+.skopt-list-root {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--background);
+    color: var(--foreground);
+}
+
+.skopt-list-toolbar {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+}
+.skopt-search-input {
+    width: 100%;
+    max-width: 420px;
+    padding: 7px 12px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius);
+    background: var(--input-bg);
+    color: var(--foreground);
+    font-size: 13.5px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.skopt-search-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+}
+
+.skopt-list-empty {
+    text-align: center;
+    color: var(--foreground-muted);
+    font-size: 13px;
+    padding: 40px 16px;
+}
+
+/* ── 3-column master-detail ── */
+.skopt-list-3col {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 260px 280px 1fr;
+    min-height: 0;
+    overflow: hidden;
+}
+.skopt-col {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+}
+.skopt-col:last-child { border-right: 0; }
+.skopt-col-head {
+    padding: 10px 16px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    font-weight: 600;
+    color: var(--foreground-muted);
+    background: var(--background-secondary);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.skopt-col-head .head-sub {
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: 400;
+    color: var(--foreground-muted);
+    margin-left: 4px;
+}
+.skopt-col-body {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+}
+
+/* Col 1: skill rows (compact) */
+.skopt-row {
+    padding: 8px 16px;
+    cursor: pointer;
+    border-left: 2px solid transparent;
+    transition: background 0.12s;
+    border-bottom: 1px solid var(--border);
+}
+.skopt-row:hover { background: var(--sidebar-hover); }
+.skopt-row.active {
+    background: var(--sidebar-active-bg);
+    border-left-color: var(--sidebar-active-fg);
+}
+.skopt-row-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--foreground);
+    margin-bottom: 2px;
+}
+.skopt-row.active .skopt-row-name { color: var(--sidebar-active-fg); }
+.skopt-row-meta {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--foreground-muted);
+}
+.skopt-row-meta .ver {
+    padding: 0 5px;
+    border-radius: var(--radius-sm);
+    background: var(--background-tertiary);
+}
+
+/* Col 2: version picker */
+.skopt-version-picker {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.skopt-version-picker select {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius);
+    background: var(--input-bg);
+    color: var(--foreground);
+    font-size: 13px;
+    cursor: pointer;
+    outline: none;
+}
+.skopt-version-picker select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+}
+.skopt-version-picker .version-meta {
+    font-size: 12.5px;
+    color: var(--foreground-secondary);
+    line-height: 1.5;
+    padding: 10px 12px;
+    background: var(--background-secondary);
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+}
+.skopt-version-picker .version-meta .changelog {
+    margin-bottom: 6px;
+    color: var(--foreground);
+}
+.skopt-version-picker .version-meta .created {
+    font-size: 11.5px;
+    color: var(--foreground-muted);
+}
+.skopt-optimize-btn {
+    padding: 8px 16px;
+    background: var(--primary);
+    border: 0;
+    border-radius: var(--radius);
+    color: var(--primary-foreground);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.skopt-optimize-btn:hover { background: var(--primary-hover); }
+
+/* Col 3: file preview — body sits flush, FilePreview owns its own layout */
+.skopt-col-body-flush {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+}
+
+/* ── FilePreview component (skopt-fp-*) ── */
+.skopt-fp-root {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 180px 1fr;
+    min-height: 0;
+    min-width: 0;
+}
+
+/* file tree */
+.skopt-fp-tree {
+    border-right: 1px solid var(--border);
+    background: var(--background-secondary);
+    overflow-y: auto;
+    padding: 8px 0;
+    min-width: 0;
+}
+.skopt-fp-cat { margin-bottom: 4px; }
+.skopt-fp-cat-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    cursor: pointer;
+    color: var(--foreground-muted);
+    user-select: none;
+    transition: color 0.12s;
+}
+.skopt-fp-cat-head:hover { color: var(--foreground-secondary); }
+.skopt-fp-cat-head .chev {
+    transition: transform 0.15s;
+}
+.skopt-fp-cat-head.collapsed .chev {
+    transform: rotate(-90deg);
+}
+.skopt-fp-cat-head .label {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+.skopt-fp-cat-head .count {
+    margin-left: auto;
+    font-size: 10.5px;
+    background: var(--background-tertiary);
+    color: var(--foreground-muted);
+    padding: 0 5px;
+    border-radius: 8px;
+}
+.skopt-fp-cat-children {
+    display: flex;
+    flex-direction: column;
+}
+.skopt-fp-file {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px 4px 22px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--foreground-secondary);
+    border-left: 2px solid transparent;
+    transition: background 0.12s, color 0.12s;
+}
+.skopt-fp-file:hover {
+    background: var(--sidebar-hover);
+    color: var(--foreground);
+}
+.skopt-fp-file.active {
+    background: var(--sidebar-active-bg);
+    border-left-color: var(--sidebar-active-fg);
+    color: var(--sidebar-active-fg);
+    font-weight: 500;
+}
+.skopt-fp-file .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* preview body */
+.skopt-fp-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--background);
+}
+.skopt-fp-bread {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--foreground-secondary);
+    background: var(--card-bg);
+    flex-shrink: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.skopt-fp-content {
+    flex: 1;
+    overflow: hidden;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.skopt-fp-empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--foreground-muted);
+    font-size: 13px;
+}
+
+/* markdown preview — 与 skill-generator/.markdown-preview 对齐：
+   frontmatter 单独卡片化、typography 放大、code 红色、table/blockquote 完整样式。
+   差异：这里继续走 CSS var，保留 dark-mode 支持（skill-generator 那边是硬编码白底）。*/
+.skopt-fp-md {
+    flex: 1;
+    overflow: auto;
+    padding: 22px 28px;
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 1.6;
+    word-break: break-word;
+    overflow-wrap: break-word;
+}
+
+/* Skill 元信息卡：渲染 SKILL.md frontmatter 的 name + description。
+   渐变色硬编码——这块在亮/暗模式下都需要保持品牌紫色，跟 nav 选中态视觉呼应。 */
+.skopt-fp-frontmatter-card {
+    margin-bottom: 24px;
+    padding: 14px 18px 16px;
+    background: linear-gradient(135deg, #f6f5ff 0%, #eef0ff 100%);
+    border: 1px solid #e0e3f5;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(88, 80, 236, 0.04);
+}
+.skopt-fp-frontmatter-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #7a72f0;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+.skopt-fp-frontmatter-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 15px;
+    font-weight: 600;
+    color: #1f2240;
+    margin-bottom: 6px;
+    line-height: 1.3;
+}
+.skopt-fp-frontmatter-desc {
+    font-size: 13px;
+    line-height: 1.65;
+    color: #4b5563;
+}
+
+.skopt-fp-md h1, .skopt-fp-md h2, .skopt-fp-md h3 {
+    font-weight: 600;
+    color: var(--foreground);
+}
+.skopt-fp-md h1 {
+    font-size: 22px;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+.skopt-fp-md h2 {
+    font-size: 17px;
+    margin: 22px 0 10px;
+}
+.skopt-fp-md h3 {
+    font-size: 14.5px;
+    margin: 16px 0 8px;
+}
+.skopt-fp-md p { margin: 0 0 12px; }
+.skopt-fp-md ul, .skopt-fp-md ol {
+    margin: 0 0 12px;
+    padding-left: 20px;
+}
+.skopt-fp-md li { margin-bottom: 4px; }
+
+.skopt-fp-md code {
+    background: var(--code-block-bg);
+    padding: 2px 5px;
+    border-radius: var(--radius-sm);
+    font-size: 0.85em;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #e02424;
+}
+.skopt-fp-md pre {
+    background: var(--code-block-bg);
+    padding: 14px 16px;
+    border-radius: var(--radius);
+    overflow-x: auto;
+    margin: 0 0 14px;
+    border: 1px solid var(--border);
+}
+.skopt-fp-md pre code {
+    background: transparent;
+    padding: 0;
+    color: var(--foreground);
+    font-size: 13px;
+}
+
+.skopt-fp-md blockquote {
+    border-left: 4px solid var(--border);
+    padding-left: 14px;
+    color: var(--foreground-muted);
+    margin: 14px 0;
+}
+
+.skopt-fp-md table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 14px;
+    font-size: 13px;
+}
+.skopt-fp-md th, .skopt-fp-md td {
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    text-align: left;
+}
+.skopt-fp-md th {
+    background: var(--background-secondary);
+    font-weight: 600;
+}
+
+.skopt-fp-md hr {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 18px 0;
+}
+.skopt-fp-md a {
+    color: var(--primary);
+    text-decoration: none;
+}
+.skopt-fp-md a:hover { text-decoration: underline; }
+
+
+.skopt-list-root {
+    min-height: calc(100dvh - 98px);
+}
+.skopt-row, .skopt-fp-cat-head, .skopt-fp-file {
+    width: 100%;
+    text-align: left;
+}
+.skopt-list-3col {
+    grid-template-columns: 260px 280px minmax(0, 1fr);
+}
+.skopt-fp-content > pre {
+    min-height: 100%;
+    padding: 12px 16px;
+    font: 12px/1.65 var(--font-mono), monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.skopt-fp-content .sv-code {
+    padding-top: 10px;
+}
+@media (max-width: 1050px) {
+    .skopt-list-3col { grid-template-columns: 180px 200px minmax(0, 1fr); }
+    .skopt-fp-root { grid-template-columns: 132px minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+    .skopt-list-root, .skopt-list-3col { overflow: visible; }
+    .skopt-list-3col { grid-template-columns: minmax(0, 1fr); }
+    .skopt-col-skills .skopt-col-body { max-height: 220px; }
+    .skopt-col { border: 0; }
+    .skopt-fp-root { min-height: 55dvh; }
+}
+
+.skopt-crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--foreground);
+}
+.skopt-crumb .sep {
+    color: var(--foreground-muted);
+}
+.skopt-crumb .crumb-link {
+    color: var(--foreground-secondary);
+    cursor: pointer;
+    text-decoration: none;
+    transition: color 0.15s;
+}
+.skopt-crumb .crumb-link:hover {
+    color: var(--primary);
+    text-decoration: underline;
+}
+.skopt-crumb .crumb-name {
+    font-weight: 500;
+}
+.skopt-crumb .crumb-version {
+    padding: 2px 8px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-sm);
+    background: var(--input-bg);
+    color: var(--foreground);
+    font-size: 12.5px;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.skopt-crumb .crumb-version:hover { border-color: var(--border-dark); }
+.skopt-crumb .crumb-version:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+}
+
+
+.skopt-root {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    min-width: 0;
+    background: var(--background);
+    color: var(--foreground);
+}
+.skopt-left {
+    width: clamp(210px, 23%, 300px);
+    flex: none;
+    border-right: 1px solid var(--border);
+    background: var(--background-secondary);
+    min-height: 0;
+}
+.skopt-left .issues {
+    overflow-y: auto;
+    padding: 14px 16px;
+}
+.skopt-left .issue-row {
+    padding: 10px 12px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+}
+.skopt-middle {
+    flex: 1;
+    padding: 14px 16px;
+    min-width: 0;
+}
+.skopt-right {
+    width: clamp(340px, 41%, 610px);
+    min-width: 0;
+    border-left: 1px solid var(--border);
+    flex: none;
+}
+.skopt-right .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--background-secondary);
+    font-size: 13px;
+    font-weight: 600;
+}
+.skopt-right .close {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    color: var(--foreground-muted);
+}
+.skopt-right .close:hover { background: var(--background-tertiary); }
+@media (max-width: 1150px) {
+    .skopt-root { flex-wrap: wrap; }
+    .skopt-right { width: 100%; border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (max-width: 680px) {
+    .skopt-root { flex-direction: column; }
+    .skopt-left { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+
+.skopt-fd-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+.skopt-fd-versionbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+    font-size: 12.5px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+.skopt-fd-versionbar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--foreground-secondary);
+}
+.skopt-fd-versionbar select {
+    padding: 3px 8px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-sm);
+    background: var(--input-bg);
+    color: var(--foreground);
+    font-size: 12.5px;
+    cursor: pointer;
+    outline: none;
+    max-width: 180px;
+}
+.skopt-fd-versionbar select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--ring);
+}
+.skopt-fd-versionbar .vs {
+    color: var(--foreground-muted);
+    font-size: 14px;
+}
+.skopt-fd-root {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    min-height: 0;
+    min-width: 0;
+}
+.skopt-fd-list {
+    border-right: 1px solid var(--border);
+    background: var(--background-secondary);
+    overflow-y: auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 12px;
+}
+.skopt-fd-section { margin-top: 6px; }
+.skopt-fd-section-head {
+    padding: 6px 14px 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--foreground-muted);
+}
+.skopt-fd-section-empty {
+    padding: 4px 14px 8px;
+    font-size: 12px;
+    color: var(--foreground-muted);
+    font-style: italic;
+}
+.skopt-fd-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--foreground-secondary);
+    border-left: 2px solid transparent;
+    transition: background 0.12s, color 0.12s;
+    min-width: 0;
+}
+.skopt-fd-row:hover {
+    background: var(--sidebar-hover);
+    color: var(--foreground);
+}
+.skopt-fd-row.active {
+    background: var(--sidebar-active-bg);
+    border-left-color: var(--sidebar-active-fg);
+    color: var(--sidebar-active-fg);
+    font-weight: 500;
+}
+.skopt-fd-row.report .icon { font-size: 14px; }
+.skopt-fd-row.report .label { font-weight: 500; }
+.skopt-fd-row.file .path {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+}
+
+.skopt-fd-versionbar { flex-wrap: wrap; }
+.skopt-fd-list { width: clamp(110px, 38%, 165px); flex: none; }
+.skopt-fd-row { width: 100%; text-align: left; }

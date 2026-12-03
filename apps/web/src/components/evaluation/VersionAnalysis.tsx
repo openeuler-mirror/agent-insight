@@ -1,209 +1,376 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { PageHeader } from '@/components/shell/PageContainer';
+import { Activity, BarChart3, Download, Loader2, Tag } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { ObservationMetricChart } from '@/components/observation/ObservationMetricChart';
+import { VersionSelect } from '@/components/observation/VersionSelect';
+import { PageHeader, PageToolbar } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
-import { reportClientUsage } from '@/lib/api/client-usage';
-import { errorMessage } from '@/lib/api/observation';
-import { downloadBlob } from '@/lib/client/download-blob';
-import { Input } from '@/components/ui/input';
-import { createEvaluationInsightsApi, type VersionCompare, type VersionFilters } from '@/lib/api/evaluation-insights';
-import { formatMetric, InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
 import { useI18n } from '@/i18n/provider';
+import { reportClientUsage } from '@/lib/api/client-usage';
+import { createEvaluationInsightsApi, type VersionCompare, type VersionFilters } from '@/lib/api/evaluation-insights';
+import { errorMessage } from '@/lib/api/observation';
+import { createTraceOperations } from '@/lib/api/trace-operations';
+import { downloadBlob } from '@/lib/client/download-blob';
+import { cn } from '@/lib/utils';
+import { formatMetric, InsightReadState, useInsightRead } from './InsightReadState';
 
 const api = createEvaluationInsightsApi();
-const windowLengths: Record<string, number> = { '1h': 3_600_000, '1d': 86_400_000, '7d': 604_800_000, '30d': 2_592_000_000 };
-const percentage = (value: number | null, localeTag = 'zh-CN') => value === null ? '—' : formatMetric(value * 100, '%', localeTag);
+const traceApi = createTraceOperations();
+const windows = [
+  ['1h', 3_600_000, 'evaluation.versionAnalysis.lastHour'],
+  ['1d', 86_400_000, 'evaluation.versionAnalysis.lastHours'],
+  ['7d', 604_800_000, 'evaluation.versionAnalysis.lastDays'],
+  ['30d', 2_592_000_000, 'evaluation.versionAnalysis.lastDays2'],
+  ['all', 0, 'common.allTime'],
+] as const;
+const metrics = [
+  ['taskCompletionScoreAvg', 'taskCompletionScore', 'evaluation.versionAnalysis.averageTaskCompletion', ''],
+  ['avgTokens', 'tokens', 'evaluation.versionAnalysis.averageTokens', ''],
+  ['p95LatencySec', 'latencySec', 'evaluation.versionAnalysis.p95Latency', ' s'],
+  ['avgCost', 'cost', 'evaluation.versionAnalysis.averageCost', ' USD'],
+] as const;
+type Metric = typeof metrics[number][0];
+type Window = typeof windows[number][0];
+type Version = VersionCompare['versions'][number];
+const percentage = (value: number | null, locale: string) => formatMetric(value === null ? null : value * 100, '%', locale);
 
-function TraceDetails({ projectId, tagId, filters }: { projectId: string; tagId: string; filters: VersionFilters }) {
-  const { t, localeTag } = useI18n();
-  const read = useCallback((signal: AbortSignal) => api.versionTraces(projectId, tagId, filters, signal), [projectId, tagId, filters]);
-  const result = useInsightRead(read);
-  const data = result?.data;
-  return (
-    <section className="mt-5 space-y-2">
-      <h2 className="font-semibold">{data ? data.tag.name + t('evaluation.versionAnalysis.traceDetails') : t('evaluation.versionAnalysis.traceDetails2')}</h2>
-      <InsightReadState state={result} loading={t('evaluation.versionAnalysis.loadingTracesForThisVersion')} />
-      {data && <p className="text-sm text-foreground-muted">{t('evaluation.versionAnalysis.showingOfTraces', { length: data.traces.length, total: data.total })}</p>}
-      {data && data.traces.length > 0 && (
-        <ul className="space-y-2">
-          {data.traces.map(row => (
-            <li key={row.id} className="rounded-md border border-border p-3 text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <strong className="break-words">{row.query || t('evaluation.versionAnalysis.noInputSummary')}</strong>
-                <span className="text-foreground-muted">{new Date(row.timestamp).toLocaleString(localeTag)}</span>
-              </div>
-              <p className="mt-1 text-foreground-muted">
-                {t('evaluation.versionAnalysis.taskCompletionTokensLatencyCost', { value1: row.traceStatus === 'success' ? t('evaluation.versionAnalysis.completed') : t('evaluation.versionAnalysis.inProgress'), value2: formatMetric(row.taskCompletionScore, undefined, localeTag), value3: ' ', value4: formatMetric(row.tokens, undefined, localeTag), value5: formatMetric(row.latencySec, t('evaluation.versionAnalysis.s'), localeTag), value6: formatMetric(row.cost, ' USD', localeTag) })}
-              </p>
-              {row.finalResult && <details className="mt-1">
-                <summary className="cursor-pointer text-primary">{t('evaluation.versionAnalysis.viewOutput')}</summary>
-                <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all">{row.finalResult}</pre>
-              </details>}
-              {row.traceId && <Link className="mt-1 inline-block text-primary hover:underline" href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.versionAnalysis.viewTrace')}</Link>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
+function scopedOptions(initial: string, options: readonly string[], all: string) {
+  return [{ value: '', label: all },
+    ...[...new Set(initial ? [...options, initial] : options)].map(value => ({ value, label: value }))];
 }
 
-function VersionTable({ data, selection, onSelect }: { data: VersionCompare; selection: string; onSelect: (tagId: string) => void }) {
+function SummaryCards({ data, currentWindow }: { data: VersionCompare; currentWindow: string }) {
   const { t, localeTag } = useI18n();
-  return (
-    <>
-      <p className="mb-3 text-sm text-foreground-muted">{t('evaluation.versionAnalysis.versionsTraces', { versionTagCount: data.summary.versionTagCount, traceCount: data.summary.traceCount })}</p>
-      {data.versions.length ? (
-        <div className="overflow-auto rounded-md border border-border">
-          <table className="w-full whitespace-nowrap text-left text-sm">
-            <thead className="bg-background-secondary"><tr>
-              {[t('common.version'), t('evaluation.versionAnalysis.traces'), t('evaluation.versionAnalysis.averageTaskCompletion'), t('evaluation.versionAnalysis.scoreCoverage'), t('evaluation.versionAnalysis.runSuccessRate'), t('evaluation.versionAnalysis.averageTokens'), t('evaluation.versionAnalysis.p95Latency'), t('evaluation.versionAnalysis.averageCost')].map(label =>
-                <th key={label} scope="col" className="p-2">{label}</th>,
-              )}
+  const { summary } = data;
+  const cards = [
+    { label: t('observation.version-management.version-tag'), value: summary.versionTagCount.toLocaleString(localeTag), tone: 'text-foreground', detail: '' },
+    { label: t('evaluation.versionAnalysis.totalTraces'), value: summary.traceCount.toLocaleString(localeTag), tone: 'text-foreground', detail: currentWindow },
+    ...metrics.map(([key, , title, suffix], index) => ({
+      label: t(title), value: formatMetric(summary[key], suffix, localeTag),
+      tone: ['text-success', 'text-warning', 'text-foreground', 'text-foreground'][index],
+      detail: currentWindow,
+    })),
+  ];
+  return <section className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label={t('evaluation.versionAnalysis.overview')}>
+    {cards.map(card => <div key={card.label} className="rounded-md border border-border bg-card p-3">
+      <div className="text-xs text-foreground-muted">{card.label}</div>
+      <div className={cn('mt-1 text-lg font-semibold tabular-nums', card.tone)}>{card.value}</div>
+      {card.detail && <div className="mt-1 text-xs text-foreground-muted">{card.detail}</div>}
+    </div>)}
+  </section>;
+}
+
+function MetricSelector({ value, onChange }: { value: Metric; onChange: (value: Metric) => void }) {
+  const { t } = useI18n();
+  return <div className="flex flex-wrap gap-1">
+    {metrics.map(([metric, , label]) => <Button type="button" key={metric} size="sm"
+      variant={metric === value ? 'default' : 'outline'} className="h-7 px-2 text-xs"
+      aria-pressed={metric === value} onClick={() => onChange(metric)}>{t(label)}</Button>)}
+  </div>;
+}
+
+function VersionTable({ data, select }: { data: VersionCompare; select: (tagId: string) => void }) {
+  const { t, localeTag } = useI18n();
+  const columns = ['common.version', 'evaluation.versionAnalysis.traces', 'evaluation.versionAnalysis.averageTaskCompletion',
+    'evaluation.versionAnalysis.scoreCoverage', 'evaluation.versionAnalysis.runSuccessRate', 'evaluation.versionAnalysis.averageTokens',
+    'evaluation.versionAnalysis.p95Latency', 'evaluation.versionAnalysis.averageCost'];
+  return <div className="overflow-x-auto">
+    <table className="w-full min-w-[720px] text-left text-sm">
+      <thead className="bg-background-secondary text-xs text-foreground-muted"><tr>
+        {columns.map(key => <th key={key} scope="col" className="whitespace-nowrap px-3 py-2.5">{t(key)}</th>)}
+      </tr></thead>
+      <tbody>
+        {data.versions.map(({ tag, ...item }) => <tr key={tag.id} className="border-t border-border tabular-nums hover:bg-background-secondary">
+          <th scope="row" className="max-w-56 truncate px-3 py-2 font-medium">
+            <button type="button" className="max-w-full cursor-pointer truncate text-primary hover:underline" onClick={() => select(tag.id)}>{tag.name}</button>
+          </th>
+          {[item.traceCount.toLocaleString(localeTag), formatMetric(item.taskCompletionScoreAvg, '', localeTag),
+            percentage(item.taskCompletionScoreCoverage, localeTag), percentage(item.runSuccessRate, localeTag),
+            formatMetric(item.avgTokens, '', localeTag), formatMetric(item.p95LatencySec, ' s', localeTag),
+            formatMetric(item.avgCost, ' USD', localeTag)].map((value, index) => <td className="whitespace-nowrap px-3 py-2" key={columns[index + 1]}>{value}</td>)}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function TraceDetails({ projectId, tagId, filters, version, options, select, metric, setMetric, questions }: {
+  projectId: string;
+  tagId: string;
+  filters: VersionFilters;
+  version?: Version;
+  options: readonly Version[];
+  select: (value: string) => void;
+  metric: Metric;
+  setMetric: (value: Metric) => void;
+  questions: VersionCompare['questions'];
+}) {
+  const { t, localeTag } = useI18n();
+  const read = useCallback((signal: AbortSignal) => api.versionTraces(projectId, tagId, filters, signal), [projectId, tagId, filters]);
+  const result = useInsightRead(read, !!tagId);
+  const data = result?.data;
+  const traces = [...(data?.traces ?? [])].reverse();
+  const [, traceKey, , suffix] = metrics.find(([key]) => key === metric) ?? metrics[0];
+  const points = traces.map((item, index) => ({
+    at: index, label: new Date(item.timestamp).toLocaleString(localeTag), values: { [metric]: item[traceKey] },
+  }));
+  const compact = version ? [
+    [t('evaluation.versionAnalysis.traces'), version.traceCount.toLocaleString(localeTag)],
+    ...metrics.map(([key, , label, unit]) => [t(label), formatMetric(version[key], unit, localeTag)]),
+    [t('evaluation.versionAnalysis.runSuccessRate'), percentage(version.runSuccessRate, localeTag)],
+  ] : [];
+  const traceHref = (id: string) => '/trace/' + encodeURIComponent(id);
+  const headers = ['evaluation.versionAnalysis.traceTime', 'evaluation.versionAnalysis.traceStatus', 'evaluation.versionAnalysis.taskInput', 'evaluation.versionAnalysis.averageTaskCompletion',
+    'evaluation.versionAnalysis.averageTokens', 'evaluation.versionAnalysis.p95Latency', 'evaluation.versionAnalysis.averageCost', 'evaluation.versionAnalysis.viewTrace'];
+
+  return <div className="space-y-4">
+    <section className="rounded-md border border-border bg-card p-4">
+      <h2 className="mb-3 text-sm font-semibold">{t('evaluation.versionAnalysis.detailOverview')}</h2>
+      <div className="flex flex-wrap items-start gap-4">
+        <VersionSelect label={t('evaluation.versionAnalysis.selectedVersion')} value={tagId} onChange={select}
+          options={options.map(item => ({ value: item.tag.id, label: item.tag.name + ' (' + item.traceCount.toLocaleString(localeTag) + ')' }))} />
+        {compact.length > 0 && <dl className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+          {compact.map(([label, value]) => <div key={label} className="rounded-md bg-background-secondary px-2.5 py-2 text-xs">
+            <dt className="text-foreground-muted">{label}</dt><dd className="mt-1 font-medium tabular-nums">{value}</dd>
+          </div>)}
+        </dl>}
+      </div>
+    </section>
+    <InsightReadState state={result} loading={t('evaluation.versionAnalysis.loadingTracesForThisVersion')} />
+    {data && <>
+      <section className="rounded-md border border-border bg-card p-4">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <h2 className="text-sm font-semibold">{data.tag.name} · {t('evaluation.versionAnalysis.detailChartTitle')}</h2>
+          <MetricSelector value={metric} onChange={setMetric} />
+        </div>
+        <ObservationMetricChart key={metric} title={t('evaluation.versionAnalysis.detailChartTitle')} points={points}
+          ceiling={metric === 'taskCompletionScoreAvg' ? 100 : undefined}
+          series={[{ key: metric, label: t('evaluation.versionAnalysis.detailChartTitle'), color: 'primary' }]}
+          format={value => formatMetric(value, suffix, localeTag)} onPointSelect={point => {
+            const target = traces[point.at]?.traceId;
+            if (target) window.open(traceHref(target), '_blank', 'noopener,noreferrer');
+          }} />
+      </section>
+      {questions.length > 0 && <section className="overflow-hidden rounded-md border border-border bg-card">
+        <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">{t('evaluation.versionAnalysis.questionCoverage')}</h2>
+        <ul className="max-h-64 overflow-y-auto p-2">
+          {questions.slice(0, 20).map(question => <li key={question.key} className="flex justify-between gap-3 px-2 py-2 text-sm">
+            <span className="line-clamp-2 text-foreground-secondary">{question.label}</span>
+            <span className="text-xs tabular-nums text-foreground-muted">{question.traceCount.toLocaleString(localeTag)}</span>
+          </li>)}
+        </ul>
+      </section>}
+      <section className="overflow-hidden rounded-md border border-border bg-card">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <h2 className="text-sm font-semibold">{t('evaluation.versionAnalysis.traceDetails2')}</h2>
+          <span className="text-xs text-foreground-muted">{t('evaluation.versionAnalysis.showingOfTraces', { length: data.traces.length, total: data.total })}</span>
+        </header>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[800px] text-left text-sm">
+            <thead className="bg-background-secondary text-xs text-foreground-muted"><tr>
+              {headers.map(key => <th className="whitespace-nowrap px-3 py-2.5" key={key} scope="col">{t(key)}</th>)}
             </tr></thead>
             <tbody>
-              {data.versions.map(item => (
-                <tr key={item.tag.id} className="border-t border-border tabular-nums">
-                  <th scope="row" className="p-2 font-medium">
-                    <Button variant={selection === item.tag.id ? 'default' : 'outline'} size="sm"
-                      onClick={() => onSelect(item.tag.id)} aria-pressed={selection === item.tag.id}>{item.tag.name}</Button>
-                  </th>
-                  <td className="p-2">{item.traceCount}</td><td className="p-2">{formatMetric(item.taskCompletionScoreAvg, undefined, localeTag)}</td>
-                  <td className="p-2">{percentage(item.taskCompletionScoreCoverage, localeTag)}</td><td className="p-2">{percentage(item.runSuccessRate, localeTag)}</td>
-                  <td className="p-2">{formatMetric(item.avgTokens, undefined, localeTag)}</td><td className="p-2">{formatMetric(item.p95LatencySec, t('evaluation.versionAnalysis.s'), localeTag)}</td>
-                  <td className="p-2">{formatMetric(item.avgCost, ' USD', localeTag)}</td>
-                </tr>
-              ))}
+              {data.traces.map(row => <tr key={row.id} className="border-t border-border hover:bg-background-secondary">
+                <td className="whitespace-nowrap px-3 py-2 text-xs">{new Date(row.timestamp).toLocaleString(localeTag)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-xs">
+                  <span className={cn('rounded-md border px-2 py-1', row.traceStatus === 'success'
+                    ? 'border-success-border bg-success-subtle text-success' : 'border-warning-border bg-warning-subtle text-warning')}>
+                    {t(row.traceStatus === 'success' ? 'evaluation.versionAnalysis.completed' : 'evaluation.versionAnalysis.inProgress')}
+                  </span>
+                </td>
+                <td className="max-w-96 px-3 py-2">
+                  <span className="line-clamp-2 text-foreground-secondary">{row.query || t('evaluation.versionAnalysis.noInputSummary')}</span>
+                  {row.finalResult && <details className="mt-1 text-xs">
+                    <summary className="cursor-pointer text-primary">{t('evaluation.versionAnalysis.viewOutput')}</summary>
+                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all">{row.finalResult}</pre>
+                  </details>}
+                </td>
+                {[formatMetric(row.taskCompletionScore, '', localeTag), formatMetric(row.tokens, '', localeTag),
+                  formatMetric(row.latencySec, ' s', localeTag), formatMetric(row.cost, ' USD', localeTag)].map((value, index) =>
+                  <td className="whitespace-nowrap px-3 py-2 tabular-nums" key={headers[index + 3]}>{value}</td>)}
+                <td className="whitespace-nowrap px-3 py-2">
+                  {row.traceId && <Link className="text-xs text-primary hover:underline" href={traceHref(row.traceId)}>{t('evaluation.versionAnalysis.viewTrace')}</Link>}
+                </td>
+              </tr>)}
+              {data.traces.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-foreground-muted">
+                {t('evaluation.versionAnalysis.noTraceVersionsMatchTheseFilters')}
+              </td></tr>}
             </tbody>
           </table>
         </div>
-      ) : <p className="text-sm text-foreground-muted">{t('evaluation.versionAnalysis.noTraceVersionsMatchTheseFilters')}</p>}
-    </>
-  );
+      </section>
+    </>}
+  </div>;
 }
 
-function Comparison({ projectId, baseFilters, requested }: { projectId: string; baseFilters: VersionFilters; requested: boolean }) {
-  const { t } = useI18n();
-  const [questionKey, setQuestionKey] = useState('');
+export function VersionAnalysis({ projectId, agent, framework }: { projectId: string; agent?: string; framework?: string }) {
+  const { t, localeTag } = useI18n();
+  const [selectedAgent, setAgent] = useState(agent ?? '');
+  const [selectedFramework, setFramework] = useState(framework ?? '');
+  const [windowKey, setWindow] = useState<Window>('7d');
+  const [question, setQuestion] = useState('');
   const [selected, setSelected] = useState('');
-  const [filters, setFilters] = useState<VersionFilters>(baseFilters);
+  const [view, setView] = useState<'compare' | 'detail'>('compare');
+  const [metric, setMetric] = useState<Metric>('taskCompletionScoreAvg');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>();
   const exportRequest = useRef<AbortController | null>(null);
   useEffect(() => () => exportRequest.current?.abort(), []);
 
+  const readOptions = useCallback((signal: AbortSignal) => traceApi.filterOptions(projectId, signal), [projectId]);
+  const options = useInsightRead(readOptions)?.data;
+  const windowEntry = windows.find(([key]) => key === windowKey) ?? windows[2];
+  const baseFilters: VersionFilters = useMemo(() => {
+    const now = Date.now();
+    return {
+      agent: selectedAgent, framework: selectedFramework,
+      ...(windowEntry[1] ? { from: new Date(now - windowEntry[1]).toISOString(), to: new Date(now).toISOString() } : {}),
+    };
+  }, [selectedAgent, selectedFramework, windowEntry]);
+  const filters = useMemo(() => question ? { ...baseFilters, questionKey: question } : baseFilters, [baseFilters, question]);
   const readBase = useCallback((signal: AbortSignal) => api.compareVersions(projectId, baseFilters, signal), [projectId, baseFilters]);
   const base = useInsightRead(readBase);
-  const reported = useRef(false);
-  useEffect(() => {
-    if (requested && base?.data && !reported.current) {
-      reported.current = true;
-      reportClientUsage('version-analysis', 'version.compare');
-    }
-  }, [requested, base]);
-  const readFiltered = useCallback((signal: AbortSignal) => api.compareVersions(projectId, filters, signal), [projectId, filters]);
-  const filtered = useInsightRead(readFiltered, !!questionKey);
-  const result = questionKey ? filtered : base;
+  const readQuestion = useCallback((signal: AbortSignal) => api.compareVersions(projectId, filters, signal), [projectId, filters]);
+  const filtered = useInsightRead(readQuestion, !!question);
+  const result = question ? filtered : base;
   const data = result?.data;
-  const tagId = data?.versions.some(version => version.tag.id === selected) ? selected : '';
-  const appliedFilters = questionKey ? filters : baseFilters;
+  const versions = data?.versions ?? [];
+  const version = versions.find(item => item.tag.id === selected) ?? versions[0];
+  const tagId = version?.tag.id ?? '';
+  const questions = base?.data?.questions ?? [];
+  const [, , metricLabel, metricUnit] = metrics.find(([key]) => key === metric) ?? metrics[0];
+  const points = versions.map((item, index) => ({ at: index, label: item.tag.name, values: { [metric]: item[metric] } }));
+
+  function changeScope(change: () => void) {
+    exportRequest.current?.abort();
+    setExportError(undefined);
+    setQuestion('');
+    setSelected('');
+    change();
+  }
+
+  function openVersion(value: string) {
+    setSelected(value);
+    setView('detail');
+  }
+
+  function chooseQuestion(value: string) {
+    setQuestion(value);
+    setSelected('');
+    reportClientUsage('version-analysis', 'version.compare');
+  }
 
   async function exportData() {
     if (!data || exportRequest.current) return;
     const controller = exportRequest.current = new AbortController();
-    setExporting(true); setExportError(undefined);
+    setExporting(true);
+    setExportError(undefined);
     try {
-      const selectedVersionDetails = tagId
-        ? await api.versionTraces(projectId, tagId, appliedFilters, controller.signal) : null;
+      const selectedVersionDetails = tagId ? await api.versionTraces(projectId, tagId, filters, controller.signal) : null;
       if (controller.signal.aborted) return;
       const exportedAt = new Date().toISOString();
       const report = {
-        exportedAt, filters: appliedFilters, versions: data.versions, questions: data.questions,
+        exportedAt, filters, metric, versions: data.versions, questions: data.questions,
         selectedVersion: tagId || null, selectedVersionDetails,
       };
       downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
-        `version-analysis-${exportedAt.replace(/[:.]/g, '-')}.json`);
+        'version-analysis-' + exportedAt.replace(/[:.]/g, '-') + '.json');
     } catch (failure) {
       if (!controller.signal.aborted) setExportError(failure);
     } finally {
       exportRequest.current = null;
-      if (!controller.signal.aborted) setExporting(false);
+      setExporting(false);
     }
   }
 
-
-  return (
-    <>
-      {!!base?.data?.questions.length && (
-        <label className="mb-4 grid max-w-md gap-1 text-sm">{t('evaluation.versionAnalysis.taskInput')}
-          <select className={insightSelectClass} value={questionKey} onChange={event => {
-            const key = event.target.value;
-            setQuestionKey(key);
-            setSelected('');
-            setFilters({ ...baseFilters, questionKey: key });
-          }}>
-            <option value="">{t('evaluation.versionAnalysis.allTaskInputs')}</option>
-            {base.data.questions.map(item => <option key={item.key} value={item.key}>{t('evaluation.versionAnalysis.message145', { label: item.label, traceCount: item.traceCount })}</option>)}
-          </select>
-        </label>
-      )}
-      <InsightReadState state={result} loading={t('evaluation.versionAnalysis.comparingVersions')} />
-      {data && <Button type="button" size="sm" variant="outline" className="mb-3" disabled={exporting || !data.versions.length}
-        onClick={() => void exportData()}>{exporting ? t('evaluation.versionAnalysis.exporting') : t('evaluation.versionAnalysis.exportAnalysisJson')}</Button>}
-      {exportError !== undefined && <p role="alert" className="mb-3 text-sm text-error">{errorMessage(exportError)}</p>}
-      {data && <VersionTable data={data} selection={tagId} onSelect={setSelected} />}
-      {tagId && <TraceDetails projectId={projectId} tagId={tagId} filters={appliedFilters} />}
-    </>
-  );
-}
-
-export function VersionAnalysis({ projectId, agent, framework }: { projectId: string; agent?: string; framework?: string }) {
-  const { t } = useI18n();
-  const [baseFilters, setBaseFilters] = useState<VersionFilters>(() => {
-    const now = Date.now();
-    return { agent, framework, from: new Date(now - windowLengths['7d']).toISOString(), to: new Date(now).toISOString() };
-  });
-  const [revision, setRevision] = useState(0);
-  const readAgents = useCallback((signal: AbortSignal) => api.qualityOptions(projectId, signal), [projectId]);
-  const options = useInsightRead(readAgents);
-  const platforms = [...new Set(options?.data?.agents.flatMap(agent => agent.platform ? [agent.platform] : []) ?? [])];
-
-  function apply(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const interval = windowLengths[String(form.get('window'))];
-    const now = Date.now();
-    setBaseFilters({
-      agent: String(form.get('agent')).trim(),
-      framework: String(form.get('framework')).trim(),
-      ...(interval ? { from: new Date(now - interval).toISOString(), to: new Date(now).toISOString() } : {}),
-    });
-    setRevision(value => value + 1);
-  }
-
-  return (
-    <>
-      <PageHeader title={t('evaluation.versionAnalysis.versionAnalysis')} description={t('evaluation.versionAnalysis.compareTaskCompletionAndRunCosts')} />
-      <form onSubmit={apply} className="mb-5 flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-sm">Agent
-          <Input name="agent" defaultValue={agent} list="analysis-agents" placeholder={t('evaluation.versionAnalysis.allAgents')} maxLength={256} />
-        </label>
-        <datalist id="analysis-agents">{options?.data?.agents.map(agent => <option key={agent.name} value={agent.name} />)}</datalist>
-        <label className="grid gap-1 text-sm">{t('evaluation.versionAnalysis.platform')}
-          <Input name="framework" defaultValue={framework} list="analysis-platforms" placeholder={t('evaluation.versionAnalysis.allPlatforms')} maxLength={256} />
-        </label>
-        <datalist id="analysis-platforms">{platforms.map(platform => <option key={platform} value={platform} />)}</datalist>
-        <label className="grid gap-1 text-sm">{t('evaluation.versionAnalysis.timeRange')}
-          <select name="window" className={insightSelectClass} defaultValue="7d">
-            <option value="1h">{t('evaluation.versionAnalysis.lastHour')}</option><option value="1d">{t('evaluation.versionAnalysis.lastHours')}</option><option value="7d">{t('evaluation.versionAnalysis.lastDays')}</option>
-            <option value="30d">{t('evaluation.versionAnalysis.lastDays2')}</option><option value="all">{t('common.allTime')}</option>
-          </select>
-        </label>
-        <Button type="submit" size="sm">{t('evaluation.versionAnalysis.compareVersions')}</Button>
-      </form>
-      <Comparison key={revision} projectId={projectId} baseFilters={baseFilters} requested={revision > 0} />
-    </>
-  );
+  return <>
+    <PageHeader title={t('nav.versionAnalysis')} description={t('evaluation.versionAnalysis.legacySubtitle')}
+      actions={<Button type="button" variant="outline" size="sm" disabled={exporting || !data} onClick={() => void exportData()}>
+        <Download className="size-4" aria-hidden />{t(exporting ? 'evaluation.versionAnalysis.exporting' : 'evaluation.versionAnalysis.exportData')}
+      </Button>} />
+    <PageToolbar className="items-center gap-2">
+      <VersionSelect label="Agent" value={selectedAgent} active={!!selectedAgent}
+        options={scopedOptions(selectedAgent, options?.agents ?? [], t('evaluation.versionAnalysis.allAgents'))}
+        onChange={value => changeScope(() => setAgent(value))} />
+      <VersionSelect label={t('evaluation.versionAnalysis.framework')} value={selectedFramework} active={!!selectedFramework}
+        options={scopedOptions(selectedFramework, options?.frameworks ?? [], t('evaluation.versionAnalysis.allFrameworks'))}
+        onChange={value => changeScope(() => setFramework(value))} />
+      <VersionSelect label={t('evaluation.versionAnalysis.timeWindow')} value={windowKey} active={windowKey !== '7d'}
+        options={windows.map(([value, , label]) => ({ value, label: t(label) }))}
+        onChange={value => changeScope(() => setWindow(value))} />
+    </PageToolbar>
+    {exportError !== undefined && <p role="alert" className="mb-3 text-sm text-error">{errorMessage(exportError)}</p>}
+    {base?.data && <SummaryCards data={data ?? base.data} currentWindow={t(windowEntry[2])} />}
+    {!base ? <div role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-foreground-muted">
+      <Loader2 className="size-4 animate-spin" aria-hidden />{t('evaluation.versionAnalysis.comparingVersions')}
+    </div> : base.data === undefined ? <InsightReadState state={base} loading={t('evaluation.versionAnalysis.comparingVersions')} />
+      : !base.data.versions.length ? <EmptyState icon={Tag} title={t('evaluation.versionAnalysis.noVersionTags')}
+        description={t('evaluation.versionAnalysis.noVersionTagsHelp')} action={<Button asChild>
+          <Link href="/version-management">{t('nav.versionManagement')}</Link>
+        </Button>} />
+      : !base.data.versions.some(item => item.traceCount > 0) ? <EmptyState icon={Activity}
+        title={t('evaluation.versionAnalysis.noTraceVersionsMatchTheseFilters')} description={t('evaluation.versionAnalysis.noTaggedTracesHelp')} />
+      : <div className="space-y-4">
+        <div className="inline-flex rounded-md border border-border bg-background p-1 shadow-sm">
+          {([['compare', BarChart3, 'versionComparison'], ['detail', Activity, 'versionDetail']] as const)
+            .map(([key, Icon, label]) => <button type="button" key={key} onClick={() => setView(key)} aria-pressed={key === view}
+              className={cn('inline-flex h-8 items-center gap-2 rounded-sm px-3 text-sm font-medium text-foreground-muted hover:text-foreground',
+                key === view && 'bg-primary text-primary-foreground shadow-sm hover:text-primary-foreground')}>
+              <Icon className="size-4" aria-hidden />{t('evaluation.versionAnalysis.' + label)}
+            </button>)}
+        </div>
+        {view === 'compare' ? <div className="grid items-start gap-4 xl:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]">
+          <section className="overflow-hidden rounded-md border border-border bg-card">
+            <header className="border-b border-border px-4 py-3">
+              <h2 className="text-sm font-semibold">{t('evaluation.versionAnalysis.compareObject')}</h2>
+              <p className="mt-1 text-xs text-foreground-muted">{t('evaluation.versionAnalysis.compareHint')}</p>
+            </header>
+            <div className="max-h-[520px] overflow-y-auto p-2">
+              <button type="button" aria-pressed={!question} onClick={() => chooseQuestion('')}
+                className="mb-1 flex w-full justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-background-secondary aria-pressed:bg-primary-subtle aria-pressed:text-primary">
+                <span>{t('evaluation.versionAnalysis.allTaskInputs')}</span>
+                <span className="text-xs text-foreground-muted">{questions.length.toLocaleString(localeTag)}</span>
+              </button>
+              <div className="my-2 h-px bg-border" />
+              {questions.slice(0, 80).map(item => <button type="button" key={item.key} aria-pressed={question === item.key}
+                onClick={() => chooseQuestion(item.key)}
+                className="mb-1 flex w-full justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-background-secondary aria-pressed:bg-primary-subtle aria-pressed:text-primary">
+                <span className="line-clamp-2">{item.label}</span>
+                <span className="shrink-0 text-xs text-foreground-muted">{item.traceCount.toLocaleString(localeTag)}</span>
+              </button>)}
+            </div>
+          </section>
+          <div className="min-w-0 space-y-4">
+            <InsightReadState state={result} loading={t('evaluation.versionAnalysis.comparingVersions')} />
+            {data && <>
+              <section className="rounded-md border border-border bg-card p-4">
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                  <h2 className="text-sm font-semibold">{t(question ? 'evaluation.versionAnalysis.trendSingle' : 'evaluation.versionAnalysis.trendAll')}</h2>
+                  <MetricSelector value={metric} onChange={setMetric} />
+                </div>
+                <ObservationMetricChart key={metric} title={t(metricLabel)} points={points}
+                  ceiling={metric === 'taskCompletionScoreAvg' ? 100 : undefined}
+                  series={[{ key: metric, label: t(metricLabel), color: 'primary' }]}
+                  format={value => formatMetric(value, metricUnit, localeTag)}
+                  onPointSelect={point => {
+                    const id = versions[point.at]?.tag.id;
+                    if (id) openVersion(id);
+                  }} />
+              </section>
+              <section className="overflow-hidden rounded-md border border-border bg-card">
+                <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">{t(question
+                  ? 'evaluation.versionAnalysis.comparisonTableSingle' : 'evaluation.versionAnalysis.comparisonTableAll')}</h2>
+                <VersionTable data={data} select={openVersion} />
+              </section>
+            </>}
+          </div>
+        </div> : data ? <TraceDetails projectId={projectId} tagId={tagId} filters={filters} version={version} options={versions}
+          select={setSelected} metric={metric} setMetric={setMetric} questions={questions} />
+          : <InsightReadState state={result} loading={t('evaluation.versionAnalysis.comparingVersions')} />}
+      </div>}
+  </>;
 }

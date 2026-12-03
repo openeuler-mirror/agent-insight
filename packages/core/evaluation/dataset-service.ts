@@ -63,10 +63,31 @@ export interface DatasetPage {
   nextCursor?: string;
 }
 
+export interface DatasetMetadata {
+  name: string;
+  description?: string;
+}
+
 export interface DatasetService {
   list(context: WorkspaceContext, input: { limit: number; cursor?: string }): Promise<DatasetPage>;
   get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion>;
   create(context: WorkspaceContext, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
   replace(context: WorkspaceContext, id: string, expectedRevision: string, document: DatasetDraft, operationKey: string): Promise<DatasetVersion>;
+  replaceGeneratedMetadata(context: WorkspaceContext, id: string, expectedRevision: string, metadata: DatasetMetadata, key: string):
+    Promise<DatasetVersion>;
   remove(context: WorkspaceContext, id: string): Promise<void>;
+}
+
+export interface DatasetDraftSnapshot {
+  baseRevision: string;
+  revision: string;
+  content: DatasetDocument;
+}
+
+export interface DatasetDraftService {
+  getDraft(context: WorkspaceContext, id: string): Promise<DatasetDraftSnapshot | null>;
+  saveDraft(context: WorkspaceContext, id: string, baseRevision: string, expectedDraft: string, data: DatasetDraft, key: string):
+    Promise<DatasetDraftSnapshot>;
+  discardDraft(context: WorkspaceContext, id: string, expectedDraft: string): Promise<void>;
+  publishDraft(context: WorkspaceContext, id: string, expectedDraft: string, key: string): Promise<DatasetVersion>;
 }

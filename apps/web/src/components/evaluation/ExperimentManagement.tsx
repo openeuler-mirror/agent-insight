@@ -8,12 +8,11 @@ import { Input } from '@/components/ui/input';
 import { createBenchmarkClient, type PreparationReference } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetVersion, type Experiment, type ExperimentEvidence } from '@/lib/api/evaluation';
 import {
-  createExperimentManagementApi, type CommentScope, type ExperimentComment, type ExperimentManagedResult,
+  createExperimentManagementApi, type CommentScope, type ExperimentComment,
   type ExperimentManagement as ManagementData,
 } from '@/lib/api/experiment-management';
-import { ApiRequestError, createObservationClient, errorMessage, type TraceSummary } from '@/lib/api/observation';
+import { createObservationClient, errorMessage, type TraceSummary } from '@/lib/api/observation';
 import { SpanPicker } from './ExperimentForm';
-import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -42,14 +41,22 @@ async function waitForEnvironment(signal: AbortSignal) {
   });
 }
 
-function ExperimentComments({ projectId, id, scope, title }: {
+const commentBox = {
+  width: '100%', minHeight: 56, padding: '7px 9px', fontSize: 12, lineHeight: 1.6,
+  borderRadius: 7, border: '1px solid var(--input-border)', background: 'var(--input-bg)',
+  color: 'var(--foreground)', resize: 'vertical', boxSizing: 'border-box',
+} as const;
+
+export function ExperimentComments({ projectId, id, scope, title, inline = false }: {
   projectId: string;
   id: string;
   scope: CommentScope;
   title: string;
+  inline?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, localeTag } = useI18n();
   const [open, setOpen] = useState(false);
+  const visible = inline || open;
   const [comments, setComments] = useState<ExperimentComment[]>();
   const [body, setBody] = useState('');
   const [readError, setReadError] = useState('');
@@ -57,7 +64,7 @@ function ExperimentComments({ projectId, id, scope, title }: {
   const operation = useEvaluationMutation();
   const { caseId, resultId } = scope;
   useEffect(() => {
-    if (!open) return;
+    if (!visible) return;
     const request = new AbortController();
     const scope: CommentScope = caseId ? { caseId } : resultId ? { resultId } : {};
     setReadError('');
@@ -67,26 +74,39 @@ function ExperimentComments({ projectId, id, scope, title }: {
       if (!request.signal.aborted) setReadError(errorMessage(failure));
     });
     return () => request.abort();
-  }, [projectId, id, caseId, resultId, open, refresh]);
+  }, [projectId, id, caseId, resultId, visible, refresh]);
 
-  return <section className={panelClass}>
-    <Button variant="outline" size="sm" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{title}</Button>
-    {open && <>
-      {(readError || operation.error) && <p role="alert" className="text-error">{readError || operation.error}</p>}
-      {!comments && !readError && <p role="status">{t('evaluation.experimentManagement.loadingComments')}</p>}
-      {comments?.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentManagement.noCommentsYet')}</p>}
-      {comments?.map(comment => <div key={comment.id} className="border-b border-border pb-2">
-        <p className="text-xs text-foreground-muted">{comment.author} · {comment.createdAt}</p>
-        <p className="whitespace-pre-wrap break-words">{comment.body}</p>
-        {comment.canDelete && <Button variant="outline" size="sm" type="button" disabled={operation.busy}
-          onClick={() => {
-            if (window.confirm(t('evaluation.experimentManagement.deleteThisComment'))) void operation.run('delete:' + comment.id, async signal => {
-              await api.deleteComment(projectId, id, comment.id, signal);
-              if (!signal.aborted) setRefresh(value => value + 1);
-            });
-          }}>{t('evaluation.experimentManagement.deleteComment')}</Button>}
-      </div>)}
-      <form className="space-y-2" onSubmit={event => {
+  return <section className={inline ? '' : panelClass} aria-label={title}>
+    {!inline && <Button variant="outline" size="sm" type="button" aria-expanded={open}
+      onClick={() => setOpen(value => !value)}>{title}</Button>}
+    {visible && <>
+      {inline && <h3 style={{ fontSize: resultId ? 11 : 12, fontWeight: 600, color: 'var(--foreground-muted)', marginBottom: 7 }}>
+        {title}{Boolean(comments?.length) && ` · ${comments?.length}`}
+      </h3>}
+      {readError && <p role="alert" className="mb-2 break-words text-xs text-error">{readError}</p>}
+      {!comments && !readError && <p role="status" className="mb-2 text-xs text-foreground-muted">
+        {t('evaluation.experimentManagement.loadingComments')}</p>}
+      {!inline && comments?.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentManagement.noCommentsYet')}</p>}
+      {!!comments?.length && <div className="mb-2 grid gap-1.5">{comments.map(comment => <div key={comment.id}
+        className="rounded-[7px] border border-border bg-background-secondary px-[9px] py-[7px]">
+        <div className="mb-[3px] flex items-center gap-[7px] text-[11px]">
+          <span className="font-semibold">{comment.author}</span>
+          <time dateTime={comment.createdAt} className="text-[10.5px] text-foreground-muted">
+            {new Date(comment.createdAt).toLocaleString(localeTag)}
+          </time>
+          {comment.canDelete && <button className="ml-auto rounded-[5px] border border-border bg-card px-[7px] py-px text-[10.5px] text-foreground-muted"
+            type="button" disabled={operation.busy} onClick={() => {
+              if (window.confirm(t('evaluation.experimentManagement.deleteThisComment'))) {
+                void operation.run('delete:' + comment.id, async signal => {
+                  await api.deleteComment(projectId, id, comment.id, signal);
+                  if (!signal.aborted) setRefresh(value => value + 1);
+                });
+              }
+            }}>{t('evaluation.experimentManagement.deleteComment')}</button>}
+        </div>
+        <p className="whitespace-pre-wrap break-words text-xs leading-[1.65]">{comment.body}</p>
+      </div>)}</div>}
+      <form onSubmit={event => {
         event.preventDefault();
         if (!body.trim()) return;
         void operation.run('comment', async signal => {
@@ -97,72 +117,22 @@ function ExperimentComments({ projectId, id, scope, title }: {
           }
         });
       }}>
-        <label className="block">{t('evaluation.experimentManagement.comment')}<textarea className={textClass} value={body} onChange={event => setBody(event.target.value)} maxLength={2000} disabled={operation.busy} required /></label>
-        <Button size="sm" type="submit" disabled={operation.busy || !body.trim()}>{t('evaluation.experimentManagement.postComment')}</Button>
+        <textarea aria-label={title} style={commentBox} value={body} onChange={event => setBody(event.target.value)}
+          placeholder={inline ? t(resultId ? 'evaluation.caseStyle.resultCommentPlaceholder' : 'evaluation.caseStyle.caseCommentPlaceholder') : undefined}
+          maxLength={2000} disabled={operation.busy} required />
+        <div className="mt-1.5 flex flex-wrap items-center gap-[9px]">
+          <Button size="sm" className="h-auto rounded-md px-3 py-1 text-[11.5px] font-semibold" type="submit"
+            disabled={operation.busy || !body.trim()}>
+            {t(operation.busy ? 'evaluation.caseStyle.submittingComment' : 'evaluation.experimentManagement.postComment')}
+          </Button>
+          {operation.error && <p role="alert" className="break-words text-[11px] text-error">{operation.error}</p>}
+        </div>
       </form>
     </>}
   </section>;
 }
 
-function ManagedScore({ projectId, id, result, onChanged }: {
-  projectId: string;
-  id: string;
-  result: ExperimentManagedResult;
-  onChanged: () => void;
-}) {
-  const { t } = useI18n();
-  const operation = useEvaluationMutation();
-  const [score, setScore] = useState(String(result.humanScore ?? (result.status === 'scored' ? result.score : '')));
-  const [reason, setReason] = useState(result.humanReason ?? '');
-  const [editing, setEditing] = useState(false);
-  const [accepted, setAccepted] = useState(false);
-  const numeric = Number(score);
-  const canSave = score.trim() !== '' && Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 && Boolean(reason.trim());
-
-  function save(clear: boolean) {
-    if (!clear && !canSave) return;
-    void operation.run('score', async signal => {
-      const value = await api.updateScore(projectId, id, result.id,
-        clear ? { humanScore: null } : { humanScore: numeric, humanReason: reason.trim() }, signal);
-      if (signal.aborted) return;
-      setScore(String(value.humanScore ?? (value.status === 'scored' ? value.score : '')));
-      setReason(value.humanReason ?? '');
-      setEditing(false);
-      onChanged();
-    });
-  }
-
-  return <div className={panelClass}>
-    <p className="font-medium">{result.evaluator.key} · {result.evaluator.version}</p>
-    <p>{result.status === 'scored' ? t('evaluation.experimentManagement.automatedScore', { score: result.score }) : t('evaluation.experimentManagement.unscored', { reason: result.reason })}</p>
-    {result.humanScore !== null && <p className="whitespace-pre-wrap break-words">{t('evaluation.experimentManagement.manualScore', { humanScore: result.humanScore, humanReason: result.humanReason, humanBy: result.humanBy, humanAt: result.humanAt })}</p>}
-    <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" type="button" disabled={operation.busy} onClick={() => void operation.run('retry', async (signal, key) => {
-        await api.retryResult(projectId, id, result.id, key, signal);
-        if (!signal.aborted) {
-          setAccepted(true);
-          onChanged();
-        }
-      })}>{t('evaluation.experimentManagement.reEvaluateThisResult')}</Button>
-      {result.status === 'scored' && <Button size="sm" variant="outline" type="button" disabled={operation.busy}
-        onClick={() => setEditing(value => !value)}>{t('evaluation.experimentManagement.adjustScore')}</Button>}
-      {result.humanScore !== null && <Button size="sm" variant="outline" type="button" disabled={operation.busy}
-        onClick={() => {
-          if (window.confirm(t('evaluation.experimentManagement.removeThisManualAdjustmentAndRestore'))) save(true);
-        }}>{t('evaluation.experimentManagement.removeManualAdjustment')}</Button>}
-    </div>
-    {accepted && <p role="status">{t('evaluation.experimentManagement.reEvaluationSubmitted')}</p>}
-    {operation.error && <p role="alert" className="text-error">{operation.error}</p>}
-    {editing && <form className="space-y-2" onSubmit={event => { event.preventDefault(); save(false); }}>
-      <label className="block">{t('evaluation.experimentManagement.manualScore2')}<Input type="number" min="0" max="100" step="0.1" value={score} onChange={event => setScore(event.target.value)} required /></label>
-      <label className="block">{t('evaluation.experimentManagement.reasonForAdjustment')}<textarea className={textClass} value={reason} onChange={event => setReason(event.target.value)} maxLength={1000} required /></label>
-      <Button size="sm" disabled={operation.busy || !canSave} type="submit">{t('evaluation.experimentManagement.saveManualScore')}</Button>
-    </form>}
-    <ExperimentComments projectId={projectId} id={id} scope={{ resultId: result.id }} title={t('evaluation.experimentManagement.resultComments')} />
-  </div>;
-}
-
-function AppendCases({ projectId, experiment, onChanged }: {
+export function AppendCases({ projectId, experiment, onChanged }: {
   projectId: string;
   experiment: Experiment;
   onChanged: () => void;
@@ -175,6 +145,7 @@ function AppendCases({ projectId, experiment, onChanged }: {
   const [activeCase, setActiveCase] = useState('');
   const [pick, setPick] = useState<ExperimentEvidence>();
   const [reference, setReference] = useState('');
+  const [pickerReset, setPickerReset] = useState(0);
   const [notice, setNotice] = useState('');
   const operation = useEvaluationMutation();
   const pinned = experiment.plan.dataset;
@@ -182,11 +153,11 @@ function AppendCases({ projectId, experiment, onChanged }: {
   useEffect(() => {
     const request = new AbortController();
     Promise.all([
-      evaluations.get(projectId, pinned.id, pinned.revision, request.signal),
+      pinned ? evaluations.get(projectId, pinned.id, pinned.revision, request.signal) : Promise.resolve(undefined),
       observations.list(projectId, request.signal),
     ]).then(([version, page]) => {
       if (request.signal.aborted) return;
-      if (version.id !== pinned.id || version.revision !== pinned.revision || version.digest !== pinned.digest) {
+      if (pinned && (!version || version.id !== pinned.id || version.revision !== pinned.revision || version.digest !== pinned.digest)) {
         throw new Error(t('evaluation.experimentManagement.theReturnedDatasetDoesNotMatch') + ' · WEB_CASE_DATASET_MISMATCH');
       }
       setDataset(version);
@@ -196,15 +167,15 @@ function AppendCases({ projectId, experiment, onChanged }: {
       if (!request.signal.aborted) setReadError(errorMessage(failure));
     });
     return () => request.abort();
-  }, [projectId, pinned.id, pinned.revision, pinned.digest]);
+  }, [projectId, pinned?.id, pinned?.revision, pinned?.digest]);
 
-  const item = dataset?.cases.find(entry => entry.id === activeCase);
+  const item = pinned ? dataset?.cases.find(entry => entry.id === activeCase) : { id: '', input: '' };
   return <section className={panelClass}>
     <h3 className="font-medium">{t('evaluation.experimentManagement.addCasesToThisExperiment')}</h3>
     {(readError || operation.error) && <p className="text-error" role="alert">{readError || operation.error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {!dataset && !readError && <p role="status">{t('evaluation.experimentManagement.loadingDatasetsAndTraces')}</p>}
-    {dataset && traces && <form className="space-y-2" onSubmit={event => {
+    {(!traces || pinned && !dataset) && !readError && <p role="status">{t('evaluation.experimentManagement.loadingDatasetsAndTraces')}</p>}
+    {traces && (!pinned || dataset) && <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       if (!pick) return;
       const entry = { ...pick, ...(reference.trim() ? { referenceOutput: reference } : {}) };
@@ -215,11 +186,12 @@ function AppendCases({ projectId, experiment, onChanged }: {
         setActiveCase('');
         setPick(undefined);
         setReference('');
+        setPickerReset(previous => previous + 1);
         onChanged();
       });
     }}>
       <fieldset disabled={operation.busy} className="space-y-2">
-        <label className="block">{t('evaluation.experimentManagement.casesInThePinnedDataset')}<select className={textClass} value={activeCase} onChange={event => {
+        {dataset && <label className="block">{t('evaluation.experimentManagement.casesInThePinnedDataset')}<select className={textClass} value={activeCase} onChange={event => {
           const next = event.target.value;
           setActiveCase(next);
           setPick(undefined);
@@ -227,14 +199,14 @@ function AppendCases({ projectId, experiment, onChanged }: {
         }}>
           <option value="">{t('evaluation.experimentManagement.selectCases')}</option>
           {dataset.cases.map(entry => <option key={entry.id} value={entry.id}>{entry.input || entry.id}</option>)}
-        </select></label>
+        </select></label>}
         {traceCursor && <Button variant="outline" size="sm" type="button" onClick={() => void operation.run('more-traces', async signal => {
           const page = await observations.list(projectId, signal, traceCursor);
           if (signal.aborted) return;
           setTraces(previous => [...(previous ?? []), ...page.items]);
           setTraceCursor(page.nextCursor);
         })}>{t('evaluation.experimentManagement.loadMoreTraces')}</Button>}
-        {item && <ul><SpanPicker key={item.id} projectId={projectId} item={item} traces={traces} onChange={setPick} /></ul>}
+        {item && <ul><SpanPicker key={item.id + ':' + pickerReset} projectId={projectId} item={item} traces={traces} onChange={setPick} /></ul>}
         {item && <label className="block">{t('evaluation.experimentManagement.referenceAnswer')}<textarea className={textClass} value={reference} onChange={event => setReference(event.target.value)} /></label>}
         <Button size="sm" type="submit" disabled={!pick}>{t('evaluation.experimentManagement.addCases')}</Button>
       </fieldset>
@@ -242,11 +214,11 @@ function AppendCases({ projectId, experiment, onChanged }: {
   </section>;
 }
 
-export function ExperimentManagement({ projectId, id, experiment, caseId, onChanged }: {
+export function ExperimentManagement({ projectId, id, experiment, onChanged, tableIncludesCases = false }: {
   projectId: string;
   id: string;
   experiment?: Experiment;
-  caseId?: string;
+  tableIncludesCases?: boolean;
   onChanged?: () => void;
 }) {
   const { t } = useI18n();
@@ -269,7 +241,7 @@ export function ExperimentManagement({ projectId, id, experiment, caseId, onChan
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       try {
-        const value = await api.listCases(projectId, id, { caseId, cursor }, request.signal);
+        const value = await api.listCases(projectId, id, { cursor }, request.signal);
         if (request.signal.aborted) return;
         setData(value);
         if (value.cases.some(item => item.retry?.state === 'queued' || item.retry?.state === 'running' ||
@@ -285,23 +257,20 @@ export function ExperimentManagement({ projectId, id, experiment, caseId, onChan
       clearTimeout(timer);
       request.abort();
     };
-  }, [projectId, id, caseId, cursor, refresh, open]);
+  }, [projectId, id, cursor, refresh, open]);
 
   function reload() {
     setRefresh(value => value + 1);
     onChanged?.();
   }
 
-  const selectedCase = data?.cases.find(item => item.id === caseId);
   const workbenchRuntime = id.startsWith('wb-native-exp-') && experiment?.plan.mode === 'execute_then_score';
-  const retryRunning = selectedCase?.retry?.state === 'queued' || selectedCase?.retry?.state === 'running';
-  const retryError = selectedCase?.retry?.error;
   return <div className="mt-5 space-y-3">
     <section className={panelClass}>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-          {caseId ? t('evaluation.experimentManagement.manageThisCaseAndScores') : t('evaluation.experimentManagement.viewAndManageExperimentCases')}
-        </Button>
+        {!tableIncludesCases && <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+          {t('evaluation.experimentManagement.viewAndManageExperimentCases')}
+        </Button>}
         {experiment && <>
           <Button type="button" variant="outline" size="sm" disabled={operation.busy} onClick={() => {
             if (window.confirm(t('evaluation.experimentManagement.startANewRunWithThis'))) void operation.run('copy', async (signal, key) => {
@@ -328,14 +297,14 @@ export function ExperimentManagement({ projectId, id, experiment, caseId, onChan
             });
           }}>{t('evaluation.experimentManagement.repeatWithSameConfiguration')}</Button>
           {!workbenchRuntime && <>
-          <Button type="button" variant="outline" size="sm" aria-expanded={appendOpen} onClick={() => setAppendOpen(value => !value)}>{t('evaluation.experimentManagement.addTraceCases')}</Button>
-          <Button type="button" variant="outline" size="sm" disabled={operation.busy || experiment.state === 'running' || experiment.state === 'queued'}
+          {!tableIncludesCases && <Button type="button" variant="outline" size="sm" aria-expanded={appendOpen} onClick={() => setAppendOpen(value => !value)}>{t('evaluation.experimentManagement.addTraceCases')}</Button>}
+          {experiment.plan.dataset && <Button type="button" variant="outline" size="sm" disabled={operation.busy || experiment.state === 'running' || experiment.state === 'queued'}
             onClick={() => void operation.run('rescan', async (signal, key) => {
               const result = await api.rescanExperiment(projectId, id, key, signal);
               if (signal.aborted) return;
               setNotice(t('evaluation.experimentManagement.rescanAddedCasesAndReused', { added: result.added, reused: result.reused }));
               reload();
-            })}>{t('evaluation.experimentManagement.rescanTraces')}</Button>
+            })}>{t('evaluation.experimentManagement.rescanTraces')}</Button>}
           </>}
           <Button type="button" variant="outline" size="sm" disabled={operation.busy}
             onClick={() => {
@@ -345,30 +314,14 @@ export function ExperimentManagement({ projectId, id, experiment, caseId, onChan
               });
             }}>{t('evaluation.experimentManagement.deleteExperiment')}</Button>
         </>}
-        {caseId && <>
-          <Button type="button" variant="outline" size="sm" disabled={operation.busy || retryRunning}
-            onClick={() => void operation.run('retry', async (signal, key) => {
-              await api.retryCase(projectId, id, caseId, key, signal);
-              if (signal.aborted) return;
-              setNotice(t('evaluation.experimentManagement.rerunSubmitted'));
-              setOpen(true);
-              reload();
-            })}>{t('evaluation.experimentManagement.rerunCase')}</Button>
-          <Button type="button" variant="outline" size="sm" disabled={operation.busy}
-            onClick={() => {
-              if (window.confirm(t('evaluation.experimentManagement.removeThisCaseFromTheExperiment'))) void operation.run('delete-case', async signal => {
-                const result = await api.deleteCase(projectId, id, caseId, signal);
-                if (!signal.aborted) router.push(result.experimentDeleted ? '/experiments' : path);
-              });
-            }}>{t('evaluation.experimentManagement.removeCase')}</Button>
-        </>}
+
       </div>
       {notice && <p role="status">{notice}</p>}
       {operation.error && <p className="text-error" role="alert">{operation.error}</p>}
       {open && <>
         {readError && <p className="text-error" role="alert">{readError}</p>}
         {!data && !readError && <p role="status">{t('evaluation.experimentManagement.loadingCase')}</p>}
-        {data && !caseId && <>
+        {data && <>
           <form key={data.name} className="flex flex-wrap items-end gap-2" onSubmit={event => {
             event.preventDefault();
             const name = String(new FormData(event.currentTarget).get('name') ?? '').trim();
@@ -398,23 +351,10 @@ export function ExperimentManagement({ projectId, id, experiment, caseId, onChan
             {data.nextCursor && <Button type="button" variant="outline" size="sm" onClick={() => setCursor(data.nextCursor)}>{t('evaluation.experimentManagement.nextPage')}</Button>}
           </div>
         </>}
-        {retryError && <p role="alert" className="text-error">{errorMessage(new ApiRequestError(500, retryError))}</p>}
-        {selectedCase && <dl className="space-y-2">
-          {selectedCase.comparisonSide && <div className="font-medium">{t(selectedCase.comparisonSide === 'a'
-            ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')} · v{selectedCase.comparisonVersion}</div>}
-          <div><dt className="font-medium">{t('evaluation.experimentManagement.runStatus')}</dt><dd>{caseStateLabel(t)[selectedCase.state]}</dd></div>
-          <div><dt className="font-medium">{t('evaluation.experimentManagement.input')}</dt><dd className="whitespace-pre-wrap break-words">{selectedCase.input}</dd></div>
-          {selectedCase.expectedOutput !== undefined && <div><dt className="font-medium">{t('evaluation.experimentManagement.referenceAnswer')}</dt><dd className="whitespace-pre-wrap break-words">{selectedCase.expectedOutput}</dd></div>}
-          {selectedCase.actualOutput !== undefined && <div><dt className="font-medium">{t('evaluation.experimentManagement.actualOutput')}</dt><dd className="whitespace-pre-wrap break-words">{selectedCase.actualOutput}</dd></div>}
-          {selectedCase.traceId && <div><dt className="font-medium">{t('evaluation.experimentManagement.linkedTrace')}</dt><dd><Link className="text-primary hover:underline"
-            href={'/trace/' + encodeURIComponent(selectedCase.traceId)}>{selectedCase.traceId}</Link></dd></div>}
-        </dl>}
-        {caseId && data?.results.filter(result => result.caseId === caseId).map(result => <ManagedScore key={result.id}
-          projectId={projectId} id={id} result={result} onChanged={reload} />)}
+
       </>}
     </section>
     {appendOpen && experiment && <AppendCases projectId={projectId} experiment={experiment} onChanged={reload} />}
-    {caseId && <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId} />}
-    <ExperimentComments projectId={projectId} id={id} scope={caseId ? { caseId } : {}} title={caseId ? t('evaluation.experimentManagement.caseComments') : t('evaluation.experimentManagement.experimentComments')} />
+    <ExperimentComments projectId={projectId} id={id} scope={{}} title={t('evaluation.experimentManagement.experimentComments')} />
   </div>;
 }

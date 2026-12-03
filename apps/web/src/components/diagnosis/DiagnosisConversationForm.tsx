@@ -1,54 +1,58 @@
 'use client';
 
+import { AtSign, Loader2, MessageSquare, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { createDiagnosisConversationApi, type DiagnosisQuestion } from '@/lib/api/diagnosis-conversation';
 import { createFaultHistoryClient } from '@/lib/api/fault-history';
-import { createObservationClient, errorMessage, type ObservationSpan } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/api/observation';
+import type { FaultTraceNode } from '@/lib/api/fault-trace';
 import { useI18n } from '@/i18n/provider';
 
 const api = createDiagnosisConversationApi();
-const traces = createObservationClient();
 const sessions = createFaultHistoryClient();
 
-export function DiagnosisConversationForm({ projectId, executionId, traceId, sessionId, onSaved }: {
+export function DiagnosisConversationForm({ projectId, executionId, sessionId, nodes, spanIds,
+  onSpanIdsChange, openNode, showSuggestions, locked, onBusyChange, onSaved }: {
   projectId: string;
   executionId: string;
-  traceId?: string;
   sessionId?: string;
-  onSaved: () => void;
+  nodes: readonly FaultTraceNode[];
+  spanIds: string[];
+  onSpanIdsChange(ids: string[]): void;
+  openNode(id: string): void;
+  showSuggestions: boolean;
+  locked?: boolean;
+  onBusyChange(busy: boolean): void;
+  onSaved: (sessionId: string) => void;
 }) {
-  const { t: translate } = useI18n();
+  const { t, localeTag } = useI18n();
   const [message, setMessage] = useState('');
-  const [spanIds, setSpanIds] = useState<string[]>([]);
-  const [spans, setSpans] = useState<ObservationSpan[]>();
-  const [chooseSpans, setChooseSpans] = useState(false);
+  const [mention, setMention] = useState<string>();
   const [partial, setPartial] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  const [spanError, setSpanError] = useState<unknown>();
+  const composer = useRef<HTMLTextAreaElement>(null);
   const current = useRef<AbortController | null>(null);
   const confirmedSession = useRef<string | undefined>(undefined);
   const replay = useRef<{ fingerprint: string; key: string } | undefined>(undefined);
   useEffect(() => () => current.current?.abort(), []);
 
-  useEffect(() => {
-    if (!chooseSpans || !traceId) return;
-    const controller = new AbortController();
-    setSpanError(undefined);
-    traces.detail(projectId, traceId, controller.signal).then(
-      result => { if (!controller.signal.aborted) setSpans(result.spans); },
-      failure => { if (!controller.signal.aborted) setSpanError(failure); },
-    );
-    return () => controller.abort();
-  }, [chooseSpans, projectId, traceId]);
+  function chooseNode(id: string) {
+    if (!spanIds.includes(id) && spanIds.length < 100) onSpanIdsChange([...spanIds, id]);
+    setMessage(previous => previous.replace(/(?:^|\s)@[^\s@]*$/, '').trimEnd());
+    setMention(undefined);
+    composer.current?.focus();
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = message.trim();
-    if (!text || current.current) return;
+    const text = message.trim() || (spanIds.length ? t('diagnosis.fault-history.explain-referenced-nodes') : '');
+    if (locked || !text || current.current) return;
+    setMention(undefined);
     const controller = current.current = new AbortController();
     setBusy(true);
+    onBusyChange(true);
     setError(undefined);
     setPartial('');
     try {
@@ -71,46 +75,84 @@ export function DiagnosisConversationForm({ projectId, executionId, traceId, ses
       confirmedSession.current = savedSessionId;
       replay.current = undefined;
       setMessage('');
-      setSpanIds([]);
+      onSpanIdsChange([]);
       setPartial('');
-      onSaved();
+      onSaved(savedSessionId);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure);
     } finally {
       current.current = null;
+      onBusyChange(false);
       if (!controller.signal.aborted) setBusy(false);
     }
   }
 
-  return <form className="space-y-3 border-t border-border pt-4 text-sm" onSubmit={submit}>
-    <label className="block space-y-2">
-      <span className="font-medium">{sessionId ? translate('diagnosis.diagnosis-conversation-form.keep-asking') : translate('diagnosis.diagnosis-conversation-form.start-a-diagnostic-conversation')}</span>
-      <textarea value={message} onChange={event => setMessage(event.target.value)} rows={3}
-        maxLength={20000} required disabled={busy} className="block w-full rounded-md border border-input bg-background p-2" />
-    </label>
-    {traceId && <Button size="sm" variant="outline" type="button" aria-expanded={chooseSpans}
-      disabled={busy} onClick={() => setChooseSpans(value => !value)}>
-      {chooseSpans ? translate('diagnosis.diagnosis-conversation-form.collapse-span') : translate('diagnosis.diagnosis-conversation-form.reference-span')}{spanIds.length > 0 && `（${spanIds.length}）`}
-    </Button>}
-    {chooseSpans && <div className="max-h-52 overflow-auto">
-      {spanError !== undefined ? <p role="alert" className="text-error">{errorMessage(spanError)}</p>
-        : !spans ? <p role="status">{translate('diagnosis.diagnosis-conversation-form.reading-span')}</p>
-          : spans.length === 0 ? <p className="text-foreground-muted">{translate('diagnosis.diagnosis-conversation-form.this-trace-has-no-spans-to-reference')}</p>
-            : <fieldset className="grid gap-1" disabled={busy}>
-              <legend className="sr-only">{translate('diagnosis.diagnosis-conversation-form.choose-a-span-to-reference')}</legend>
-              {spans.map(span => <label key={span.spanId} className="flex items-center gap-2">
-                <input type="checkbox" checked={spanIds.includes(span.spanId)}
-                  disabled={spanIds.length >= 100 && !spanIds.includes(span.spanId)}
-                  onChange={event => setSpanIds(event.target.checked ? [...spanIds, span.spanId] : spanIds.filter(id => id !== span.spanId))} />
-                <span className="break-all">{span.name || span.spanId}</span>
-              </label>)}
-            </fieldset>}
+  const candidates = mention === undefined ? [] : nodes.filter(node => !spanIds.includes(node.id) &&
+    `${node.name} ${node.kind} ${node.id}`.toLocaleLowerCase(localeTag).includes(mention.toLocaleLowerCase(localeTag))).slice(0, 12);
+
+  return <div className="shrink-0 space-y-2 px-4 pb-4 sm:px-5">
+    {showSuggestions && !busy && !partial && <div className="flex flex-wrap gap-2 text-[11px]">
+      {['root-cause-question', 'fix-plan-question', 'slowest-node-question'].map(key => <button key={key}
+        type="button" className="ai-btn-s inline-flex items-center gap-1.5" onClick={() => {
+          setMessage(t('diagnosis.fault-history.' + key)); composer.current?.focus();
+        }}><MessageSquare size={11} aria-hidden="true" />{t('diagnosis.fault-history.' + key)}</button>)}
     </div>}
-    {partial && <div className="rounded-md border border-border bg-background-secondary p-3">
-      <p className="mb-1 text-foreground-muted">{busy ? translate('diagnosis.diagnosis-conversation-form.the-diagnosis-agent-is-replying') : translate('diagnosis.diagnosis-conversation-form.diagnosis-response-received-so-far')}</p>
+    {busy && message.trim() && <p className="ml-auto max-h-36 max-w-[85%] overflow-auto rounded-lg border border-border bg-primary-subtle p-2 text-sm whitespace-pre-wrap break-words">{message.trim()}</p>}
+    {partial && <div className="max-h-44 overflow-auto rounded-md border border-border bg-card p-3 text-sm">
+      <p className="mb-1 text-foreground-muted">{t(busy ? 'diagnosis.diagnosis-conversation-form.the-diagnosis-agent-is-replying'
+        : 'diagnosis.diagnosis-conversation-form.diagnosis-response-received-so-far')}</p>
       <p className="whitespace-pre-wrap break-words">{partial}</p>
     </div>}
-    {error !== undefined && <p role="alert" className="break-words text-error">{errorMessage(error)}</p>}
-    <Button type="submit" size="sm" disabled={busy || !message.trim()}>{busy ? translate('diagnosis.diagnosis-conversation-form.diagnosing') : translate('diagnosis.diagnosis-conversation-form.send')}</Button>
-  </form>;
+    {error !== undefined && <p role="alert" className="break-words text-sm text-error">{errorMessage(error)}</p>}
+    <form className="relative rounded-[14px] border border-border bg-card px-3 pt-2.5 pb-2 shadow-sm" onSubmit={submit}>
+      {spanIds.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5 border-b border-dashed border-border pb-2">
+        {spanIds.map(id => <span key={id} className="inline-flex min-w-0 items-center gap-1 rounded-md border border-primary-border px-1.5 py-0.5 text-xs">
+          <button type="button" className="flex min-w-0 items-center gap-1 text-primary" onClick={() => openNode(id)}>
+            <AtSign size={11} aria-hidden="true" /><span className="max-w-40 truncate">{nodes.find(node => node.id === id)?.name ?? id}</span>
+          </button>
+          <button type="button" className="text-foreground-muted" disabled={busy || locked} aria-label={t('diagnosis.fault-history.remove-reference')}
+            onClick={() => onSpanIdsChange(spanIds.filter(span => span !== id))}><X size={11} /></button>
+        </span>)}
+      </div>}
+      <textarea ref={composer} value={message} maxLength={20000} rows={2}
+        aria-label={t(sessionId ? 'diagnosis.diagnosis-conversation-form.keep-asking'
+          : 'diagnosis.diagnosis-conversation-form.start-a-diagnostic-conversation')}
+        placeholder={t('diagnosis.fault-history.ask-with-reference')} disabled={busy || locked}
+        className="w-full resize-none border-0! bg-transparent! px-0! py-0! shadow-none! text-[13.5px] leading-relaxed outline-none"
+        onChange={event => {
+          setMessage(event.target.value);
+          setMention(/(?:^|\s)@([^\s@]*)$/.exec(event.target.value)?.[1]);
+        }} onKeyDown={event => {
+          if (event.key === 'Escape') setMention(undefined);
+          if (!event.nativeEvent.isComposing && event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} />
+      <div className="mt-1 flex items-center gap-1 border-t border-border pt-2">
+        <Button size="icon" variant="ghost" type="button" className="size-7" aria-expanded={mention !== undefined}
+          aria-label={t('diagnosis.diagnosis-conversation-form.reference-span')} disabled={busy || locked || spanIds.length >= 100}
+          onClick={() => setMention(value => value === undefined ? '' : undefined)}><AtSign size={14} /></Button>
+        <span className="ml-auto flex flex-wrap items-center gap-1 text-[10.5px] text-foreground-muted">
+          <kbd className="rounded border border-border bg-background-secondary px-1">@</kbd>{t('diagnosis.diagnosis-conversation-form.reference-span')}
+          · <kbd className="rounded border border-border bg-background-secondary px-1">↵</kbd>{t('diagnosis.diagnosis-conversation-form.send')}
+        </span>
+        <Button size="icon" type="submit" className="ml-1 size-8 rounded-lg" disabled={busy || locked || (!message.trim() && !spanIds.length)}
+          aria-label={t(busy ? 'diagnosis.diagnosis-conversation-form.diagnosing' : 'diagnosis.diagnosis-conversation-form.send')}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+        </Button>
+      </div>
+      {mention !== undefined && <section className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-60 overflow-auto rounded-lg border border-border bg-card shadow-lg"
+        aria-label={t('diagnosis.diagnosis-conversation-form.choose-a-span-to-reference')}>
+        <div className="border-b border-border bg-background-secondary px-3 py-2 text-[10px] font-bold tracking-wide text-foreground-muted uppercase">
+          {t('diagnosis.diagnosis-conversation-form.choose-a-span-to-reference')}
+        </div>
+        {candidates.length ? candidates.map(node => <button key={node.id} disabled={busy || locked || spanIds.length >= 100} type="button"
+          onClick={() => chooseNode(node.id)} className="flex w-full items-center gap-2 border-b border-border px-3 py-2 text-left text-xs hover:bg-primary-subtle">
+          <span className="ai-badge ai-badge-b shrink-0 font-mono text-[9px]">{node.kind.toUpperCase()}</span>
+          <span className="truncate">{node.name}</span>
+        </button>) : <p className="px-3 py-4 text-center text-xs text-foreground-muted">{t('observation.trace-timeline.no-matching-steps')}</p>}
+      </section>}
+    </form>
+  </div>;
 }

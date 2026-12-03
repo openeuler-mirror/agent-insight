@@ -74,7 +74,28 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
         },
       },
     },
-  } satisfies Pick<StorageOperationRegistry<Catalog>, 'observation.project-spans' | 'observation.read-spans'>;
+    'observation.related-log-traces': {
+      kind: 'analytical-query', scope: 'workspace',
+      parseInput(value) {
+        const { parentSessionId, excludeTraceId } = record(value);
+        if (typeof parentSessionId !== 'string' || !parentSessionId || !matches(excludeTraceId, traceId)) invalidProjection();
+        return { parentSessionId, excludeTraceId };
+      },
+      handler: {
+        contract: { consistency: 'stable', binding: 'revision' },
+        async run(context, input) {
+          const result = await client.execute(`SELECT DISTINCT trace_id FROM observation_spans
+            WHERE project_id={project:String} AND trace_id != {exclude:String}
+              AND JSONExtractString(span_json,'attributes','agent_insight.framework')='deepseek-harness'
+              AND JSONExtractString(span_json,'attributes','agent_insight.source')='otlp-log'
+              AND JSONExtractString(span_json,'attributes','session.parent_id')={parent:String}
+            ORDER BY trace_id FORMAT JSONEachRow`,
+          { project: context.projectId, exclude: input.excludeTraceId, parent: input.parentSessionId });
+          return result.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).trace_id as string);
+        },
+      },
+    },
+  } satisfies Pick<StorageOperationRegistry<Catalog>, 'observation.project-spans' | 'observation.read-spans' | 'observation.related-log-traces'>;
   return createAnalyticalStore<Catalog>(registry, context => {
     if (!('projectId' in context) || context.projectId !== projectId ||
         !('workspaceId' in context) || context.workspaceId !== projectId) {

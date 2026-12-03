@@ -88,9 +88,7 @@ export function TraceImportDialog({ projectId, onClose, onImported }: {
         <h2 id="import-title" className="text-lg font-semibold">{t('observation.trace-workspace.import-trace')}</h2>
         <Button variant="ghost" size="icon" aria-label={t('observation.trace-workspace.close-import')} disabled={busy} onClick={onClose}><X /></Button>
       </div>
-      <p className="mb-5 text-sm text-foreground-muted">{t('observation.trace-workspace.choose-an-exported-json-trace-file-to-import')}{" "}
-        <span className="font-mono text-foreground">{projectId}</span>
-      </p>
+      <p className="mb-5 text-sm text-foreground-muted">{t('observation.trace-workspace.choose-an-exported-json-trace-file-to-import')}</p>
       <label className="block rounded-lg border border-dashed border-border p-6"
         onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); selectFiles(event.dataTransfer.files); }}>
         <span className="mb-3 flex items-center gap-2 text-sm"><FileJson size={18} />{t('observation.trace-workspace.choose-json-file')}</span>

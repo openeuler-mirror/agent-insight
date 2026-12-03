@@ -18,7 +18,8 @@ export function createModelConfigurationController(
     }
     const context = await authorize(req, settings?.[1] ?? defaultProject, requestId);
     if (method === 'GET') {
-      json(res, 200, pricing ? await service.readPricing(context) : await service.readSettings(context));
+      const view = url.searchParams.get('view') === 'registry' ? 'registry' : undefined;
+      json(res, 200, pricing ? await service.readPricing(context) : await service.readSettings(context, view));
     } else {
       const body = await readJsonBody(req, maxBytes, 'MODEL_CONFIGURATION');
       if (pricing) json(res, 200, await service.replacePricing(context, parseModelPrices(body)));

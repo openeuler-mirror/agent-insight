@@ -1,20 +1,19 @@
-import type { ObservationValue } from './trace-service';
-import type { ObservedLog, ObservedMetric } from './observation-telemetry-service';
+import type { ObservedLog, ObservedMetric, OtlpTelemetryEnvelope } from './observation-telemetry-service';
 import { observationError } from './observation-errors';
 
-type OtlpObject = Readonly<Record<string, ObservationValue>>;
-const invalid = () => observationError('OBSERVATION_TELEMETRY_INVALID', 'invalid-input', 'Provide a valid OTLP JSON envelope.');
+const invalid = () => observationError('OBSERVATION_TELEMETRY_INVALID', 'invalid-input', 'Provide a valid OTLP envelope.');
 
-function object(value: unknown): OtlpObject {
+function object(value: unknown): OtlpTelemetryEnvelope {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
-  return value as OtlpObject;
+  return value as OtlpTelemetryEnvelope;
 }
 function list(value: unknown): unknown[] {
+  if (value == null) return [];
   if (!Array.isArray(value)) throw invalid();
   return value;
 }
 function attribute(attributes: unknown, keys: readonly string[]): string | undefined {
-  if (attributes === undefined) return;
+  if (attributes == null) return;
   for (const input of list(attributes)) {
     const entry = object(input);
     if (typeof entry.key === 'string' && keys.includes(entry.key)) {
@@ -23,9 +22,8 @@ function attribute(attributes: unknown, keys: readonly string[]): string | undef
     }
   }
 }
-function resourceAttributes(resource: ObservationValue | undefined) {
-  return resource === undefined ? undefined : object(resource).attributes;
-}
+export { object as parseOtlpTelemetryEnvelope };
+
 function metricEndpoint(attributes: unknown) {
   const full = attribute(attributes, ['url.full', 'server.url', 'inference.endpoint']);
   if (full) return full;
@@ -44,7 +42,7 @@ function metricEndpoint(attributes: unknown) {
 export function parseObservedLogs(input: unknown): ObservedLog[] {
   return list(object(input).resourceLogs).flatMap(resource => {
     const entry = object(resource);
-    const attributes = resourceAttributes(entry.resource);
+    const attributes = entry.resource == null ? undefined : object(entry.resource).attributes;
     const framework = attribute(attributes, ['service.name', 'framework']) ?? 'otlp';
     return list(entry.scopeLogs).flatMap(scope => list(object(scope).logRecords).map(log => {
       const payload = object(log);
@@ -62,7 +60,7 @@ const supportedMetricTypes = ['gauge', 'sum', 'histogram', 'exponentialHistogram
 export function parseObservedMetrics(input: unknown): ObservedMetric[] {
   return list(object(input).resourceMetrics).flatMap(resource => {
     const entry = object(resource);
-    const attributes = resourceAttributes(entry.resource);
+    const attributes = entry.resource == null ? undefined : object(entry.resource).attributes;
     const endpoint = metricEndpoint(attributes);
     const model = attribute(attributes, ['model', 'gen_ai.request.model']);
     return list(entry.scopeMetrics).flatMap(scope => list(object(scope).metrics).map(metric => {

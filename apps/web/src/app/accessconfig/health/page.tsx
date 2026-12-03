@@ -1,5 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { AccessFeaturePreview } from '@/components/platform/AccessConfigShell';
+import { FeaturePreviewPage } from '@/components/shell/FeaturePreviewPage';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -7,9 +7,7 @@ export async function generateMetadata() {
   return { title: t('web.pages.channelHealth') + ' · Agent Insight' };
 }
 
-const capabilities = ['web.pages.connectivityProbes', 'web.pages.latencyFailures', 'web.pages.availabilityHistory'];
 
-export default async function AccessHealthPage() {
-  const { t } = await getServerI18n();
-  return <AccessFeaturePreview title={t('web.pages.channelHealth')} capabilities={capabilities.map(key => t(key))} />;
+export default function AccessHealthPage() {
+  return <FeaturePreviewPage feature="health" />;
 }

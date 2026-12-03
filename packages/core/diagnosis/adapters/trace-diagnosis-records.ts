@@ -5,9 +5,10 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../diagnosis-service';
-import { createTraceDiagnostics, traceDiagnosticsAnalyzer } from '../application/analyze-trace';
+import { createTraceDiagnostics, traceDiagnosticsAnalyzer, type ReportDiagnosisProgress } from '../application/analyze-trace';
 import { diagnosisError } from '../diagnosis-input';
-import type { CaseDiagnosisSubject } from '../case-diagnosis-service';
+import type { CaseDiagnosisSnapshot } from '../case-diagnosis-service';
+import { diagnosisOptimizationEvidence } from '../application/diagnosis-optimization-evidence';
 
 interface Selector { projectId: string; workspaceId: string; ownerId: string; value: string }
 interface Row { input_digest: string; report_json: string; experiment_id?: string | null; case_id?: string | null }
@@ -34,7 +35,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
   const runReplay = operations.snapshot('replay', async (db, _context, operation: Selector) => (await db.query(readOperation, operation)).at(0));
   const runStartRun = operations.transaction('start-run', async (
     db, _context, operation: Selector, fingerprint: string, run: DiagnosisRun,
-    subject: CaseDiagnosisSubject | undefined,
+    subject: CaseIdentity | undefined,
   ) => { await db.execute(saveRun, { ...operation, digest: fingerprint, run, subject }); });
   const runGetRun = operations.snapshot('get-run', async (db, _context, lookup: Selector) => (await db.query(readRun, lookup)).at(0));
   const runReadOptimizationSource = operations.snapshot('read-optimization-source', async (
@@ -51,7 +52,28 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     return { projectId, workspaceId: context.workspaceId, ownerId: context.principalId, value };
   }
 
-  async function startRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject?: CaseDiagnosisSubject) {
+  async function analyzeRun(context: WorkspaceContext, id: string, input: DiagnosisInput, caseSnapshot?: CaseDiagnosisSnapshot,
+    reportProgress?: ReportDiagnosisProgress): Promise<DiagnosisRun> {
+    const progress: NonNullable<DiagnosisRun['progress']>[number][] = [];
+    const update: ReportDiagnosisProgress = async (module, state) => {
+      const previous = progress.findIndex(step => step.module === module);
+      if (previous === -1) progress.push({ module, state });
+      else progress[previous] = { module, state };
+      await reportProgress?.(module, state);
+    };
+    if (caseSnapshot) await update('evaluation', 'running');
+    const scoreFindings = caseSnapshot?.results.flatMap(result => result.score === null ? [] : [{
+      code: 'CASE_DIAGNOSIS_RECORDED_SCORE',
+      explanation: `Recorded score from ${result.evaluator} (${result.version ?? 'unknown version'}): ${result.score}.`,
+      evidence: input.evidence,
+    }]);
+    if (caseSnapshot) await update('evaluation', 'completed');
+    const { findings, report, skills } = await analyze(context, input.evidence, scoreFindings, caseSnapshot, update);
+    return { id, state: 'completed', analyzer: input.analyzer ?? traceDiagnosticsAnalyzer, findings, report, evidence: input.evidence,
+      caseSnapshot, progress, ...(skills.length && { skills }) };
+  }
+
+  async function startRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject?: CaseDiagnosisSnapshot) {
     const operation = selector(context, subject ? 'case:' + createHash('sha256')
       .update(JSON.stringify([subject.experimentId, subject.caseId, key])).digest('hex') : key);
     const analyzer = input.analyzer ?? traceDiagnosticsAnalyzer;
@@ -72,15 +94,7 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
     }
     const prior = await replay();
     if (prior) return prior;
-    const scoreFindings = subject?.results.flatMap(result => result.score === null ? [] : [{
-      code: 'CASE_DIAGNOSIS_RECORDED_SCORE',
-      explanation: `Recorded score from ${result.evaluator} (${result.version ?? 'unknown version'}): ${result.score}.`,
-      evidence: input.evidence,
-    }]);
-    const { findings, report } = await analyze(context, input.evidence, scoreFindings, subject?.benchmarkSnapshot);
-    const run: DiagnosisRun = {
-      id: runPrefix + randomUUID(), state: 'completed', analyzer, findings, report, evidence: input.evidence,
-    };
+    const run = await analyzeRun(context, runPrefix + randomUUID(), input, subject);
     try {
       await runStartRun(context, operation, fingerprint, run, subject);
     } catch (error) {
@@ -104,14 +118,14 @@ export function createTraceDiagnosisRecords(runner: TransactionRunner<WorkspaceC
   };
   return {
     ...reportService,
+    analyzeRun,
     async readOptimizationSource(context: WorkspaceContext, id: string) {
       const row = await runReadOptimizationSource(context, id);
       if (!row) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', '找不到诊断记录。');
       const result = JSON.parse(row.report_json) as DiagnosisRun;
-      return { findings: result.state === 'completed' ? result.findings?.map(finding => finding.explanation) ?? [] : [],
-        sourceExperimentId: row.experiment_id ?? undefined };
+      return diagnosisOptimizationEvidence(result, row.experiment_id ?? undefined);
     },
-    startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject: CaseDiagnosisSubject) {
+    startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, subject: CaseDiagnosisSnapshot) {
       return startRun(context, input, key, subject);
     },
     async listCaseRuns(context: WorkspaceContext, subject: CaseIdentity) {

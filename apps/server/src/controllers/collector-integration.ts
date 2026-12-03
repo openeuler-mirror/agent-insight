@@ -45,7 +45,7 @@ export function createCollectorIntegrationController(options: {
     if (path.startsWith('langfuse/')) {
       if (!options.langfuse || req.method !== 'POST') return false;
       if (!secure(req)) throw observationError('LANGFUSE_HTTPS_REQUIRED', 'forbidden', 'Use HTTPS for Langfuse ingest credentials.');
-      const context = options.langfuse.authenticate({ projectId, requestId, ...keys(req) });
+      const context = await options.langfuse.authenticate({ projectId, requestId, ...keys(req) });
       const { bytes, wire } = await readOtlpPayload(req, options.maxBytes, 'LANGFUSE_TRACE', { protobuf: true });
       json(res, 200, await options.langfuse.ingest(context, bytes, wire));
       return true;

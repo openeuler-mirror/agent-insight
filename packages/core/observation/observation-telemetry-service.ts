@@ -1,6 +1,8 @@
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 import type { ObservationValue } from './trace-service';
 
+export type OtlpTelemetryEnvelope = Readonly<Record<string, ObservationValue>>;
+
 export interface ObservedLog {
   readonly framework: string;
   readonly sessionId?: string;
@@ -16,11 +18,11 @@ export interface ObservedMetric {
 }
 
 export interface ObservationTelemetryService {
-  recordLogs(context: WorkspaceContext, logs: readonly ObservedLog[]): Promise<{
+  recordLogs(context: WorkspaceContext, logs: readonly ObservedLog[], envelope: OtlpTelemetryEnvelope): Promise<{
     status: 'accepted'; received: number; sessions: readonly string[];
     frameworks: Readonly<Record<string, { received: number; sessions: readonly string[] }>>;
   }>;
-  recordMetrics(context: WorkspaceContext, metrics: readonly ObservedMetric[]): Promise<{
+  recordMetrics(context: WorkspaceContext, metrics: readonly ObservedMetric[], envelope: OtlpTelemetryEnvelope): Promise<{
     status: 'accepted'; model?: string; endpoint?: string;
     metrics: { gauges: number; counters: number; histograms: number }; ignored: boolean;
   }>;

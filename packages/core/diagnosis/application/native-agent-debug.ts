@@ -13,11 +13,12 @@ import {
 } from './agent-debug-evidence';
 import { diagnosisError } from '../diagnosis-input';
 import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
+import { resolveDiagnosisSkill, type ReadDiagnosisSkillDigest } from './analyze-trace';
 
 interface DebugInput { evidence: ArchivedDebugEvidence; snapshot?: TraceEvidence; skillContent?: string }
 interface DebugArtifact { report: AgentDebugReport; artifact: ArtifactRef }
 interface StoredMatch { revision: string; result: AnalysisMatch }
-const diagnosisPrefix = 'agent-debug-diagnosis-';
+export const agentDebugDiagnosisPrefix = 'agent-debug-diagnosis-';
 
 const missingExecution = () => diagnosisError('AGENT_DEBUG_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
 const missingReport = () => diagnosisError('AGENT_DEBUG_REPORT_NOT_FOUND', 'not-found', 'The Agent Debug report was not found.');
@@ -67,10 +68,11 @@ export function createNativeAgentDebug(options: {
   executionProjection: ObservationExecutionProjection;
   artifacts: ArtifactStore;
   readSkill: ReadDebugSkill;
+  readSkillDigest?: ReadDiagnosisSkillDigest;
   complete?: NativeDebugModel;
   reportError: NativeDebugReporter;
 }): AgentDebugService & { workOnce(context: WorkspaceContext): Promise<boolean>; acceptsDiagnosisId(id: string): boolean } {
-  const { records, observation, archive, executionProjection, artifacts, readSkill, complete, reportError } = options;
+  const { records, observation, archive, executionProjection, artifacts, readSkill, readSkillDigest, complete, reportError } = options;
 
   async function source(context: WorkspaceContext, executionId: string, includeReliability: boolean) {
     const selector = executionProjection.identify(executionId);
@@ -85,6 +87,7 @@ export function createNativeAgentDebug(options: {
     const replay = await records.previouslySubmitted(context, kind, request.key, digest);
     if (replay) return replay;
     const evidence = await source(context, executionId, kind === 'debug');
+    if (kind === 'debug' && evidence.skill) evidence.skill = await resolveDiagnosisSkill(context, evidence.skill, readSkillDigest);
     const input: DebugInput = { evidence };
     if (kind === 'debug') {
       input.snapshot = await observation.freeze(context, evidence.traceId, { revision: evidence.revision },
@@ -126,7 +129,7 @@ export function createNativeAgentDebug(options: {
 
   return {
     workOnce,
-    acceptsDiagnosisId: id => id.startsWith(diagnosisPrefix),
+    acceptsDiagnosisId: id => id.startsWith(agentDebugDiagnosisPrefix),
     async getDebug(context, executionId) { return reportResult(await records.latest(context, 'debug', executionId)); },
     async submitDebug(context, executionId, request) {
       const job = await submit(context, 'debug', executionId, request);
@@ -173,14 +176,19 @@ export function createNativeAgentDebug(options: {
       if (saved.report.generatedAt !== generatedAt) {
         throw diagnosisError('AGENT_DEBUG_REPORT_VERSION_CONFLICT', 'conflict', 'Refresh the Agent Debug report before importing it.');
       }
-      const runId = diagnosisPrefix + debugDigest(row.id).slice(0, 36);
+      const runId = agentDebugDiagnosisPrefix + debugDigest(row.id).slice(0, 36);
       const input = row.input as DebugInput;
       const evidence = input.snapshot ? [{ artifact: input.snapshot.artifact, traceId: input.evidence.traceId }] : [];
+      const skill = input.evidence.skill;
+      const eligibleSteps = new Set(input.evidence.steps.filter(step => step.module === 'action' || step.module === 'reflection').map(step => step.spanId));
       const body: ImportedDebugDiagnosis = {
         id: runId, state: 'completed', analyzer: { key: 'indexed-agent-debug', version: '1' },
         report: saved.artifact, evidence,
+        ...(skill && { skills: [skill] }),
         findings: [...saved.report.findings, ...(saved.report.detectorFindings ?? [])].map(item => ({
           code: item.id, explanation: item.summary + ' ' + item.correctionGuidance, evidence,
+          ...(skill?.digest && item.evidence.trim() && item.correctionGuidance.trim() && item.supplementalEvidence
+            ?.some(item => item.anchors.some(anchor => anchor.spanId && eligibleSteps.has(anchor.spanId))) && { skill }),
         })),
       };
       await records.save(context, 'imported', runId, executionId, body);

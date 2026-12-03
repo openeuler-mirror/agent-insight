@@ -4,6 +4,11 @@ import { requestResponse } from './json-request';
 export interface TraceCaseSource {
   traceId: string;
   revision?: string;
+  spanId?: string;
+}
+
+export function traceCaseSourceKey({ traceId, spanId }: TraceCaseSource): string {
+  return spanId ? `${traceId}:${spanId}` : traceId;
 }
 
 export interface BackflowField {
@@ -17,7 +22,13 @@ export interface BackflowCase {
   source: TraceCaseSource;
 }
 
-export type BackflowDraft = BackflowCase & { source: Required<TraceCaseSource>; warnings: string[] };
+export type BackflowDraft = BackflowCase & { source: TraceCaseSource & { revision: string }; warnings: string[] };
+
+export interface BackflowDraftBatch {
+  drafts: BackflowDraft[];
+  failures: { source: TraceCaseSource; error: unknown }[];
+}
+
 export interface BackflowFieldMapping {
   key: string;
   source: 'input' | 'output' | 'trace' | 'none';
@@ -44,15 +55,31 @@ export function createDatasetBackflowClient(transport: typeof fetch = fetch) {
     });
     return response.json().catch(() => undefined);
   }
+  async function traceDraft(projectId: string, source: TraceCaseSource, signal?: AbortSignal): Promise<BackflowDraft> {
+    const data = await post(base(projectId) + '/trace-drafts', source, signal) as Partial<BackflowDraft> | undefined;
+    if (!data?.values || Array.isArray(data.values) || typeof data.values !== 'object' ||
+      data.source?.traceId !== source.traceId || data.source.spanId !== source.spanId || typeof data.source.revision !== 'string' ||
+      (source.revision && source.revision !== data.source.revision) || !Array.isArray(data.warnings)) {
+      throw createUiError("web.errors.datasetBackflow.apiResponseError", "WEB_API_RESPONSE_ERROR");
+    }
+    return data as BackflowDraft;
+  }
   return {
-    async traceDraft(projectId: string, source: TraceCaseSource, signal?: AbortSignal): Promise<BackflowDraft> {
-      const data = await post(base(projectId) + '/trace-drafts', source, signal) as Partial<BackflowDraft> | undefined;
-      if (!data?.values || Array.isArray(data.values) || typeof data.values !== 'object' ||
-        data.source?.traceId !== source.traceId || typeof data.source.revision !== 'string' ||
-        (source.revision && source.revision !== data.source.revision) || !Array.isArray(data.warnings)) {
-        throw createUiError("web.errors.datasetBackflow.apiResponseError", "WEB_API_RESPONSE_ERROR");
+    traceDraft,
+    async traceDrafts(projectId: string, sources: readonly TraceCaseSource[], signal?: AbortSignal): Promise<BackflowDraftBatch> {
+      const batch: BackflowDraftBatch = { drafts: [], failures: [] };
+      const concurrency = 3;
+      for (let offset = 0; offset < sources.length; offset += concurrency) {
+        signal?.throwIfAborted();
+        const chunk = sources.slice(offset, offset + concurrency);
+        const settled = await Promise.allSettled(chunk.map(source => traceDraft(projectId, source, signal)));
+        signal?.throwIfAborted();
+        settled.forEach((result, index) => {
+          if (result.status === 'fulfilled') batch.drafts.push(result.value);
+          else batch.failures.push({ source: chunk[index], error: result.reason });
+        });
       }
-      return data as BackflowDraft;
+      return batch;
     },
     async save(projectId: string, target: BackflowTarget, cases: BackflowCase[],
       fieldMappings: BackflowFieldMapping[],

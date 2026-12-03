@@ -3,7 +3,7 @@
 import { useI18n } from '@/i18n/provider';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,11 +43,12 @@ function RequestError({ error }: { error: unknown }) {
   );
 }
 
-function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel }: {
+function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel, onBusyChange }: {
   submitLabel: string;
   currentRequired?: boolean;
   onSubmit: (password: string, currentPassword?: string) => Promise<void>;
   onCancel?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -66,6 +67,7 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel }: {
     const current = currentRequired ? String(fields.get('current-password') ?? '') : undefined;
     form.reset();
     setBusy(true);
+    onBusyChange?.(true);
     setError(undefined);
     try {
       await onSubmit(password, current);
@@ -73,6 +75,7 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel }: {
       setError({ details: failure });
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
@@ -94,9 +97,9 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel }: {
         <Input name="confirmation" type="password" autoComplete="new-password" required disabled={busy} {...passwordLength} />
       </label>
       {error && <RequestError error={error.details} />}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={busy}>{busy ? t('platform.accountProvisioning.submitting') : submitLabel}</Button>
+      <div className={onCancel ? 'flex justify-end gap-2' : 'flex gap-2'}>
         {onCancel && <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>}
+        <Button type="submit" disabled={busy}>{busy ? t('platform.accountProvisioning.submitting') : submitLabel}</Button>
       </div>
     </form>
   );
@@ -119,7 +122,8 @@ export function PasswordSettings() {
   const mode = result && 'data' in result ? result.data : undefined;
 
   return <>
-    <PageHeader title={mode === 'setup' ? t('platform.accountSettings.setSignInPassword') : t('nav.changePassword')} />
+    <PageHeader title={mode === 'setup' ? t('changePassword.setupTitle') : t('changePassword.title')}
+      description={mode ? t(mode === 'setup' ? 'changePassword.setupDescription' : 'changePassword.description') : undefined} />
     <SettingsTabs active="password" />
     {!result && <p role="status" className="text-sm text-foreground-muted">{t('platform.accountSettings.checkingSignInStatus')}</p>}
     {result && 'error' in result && <RequestError error={result.error} />}
@@ -148,8 +152,9 @@ export function AccountManagement() {
   const [action, setAction] = useState<AccountAction>();
   const [success, setSuccess] = useState('');
   const [disableError, setDisableError] = useState<{ details: unknown }>();
-  const [disabling, setDisabling] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [provisioning, setProvisioning] = useState(false);
+  const actionDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -160,16 +165,34 @@ export function AccountManagement() {
     return () => controller.abort();
   }, [revision]);
 
+  useEffect(() => {
+    const dialog = actionDialog.current;
+    if (action && dialog && !dialog.open) dialog.showModal();
+  }, [action]);
+
+  useEffect(() => {
+    if (!actionBusy) return;
+    const preventEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && actionDialog.current?.open) event.preventDefault();
+    };
+    document.addEventListener('keydown', preventEscape, true);
+    return () => document.removeEventListener('keydown', preventEscape, true);
+  }, [actionBusy]);
+
+  function closeAction() {
+    actionDialog.current?.close();
+  }
+
   function refresh(message: string) {
+    closeAction();
     setResult(undefined);
-    setAction(undefined);
     setSuccess(message);
     setRevision(prev => prev + 1);
   }
 
   async function disable(username: string) {
-    if (disabling) return;
-    setDisabling(true);
+    if (actionBusy) return;
+    setActionBusy(true);
     setDisableError(undefined);
     try {
       await api.disableAccount(username);
@@ -177,7 +200,7 @@ export function AccountManagement() {
     } catch (error) {
       setDisableError({ details: error });
     } finally {
-      setDisabling(false);
+      setActionBusy(false);
     }
   }
 
@@ -206,12 +229,12 @@ export function AccountManagement() {
               <td className={cell}>{accountDate(account.createdAt, localeTag)}</td>
               <td className={cell}>{accountDate(account.passwordUpdatedAt, localeTag)}</td>
               <td className={`${cell} space-x-2`}>
-                <Button type="button" size="sm" variant="outline" disabled={account.disabled || provisioning || !!action} onClick={() => {
+                <Button type="button" size="sm" variant="outline" disabled={account.disabled || provisioning} onClick={() => {
                   setSuccess('');
                   setAction({ type: 'reset', username: account.username });
                 }}>{t('accounts.reset')}</Button>
                 <Button type="button" size="sm" variant="outline" className="text-error"
-                  disabled={account.disabled || account.username === accounts.currentUsername || provisioning || !!action} onClick={() => {
+                  disabled={account.disabled || account.username === accounts.currentUsername || provisioning} onClick={() => {
                     setSuccess('');
                     setDisableError(undefined);
                     setAction({ type: 'disable', username: account.username });
@@ -222,26 +245,29 @@ export function AccountManagement() {
         </table>
       </div>
     )}
-    {action?.type === 'reset' && (
-      <section className="mt-5 space-y-3 rounded-md border border-border p-4">
-        <h2 className="break-words font-medium">{t('platform.accountSettings.resetPasswordFor', { username: action.username })}</h2>
-        <p className="text-sm text-foreground-muted">{t('platform.accountSettings.theOldPasswordBecomesInvalidImmediatelyTheUser')}</p>
-        <PasswordForm key={action.username} submitLabel={t('platform.accountSettings.confirmReset')} onCancel={() => setAction(undefined)} onSubmit={async password => {
-          await api.resetPassword(action.username, password);
-          refresh(t('platform.accountSettings.resetThePasswordFor', { username: action.username }));
-        }} />
-      </section>
-    )}
-    {action?.type === 'disable' && (
-      <section className="mt-5 space-y-3 rounded-md border border-border p-4">
-        <h2 className="break-words font-medium">{t('accounts.disable') + ' '}{action.username}</h2>
-        <p className="text-sm text-foreground-muted">{t('platform.accountSettings.thisAccountWillNoLongerBeAbleTo')}</p>
+    <dialog ref={actionDialog} aria-labelledby="account-action-title" aria-describedby="account-action-description"
+      aria-busy={actionBusy || undefined} onClose={() => setAction(undefined)}
+      onCancel={event => { if (actionBusy) event.preventDefault(); }}
+      onPointerDown={event => { if (!actionBusy && event.target === event.currentTarget) closeAction(); }}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto overscroll-contain rounded-xl border border-border bg-card text-foreground shadow-lg backdrop:bg-foreground/25">
+      {action?.type === 'reset' && <div className="space-y-3 p-5">
+        <h2 id="account-action-title" className="break-words font-medium">{t('platform.accountSettings.resetPasswordFor', { username: action.username })}</h2>
+        <p id="account-action-description" className="text-sm text-foreground-muted">{t('platform.accountSettings.theOldPasswordBecomesInvalidImmediatelyTheUser')}</p>
+        <PasswordForm key={action.username} submitLabel={t('platform.accountSettings.confirmReset')} onCancel={closeAction}
+          onBusyChange={setActionBusy} onSubmit={async password => {
+            await api.resetPassword(action.username, password);
+            refresh(t('platform.accountSettings.resetThePasswordFor', { username: action.username }));
+          }} />
+      </div>}
+      {action?.type === 'disable' && <div className="space-y-3 p-5">
+        <h2 id="account-action-title" className="break-words font-medium">{t('accounts.disable') + ' '}{action.username}</h2>
+        <p id="account-action-description" className="text-sm text-foreground-muted">{t('platform.accountSettings.thisAccountWillNoLongerBeAbleTo')}</p>
         {disableError && <RequestError error={disableError.details} />}
-        <div className="flex gap-2">
-          <Button type="button" variant="destructive" disabled={disabling} onClick={() => void disable(action.username)}>{t('platform.accountSettings.confirmDeactivation')}</Button>
-          <Button type="button" variant="outline" disabled={disabling} onClick={() => setAction(undefined)}>{t('common.cancel')}</Button>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" disabled={actionBusy} onClick={closeAction}>{t('common.cancel')}</Button>
+          <Button type="button" variant="destructive" disabled={actionBusy} onClick={() => void disable(action.username)}>{t('platform.accountSettings.confirmDeactivation')}</Button>
         </div>
-      </section>
-    )}
+      </div>}
+    </dialog>
   </>;
 }

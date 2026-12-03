@@ -1,7 +1,7 @@
 import type { CallContext, WorkspaceContext } from '../foundation/common/context/call-context';
 import type { ExperimentManagedResult } from './experiment-feedback-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
-import type { CaseTraceSelection, ExperimentState, FrozenExperimentPlan } from './experiment-service';
+import type { ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from './experiment-service';
 
 export interface ManagedExperiment {
   readonly id: string;
@@ -14,6 +14,8 @@ export interface ManagedExperiment {
     readonly actualOutput?: string;
     readonly traceId?: string;
     readonly traceRevision?: string;
+    readonly comparisonSide?: 'a' | 'b';
+    readonly comparisonCaseId?: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
     readonly retry?: ExperimentRetryState;
   }[];
@@ -25,9 +27,7 @@ export interface ExperimentManagementReader {
   readCases(context: WorkspaceContext, id: string, caseId?: string, page?: { limit: number; cursor?: string }): Promise<ManagedExperiment>;
 }
 
-export interface AppendExperimentCase extends CaseTraceSelection {
-  readonly referenceOutput?: string;
-}
+export type AppendExperimentCase = ScoreExperimentCase;
 
 export interface ExperimentCaseManagement {
   appendCases(context: CallContext, id: string, input: readonly AppendExperimentCase[], key: string): Promise<{

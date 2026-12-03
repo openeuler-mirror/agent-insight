@@ -1,4 +1,4 @@
-import type { ConsoleEvent, InteractionReply } from '../foundation/agent-runtime/console-service';
+import type { InteractionReply, RuntimePrompt } from '../foundation/agent-runtime/interactive-service';
 import type { RuntimeDialogEvent } from '../foundation/agent-runtime/interactive-service';
 import type { CallContext } from '../foundation/common/context/call-context';
 import type { SkillFiles } from './skill-optimization-service';
@@ -26,7 +26,7 @@ export interface GeneratorFileEntry {
   name: string; path: string; type: 'file' | 'dir'; size: number; modified_at: string;
 }
 export interface GeneratorInteraction {
-  event: Extract<ConsoleEvent, { event: 'question' | 'permission' }>;
+  event: RuntimePrompt;
   answered: Promise<boolean>;
 }
 

@@ -36,15 +36,18 @@ function session(req: IncomingMessage, includeSetup = false) {
   return credential;
 }
 
-function cookie(name: string, value: string, path: string, seconds: number, sameSite: 'Strict' | 'Lax' = 'Strict') {
-  return name + '=' + encodeURIComponent(value) + '; Path=' + path + '; Max-Age=' + seconds + '; Secure; HttpOnly; SameSite=' + sameSite;
+function cookie(name: string, value: string, path: string, seconds: number, sameSite: 'Strict' | 'Lax' = 'Strict', secure = true) {
+  return name + '=' + encodeURIComponent(value) + '; Path=' + path + '; Max-Age=' + seconds +
+    (secure ? '; Secure' : '') + '; HttpOnly; SameSite=' + sameSite;
 }
 
-function putSession(res: ServerResponse, login: AccountLogin, extraCookies: string[] = []) {
+function putSession(res: ServerResponse, login: AccountLogin,
+  { extraCookies = [], secure = true }: { extraCookies?: string[]; secure?: boolean } = {},
+) {
   res.setHeader('Set-Cookie', [
-    cookie(setupName, login.state === 'password_setup' ? login.session : '', passwordPath, login.state === 'password_setup' ? 600 : 0),
-    cookie(sessionName, login.state === 'authenticated' ? login.session : '', '/', login.state === 'authenticated' ? 28_800 : 0),
-    cookie('obs_session', '', '/', 0),
+    cookie(setupName, login.state === 'password_setup' ? login.session : '', passwordPath, login.state === 'password_setup' ? 600 : 0, 'Strict', secure),
+    cookie(sessionName, login.state === 'authenticated' ? login.session : '', '/', login.state === 'authenticated' ? 28_800 : 0, 'Strict', secure),
+    cookie('obs_session', '', '/', 0, 'Strict', secure),
     ...extraCookies,
   ]);
 }
@@ -101,7 +104,7 @@ function createExternalController({ mode, service }: AccountsExternalFixture, or
     if (!organization && req.method === 'POST' && path === idaasPath + '/complete') {
       requireSameOrigin(req, origin);
       const login = service.complete(readSessionCookie(req, completionName));
-      putSession(res, login, [cookie(completionName, '', idaasPath + '/complete', 0, 'Lax')]);
+      putSession(res, login, { extraCookies: [cookie(completionName, '', idaasPath + '/complete', 0, 'Lax')] });
       json(res, 200, { state: login.state });
       return true;
     }
@@ -113,7 +116,7 @@ function createExternalController({ mode, service }: AccountsExternalFixture, or
         const result = service.acceptCallback(mode, { state: params.get('state') ?? undefined,
           binding: readSessionCookie(req, stateName), code: params.get('code') ?? undefined });
         if (result.login) {
-          putSession(res, result.login, callbackCookies);
+          putSession(res, result.login, { extraCookies: callbackCookies });
           redirect(res, 303, result.returnTo);
         } else if (result.completion) {
           res.setHeader('Set-Cookie', [...callbackCookies, cookie(completionName, result.completion, idaasPath + '/complete', 60, 'Lax')]);
@@ -212,7 +215,7 @@ function nativeExternalRoutes(service: NativeExternalIdentityService, reporter: 
     if (req.method === 'POST' && path === responsePath) {
       requireSameOrigin(req, service.origin);
       const login = await service.completeIdaas(readSessionCookie(req, completionName));
-      putSession(res, login, [cookie(completionName, '', responsePath, 0, 'Lax')]);
+      putSession(res, login, { extraCookies: [cookie(completionName, '', responsePath, 0, 'Lax')] });
       json(res, 200, { state: login.state });
       return true;
     }
@@ -222,15 +225,17 @@ function nativeExternalRoutes(service: NativeExternalIdentityService, reporter: 
 
 export function createAccountsController(
   accounts: AccountSessionService | undefined, maxBytes: number, origin?: string, external?: AccountsExternalFixture,
-  native?: { service: NativeExternalIdentityService; reporter: ErrorReporter },
+  native?: { service: NativeExternalIdentityService; reporter: ErrorReporter }, allowHttpLoopback = false,
 ) {
+  const localSessionOptions = { secure: !allowHttpLoopback };
   const fixture = accounts && origin && external ? createExternalController(external, origin, maxBytes) : undefined;
   const nativeRoutes = native && nativeExternalRoutes(native.service, native.reporter);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId = '') => {
     const method = req.method;
     const path = url.pathname;
     if (method === 'GET' && path === '/v1/auth/login-mode') {
-      json(res, 200, { mode: native?.service.mode ?? (fixture && external ? external.mode : accounts ? 'standalone' : 'project') });
+      const mode = native?.service.mode ?? (fixture && external ? external.mode : accounts ? 'standalone' : 'project');
+      json(res, 200, allowHttpLoopback ? { mode, allowHttpLoopback: true } : { mode });
       return true;
     }
     if (nativeRoutes && await nativeRoutes(req, res, url, requestId)) return true;
@@ -241,7 +246,7 @@ export function createAccountsController(
       const input = object(await readJsonBody(req, maxBytes, 'ACCOUNT'));
       try {
         const login = await accounts.login(text(input.username), text(input.password));
-        putSession(res, login);
+        putSession(res, login, localSessionOptions);
         json(res, 200, { state: login.state });
       } catch (cause) {
         if (cause instanceof ApplicationError && cause.definition.code === 'AUTH_RATE_LIMITED') res.setHeader('Retry-After', '60');
@@ -259,7 +264,7 @@ export function createAccountsController(
       const input = object(await readJsonBody(req, maxBytes, 'ACCOUNT'));
       const login = await accounts.changePassword(credential, text(input.newPassword),
         input.currentPassword === undefined ? undefined : text(input.currentPassword));
-      putSession(res, login);
+      putSession(res, login, localSessionOptions);
       noContent(res);
       return true;
     }

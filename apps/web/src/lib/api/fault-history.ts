@@ -7,13 +7,30 @@ export interface ObservedExecution {
   taskId?: string | null;
   timestamp: string;
   platform?: string;
+  framework?: string;
+  spanId?: string;
   agentName?: string;
   input?: string;
   output?: string | null;
   status: 'evaluating' | 'passed' | 'failed' | 'unscored';
+  traceStatus?: 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
+  anomaly?: 'normal' | 'detecting' | 'abnormal';
+  faultType?: string;
+  spanCount?: number;
+  llmCalls?: number;
+  tokens?: number;
   ownership?: 'user' | 'system';
   latencyMs?: number;
   answerScore?: number;
+  skillScore?: number;
+  skillTriggerRate?: number;
+  model?: string;
+  cost?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  toolCallCount?: number;
+  label?: string;
+  rejudgeJobId?: string;
   toolCallErrorCount?: number;
   skills?: string[];
   agents?: string[];
@@ -34,7 +51,8 @@ export interface DiagnosisSession {
 
 export interface DiagnosisConversation {
   session: DiagnosisSession | null;
-  messages: { id: string; role: string; content: string; createdAt: string }[];
+  sessions?: DiagnosisSession[];
+  messages: { id: string; role: string; content: string; createdAt: string; spanIds?: string[] }[];
 }
 
 export function createFaultHistoryClient(transport: typeof fetch = fetch) {
@@ -45,11 +63,40 @@ export function createFaultHistoryClient(transport: typeof fetch = fetch) {
     return data;
   }
 
+  async function openSession(projectId: string, executionId: string, signal?: AbortSignal, key?: string) {
+    const response = await requestResponse(transport, `${project(projectId)}/diagnosis/sessions`, signal, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(key !== undefined && { 'Idempotency-Key': key }) },
+      body: JSON.stringify({ executionId, ...(key !== undefined && { action: 'new' }) }),
+    });
+    const data = await response.json().catch(() => undefined) as { session?: DiagnosisSession } | undefined;
+    if (data?.session?.executionId !== executionId || typeof data.session.id !== 'string' || !data.session.id) {
+      throw createUiError('web.errors.faultHistory.apiResponseError.2', 'WEB_API_RESPONSE_ERROR');
+    }
+    return data.session;
+  }
+
   return {
     list(projectId: string, cursor?: string, signal?: AbortSignal) {
       const params = new URLSearchParams({ fields: 'light' });
       if (cursor) params.set('cursor', cursor);
       return listExecutions(projectId, params, signal);
+    },
+    async listAll(projectId: string, signal?: AbortSignal) {
+      const params = new URLSearchParams({ fields: 'light', limit: '200' });
+      const records = new Map<string, ObservedExecution>();
+      const cursors = new Set<string>();
+      while (true) {
+        signal?.throwIfAborted();
+        const { items, nextCursor } = await listExecutions(projectId, params, signal);
+        for (const item of items) records.set(item.executionId, item);
+        if (!nextCursor) return [...records.values()];
+        if (cursors.has(nextCursor)) {
+          throw createUiError('web.errors.faultHistory.apiResponseError', 'WEB_API_RESPONSE_ERROR');
+        }
+        cursors.add(nextCursor);
+        params.set('cursor', nextCursor);
+      }
     },
     async detail(projectId: string, selector: { executionId: string } | { taskId: string }, signal?: AbortSignal) {
       const data = await listExecutions(projectId, new URLSearchParams(selector), signal);
@@ -57,20 +104,22 @@ export function createFaultHistoryClient(transport: typeof fetch = fetch) {
         ? execution.executionId === selector.executionId
         : execution.taskId === selector.taskId);
     },
-    async ensureSession(projectId: string, executionId: string, signal?: AbortSignal) {
-      const response = await requestResponse(transport, `${project(projectId)}/diagnosis/sessions`, signal, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ executionId }),
-      });
-      const data = await response.json().catch(() => undefined) as { session?: DiagnosisSession } | undefined;
-      if (data?.session?.executionId !== executionId || typeof data.session.id !== 'string' || !data.session.id) {
-        throw createUiError("web.errors.faultHistory.apiResponseError.2", "WEB_API_RESPONSE_ERROR");
-      }
-      return data.session;
+    ensureSession(projectId: string, executionId: string, signal?: AbortSignal) {
+      return openSession(projectId, executionId, signal);
     },
-    async session(projectId: string, executionId: string, signal?: AbortSignal) {
-      const path = `${project(projectId)}/diagnosis/sessions?${new URLSearchParams({ executionId })}`;
+    createSession(projectId: string, executionId: string, key: string, signal?: AbortSignal) {
+      return openSession(projectId, executionId, signal, key);
+    },
+    async session(projectId: string, executionId: string, signal?: AbortSignal, selection?: { sessionId?: string; includeHistory?: boolean }) {
+      const params = new URLSearchParams({ executionId });
+      if (selection?.sessionId) params.set('sessionId', selection.sessionId);
+      if (selection?.includeHistory) params.set('includeHistory', 'true');
+      const path = `${project(projectId)}/diagnosis/sessions?${params}`;
       const data = await requestJson(transport, path, signal) as DiagnosisConversation | undefined;
-      if (!Array.isArray(data?.messages) || (data.session !== null && data.session?.executionId !== executionId)) {
+      if (!Array.isArray(data?.messages) || (data.session !== null && data.session?.executionId !== executionId) ||
+        (selection?.sessionId !== undefined && data.session?.id !== selection.sessionId) ||
+        (selection?.includeHistory === true && (!Array.isArray(data.sessions) ||
+          data.sessions.some(session => !session || session.executionId !== executionId || typeof session.id !== 'string')))) {
         throw createUiError("web.errors.faultHistory.apiResponseError.3", "WEB_API_RESPONSE_ERROR");
       }
       return data;

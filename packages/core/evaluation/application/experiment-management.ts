@@ -4,6 +4,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { DatasetService } from '../dataset-service';
 import type { ExperimentManagementReader } from '../experiment-management-service';
 import type { ExperimentRetryService } from '../experiment-retry-service';
+import type { ExperimentWatchService } from '../experiment-watch-service';
 import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../experiment-service';
 import { experimentError } from '../experiment-input';
 
@@ -12,12 +13,13 @@ export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'cas
 }
 
 export function createExperimentManagementReader({
-  experiments, datasets, readTrace, retries, readPlan,
+  experiments, datasets, readTrace, retries, readPlan, watch,
 }: {
   experiments: Pick<ExperimentService, 'report'>;
   datasets: Pick<DatasetService, 'get'>;
   readTrace?: ObservationService['getTraceDetail'];
   retries?: Pick<ExperimentRetryService, 'recent'>;
+  watch?: Pick<ExperimentWatchService, 'isEnabled'>;
   readPlan?(context: Parameters<ExperimentService['report']>[0], id: string): Promise<FrozenExperimentPlan>;
 }): ExperimentManagementReader {
   return {
@@ -27,12 +29,16 @@ export function createExperimentManagementReader({
       const { plan } = experiment;
       const pinned = await readPlan?.(context, id);
       const frozenCases = pinned && new Map(pinned.cases.map(item => [item.id, item]));
-      const version = await datasets.get(context, plan.dataset.id, plan.dataset.revision);
-      if (version.digest !== plan.dataset.digest) {
+      const asset = plan.mode === 'score_only' && plan.comparison ? undefined : plan.dataset;
+      const version = asset && await datasets.get(context, asset.id, asset.revision);
+      if (asset && version?.digest !== asset.digest) {
         throw experimentError('EXPERIMENT_DATASET_CHANGED', 'conflict', '评测集摘要与指定版本不一致。');
       }
       const selection = plan.mode === 'score_only' ? new Map(plan.evidence.map(row => [row.caseId, row])) : undefined;
-      const inScope = version.cases.filter(row => (!frozenCases || frozenCases.has(row.id)) &&
+      const sourceCases = version?.cases ?? pinned?.cases.map(item => ({
+        id: item.id, input: item.input, expectedOutput: item.reference,
+      })) ?? [];
+      const inScope = sourceCases.filter(row => (!frozenCases || frozenCases.has(row.id)) &&
         (!selection || selection.has(row.id)) && (!caseId || row.id === caseId));
       if (caseId && !inScope.length) throw experimentError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '未找到该实验的用例。');
       const offset = page?.cursor ? inScope.findIndex(row => row.id === page.cursor) + 1 : 0;
@@ -42,7 +48,7 @@ export function createExperimentManagementReader({
         const statuses = results.filter(result => result.caseId === row.id);
         const retry = retryStates?.get(row.id);
         const state = retry?.state === 'queued' || retry?.state === 'running' ? retry.state :
-          statuses.some(result => result.status === 'scored') ? 'completed' : job?.state ?? 'queued';
+          statuses.length ? 'completed' : job?.state ?? 'queued';
         const selected = selection?.get(row.id);
         const traceId = statuses.find(result => result.traceId)?.traceId ?? selected?.traceId;
         const frozen = frozenCases?.get(row.id);
@@ -62,7 +68,9 @@ export function createExperimentManagementReader({
             actualOutput = output == null ? undefined : typeof output === 'string' ? output : JSON.stringify(output);
           }
         }
-        return { id: row.id, input: row.input, expectedOutput: frozen?.reference ?? row.expectedOutput, actualOutput, traceId, traceRevision, state, ...(retry && { retry }) };
+        return { id: row.id, input: row.input, expectedOutput: frozen?.reference ?? row.expectedOutput, actualOutput, traceId, traceRevision, state,
+          ...(selected?.comparisonSide && { comparisonSide: selected.comparisonSide, comparisonCaseId: selected.comparisonCaseId }),
+          ...(retry && { retry }) };
       }));
       const ids = new Set(cases.map(row => row.id));
       const target = results.filter(row => ids.has(row.caseId)).map(row => ({
@@ -70,7 +78,8 @@ export function createExperimentManagementReader({
         id: managedExperimentResultId(id, row),
       }));
       const managed = target.map(row => ({ ...row, humanScore: null, humanReason: null, humanBy: null, humanAt: null }));
-      return { id, name: experiment.name, watchMode: false, cases, results: managed,
+      const watchMode = plan.mode === 'score_only' && plan.watch !== undefined && await watch?.isEnabled(context, id) === true;
+      return { id, name: experiment.name, watchMode, cases, results: managed,
         ...(offset + pageRows.length < inScope.length && { nextCursor: pageRows.at(-1)?.id }) };
     },
   };

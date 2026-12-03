@@ -3,8 +3,7 @@ import { ApplicationError } from '../../common/errors/runtime';
 import { registerTransactions } from '../../storage/operation-host';
 import { defineStatement as statement } from '../../storage/statements';
 import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
-import type { ConsoleReplyScope, InteractionReply } from '../console-service';
-import type { DialogScope } from '../interactive-service';
+import type { RuntimeInteractionScope, InteractionReply, DialogScope } from '../interactive-service';
 import type { WorkspaceContext } from '../../common/context/call-context';
 
 export type ProviderDialog = { provider: string; session: string; request: string; kind: InteractionReply['kind'] };
@@ -65,7 +64,7 @@ export function createPostgresDialogRecords(runner: TransactionRunner<WorkspaceC
   });
   const runAnswer = operations.transaction('answer', (db, _context, input: DialogScope) => db.execute(answer, input));
   const runTimeout = operations.transaction('timeout', async (db, _context, input: DialogScope) => Boolean((await db.execute(timeout, input)).affectedRows));
-  const runClose = operations.transaction('close', (db, context, scope: ConsoleReplyScope, session: string) => db.execute(close, { context, scope, session }));
+  const runClose = operations.transaction('close', (db, context, scope: RuntimeInteractionScope, session: string) => db.execute(close, { context, scope, session }));
 
   return {
     async create(input: DialogScope & ProviderDialog & { ttl: number }) {
@@ -80,7 +79,7 @@ export function createPostgresDialogRecords(runner: TransactionRunner<WorkspaceC
     timeout(input: DialogScope) {
       return runTimeout(input.context, input);
     },
-    async close(context: WorkspaceContext, scope: ConsoleReplyScope, session: string) {
+    async close(context: WorkspaceContext, scope: RuntimeInteractionScope, session: string) {
       await runClose(context, scope, session);
     },
   };

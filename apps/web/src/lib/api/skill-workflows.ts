@@ -15,6 +15,7 @@ export interface SkillExecution {
   latencyMs?: number;
   answerScore?: number;
 }
+export type SkillExecutionSelector = { executionId: string; taskId?: never } | { taskId: string; executionId?: never };
 export interface GeneratorSessionSummary {
   id: string;
   title: string;
@@ -109,13 +110,23 @@ export function createSkillWorkflowApi(transport: typeof fetch = fetch) {
     return response.blob();
   }
 
+  function historyPage(projectId: string, skill: string, query: Record<string, string>, signal?: AbortSignal) {
+    const params = new URLSearchParams({ skill, fields: 'light', ...query });
+    return read<{ items: SkillExecution[]; nextCursor?: string }>(
+      base(projectId) + '/observation/observation-data?' + params, signal,
+    );
+  }
+
   return {
     history(projectId: string, skill: string, cursor?: string, signal?: AbortSignal) {
-      const params = new URLSearchParams({ skill, fields: 'light' });
-      if (cursor) params.set('cursor', cursor);
-      return read<{ items: SkillExecution[]; nextCursor?: string }>(
-        base(projectId) + '/observation/observation-data?' + params, signal,
-      );
+      return historyPage(projectId, skill, cursor ? { cursor } : {}, signal);
+    },
+    async historyExecution(projectId: string, skill: string, selector: SkillExecutionSelector, signal?: AbortSignal) {
+      const filter: Record<string, string> = { limit: '1' };
+      if (selector.executionId !== undefined) filter.executionId = selector.executionId;
+      else filter.taskId = selector.taskId;
+      const { items } = await historyPage(projectId, skill, filter, signal);
+      return items[0];
     },
     sessions(projectId: string, signal?: AbortSignal) {
       return read<{ kind: 'generator'; sessions: GeneratorSessionSummary[] }>(

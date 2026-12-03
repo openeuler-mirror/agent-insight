@@ -16,11 +16,11 @@ function evaluate(key: string, output: EvaluationValue, reference?: EvaluationVa
 
 test('builtin manifest registers the three legacy deterministic text preset IDs at a pinned version', () => {
   const registry = createBuiltinEvaluatorRegistry();
-  assert.deepEqual(registry.list().map(item => item.key), [
+  assert.deepEqual(registry.list().filter(item => item.key.startsWith('preset-text-')).map(item => item.key), [
     'preset-text-rouge', 'preset-text-exact-match', 'preset-text-entity-f1',
   ]);
   assert.equal(registry.get({ key: 'preset-text-rouge', version: '999.0.0' }), undefined);
-  assert.deepEqual(registry.list()[0].required, ['output', 'reference']);
+  assert.deepEqual(registry.get({ key: 'preset-text-rouge', version: '1.0.0' })?.required, ['output', 'reference']);
 });
 
 test('legacy ROUGE preserves 0–100 rounding and three overlap metrics', async () => {

@@ -29,7 +29,7 @@ export const operatorsForTraceColumn = (type: FilterType, nullable?: boolean) =>
 
 type Value = string | number | boolean | string[];
 export interface TraceClause { column: string; operator: string; value?: Value }
-export interface TraceClauseDraft { column: string; operator: string; value: string }
+export interface TraceClauseDraft { column: string; operator: string; value: string | string[] }
 
 function badFilter(): never {
   throw createUiError("web.errors.traceClauses.traceAdvancedFilter", "WEB_TRACE_ADVANCED_FILTER");
@@ -40,18 +40,19 @@ export function traceClauseFromDraft({ column, operator, value }: TraceClauseDra
   if (!field || !operatorsForTraceColumn(field[2], field[3]).includes(operator)) return badFilter();
   const clause = { column, operator };
   if (operator === 'is null' || operator === 'is not null') return clause;
+  if (field[2] === 'options' || field[2] === 'array') {
+    const candidates = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
+    const values = candidates.filter(item => item.trim());
+    if (!values.length) return badFilter();
+    return { ...clause, value: [...new Set(values)] };
+  }
+  if (typeof value !== 'string') return badFilter();
   const text = value.trim();
   if (!text) return badFilter();
   switch (field[2]) {
     case 'number': return Number.isFinite(Number(text)) ? { ...clause, value: Number(text) } : badFilter();
     case 'time': return Number.isFinite(Date.parse(text)) ? { ...clause, value: new Date(text).toISOString() } : badFilter();
     case 'boolean': return text === 'true' || text === 'false' ? { ...clause, value: text === 'true' } : badFilter();
-    case 'options':
-    case 'array': {
-      const values = text.split(',').map(item => item.trim()).filter(Boolean);
-      if (!values.length) return badFilter();
-      return { ...clause, value: [...new Set(values)] };
-    }
     default: return { ...clause, value: text };
   }
 }
@@ -64,12 +65,12 @@ export function parseTraceClauses(raw: string): TraceClause[] {
     if (!row || typeof row !== 'object' || Array.isArray(row)) return badFilter();
     const clause = row as Partial<TraceClause>;
     if (typeof clause.column !== 'string' || typeof clause.operator !== 'string') return badFilter();
+    if (Array.isArray(clause.value) && !clause.value.every(value => typeof value === 'string')) return badFilter();
     const checked = traceClauseFromDraft({
       column: clause.column, operator: clause.operator,
-      value: Array.isArray(clause.value) ? clause.value.join(',') : String(clause.value ?? ''),
+      value: Array.isArray(clause.value) ? clause.value : String(clause.value ?? ''),
     });
     if (checked.value !== undefined && typeof checked.value !== typeof clause.value) return badFilter();
-    if (Array.isArray(checked.value) && (!Array.isArray(clause.value) || !clause.value.every(value => typeof value === 'string'))) return badFilter();
     return checked;
   });
 }

@@ -1,3 +1,4 @@
+import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
@@ -55,7 +56,7 @@ async function runWorker() {
   if (!once && process.argv.length !== 2) throw new Error('FAULT_WORKER_CONFIGURATION_INVALID');
   const workerId = required('FAULT_WORKER_ID');
   const request = createDeviceRequest({
-    url: required('FAULT_WORKER_PLATFORM_URL'), projectId: required('FAULT_WORKER_PROJECT_ID'), token: required('FAULT_WORKER_TOKEN'),
+    url: required('FAULT_WORKER_PLATFORM_URL'), projectId: deploymentProjectId(process.env.FAULT_WORKER_PROJECT_ID), token: required('FAULT_WORKER_TOKEN'),
   }, '/fault-injection', 'platform');
   const workspaceRoot = await absoluteDirectory('FAULT_WORKER_WORKSPACE_ROOT');
   const output = await absoluteDirectory('FAULT_WORKER_OUTPUT_DIRECTORY');

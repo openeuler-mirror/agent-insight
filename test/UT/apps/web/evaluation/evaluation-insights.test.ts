@@ -2,23 +2,25 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createEvaluationInsightsApi } from '../../../../../apps/web/src/lib/api/evaluation-insights';
 
-test('reads quality executions using the report window and the project session', async () => {
+test('quality monitoring uses the authenticated project for facets, reports and paginated executions', async () => {
+  const urls: string[] = [];
   const api = createEvaluationInsightsApi(async (input, init) => {
-    const url = new URL(String(input), 'http://test');
-    assert.equal(url.pathname, '/v1/projects/test/evaluation/quality/executions');
-    assert.equal(url.searchParams.get('agent'), 'agent/a');
-    assert.equal(url.searchParams.get('skill'), '读取');
-    assert.equal(url.searchParams.get('page'), '2');
-    assert.equal(url.searchParams.get('from'), '2026-11-27T00:00:00Z');
-    assert.equal(url.searchParams.get('to'), '2026-11-28T00:00:00Z');
-    assert.equal(url.searchParams.has('user'), false);
+    const url = new URL(String(input), 'https://frontend.test');
     assert.equal(init?.credentials, 'same-origin');
-    return Response.json({ records: [], total: 0 });
+    assert.equal(url.searchParams.has('user'), false);
+    urls.push(url.pathname + url.search);
+    return Response.json({});
   });
-  await api.qualityExecutions('test', {
-    agent: 'agent/a', skill: '读取', page: 2,
-    from: '2026-11-27T00:00:00Z', to: '2026-11-28T00:00:00Z',
+  await api.qualityOptions('current');
+  await api.qualityReport('current', { agent: 'agent/a', window: '1w' });
+  await api.qualityExecutions('current', {
+    from: '2026-11-27T00:00:00Z', to: '2026-11-28T00:00:00Z', agent: 'agent/a', skill: 'read', page: 2,
   });
+  assert.deepEqual(urls, [
+    '/v1/projects/current/evaluation/quality/agents',
+    '/v1/projects/current/evaluation/quality/report?agent=agent%2Fa&window=1w',
+    '/v1/projects/current/evaluation/quality/executions?from=2026-11-27T00%3A00%3A00Z&to=2026-11-28T00%3A00%3A00Z&agent=agent%2Fa&skill=read&page=2&pageSize=20',
+  ]);
 });
 
 test('loads version Trace details with the same selected question and encoded tag', async () => {

@@ -2,14 +2,15 @@ import type { InstallerPlatform, InstallerSelection, InstallerVariant } from './
 import { deviceManagementError } from './device-management-input';
 
 const variants: readonly InstallerVariant[] = [
-  'standard', 'auto', 'codex', 'deepseek-harness', 'goal-plus', 'mcts-xgovernor', 'pi-agent', 'ras-client',
+  'standard', 'auto', 'codex', 'deepseek-harness', 'mcts-xgovernor', 'pi-agent', 'ras-client',
 ];
-const windowsVariants: readonly InstallerVariant[] = ['standard', 'auto', 'codex', 'goal-plus', 'pi-agent'];
+const windowsVariants: readonly InstallerVariant[] = ['standard', 'auto', 'codex', 'pi-agent'];
 const platforms: readonly InstallerPlatform[] = ['linux', 'macos', 'windows'];
-const frameworks = new Set([
+export const installerFrameworks = [
   'opencode', 'openclaw', 'claude', 'codeagent', 'hermes', 'xiaoo', 'jiuwen', 'llamaindex', 'qoder',
   'trae', 'actrail', 'pi-agent', 'qwencode', 'codex', 'deepseek-harness', 'qwenpaw', 'mcts-xgovernor', 'workbuddy', 'dify',
-]);
+] as const;
+const frameworks = new Set<string>(installerFrameworks);
 
 function invalid(code: string, message: string): never {
   throw deviceManagementError(code, 'invalid-input', message);

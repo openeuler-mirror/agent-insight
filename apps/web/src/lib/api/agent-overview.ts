@@ -106,6 +106,9 @@ export function createAgentOverviewApi(transport: typeof fetch = fetch) {
   }
 
   return {
+    dashboard(projectId: string, signal?: AbortSignal) {
+      return json<{ availablePlatforms: string[] }>(base(projectId) + '/dashboard/stats', { signal });
+    },
     list(projectId: string, query: AgentQuery, signal?: AbortSignal) {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(query)) if (value) params.set(key, value);

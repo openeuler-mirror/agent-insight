@@ -44,7 +44,7 @@
         "operationId": "authenticateLocalAccount",
         "x-implementation-status": "implemented",
         "summary": "验证本地账号密码并建立会话",
-        "description": "独立登录通过 PLATFORM_LOCAL_ACCOUNT=1 启用并使用 PostgreSQL 存储。账号身份来自验证通过的登录请求。认证服务校验请求来自应用同源，响应不得携带 API Key、密码或会话令牌。对登录失败做限流并使用统一凭据错误。",
+        "description": "独立登录通过 PLATFORM_LOCAL_ACCOUNT=1 启用并使用 PostgreSQL 存储。账号身份来自验证通过的登录请求。认证服务校验请求来自应用同源，默认要求 HTTPS。独立账号部署可用 PLATFORM_LOCAL_ACCOUNT_ALLOW_HTTP_LOOPBACK=1 显式启用本机回环 HTTP。响应不得携带 API Key、密码或会话令牌。对登录失败做限流并使用统一凭据错误。",
         "requestBody": {
           "required": true,
           "content": {
@@ -63,7 +63,7 @@
                 "$ref": "#/components/headers/NoStore"
               },
               "Set-Cookie": {
-                "description": "成功时签发 ai_account_session。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /。需首次设置时签发 ai_password_setup。HTTPS Secure、HttpOnly、SameSite=Strict，路径为 /v1/auth/password。只允许改密，不授予业务权限。",
+                "description": "成功时签发 ai_account_session，路径为 /。需首次设置时签发 ai_password_setup，路径为 /v1/auth/password，只允许改密。两种 Cookie 都使用 HttpOnly、SameSite=Strict，HTTPS 下还使用 Secure。",
                 "schema": {
                   "type": "string"
                 }
@@ -390,6 +390,11 @@
               "organization",
               "idaas_oauth"
             ]
+          },
+          "allowHttpLoopback": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "仅在独立账号模式显式启用本机回环 HTTP 登录时返回。"
           }
         }
       },

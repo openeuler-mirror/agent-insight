@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+
+const projectPath = '/v1/projects/test-qoder/observation/otlp/v1/traces';
+
+function runHook(command: string, args: object, env: NodeJS.ProcessEnv) {
+  return new Promise<void>((done, reject) => {
+    const child = spawn('bash', ['-c', command], { env, stdio: ['pipe', 'ignore', 'inherit'] });
+    child.on('error', reject);
+    child.on('exit', code => code === 0 ? done() : reject(new Error('Qoder Hook failed: ' + code)));
+    child.stdin.end(JSON.stringify(args));
+  });
+}
+
+test('Qoder CN CLI distribution installs isolated hooks and reports to the scoped endpoint', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'qoder-install-test-'));
+  const home = join(folder, 'home');
+  const insight = join(folder, 'insight');
+  const distribution = join(folder, 'distribution');
+  const manifestFile = join(distribution, 'manifest.json');
+  const legacyConfig = join(insight, 'config');
+  const legacy = 'AGENT_INSIGHT_HOST=https://legacy.example\nAGENT_INSIGHT_API_KEY=legacy-fixture\n';
+  mkdirSync(home);
+  mkdirSync(insight);
+  mkdirSync(distribution);
+  writeFileSync(legacyConfig, legacy);
+  mkdirSync(join(home, '.qoder-cn'));
+  const settingsFile = join(home, '.qoder-cn', 'settings.json');
+  writeFileSync(settingsFile, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ name: 'user-hook' }] }] } }));
+  writeFileSync(manifestFile, JSON.stringify({ version: 1, installers: [], assets: [{ key: 'example', path: 'readme.txt' }] }));
+  const received: { body: unknown; path?: string; auth?: string; legacy?: string | string[] }[] = [];
+  const receiver = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on('data', chunk => parts.push(chunk));
+    req.on('end', () => {
+      received.push({ body: JSON.parse(Buffer.concat(parts).toString('utf8')), path: req.url, auth: req.headers.authorization,
+        legacy: req.headers['x-witty-api-key'] });
+      res.writeHead(200).end('{}');
+    });
+  });
+  let spool: string | undefined;
+  t.after(async () => {
+    if (spool) {
+      const watcher = join(spool, 'uploader.lock');
+      const upload = join(spool, 'upload-run.lock');
+      try { process.kill(JSON.parse(readFileSync(watcher, 'utf8')).pid, 'SIGTERM'); } catch {}
+      for (let attempt = 0; (existsSync(watcher) || existsSync(upload)) && attempt < 30; ++attempt) await delay(50);
+    }
+    await new Promise<void>(done => receiver.close(() => done()));
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  });
+  receiver.listen(0, '127.0.0.1');
+  await once(receiver, 'listening');
+  const address = receiver.address();
+  assert(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, AGENT_INSIGHT_HOME: insight, AGENT_INSIGHT_PLATFORM_URL: origin,
+    AGENT_INSIGHT_API_KEY: 'qoder-fixture', AGENT_INSIGHT_CAPTURE_TOKEN: 'qoder-fixture',
+    AGENT_INSIGHT_OTLP_TRACES_URL: origin + projectPath };
+  delete env.AGENT_INSIGHT_DATA_DIR;
+  execFileSync(process.execPath, [resolve('deploy/collectors/build-qoder.mjs'), distribution], {
+    env: { ...process.env, JETBRAINS_HOME: '' }, timeout: 20_000,
+  });
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as {
+    assets: { key: string; path: string }[];
+    installers: { platform: string; variant: string; frameworks: string[]; path: string }[];
+  };
+  assert.deepEqual(manifest.assets, [
+    { key: 'example', path: 'readme.txt' },
+    { key: 'qoder-desktop-vsix', path: 'agent-insight-qoder.vsix' },
+  ]);
+  const desktop = join(distribution, 'agent-insight-qoder.vsix');
+  const zip = execFileSync('unzip', ['-Z1', desktop], { encoding: 'utf8', timeout: 10_000 });
+  for (const entry of ['[Content_Types].xml', 'extension.vsixmanifest', 'extension/extension.js',
+    'extension/uninstall-watcher.mjs', 'extension/collector/qoder_setup.mjs', 'extension/collector/qoder_trace_collector.mjs',
+    'extension/collector/qoder_token_usage_env.mjs', 'extension/collector/qoder_uploader_client.mjs']) {
+    assert(zip.split('\n').includes(entry));
+  }
+  const packaged = JSON.parse(execFileSync('unzip', ['-p', desktop, 'extension/package.json'], { encoding: 'utf8', timeout: 10_000 }));
+  assert.equal(packaged.name, 'agent-insight-qoder-desktop');
+  assert.equal(packaged.main, './extension.js');
+  assert.deepEqual(manifest.installers.map(row => [row.platform, row.variant, row.frameworks]), [
+    ['linux', 'standard', ['qoder']], ['macos', 'standard', ['qoder']],
+  ]);
+  const installer = join(distribution, manifest.installers[0].path);
+  assert.match(readFileSync(installer, 'utf8'), /Apache License/);
+  assert.match(execFileSync('bash', [installer], { env, encoding: 'utf8' }), /Qoder CN CLI/);
+  assert.equal(readFileSync(legacyConfig, 'utf8'), legacy);
+  const config = readFileSync(join(insight, 'qoder-cli.config'), 'utf8');
+  assert(config.includes('AGENT_INSIGHT_HOST=' + origin + projectPath));
+  spool = /^AGENT_INSIGHT_QODER_SPOOL_DIR=(.+)$/m.exec(config)?.[1];
+  assert(spool);
+  const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+  assert.equal(settings.hooks.SessionStart[0].hooks[0].name, 'user-hook');
+  const invoke = (name: string, extra = {}) => runHook(settings.hooks[name].at(-1).hooks[0].command,
+    { hook_event_name: name, session_id: 'qoder-native-fixture', qoder_product: 'cli', cwd: folder, ...extra },
+    { HOME: home, PATH: process.env.PATH });
+  await invoke('UserPromptSubmit', { prompt: 'Inspect the fixture' });
+  await invoke('Stop');
+  for (let attempt = 0; !received.length && attempt < 50; ++attempt) await delay(100);
+  assert.equal(received[0]?.path, projectPath);
+  assert.equal(received[0]?.auth, 'Bearer qoder-fixture');
+  assert.equal(received[0]?.legacy, undefined);
+  assert.match(JSON.stringify(received[0]?.body), /Inspect the fixture/);
+  assert(existsSync(join(home, '.qoder-cn/settings.json')));
+});
+
+test('Qoder JetBrains compiles against the selected IDE and publishes a complete plugin ZIP',
+  { skip: !process.env.JETBRAINS_HOME }, t => {
+    const directory = mkdtempSync(join(tmpdir(), 'qoder-jetbrains-package-'));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    execFileSync(process.execPath, [resolve('deploy/collectors/build-qoder.mjs'), directory], { timeout: 30_000 });
+    const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
+    assert(manifest.assets.some((asset: { key: string; path: string }) =>
+      asset.key === 'qoder-jetbrains-plugin' && asset.path === 'agent-insight-qoder-jetbrains.zip'));
+    const zip = join(directory, 'agent-insight-qoder-jetbrains.zip');
+    const jar = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8', timeout: 10_000 }).trim();
+    assert.match(jar, /^agent-insight-qoder-jetbrains\/lib\/agent-insight-qoder-jetbrains-.+\.jar$/);
+    const extracted = join(directory, 'plugin.jar');
+    writeFileSync(extracted, execFileSync('unzip', ['-p', zip, jar], { timeout: 10_000 }));
+    const files = execFileSync('unzip', ['-Z1', extracted], { encoding: 'utf8', timeout: 10_000 }).trim().split('\n');
+    assert(files.includes('META-INF/plugin.xml'));
+    assert(files.includes('org/openeuler/agentinsight/qoder/CollectorInstaller.class'));
+    assert(files.includes('collector/qoder_jetbrains_uninstall.mjs'));
+    assert(files.includes('collector/qoder_uploader_client.mjs'));
+    const portableUploader = execFileSync('unzip', ['-p', extracted, 'collector/qoder_uploader_client.mjs'], { timeout: 10_000 });
+    assert.deepEqual(portableUploader, readFileSync(resolve('extensions/observation/agent-runtimes/qoder/qoder_uploader_client.mjs')));
+  });

@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { errorMessage } from '@/lib/api/observation';
 import {
-  createSkillOptimizationSessionApi, type OptimizationDraft, type OptimizationPlanItem, type PlanItemUpdate,
+  createSkillOptimizationSessionApi, type OptimizationDraft, type OptimizationIteration, type OptimizationPlanItem, type PlanItemUpdate,
 } from '@/lib/api/skill-optimization-session';
 
 const api = createSkillOptimizationSessionApi();
@@ -72,13 +72,15 @@ function DraftPreview({ draft }: { draft: OptimizationDraft }) {
   </details>;
 }
 
-export function SkillOptimizationSessions({ projectId, name, version, initialSessionId, backToWorkbench, onResolved }: {
+export function SkillOptimizationSessions({ projectId, name, version, initialSessionId, backToWorkbench, onResolved, onDraftsChanged, embedded = false }: {
   projectId: string;
   name: string;
   version: number;
   initialSessionId?: string;
   backToWorkbench?: string;
   onResolved?: () => void;
+  onDraftsChanged?: (id: string, drafts?: OptimizationIteration[]) => void;
+  embedded?: boolean;
 }) {
   const { t } = useI18n();
   const [selectedId, select] = useState(initialSessionId ?? '');
@@ -94,12 +96,13 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
   useEffect(() => () => active.current?.abort(), []);
 
   const listed = useInsightRead(useCallback((signal: AbortSignal) => api.list(projectId, name, version, signal),
-    [projectId, name, version, revision]));
+    [projectId, name, version, revision]), !embedded);
   const id = selectedId || listed?.data?.sessions[0]?.id || '';
   const loaded = useInsightRead(useCallback((signal: AbortSignal) => api.detail(projectId, id, signal), [projectId, id, revision]), !!id);
   const loadedSession = loaded?.data?.session;
   const session = loadedSession?.skillName === name && loadedSession.baseVersion === version && loadedSession.id === id
     ? loadedSession : undefined;
+  useEffect(() => { onDraftsChanged?.(id, session?.iterations); }, [id, onDraftsChanged, session]);
   const planState = useInsightRead(useCallback((signal: AbortSignal) => api.getPlan(projectId, id, signal),
     [projectId, id, planRevision]), !!session);
   const plan = planState?.data?.plan;
@@ -163,7 +166,7 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
   return <section className="min-w-0 space-y-3 rounded-md border border-border p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold">{t('optimization.skillOptimizationSessions.optimizationSession')}</h2>
-      <div className="flex gap-2">
+      {!embedded && <div className="flex gap-2">
         {backToWorkbench && <Button size="sm" variant="outline" asChild>
           <Link href={`/skill-workbench?${new URLSearchParams({ sessionId: backToWorkbench })}`}>{t('optimization.skillGenerator.backToWorkbench')}</Link>
         </Button>}
@@ -171,13 +174,13 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
           const created = await api.create(projectId, name, version, signal);
           if (!signal.aborted) { select(created.session.id); setStreamText(''); setFeedback(''); }
         })}>{t('optimization.skillOptimizationSessions.newOptimizationSession')}</Button>
-      </div>
+      </div>}
     </div>
-    <InsightReadState state={listed} loading={t('optimization.skillOptimizationSessions.loadingOptimizationSessions')} />
+    {!embedded && <InsightReadState state={listed} loading={t('optimization.skillOptimizationSessions.loadingOptimizationSessions')} />}
     {failure && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
     {publication && <p role="status" className="text-sm">{t('optimization.skillOptimizationSessions.adoptedAndActivated') + ' '}<Link className="text-primary hover:underline"
       href={`/skill-detail?${new URLSearchParams({ name: publication.name, version: String(publication.version) })}`}>v{publication.version}</Link>。</p>}
-    {id && <label className="grid gap-1 text-sm">{t('optimization.skillOptimizationSessions.session')}<select value={id} className={insightSelectClass} disabled={pending} onChange={event => {
+    {id && !embedded && <label className="grid gap-1 text-sm">{t('optimization.skillOptimizationSessions.session')}<select value={id} className={insightSelectClass} disabled={pending} onChange={event => {
         select(event.target.value); setFeedback(''); setStreamText(''); setFailure(undefined);
       }}>
         {!listed?.data?.sessions.some(item => item.id === id) && <option value={id}>{session?.title || t('optimization.skillGenerator.currentSession')}</option>}
@@ -187,7 +190,7 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
     {id && <InsightReadState state={loaded} loading={t('optimization.skillGenerator.loadingSessionContent')} />}
     {loaded?.data && !session && <p role="alert" className="text-sm text-error">{t('optimization.skillOptimizationSessions.thisSessionBelongsToADifferentSkillVersion')}</p>}
     {session && <>
-      <form key={session.id + ':' + session.title} className="flex flex-wrap items-end gap-2" onSubmit={event => {
+      {!embedded && <form key={session.id + ':' + session.title} className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault();
         const title = String(new FormData(event.currentTarget).get('title') ?? '').trim();
         if (title && title !== session.title) void run(async signal => { await api.rename(projectId, id, title, signal); });
@@ -202,7 +205,7 @@ export function SkillOptimizationSessions({ projectId, name, version, initialSes
             if (!signal.aborted) { select(''); setFeedback(''); setStreamText(''); }
           });
         }}>{t('optimization.skillGenerator.deleteSession')}</Button>
-      </form>
+      </form>}
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-medium">{t('optimization.skillOptimizationSessions.optimizationPlan')}</h3>

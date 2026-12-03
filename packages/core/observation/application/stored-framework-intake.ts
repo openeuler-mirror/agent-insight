@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { FrameworkContextItem, ObservationFrameworkService } from '../observation-framework-service';
-import type { ObservationService, ObservationSpan, ObservationValue } from '../trace-service';
+import type { NormalizedTraceIntake, ObservationSpan, ObservationValue } from '../trace-service';
 import { observationError } from '../observation-errors';
+import { projectOpenCodeSnapshot } from '../adapters/opencode-snapshot-spans';
+import { canonicalObservationJson } from './trace-input';
 
 export interface FrameworkSessionState {
   readonly traceId: string;
@@ -24,38 +26,20 @@ export interface FrameworkIntakeLedger {
   supplements(context: WorkspaceContext, id: string): Promise<readonly FrameworkContextItem[]>;
 }
 
-const canonical = (data: unknown) => JSON.stringify(data, (_, value: unknown) =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
-    : value,
-);
-export const frameworkDigest = (data: unknown) => createHash('sha256').update(canonical(data)).digest('hex');
+export const frameworkDigest = (data: unknown) => createHash('sha256').update(canonicalObservationJson(data)).digest('hex');
 const nanos = (time: number) => String(BigInt(time) * 1_000_000n);
 const traceRoot = (id: string) => frameworkDigest([id, 'root']).slice(0, 16);
 const claudeAliases = new Set(['claude', 'claudecode', 'claude-code', 'claude_code']);
 const frameworkName = (value: string) => claudeAliases.has(value.trim().toLowerCase()) ? 'claudecode' : value.trim().toLowerCase();
 const sessionKey = (framework: string, taskId: string) => frameworkDigest([framework, taskId]);
 
-function encodeValue(value: ObservationValue): unknown {
-  if (value === null) return {};
-  if (typeof value === 'string') return { stringValue: value };
-  if (typeof value === 'boolean') return { boolValue: value };
-  if (typeof value === 'number') return { doubleValue: value };
-  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
-  return { kvlistValue: { values: attributes(value as Readonly<Record<string, ObservationValue>>) } };
-}
-
-function attributes(values: Readonly<Record<string, ObservationValue | undefined>>) {
-  return Object.entries(values).flatMap(([key, value]) => value === undefined ? [] : [{ key, value: encodeValue(value) }]);
-}
-
 function span(state: FrameworkSessionState, key: string, name: string, time: number,
-  values: Readonly<Record<string, ObservationValue | undefined>>, root = false) {
+  values: Readonly<Record<string, ObservationValue | undefined>>, root = false, parentKey?: string, endTime = time): ObservationSpan {
   const id = traceRoot(state.traceId);
   return {
     traceId: state.traceId, spanId: root ? id : frameworkDigest([state.traceId, key]).slice(0, 16),
-    parentSpanId: root ? undefined : id, name, startTimeUnixNano: nanos(time), endTimeUnixNano: root ? undefined : nanos(time),
-    attributes: attributes(values),
+    parentSpanId: root ? undefined : parentKey === undefined ? id : frameworkDigest([state.traceId, parentKey]).slice(0, 16), name, startTimeUnixNano: nanos(time), endTimeUnixNano: root ? undefined : nanos(endTime),
+    attributes: Object.fromEntries(Object.entries(values).flatMap(([key, value]) => value === undefined ? [] : [[key, value]])),
   };
 }
 
@@ -66,14 +50,12 @@ export function frameworkCompletion(spans: readonly ObservationSpan[], root: Obs
 
 export function createStoredObservationFramework(
   ledger: FrameworkIntakeLedger,
-  observation: Pick<ObservationService, 'acceptOtlp'>,
+  observation: NormalizedTraceIntake,
   now = Date.now,
   readSkillScore?: (context: WorkspaceContext, skill: string) => Promise<number | undefined>,
 ): ObservationFrameworkService {
-  async function publish(context: WorkspaceContext, spans: ReturnType<typeof span>[]) {
-    if (!spans.length) return;
-    const payload = { resourceSpans: [{ scopeSpans: [{ spans }] }] };
-    await observation.acceptOtlp(context, Buffer.from(canonical(payload)), 'framework:' + frameworkDigest(payload));
+  async function publish(context: WorkspaceContext, spans: readonly ObservationSpan[]) {
+    if (spans.length) await observation.acceptSpans(context, spans, 'framework');
   }
 
   async function complete(context: WorkspaceContext, state: FrameworkSessionState) {
@@ -91,7 +73,7 @@ export function createStoredObservationFramework(
   }
 
   return {
-    async uploadInteractions(context, upload) {
+    async uploadInteractions(context, upload, metadata) {
       const framework = frameworkName(upload.framework);
       const taskId = upload.taskId.trim();
       const key = sessionKey(framework, taskId);
@@ -111,13 +93,16 @@ export function createStoredObservationFramework(
       const root = span(state, 'root', state.query?.trim() || state.agentName?.trim() || state.framework, state.startedAt, {
         'agent_insight.framework.intake': true, 'agent_insight.source': 'framework_upload',
         'agent.framework': state.framework, 'agent.name': state.agentName, 'task.id': state.taskId, input: state.query,
+        traceUser: metadata?.captureUsername,
         'skill.name': state.skill, 'skill.version': state.skillVersion, 'agent_insight.skill.score': skillScore,
       }, true);
-      const interactions = upload.interactions.map((item, index) => {
-        const eventHash = frameworkDigest([index, item]);
-        return span(state, 'interaction:' + eventHash, item.type?.trim() || item.role?.trim() || 'interaction',
-          item.timestamp ?? state.startedAt, { role: item.role, content: item.content, interaction: item.data });
-      });
+      const eventKey = (item: (typeof upload.interactions)[number], index: number) => 'interaction:' + frameworkDigest([index, item]);
+      const interactions = framework === 'opencode'
+        ? projectOpenCodeSnapshot(upload.interactions, taskId, state.startedAt, eventKey).map(item =>
+          span(state, item.key, item.name, item.start, item.attributes, false, item.parent, item.end ?? item.start))
+        : upload.interactions.map((item, index) => span(state, eventKey(item, index),
+          item.type?.trim() || item.role?.trim() || 'interaction',
+          item.timestamp ?? state.startedAt, { role: item.role, content: item.content, interaction: item.data }));
       if (upload.result !== undefined) {
         const at = upload.timestamp ?? upload.interactions.reduce((last, item) => Math.max(last, item.timestamp ?? last), state.startedAt);
         interactions.push(span(state, 'result:' + frameworkDigest([at, upload.result]), 'session.output', at,
@@ -129,20 +114,6 @@ export function createStoredObservationFramework(
 
       return { success: true, upload_id: state.traceId, in_progress: !state.completedAt,
         auto_evaluation: false, message: 'Interactions accepted.' };
-    },
-    async completeOpenCodeSession(context, taskId, completedAt) {
-      const id = taskId.trim();
-      const state = await ledger.register(context, sessionKey('opencode', id), previous => {
-        if (!previous) throw observationError('OBSERVATION_OPEN_CODE_SESSION_NOT_FOUND', 'not-found', 'OpenCode session not found.');
-        if (previous.completedAt) return previous;
-        const time = completedAt === undefined ? now() : Date.parse(completedAt);
-        if (time < previous.startedAt) {
-          throw observationError('OBSERVATION_FRAMEWORK_INVALID', 'invalid-input', 'Completion precedes the first session event.');
-        }
-        return { ...previous, completedAt: new Date(time).toISOString() };
-      });
-      await complete(context, state);
-      return { success: true, task_id: id, endTime: state.completedAt! };
     },
     async supplementClaudeContext(context, sessionId, items) {
       const id = sessionId.trim();

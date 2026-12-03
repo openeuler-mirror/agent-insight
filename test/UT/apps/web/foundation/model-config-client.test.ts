@@ -19,6 +19,23 @@ test('reads project model settings without forwarding or retaining credential va
   });
 });
 
+test('shows only valid uncredentialed service URLs in the model registry', async () => {
+  const client = createModelConfigClient(async path => {
+    assert.equal(path, '/v1/projects/project/evaluation/settings?view=registry');
+    const base = { name: 'Model', provider: 'custom', model: 'test', credentialConfigured: true };
+    return Response.json({
+      configs: [
+        { ...base, id: 'safe', baseUrl: 'https://model.example/v1' },
+        { ...base, id: 'credentials', baseUrl: 'https://user:secret@private.example/v1' },
+        { ...base, id: 'query', baseUrl: 'https://private.example/v1?token=secret' },
+      ],
+      activeConfigId: 'safe', searchProvider: 'none', searchCredentialConfigured: false,
+    });
+  });
+  const { configs } = await client.getRegistry('project');
+  assert.deepEqual(configs.map(row => row.baseUrl), ['https://model.example/v1', undefined, undefined]);
+});
+
 test('reads global prices and retains coded authorization errors', async () => {
   const problem = { code: 'MODEL_PRICING_FORBIDDEN', error_id: 'e1', request_id: 'r1', message: '读取单价失败', retryable: false };
   const controller = new AbortController();

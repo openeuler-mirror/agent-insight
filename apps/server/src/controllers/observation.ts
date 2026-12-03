@@ -3,8 +3,9 @@ import { observationError } from '../../../../packages/core/observation/observat
 import type { ObservationService } from '../../../../packages/core/observation/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 import { readOtlpPayload } from '../http/otlp-json';
+import type { ObservedIpResolver } from '../http/observation-observed-ip';
 
-type Options = { authorize: ProjectRequest; maxBodyBytes: number };
+type Options = { authorize: ProjectRequest; maxBodyBytes: number; observedIp?: ObservedIpResolver };
 
 const payload = (req: IncomingMessage, maxBytes: number) => readJsonPayload(req, maxBytes, {
   unsupportedMedia: () => observationError('TRACE_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。'),
@@ -37,7 +38,7 @@ export function createObservationController(app: ObservationService, config: Opt
       const { bytes, wire } = await readOtlpPayload(req, config.maxBodyBytes, 'TRACE', {
         protobuf: true, mediaCode: 'TRACE_UNSUPPORTED_MEDIA', sizeCode: 'TRACE_PAYLOAD_TOO_LARGE',
       });
-      return json(res, 202, await app.acceptOtlp(context, bytes, key, wire));
+      return json(res, 202, await app.acceptOtlp(context, bytes, key, wire, { observedIp: config.observedIp?.(req) }));
     }
     if (req.method === 'POST' && route === 'traces/imports') {
       return json(res, 201, await app.importTrace(context, await payload(req, config.maxBodyBytes)));

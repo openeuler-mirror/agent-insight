@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { createDatasetBackflowClient } from '@/lib/api/dataset-backflow';
-import type { BackflowDraft, BackflowField, BackflowFieldMapping, BackflowResult, BackflowTarget, TraceCaseSource } from '@/lib/api/dataset-backflow';
+import { createDatasetBackflowClient, traceCaseSourceKey } from '@/lib/api/dataset-backflow';
+import type { BackflowDraft, BackflowDraftBatch, BackflowField, BackflowFieldMapping, BackflowResult, BackflowTarget, TraceCaseSource } from '@/lib/api/dataset-backflow';
 import { createEvaluationClient, type DatasetSummary } from '@/lib/api/evaluation';
 import { errorMessage } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
@@ -57,7 +57,12 @@ function readFields(t: Translate, text: string) {
   return value as BackflowField[];
 }
 
-export function TraceDatasetBackflow({ projectId, sources }: { projectId: string; sources: readonly TraceCaseSource[] }) {
+export function TraceDatasetBackflow({ projectId, sources, presentation = 'inline', onSaved }: {
+  projectId: string;
+  sources: readonly TraceCaseSource[];
+  presentation?: 'inline' | 'dialog';
+  onSaved?: () => void;
+}) {
   const { t } = useI18n();
   const defaultFields: BackflowField[] = [
     { key: 'input', label: t('evaluation.traceDatasetBackflow.input'), type: 'text' },
@@ -66,6 +71,7 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
   ];
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [drafts, setDrafts] = useState<BackflowDraft[]>();
+  const [failedDrafts, setFailedDrafts] = useState<BackflowDraftBatch['failures']>([]);
   const [edited, setEdited] = useState<Record<string, string>>({});
   const [datasetId, setDatasetId] = useState('');
   const [existingFields, setExistingFields] = useState<BackflowField[]>([]);
@@ -73,9 +79,37 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
   const [result, setResult] = useState<BackflowResult>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState(presentation === 'dialog');
   const controller = useRef<AbortController>(undefined);
   const saveRequest = useRef<{ fingerprint: string; key: string }>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
+
+  useEffect(() => {
+    if (presentation !== 'dialog') return;
+    const active = new AbortController();
+    async function prepare() {
+      try {
+        if (sources.length < 1 || sources.length > 100) {
+          throw new Error(t('evaluation.traceDatasetBackflow.selectToTracesAtATime') + ' · WEB_DATASET_BACKFLOW_COUNT');
+        }
+        const output = await api.traceDrafts(projectId, sources, active.signal);
+        if (!active.signal.aborted) showDrafts(output);
+      } catch (failure) {
+        if (!active.signal.aborted) setError(errorMessage(failure));
+      } finally {
+        if (!active.signal.aborted) setPreparing(false);
+      }
+    }
+    void prepare();
+    return () => active.abort();
+  }, [presentation, projectId, sources, t]);
+
+  function showDrafts(output: BackflowDraftBatch) {
+    setDrafts(output.drafts.length ? output.drafts : undefined);
+    setFailedDrafts(output.failures);
+    setEdited(Object.fromEntries(output.drafts.map(item => [traceCaseSourceKey(item.source), JSON.stringify(item.values, null, 2)])));
+    setResult(undefined);
+  }
 
   async function perform(run: (signal: AbortSignal) => Promise<void>) {
     if (controller.current) return;
@@ -97,12 +131,8 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
       return;
     }
     void perform(async signal => {
-      const output: BackflowDraft[] = [];
-      for (const source of sources) output.push(await api.traceDraft(projectId, source, signal));
-      if (signal.aborted) return;
-      setDrafts(output);
-      setEdited(Object.fromEntries(output.map(item => [item.source.traceId, JSON.stringify(item.values, null, 2)])));
-      setResult(undefined);
+      const output = await api.traceDrafts(projectId, sources, signal);
+      if (!signal.aborted) showDrafts(output);
     });
   }
 
@@ -120,7 +150,7 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
     setEdited(Object.fromEntries((drafts ?? []).map(draft => {
       const values = Object.fromEntries(mappings.filter(item => item.source !== 'none')
         .map(item => [item.key, draft.values[item.source]]));
-      return [draft.source.traceId, JSON.stringify(values, null, 2)];
+      return [traceCaseSourceKey(draft.source), JSON.stringify(values, null, 2)];
     })));
   }
 
@@ -156,18 +186,30 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
       }
       const mappings = readMappings(t, String(form.get('mappings') ?? '[]'));
       const cases = drafts.map(item => ({
-        source: item.source, values: jsonObject(t, edited[item.source.traceId] ?? '{}', t('evaluation.traceDatasetBackflow.caseData')),
+        source: item.source, values: jsonObject(t, edited[traceCaseSourceKey(item.source)] ?? '{}', t('evaluation.traceDatasetBackflow.caseData')),
       }));
       const fingerprint = JSON.stringify({ target, cases, mappings });
       if (saveRequest.current?.fingerprint !== fingerprint) saveRequest.current = { fingerprint, key: crypto.randomUUID() };
       const saved = await api.save(projectId, target, cases, mappings, saveRequest.current.key, signal);
-      if (!signal.aborted) setResult(saved);
+      if (!signal.aborted) {
+        setResult(saved);
+        onSaved?.();
+      }
     });
   }
 
-  return <details className="space-y-3 rounded-md border border-border p-3">
-    <summary className="cursor-pointer text-sm font-medium">{t('evaluation.traceDatasetBackflow.importTracesIntoADataset', { length: sources.length })}</summary>
-    {!drafts && <Button type="button" size="sm" variant="outline" onClick={createDrafts} disabled={busy || !sources.length}>
+  const body = <>
+    {preparing && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.traceDatasetBackflow.readingTrace')}</p>}
+    {failedDrafts.length > 0 && <div role="alert" className="space-y-1 rounded-md border border-border p-2 text-sm text-error">
+      <p>{t('evaluation.traceDatasetBackflow.skippedDrafts', { count: failedDrafts.length })}</p>
+      <ul className="max-h-40 list-inside list-disc space-y-1 overflow-y-auto overscroll-contain break-all text-xs">
+        {failedDrafts.map(({ source, error }, index) => {
+          const key = traceCaseSourceKey(source);
+          return <li key={key + ':' + index}>{key} · {errorMessage(error)}</li>;
+        })}
+      </ul>
+    </div>}
+    {!drafts && !preparing && <Button type="button" size="sm" variant="outline" onClick={createDrafts} disabled={busy || !sources.length}>
       {busy ? t('evaluation.traceDatasetBackflow.readingTrace') : t('evaluation.traceDatasetBackflow.generateDraftCases')}
     </Button>}
     {drafts && <form className="space-y-3" onSubmit={submit}>
@@ -201,15 +243,18 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
           <textarea key={mode + ':' + datasetId + ':' + existingFields.length} className={control} name="mappings" rows={6}
             defaultValue={JSON.stringify((mode === 'new' ? defaultFields : existingFields).map(field => suggestedMapping(field.key)), null, 2)} />
         </label>
-        {drafts.map(item => <div key={item.source.traceId} className="space-y-1">
-          <label className="block space-y-1 text-sm">{t('evaluation.traceDatasetBackflow.case', { traceId: item.source.traceId })}
-            <textarea className={control} rows={5} value={edited[item.source.traceId] ?? '{}'}
-              onChange={event => setEdited(previous => ({ ...previous, [item.source.traceId]: event.target.value }))} />
-          </label>
-          {item.warnings.length > 0 && <ul className="list-inside list-disc text-xs text-foreground-muted">
-            {item.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-          </ul>}
-        </div>)}
+        {drafts.map(item => {
+          const key = traceCaseSourceKey(item.source);
+          return <div key={key} className="space-y-1">
+            <label className="block space-y-1 text-sm">{t('evaluation.traceDatasetBackflow.case', { traceId: key })}
+              <textarea className={control} rows={5} value={edited[key] ?? '{}'}
+                onChange={event => setEdited(previous => ({ ...previous, [key]: event.target.value }))} />
+            </label>
+            {item.warnings.length > 0 && <ul className="list-inside list-disc text-xs text-foreground-muted">
+              {item.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+            </ul>}
+          </div>;
+        })}
         <Button type="submit" size="sm" disabled={mode === 'existing' && !datasetId}>{busy ? t('evaluation.traceDatasetBackflow.saving') : t('evaluation.traceDatasetBackflow.saveToDataset')}</Button>
       </fieldset>
     </form>}
@@ -219,5 +264,10 @@ export function TraceDatasetBackflow({ projectId, sources }: { projectId: string
       <Link className="text-primary hover:underline" href={'/dataset/' + encodeURIComponent(result.datasetId) + '?' +
         new URLSearchParams({ revision: result.revision })}>{t('evaluation.traceDatasetBackflow.viewDataset')}</Link>
     </p>}
-  </details>;
+  </>;
+  return presentation === 'dialog' ? <div className="space-y-3">{body}</div> :
+    <details className="space-y-3 rounded-md border border-border p-3">
+      <summary className="cursor-pointer text-sm font-medium">{t('evaluation.traceDatasetBackflow.importTracesIntoADataset', { length: sources.length })}</summary>
+      {body}
+    </details>;
 }

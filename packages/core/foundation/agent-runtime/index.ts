@@ -13,6 +13,7 @@ export interface AgentRuntimeOutput {
   readonly text: string;
   readonly artifacts: readonly ArtifactRef[];
   readonly traceId?: string;
+  readonly sessionId?: string;
 }
 
 export interface AgentRuntime {

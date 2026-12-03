@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  evaluatorSelectionContext, evaluatorSelectionIssue, selectedEvaluatorIssue,
+} from '../../../../../apps/web/src/lib/experiment-evaluator-selection';
+import type { EvaluatorDescriptor, ExperimentEvidence } from '../../../../../apps/web/src/lib/api/evaluation';
+
+const evaluator = (key: string, required: string[] = []): EvaluatorDescriptor => ({ key, version: '1.0.0', required });
+const exact = evaluator('preset-text-exact-match', ['output', 'reference']);
+const completion = evaluator('preset-agent-task-completion', ['output']);
+const noReference = evaluator('preset-task-completion-no-ref', ['output']);
+const traceQuality = evaluator('preset-agent-trace-quality', ['trajectory']);
+const toolSelection = evaluator('preset-agent-tool-selection', ['trajectory']);
+const reliability = evaluator('preset-ras-reliability-detection-recovery', ['trajectory']);
+const trace = (caseId: string, fields: Partial<ExperimentEvidence> = {}): ExperimentEvidence =>
+  ({ caseId, traceId: 'trace', revision: 'revision', spanId: 'span', ...fields });
+
+test('covers only selected cases, honors manual clearing and accepts an explicit empty tool catalog', () => {
+  const input = {
+    mode: 'score_only' as const, allowTrajectory: true, datasetKind: 'ideal_output' as const,
+    cases: [
+      { id: 'a', expectedOutput: 'existing A', values: { available_tools: [] } },
+      { id: 'b', expectedOutput: 'existing B' },
+      { id: 'unselected', expectedOutput: '' },
+    ],
+    mappings: new Map([['a', trace('a', { referenceOutput: '' })], ['b', trace('b', { contextSource: {
+      dataset: { id: 'catalog', revision: '1', digest: 'digest' }, caseId: 'tool-source',
+    } })]]),
+  };
+  const context = evaluatorSelectionContext(input);
+  assert.deepEqual([context.caseCount, context.referenceCount, context.catalogCount], [2, 1, 2]);
+  assert.deepEqual(evaluatorSelectionIssue(exact, context), { code: 'referencesMissing', missing: 1, total: 2 });
+  assert.equal(evaluatorSelectionIssue(toolSelection, context), undefined);
+  assert.equal(evaluatorSelectionIssue(completion, context), undefined);
+});
+
+test('preserves the Watch, model-comparison and native execution capabilities', () => {
+  const base = { cases: [], mappings: new Map(), allowTrajectory: true };
+  const watch = evaluatorSelectionContext({ ...base, mode: 'watch' });
+  assert.equal(evaluatorSelectionIssue(traceQuality, watch), undefined);
+  assert.equal(evaluatorSelectionIssue(completion, watch), undefined);
+  assert.equal(evaluatorSelectionIssue(noReference, watch)?.code, 'watchUnsupported');
+  const comparison = evaluatorSelectionContext({ ...base, mode: 'comparison' });
+  assert.equal(evaluatorSelectionIssue(traceQuality, comparison)?.code, 'comparisonTrajectory');
+  assert.equal(evaluatorSelectionIssue(exact, comparison)?.code, 'comparisonReference');
+  assert.equal(evaluatorSelectionIssue(exact, { ...comparison, hasDataset: true }), undefined);
+  const hosted = evaluatorSelectionContext({ ...base, mode: 'execute_then_score', allowTrajectory: false });
+  assert.equal(evaluatorSelectionIssue(traceQuality, hosted)?.code, 'trajectoryUnsupported');
+  assert.equal(evaluatorSelectionIssue(reliability, { ...hosted, allowTrajectory: true })?.code, 'reliabilityDataset');
+});
+
+test('reports complete selection conflicts and version disappearance before submission', () => {
+  const context = evaluatorSelectionContext({ mode: 'score_only', allowTrajectory: true, cases: [], mappings: new Map() });
+  assert.equal(selectedEvaluatorIssue([completion, noReference], [completion, noReference], context)?.code, 'conflictingCompletion');
+  assert.equal(selectedEvaluatorIssue([completion], [{ ...completion, version: '9.0.0' }], context)?.code, 'versionUnavailable');
+  assert.equal(selectedEvaluatorIssue([completion, noReference], [completion], context), undefined);
+});
+
+test('reports missing catalogs across all selected execution cases and the current REST selection limit', () => {
+  const context = evaluatorSelectionContext({ mode: 'execute_then_score', allowTrajectory: true,
+    datasetKind: 'ideal_output', cases: [{ id: 'with', expectedOutput: 'yes', values: { available_tools: [] } },
+      { id: 'without', expectedOutput: 'yes', values: { available_tools: [{ name: '' }] } }], mappings: new Map() });
+  assert.deepEqual(evaluatorSelectionIssue(toolSelection, context), { code: 'catalogsMissing', missing: 1, total: 2 });
+  const choices = [completion, exact, traceQuality, evaluator('preset-content-insensitivity', ['output'])];
+  assert.equal(selectedEvaluatorIssue(choices, choices.slice(0, 3), context), undefined);
+  assert.deepEqual(selectedEvaluatorIssue(choices, choices, context), { code: 'selectionLimit', total: 3 });
+});

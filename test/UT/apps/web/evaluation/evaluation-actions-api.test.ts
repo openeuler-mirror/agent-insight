@@ -4,7 +4,7 @@ import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/case
 import { createEvaluationBatchApi } from '../../../../../apps/web/src/lib/api/evaluation-batches';
 import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/specialized-evaluation';
 
-test('uses different bodies for case diagnosis preview and confirmed start', async () => {
+test('previews case evidence before confirming a background diagnosis', async () => {
   const bodies: unknown[] = [];
   const keys: (string | null)[] = [];
   const api = createCaseDiagnosisApi(async (url, request) => {
@@ -15,7 +15,7 @@ test('uses different bodies for case diagnosis preview and confirmed start', asy
   });
   await api.preview('project', 'a/b', 'case one', ['r']);
   await api.start('project', 'a/b', 'case one', ['r'], 'hash', 'confirmed-key');
-  deepEqual(bodies, [{ resultIds: ['r'], preview: true }, { resultIds: ['r'], expectedInputHash: 'hash' }]);
+  deepEqual(bodies, [{ resultIds: ['r'], preview: true }, { resultIds: ['r'], expectedInputHash: 'hash', background: true }]);
   deepEqual(keys, [null, 'confirmed-key']);
 });
 

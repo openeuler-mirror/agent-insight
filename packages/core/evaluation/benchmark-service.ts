@@ -2,13 +2,14 @@ import type { BenchmarkDeviceDelivery } from '../foundation/device-protocol/benc
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
-import type { ExperimentState } from './experiment-service';
+import type { ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
 
 export interface BenchmarkDefinition {
   adapterKey: string;
   evaluatorKey: string;
   displayName: string;
   status: string;
+  supportsAdditionalEvaluators?: boolean;
 }
 
 export interface BenchmarkDataset extends Omit<DatasetVersion, 'datasetKind' | 'cases'> {
@@ -71,6 +72,7 @@ export interface BenchmarkExperiment extends BenchmarkDraft {
   id: string;
   createdAt: string;
   state: ExperimentState;
+  listSummary?: ExperimentListSummary;
 }
 
 export interface BenchmarkTarget {
@@ -191,6 +193,7 @@ export interface BenchmarkExperimentOverview {
   experiment: BenchmarkExperiment;
   job?: { id: string; state: Exclude<ExperimentState, 'draft'>; completedCases: number; totalCases: number };
   results: { caseId: string; evaluator: EvaluatorRef; status: 'scored'; score: number; minimum: number; maximum: number }[];
+  baselineTrend?: readonly ExperimentBaselinePoint[];
 }
 
 export interface BenchmarkService {
@@ -203,9 +206,9 @@ export interface BenchmarkService {
   prepare(context: WorkspaceContext, input: BenchmarkPreparation): Promise<BenchmarkEnvironment | { state: 'skipped' }>;
   preparation(context: WorkspaceContext, id: string): Promise<BenchmarkEnvironment>;
   create(context: WorkspaceContext, draft: BenchmarkDraft, key: string): Promise<BenchmarkExperiment>;
-  listExperiments(context: WorkspaceContext): Promise<BenchmarkExperiment[]>;
+  listExperiments(context: WorkspaceContext, ids?: readonly string[]): Promise<BenchmarkExperiment[]>;
   start(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
-  overview(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;
+  overview(context: WorkspaceContext, id: string, options?: { readonly includeBaseline?: boolean }): Promise<BenchmarkExperimentOverview>;
   cancel(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;
   copy(context: WorkspaceContext, id: string, environment: PreparationReference | undefined, key: string): Promise<{ id: string; runId: string }>;
   report(context: WorkspaceContext, id: string, filter: BenchmarkReportFilter): Promise<BenchmarkReport>;

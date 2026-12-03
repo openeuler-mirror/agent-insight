@@ -14,6 +14,17 @@ interface QualityDimension {
 
 export interface TimeRange { from: string; to: string }
 
+export interface QualityTrendBucket {
+  bucket_ts: string;
+  n_traces: number;
+  composite: number;
+  errorCount: number;
+  lowConfidence?: boolean;
+  anomaly?: boolean;
+  ratios?: { completion?: number; toolCorrect?: number; cost?: number };
+  percentiles?: { latency?: { p95: number } };
+}
+
 export interface QualityReport {
   composite: { score: number; status: QualityStatus; capped: boolean; cappedReason?: string };
   dimensions: { process: QualityDimension; cost: QualityDimension; error: QualityDimension };
@@ -29,7 +40,7 @@ export interface QualityReport {
   problemCounts: { total: number; error: number; eval: number };
   trend: {
     granularity: 'hour' | 'day' | 'week';
-    buckets: { bucket_ts: string; n_traces: number; composite: number; errorCount: number; lowConfidence?: boolean }[];
+    buckets: QualityTrendBucket[];
   };
   meta: TimeRange & { n: number; empty: boolean; lowSample: boolean; truncated?: boolean };
 }

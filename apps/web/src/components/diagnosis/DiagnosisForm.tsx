@@ -7,11 +7,14 @@ import { Button } from '@/components/ui/button';
 import { createDiagnosisClient } from '@/lib/api/diagnosis';
 import { ApiRequestError, createObservationClient, errorMessage, type TraceSummary } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
+import { diagnosisFormHref, diagnosisReportHref } from '@/lib/diagnosis-navigation';
 
 const traces = createObservationClient();
 const diagnosis = createDiagnosisClient();
 
-export function DiagnosisForm({ projectId, initialTraceId }: { projectId: string; initialTraceId?: string }) {
+export function DiagnosisForm({ projectId, initialTraceId, backHref }: {
+  projectId: string; initialTraceId?: string; backHref: string;
+}) {
   const { t: translate } = useI18n();
   const router = useRouter();
   const [traceId, setTraceId] = useState(initialTraceId ?? '');
@@ -86,7 +89,7 @@ export function DiagnosisForm({ projectId, initialTraceId }: { projectId: string
     setSaving(true);
     try {
       const run = await diagnosis.startForTrace(projectId, traceId, revision, replay.current.key, active.signal);
-      if (!active.signal.aborted) router.push(`/diagnosis-runs/${encodeURIComponent(run.id)}`);
+      if (!active.signal.aborted) router.push(diagnosisReportHref(run.id, backHref));
     } catch (failure) {
       if (!active.signal.aborted) setError(failure);
     } finally {
@@ -100,7 +103,7 @@ export function DiagnosisForm({ projectId, initialTraceId }: { projectId: string
       <fieldset disabled={saving} className="space-y-3">
         <label className="block space-y-2 text-sm font-medium">
           <span>{translate('diagnosis.diagnosis-form.select-a-trace-to-diagnose')}</span>
-          <select required value={traceId} onChange={event => setTraceId(event.target.value)}
+          <select required value={traceId} onChange={event => { setTraceId(event.target.value); setError(undefined); }}
             className="block min-h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
             <option value="">{loading && !items.length ? translate('diagnosis.diagnosis-form.reading-trace') : translate('diagnosis.diagnosis-form.please-choose-trace')}</option>
             {items.map(item => <option key={item.traceId} value={item.traceId}>{item.name} · {item.traceId}</option>)}
@@ -112,7 +115,7 @@ export function DiagnosisForm({ projectId, initialTraceId }: { projectId: string
       {error !== undefined && <div role="alert" className="space-y-1 break-words text-sm text-error">
         {error instanceof ApiRequestError && error.details.code === 'ROUTE_NOT_FOUND' && <p>{translate('diagnosis.diagnosis-form.the-diagnosis-api-is-unavailable')}</p>}
         <p>{errorMessage(error)}</p>
-        {error instanceof ApiRequestError && error.status === 401 && <Link href="/login" className="text-primary hover:underline">{translate('diagnosis.diagnosis-form.connect-to-project')}</Link>}
+        {error instanceof ApiRequestError && error.status === 401 && <Link href={'/login?' + new URLSearchParams({ returnTo: diagnosisFormHref(traceId || undefined, backHref) })} className="text-primary hover:underline">{translate('diagnosis.diagnosis-form.connect-to-project')}</Link>}
       </div>}
       <Button type="submit" disabled={saving || loading || !items.some(item => item.traceId === traceId)}>{saving ? translate('diagnosis.diagnosis-form.submitting-diagnosis') : translate('diagnosis.diagnosis-form.start-diagnosis')}</Button>
     </form>

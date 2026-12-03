@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { observationError } from '../observation-errors';
 import type { FrameworkContextItem, FrameworkUpload, ObservationFrameworkService } from '../observation-framework-service';
 import type { ObservationService } from '../trace-service';
 
@@ -59,7 +58,7 @@ export function createObservationFrameworkMock({
   }
 
   return {
-    async uploadInteractions(context, upload) {
+    async uploadInteractions(context, upload, metadata) {
       const state = scope(context);
       const key = upload.framework + '\0' + upload.taskId;
       const before = state.traces.get(key);
@@ -69,20 +68,12 @@ export function createObservationFrameworkMock({
         row.timestamp === undefined ? earliest : Math.min(earliest, row.timestamp), observedStart);
       state.starts.set(traceId, start);
       const encoded = otlp(traceId, upload, start);
-      await observation.acceptOtlp(context, encoded.payload, 'framework:' + encoded.traceId);
+      await observation.acceptOtlp(context, encoded.payload, 'framework:' + encoded.traceId, undefined, metadata);
       const current = state.traces.get(key);
       const completedAt = current?.completedAt ?? (upload.completed ? new Date(now()).toISOString() : undefined);
       const earliest = current ? Math.min(start, Date.parse(current.startedAt)) : start;
       state.traces.set(key, { startedAt: new Date(earliest).toISOString(), completedAt });
       return { success: true, upload_id: encoded.traceId, in_progress: !completedAt, auto_evaluation: false, message: 'Interactions accepted.' };
-    },
-    async completeOpenCodeSession(context, taskId, completedAt) {
-      const state = scope(context);
-      const key = 'opencode\0' + taskId;
-      const session = state.traces.get(key);
-      if (!session) throw observationError('OBSERVATION_OPEN_CODE_SESSION_NOT_FOUND', 'not-found', 'OpenCode session not found.');
-      session.completedAt ??= completedAt ?? new Date(now()).toISOString();
-      return { success: true, task_id: taskId, endTime: session.completedAt };
     },
     async supplementClaudeContext(context, sessionId, items) {
       const state = scope(context);

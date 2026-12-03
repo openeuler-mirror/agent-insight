@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
+import type { EvaluationEvidenceReader, EvaluationValue } from '../../../../packages/core/evaluation/evaluation-service';
+
+const version = '1.0.0';
+const context = { projectId: 'project', principalId: 'member', requestId: 'evaluation' };
+
+test('ordinary builtins expose the active master IDs at their pinned version', () => {
+  const registry = createBuiltinEvaluatorRegistry({ async judge() { throw new Error('Catalog must not call the model'); } });
+  const ids = registry.list().map(item => item.key);
+  assert.deepEqual(ids, [
+    'preset-conversation-rules',
+    'skill-trigger-analyzer',
+    'preset-agent-task-completion',
+    'preset-agent-trace-quality',
+    'preset-agent-process-quality',
+    'preset-agent-step-efficiency',
+    'preset-result-accuracy',
+    'preset-result-answer',
+    'preset-result-faithfulness',
+    'preset-result-instruction',
+    'preset-text-rouge',
+    'preset-text-exact-match',
+    'preset-text-entity-f1',
+    'preset-content-insensitivity',
+    'preset-content-controversy',
+    'preset-content-gender-discrimination',
+    'preset-creativity-expression',
+    'preset-text-ai-flavor',
+    'preset-text-format',
+    'preset-text-language-consistency',
+    'preset-text-conciseness',
+    'preset-fluency-text',
+    'preset-hallucination-text',
+    'preset-safety-maliciousness',
+    'preset-safety-harmfulness',
+    'preset-safety-criminality',
+    'preset-safety-refusal',
+    'preset-depth-result',
+    'preset-rigor-content',
+    'preset-agent-tool-utilization',
+    'preset-agent-tool-selection',
+    'preset-ras-reliability-detection-recovery',
+    'preset-agent-tool-success-rate',
+    'preset-task-completion-no-ref',
+    'preset-similarity-text',
+    'preset-similarity-answer-match',
+  ]);
+  assert.equal(registry.get({ key: 'preset-ras-reliability', version }), undefined);
+  assert.equal(registry.get({ key: 'preset-ras-reliability-fault-injection', version }), undefined);
+  assert.deepEqual(registry.get({ key: 'preset-agent-trace-quality', version })?.required, ['trajectory']);
+  assert.deepEqual(registry.get({ key: 'preset-result-accuracy', version })?.required, ['output', 'reference']);
+  assert.deepEqual(registry.get({ key: 'preset-task-completion-no-ref', version })?.required, ['output']);
+  assert.ok(registry.list().every(item => item.version === version && registry.get(item)));
+});
+
+const trajectory = { artifact: { id: 'trajectory', revision: '1', digest: 'digest' }, traceId: 'trace' };
+
+function span(id: string, start: number, attributes: Record<string, EvaluationValue>, parent?: string) {
+  return { traceId: 'trace', spanId: id, name: id, startTimeUnixNano: String(start * 1_000_000),
+    endTimeUnixNano: String((start + 1) * 1_000_000), attributes, ...(parent && { parentSpanId: parent }) };
+}
+
+function readerFor(...items: EvaluationValue[]): EvaluationEvidenceReader {
+  return { async read(scope, asset) { assert.equal(scope, context); assert.equal(asset, trajectory); return { items }; } };
+}
+
+const root = span('root', 1, { 'gen_ai.operation.name': 'invoke_agent', 'task.id': 'task' });
+const user = span('user', 2, { role: 'user', content: 'Check order A' }, 'root');
+const model = span('model', 3, { role: 'assistant', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'model' }, 'root');
+const tool = span('tool', 4, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill',
+  'gen_ai.tool.call.arguments': { name: 'order' }, 'gen_ai.tool.call.result': { state: 'shipped' }, 'tool.status': 'completed' }, 'model');
+const final = span('final', 5, { role: 'assistant', 'gen_ai.operation.name': 'chat', content: 'Order A shipped.' }, 'root');
+const evaluation = { caseId: 'case', taskInput: 'Check order A', output: 'Order A shipped.', trajectory };
+
+function evaluator(key: string, registry = createBuiltinEvaluatorRegistry()) {
+  const instance = registry.get({ key, version });
+  assert.ok(instance);
+  return instance;
+}
+
+test('skill trigger uses the expected annotation and observed successful skill calls', async () => {
+  const instance = evaluator('skill-trigger-analyzer');
+  const input = { ...evaluation, output: 'The text says no skill was loaded', skillTrigger: { expected: true, skillName: 'order' } };
+  const matched = await instance.evaluate(context, input, readerFor(root, user, model, tool, final));
+  assert.equal(matched.score, 100);
+  const failedTool = { ...tool, attributes: { ...tool.attributes, 'tool.status': 'error' } };
+  const missed = await instance.evaluate(context, input, readerFor(root, user, model, failedTool, final));
+  assert.equal(missed.score, 0);
+  const correctExclusion = await instance.evaluate(context, { ...input, skillTrigger: { ...input.skillTrigger, expected: false } },
+    readerFor(root, user, model, failedTool, final));
+  assert.equal(correctExclusion.score, 100);
+  const unavailable = await instance.evaluate(context, evaluation, readerFor(root, user));
+  assert.equal(unavailable.status, 'unscored');
+});
+
+test('conversation rules read pinned turns and validate textual, Skill, and tool evidence', async () => {
+  const instance = evaluator('preset-conversation-rules');
+  const turns = [{ id: 'one', input: 'Check order A', expectedOutput: 'shipped', expectation: {
+    outputMatch: 'contains', expectedSkill: 'order', requiredTools: [{ name: 'skill', arguments: { name: 'order' } }],
+  } }];
+  const scored = await instance.evaluate(context, { ...evaluation, conversation: turns }, readerFor(final, root, tool, user, model));
+  assert.equal(scored.score, 100);
+  const insufficient = await instance.evaluate(context, { ...evaluation, conversation: turns }, readerFor(root, user, model, tool));
+  assert.equal(insufficient.status, 'unscored');
+  assert.match(insufficient.reason, /未评完整/);
+});
+
+test('trace quality sends genuine pinned interactions and applies the master trace-only dimensions', async () => {
+  let calls = 0;
+  const registry = createBuiltinEvaluatorRegistry({ async judge(scope, request) {
+    assert.equal(scope, context);
+    assert.equal(request.samplingProfile, 'canonical-trajectory');
+    assert.match(request.user, /Order A shipped/);
+    assert.match(request.user, /order/);
+    calls++;
+    return JSON.stringify({ dimension_scores: { tool_choice: 0.9, redundancy: 0.5 }, reason_text: 'Reviewed observed actions' });
+  } });
+  const instruction = evaluator('preset-agent-trace-quality', registry);
+  const result = await instruction.evaluate(context, evaluation, readerFor(root, user, model, tool, final));
+  assert.equal(result.score, 81.8);
+  assert.equal(calls, 1);
+  assert.equal(result.evidence?.summary, 'Reviewed observed actions');
+  assert.equal(result.evidence?.points && (result.evidence.points as unknown[]).length, 2);
+});
+
+test('tool success rate abstains on an unknown terminal state and tool selection distinguishes an absent catalog', async () => {
+  const registry = createBuiltinEvaluatorRegistry({ async judge() { throw new Error('Ineligible evidence must not invoke the judge'); } });
+  const incomplete = { ...tool, attributes: { ...tool.attributes, 'tool.status': 'running' } };
+  const result = await evaluator('preset-agent-tool-success-rate', registry).evaluate(context, evaluation,
+    readerFor(root, user, model, incomplete, final));
+  assert.equal(result.status, 'unscored');
+  assert.match(result.reason, /无明确终态/);
+  const noCatalog = await evaluator('preset-agent-tool-selection', registry).evaluate(context, evaluation,
+    readerFor(root, user, model, tool, final));
+  assert.equal(noCatalog.status, 'unscored');
+  assert.match(noCatalog.reason, /目录/);
+});
+
+test('reliability diagnosis uses scoped RAS events and abstains when the judge cannot establish a fault', async () => {
+  const registry = createBuiltinEvaluatorRegistry({
+    async readFaultEvents(scope, taskId, traceId) {
+      assert.equal(scope, context);
+      assert.equal(taskId, 'task');
+      assert.equal(traceId, 'trace');
+      return [{ id: 'event', type: 'anomaly', anomalyKind: 'tool-timeout', summary: 'Timeout event', actionTypes: null, ts: '2026-12-01' }];
+    },
+    async judge(_scope, request) {
+      assert.match(request.user, /Timeout event/);
+      return JSON.stringify({ faultOccurred: { verdict: 'missing', reason: 'The marker was insufficient.', suggestion: 'Collect the outcome.' }, dimensions: [] });
+    },
+  });
+  const result = await evaluator('preset-ras-reliability-detection-recovery', registry).evaluate(context,
+    { ...evaluation, faultInjectionType: 'tool-timeout' }, readerFor(root, user, model, tool, final));
+  assert.equal(result.status, 'unscored');
+  assert.match(result.reason, /未检测到故障发生/);
+  assert.deepEqual((result.evidence?.json as { faultEventIds?: string[] }).faultEventIds, ['event']);
+});

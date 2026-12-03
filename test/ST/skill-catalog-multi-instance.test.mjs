@@ -78,7 +78,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     ...process.env,
     OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: 'skills', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
     OPTIMIZATION_WORKSPACE_MOCK: '0',
     EVALUATION_WORKBENCH_MOCK: '0',
     DIAGNOSIS_WORKSPACE_MOCK: '0',
@@ -157,7 +157,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
   const { origin: a } = first;
   const { origin: b } = second;
-  const base = '/v1/projects/skills/optimization/skills';
+  const base = '/v1/projects/default/optimization/skills';
   const name = 'order-status';
   const content = '---\nname: order-status\ndescription: Read order statuses\n---\n\n# Order status\n\n1. Ask for the order ID.\n2. Return the recorded status.';
   const auxiliary = 'Reproduce status evidence from this file.';
@@ -189,7 +189,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const detail = await call(b, '/' + name + '/versions/1?includeFiles=true');
   assert.equal(detail.fileContents['SKILL.md'], content);
   async function optimize(origin, path, method = 'GET', payload, expected = 200, key) {
-    const response = await fetch(origin + '/v1/projects/skills/optimization' + path, {
+    const response = await fetch(origin + '/v1/projects/default/optimization' + path, {
       method, headers: { Authorization: 'Bearer ' + token, ...(payload && { 'Content-Type': 'application/json' }),
         ...(key && { 'Idempotency-Key': key }) },
       body: payload && JSON.stringify(payload), signal: AbortSignal.timeout(10_000),
@@ -209,7 +209,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const { plan } = await optimize(b, '/skill-opt/plan', 'POST', { sessionId: optimization.id, skillName: name, baseVersion: 1 });
   assert.deepEqual(await optimize(a, '/skill-opt/plan?sessionId=' + optimization.id), { plan });
   async function manifest(origin, credential = token, expected = 200) {
-    const response = await fetch(origin + '/v1/projects/skills/observation/ingest/sync/manifest', {
+    const response = await fetch(origin + '/v1/projects/default/observation/ingest/sync/manifest', {
       headers: { Authorization: 'Bearer ' + credential }, signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, expected, await response.clone().text());
@@ -219,7 +219,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal(listed.length, 1);
   assert.equal(listed[0].id, name);
   assert.equal(listed[0].version, '1');
-  assert.equal(listed[0].downloadUrl, '/v1/projects/skills/optimization/skills/' + name + '/versions/1/download');
+  assert.equal(listed[0].downloadUrl, '/v1/projects/default/optimization/skills/' + name + '/versions/1/download');
   assert.equal((await manifest(a, 'invalid-skill-credential', 401)).code, 'AUTH_REQUIRED');
 
   const archive = await call(b, '/' + name + '/versions/1/download');
@@ -257,11 +257,11 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     try {
       const second = postgresql.createPostgresWireRunner(process.env.OBS_DATABASE_URL);
       try {
-        const context = { projectId: 'skills', principalId: 'observation-api', requestId: 'skill-st-candidate' };
-        const versions = await Promise.all([db, second].map(connection => catalog.createSkillCatalogRecords(connection, 'skills')
+        const context = { projectId: 'default', principalId: 'observation-api', requestId: 'skill-st-candidate' };
+        const versions = await Promise.all([db, second].map(connection => catalog.createSkillCatalogRecords(connection, 'default')
           .publishFilesForExternalVerification(context, 'order-status', { 'SKILL.md': '# Candidate' }, 'candidate-publication-4')));
         if (versions[0].version !== versions[1].version) throw new Error('Candidate publication duplicated a version');
-        const changed = await catalog.createSkillCatalogRecords(db, 'skills').publishFilesForExternalVerification(
+        const changed = await catalog.createSkillCatalogRecords(db, 'default').publishFilesForExternalVerification(
           context, 'order-status', { 'SKILL.md': '# Changed candidate' }, 'candidate-publication-4',
         ).then(() => false, error => error.definition?.code === 'OPTIMIZATION_STATE_CONFLICT');
         if (!changed) throw new Error('Changed publication replay accepted');
@@ -285,44 +285,25 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal(recovered.activeVersion, 4);
   assert.equal(recovered.versions[0].externalVerification.note, 'Rechecked independently');
   assert.equal((await call(restarted.origin, '?source=uploaded')).items[0].name, name);
-  const runtimeSettings = await fetch(a + '/v1/projects/skills/platform/agent-runtimes', { headers: { Authorization: 'Bearer ' + token } });
-  assert.equal(runtimeSettings.status, 200);
-  const { items } = await runtimeSettings.json();
-  assert.equal(items[0].enabled, Boolean(process.env.EXPERIMENT_TEST_OPENCODE_BINARY));
+  for (const [method, path] of [
+    ['GET', '/v1/projects/default/platform/agent-runtimes'],
+    ['PUT', '/v1/projects/default/platform/agent-runtimes'],
+    ['POST', '/v1/platform/agent/run'],
+    ['POST', '/v1/platform/agent/stream'],
+  ]) {
+    const removed = await fetch(a + path, { method, headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(removed.status, 404, method + ' ' + path);
+  }
+  const background = await fetch(a + '/v1/platform/background-tasks?projectId=default&skill=' + name,
+    { headers: { Authorization: 'Bearer ' + token } });
+  assert.equal(background.status, 200);
+  assert.deepEqual((await background.json()).tasks, []);
 
-  function runtimeCall(origin, action, key, body) {
-    return fetch(origin + '/v1/platform/agent/' + action, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key, Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ projectId: 'skills', ...body }), signal: AbortSignal.timeout(20_000),
-    });
-  }
-  const runtimeDraft = { query: 'Use the recorded Skill to return the fixture result.', skill: name, skillVersion: 4 };
-  const runtimeRun = await runtimeCall(a, 'run', 'runtime-one', runtimeDraft);
-  if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
-    assert.equal(runtimeRun.status, 200, await runtimeRun.clone().text());
-    const result = await runtimeRun.json();
-    assert.equal(result.output, 'Local provider result');
-    assert.equal(result.stats.simulated, false);
-    assert.equal(result.skillResolved, true);
-    assert.deepEqual(await (await runtimeCall(b, 'run', 'runtime-one', runtimeDraft)).json(), result);
-    const continued = await runtimeCall(restarted.origin, 'stream', 'runtime-two', { ...runtimeDraft, sessionId: result.sessionId });
-    assert.equal(continued.status, 200);
-    const sse = await continued.text();
-    assert.match(sse, /event: done/);
-    assert.match(sse, /Local provider result/);
-    assert.equal(providerRequests.length, 2);
-    assert.ok(providerRequests.every(item => item.url === '/v1/chat/completions' && !item.body.tools?.length));
-    assert.ok(providerRequests.every(item => JSON.stringify(item.body.messages).includes('# Candidate')));
-    assert.ok(JSON.stringify(providerRequests[1].body.messages).includes('Previous turns'));
-  } else {
-    assert.equal(runtimeRun.status, 503);
-    assert.equal((await runtimeRun.json()).code, 'RUNTIME_ADAPTER_UNAVAILABLE');
-  }
   async function generatorRequest(origin, subpath, { method = 'GET', payload, key, expected = 200 } = {}) {
     const headers = { Authorization: 'Bearer ' + token };
     if (key) headers['Idempotency-Key'] = key;
     if (payload && !(payload instanceof FormData)) headers['Content-Type'] = 'application/json';
-    const response = await fetch(origin + '/v1/projects/skills/optimization' + subpath, { method, headers,
+    const response = await fetch(origin + '/v1/projects/default/optimization' + subpath, { method, headers,
       body: payload instanceof FormData ? payload : payload && JSON.stringify(payload), signal: AbortSignal.timeout(20_000),
     });
     assert.equal(response.status, expected, subpath + ' ' + await response.clone().text());
@@ -365,14 +346,14 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const archive = await generatorRequest(b, generation + '/download/' + session.id);
     assert.ok(archive.includes(Buffer.from('Browser edits stay durable')));
     await call(a, '?name=' + publications[0].skill.name, { method: 'DELETE', expected: 204 });
-    const settingsReply = await fetch(a + '/v1/projects/skills/evaluation/settings', { method: 'POST',
+    const settingsReply = await fetch(a + '/v1/projects/default/evaluation/settings', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ action: 'saveModel', config: { provider: 'custom', name: 'Saved Skill model', model: 'saved-model',
         protocol: 'openai-compatible', baseUrl: env.PLATFORM_MODEL_ALLOWED_ORIGINS + '/v1', apiKey: 'fixture-direct-key', testTimeoutMs: 10000 } }),
     });
     assert.equal(settingsReply.status, 200, await settingsReply.clone().text());
     const modelConfigId = (await settingsReply.json()).configs[0].id;
-    const activation = await fetch(a + '/v1/projects/skills/evaluation/settings', { method: 'POST',
+    const activation = await fetch(a + '/v1/projects/default/evaluation/settings', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ action: 'activateModel', configId: modelConfigId }),
     });
@@ -404,7 +385,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   await generatorRequest(a, generation + '/sessions/' + session.id, { method: 'DELETE', expected: 204 });
   await generatorRequest(b, generation + '/sessions/' + session.id, { expected: 404 });
 
-  const apiProject = '/v1/projects/skills';
+  const apiProject = '/v1/projects/default';
   async function api(origin, path, expected, payload, key) {
     const response = await fetch(origin + apiProject + path, {
       method: payload === undefined ? 'GET' : 'POST',
@@ -447,10 +428,25 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     assert.equal((await diagnose(b, { ...question, message: 'Changed request' }, 409)).code, 'DIAGNOSIS_IDEMPOTENCY_CONFLICT');
     const conversation = await api(restarted.origin, sessionPath + '?executionId=' + trace.traceId, 200);
     assert.deepEqual(conversation.messages.map(message => message.role), ['user', 'assistant']);
+    assert.deepEqual(conversation.messages[0].spanIds, [rootSpan]);
   } else {
     assert.equal((await diagnose(b, question, 503)).code, 'DIAGNOSIS_MODEL_REQUIRED');
   }
   assert.equal((await diagnose(b, { ...question, spanIds: ['f'.repeat(16)] }, 404, 'unknown-span')).code, 'DIAGNOSIS_SPAN_NOT_FOUND');
+  const { session: newConversation } = await api(a, sessionPath, 201, { executionId: trace.traceId, action: 'new' }, 'start-fresh-conversation');
+  assert.notEqual(newConversation.id, diagnosisSession.id);
+  assert.equal((await api(b, sessionPath, 201, { executionId: trace.traceId, action: 'new' }, 'start-fresh-conversation')).session.id, newConversation.id);
+  const listConversations = sessionPath + '?executionId=' + trace.traceId + '&includeHistory=true';
+  const latestConversation = await api(restarted.origin, listConversations, 200);
+  assert.equal(latestConversation.session.id, newConversation.id);
+  assert.deepEqual(latestConversation.sessions.map(item => item.id), [newConversation.id, diagnosisSession.id]);
+  assert.deepEqual(latestConversation.messages, []);
+  assert.equal((await api(b, listConversations + '&sessionId=' + diagnosisSession.id, 200)).session.id, diagnosisSession.id);
+  if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
+    await diagnose(b, { ...question, sessionId: newConversation.id, message: 'Inspect this new conversation' }, 200, 'ask-about-root');
+    assert.equal((await api(restarted.origin, listConversations, 200)).messages[0].content, 'Inspect this new conversation');
+    assert.equal((await api(a, listConversations + '&sessionId=' + diagnosisSession.id, 200)).messages[0].content, question.message);
+  }
   const childExecution = trace.traceId + ':' + childSpan;
   const { session: childConversation } = await api(a, sessionPath, 201, { executionId: childExecution });
   assert.notEqual(childConversation.id, diagnosisSession.id);
@@ -609,6 +605,32 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const receipt = await optimize(a, '/candidates', 'POST', proposed, 201, 'diagnosis-proposal');
     assert.deepEqual(await optimize(b, '/candidates', 'POST', proposed, 201, 'diagnosis-proposal'), receipt);
     assert.ok((await optimize(b, candidatePath + '?version=2')).records.some(item => item.id === receipt.id));
+
+    const failedSkillTrace = '91' + '2'.repeat(30);
+    const importedSkillTrace = await api(a, '/observation/traces/imports', 201, { ...bundle, traceId: failedSkillTrace, spans: [
+      { ...bundle.spans[0], traceId: failedSkillTrace, attributes: { kind: 'skill', 'otel.status_code': 'ERROR',
+        'skill.name': name, 'skill.version': 2 } },
+    ] });
+    const skillTrace = await api(b, '/observation/traces/' + importedSkillTrace.rootExecutionId, 200);
+    const pinned = await api(b, '/observation/traces/' + skillTrace.traceId + '/snapshots', 201, { revision: skillTrace.revision }, 'failed-skill-input');
+    const pinnedAsset = { id: pinned.artifact.id, revision: pinned.artifact.revision, digest: pinned.artifact.digest };
+    const submission = await api(a, '/diagnosis/runs', 202, { evidence: [{ traceId: skillTrace.traceId, artifact: pinnedAsset }] }, 'review-failed-skill');
+    const skillDiagnosis = await api(b, '/diagnosis/runs/' + submission.id, 200);
+    const findingIndex = skillDiagnosis.findings.findIndex(finding => finding.code === 'TRACE_SKILL_EXECUTION_FAILURES');
+    assert.ok(findingIndex >= 0);
+    assert.deepEqual(skillDiagnosis.findings[findingIndex].skill, { name, version: 2, digest: baseVersion.skill.digest });
+    const direct = { diagnosisId: skillDiagnosis.id, skill: baseVersion.skill,
+      selection: { findings: [findingIndex], constraints: 'Keep the order status format.' } };
+    const wrongAsset = await call(a, '/' + name + '/versions/' + applied[0].version.version);
+    await optimize(a, '/candidates', 'POST', { ...direct, skill: wrongAsset.skill }, 409, 'wrong-diagnosis-base');
+    await optimize(b, '/candidates', 'POST', { ...direct, selection: { findings: [0] } }, 409, 'unsupported-diagnosis-finding');
+    const selectedCandidate = await optimize(a, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal');
+    assert.deepEqual(await optimize(b, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal'), selectedCandidate);
+    assert.ok((await optimize(b, candidatePath + '?version=2')).records.some(item => item.id === selectedCandidate.id));
+    const prompt = JSON.stringify(providerRequests.at(-1).body.messages);
+    assert.match(prompt, /Keep the order status format/);
+    assert.match(prompt, /recorded Skill execution spans failed/);
+    assert.doesNotMatch(prompt, /Snapshot contains/);
   }
   await call(a, '?name=' + name, { method: 'DELETE', expected: 204 });
   assert.deepEqual((await call(b)).items, []);

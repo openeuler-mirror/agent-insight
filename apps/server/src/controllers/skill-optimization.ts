@@ -99,6 +99,20 @@ function reference(input: unknown): SkillReference {
   return { id: text(body.id, 'asset.id'), revision: text(body.revision, 'asset.revision'), digest };
 }
 
+function findingSelection(input: unknown) {
+  const body = object(input, 'selection');
+  const { findings, constraints } = body;
+  if (Object.keys(body).some(key => key !== 'findings' && key !== 'constraints') ||
+    !Array.isArray(findings) || !findings.length || findings.length > 30 ||
+    !findings.every(index => Number.isSafeInteger(index) && index >= 0) || new Set(findings).size !== findings.length) {
+    throw invalid('selection.findings');
+  }
+  if (constraints !== undefined && (typeof constraints !== 'string' || constraints.length > 8000 || constraints.includes('\0'))) {
+    throw invalid('selection.constraints');
+  }
+  return { findings: (findings as number[]).sort((left, right) => left - right), constraints: constraints?.trim() || undefined };
+}
+
 function retestPlan(input: unknown): SkillRetestPlan {
   const body = object(input, 'plan');
   const mode = choice(body.mode, 'plan.mode', ['score_only', 'execute_then_score']);
@@ -321,7 +335,9 @@ export function createSkillOptimizationController(service: SkillCatalogService |
     routes.push(
       { method: 'POST', path: exact('/candidates'), async handle(context, _, req) {
         const body = await read(req);
-        return [201, await candidatesService.proposeFromDiagnosis(context, text(body.diagnosisId, 'diagnosisId'), reference(body.skill), operationKey(req))];
+        const selection = body.selection === undefined ? undefined : findingSelection(body.selection);
+        return [201, await candidatesService.proposeFromDiagnosis(context, text(body.diagnosisId, 'diagnosisId'),
+          reference(body.skill), operationKey(req), selection)];
       } },
       { method: 'POST', path: exact('/candidates/' + ids + '/retests'), async handle(context, [id], req) {
         const body = await read(req);

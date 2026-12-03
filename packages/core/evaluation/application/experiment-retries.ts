@@ -7,12 +7,15 @@ import type {
 } from '../experiment-retry-service';
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../experiment-input';
 import { managedExperimentResultId } from './experiment-management';
-import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import { evaluateExperimentCase, getExperimentEvaluators, type ExperimentTrajectoryReader } from './experiments';
+import { validateExperimentWatchEvaluators, type ScoreExperimentWatchCase } from './experiment-watch';
 
 interface Dependencies {
   records: ExperimentRetryRecords;
   evaluators: EvaluatorRegistry;
   runtimes: readonly ExperimentExecutor[];
+  scoreWatchCase?: ScoreExperimentWatchCase;
+  readTrajectory?: ExperimentTrajectoryReader;
   reporter: ErrorReporter;
   instanceId: string;
   leaseMs: number;
@@ -49,7 +52,7 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
   return { caseId: pinned.id, refs };
 }
 
-export function createExperimentRetries({ records, evaluators, runtimes, reporter, instanceId, leaseMs }: Dependencies):
+export function createExperimentRetries({ records, evaluators, runtimes, scoreWatchCase, readTrajectory, reporter, instanceId, leaseMs }: Dependencies):
   ExperimentRetryService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   const runtimeByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   return {
@@ -60,7 +63,10 @@ export function createExperimentRetries({ records, evaluators, runtimes, reporte
       }
       return records.enqueue(context, id, target, parseExperimentRetryKey(key), base => {
         const selected = select(id, target, base);
-        getExperimentEvaluators(evaluators, selected.refs);
+        if (base.plan.mode === 'score_only' && base.plan.watch) {
+          if (!scoreWatchCase) throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
+          validateExperimentWatchEvaluators(selected.refs);
+        } else getExperimentEvaluators(evaluators, selected.refs, Boolean(readTrajectory));
         if (selected.runtimeKey && !runtimeByKey.has(selected.runtimeKey)) {
           throw experimentError('EXPERIMENT_RUNTIME_UNAVAILABLE', 'unavailable', '该实验执行端或版本当前未配置。');
         }
@@ -86,9 +92,12 @@ export function createExperimentRetries({ records, evaluators, runtimes, reporte
         if (!pinned) throw new Error('Retry case was removed from the saved experiment plan');
         const runtime = retry.runtimeKey && runtimeByKey.get(retry.runtimeKey);
         if (retry.runtimeKey && !runtime) throw new Error('Pinned runtime is unavailable');
-        const scorers = getExperimentEvaluators(evaluators, retry.refs);
-        const results = await evaluateExperimentCase({ ...context, signal }, retry.id, pinned, scorers, runtime || undefined,
-          retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined);
+        const worker = { ...context, signal };
+        const results = retry.plan.mode === 'score_only' && retry.plan.watch && scoreWatchCase
+          ? await scoreWatchCase({ ...worker, principalId: retry.ownerId }, retry.refs, pinned)
+          : await evaluateExperimentCase(worker, retry.id, pinned, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory)),
+            runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
+            readTrajectory, retry.ownerId);
         if (results.some((row, index) => row.caseId !== retry.caseId ||
           row.evaluator.key !== retry.refs[index].key || row.evaluator.version !== retry.refs[index].version)) {
           throw new Error('Evaluator returned an unexpected result identity');

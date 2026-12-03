@@ -6,8 +6,8 @@ import { ApplicationError } from '../../../../packages/core/foundation/common/er
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
 import type { Ack } from '../../../../packages/core/foundation/device-protocol';
-import type {
-  DeviceEvaluationCommand, DeviceEvaluationResult,
+import {
+  maximumDeviceEvaluationResultBytes, type DeviceEvaluationCommand, type DeviceEvaluationResult,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { json, readJsonPayload } from '../http/project-request';
 
@@ -97,23 +97,16 @@ function parseResult(body: Record<string, unknown>): DeviceEvaluationResult {
   throw invalidMessage();
 }
 
-export function createDeviceExecutionController(service: DeviceExecutionService, authentication: DeviceAuthentication) {
+export function createDeviceExecutionAuthorizer(authentication: DeviceAuthentication) {
   const { projectId, fixed, resolve } = authentication;
   if (!identifier.test(projectId) || fixed && (!identifier.test(fixed.clientId) || !tokenFormat.test(fixed.token))) {
     throw new Error('Invalid device execution credentials');
   }
   const expected = fixed ? digest(fixed.token) : undefined;
 
-  return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string): Promise<boolean> => {
-    const route = routePattern.exec(url.pathname);
-    if (!route) return false;
-    const [, requestedProject, requestedClient, resource, messageId] = route;
-    const isClaim = resource === 'commands' && req.method === 'GET';
-    const isAck = messageId !== undefined && req.method === 'PUT';
-    const isInbox = resource === 'inbox' && req.method === 'POST';
-    if (!isClaim && !isAck && !isInbox) return false;
-
-    const provided = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+  return async (authorization: string | undefined, requestedProject: string, requestedClient: string,
+    requestId: string): Promise<WorkspaceContext> => {
+    const provided = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (!provided || !tokenFormat.test(provided)) {
       throw deviceError('DEVICE_AUTH_REQUIRED', 'unauthenticated', '设备凭据缺失或无效。');
     }
@@ -123,8 +116,21 @@ export function createDeviceExecutionController(service: DeviceExecutionService,
     if (requestedProject !== projectId || requestedClient !== clientId) {
       throw deviceError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '设备凭据与请求的项目或设备不一致。');
     }
-    const context = { projectId, workspaceId: projectId, principalId: `device:${clientId}`, requestId };
+    return { projectId, workspaceId: projectId, principalId: `device:${clientId}`, requestId };
+  };
+}
 
+export function createDeviceExecutionController(service: DeviceExecutionService, authorize: ReturnType<typeof createDeviceExecutionAuthorizer>) {
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string): Promise<boolean> => {
+    const route = routePattern.exec(url.pathname);
+    if (!route) return false;
+    const [, projectId, clientId, resource, messageId] = route;
+    const isClaim = resource === 'commands' && req.method === 'GET';
+    const isAck = messageId !== undefined && req.method === 'PUT';
+    const isInbox = resource === 'inbox' && req.method === 'POST';
+    if (!isClaim && !isAck && !isInbox) return false;
+
+    const context = await authorize(req.headers.authorization, projectId, clientId, requestId);
     if (isClaim) {
       const command = await service.claim(context, clientId);
       json(res, 200, { items: command ? [command] : [] });
@@ -132,7 +138,7 @@ export function createDeviceExecutionController(service: DeviceExecutionService,
       const ack = parseAck(await messageBody(req, 4 * 1024), messageId);
       json(res, 200, await service.acknowledge(context, clientId, messageId, ack));
     } else {
-      const result = parseResult(await messageBody(req, 2 * 1024 ** 2));
+      const result = parseResult(await messageBody(req, maximumDeviceEvaluationResultBytes));
       json(res, 200, await service.complete(context, clientId, result));
     }
     return true;

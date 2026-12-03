@@ -18,7 +18,7 @@ export type ModelSettingsChange =
   | { action: 'activateModel'; configId: string }
   | { action: 'setSearch'; provider: SearchProvider; apiKey?: string | null };
 
-export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs'> {
+export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider' | 'protocol' | 'testTimeoutMs' | 'baseUrl'> {
   id: string;
   name: string;
   credentialConfigured: boolean;
@@ -49,7 +49,7 @@ export interface ModelPricing {
 }
 
 export interface ModelConfigurationService {
-  readSettings(context: CallContext): Promise<ModelSettings>;
+  readSettings(context: CallContext, view?: 'registry'): Promise<ModelSettings>;
   updateSettings(context: CallContext, change: ModelSettingsChange): Promise<ModelSettings>;
   testConnection(context: CallContext, input: { configId?: string; config?: ModelConnection }): Promise<{
     success: true; elapsedMs: number; timeoutMs: number;

@@ -24,6 +24,27 @@ test('rejects cleartext submission before the credential leaves the browser', as
   await assert.rejects(client.changePassword('example-password'), /WEB_HTTPS_REQUIRED/);
 });
 
+test('sets and changes the signed-in password on approved HTTP loopback', async () => {
+  const passwords: unknown[] = [];
+  const client = createAccountSettingsClient(async (path, init) => {
+    if (path === '/v1/auth/login-mode') {
+      assert.equal(init?.body, undefined);
+      return Response.json({ mode: 'standalone', allowHttpLoopback: true });
+    }
+    assert.equal(path, '/v1/auth/password');
+    assert.equal(init?.credentials, 'same-origin');
+    passwords.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  }, 'http:', '127.0.0.1');
+  await client.changePassword('example-password');
+  await client.changePassword('updated-password', 'example-password');
+  await assert.rejects(client.createAccount('user', false), /WEB_HTTPS_REQUIRED/);
+  assert.deepEqual(passwords, [
+    { newPassword: 'example-password' },
+    { newPassword: 'updated-password', currentPassword: 'example-password' },
+  ]);
+});
+
 test('preserves diagnostic identifiers and discards a password endpoint’s message', async () => {
   const client = createAccountSettingsClient(async () => Response.json({
     code: 'CURRENT_PASSWORD_INVALID', message: 'echo-example',

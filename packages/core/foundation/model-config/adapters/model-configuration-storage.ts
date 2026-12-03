@@ -3,7 +3,7 @@ import type { CallContext } from '../../common/context/call-context';
 import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
-import { modelConfigError } from '../model-configuration-input';
+import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
@@ -23,10 +23,12 @@ interface Configuration {
 }
 
 
-function publicSettings(state: Configuration): ModelSettings {
+function publicSettings(state: Configuration, registry = false): ModelSettings {
   return {
-    configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, key, headerValues }) =>
-      ({ id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: Boolean(key || headerValues) })),
+    configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, baseUrl, key, headerValues }) => {
+      const endpoint = registry ? registryBaseUrl(baseUrl) : undefined;
+      return { id, name, provider, model, protocol, testTimeoutMs, ...(endpoint && { baseUrl: endpoint }), credentialConfigured: Boolean(key || headerValues) };
+    }),
     activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
   };
 }
@@ -75,7 +77,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       if (!key) throw modelConfigError('MODEL_WEB_SEARCH_UNAVAILABLE', 'unavailable', 'Configure Tavily before enabling web search.');
       return search(context, query, key);
     },
-    async readSettings(context) { return publicSettings(await state.read(context)); },
+    async readSettings(context, view) { return publicSettings(await state.read(context), view === 'registry'); },
     async updateSettings(context, change) {
       return publicSettings(await state.update(context, current => {
         if (change.action === 'setSearch') {

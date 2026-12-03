@@ -60,7 +60,7 @@ async function start(t, env) {
 
 test('Trace datasets, Skill score imports and quality reporting use real storage across two platform instances',
   { timeout: 150_000 }, async t => {
-    const project = 'evaluation-generation-' + randomUUID().slice(0, 12);
+    const project = 'default';
     const token = randomUUID() + randomUUID();
     const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
     const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
@@ -76,7 +76,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
       OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
       OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
       OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-      OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+      PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
       OBS_ARTIFACT_DIRECTORY: dir,
     };
     execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
@@ -84,12 +84,13 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     const paths = '/v1/projects/' + project;
     const datasets = '/evaluation/datasets';
     function response(instance, path, expected, options = {}) {
-      const { method = 'GET', body, key } = options;
+      const { method = 'GET', body, key, revision } = options;
       const isMultipart = body instanceof FormData;
       return fetch(instance.origin + paths + path, {
         method, signal: AbortSignal.timeout(8000),
         headers: { Authorization: 'Bearer ' + token, ...(key && { 'Idempotency-Key': key }),
-          ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }) },
+          ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }),
+          ...(revision && { 'If-Match': '"' + revision + '"' }) },
         ...(body !== undefined && { body: isMultipart ? body : JSON.stringify(body) }),
       }).then(async res => {
         const value = res.status === 204 ? undefined : await res.json();
@@ -119,14 +120,14 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
 
     const utc = new Date(Date.now() - 2000).toISOString();
     const trace = await response(second, '/observation/ingest/upload', 200, { method: 'POST', body: {
-      framework: 'opencode', agentName: 'release-observer', task_id: 'release-2026', skill: 'release-report',
+      framework: 'trae', agentName: 'release-observer', task_id: 'release-2026', skill: 'release-report',
       query: 'What version is ready?', final_result: 'Build v4 is ready.', timestamp: utc, opencode_cli_completed: true,
       interactions: [{ role: 'user', content: 'What version is ready?', timestamp: utc }],
     } });
     const query = new URLSearchParams({ from: new Date(Date.now() - 86_400_000).toISOString(), to: new Date().toISOString() });
     const optionsPath = datasets + '/generation-options?' + query;
     const options = await waitFor(() => response(first, optionsPath, 200), result => result.agents.some(agent => agent.traceCount === 1));
-    assert.deepEqual(options.platforms.map(platform => platform.id), ['opencode']);
+    assert.deepEqual(options.platforms.map(platform => platform.id), ['trae']);
     assert.equal(options.agents[0].name, 'release-observer');
     const executions = await response(first, '/observation/observation-data?query=What%20version%20is%20ready', 200);
     assert.equal(executions.items[0].traceId, trace.upload_id);
@@ -134,7 +135,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
 
     const quality = '/evaluation/quality';
     const qualityAgents = await response(second, quality + '/agents', 200);
-    assert.deepEqual(qualityAgents.agents, [{ name: 'release-observer', traceCount: 1, platform: 'opencode' }]);
+    assert.deepEqual(qualityAgents.agents, [{ name: 'release-observer', traceCount: 1, platform: 'trae' }]);
     assert.deepEqual(qualityAgents.skills, ['release-report']);
     const executionList = await response(first, quality + '/executions?' + new URLSearchParams({
       ...Object.fromEntries(query), agent: 'release-observer', skill: 'release-report',
@@ -176,7 +177,7 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
 
     const entropy = randomUUID();
     const requestId = '019b1111-1111-7111-8' + entropy.slice(0, 3) + '-' + entropy.slice(-12);
-    const cfg = { name: 'Release replays', description: 'Evidence captured by platform', platform: 'opencode',
+    const cfg = { name: 'Release replays', description: 'Evidence captured by platform', platform: 'trae',
       agentKey: options.agents[0].agentKey, limit: 2, from: query.get('from'), to: query.get('to'), requestId };
     const kickoff = await response(first, datasets + '/trace-generation', 202, { method: 'POST', body: cfg });
     assert.deepEqual(await response(second, datasets + '/trace-generation', 202, { method: 'POST', body: cfg }), kickoff);
@@ -192,6 +193,34 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(saved.generationSource, 'trace');
     assert.equal(saved.cases[0].input, 'What version is ready?');
     assert.equal(saved.cases[0].expectedOutput, 'Build v4 is ready.');
+    const editMetadata = { method: 'PATCH', key: randomUUID(), revision: saved.revision,
+      body: { name: 'Renamed replay set', description: 'Only the description changed' } };
+    const unauthorizedMeta = await fetch(first.origin + paths + entry + '?view=metadata', {
+      method: 'PATCH', body: JSON.stringify(editMetadata.body),
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': editMetadata.key, 'If-Match': '"1"' },
+    });
+    assert.equal(unauthorizedMeta.status, 401);
+    const renamed = await response(second, entry + '?view=metadata', 200, editMetadata);
+    assert.equal(renamed.revision, '2');
+    assert.equal(renamed.name, editMetadata.body.name);
+    assert.equal(renamed.description, editMetadata.body.description);
+    assert.deepEqual(renamed.cases, saved.cases);
+    assert.deepEqual(renamed.fields, saved.fields);
+    assert.equal(renamed.readOnly, true);
+    assert.deepEqual(await response(first, entry, 200), renamed);
+    assert.deepEqual(await response(first, entry + '?revision=1', 200), saved);
+    assert.deepEqual(await response(first, entry + '?view=metadata', 200, editMetadata), renamed);
+    assert.equal((await response(first, entry + '?view=metadata', 409, {
+      ...editMetadata, key: randomUUID(), body: { name: 'Stale edit' },
+    })).code, 'DATASET_REVISION_CONFLICT');
+    assert.equal((await response(first, entry + '?view=metadata', 422, {
+      ...editMetadata, key: randomUUID(), revision: '2', body: { name: 'Not a metadata edit', cases: [] },
+    })).code, 'DATASET_METADATA_INVALID');
+    assert.equal((await response(first, entry, 409, {
+      ...editMetadata, key: randomUUID(), revision: '2', body: { name: 'Ordinary replacement', cases: [] },
+    })).code, 'DATASET_GENERATION_READ_ONLY');
+    assert.deepEqual((await response(first, entry + '/generation', 200)).generationConfig, cfg);
+
     const list = await response(second, datasets, 200);
     assert.ok(list.items.some(item => item.id === kickoff.datasetId));
     await response(second, entry + '/generation/cancel', 409, { method: 'POST' });

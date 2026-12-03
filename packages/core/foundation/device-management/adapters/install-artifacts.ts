@@ -1,4 +1,4 @@
-import { open, realpath } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { ClientInstallDownloadService, InstallDownload } from '../client-install-download-service';
 import { deviceManagementError } from '../device-management-input';
@@ -19,14 +19,19 @@ const extensions: Record<string, string> = {
 const frameworkSet = (values: readonly string[]) => [...values].sort().join(',');
 
 export function createFilesystemInstallDownloads(directory?: string, maxBytes = 128 * 1024 ** 2): ClientInstallDownloadService {
-  async function read(root: string, path: string, sizeLimit: number): Promise<InstallDownload> {
+  async function locate(root: string, path: string) {
     if (typeof path !== 'string' || !path || isAbsolute(path)) throw unavailable();
+    const target = await realpath(resolve(root, path));
+    const name = basename(path);
+    const inside = relative(root, target);
+    if (!inside || inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside) ||
+        !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw unavailable();
+    return { target, name };
+  }
+
+  async function read(root: string, path: string, sizeLimit: number): Promise<InstallDownload> {
     try {
-      const target = await realpath(resolve(root, path));
-      const name = basename(path);
-      const inside = relative(root, target);
-      if (!inside || inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside) ||
-          !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(name)) throw unavailable();
+      const { target, name } = await locate(root, path);
       const handle = await open(target, 'r');
       try {
         const info = await handle.stat();
@@ -55,6 +60,27 @@ export function createFilesystemInstallDownloads(directory?: string, maxBytes = 
   }
 
   return {
+    async listFrameworks(platform) {
+      const { root, manifest } = await catalog();
+      const expected = platform === 'windows' ? '.ps1' : '.sh';
+      const result = new Set<string>();
+      for (const entry of manifest.installers) {
+        if (!entry || entry.platform !== platform || !Array.isArray(entry.frameworks) ||
+            typeof entry.path !== 'string' || !entry.path.endsWith(expected)) continue;
+        const framework = entry.variant === 'standard' && entry.frameworks.length === 1 ? entry.frameworks[0]
+          : entry.frameworks.length === 0 && ['codex', 'deepseek-harness', 'mcts-xgovernor', 'pi-agent'].includes(entry.variant)
+            ? entry.variant : undefined;
+        if (typeof framework !== 'string' || result.has(framework)) continue;
+        try {
+          const { target } = await locate(root, entry.path);
+          const info = await stat(target);
+          if (info.isFile() && info.size <= maxBytes) result.add(framework);
+        } catch {
+          continue;
+        }
+      }
+      return [...result];
+    },
     async getInstaller(_context, selection) {
       const { root, manifest } = await catalog();
       const wanted = frameworkSet(selection.frameworks);

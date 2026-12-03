@@ -1,7 +1,12 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { DiagnosisRunView } from '@/components/diagnosis/DiagnosisRunView';
-import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
+import { PageContainer } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
+import { Button } from '@/components/ui/button';
+import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/diagnosis-navigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -9,16 +14,22 @@ export async function generateMetadata() {
   return { title: t('web.pages.diagnosisDetail') + ' · Agent Insight' };
 }
 
-export default async function DiagnosisRunPage({ params }: { params: Promise<{ runId: string }> }) {
+export default async function DiagnosisRunPage({ params, searchParams }: {
+  params: Promise<{ runId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const [{ runId }, query] = await Promise.all([params, searchParams]);
+  const backHref = safeDiagnosisReturnTo(diagnosisSearchValue(query, 'returnTo'), '/fault');
+  if (runId === 'agent-runtime') notFound();
   const { t } = await getServerI18n();
-  const { runId } = await params;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
+  const projectId = getDeploymentProjectId();
   return (
-    <main>
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <WorkspaceTopBar title={t('nav.fault')} actions={
+        <Button size="sm" variant="outline" asChild><Link href={backHref}>{t('common.back')}</Link></Button>
+      } />
       <PageContainer>
-        <PageHeader title={t('web.pages.diagnosisDetail')} description={<span className="break-all">{runId}</span>}
-          actions={<Link href="/diagnosis-runs/new" className="text-sm text-primary hover:underline">{t('web.pages.newDiagnosis')}</Link>} />
-        <DiagnosisRunView key={JSON.stringify([projectId, runId])} projectId={projectId} runId={runId} />
+        <DiagnosisRunView key={JSON.stringify([projectId, runId])} projectId={projectId} runId={runId} backHref={backHref} />
       </PageContainer>
     </main>
   );

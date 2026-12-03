@@ -103,7 +103,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "pattern": "^[!-~]+$"
             }
           }
         ],
@@ -120,7 +121,8 @@
                         "type": "array",
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "maxLength": 256
                         },
                         "minItems": 1,
                         "maxItems": 30,
@@ -146,7 +148,8 @@
                         "type": "array",
                         "items": {
                           "type": "string",
-                          "minLength": 1
+                          "minLength": 1,
+                          "maxLength": 256
                         },
                         "minItems": 1,
                         "maxItems": 30,
@@ -155,6 +158,10 @@
                       "expectedInputHash": {
                         "type": "string",
                         "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "background": {
+                        "type": "boolean",
+                        "description": "后台执行并保留每个实际诊断模块的状态；省略时沿用请求内执行。"
                       }
                     },
                     "required": [
@@ -273,6 +280,9 @@
           "snapshot": {
             "type": "object",
             "properties": {
+              "experimentName": {
+                "type": "string"
+              },
               "input": {
                 "type": "string"
               },
@@ -348,6 +358,18 @@
           },
           "evaluator": {
             "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "humanScore": {
+            "type": "number",
+            "nullable": true
+          },
+          "humanReason": {
+            "type": "string",
+            "nullable": true
           },
           "score": {
             "type": "number",

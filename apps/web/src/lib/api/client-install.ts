@@ -1,5 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
+import { DEFAULT_PROJECT_ID } from '../../../../../packages/core/foundation/common/context/deployment-project';
 
 export type InstallerPlatform = 'linux' | 'macos' | 'windows';
 export const installerVariants = {
@@ -7,20 +8,133 @@ export const installerVariants = {
   auto: { label: 'web.labels.client-install.pickInTerminal', platforms: ['linux', 'macos', 'windows'] },
   codex: { label: 'Codex', platforms: ['linux', 'macos', 'windows'], frameworks: ['codex'] },
   'deepseek-harness': { label: 'DeepSeek Harness', platforms: ['linux', 'macos'], frameworks: ['deepseek-harness'] },
-  'goal-plus': { label: 'Goal Plus', platforms: ['linux', 'macos', 'windows'] },
   'mcts-xgovernor': { label: 'MCTS（xGovernor）', platforms: ['linux', 'macos'], frameworks: ['mcts-xgovernor'] },
   'pi-agent': { label: 'Pi Agent', platforms: ['linux', 'macos', 'windows'], frameworks: ['pi-agent'] },
   'ras-client': { label: 'web.labels.client-install.persistentClient', platforms: ['linux', 'macos'] },
 } satisfies Record<string, { label: string; platforms: InstallerPlatform[]; frameworks?: string[] }>;
 export type InstallerVariant = keyof typeof installerVariants;
 
+export interface InstallationAccess {
+  apiKey: string;
+  username?: string;
+  frameworks?: { linux: string[]; macos?: string[]; windows: string[] };
+  autoGen?: { filename: string };
+}
+
+const autoGenWheel = /^agent_insight_autogen-([A-Za-z0-9][A-Za-z0-9_.]*?)-py3-none-any\.whl$/;
+const shellQuote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+const containsControl = (value: string) => /[\u0000-\u001f\u007f]/u.test(value);
+
+function installerPath(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[]) {
+  const parameters = new URLSearchParams({ platform });
+  if ((variant === 'standard' || variant === 'auto') && frameworks.length) parameters.set('frameworks', frameworks.join(','));
+  return `/v1/platform/installers/${variant}?${parameters}`;
+}
+
+export function collectorInstallCommand(origin: string, variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], apiKey: string,
+  environment: readonly string[] = [], detectUnixPlatform = false) {
+  const url = new URL(installerPath(variant, platform, frameworks), origin).href;
+  if (platform === 'windows') {
+    return `$script = (Invoke-WebRequest -UseBasicParsing -Uri '${url}' -Headers @{ Authorization = 'Bearer ${apiKey}' } -MaximumRedirection 0 -ErrorAction Stop).Content; if ($script -is [byte[]]) { $script = [Text.Encoding]::UTF8.GetString($script) }; & ([ScriptBlock]::Create($script))`;
+  }
+  const commandUrl = detectUnixPlatform
+    ? shellQuote(url).replace('?platform=linux', `?platform='"$install_platform"'`)
+    : shellQuote(url);
+  const platformSetup = detectUnixPlatform
+    ? 'case "$(uname -s)" in Darwin) install_platform=macos ;; Linux) install_platform=linux ;; *) echo "Unsupported platform" >&2; exit 1 ;; esac; '
+    : '';
+  return `(set -o pipefail; ${platformSetup}curl -fsS -H ${shellQuote('Authorization: Bearer ' + apiKey)} ${commandUrl} | ${[...environment, 'bash'].join(' ')})`;
+}
+
+export function integrationInstallCommands(origin: string, selected: readonly string[], apiKey?: string, options: {
+  difyEndpoint?: string;
+  mctsRepository?: string;
+  frameworks?: InstallationAccess['frameworks'];
+} = {}): { linux?: string; windows?: string; showWindows: boolean; linuxAvailable: boolean; macosAvailable: boolean; windowsAvailable: boolean; invalid?: 'dify' | 'mcts' } {
+  const dify = selected.includes('dify');
+  const mcts = selected.includes('mcts-xgovernor');
+  const showWindows = !dify && !mcts;
+  const { frameworks, difyEndpoint = '', mctsRepository = '' } = options;
+  const availableOn = (available: string[]) => available.length > 0 && selected.every(value => available.includes(value));
+  const linuxAvailable = !frameworks || availableOn(frameworks.linux);
+  const macosAvailable = availableOn(frameworks?.macos ?? []);
+  const windowsAvailable = showWindows && (!frameworks || availableOn(frameworks.windows));
+  const base = { showWindows, linuxAvailable, macosAvailable, windowsAvailable };
+  const endpoint = difyEndpoint.trim();
+  if (dify && endpoint) {
+    const address = URL.canParse(endpoint) ? new URL(endpoint) : undefined;
+    if (!address || !/^https?:\/\//u.test(endpoint) || address.username || address.password || address.search || address.hash ||
+        !address.pathname.endsWith('/v1/traces')
+        || containsControl(difyEndpoint)) return { ...base, invalid: 'dify' };
+  }
+  const repository = mctsRepository.trim();
+  if (mcts && (!repository.startsWith('/') || containsControl(mctsRepository))) return { ...base, invalid: 'mcts' };
+  if (!origin || !apiKey) return base;
+
+  const variant = selected.length ? 'standard' : 'auto';
+  const env = [
+    ...(mcts ? [`AGENT_INSIGHT_MCTS_REPO_DIR=${shellQuote(repository)}`] : []),
+    ...(dify && endpoint ? [`AGENT_INSIGHT_DIFY_ENDPOINT=${shellQuote(endpoint)}`] : []),
+  ];
+  return {
+    ...base, linux: linuxAvailable || macosAvailable
+      ? collectorInstallCommand(origin, variant, linuxAvailable ? 'linux' : 'macos', selected, apiKey, env, linuxAvailable && macosAvailable)
+      : undefined,
+    windows: windowsAvailable ? collectorInstallCommand(origin, variant, 'windows', selected, apiKey) : undefined,
+  };
+}
+
+export function autoGenPackageCommands(origin: string, filename: string, apiKey?: string) {
+  const version = autoGenWheel.exec(filename)?.[1];
+  if (!origin || !apiKey || !version) return undefined;
+  const query = new URLSearchParams({ file: filename });
+  const url = new URL('/v1/platform/install-assets/autogen-package?' + query, origin).href;
+  const download = `curl -fsS -H ${shellQuote('Authorization: Bearer ' + apiKey)} ${shellQuote(url)} -o ${shellQuote(filename)}`;
+  const packageFile = shellQuote('./' + filename);
+  return {
+    version,
+    install: `${download} && python -m pip install ${packageFile}`,
+    refresh: `${download} && python -m pip install --force-reinstall --no-deps --no-cache-dir ${packageFile} && python -m pip check`,
+  };
+}
+
 export const supportedFrameworks = {
   opencode: 'OpenCode', openclaw: 'OpenClaw', claude: 'Claude Code', codeagent: 'CodeAgent',
-  hermes: 'Hermes', xiaoo: 'xiaoO', jiuwen: 'JiuwenSwarm', llamaindex: 'LlamaIndex', qoder: 'Qoder',
+  hermes: 'Hermes', xiaoo: 'xiaoO', jiuwen: 'JiuwenSwarm', llamaindex: 'LlamaIndex', qoder: 'Qoder CN product family',
   trae: 'Trae IDE', actrail: 'AcTrail', 'pi-agent': 'Pi Agent', qwencode: 'Qwen Code', codex: 'Codex',
-  'deepseek-harness': 'DeepSeek Harness', qwenpaw: 'QwenPaw', 'mcts-xgovernor': 'MCTS（xGovernor）',
+  'deepseek-harness': 'DeepSeek Harness', qwenpaw: 'QwenPaw', 'mcts-xgovernor': 'MCTS (xGovernor)',
   workbuddy: 'WorkBuddy', dify: 'Dify',
 };
+
+const collectorChannels = {
+  traces: ['otlp/v1/traces', 'platform.clientInstall.collectorTraces'],
+  logs: ['otlp/v1/logs', 'platform.clientInstall.collectorLogs'],
+  metrics: ['otlp/v1/metrics', 'platform.clientInstall.collectorMetrics'],
+  snapshot: ['ingest/upload', 'platform.clientInstall.collectorSnapshot'],
+  context: ['ingest/claude/context', 'platform.clientInstall.collectorContext'],
+  bindings: ['ingest/collaborations/sessions', 'platform.clientInstall.collectorBindings'],
+  relationships: ['ingest/collaborations/events', 'platform.clientInstall.collectorRelationships'],
+} as const;
+type CollectorChannel = keyof typeof collectorChannels;
+
+const collectorFrameworks: Record<keyof typeof supportedFrameworks, readonly CollectorChannel[]> = {
+  opencode: ['traces'], openclaw: ['traces'], claude: ['logs', 'context'], codeagent: ['logs'],
+  hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], qoder: ['traces'],
+  trae: ['snapshot'], actrail: ['traces'], 'pi-agent': ['traces'],
+  qwencode: ['traces', 'logs'], codex: ['traces'], 'deepseek-harness': ['logs'], qwenpaw: ['traces'],
+  'mcts-xgovernor': ['traces', 'bindings', 'relationships'], workbuddy: ['traces'], dify: ['traces', 'metrics'],
+};
+
+export function collectorReportingTargets(origin: string, projectId: string, selected: readonly string[]) {
+  const base = `${origin.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(projectId)}/observation/`;
+  const frameworks = [...new Set(selected)].filter((key): key is keyof typeof collectorFrameworks =>
+    Object.hasOwn(collectorFrameworks, key));
+  return (Object.keys(collectorChannels) as CollectorChannel[]).flatMap(key => {
+    const applicable = frameworks.filter(framework => collectorFrameworks[framework].includes(key));
+    const [path, label] = collectorChannels[key];
+    return applicable.length ? [{ key, label, url: base + path, frameworks: applicable }] : [];
+  });
+}
 
 export interface InstallAsset {
   label: string;
@@ -42,7 +156,6 @@ export const installAssets = {
     'dsh-context-source.mjs', 'dsh-context-details.mjs', 'replay-compat.mjs',
   ] },
   'example-messages': { label: 'web.labels.client-install.exampleMessages', filename: 'example-messages.json' },
-  'goal-plus.assets': { label: 'web.labels.client-install.goalPlusCollector', files: ['goal-plus-collector.zip'] },
   'hermes-plugin': { label: 'web.labels.client-install.hermesPlugin', filename: 'hermes-plugin.py' },
   'jiuwen-extension': { label: 'web.labels.client-install.jiuwenExtension', filename: 'extension.py' },
   'llamaindex-collector': { label: 'web.labels.client-install.llamaIndexCollector', filename: 'agent-insight-llamaindex.zip' },
@@ -55,7 +168,7 @@ export const installAssets = {
   'opencode-uploader': { label: 'web.labels.client-install.openCodeUploader', filename: 'opencode-uploader.js' },
   'pi-agent.assets': { label: 'web.labels.client-install.piCollector', files: [
     'pi-agent-bundle.zip', 'package.json', 'pi-agent-insight.ts', 'pi-trace-core.cjs', 'self-check.cjs', 'uninstall.cjs',
-    'install.cjs', 'trace-transport.cjs', 'install-modules.cjs', 'pi-trace-helpers.cjs', 'collaboration-transport.cjs',
+    'install.cjs', 'trace-transport.cjs', 'install-modules.cjs', 'pi-trace-helpers.cjs',
   ] },
   'qoder-desktop-vsix': { label: 'web.labels.client-install.qoderDesktop', filename: 'agent-insight-qoder.vsix' },
   'qoder-jetbrains-plugin': { label: 'web.labels.client-install.qoderJetBrains', filename: 'agent-insight-qoder-jetbrains.zip' },
@@ -65,18 +178,64 @@ export const installAssets = {
   'workbuddy-collector': { label: 'web.labels.client-install.workBuddy', files: [
     'workbuddy_setup.mjs', 'collector.mjs', 'session-registry.mjs', 'mapper.cjs', 'sdk-log.cjs', 'trace-transport.cjs',
   ] },
+  'xiaoo-collector': { label: 'web.labels.client-install.xiaooCollector', filename: 'xiaoo-collector.py' },
 } satisfies Record<string, InstallAsset>;
 export type InstallAssetKey = keyof typeof installAssets;
 
-export function langfuseTraceConfig(origin: string, projectId: string) {
+export function otlpExporterConfig(origin: string, projectId: string) {
+  const base = `${origin.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(projectId)}/observation/otlp`;
+  const traceEndpoint = base + '/v1/traces';
+  const metricsEndpoint = base + '/v1/metrics';
+  const token = 'replace-with-personal-api-key';
+  return {
+    traceEndpoint,
+    environment: [
+      'OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf',
+      `OTEL_EXPORTER_OTLP_ENDPOINT=${base}`,
+      `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20${token}`,
+    ].join('\n'),
+    openCodeEnvironment: [
+      `AGENT_INSIGHT_PLATFORM_URL=${origin.replace(/\/$/, '')}`,
+      ...(projectId === DEFAULT_PROJECT_ID ? [] : [`PROJECT_ID=${projectId}`]),
+      `AGENT_INSIGHT_CAPTURE_TOKEN=${token}`,
+    ].join('\n'),
+    xiaooEnvironment: [
+      `AGENT_INSIGHT_OTLP_TRACES_URL=${traceEndpoint}`,
+      `AGENT_INSIGHT_CAPTURE_TOKEN=${token}`,
+    ].join('\n'),
+    claudeEnvironment: [
+      'CLAUDE_CODE_ENABLE_TELEMETRY=1',
+      'OTEL_LOGS_EXPORTER=otlp',
+      'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/protobuf',
+      `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=${base}/v1/logs`,
+      `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ${token}"`,
+    ].join('\n'),
+    difyEnvironment: [
+      'ENABLE_OTEL=true',
+      'OTEL_EXPORTER_TYPE=otlp',
+      'OTEL_EXPORTER_OTLP_PROTOCOL=http',
+      `OTLP_BASE_ENDPOINT=${base}`,
+      `OTLP_TRACE_ENDPOINT=${traceEndpoint}`,
+      `OTLP_METRIC_ENDPOINT=${metricsEndpoint}`,
+      `OTLP_API_KEY=${token}`,
+    ].join('\n'),
+    difyAgentEnvironment: [
+      'DIFY_AGENT_TRAJECTORY_ENABLED=true',
+      `DIFY_AGENT_TRAJECTORY_OTLP_TRACES_ENDPOINT=${traceEndpoint}`,
+      `DIFY_AGENT_TRAJECTORY_OTLP_HEADERS=${JSON.stringify({ Authorization: 'Bearer ' + token })}`,
+    ].join('\n'),
+  };
+}
+
+export function langfuseTraceConfig(origin: string, projectId: string, account?: { username: string; apiKey: string }) {
   const base = `${origin.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(projectId)}/observation/langfuse`;
   return {
     base,
     traceEndpoint: base + '/api/public/otel/v1/traces',
     environment: [
       `LANGFUSE_BASE_URL=${base}`,
-      'LANGFUSE_PUBLIC_KEY=<ACCOUNT_USERNAME>',
-      'LANGFUSE_SECRET_KEY=<ACCOUNT_API_KEY>',
+      `LANGFUSE_PUBLIC_KEY=${account?.username ?? '<ACCOUNT_USERNAME>'}`,
+      `LANGFUSE_SECRET_KEY=${account?.apiKey ?? '<ACCOUNT_API_KEY>'}`,
       'LANGFUSE_OTEL_COMPRESSION=none',
     ].join('\n'),
   };
@@ -89,9 +248,14 @@ const assetMime = new Set([
   'text/plain', 'text/javascript', 'text/x-python', 'text/x-shellscript', 'text/markdown', 'text/yaml',
 ]);
 
+export function enrollmentTokenExpired(expiresAt: string, now = Date.now()): boolean {
+  const deadline = Date.parse(expiresAt);
+  return !Number.isFinite(deadline) || deadline <= now;
+}
+
 export function createClientInstallApi(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol) {
-  async function blob(path: string, accepted: Set<string>, signal?: AbortSignal): Promise<Blob> {
-    const response = await requestResponse(transport, path, signal);
+  async function blob(path: string, accepted: Set<string>, signal?: AbortSignal, apiKey?: string): Promise<Blob> {
+    const response = await requestResponse(transport, path, signal, apiKey ? { headers: { Authorization: 'Bearer ' + apiKey } } : undefined);
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     if (!contentType || !accepted.has(contentType)) {
       throw createUiError("web.errors.clientInstall.installerFormat", "WEB_INSTALLER_FORMAT");
@@ -102,20 +266,42 @@ export function createClientInstallApi(transport: typeof fetch = fetch, protocol
     });
   }
 
-  function downloadVariant(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal) {
+  function downloadVariant(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal, apiKey?: string) {
     const supported: InstallerPlatform[] = installerVariants[variant].platforms;
     if (!supported.includes(platform) || (platform === 'windows' && frameworks.some(item => item === 'dify' || item === 'mcts-xgovernor'))) {
       throw createUiError("web.errors.clientInstall.installerPlatformUnsupported", "WEB_INSTALLER_PLATFORM_UNSUPPORTED");
     }
-    const parameters = new URLSearchParams({ platform });
-    if ((variant === 'standard' || variant === 'auto') && frameworks.length) parameters.set('frameworks', frameworks.join(','));
-    return blob(`/v1/platform/installers/${variant}?${parameters}`, new Set([octets]), signal);
+    return blob(installerPath(variant, platform, frameworks), new Set([octets]), signal, variant === 'ras-client' ? undefined : apiKey);
+  }
+
+  async function readInstallationAccess(variant: InstallerVariant, platform: InstallerPlatform, selected: readonly string[], signal?: AbortSignal): Promise<InstallationAccess> {
+    const response = await requestResponse(transport, installerPath(variant, platform, selected), signal, { method: 'POST' });
+    const result = await response.json().catch(() => undefined) as Partial<InstallationAccess> | undefined;
+    if (typeof result?.apiKey !== 'string' || !/^aic1_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(result.apiKey)) {
+      throw createUiError("web.errors.clientInstall.apiResponseError", "WEB_API_RESPONSE_ERROR");
+    }
+    const { apiKey, username, frameworks, autoGen } = result;
+    const selection = Array.isArray(frameworks?.linux) && frameworks.linux.every(value => typeof value === 'string') &&
+      Array.isArray(frameworks.windows) && frameworks.windows.every(value => typeof value === 'string') ? {
+        linux: frameworks.linux, windows: frameworks.windows,
+        ...(Array.isArray(frameworks.macos) && frameworks.macos.every(value => typeof value === 'string') ? { macos: frameworks.macos } : {}),
+      } : undefined;
+    return {
+      apiKey,
+      ...(typeof username === 'string' && username.trim() && !containsControl(username) && { username }),
+      ...(selection && { frameworks: selection }),
+      ...(typeof autoGen?.filename === 'string' && autoGenWheel.test(autoGen.filename) && { autoGen: { filename: autoGen.filename } }),
+    };
   }
 
   return {
     download: (platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal) =>
       downloadVariant('standard', platform, frameworks, signal),
     downloadVariant,
+    installationAccess: (signal?: AbortSignal) => readInstallationAccess('auto', 'linux', [], signal),
+    async installKey(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], signal?: AbortSignal) {
+      return (await readInstallationAccess(variant, platform, frameworks, signal)).apiKey;
+    },
     async downloadAsset(key: InstallAssetKey, file?: string, signal?: AbortSignal) {
       const asset: InstallAsset | undefined = Object.hasOwn(installAssets, key) ? installAssets[key] : undefined;
       if (!asset || (asset.files ? !file || !asset.files.includes(file) : file !== undefined)) {

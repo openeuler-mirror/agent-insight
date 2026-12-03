@@ -97,7 +97,7 @@ function TaskState({ result, waiting }: { result?: DebugResult | SkillsResult; w
 
 function SpanLink({ traceId, spanId }: Pick<Scope, 'traceId'> & { spanId?: string }) {
   const { t: translate } = useI18n();
-  return traceId && spanId ? <Link href={`/trace/${encodeURIComponent(traceId)}#span-${encodeURIComponent(spanId)}`}
+  return traceId && spanId ? <Link href={`/trace/${encodeURIComponent(traceId)}?spanId=${encodeURIComponent(spanId)}`}
     className="text-primary hover:underline">{translate('diagnosis.agent-debug-panel.jump-to-span')}</Link> : null;
 }
 

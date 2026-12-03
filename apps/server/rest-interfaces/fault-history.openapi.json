@@ -20,7 +20,7 @@
         "operationId": "Observation_listExecutions",
         "x-implementation-status": "implemented",
         "summary": "读取项目内的执行记录",
-        "description": "项目授权后按给定筛选条件查询运行记录。executionId、taskId、traceId 是互斥的精确查询参数。traceId 精确查询返回该 Trace 的根执行记录或空列表。默认按执行时间倒序，排序相同的执行按 executionId 稳定排序。游标与本次筛选及排序绑定。fields=light 省略完整输出与证据。 view=experiment 使用相同项目可见范围，返回可关联实验的根 Trace，并按授权返回输出内容。缺少 canonical Trace 关联时不作为评分输入。",
+        "description": "项目授权后按给定筛选条件查询运行记录。query 在输入、输出和 Trace/任务/执行 ID 中搜索。executionId、taskId、traceId 是互斥的精确查询参数。traceId 精确查询返回该 Trace 的根执行记录或空列表。默认按执行时间倒序，排序相同的执行按 executionId 稳定排序。游标与本次筛选及排序绑定。可指定整数页码 page 和每页条数 limit。page 与 cursor 互斥。fields=light 省略完整输出与证据。 view=experiment 使用相同项目可见范围，返回可关联实验的根 Trace，并按授权返回输出内容。缺少 canonical Trace 关联时不作为评分输入。",
         "parameters": [
           {
             "name": "projectId",
@@ -30,6 +30,23 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,128}$"
             }
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "description": "值为 statistics 时，按相同筛选和项目可见范围统计全部匹配记录。统计忽略分页游标和每页数量。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "statistics"
+              ]
+            }
+          },
+          {
+            "name": "includeFilterOptions",
+            "in": "query",
+            "description": "仅在 summary=statistics 时使用。为 true 时额外返回可见记录中的筛选候选项，每类最多 200 项。用户候选项仅管理员可见。",
+            "schema": { "type": "boolean", "default": false }
           },
           {
             "name": "fields",
@@ -68,6 +85,12 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "从 1 开始的页码，与 cursor 互斥。",
+            "schema": { "type": "integer", "minimum": 1 }
           },
           {
             "name": "cursor",
@@ -287,11 +310,14 @@
         ],
         "responses": {
           "200": {
-            "description": "可见的执行记录；没有匹配项时 items 为空。",
+            "description": "可见的执行记录，或全部匹配记录的统计。",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ObservationHistory"
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/ObservationHistory" },
+                    { "$ref": "#/components/schemas/TraceListStatistics" }
+                  ]
                 }
               }
             }
@@ -346,7 +372,7 @@
         "x-implementation-status": "implemented",
         "x-native-scope": "按可访问的归档 Trace 创建和查询调用者的诊断会话，复用跨实例保存的对话。",
         "summary": "读取指定执行已保存的诊断对话",
-        "description": "先校验调用者是否有权读取项目中该执行的诊断数据，再返回会话及按时间排序的消息。",
+        "description": "先校验调用者的项目、执行记录和会话归属，再返回会话及按时间排序的消息。默认读取该执行的默认会话。传 includeHistory=true 时附带会话列表并默认读取最近创建的会话，指定 sessionId 时以该会话为准。",
         "parameters": [
           {
             "name": "projectId",
@@ -364,6 +390,22 @@
             "schema": {
               "type": "string",
               "minLength": 1
+            }
+          },
+          {
+            "name": "sessionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "includeHistory",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -435,8 +477,8 @@
         "x-mock-scope": "DIAGNOSIS_WORKSPACE_MOCK=1；示例执行的诊断会话。",
         "x-implementation-status": "implemented",
         "x-native-scope": "按可访问的归档 Trace 创建和查询调用者的诊断会话，复用跨实例保存的对话。",
-        "summary": "创建或更新诊断会话",
-        "description": "先校验调用者有权查看本项目的执行记录。按执行记录创建或取回已有会话，重复提交返回同一会话。受信的运行时调用方可更新运行时会话标识。",
+        "summary": "创建或读取诊断会话",
+        "description": "先校验调用者有权查看本项目的执行记录。省略 action 时创建或取回已有默认会话。action=new 创建独立会话，必须携带 Idempotency-Key，使用同一执行记录与请求键重试会返回同一会话。",
         "x-legacy-operation": "POST /api/fault/diagnosis/session",
         "parameters": [
           {
@@ -447,6 +489,16 @@
               "minLength": 1
             },
             "required": true
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "action=new 时必填。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
           }
         ],
         "requestBody": {
@@ -460,10 +512,11 @@
                     "type": "string",
                     "minLength": 1
                   },
-                  "runtimeSessionId": {
+                  "action": {
                     "type": "string",
-                    "minLength": 1,
-                    "description": "仅受信的运行时调用方可写。"
+                    "enum": [
+                      "new"
+                    ]
                   }
                 },
                 "required": [
@@ -475,7 +528,7 @@
         },
         "responses": {
           "201": {
-            "description": "创建或更新诊断会话",
+            "description": "创建或读取诊断会话",
             "content": {
               "application/json": {
                 "schema": {
@@ -566,6 +619,26 @@
           "retryable"
         ]
       },
+      "TraceListStatistics": {
+        "type": "object",
+        "required": ["total", "failedCount", "avgLatencyMs", "toolErrorRate"],
+        "properties": {
+          "total": { "type": "integer", "minimum": 0 },
+          "failedCount": { "type": "integer", "minimum": 0 },
+          "avgLatencyMs": { "type": "number", "minimum": 0 },
+          "toolErrorRate": { "type": "number", "minimum": 0 },
+          "filterOptions": {
+            "type": "object",
+            "required": ["frameworks", "sources", "agents"],
+            "properties": {
+              "frameworks": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+              "sources": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+              "agents": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+              "users": { "type": "array", "maxItems": 200, "items": { "type": "string" } }
+            }
+          }
+        }
+      },
       "ObservationHistory": {
         "type": "object",
         "required": [
@@ -623,6 +696,10 @@
           },
           "agentName": {
             "type": "string"
+          },
+          "observedIp": {
+            "type": "string",
+            "description": "平台从已授权的 OTLP Trace 连接观测到的公网 IP。没有可信公网地址时省略。"
           },
           "input": {
             "type": "string"
@@ -747,6 +824,13 @@
           "messages"
         ],
         "properties": {
+          "sessions": {
+            "type": "array",
+            "description": "includeHistory=true 时返回调用者在该执行记录下的会话列表。",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisSession"
+            }
+          },
           "session": {
             "type": "object",
             "required": [
@@ -795,6 +879,13 @@
                 },
                 "content": {
                   "type": "string"
+                },
+                "spanIds": {
+                  "type": "array",
+                  "description": "提问引用的执行节点。",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "createdAt": {
                   "type": "string",

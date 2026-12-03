@@ -22,6 +22,7 @@ export interface ModelSummary {
   name: string;
   provider: string;
   model?: string;
+  baseUrl?: string;
   credentialConfigured: boolean;
   protocol?: ModelProtocol;
   testTimeoutMs?: number;
@@ -55,27 +56,31 @@ function responseError() {
   return createUiError("web.errors.modelConfig.apiResponseError", "WEB_API_RESPONSE_ERROR");
 }
 
-function parseModel(value: Partial<ModelSummary> | null): ModelSummary {
+function parseModel(value: Partial<ModelSummary> | null, registry: boolean): ModelSummary {
   if (typeof value?.id !== 'string' || typeof value.name !== 'string' || typeof value.provider !== 'string' ||
       typeof value.credentialConfigured !== 'boolean' || (value.model !== undefined && typeof value.model !== 'string')) {
     throw responseError();
   }
-  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs } = value;
+  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs, baseUrl } = value;
+  const address = registry && typeof baseUrl === 'string' && URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
+  const endpoint = address && ['http:', 'https:'].includes(address.protocol) &&
+    !address.username && !address.password && !address.search && !address.hash ? address.toString() : undefined;
   return {
     id, name, provider, credentialConfigured,
     ...(model === undefined ? {} : { model }),
+    ...(endpoint ? { baseUrl: endpoint } : {}),
     ...(protocol === 'openai-compatible' || protocol === 'anthropic' ? { protocol } : {}),
     ...(typeof testTimeoutMs === 'number' ? { testTimeoutMs } : {}),
   };
 }
 
-function parseSettings(response: Partial<ModelSettings>): ModelSettings {
+function parseSettings(response: Partial<ModelSettings>, registry = false): ModelSettings {
   const { configs, activeConfigId, searchProvider, searchCredentialConfigured } = response;
   if (!Array.isArray(configs) || (activeConfigId !== null && typeof activeConfigId !== 'string') ||
       (searchProvider !== 'none' && searchProvider !== 'tavily') || typeof searchCredentialConfigured !== 'boolean') {
     throw responseError();
   }
-  return { configs: configs.map(parseModel), activeConfigId, searchProvider, searchCredentialConfigured };
+  return { configs: configs.map(model => parseModel(model, registry)), activeConfigId, searchProvider, searchCredentialConfigured };
 }
 
 export function createModelConfigClient(transport: typeof fetch = fetch) {
@@ -102,6 +107,9 @@ export function createModelConfigClient(transport: typeof fetch = fetch) {
   return {
     async getSettings(projectId: string, signal?: AbortSignal): Promise<ModelSettings> {
       return parseSettings(await request(settingsPath(projectId), signal));
+    },
+    async getRegistry(projectId: string, signal?: AbortSignal): Promise<ModelSettings> {
+      return parseSettings(await request(settingsPath(projectId) + '?view=registry', signal), true);
     },
     async updateSettings(projectId: string, change: ModelSettingsChange, signal?: AbortSignal): Promise<ModelSettings> {
       return parseSettings(await request(settingsPath(projectId), signal, 'POST', change));

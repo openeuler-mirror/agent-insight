@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createModelConfigClient } from '@/lib/api/model-config';
+import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { importTriggerJson } from '@/lib/api/trigger-set-import';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 import { createSpecializedEvaluationApi, type TriggerRun, type TriggerSet } from '@/lib/api/specialized-evaluation';
@@ -18,6 +19,7 @@ import type { Translate } from '@/i18n/messages';
 
 const api = createSpecializedEvaluationApi();
 const models = createModelConfigClient();
+const skillLibrary = createSkillLibraryClient();
 const setStatus = (t: Translate) => ({ ready: t('evaluation.triggerEvaluation.ready'), failed: t('evaluation.triggerEvaluation.draftingFailed'), drafting: t('evaluation.triggerEvaluation.drafting') });
 const runStatus = (t: Translate) => ({ done: t('evaluation.triggerEvaluation.completed'), running: t('evaluation.triggerEvaluation.running'), failed: t('evaluation.triggerEvaluation.failed'), cancelled: t('evaluation.triggerEvaluation.canceled') });
 const percent = (ratio: number | null, localeTag = 'zh-CN') => ratio === null ? '—' : formatMetric(ratio * 100, '%', localeTag);
@@ -54,7 +56,8 @@ function TriggerHistory({ runs }: { runs: TriggerRun[] }) {
 
 export function TriggerEvaluation({ projectId, skillName, initialVersion }: { projectId: string; skillName: string; initialVersion?: number }) {
   const { t } = useI18n();
-  const [version, setVersion] = useState(initialVersion);
+  const [selectedVersion, setSelectedVersion] = useState(initialVersion);
+  const [refreshSkill, setRefreshSkill] = useState(0);
   const [setId, setSetId] = useState('');
   const [refreshSets, setRefreshSets] = useState(0);
   const [refreshRuns, setRefreshRuns] = useState(0);
@@ -64,12 +67,18 @@ export function TriggerEvaluation({ projectId, skillName, initialVersion }: { pr
   const assets = useEvaluationMutation();
   const runs = useEvaluationMutation();
 
+  const readSkill = useCallback((signal: AbortSignal) => skillLibrary.getSkill(projectId, skillName, signal), [projectId, skillName, refreshSkill]);
+  const skill = useInsightRead(readSkill);
+  const availableVersions = (skill?.data?.versions ?? []).map(item => item.version).filter(item => item > 0).sort((a, b) => b - a);
+  const activeVersion = skill?.data?.activeVersion;
+  const version = selectedVersion !== undefined && availableVersions.includes(selectedVersion) ? selectedVersion
+    : activeVersion !== undefined && availableVersions.includes(activeVersion) ? activeVersion : availableVersions[0];
   const readSets = useCallback((signal: AbortSignal) => api.triggerSets(projectId, skillName, setId || undefined, signal),
     [projectId, skillName, setId, refreshSets]);
   const sets = useInsightRead(readSets);
   const readRuns = useCallback((signal: AbortSignal) => api.triggerRuns(projectId, skillName, version, signal),
     [projectId, skillName, version, refreshRuns]);
-  const runHistory = useInsightRead(readRuns);
+  const runHistory = useInsightRead(readRuns, Boolean(skill));
   const readModels = useCallback((signal: AbortSignal) => models.getSettings(projectId, signal), [projectId]);
   const modelSettings = useInsightRead(readModels);
   const activeRun = runHistory?.data?.runs.find(run => run.status === 'running');
@@ -91,6 +100,13 @@ export function TriggerEvaluation({ projectId, skillName, initialVersion }: { pr
     const timer = setTimeout(() => setRefreshSets(value => value + 1), 3000);
     return () => clearTimeout(timer);
   }, [drafting, refreshSets]);
+
+  function changeVersion(nextVersion: number) {
+    setSelectedVersion(nextVersion);
+    const location = new URL(window.location.href);
+    location.searchParams.set('version', String(nextVersion));
+    window.history.replaceState(null, '', location);
+  }
 
   function finishSet(set?: TriggerSet) {
     setEditor(undefined);
@@ -128,14 +144,22 @@ export function TriggerEvaluation({ projectId, skillName, initialVersion }: { pr
       <Link href={'/skill-eval?' + new URLSearchParams({ skill: skillName, ...(version !== undefined ? { version: String(version) } : {}) })}
         className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.triggerEvaluation.backToSkillEvaluation')}</Link>
       <PageHeader title={t('evaluation.triggerEvaluation.triggerEvaluation')} description={skillName} actions={
-        <Button variant="outline" size="sm" onClick={() => { setRefreshSets(value => value + 1); setRefreshRuns(value => value + 1); }}>{t('evaluation.triggerEvaluation.refresh')}</Button>
+        <Button variant="outline" size="sm" onClick={() => {
+          setRefreshSkill(value => value + 1);
+          setRefreshSets(value => value + 1);
+          setRefreshRuns(value => value + 1);
+        }}>{t('evaluation.triggerEvaluation.refresh')}</Button>
       } />
+      <InsightReadState state={skill} loading={t('evaluation.skillEvaluation.loadingSkills')} />
       <div className="mb-4 flex flex-wrap gap-3">
         <label className="grid gap-1 text-sm">{t('evaluation.triggerEvaluation.skillVersion')}
-          <Input type="number" min="1" step="1" value={version ?? ''} placeholder={t('evaluation.triggerEvaluation.allVersions')} disabled={runs.busy} onChange={event => {
-            const value = Number(event.target.value);
-            setVersion(Number.isSafeInteger(value) && value > 0 ? value : undefined);
-          }} />
+          <select className={insightSelectClass} value={version ?? ''} disabled={runs.busy || !availableVersions.length}
+            onChange={event => changeVersion(Number(event.target.value))}>
+            {!availableVersions.length && <option value="">{t('evaluation.triggerEvaluation.allVersions')}</option>}
+            {availableVersions.map(item => <option key={item} value={item}>
+              v{item}{item === activeVersion ? ' · ' + t('skill.versions.current') : ''}
+            </option>)}
+          </select>
         </label>
         {!!sets?.data?.versions.length && <label className="grid gap-1 text-sm">{t('evaluation.triggerEvaluation.triggerDatasetVersion')}
           <select className={insightSelectClass} value={setId} disabled={assets.busy || Boolean(editor)} onChange={event => setSetId(event.target.value)}>

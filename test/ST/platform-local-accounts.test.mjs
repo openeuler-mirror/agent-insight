@@ -75,7 +75,7 @@ test('local accounts and evaluation configuration persist across platform instan
   const url = 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres';
   const pool = new Pool({ connectionString: url });
   cleanups.push(() => pool.end());
-  const projectId = 'native-accounts';
+  const projectId = 'default';
   const settings = { projectId, administrator: 'owner', password: 'first-admin-password' };
   const artifactDirectory = await mkdtemp(join(tmpdir(), 'agent-insight-account-st-'));
   cleanups.push(() => rm(artifactDirectory, { recursive: true, force: true }));
@@ -136,7 +136,7 @@ test('local accounts and evaluation configuration persist across platform instan
   Object.assign(env, {
     OBS_DATABASE_URL: url,
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
-    OBS_CLICKHOUSE_DATABASE: 'default', OBS_PROJECT_ID: projectId, OBS_TOKEN: operatorToken, OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '1000',
+    OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: projectId, OBS_TOKEN: operatorToken, OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '1000',
     OBS_ARTIFACT_DIRECTORY: artifactDirectory, PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ORIGIN: testOrigin,
     PLATFORM_MODEL_ALLOWED_ORIGINS: modelOrigin, PLATFORM_LOCAL_ACCOUNT_ADMIN: settings.administrator, PLATFORM_LOCAL_ACCOUNT_PASSWORD: settings.password,
   });
@@ -174,6 +174,47 @@ test('local accounts and evaluation configuration persist across platform instan
   assert.equal(established.body.principalId, 'account:owner');
   assert.equal((await request(1, identity('other-project'), { cookie: admin })).status, 403);
   assert.equal((await request(1, identity(projectId), { bearer: operatorToken })).body.principalId, 'observation-api');
+  const loopbackOrigin = 'http://127.0.0.1:4311';
+  const httpEnvironment = { ...env, PLATFORM_LOCAL_ACCOUNT_ORIGIN: loopbackOrigin };
+  const loopbackEnvironment = { ...httpEnvironment, PLATFORM_LOCAL_ACCOUNT_ALLOW_HTTP_LOOPBACK: '1' };
+  await assert.rejects(() => launch(httpEnvironment, cleanups), /Configure an HTTPS origin for standalone accounts/);
+  await assert.rejects(() => launch({ ...loopbackEnvironment, PLATFORM_LOCAL_ACCOUNT_ORIGIN: 'http://example.test' }, cleanups),
+    /Configure an HTTPS origin for standalone accounts/);
+  await assert.rejects(() => launch({ ...loopbackEnvironment, PLATFORM_LOCAL_ACCOUNT_ORIGIN: 'http://127.1:4311' }, cleanups),
+    /Configure an HTTPS origin for standalone accounts/);
+
+  await assert.rejects(() => launch({ ...loopbackEnvironment, OBS_HOST: '0.0.0.0' }, cleanups),
+    /HTTP loopback accounts require OBS_HOST to be 127.0.0.1 or ::1/);
+
+  const loopbackCleanups = [];
+  try {
+    const host = await launch(loopbackEnvironment, loopbackCleanups);
+    const mode = await fetch(host + '/v1/auth/login-mode');
+    assert.deepEqual(await mode.json(), { mode: 'standalone', allowHttpLoopback: true });
+    const credentials = JSON.stringify({ username: 'owner', password: settings.password });
+    const localLogin = (origin, site = 'same-origin') => fetch(host + '/v1/auth/apikey', {
+      method: 'POST',
+      headers: { Origin: origin, 'Sec-Fetch-Site': site, 'Content-Type': 'application/json' },
+      body: credentials,
+    });
+    assert.equal((await localLogin('http://localhost:4311')).status, 403);
+    assert.equal((await localLogin(loopbackOrigin, 'cross-site')).status, 403);
+    const loggedIn = await localLogin(loopbackOrigin);
+    assert.equal(loggedIn.status, 200);
+    assert.deepEqual(await loggedIn.json(), { state: 'authenticated' });
+    const cookies = loggedIn.headers.getSetCookie();
+    assert.equal(cookies.length, 3);
+    for (const cookie of cookies) {
+      assert.match(cookie, /HttpOnly; SameSite=Strict/);
+      assert.doesNotMatch(cookie, /; Secure(?:;|$)/);
+    }
+    const cookie = getCookie({ cookies }, 'ai_account_session');
+    const localIdentity = await fetch(host + identity(projectId), { headers: { Cookie: cookie } });
+    assert.equal(localIdentity.status, 200);
+    assert.equal((await localIdentity.json()).principalId, 'account:owner');
+  } finally {
+    for (const cleanup of loopbackCleanups) await cleanup();
+  }
   const management = '/v1/access/admin/accounts';
   const before = await request(1, management, { cookie: admin });
   assert.deepEqual(before.body.accounts.map(a => [a.username, a.isAdmin]), [['owner', true]]);

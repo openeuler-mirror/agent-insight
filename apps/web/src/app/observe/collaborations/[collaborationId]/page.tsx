@@ -1,3 +1,4 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
 import { CollaborationExplorer } from '@/components/observation/CollaborationExplorer';
 
@@ -9,6 +10,6 @@ export async function generateMetadata() {
 
 export default async function CollaborationPage({ params }: { params: Promise<{ collaborationId: string }> }) {
   const { collaborationId } = await params;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
+  const projectId = getDeploymentProjectId();
   return <CollaborationExplorer key={JSON.stringify([projectId, collaborationId])} projectId={projectId} collaborationId={collaborationId} />;
 }

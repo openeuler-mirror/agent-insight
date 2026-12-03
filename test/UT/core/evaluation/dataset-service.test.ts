@@ -42,6 +42,20 @@ test('manual datasets preserve typed fields and normalize name and tags', async 
   assert.match(result.digest, /^sha256:[0-9a-f]{64}$/u);
 });
 
+test('ordinary and trajectory datasets preserve cases containing only a reference output', async () => {
+  const datasets = createDatasetService(storage());
+  for (const datasetKind of ['ideal_output', 'trajectory'] as const) {
+    const result = await datasets.create(context, {
+      name: 'Reference cases', datasetKind, cases: [{ id: 'case-1', input: '', expectedOutput: 'answer' }],
+    }, 'output-only-' + datasetKind);
+    assert.equal(result.cases[0].input, '');
+    assert.equal(result.cases[0].expectedOutput, 'answer');
+  }
+  await assert.rejects(datasets.create(context, {
+    name: 'Blank case', cases: [{ input: '', expectedOutput: ' ' }],
+  }, 'blank-case'), errorCode('DATASET_INVALID_CASE'));
+});
+
 test('validation rejects custom values with wrong type and unsupported specialized imports', async () => {
   const datasets = createDatasetService(storage());
   await assert.rejects(datasets.create(context, {
@@ -73,6 +87,9 @@ test('reliability cases use the fault catalog and keep their normalized values',
   const [{ values }] = (await datasets.create(context, reliabilityDataset, 'reliability')).cases;
   assert.deepEqual(values, reliabilityDataset.cases[0].values);
   assert.equal(registryReads, 1);
+  await assert.rejects(datasets.create(context, {
+    ...reliabilityDataset, cases: [{ ...reliabilityDataset.cases[0], input: '', expectedOutput: 'answer' }],
+  }, 'invalid-reliability-input'), errorCode('DATASET_INVALID_CASE'));
   const save = (values: Record<string, string | number>) => datasets.create(context, {
     ...reliabilityDataset, cases: [{ ...reliabilityDataset.cases[0], values }],
   }, 'invalid-reliability');

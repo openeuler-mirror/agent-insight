@@ -1,5 +1,6 @@
 /** 已落地的模块类型从源码导出。其他模块和 HTTP 客户端类型仍为设计草案。 */
 import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
+import type { EvaluationCaseContext } from '../../../packages/core/evaluation/evaluation-service';
 export type { CallContext, RequestContext, WorkspaceContext } from '../../../packages/core/foundation/common/context/call-context';
 export type { Storage, StorageProvider, StorageOperation, TransactionalStore, AnalyticalStore, ArtifactStore, CacheStore }
   from '../../../packages/core/foundation/storage';
@@ -21,6 +22,15 @@ export type { TraceBatch, Receipt, TraceService, ObservationService, TraceTag, T
 export type { QuickstartGuideService, QuickstartGuideState } from '../../../packages/core/foundation/quickstart/quickstart-guide-service';
 export type { ExperimentFeedbackService, ExperimentScoreAdjustment, ExperimentComment, ExperimentCommentScope }
   from '../../../packages/core/evaluation/experiment-feedback-service';
+export type { AgentEvaluationVersionService, AgentEvaluationVersionDraft, AgentEvaluationVersion, AgentEvaluationVersionHistory }
+  from '../../../packages/core/evaluation/agent-evaluation-version-service';
+export type { ExperimentService, ExperimentCatalogService, ExperimentListQuery, ExperimentListResult,
+  ExperimentPlan, ExperimentReport, ExperimentBaselinePoint, ScoreExperimentCase } from '../../../packages/core/evaluation/experiment-service';
+export type { EvaluatorInput, EvaluationCaseContext, EvaluationCapability } from '../../../packages/core/evaluation/evaluation-service';
+export type { CaseDiagnosisService, CaseDiagnosisStartInput, CaseDiagnosisTarget, CaseDiagnosisSnapshot }
+  from '../../../packages/core/diagnosis/case-diagnosis-service';
+export type { DiagnosisRunService, DiagnosisRun, DiagnosisModuleProgress } from '../../../packages/core/diagnosis/diagnosis-service';
+export type { SkillOptimizationService, DiagnosisFindingSelection } from '../../../packages/core/optimization/skill-optimization-service';
 
 export interface Ref {
   readonly id: string;
@@ -44,6 +54,7 @@ export interface Evaluator {
     reference?: Json;
     trajectory?: Evidence;
     config?: Asset;
+    caseContext?: EvaluationCaseContext;
   }, reader: EvaluationEvidenceReader): Promise<CaseResult>;
 }
 export interface EvaluationEvidenceReader {
@@ -103,7 +114,12 @@ export interface Freeze {
   readonly revision: string;
 }
 
-export interface CaseEvidence { readonly caseId: string; readonly evidence: Evidence }
+export interface CaseEvidence {
+  readonly caseId: string;
+  readonly evidence: Evidence;
+  readonly referenceOutput?: string;
+  readonly contextSource?: { readonly dataset: Asset; readonly caseId: string };
+}
 
 export interface ScoreSpec {
   readonly mode: 'score_only';
@@ -232,12 +248,6 @@ export type JobSpec = ScoreSpec | ExecuteSpec;
 
 export type CaseResult = Score | FailedCase;
 
-export interface ExperimentService {
-  create(context: CallContext, input: ExperimentInput, key: string): Promise<Ref>;
-  start(context: CallContext, experimentId: string, key: string): Promise<Ref>;
-  report(context: CallContext, experimentId: string): Promise<Report>;
-}
-
 export interface DiagnosisService {
   analyze(context: CallContext, input: DiagnosisInput, key: string): Promise<Ref>;
   get(context: CallContext, diagnosisId: string): Promise<Diagnosis>;
@@ -295,8 +305,6 @@ export interface ObservationCompatibilitySDK {
   optionsIngestCollaborationsEvents(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   postIngestCollaborationsEvents(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<unknown>>;
   postIngestCollaborationsSessions(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<unknown>>;
-  optionsIngestGoalPlusV1Snapshots(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
-  postIngestGoalPlusV1Snapshots(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<unknown>>;
   postIngestOpenclawUpload(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: ({ "user"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "success"?: boolean; "skipped"?: boolean; "reason"?: string; } | { "success"?: boolean; "message"?: string; "upload_id"?: unknown; "auto_evaluation"?: boolean; "background_analysis"?: boolean; "in_progress"?: boolean; } | { "success"?: boolean; "message"?: string; "upload_id"?: unknown; "auto_evaluation"?: boolean; "background_analysis"?: boolean; }>>;
   postIngestOpencodeSessionComplete(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: ({ "task_id"?: Json; "session_id"?: Json; "sessionID"?: Json; "completed_at"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "success"?: boolean; "task_id"?: string; "endTime"?: string; }>>;
   optionsIngestOtelV1Logs(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
@@ -326,11 +334,6 @@ export interface ObservationCompatibilitySDK {
   getObserveExecutionsExecutionIdTags(input: WireOptions & { executionId: string; query?: { "user"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "tags"?: Array<{ "id"?: string; "name"?: string; "description"?: (null | string); "kind"?: string; "color"?: string; "createdBy"?: (null | string); "createdAt"?: string; "usageCount"?: number; }>; }>>;
   postObserveExecutionsExecutionIdTags(input: WireOptions & { executionId: string; query?: {  [key: string]: string | undefined }; body?: ({ "user"?: Json; "tagIds"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "tags"?: Array<{ "id"?: string; "name"?: string; "description"?: (null | string); "kind"?: string; "color"?: string; "createdBy"?: (null | string); "createdAt"?: string; "usageCount"?: number; }>; }>>;
   putObserveExecutionsExecutionIdTags(input: WireOptions & { executionId: string; query?: {  [key: string]: string | undefined }; body?: ({ "user"?: Json; "tagIds"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "tags"?: Array<{ "id"?: string; "name"?: string; "description"?: (null | string); "kind"?: string; "color"?: string; "createdBy"?: (null | string); "createdAt"?: string; "usageCount"?: number; }>; }>>;
-  getObserveGoalPlusGoals(input: WireOptions & { query?: { "user"?: string; "sourceId"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "goals"?: Array<{ "id"?: string; "goalPlusId"?: string; "currentRevision"?: number; "status"?: string; "phase"?: string; "boundedGoal"?: (null | string); "observedAt"?: string; "source"?: Record<string, unknown>; "runs"?: Array<Record<string, unknown>>; "completeness"?: { "status"?: unknown; "expectedNativeExecutions"?: number; "linkedNativeExecutions"?: number; "expectedIterations"?: number; "observedIterations"?: number; "semanticCheckpointCaughtUp"?: boolean; "missingCategories"?: unknown; "timingFidelity"?: unknown; "contentFidelity"?: unknown; }; }>; }>>;
-  getObserveGoalPlusGoalsGoalId(input: WireOptions & { goalId: string; query?: { "user"?: string; "sourceId"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "goal"?: { "policy"?: Record<string, unknown>; "triage"?: null; "revisions"?: Array<unknown>; "workItems"?: Array<unknown>; "searchTasks"?: Array<unknown>; "finalChecks"?: Array<unknown>; "activeSession"?: null; "nextAction"?: null; "completeness"?: { "status"?: string; "expectedNativeExecutions"?: number; "linkedNativeExecutions"?: number; "expectedIterations"?: number; "observedIterations"?: number; "semanticCheckpointCaughtUp"?: boolean; "missingCategories"?: Array<string>; "timingFidelity"?: string; "contentFidelity"?: string; }; "runs"?: Array<{ "budgetUsed"?: Record<string, unknown>; "selectedModels"?: Array<unknown>; "best"?: null; "report"?: null; "candidates"?: Array<unknown>; "agentSessions"?: Array<unknown>; "id"?: string; "runId"?: string; "state"?: string; "sourceDbId"?: string; "sourceCreatedAt"?: unknown; "observedAt"?: string; "goalDbId"?: (null | string); "frozenSpecId"?: string; "sourceRunId"?: (null | string); "replacementRunId"?: (null | string); "strategy"?: (null | string); "metricName"?: (null | string); "metricDirection"?: (null | string); "bestCandidateId"?: (null | string); "bestScore"?: (null | number); "selectedCandidateId"?: (null | string); "selectedIteration"?: (null | number); "selectedScore"?: (null | number); "selectedGitHead"?: (null | string); "selectedArtifactHash"?: (null | string); "invalidationReason"?: (null | string); "invalidationSummary"?: (null | string); "budgetUsedJson"?: string; "selectedModelsJson"?: string; "bestJson"?: (null | string); "reportJson"?: (null | string); "invalidatedAt"?: unknown; }>; "status"?: string; "id"?: string; "sourceDbId"?: string; "goalPlusId"?: string; "currentRevision"?: number; "phase"?: string; "goalDigest"?: string; "boundedGoal"?: (null | string); "policyJson"?: string; "triageJson"?: (null | string); "revisionsJson"?: string; "workItemsJson"?: string; "searchTasksJson"?: string; "finalChecksJson"?: string; "activeSessionJson"?: (null | string); "nextActionJson"?: (null | string); "sourceCreatedAt"?: (null | string); "sourceUpdatedAt"?: (null | string); "observedAt"?: string; }; }>>;
-  postObserveGoalPlusRelink(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: ({ "sourceId"?: Json; [key: string]: Json | undefined } | BodyInit | Json) }): Promise<WireReply<{ "correlation"?: { "linked"?: number; "ambiguous"?: number; "unresolved"?: number; }; "collaborationProjection"?: (null | { "collaborations"?: number; "projectedEvents"?: number; "linkedEndpoints"?: number; "ambiguousMainSessions"?: number; }); }>>;
-  getObserveGoalPlusRunsRunIdTrace(input: WireOptions & { runId: string; query?: { "user"?: string; "sourceId"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "trace"?: { "runId"?: string; "state"?: string; "goal"?: (null | Record<string, unknown>); "executions"?: Array<{ "role"?: string; "linkMethod"?: string; "linkState"?: string; "priority"?: number; "execution"?: Record<string, unknown>; }>; }; }>>;
-  getObserveGoalPlusSources(input: WireOptions & { query?: { "user"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "sources"?: Array<Record<string, unknown>>; }>>;
   getObserveInfraExport(input: WireOptions & { query?: { "sourceId"?: string; "model"?: string; "to"?: string; "from"?: string; "rateWindowMs"?: string; "format"?: string; "metrics"?: string; "sample"?: string; [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getObserveInfraHistory(input: WireOptions & { query?: { "sourceId"?: string; "model"?: string; "from"?: string; "to"?: string; "maxPoints"?: string; "rateWindowMs"?: string; "limit"?: string; [key: string]: string | undefined } }): Promise<WireReply<{ "points"?: Array<{ "tsMs"?: number; "running"?: number; "waiting"?: number; "waitingCapacity"?: number; "waitingDeferred"?: number; "kvPerc"?: number; "prefixHitPerc"?: (null | number); "genTokPerS"?: number; "promptTokPerS"?: number; "ttftP95"?: (null | number); "queueP95"?: (null | number); "prefillP95"?: (null | number); "itlP95Ms"?: (null | number); "tpotP95Ms"?: (null | number); "e2eP95"?: (null | number); "preemptRate"?: number; }>; "count"?: number; "rateWindowMs"?: number; }>>;
   postObserveInfraPoll(input: WireOptions & { query?: {  [key: string]: string | undefined }; body?: Json | BodyInit }): Promise<WireReply<{ "polled"?: number; "failed"?: number; "skipped"?: number; "errors"?: Array<{ "endpoint"?: string; "error"?: string; }>; }>>;
@@ -600,8 +603,6 @@ export interface FoundationCompatibilitySDK {
   getIngestSetupDeepseekHarness(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getIngestSetupDeepseekHarnessAssetsAsset(input: WireOptions & { asset: string; query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getIngestSetupExampleMessages(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
-  getIngestSetupGoalPlus(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
-  getIngestSetupGoalPlusAssetsAsset(input: WireOptions & { asset: string; query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getIngestSetupHermesPlugin(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getIngestSetupJiuwenExtension(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;
   getIngestSetupLlamaindexCollector(input: WireOptions & { query?: {  [key: string]: string | undefined } }): Promise<WireReply<unknown>>;

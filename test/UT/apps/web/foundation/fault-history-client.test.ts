@@ -40,3 +40,21 @@ test('establishes diagnosis sessions by execution ID without browser-supplied ow
   });
   assert.equal((await api.ensureSession('project/1', 'run')).id, 'stable-session');
 });
+
+test('follows all execution cursors to produce totals for the diagnosis table', async () => {
+  const urls: string[] = [];
+  const api = createFaultHistoryClient(async url => {
+    const path = new URL(String(url), 'http://localhost');
+    urls.push(path.search);
+    return path.searchParams.has('cursor') ? Response.json({ items: [{ executionId: 'second' }] })
+      : Response.json({ items: [{ executionId: 'first' }], nextCursor: 'page/2' });
+  });
+  const records = await api.listAll('project');
+  assert.deepEqual(records.map(record => record.executionId), ['first', 'second']);
+  assert.deepEqual(urls, ['?fields=light&limit=200', '?fields=light&limit=200&cursor=page%2F2']);
+});
+
+test('rejects a repeated observation cursor instead of re-reading a diagnosis page indefinitely', async () => {
+  const api = createFaultHistoryClient(async () => Response.json({ items: [], nextCursor: 'repeated' }));
+  await assert.rejects(() => api.listAll('project'), /WEB_API_RESPONSE_ERROR/);
+});

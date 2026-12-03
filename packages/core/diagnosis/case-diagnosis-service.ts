@@ -2,6 +2,7 @@ import type { WorkspaceContext } from '../foundation/common/context/call-context
 import type { DiagnosisInput, DiagnosisRun } from './diagnosis-service';
 
 export interface CaseDiagnosisTarget {
+  experimentName?: string;
   input: string;
   actualOutput: string;
   referenceOutput: string | null;
@@ -18,12 +19,22 @@ export interface CaseDiagnosisResult {
   version?: string;
   score: number | null;
   summary?: string;
+  evidence?: Readonly<Record<string, unknown>>;
+  humanScore?: number | null;
+  humanReason?: string | null;
 }
 
-interface CaseRun {
+export interface CaseRun {
   id: string;
   state: DiagnosisRun['state'];
   createdAt: string;
+}
+
+export interface CaseDiagnosisStartInput {
+  readonly resultIds: string[];
+  readonly expectedInputHash: string;
+  readonly key: string;
+  readonly background?: boolean;
 }
 
 export interface CaseDiagnosisService {
@@ -34,22 +45,22 @@ export interface CaseDiagnosisService {
   preview(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]): Promise<{
     inputHash: string; snapshot: CaseDiagnosisTarget;
   }>;
-  start(context: WorkspaceContext, experimentId: string, caseId: string, input: {
-    resultIds: string[]; expectedInputHash: string; key: string;
-  }): Promise<{ id: string; state: DiagnosisRun['state'] }>;
+  start(context: WorkspaceContext, experimentId: string, caseId: string,
+    input: CaseDiagnosisStartInput): Promise<{ id: string; state: DiagnosisRun['state'] }>;
 }
 
-export interface CaseDiagnosisSubject {
+export interface CaseDiagnosisSnapshot extends CaseDiagnosisTarget {
   experimentId: string;
   caseId: string;
   inputHash: string;
-  results: readonly CaseDiagnosisResult[];
-  benchmarkSnapshot?: CaseDiagnosisTarget;
 }
 
 export type CaseDiagnosisReader = (context: WorkspaceContext, experimentId: string, caseId: string) => Promise<CaseDiagnosisTarget>;
 
 export interface CaseDiagnosisRecords {
   listCaseRuns(context: WorkspaceContext, subject: { experimentId: string; caseId: string }): Promise<CaseRun[]>;
-  startCaseRun(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, subject: CaseDiagnosisSubject): Promise<{ id: string }>;
+  startCaseRun(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string }>;
+  queueCaseRun?(context: WorkspaceContext, diagnosis: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot): Promise<{ id: string }>;
+  findQueuedCaseRun?(context: WorkspaceContext, experimentId: string, caseId: string, key: string, inputHash: string,
+    resultIds: readonly string[]): Promise<{ id: string } | undefined>;
 }

@@ -4,7 +4,7 @@ import type { ObservationSpan, ObservationTraceDetail } from '../trace-service';
 type Data = Record<string, unknown>;
 type NativeCall = { name: string; targets: Set<string>; failed: boolean; span: ObservationSpan; index: number };
 const agentOperations = new Set(['invoke_agent', 'create_agent', 'execute_agent']);
-const nativeTools = new Set(['task', 'spawn_agent', 'subagent']);
+const nativeTools = new Set(['agent', 'task', 'spawn_agent', 'subagent', 'subagent_fork', 'sessions_spawn', 'delegate_task']);
 const failedStates = new Set(['error', 'failed', 'cancelled']);
 
 function record(value: unknown): Data {
@@ -41,6 +41,13 @@ function openCodeTargets(output: unknown): string[] {
   return [header?.[1], tail?.[1]].flatMap(id => id ?? []);
 }
 
+function llamaInstance(span: ObservationSpan) {
+  const { attributes } = span;
+  if (text(attributes['agent_insight.framework'], attributes['agent.insight.framework']) === 'llamaindex') {
+    return text(attributes['agent.instance.id']);
+  }
+}
+
 function readCalls(span: ObservationSpan, openCode: boolean): NativeCall[] {
   const interaction = record(span.attributes.interaction);
   const tools = Array.isArray(interaction.tool_calls) ? interaction.tool_calls : [];
@@ -58,7 +65,7 @@ function readCalls(span: ObservationSpan, openCode: boolean): NativeCall[] {
     const fn = record(item.function);
     const state = record(item.state);
     const name = text(item.tool, fn.name, item.name);
-    if (!name || !nativeTools.has(name)) continue;
+    if (!name || !nativeTools.has(name.toLowerCase())) continue;
     const result = state.output ?? item.output ?? item.result;
     const targets = [
       ...targetIds(result), ...targetIds(state.input ?? fn.arguments ?? item.arguments), ...targetIds(state.metadata),
@@ -73,20 +80,42 @@ function readCalls(span: ObservationSpan, openCode: boolean): NativeCall[] {
   return [...calls.values()];
 }
 
-export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: number, limit: number): CollaborationPage {
+export interface RelatedLogTrace {
+  readonly direction: 'parent' | 'child';
+  readonly trace: Pick<ObservationTraceDetail, 'traceId' | 'rootSpanId' | 'name' | 'spans'>;
+}
+
+export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: number, limit: number,
+  related: readonly RelatedLogTrace[] = []): CollaborationPage {
   const spans = new Map(trace.spans.map(span => [span.spanId, span]));
   const root = spans.get(trace.rootSpanId ?? '') ?? trace.spans.find(span => !span.parentSpanId);
   const agents = new Map(trace.spans.filter(span =>
     span === root || typeof span.attributes.executionId === 'string' ||
-    agentOperations.has(text(span.attributes['gen_ai.operation.name']) ?? ''),
+    agentOperations.has(text(span.attributes['gen_ai.operation.name']) ?? '') ||
+    text(span.attributes['openinference.span.kind'])?.toUpperCase() === 'AGENT',
   ).map(span => [span.spanId, span]));
+  const llamaInstances = new Map<string, ObservationSpan>();
+  for (const span of agents.values()) {
+    if (span === root) continue;
+    const instance = llamaInstance(span);
+    if (!instance) continue;
+    const selected = llamaInstances.get(instance);
+    if (!selected || BigInt(span.startTimeUnixNano) < BigInt(selected.startTimeUnixNano) ||
+        (span.startTimeUnixNano === selected.startTimeUnixNano && span.spanId < selected.spanId)) llamaInstances.set(instance, span);
+  }
+  function agentNode(span: ObservationSpan) {
+    const id = span === root ? undefined : llamaInstance(span);
+    return id ? llamaInstances.get(id) ?? span : span;
+  }
+
   const nodes = new Map<string, CollaborationNode>();
   const aliases = new Map<string, string | null>();
   for (const span of agents.values()) {
-    const { spanId, attributes } = span;
-    nodes.set(spanId, { sessionId: spanId, name: text(attributes.subagentName, attributes.agentName, attributes['gen_ai.agent.name']) ?? span.name,
+    const { spanId, attributes } = agentNode(span);
+    nodes.set(spanId, { sessionId: spanId, name: text(attributes.subagentName, attributes.agentName, attributes['gen_ai.agent.name'],
+      attributes['pi.subagent.name'], attributes['hermes.agent.name'], attributes['agent.name']) ?? span.name,
       traceResolution: 'resolved', traceId: trace.traceId, spanId });
-    for (const alias of [attributes.taskId, attributes.agentSessionId, attributes.executionId, attributes.subagentSessionId, attributes['gen_ai.conversation.id']]) {
+    for (const alias of [attributes['hermes.session_id'], attributes.taskId, attributes.agentSessionId, attributes.executionId, attributes.subagentSessionId, attributes['gen_ai.conversation.id']]) {
       if (typeof alias !== 'string' || !alias) continue;
       aliases.set(alias, !aliases.has(alias) || aliases.get(alias) === spanId ? spanId : null);
     }
@@ -100,7 +129,8 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
       visited.add(id);
       id = spans.get(id)?.parentSpanId;
     }
-    const match = id && agents.has(id) ? id : id ? nearestAgent.get(id) : undefined;
+    const agent = id ? agents.get(id) : undefined;
+    const match = agent ? agentNode(agent).spanId : id ? nearestAgent.get(id) : undefined;
     for (const key of visited) nearestAgent.set(key, match);
     return match;
   }
@@ -110,12 +140,28 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
   for (const span of trace.spans) {
     const from = owner(span.spanId);
     if (!from) continue;
-    const openCode = agents.get(from)?.attributes.framework === 'opencode';
+    const attributes = agents.get(from)?.attributes;
+    const framework = text(attributes?.framework, attributes?.['agent_insight.framework']);
+    const openCode = framework === 'opencode';
+    if (framework === 'llamaindex' && span.name === 'AgentWorkflow.call_tool' &&
+        text(span.attributes['gen_ai.tool.name'], span.attributes['tool.name']) === 'handoff' &&
+        span.attributes['otel.status_code'] !== 'ERROR') {
+      const args = record(decoded(span.attributes['gen_ai.tool.call.arguments'] ?? span.attributes['tool.arguments']));
+      const targetName = text(args.to_agent);
+      const candidates = targetName ? [...llamaInstances.values()].filter(candidate =>
+        candidate.parentSpanId === span.parentSpanId && candidate.attributes['agent.name'] === targetName) : [];
+      const to = candidates.length === 1 ? candidates[0].spanId : undefined;
+      if (to && from !== to && !toolEdges.get(from)?.has(to)) {
+        toolEdges.set(from, (toolEdges.get(from) ?? new Set()).add(to));
+        events.push({ eventId: span.spanId + ':handoff', fromSessionId: from, toSessionId: to, description: 'handoff',
+          sources: ['trace'], fromAnchor: { status: 'confirmed', spanId: span.spanId } });
+      }
+    }
     for (const item of readCalls(span, openCode)) {
       const [target] = item.targets;
       if (item.failed || item.targets.size !== 1 || !target) continue;
       const to = aliases.get(target) ?? 'session:' + target;
-      if (from === to) continue;
+      if (from === to || toolEdges.get(from)?.has(to)) continue;
       if (!nodes.has(to)) nodes.set(to, { sessionId: to, name: target, traceResolution: 'unresolved' });
       toolEdges.set(from, (toolEdges.get(from) ?? new Set()).add(to));
       events.push({ eventId: span.spanId + ':tool:' + item.index, fromSessionId: from, toSessionId: to,
@@ -123,10 +169,31 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
     }
   }
   for (const span of agents.values()) {
+    if (agentNode(span) !== span) continue;
     const from = owner(span.parentSpanId);
     if (!from || from === span.spanId || toolEdges.get(from)?.has(span.spanId)) continue;
+    const parent = spans.get(span.parentSpanId ?? '');
+    const toolName = text(parent?.attributes['gen_ai.tool.name'], parent?.attributes['tool.name']);
+    const delegation = parent && toolName && nativeTools.has(toolName.toLowerCase());
     events.push({ eventId: span.spanId + ':agent', fromSessionId: from, toSessionId: span.spanId,
-      description: span.name, sources: ['trace'], fromAnchor: { status: 'confirmed', spanId: span.spanId } });
+      description: delegation ? toolName : span.name, sources: ['trace'],
+      fromAnchor: { status: 'confirmed', spanId: delegation ? parent.spanId : span.spanId } });
+  }
+
+  if (root) {
+    for (const item of related) {
+      const other = item.trace;
+      if (!other.rootSpanId) continue;
+      const remote = 'trace:' + other.traceId;
+      const ancestor = item.direction === 'parent';
+      const fromSessionId = ancestor ? remote : root.spanId;
+      const toSessionId = ancestor ? root.spanId : remote;
+      const attributes = other.spans.find(span => span.spanId === other.rootSpanId)?.attributes;
+      nodes.set(remote, { sessionId: remote, name: text(attributes?.['gen_ai.agent.name'], attributes?.['task.id']) ?? other.name,
+        traceResolution: 'resolved', traceId: other.traceId, spanId: other.rootSpanId });
+      events.push({ eventId: fromSessionId + ':session-parent:' + toSessionId, fromSessionId, toSessionId,
+        description: 'subagent', sources: ['trace'], fromAnchor: { status: 'confirmed', spanId: ancestor ? other.rootSpanId : root.spanId } });
+    }
   }
 
   const automaticEvents = events.slice(offset, offset + limit);

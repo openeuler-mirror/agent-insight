@@ -421,6 +421,38 @@
             },
             "description": "提交时记录的输入证据。"
           },
+          "caseSnapshot": {
+            "description": "提交用例诊断时保存的输入、输出、评分、Trace 版本及产物引用。",
+            "allOf": [
+              {
+                "$ref": "./experiment-case-diagnosis.openapi.json#/components/schemas/Preview/properties/snapshot"
+              },
+              {
+                "type": "object",
+                "required": ["experimentId", "caseId", "inputHash"],
+                "properties": {
+                  "experimentId": { "type": "string" },
+                  "caseId": { "type": "string" },
+                  "inputHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+                }
+              }
+            ]
+          },
+          "progress": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["module", "state"],
+              "properties": {
+                "module": { "type": "string", "enum": ["evaluation", "trace", "benchmark", "report"] },
+                "state": { "type": "string", "enum": ["running", "completed", "failed"] }
+              }
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SkillBaseline" }
+          },
           "findings": {
             "type": "array",
             "description": "用于页面展示的诊断发现。完整报告仍由 report 指向。",
@@ -441,6 +473,9 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "skill": {
+                  "$ref": "#/components/schemas/SkillBaseline"
+                },
                 "evidence": {
                   "type": "array",
                   "items": {
@@ -458,6 +493,15 @@
           "id",
           "state"
         ]
+      },
+      "SkillBaseline": {
+        "type": "object",
+        "required": ["name", "version"],
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1 },
+          "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        }
       },
       "ApiError": {
         "type": "object",

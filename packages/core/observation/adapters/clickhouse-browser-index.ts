@@ -4,7 +4,7 @@ import type { ClickHouseExternalTable, ClickHouseHttp } from '../../foundation/s
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceSearchClause } from '../observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFilterOptions, TraceSearchClause } from '../observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import type { TraceBrowserIndex } from '../application/trace-browser-index';
 import { observationError, observationQueryInvalid } from '../observation-errors';
@@ -14,12 +14,13 @@ import type { RasEvent } from '../observation-ras-service';
 import { executionFactsSql } from './clickhouse-browser-facts';
 
 type Scope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;
-type Receipt = { trace_id: string; receipt_id: string };
+type Receipt = { trace_id: string; receipt_id: string; observed_ip: string | null };
 type Deletion = { trace_id: string; span_id: string };
 type Overlay = { execution_id: string; query_text: string | null; label: string | null; final_result: string | null; state: string | null;
   score: number | null };
 const ownership = statement<'read', { projectId: string; owner?: string; traceId?: string }, Receipt>('read', 'observation.browser.published',
-  `SELECT t.trace_id,t.receipt_id FROM observation_trace_batches t JOIN observation_batches b
+  `SELECT t.trace_id,t.receipt_id,b.artifact_ref::json->>'observedIp' AS observed_ip
+   FROM observation_trace_batches t JOIN observation_batches b
    ON (t.project_id,t.receipt_id)=(b.project_id,b.receipt_id)
    WHERE t.project_id=$1 AND b.state='indexed' AND ($2::varchar IS NULL OR b.principal_id=$2)
    AND ($3::varchar IS NULL OR t.trace_id=$3) ORDER BY t.trace_id,b.sequence_id`,
@@ -67,7 +68,7 @@ const clauseColumns: Record<string, readonly [string,'text' | 'number' | 'array'
 const statuses = new Set(['failed','interrupted','timed_out']);
 const sorter = { agent: 'ifNull(agent_name,\'\')', status: 'trace_status', tokens: 'ifNull(tokens,0)', timestamp: 'timestamp_ms' } as const;
 const pageKey = (context: WorkspaceContext, query: ObservedExecutionQuery) => {
-  const { cursor: _, ...filters } = query;
+  const { cursor: _, page: _page, ...filters } = query;
   return createHash('sha256').update(JSON.stringify([context.projectId, context.workspaceId, context.principalId, filters])).digest('base64url');
 };
 const iso = (milliseconds: string | number) => new Date(Number(milliseconds)).toISOString();
@@ -116,7 +117,7 @@ function queryParameters(context: WorkspaceContext, request: Omit<ObservedExecut
   const terms: string[] = [];
   if (q.query) {
     const word = param(q.query);
-    terms.push(`arrayExists(item -> positionCaseInsensitiveUTF8(item,${word}) > 0, [input_text,task_key,execution_key,trace_key])`);
+    terms.push(`arrayExists(item -> positionCaseInsensitiveUTF8(item,${word}) > 0, [input_text,ifNull(output_text,''),task_key,execution_key,trace_key])`);
   }
   for (const [field, value] of [
     ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId], ['agent_name', q.agentName],
@@ -204,7 +205,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     try {
       const [receipts, masks, overlay, marked, anomalous] = await runRequestScope(context, owner, traceId, query);
       const tables = {
-        published: table('trace_id String, receipt_id String', receipts),
+        published: table('trace_id String, receipt_id String', receipts.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
         deletions: table('trace_id String, span_id String', masks),
         overlays: table('execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String), state Nullable(String), score Nullable(Float64)', overlay),
         qualified_tags: table('trace_id String', marked),
@@ -242,7 +243,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     }
   }
   const queryExecutions = analytics.query('executions', async (context, query: Omit<ObservedExecutionQuery,'limit'|'cursor'> & { taskIds?: readonly string[] },
-    page?: { limit: number; cursorValue?: string | number; cursorId?: string }) => {
+    page?: { limit: number; offset?: number; cursorValue?: string | number; cursorId?: string }) => {
     const {parameters, terms, param} = queryParameters(context, query);
     const scope = await requestScope(context,query);
     if (!scope.receipts.length) return [];
@@ -252,17 +253,48 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       const anchor = param(page.cursorValue);
       terms.push(`(${sort} ${ascending ? '>' : '<'} ${anchor} OR (${sort}=${anchor} AND execution_key > ${param(page.cursorId)}))`);
     }
+    if (page?.offset) parameters.pageOffset = String(page.offset);
     const result = await execute<Fact>(`SELECT *, ${sort} AS page_value FROM facts
       WHERE ${terms.join(' AND ') || '1'} ORDER BY ${sort} ${ascending ? 'ASC' : 'DESC'}, execution_key ASC
-      ${page ? 'LIMIT ' + (page.limit + 1) : ''}`,parameters,scope.tables,query.scope !== 'main' && query.view !== 'experiment');
+      ${page ? 'LIMIT ' + (page.limit + 1) : ''}${page?.offset ? ' OFFSET {pageOffset:UInt64}' : ''}`,parameters,scope.tables,query.scope !== 'main' && query.view !== 'experiment');
     const revisions = grouped(scope.receipts,item=>item.trace_id,item=>item.receipt_id);
+    const addresses = new Map<string,string>();
+    for (const receipt of scope.receipts) {
+      if (receipt.observed_ip && !addresses.has(receipt.trace_id)) addresses.set(receipt.trace_id, receipt.observed_ip);
+    }
     const masks = grouped(scope.masks,item=>item.trace_id,item=>item.span_id);
     return result.map(row => {
       const batches = revisions.get(row.trace_key) ?? [];
       const deleted = masks.get(row.trace_key)?.sort() ?? [];
       const revision = createHash('sha256').update(JSON.stringify(deleted.length ? [batches,deleted] : batches)).digest('hex');
-      return { value: row.page_value!, row: indexedRow(row,revision) };
+      return { value: row.page_value!, row: { ...indexedRow(row,revision), observedIp: addresses.get(row.trace_key) } };
     });
+  });
+
+  const queryStatistics = analytics.query('statistics', async (context, query: ObservedExecutionQuery, includeFilterOptions: boolean = false) => {
+    const { parameters, terms } = queryParameters(context, query);
+    const scope = await requestScope(context, query);
+    const emptyOptions = { frameworks: [], sources: [], agents: [], users: [] };
+    const empty = { total: 0, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0,
+      ...(includeFilterOptions ? { filterOptions: emptyOptions } : {}) };
+    if (!scope.receipts.length) return empty;
+    const choices = (expression: string) =>
+      `arraySort(groupUniqArrayIf(200)(ifNull(${expression},''), notEmpty(ifNull(${expression},''))))`;
+    const [row] = await execute<{ total: string; failed: string; avg_ms: number | null; tools: number; tool_errors: number } & Partial<TraceFilterOptions>>(
+      `SELECT count() AS total, countIf(trace_status='failed') AS failed, avg(ifNull(CAST(latency_ms AS Nullable(Float64)),0.0)) AS avg_ms,
+        sum(toFloat64(tool_count)) AS tools, sum(toFloat64(tool_error_count)) AS tool_errors
+        ${includeFilterOptions ? `, ${choices('coalesce(framework, platform)')} AS frameworks, ${choices('source_kind')} AS sources,
+          ${choices('agent_name')} AS agents, ${choices('trace_user')} AS users` : ''}
+        FROM facts WHERE ${terms.join(' AND ') || '1'}`,
+      parameters, scope.tables, query.scope !== 'main' && query.view !== 'experiment',
+    );
+    if (!row || !Number(row.total)) return empty;
+    return {
+      total: Number(row.total), failedCount: Number(row.failed), avgLatencyMs: row.avg_ms ?? 0,
+      ...(includeFilterOptions ? { filterOptions: { frameworks: row.frameworks ?? [], sources: row.sources ?? [],
+        agents: row.agents ?? [], users: row.users ?? [] } } : {}),
+      toolErrorRate: row.tools ? Math.round(row.tool_errors * 1000 / row.tools) / 10 : 0,
+    };
   });
 
   const queryDashboard = analytics.query('dashboard', async (context, query: Parameters<TraceBrowserIndex['dashboard']>[1], now: number): Promise<ObservationDashboard> => {
@@ -350,7 +382,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
           throw observationError('OBSERVATION_CURSOR_INVALID','invalid-input','The cursor does not match the selected query.');
         }
       }
-      const result = await queryExecutions(context,query,{ limit: query.limit, cursorId, cursorValue });
+      const result = await queryExecutions(context,query,{ limit: query.limit, offset: ((query.page ?? 1) - 1) * query.limit, cursorId, cursorValue });
       const visible = result.slice(0,query.limit);
       const end = visible.at(-1);
       const numericSort = query.sort !== 'status' && query.sort !== 'agent';
@@ -361,5 +393,6 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     },
     async find(context, query) { return (await queryExecutions(context,query)).map(item=>item.row); },
     dashboard: queryDashboard,
+    statistics: queryStatistics,
   };
 }

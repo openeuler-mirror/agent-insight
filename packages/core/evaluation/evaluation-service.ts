@@ -31,12 +31,28 @@ export interface EvaluatorDescriptor extends EvaluatorRef {
   readonly required: readonly EvaluationEvidenceKind[];
 }
 
+export interface EvaluationCapability {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema?: EvaluationValue;
+}
+
+export interface EvaluationCaseContext {
+  readonly availableTools: readonly EvaluationCapability[];
+  readonly availableSkills?: readonly EvaluationCapability[];
+}
+
 export interface EvaluatorInput {
   readonly caseId: string;
+  readonly taskInput?: string;
   readonly output?: EvaluationValue;
   readonly reference?: EvaluationValue;
   readonly trajectory?: EvaluationEvidence;
   readonly config?: EvaluationAsset;
+  readonly caseContext?: EvaluationCaseContext;
+  readonly conversation?: EvaluationValue;
+  readonly skillTrigger?: { readonly expected: boolean; readonly skillName: string };
+  readonly faultInjectionType?: string;
 }
 
 interface ResultFields {

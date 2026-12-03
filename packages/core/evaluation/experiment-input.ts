@@ -1,7 +1,7 @@
 import type { AppError } from '../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../foundation/common/errors/error-code';
 import { ApplicationError } from '../foundation/common/errors/runtime';
-import type { CaseTraceSelection, ExperimentDraft } from './experiment-service';
+import type { ExperimentDraft, ScoreExperimentCase } from './experiment-service';
 
 export const maxExperimentCases = 100;
 const evaluatorLimit = 3;
@@ -29,21 +29,42 @@ function match(value: unknown, pattern: RegExp): string {
   return value;
 }
 
+function datasetVersion(value: unknown) {
+  const dataset = object(value);
+  return {
+    id: match(dataset.id, idPattern),
+    revision: match(dataset.revision, datasetRevision),
+    digest: match(dataset.digest, digestPattern),
+  };
+}
+
 export function experimentName(value: unknown) {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name || name.length > 100 || name.includes('\0')) throw invalidExperimentPlan();
   return name;
 }
 
+function selector(value: unknown, maxLength: number) {
+  const text = match(typeof value === 'string' ? value.trim() : value, /^[^\u0000-\u001f\u007f]+$/u);
+  if (text.length > maxLength) throw invalidExperimentPlan();
+  return text;
+}
+
+function executionCaseIds(value: unknown) {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || !value.length || value.length > maxExperimentCases) throw invalidExperimentPlan();
+  const caseIds = value.map(id => match(id, /^[^\u0000-\u001f]{1,128}$/));
+  if (new Set(caseIds).size !== caseIds.length) throw invalidExperimentPlan();
+  return { caseIds };
+}
+
 export function parseExperimentDraft(value: unknown): ExperimentDraft {
   const body = object(value);
   const name = experimentName(body.name);
   const plan = object(body.plan);
-  const dataset = object(plan.dataset);
+  if (plan.agentVersion !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
+  if (plan.mode !== 'score_only' && (plan.watch !== undefined || plan.comparison !== undefined)) throw invalidExperimentPlan();
   const assets = {
-    dataset: {
-      id: match(dataset.id, idPattern), revision: match(dataset.revision, datasetRevision), digest: match(dataset.digest, digestPattern),
-    },
     evaluators: [] as { key: string; version: string }[],
   };
   if (!Array.isArray(plan.evaluators) || !plan.evaluators.length || plan.evaluators.length > evaluatorLimit) throw invalidExperimentPlan();
@@ -58,33 +79,57 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     assets.evaluators.push({ key, version });
   }
   if (plan.mode === 'execute_then_score') {
-    return { name, plan: { ...assets, mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart) } };
+    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode,
+      executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds) } };
   }
   if (plan.mode === 'device_execute_then_score') {
     const selected = object(plan.deviceSelection);
+    const agentVersion = plan.agentVersion === undefined ? undefined : object(plan.agentVersion);
     if (Object.keys(selected).some(key => !['clientId', 'platform', 'agent', 'model'].includes(key))) throw invalidExperimentPlan();
     const model = selected.model === '' || selected.model === undefined ? undefined :
       match(selected.model, /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
     if (model && model.length > 256) throw invalidExperimentPlan();
-    return { name, plan: { ...assets, mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), deviceSelection: {
+    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds), deviceSelection: {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),
       platform: match(selected.platform, evaluatorPart), agent: match(selected.agent, evaluatorPart),
       ...(model && { model }),
-    } } };
+    }, ...(agentVersion && { agentVersion: {
+      id: match(agentVersion.id, /^agent-[0-9a-f]{64}$/),
+      revision: match(agentVersion.revision, datasetRevision),
+      digest: match(agentVersion.digest, digestPattern),
+    } }) } };
   }
-  if (plan.mode !== 'score_only' || !Array.isArray(plan.evidence) || !plan.evidence.length || plan.evidence.length > maxExperimentCases) throw invalidExperimentPlan();
+  if (plan.mode !== 'score_only' || plan.caseIds !== undefined || !Array.isArray(plan.evidence) || plan.evidence.length > maxExperimentCases) {
+    throw invalidExperimentPlan();
+  }
+  const watch = plan.watch === undefined ? undefined : { agentName: selector(object(plan.watch).agentName, 128) };
+  const models = plan.comparison === undefined ? undefined : object(plan.comparison);
+  const comparison = models && { agentName: selector(models.agentName, 128), modelA: selector(models.modelA, 256), modelB: selector(models.modelB, 256) };
+  if (comparison && (watch || plan.evidence.length || comparison.modelA === comparison.modelB) ||
+      watch && plan.dataset !== undefined || !comparison && !watch && !plan.evidence.length) throw invalidExperimentPlan();
   const caseIds = new Set<string>();
-  const evidence: CaseTraceSelection[] = plan.evidence.map(item => {
+  const evidence: ScoreExperimentCase[] = plan.evidence.map(item => {
     const selection = object(item);
     const caseId = match(selection.caseId, /^[^\u0000-\u001f]{1,128}$/);
     if (caseIds.has(caseId)) throw invalidExperimentPlan();
     caseIds.add(caseId);
+    const referenceOutput = selection.referenceOutput;
+    if (referenceOutput !== undefined &&
+        (typeof referenceOutput !== 'string' || referenceOutput.length > 200_000 || referenceOutput.includes('\0'))) {
+      throw invalidExperimentPlan();
+    }
+    const contextSource = selection.contextSource === undefined ? undefined : object(selection.contextSource);
     return {
       caseId, traceId: match(selection.traceId, traceIdPattern), revision: match(selection.revision, revisionPattern),
       spanId: match(selection.spanId, /^[0-9a-f]{16}$/),
+      ...(referenceOutput !== undefined && { referenceOutput }),
+      ...(contextSource && { contextSource: {
+        dataset: datasetVersion(contextSource.dataset), caseId: match(contextSource.caseId, /^[^\u0000-\u001f]{1,128}$/),
+      } }),
     };
   });
-  return { name, plan: { ...assets, mode: plan.mode, evidence } };
+  const dataset = plan.dataset === undefined ? undefined : datasetVersion(plan.dataset);
+  return { name, plan: { ...assets, ...(dataset && { dataset }), mode: plan.mode, evidence, ...(watch && { watch }), ...(comparison && { comparison }) } };
 }
 
 export function parseExperimentRetryKey(value: unknown) {

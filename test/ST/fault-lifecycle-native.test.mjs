@@ -70,7 +70,7 @@ test('managed reliability workers claim, renew, report and rerun against a durab
   const token = randomUUID();
   const workerToken = randomUUID();
   const workerId = 'reliability-worker-st';
-  const projectId = 'fault-lifecycle';
+  const projectId = 'default';
   const fault = 'step-omission';
   const distribution = join(directory, 'release');
   const workspaces = join(directory, 'workspaces');
@@ -86,7 +86,7 @@ test('managed reliability workers claim, renew, report and rerun against a durab
   ]);
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('_MOCK'))),
-    OBS_PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
+    PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
@@ -157,11 +157,19 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     assert.equal(response.status, 200, await response.clone().text());
   }
   const timestamp = Date.now();
-  await observe('/ingest/upload', { task_id: incoming.sessionTaskId, framework: 'opencode', timestamp,
-    query: 'Inspect a recorded interaction', interactions: [
-      { role: 'user', content: 'Inspect a recorded interaction', timestamp },
-      { role: 'assistant', content: 'Recorded collector output', timestamp: timestamp + 1 },
-    ] });
+  const traceId = randomUUID().replaceAll('-', '');
+  const spanId = traceId.slice(0, 16);
+  const attributes = value => Object.entries(value).map(([key, content]) => ({ key, value: { stringValue: content } }));
+  const time = ms => String(BigInt(ms) * 1_000_000n);
+  const rootSpan = { traceId, spanId, name: 'Inspect a recorded interaction',
+    startTimeUnixNano: time(timestamp), endTimeUnixNano: time(timestamp + 1),
+    attributes: attributes({ 'task.id': incoming.sessionTaskId, 'gen_ai.operation.name': 'invoke_agent',
+      input: 'Inspect a recorded interaction', output: 'Recorded collector output' }) };
+  const responseSpan = { traceId, spanId: traceId.slice(16), parentSpanId: spanId, name: 'chat recorded fixture',
+    startTimeUnixNano: time(timestamp), endTimeUnixNano: time(timestamp + 1),
+    attributes: attributes({ 'gen_ai.operation.name': 'chat', role: 'assistant', content: 'Recorded collector output' }) };
+  await observe('/otlp/v1/traces', { resourceSpans: [{ resource: { attributes: attributes({ 'service.name': 'opencode' }) },
+    scopeSpans: [{ spans: [rootSpan, responseSpan] }] }] });
   await observe('/ingest/ras-events', { taskId: incoming.sessionTaskId, deliveryId: 'fault-test-notice', type: 'anomaly',
     framework: 'opencode', ts: timestamp, anomalyKind: 'loop', summary: 'A real collector observation', severity: 'warning' });
   let observed;

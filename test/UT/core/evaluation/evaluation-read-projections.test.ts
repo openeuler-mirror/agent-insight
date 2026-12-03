@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createExperimentManagementReader } from '../../../../packages/core/evaluation/application/experiment-management';
-import { createQualityInsightMock } from '../../../../packages/core/evaluation/adapters/quality-insight-mock';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
 
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'user', requestId: 'r' };
@@ -42,27 +41,4 @@ test('ordinary experiment case inspection keeps the selected Trace revision and 
   assert.equal(management.results[0].score, 0);
   assert.equal(management.results[0].humanScore, null);
   await assert.rejects(reader.readCases(context, id, 'unknown'), { name: 'ApplicationError' });
-});
-
-test('quality insight options, report and paged result share the authorized Trace filters', async () => {
-  const now = new Date('2026-01-01T09:00:00.000Z').getTime();
-  const service = createQualityInsightMock({
-    now: () => now,
-    async listTraces(receiver) { assert.deepEqual(receiver, context); return { items: [trace] }; },
-    async readTrace(receiver, name) { assert.deepEqual(receiver, context); assert.equal(name, traceId); return detail; },
-  });
-  const options = await service.options(context);
-  assert.equal(options.agents[0].traceCount, 1);
-  assert.deepEqual(options.skills, ['sample-skill']);
-  const { records, total } = await service.executions(context, { agent: 'local-agent', skill: 'sample-skill',
-    from: time, to: new Date(now).toISOString(), page: 1, pageSize: 10 });
-  assert.equal(total, 1);
-  assert.equal(records[0].traceId, traceId);
-  assert.equal(records[0].tokens, 42);
-  assert.equal(records[0].latency, 3);
-  const report = await service.report(context, { agent: 'local-agent', window: '1d' });
-  assert.equal(report.meta.n, 1);
-  assert.equal(report.trend.buckets[0].n_traces, 1);
-  const empty = await service.report(context, { agent: 'other', window: '1d' });
-  assert.equal(empty.meta.empty, true);
 });

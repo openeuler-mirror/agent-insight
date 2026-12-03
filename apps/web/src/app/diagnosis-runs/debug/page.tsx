@@ -1,7 +1,11 @@
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import Link from 'next/link';
 import { getServerI18n } from '@/i18n/server';
 import { DebugWorkbench } from '@/components/diagnosis/DebugWorkbench';
 import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
+import { Button } from '@/components/ui/button';
+import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/diagnosis-navigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -9,15 +13,23 @@ export async function generateMetadata() {
   return { title: t('web.pages.agentDebug') + ' · Agent Insight' };
 }
 
-export default async function DebugWorkbenchPage({ searchParams }: { searchParams: Promise<{ skill?: string; version?: string }> }) {
-  const { skill, version } = await searchParams;
+export default async function DebugWorkbenchPage({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { t } = await getServerI18n();
+  const query = await searchParams;
+  const skill = diagnosisSearchValue(query, 'skill');
+  const version = diagnosisSearchValue(query, 'version');
+  const backHref = safeDiagnosisReturnTo(diagnosisSearchValue(query, 'returnTo'), '/fault');
   const numericVersion = Number(version);
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
-  return <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-    <WorkspaceNavigation active="/fault" projectId={projectId} />
-    <main className="min-w-0 flex-1"><PageContainer>
-      <DebugWorkbench key={JSON.stringify([skill, version])} projectId={projectId} initialSkill={skill}
+  const projectId = getDeploymentProjectId();
+  return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={t('diagnosis.debug-workbench.agent-debug-runs')} actions={
+      <Button size="sm" variant="outline" asChild><Link href={backHref}>{t('common.backToList')}</Link></Button>
+    } />
+    <PageContainer>
+      <DebugWorkbench key={JSON.stringify([skill, version])} projectId={projectId} initialSkill={skill} backHref={backHref}
         initialVersion={version?.trim() && Number.isSafeInteger(numericVersion) && numericVersion >= 0 ? numericVersion : undefined} />
-    </PageContainer></main>
-  </div>;
+    </PageContainer>
+  </main>;
 }

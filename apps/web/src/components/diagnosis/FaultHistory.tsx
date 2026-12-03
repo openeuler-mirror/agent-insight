@@ -1,33 +1,44 @@
 'use client';
 
 import Link from 'next/link';
-import { ExecutionEvidence } from '@/components/observation/ExecutionEvidence';
-import { DiagnosisConversationForm } from './DiagnosisConversationForm';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
+import { CheckCircle2, ChevronDown, X, XCircle } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { FaultExecutionDetail } from './FaultExecutionDetail';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { PageContainer, PageToolbar } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { createFaultHistoryClient, type DiagnosisConversation, type ObservedExecution } from '@/lib/api/fault-history';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
+import { diagnosisFormHref, faultHref, faultPageSizes as pageSizes, faultTimeWindows as windows,
+  type FaultFilters, type FaultSelector as Selector } from '@/lib/diagnosis-navigation';
 
 const api = createFaultHistoryClient();
-const windows: Record<string, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000, '30d': 2_592_000_000 };
 const labels = (translate: Translate): Record<string, string> => ({ user: translate('diagnosis.fault-history.user-agent'), system: translate('diagnosis.fault-history.system-agent'), yes: translate('diagnosis.fault-history.yes'), no: translate('diagnosis.fault-history.no'), all: translate('diagnosis.fault-history.all') });
 const options = (translate: Translate, values: string[]) => values.map(value => ({ value, label: labels(translate)[value] ?? value }));
-const hasFault = (record: ObservedExecution) => !!record.failures?.length || (record.toolCallErrorCount ?? 0) > 0;
-const agentNames = (record: ObservedExecution) => [record.agentName, record.platform, ...(record.agents ?? [])].filter(Boolean) as string[];
+const hasFault = (record: ObservedExecution) => record.anomaly === 'abnormal' || record.traceStatus === 'failed' ||
+  !!record.faultType || !!record.failures?.length || (record.toolCallErrorCount ?? 0) > 0;
+const executionPlatform = (record: ObservedExecution) => record.framework ?? record.platform;
+const agentNames = (record: ObservedExecution) => [record.agentName, executionPlatform(record), ...(record.agents ?? [])]
+  .filter((name): name is string => Boolean(name));
 
-type Selector = { executionId: string } | { taskId: string };
+function faultTypes(record: ObservedExecution, t: Translate) {
+  const types = [...new Set([...(record.failures?.map(failure => failure.type) ?? []), record.faultType]
+    .filter((type): type is string => Boolean(type)))];
+  if (!types.length && (record.toolCallErrorCount ?? 0) > 0) types.push(t('diagnosis.fault-history.tool-call-errors'));
+  if (!types.length && hasFault(record)) types.push(t('diagnosis.fault-history.execution-anomaly'));
+  return types;
+}
 
-function ReadError({ error, retry }: { error: unknown; retry?(): void }) {
+function ReadError({ error, returnTo, retry }: { error: unknown; returnTo: string; retry?(): void }) {
   const { t: translate } = useI18n();
   return <div role="alert" className="space-y-2 break-words text-sm text-error">
     {error instanceof ApiRequestError && error.details.code === 'ROUTE_NOT_FOUND' && <p>{translate('diagnosis.fault-history.this-query-api-is-unavailable')}</p>}
     <p>{errorMessage(error)}</p>
     {error instanceof ApiRequestError && error.status === 401
-      ? <Link href="/login" className="text-primary hover:underline">{translate('diagnosis.fault-history.connect-to-project')}</Link>
+      ? <Link href={'/login?' + new URLSearchParams({ returnTo })} className="text-primary hover:underline">{translate('diagnosis.fault-history.connect-to-project')}</Link>
       : retry && <Button variant="outline" size="sm" onClick={retry}>{translate('diagnosis.fault-history.reload')}</Button>}
   </div>;
 }
@@ -35,75 +46,118 @@ function ReadError({ error, retry }: { error: unknown; retry?(): void }) {
 function Filter({ title, value, choices, change }: {
   title: string; value: string; choices: { value: string; label: string }[]; change(value: string): void;
 }) {
-  return <label className="flex items-center gap-2 text-sm">
-    <span>{title}</span>
-    <select className="rounded-md border border-input bg-background px-2 py-1.5" value={value} onChange={event => change(event.target.value)}>
+  const active = value !== 'all';
+  return <label className={`relative inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border px-2.5 text-xs focus-within:ring-2 focus-within:ring-ring ${active
+    ? 'border-primary-border bg-primary-subtle text-primary' : 'border-border bg-card text-foreground'}`}>
+    <span className={active ? 'font-medium' : 'font-medium text-foreground-muted'}>{title}</span>
+    <span className="max-w-56 truncate">{choices.find(choice => choice.value === value)?.label ?? value}</span>
+    <ChevronDown size={12} className="shrink-0 text-foreground-muted" aria-hidden="true" />
+    <select aria-label={title} className="absolute inset-0 w-full cursor-pointer opacity-0" value={value}
+      onChange={event => change(event.target.value)}>
       {choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
     </select>
   </label>;
 }
 
-export function FaultHistory({ projectId, selector, initialAgent }: {
-  projectId: string; selector?: Selector; initialAgent?: string;
+export function FaultHistory({ projectId, selector, initialFilters }: {
+  projectId: string; selector?: Selector; initialFilters: FaultFilters;
 }) {
-  const { t: translate } = useI18n();
-  return <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-    <WorkspaceNavigation active="/fault" projectId={projectId} />
-    <main className="min-w-0 flex-1">
-      <PageContainer>
-        <PageHeader title={selector ? translate('diagnosis.fault-history.failed-execution-details') : translate('diagnosis.fault-history.execution-diagnosis')}
-          description={selector ? undefined : translate('diagnosis.fault-history.view-execution-anomalies-linked-traces-and-saved-diagnosis')}
-          actions={<>
-            {!selector && <Button size="sm" variant="outline" asChild><Link href="/diagnosis-runs/debug">{translate('diagnosis.fault-history.agent-debugging')}</Link></Button>}
-            <Button size="sm" variant="outline" asChild>
-              <Link href={selector ? '/fault' : '/diagnosis-runs/new'}>{selector ? translate('diagnosis.fault-history.back-to-the-anomaly-list') : translate('diagnosis.fault-history.start-diagnosis')}</Link>
-            </Button>
-          </>} />
-        {selector ? <ExecutionHistory projectId={projectId} selector={selector} />
-          : <ExecutionList projectId={projectId} initialAgent={initialAgent} />}
-      </PageContainer>
-    </main>
+  const { t } = useI18n();
+  const backHref = faultHref(initialFilters);
+  const [listHref, setListHref] = useState(backHref);
+  const [listVisited, setListVisited] = useState(!selector);
+  useEffect(() => {
+    if (!selector) setListVisited(true);
+  }, [selector]);
+  return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <WorkspaceTopBar title={t('nav.fault')} actions={!selector && <>
+      <Button size="sm" variant="outline" asChild><Link href={`/diagnosis-runs/debug?${new URLSearchParams({ returnTo: listHref })}`}>{t('diagnosis.fault-history.agent-debugging')}</Link></Button>
+      <Button size="sm" variant="outline" asChild><Link href={diagnosisFormHref(undefined, listHref)}>{t('diagnosis.fault-history.start-diagnosis')}</Link></Button>
+    </>} />
+    <PageContainer>
+      {selector && <ExecutionHistory key={JSON.stringify(selector)} projectId={projectId} selector={selector}
+        backHref={backHref} executionHref={faultHref(initialFilters, selector)} />}
+      {(listVisited || !selector) && <div hidden={Boolean(selector)}>
+        <ExecutionList projectId={projectId} initialFilters={initialFilters} onListHref={setListHref} />
+      </div>}
+    </PageContainer>
+  </main>;
+}
+
+function StatCard({ label, value, sub, accent, truncate }: {
+  label: string; value: string; sub?: string; accent?: boolean; truncate?: boolean;
+}) {
+  return <div className="ai-stat min-w-0">
+    <div className="ai-stat-lbl">{label}</div>
+    <div className={`ai-stat-val ${truncate ? 'truncate' : ''}`} style={accent ? { color: 'var(--error)' } : undefined}
+      title={truncate ? value : undefined}>{value}</div>
+    {sub && <div className="ai-stat-d text-foreground-muted">{sub}</div>}
   </div>;
 }
 
-function ExecutionList({ projectId, initialAgent }: { projectId: string; initialAgent?: string }) {
-  const { t: translate, localeTag } = useI18n();
+function TableCell({ children, truncate }: { children: ReactNode; truncate?: boolean }) {
+  return <td className={`px-3 py-[7px] text-[11.5px] ${truncate ? 'truncate' : ''}`}>{children}</td>;
+}
+
+function DiagnosisPagination({ page, total, pageSize, onPage, onPageSize }: {
+  page: number; total: number; pageSize: number; onPage(value: number): void; onPageSize(value: number): void;
+}) {
+  const { t } = useI18n();
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pages = totalPages <= 7 ? Array.from({ length: totalPages }, (_, index) => index + 1)
+    : page <= 3 ? [1, 2, 3, 4, '...', totalPages]
+      : page >= totalPages - 2 ? [1, '...', totalPages - 3, totalPages - 2, totalPages - 1, totalPages]
+        : [1, '...', page - 1, page, page + 1, '...', totalPages];
+  const pageButton = 'ai-btn-s min-w-[30px] px-2 py-0.5 text-[11px] disabled:opacity-40';
+  return <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-foreground-muted">
+    <span>{t('tracePage.pageSummary', { start: String((page - 1) * pageSize + 1), end: String(Math.min(page * pageSize, total)), total: String(total) })}</span>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button type="button" className={pageButton} disabled={page <= 1} onClick={() => onPage(page - 1)}
+        aria-label={t('diagnosis.fault-history.previous-page')}>‹</button>
+      {pages.map((value, index) => typeof value === 'number'
+        ? <button key={value} type="button" className={pageButton} onClick={() => onPage(value)}
+          aria-current={value === page ? 'page' : undefined} style={value === page ? {
+            background: 'var(--primary-subtle)', color: 'var(--primary)', borderColor: 'var(--primary-subtle-border)',
+          } : undefined}>{value}</button>
+        : <span key={`ellipsis-${index}`} className="px-0.5">{value}</span>)}
+      <button type="button" className={pageButton} disabled={page >= totalPages} onClick={() => onPage(page + 1)}
+        aria-label={t('diagnosis.fault-history.next-page')}>›</button>
+      <select className="ai-chip ml-2 h-6 py-0.5 text-[11px]" aria-label={t('diagnosis.fault-history.rows-per-page')}
+        value={pageSize} onChange={event => onPageSize(Number(event.target.value))}>
+        {pageSizes.map(value => <option key={value} value={value}>{t('tracePage.pageSize', { n: String(value) })}</option>)}
+      </select>
+    </div>
+  </div>;
+}
+
+function ExecutionList({ projectId, initialFilters, onListHref }: {
+  projectId: string; initialFilters: FaultFilters; onListHref(href: string): void;
+}) {
+  const { t, localeTag } = useI18n();
+  const router = useRouter();
   const [records, setRecords] = useState<ObservedExecution[]>([]);
-  const [cursor, setCursor] = useState<string>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<unknown>();
-  const [ownership, setOwnership] = useState('user');
-  const [agent, setAgent] = useState(initialAgent || 'all');
-  const [skill, setSkill] = useState('all');
-  const [platform, setPlatform] = useState('all');
-  const [fault, setFault] = useState('yes');
-  const [range, setRange] = useState('all');
-  const request = useRef<AbortController | null>(null);
-
-  const load = useCallback(async (more?: string) => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const data = await api.list(projectId, more, controller.signal);
-      if (controller.signal.aborted) return;
-      setRecords(previous => !more ? data.items : [
-        ...new Map([...previous, ...data.items].map(item => [item.executionId, item])).values(),
-      ]);
-      setCursor(data.nextCursor);
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(failure);
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }, [projectId]);
+  const [refresh, setRefresh] = useState(0);
+  const [ownership, setOwnership] = useState(initialFilters.ownership);
+  const [agent, setAgent] = useState(initialFilters.agent);
+  const [skill, setSkill] = useState(initialFilters.skill);
+  const [platform, setPlatform] = useState(initialFilters.platform);
+  const [fault, setFault] = useState(initialFilters.anomaly);
+  const [range, setRange] = useState(initialFilters.range);
+  const [page, setPage] = useState(initialFilters.page);
+  const [pageSize, setPageSize] = useState(initialFilters.pageSize);
 
   useEffect(() => {
-    void load();
-    return () => request.current?.abort();
-  }, [load]);
+    const controller = new AbortController();
+    setBusy(true);
+    setError(undefined);
+    api.listAll(projectId, controller.signal).then(
+      data => { if (!controller.signal.aborted) setRecords(data); },
+      failure => { if (!controller.signal.aborted) setError(failure); },
+    ).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [projectId, refresh]);
 
   const visible = useMemo(() => {
     const cutoff = range === 'all' ? -Infinity : Date.now() - windows[range];
@@ -112,66 +166,118 @@ function ExecutionList({ projectId, initialAgent }: { projectId: string; initial
       (ownership === 'all' || (item.ownership ?? 'user') === ownership) &&
       (agent === 'all' || agentNames(item).includes(agent)) &&
       (skill === 'all' || item.skills?.includes(skill)) &&
-      (platform === 'all' || item.platform === platform) &&
+      (platform === 'all' || executionPlatform(item) === platform) &&
       (fault === 'all' || hasFault(item) === (fault === 'yes')),
-    ).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    ).sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp));
   }, [records, ownership, agent, skill, platform, fault, range]);
   const names = new Set(records.flatMap(agentNames));
   if (agent !== 'all') names.add(agent);
   const skills = [...new Set(records.flatMap(record => record.skills ?? []))].sort();
-  const platforms = [...new Set(records.flatMap(record => record.platform ? [record.platform] : []))].sort();
+  const platforms = [...new Set(records.map(executionPlatform).filter((value): value is string => Boolean(value)))].sort();
   const anomalyCount = visible.filter(hasFault).length;
   const failureCounts = new Map<string, number>();
   for (const record of visible) {
-    for (const failure of record.failures ?? []) failureCounts.set(failure.type, (failureCounts.get(failure.type) ?? 0) + 1);
+    for (const type of faultTypes(record, t)) failureCounts.set(type, (failureCounts.get(type) ?? 0) + 1);
   }
-  const primary = [...failureCounts].sort((left, right) => right[1] - left[1])[0]?.[0];
-  return <div className="space-y-4">
-    {records.length > 0 && <>
-      <div className="flex flex-wrap gap-4 border-b border-border pb-3 text-sm" aria-label={translate('diagnosis.fault-history.filter-loaded-execution-records')}>
-        <Filter title={translate('diagnosis.fault-history.ownership')} value={ownership} choices={options(translate, ['all', 'user', 'system'])} change={setOwnership} />
-        <Filter title="Agent" value={agent} choices={options(translate, ['all', ...[...names].sort()])} change={setAgent} />
-        <Filter title="Skill" value={skill} choices={options(translate, ['all', ...skills])} change={setSkill} />
-        <Filter title={translate('diagnosis.fault-history.platform')} value={platform} choices={options(translate, ['all', ...platforms])} change={setPlatform} />
-        <Filter title={translate('diagnosis.fault-history.execution-anomaly')} value={fault} choices={options(translate, ['all', 'yes', 'no'])} change={setFault} />
-        <Filter title={translate('diagnosis.fault-history.timestamp')} value={range} choices={[
-          { value: 'all', label: translate('diagnosis.fault-history.all') }, { value: '1h', label: translate('diagnosis.fault-history.last-hour') }, { value: '24h', label: translate('diagnosis.fault-history.last-24-hours') },
-          { value: '7d', label: translate('diagnosis.fault-history.last-7-days') }, { value: '30d', label: translate('diagnosis.fault-history.last-30-days') },
-        ]} change={setRange} />
-      </div>
-      <p className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.loaded')}{" "}{records.length}{" "}{translate('diagnosis.fault-history.records-matches')}{" "}{visible.length}{" "}{translate('diagnosis.fault-history.records-anomalies')}{" "}{anomalyCount}{" "}{translate('diagnosis.fault-history.records')}{" "}{failureCounts.size}{" "}{translate('diagnosis.fault-history.anomaly-types')}{primary && translate('diagnosis.fault-history.most-common', { primary: String(primary) })}</p>
-    </>}
-    {error !== undefined && <ReadError error={error} retry={() => void load()} />}
-    {busy && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.loading-execution-records')}</p>}
-    {!busy && error === undefined && !visible.length && <p className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.no-matching-executions-in-the-loaded-records')}</p>}
-    {!!visible.length && <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-left text-sm">
-        <thead className="bg-background-secondary">
-          <tr>{[translate('diagnosis.fault-history.tasks'), 'Agent', translate('diagnosis.fault-history.platform'), translate('diagnosis.fault-history.execution-anomaly'), translate('diagnosis.fault-history.timestamp')].map(title => <th className="px-3 py-2" key={title}>{title}</th>)}</tr>
-        </thead>
-        <tbody>
-          {visible.map(item => <tr className="border-t border-border" key={item.executionId}>
-            <td className="max-w-md whitespace-pre-wrap break-words px-3 py-2">
-              <Link href={`/fault?${new URLSearchParams({ executionId: item.executionId })}`} className="text-primary hover:underline">
-                {item.input || item.taskId || item.executionId}
-              </Link>
-            </td>
-            <td className="px-3 py-2">{item.agentName ?? '—'}</td>
-            <td className="px-3 py-2">{item.platform ?? '—'}</td>
-            <td className="px-3 py-2">{item.failures?.[0]?.type ?? (hasFault(item) ? translate('diagnosis.fault-history.tool-call-errors') : '—')}</td>
-            <td className="whitespace-nowrap px-3 py-2">{new Date(item.timestamp).toLocaleString(localeTag)}</td>
-          </tr>)}
-        </tbody>
-      </table>
-    </div>}
-    {cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => void load(cursor)}>{translate('diagnosis.fault-history.load-more-executions')}</Button>}
+  const ranked = [...failureCounts].sort((left, right) => right[1] - left[1]).slice(0, 6);
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / pageSize)));
+  const pageItems = visible.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const filters = { ownership, agent, skill, platform, anomaly: fault, range, page: busy || error !== undefined ? page : currentPage, pageSize };
+  const currentHref = faultHref(filters);
+
+  useEffect(() => { onListHref(currentHref); }, [currentHref, onListHref]);
+
+  function update(setValue: (value: string) => void) {
+    return (value: string) => { setValue(value); setPage(1); };
+  }
+
+  function reset() {
+    setOwnership('all'); setAgent('all'); setSkill('all');
+    setPlatform('all'); setFault('all'); setRange('all'); setPage(1);
+  }
+
+  return <div>
+    <div className="mb-3 grid grid-cols-2 gap-[9px] lg:grid-cols-4">
+      <StatCard label={t('diagnosis.fault-history.total-runs')} value={String(visible.length)}
+        sub={t('diagnosis.fault-history.of-runs', { total: String(records.length) })} />
+      <StatCard label={t('diagnosis.fault-history.anomaly-types-label')} value={String(ranked.length)} />
+      <StatCard label={t('diagnosis.fault-history.top-anomaly')} value={ranked[0]?.[0] ?? '—'} sub={ranked[0] && String(ranked[0][1])} truncate />
+      <StatCard label={t('diagnosis.fault-history.anomaly-runs')} value={String(anomalyCount)} accent />
+    </div>
+    <PageToolbar className="rounded-md border border-border bg-background-secondary p-2">
+      <Filter title={t('nav.filterAgentOwnership')} value={ownership} choices={options(t, ['all', 'user', 'system'])} change={update(setOwnership)} />
+      {names.size > 0 && <Filter title="Agent" value={agent} choices={options(t, ['all', ...[...names].sort()])} change={update(setAgent)} />}
+      {skills.length > 0 && <Filter title="Skill" value={skill} choices={options(t, ['all', ...skills])} change={update(setSkill)} />}
+      <Filter title={t('diagnosis.fault-history.execution-anomaly')} value={fault} choices={options(t, ['all', 'yes', 'no'])} change={update(setFault)} />
+      <Filter title={t('diagnosis.fault-history.timestamp')} value={range} choices={[
+        { value: 'all', label: t('common.allTime') }, { value: '30d', label: t('diagnosis.fault-history.lastThirtyDays') },
+        { value: '7d', label: t('nav.last7Days') }, { value: '24h', label: t('topbar.last24h') },
+        { value: '3h', label: t('diagnosis.fault-history.lastThreeHours') }, { value: '1h', label: t('nav.last1Hour') },
+      ]} change={update(setRange)} />
+      {platforms.length > 1 && <Filter title={t('diagnosis.fault-history.platform')} value={platform} choices={options(t, ['all', ...platforms])} change={update(setPlatform)} />}
+      {[ownership, agent, skill, platform, fault, range].some(value => value !== 'all') &&
+        <Button variant="ghost" size="sm" onClick={reset} className="ml-auto h-7 text-xs text-foreground-muted">
+          <X className="size-3" aria-hidden="true" />{t('diagnosis.fault-history.reset')}
+        </Button>}
+    </PageToolbar>
+    <div className="mb-[9px] flex flex-wrap items-center justify-between gap-2">
+      <span className="ai-section-title">{t('diagnosis.fault-history.fault-events')}<span className="ml-2 font-normal text-foreground-muted">{visible.length}</span></span>
+      <span className="ai-section-hint">{t(fault === 'yes' ? 'diagnosis.fault-history.only-anomalies' : 'diagnosis.fault-history.all-matches')}</span>
+    </div>
+    <div className="ai-card shrink-0 overflow-x-auto">
+      {error !== undefined ? <div className="px-[18px] py-10"><ReadError error={error} returnTo={currentHref} retry={() => setRefresh(value => value + 1)} /></div>
+        : busy ? <div role="status" className="px-[18px] py-10 text-center text-xs text-foreground-muted">{t('common.loading')}</div>
+          : !pageItems.length ? <p className="px-[18px] py-10 text-center text-xs text-foreground-muted">{t('diagnosis.fault-history.no-runs')}</p>
+            : <table className="w-full min-w-[680px] table-fixed border-collapse text-left">
+              <thead className="bg-background-secondary text-[10.5px] text-foreground-muted">
+                <tr>
+                  {([['Trace ID', 120], ['Agent', 120], [t('diagnosis.fault-history.execution-anomaly'), 110],
+                    [t('diagnosis.fault-history.task-content'), undefined], [t('diagnosis.fault-history.summary'), 160],
+                    [t('diagnosis.fault-history.executed-at'), 170]] as const).map(([title, width]) =>
+                    <th key={title} scope="col" className="whitespace-nowrap border-b border-border px-3 py-[7px] font-medium" style={{ width }}>{title}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {pageItems.map(record => {
+                  const href = faultHref(filters, { executionId: record.executionId });
+                  const id = record.taskId || record.traceId || record.executionId;
+                  const invalid = hasFault(record);
+                  const Status = invalid ? XCircle : CheckCircle2;
+                  const types = faultTypes(record, t);
+                  const name = record.agentName ?? executionPlatform(record) ?? '—';
+                  return <tr key={record.executionId} className="cursor-pointer border-b border-[var(--table-row-border)] transition-colors hover:bg-background-secondary"
+                    onClick={() => router.push(href, { scroll: false })}>
+                    <TableCell><span title={id} className="font-mono text-[10.5px] text-foreground-muted">{id.slice(0, 14)}</span></TableCell>
+                    <TableCell truncate><span title={name}>{name}</span></TableCell>
+                    <TableCell><span className={`inline-flex h-5 items-center gap-1 rounded-sm border px-1.5 text-xs font-medium ${invalid
+                      ? 'border-error-border bg-error-subtle text-error' : 'border-success-border bg-success-subtle text-success'}`}>
+                      <Status className="size-3.5" aria-hidden="true" />{t(invalid ? 'diagnosis.fault-history.yes' : 'diagnosis.fault-history.no')}
+                    </span></TableCell>
+                    <TableCell truncate><Link href={href} scroll={false} title={record.input} onClick={event => event.stopPropagation()}>
+                      {record.input || t('tracePage.noQuery')}
+                    </Link></TableCell>
+                    <TableCell><div className="flex flex-wrap items-center gap-1">{types.slice(0, 2).map(type =>
+                      <span key={type} className="ai-badge ai-badge-r text-[9px]">{type}</span>)}
+                      {types.length > 2 && <span className="text-[9px] text-foreground-muted">+{types.length - 2}</span>}
+                    </div></TableCell>
+                    <TableCell><span className="font-mono text-[10px] text-foreground-secondary">{new Date(record.timestamp).toLocaleString(localeTag)}</span></TableCell>
+                  </tr>;
+                })}
+              </tbody>
+            </table>}
+    </div>
+    {!busy && error === undefined && visible.length > 0 && <DiagnosisPagination page={currentPage} total={visible.length}
+      pageSize={pageSize} onPage={setPage} onPageSize={value => { setPageSize(value); setPage(1); }} />}
   </div>;
 }
 
-function ExecutionHistory({ projectId, selector }: { projectId: string; selector: Selector }) {
-  const { t: translate, localeTag } = useI18n();
+function ExecutionHistory({ projectId, selector, backHref, executionHref }: {
+  projectId: string; selector: Selector; backHref: string; executionHref: string;
+}) {
+  const { t: translate } = useI18n();
   const [record, setRecord] = useState<ObservedExecution>();
   const [history, setHistory] = useState<DiagnosisConversation>();
+  const [sessionId, selectSession] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [historyError, setHistoryError] = useState<unknown>();
   const [missing, setMissing] = useState(false);
@@ -192,7 +298,7 @@ function ExecutionHistory({ projectId, selector }: { projectId: string; selector
         }
         setRecord(execution);
         try {
-          const conversation = await api.session(projectId, execution.executionId, controller.signal);
+          const conversation = await api.session(projectId, execution.executionId, controller.signal, { includeHistory: true, sessionId });
           if (!controller.signal.aborted) setHistory(conversation);
         } catch (failure) {
           if (!controller.signal.aborted) setHistoryError(failure);
@@ -203,39 +309,19 @@ function ExecutionHistory({ projectId, selector }: { projectId: string; selector
     }
     void load();
     return () => controller.abort();
-  }, [projectId, selector, reload]);
+  }, [projectId, selector, reload, sessionId]);
 
   const retry = () => setReload(value => value + 1);
-  if (error !== undefined) return <ReadError error={error} retry={retry} />;
-  if (missing) return <p role="alert" className="text-sm text-error">{translate('diagnosis.fault-history.no-such-execution-record-was-found-web-execution')}</p>;
-  if (!record) return <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.loading-execution-records')}</p>;
-  return <div className="max-w-5xl space-y-4">
-    <section className="space-y-2 rounded-md border border-border p-4 text-sm">
-      <h2 className="break-all font-medium">{record.taskId ?? record.executionId}</h2>
-      <p className="text-foreground-muted">{record.agentName ?? '—'} · {record.platform ?? '—'} · {new Date(record.timestamp).toLocaleString(localeTag)}</p>
-      {record.traceId && <Link className="text-primary hover:underline" href={`/trace/${encodeURIComponent(record.traceId)}`}>{translate('diagnosis.fault-history.view-original-trace')}</Link>}
-      {record.input && <p className="whitespace-pre-wrap break-words">{record.input}</p>}
-      {record.output && <details><summary>{translate('diagnosis.fault-history.execution-results')}</summary><p className="whitespace-pre-wrap break-words">{record.output}</p></details>}
-      {!!record.failures?.length && <ul className="list-inside list-disc">
-        {record.failures.map((failure, index) => <li className="break-words" key={index}>{failure.type} · {failure.description}</li>)}
-      </ul>}
-      {!!record.toolCallErrorCount && <p>{translate('diagnosis.fault-history.tool-call-errors')}{" "}{record.toolCallErrorCount}{" "}{translate('diagnosis.fault-history.calls')}</p>}
-    </section>
-    <ExecutionEvidence projectId={projectId} executionId={record.executionId} traceId={record.traceId} />
-    <section className="space-y-3 rounded-md border border-border p-4">
-      <h2 className="font-medium">{translate('diagnosis.fault-history.diagnosis-history')}</h2>
-      {historyError !== undefined ? <ReadError error={historyError} retry={retry} />
-        : !history ? <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.loading-diagnosis-history')}</p>
-          : !history.messages.length ? <p className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.no-saved-diagnosis-conversations')}</p>
-            : <ol className="divide-y divide-border">
-              {history.messages.map(message => <li className="py-3 text-sm" key={message.id}>
-                <p className="text-foreground-muted">{message.role === 'user' ? translate('diagnosis.fault-history.user') : message.role === 'assistant' ? translate('diagnosis.fault-history.diagnosis-agent') : message.role}
-                  {' · '}{new Date(message.createdAt).toLocaleString(localeTag)}</p>
-                <p className="mt-1 whitespace-pre-wrap break-words">{message.content}</p>
-              </li>)}
-            </ol>}
-      {history && historyError === undefined && <DiagnosisConversationForm
-        projectId={projectId} executionId={record.executionId} traceId={record.traceId} sessionId={history.session?.id} onSaved={retry} />}
-    </section>
+  if (error !== undefined || missing) return <div className="space-y-3">
+    <Button variant="outline" size="sm" asChild><Link href={backHref}>{translate('common.backToList')}</Link></Button>
+    {error !== undefined ? <ReadError error={error} returnTo={executionHref} retry={retry} />
+      : <p role="alert" className="text-sm text-error">{translate('diagnosis.fault-history.no-such-execution-record-was-found-web-execution')}</p>}
   </div>;
+  if (!record) return <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.fault-history.loading-execution-records')}</p>;
+  const conversation = sessionId && sessionId !== history?.session?.id ? undefined : history;
+  return <FaultExecutionDetail projectId={projectId} record={record} backHref={backHref} executionHref={executionHref}
+    conversation={conversation} historyError={historyError} refreshHistory={retry} onSession={id => {
+      selectSession(id);
+      retry();
+    }} />;
 }

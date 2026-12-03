@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   evaluationOperationKey, evaluationTraceId, invalidEvaluationRequest, parseBackflow, parseEvaluationJob,
-  parseEvaluationScores, parseEvaluationTraceSource, requestError, requestText,
+  parseEvaluationScores, parseTraceBackflowSource, requestError, requestText,
 } from '../../../../packages/core/evaluation/evaluation-request-input';
 import type { EvaluationPageQuery, EvaluationRequestService } from '../../../../packages/core/evaluation/evaluation-requests-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
@@ -44,7 +44,7 @@ export function createTraceBackflowController(service: Pick<EvaluationRequestSer
     if (req.method !== 'POST' || !match) return false;
     const context = await authorize(req, match[1], requestId);
     if (match[2] === 'trace-drafts') {
-      json(res, 200, await service.prepareTraceDraft(context, parseEvaluationTraceSource(await readEvaluationRequest(req, maxBytes))));
+      json(res, 200, await service.prepareTraceDraft(context, parseTraceBackflowSource(await readEvaluationRequest(req, maxBytes))));
     } else {
       const key = evaluationOperationKey(req.headers['idempotency-key']);
       json(res, 200, await service.saveBackflow(context, parseBackflow(await readEvaluationRequest(req, maxBytes)), key));

@@ -49,11 +49,12 @@ function isActive(row: TrajectoryResult) {
   return row.status === 'pending' || row.status === 'running';
 }
 
-function trajectoryPath(backend: TrajectoryBackend, skill?: string, version?: number, runId?: string) {
+function trajectoryPath(backend: TrajectoryBackend, skill?: string, version?: number, runId?: string, taskId?: string) {
   const query = new URLSearchParams({ backend });
   if (skill) query.set('skill', skill);
   if (version !== undefined) query.set('version', String(version));
   if (runId) query.set('runId', runId);
+  if (taskId) query.set('taskId', taskId);
   return '/skill-eval/trajectory?' + query;
 }
 
@@ -236,8 +237,8 @@ function taskIds(input: TrajectoryInput) {
   }
 }
 
-export function TrajectoryEvaluation({ projectId, backend, skill, version, initialRunId }: {
-  projectId: string; backend: TrajectoryBackend; skill?: string; version?: number; initialRunId?: string;
+export function TrajectoryEvaluation({ projectId, backend, skill, version, initialRunId, initialTaskId }: {
+  projectId: string; backend: TrajectoryBackend; skill?: string; version?: number; initialRunId?: string; initialTaskId?: string;
 }) {
   const { t, localeTag } = useI18n();
   const mutation = useEvaluationMutation();
@@ -247,8 +248,10 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
   const [chosen, setChosen] = useState(initialRunId ?? '');
   const [autoWatchOnly, setAutoWatchOnly] = useState(false);
   const [latestByCase, setLatestByCase] = useState(false);
-  const [create, setCreate] = useState(false);
-  const [repeat, setRepeat] = useState<{ taskId: string; number: number }>();
+  const [create, setCreate] = useState(Boolean(initialTaskId));
+  const [repeat, setRepeat] = useState<{ taskId: string; number: number } | undefined>(
+    initialTaskId ? { taskId: initialTaskId, number: 0 } : undefined,
+  );
   const [alignment, setAlignment] = useState<AlignmentBatch>();
   const [alignmentError, setAlignmentError] = useState('');
   const [notice, setNotice] = useState('');
@@ -257,7 +260,7 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
     api.runs(projectId, backend, { skillName: skill, skillVersion: version, offset, includeRunId: chosen, autoWatchOnly, latestByCase }, signal),
   [projectId, backend, skill, version, offset, chosen, autoWatchOnly, latestByCase, refresh]);
   const runs = useInsightRead(list);
-  const selected = runs?.data?.runs.find(run => run.runId === chosen) ?? runs?.data?.runs[0];
+  const selected = chosen ? runs?.data?.runs.find(run => run.runId === chosen) : runs?.data?.runs[0];
   const selectedId = selected?.runId;
   const read = useCallback(async (signal: AbortSignal) => {
     const rows = await api.results(projectId, backend, { runId: selectedId, limit: 500,
@@ -328,7 +331,7 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
     <div className="flex flex-wrap items-center gap-2" aria-label={t('evaluation.trajectoryEvaluation.batchType')}>
       {([['experiment', t('evaluation.trajectoryEvaluation.experimentBatch')], ['independent', t('evaluation.trajectoryEvaluation.independentTrajectoryBatch')]] as const).map(([key, label]) =>
         <Button key={key} size="sm" variant={backend === key ? 'default' : 'outline'} asChild>
-          <Link aria-current={backend === key ? 'page' : undefined} href={trajectoryPath(key, skill, version)}>{label}</Link>
+          <Link aria-current={backend === key ? 'page' : undefined} href={trajectoryPath(key, skill, version, undefined, initialTaskId)}>{label}</Link>
         </Button>)}
       {skill && <p className="text-sm text-foreground-muted">{skill}{version !== undefined && ' · v' + version}</p>}
     </div>
@@ -346,15 +349,20 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
 
     <InsightReadState state={runs} loading={t('evaluation.trajectoryEvaluation.loadingTrajectoryEvaluationBatches')} />
     {runs?.data && <div className="space-y-4">
-      {selected && <div className="flex flex-wrap items-end gap-2">
+      {runs.data.runs.length > 0 && <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">{t('evaluation.trajectoryEvaluation.evaluationBatch')}
-          <select className={insightSelectClass} value={selectedId} onChange={event => setChosen(event.target.value)}>
+          <select className={insightSelectClass} value={selectedId ?? ''} onChange={event => setChosen(event.target.value)}>
+            {!selected && <option value="">{t('evaluation.trajectoryEvaluation.evaluationBatch')}</option>}
             {runs.data.runs.map(run => <option key={run.runId} value={run.runId}>{run.taskTitle} · {new Date(run.createdAt).toLocaleString(localeTag)}</option>)}
           </select>
         </label>
-        <Link className="text-sm text-primary hover:underline" href={trajectoryPath(backend, skill, version, selectedId)}>{t('evaluation.trajectoryEvaluation.batchLink')}</Link>
+        {selectedId && <Link className="text-sm text-primary hover:underline" href={trajectoryPath(backend, skill, version, selectedId, initialTaskId)}>
+          {t('evaluation.trajectoryEvaluation.batchLink')}
+        </Link>}
       </div>}
-      {!selected && <p className="text-sm text-foreground-muted">{t('evaluation.trajectoryEvaluation.noMatchingBatches')}</p>}
+      {!selected && <p role="status" className="text-sm text-foreground-muted">{chosen
+        ? t('evaluation.trajectoryEvaluation.requestedBatchUnavailable', { id: chosen })
+        : t('evaluation.trajectoryEvaluation.noMatchingBatches')}</p>}
       <div className="flex flex-wrap gap-2">
         {offset > 0 && <Button type="button" size="sm" variant="outline" onClick={() => { setOffset(0); setChosen(''); }}>{t('evaluation.trajectoryEvaluation.firstPage')}</Button>}
         {runs.data.hasMore && runs.data.nextOffset !== null && <Button type="button" size="sm" variant="outline"

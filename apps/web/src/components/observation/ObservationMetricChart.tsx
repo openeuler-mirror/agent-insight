@@ -12,13 +12,14 @@ export type ObservationChartSeries = {
 const gridLines = [0, 25, 50, 75, 100];
 const plotX = (position: number) => 5 + .9 * position;
 
-export function ObservationMetricChart({ title, points, series, ceiling, reference, format }: {
+export function ObservationMetricChart({ title, points, series, ceiling, reference, format, onPointSelect }: {
   title: string;
   points: readonly MetricChartPoint[];
   series: readonly ObservationChartSeries[];
   ceiling?: number;
   reference?: { value: number; label: string };
   format?: (value: number) => string;
+  onPointSelect?: (point: MetricChartPoint) => void;
 }) {
   const { t, localeTag } = useI18n();
   const [hidden, setHidden] = useState<string[]>([]);
@@ -47,7 +48,7 @@ export function ObservationMetricChart({ title, points, series, ceiling, referen
           {gridLines.map(y => <span key={y}>{display(data.yMax * (1 - y / 100))}</span>)}
         </div>
         <div className="min-w-0 flex-1">
-          <div role="group" aria-label={title} aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
+          <div role="group" aria-label={title} aria-keyshortcuts={onPointSelect ? 'ArrowLeft ArrowRight Home End Escape Enter' : 'ArrowLeft ArrowRight Home End Escape'}
             tabIndex={0} className="h-40 rounded outline-offset-2 focus-visible:outline-2 focus-visible:outline-primary"
             onFocus={() => setFocused(index => index ?? data.points.length - 1)}
             onBlur={() => setHovered(undefined)}
@@ -56,11 +57,21 @@ export function ObservationMetricChart({ title, points, series, ceiling, referen
               const box = event.currentTarget.getBoundingClientRect();
               setHovered(data.nearestIndex(((event.clientX - box.left) / box.width * 100 - 5) / .9));
             }}
+            onClick={onPointSelect ? event => {
+              const box = event.currentTarget.getBoundingClientRect();
+              const point = data.points[data.nearestIndex(((event.clientX - box.left) / box.width * 100 - 5) / .9)];
+              if (point) onPointSelect(point);
+            } : undefined}
             onPointerDown={event => {
               const box = event.currentTarget.getBoundingClientRect();
               setFocused(data.nearestIndex(((event.clientX - box.left) / box.width * 100 - 5) / .9));
             }}
             onKeyDown={event => {
+              if (event.key === 'Enter' && picked && onPointSelect) {
+                event.preventDefault();
+                onPointSelect(picked);
+                return;
+              }
               if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) return;
               event.preventDefault();
               setHovered(undefined);

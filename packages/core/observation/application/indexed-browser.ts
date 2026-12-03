@@ -3,11 +3,11 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { observationError } from '../observation-errors';
 import { buildVersionComparison, matchingVersionTrace, versionQuestion, versionTrace } from './observation-version-analysis';
 import type { VersionAnalysisQuery } from '../observation-version-service';
-import { compareExecutions, matchesExecution, matchesSelector, readObservationPage } from './observation-browser-query';
+import { compareExecutions, matchesExecution, matchesSelector, readObservationPage, summarizeTraceList } from './observation-browser-query';
 import {
   aggregateFleetCollaboration, buildAgents, buildBreakdowns, buildDashboard, buildFleetAgent, buildReliability, buildTrends, groupAgentRecords, windowTime,
 } from './observation-fleet';
-import type { ObservationBrowserService, ObservedExecution } from '../observation-browser-service';
+import type { ObservationBrowserService, ObservedExecution, ObservedExecutionQuery } from '../observation-browser-service';
 import type { ExecutionTag, ObservationService, ObservationTraceDetail, TraceTagService } from '../trace-service';
 
 import { indexedExecutions, splitIndexedExecution } from './indexed-observation';
@@ -127,6 +127,14 @@ export function createIndexedObservationBrowser({ observation, traceTags, readBi
     }));
   }
 
+  async function matchingExecutions(context: WorkspaceContext, query: ObservedExecutionQuery) {
+    const rowsToCheck = await executions(context, query.traceId ?? query.executionId);
+    const source = query.anomaly ? await attachRas(context, rowsToCheck) : rowsToCheck;
+    // Label bindings change independently of immutable Trace data.
+    const matches = source.filter(row => matchesExecution(row, { ...query, tagIds: undefined }));
+    return query.tagIds?.length ? (await attachTags(context, matches)).filter(row => matchesExecution(row, query)) : matches;
+  }
+
   return {
     async findUniqueByTaskIds(context, taskIds) {
       const requested = new Set(taskIds);
@@ -156,17 +164,17 @@ export function createIndexedObservationBrowser({ observation, traceTags, readBi
       const traces = selected.rows.filter(row => !query.questionKey || versionQuestion(row.query) === query.questionKey);
       return { tag: selected.tag, total: traces.length, traces: traces.slice(0, limit) };
     },
+    async getTraceListStatistics(context, query, includeFilterOptions) {
+      if (browserIndex) return browserIndex.statistics(context, query, includeFilterOptions);
+      return summarizeTraceList(await matchingExecutions(context, query), includeFilterOptions);
+    },
     async listExecutions(context, query) {
       if (browserIndex) {
         const page = await browserIndex.page(context, query);
         const rows = await attachTags(context, await annotate(context, [...page.items]));
         return { ...page, items: executionViews(rows, query.fields) };
       }
-      const rowsToCheck = await executions(context, query.traceId ?? query.executionId);
-      const source = query.anomaly ? await attachRas(context, rowsToCheck) : rowsToCheck;
-      // Label bindings change independently of immutable Trace data.
-      const matches = source.filter(row => matchesExecution(row, { ...query, tagIds: undefined }));
-      const rows = query.tagIds?.length ? (await attachTags(context, matches)).filter(row => matchesExecution(row, query)) : matches;
+      const rows = await matchingExecutions(context, query);
       rows.sort((left, right) => compareExecutions(left, right, query));
       const page = readObservationPage(context, rows, query, row => row.executionId, query.limit);
       return { ...page, items: executionViews(await attachTags(context, page.items), query.fields) };

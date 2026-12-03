@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+
+test('the packaged Pi Agent extension preserves native settings and exports stable task spans with the personal key', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pi-agent-install-'));
+  const home = join(root, 'temporary home');
+  const insight = join(root, 'custom insight');
+  const profile = join(home, '.pi', 'agent');
+  const bin = join(home, 'bin');
+  const output = join(root, 'distribution');
+  mkdirSync(profile, { recursive: true });
+  mkdirSync(bin);
+  const original = { defaultModel: 'keep-model', packages: ['another-package'] };
+  const settings = join(profile, 'settings.json');
+  writeFileSync(settings, JSON.stringify(original));
+  writeFileSync(join(bin, 'pi'), '#!/usr/bin/env node\n' + [
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "if (process.argv[2] === '--version') { console.log('0.82.1'); process.exit(0); }",
+    "const settings = path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json');",
+    "const body = JSON.parse(fs.readFileSync(settings));",
+    "if (process.argv[2] !== 'install') process.exit(1);",
+    "body.packages.push(process.argv[3]);",
+    "fs.writeFileSync(settings, JSON.stringify(body));",
+  ].join('\n') + '\n', { mode: 0o700 });
+  const received: Array<{ path?: string, auth?: string, legacy?: string | string[], body: string }> = [];
+  const receiver = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on('data', chunk => parts.push(chunk));
+    req.on('end', () => {
+      received.push({ path: req.url, auth: req.headers.authorization, legacy: req.headers['x-witty-api-key'],
+        body: Buffer.concat(parts).toString('utf8') });
+      res.writeHead(received.length === 1 ? 503 : 200).end('{}');
+    });
+  });
+  t.after(() => {
+    receiver.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  receiver.listen(0, '127.0.0.1');
+  await once(receiver, 'listening');
+  const address = receiver.address();
+  assert(address && typeof address === 'object');
+  const endpoint = '/v1/projects/default/observation/otlp/v1/traces';
+  const origin = 'http://127.0.0.1:' + address.port;
+  const token = 'pi-native-fixture-token';
+  const env = { ...process.env, HOME: home, PATH: bin + ':' + process.env.PATH, AGENT_INSIGHT_HOME: insight,
+    PI_CODING_AGENT_DIR: profile, AGENT_INSIGHT_PLATFORM_URL: origin,
+    AGENT_INSIGHT_OTLP_TRACES_URL: origin + endpoint, AGENT_INSIGHT_CAPTURE_TOKEN: token };
+  execFileSync(process.execPath, [resolve('deploy/collectors/build-pi-agent.mjs'), output]);
+  const manifest = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'));
+  assert(manifest.installers.some((item: { platform: string; frameworks: string[] }) =>
+    item.platform === 'macos' && item.frameworks.includes('pi-agent')));
+  const shell = join(output, 'pi-agent-setup.sh');
+  const lockOwner = spawn(process.execPath, ['-e', [
+    'const { acquireProcessLock } = require(process.argv[1]);',
+    'acquireProcessLock(process.argv[2]).then(lock => {',
+    '  if (!lock) process.exit(1);',
+    '  console.log("locked");',
+    '  setInterval(() => {}, 1000);',
+    '});',
+  ].join('\n'), resolve('extensions/observation/agent-runtimes/pi-agent/shared/trace-transport.cjs'),
+  join(profile, '.agent-insight-pi-install.lock')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const unlock = once(lockOwner, 'exit');
+  try {
+    await once(lockOwner.stdout, 'data');
+    assert.throws(() => execFileSync('bash', [shell], { env, stdio: 'pipe' }), /another Pi Agent setup is running/i);
+    assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), original);
+  } finally {
+    lockOwner.kill();
+    await unlock;
+  }
+  execFileSync('bash', [shell], { env });
+  execFileSync('bash', [shell], { env });
+  const installed = join(insight, 'collectors', 'pi-agent');
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { ...original, packages: ['another-package', installed] });
+  assert.equal(statSync(join(installed, 'config.json')).mode & 0o777, 0o600);
+  assert.doesNotMatch(readFileSync(join(installed, 'config.json'), 'utf8'), /goal.plus/i);
+
+  const exercise = [
+    'const { createCollector } = require(process.argv[1]);',
+    'const collector = createCollector();',
+    'const ctx = { model: { id: "fixture-pi-model", provider: "fixture" }, sessionManager: { getSessionId: () => "pi-session" } };',
+    'collector.startSession("pi-session", ctx);',
+    'collector.recordInput("fixture input", "user");',
+    'collector.beginAgent({ prompt: "fixture input" }, ctx);',
+    'collector.recordMessage({ role: "assistant", content: [{ type: "text", text: "fixture output" }], timestamp: Date.now() });',
+    'collector.settleAgent().then(() => collector.shutdown()).catch(error => { console.error(error); process.exitCode = 1; });',
+  ].join('\n');
+  const child = spawn(process.execPath, ['-e', exercise, join(installed, 'lib', 'pi-trace-core.cjs')],
+    { env: { ...process.env, HOME: home, PATH: env.PATH, AGENT_INSIGHT_OTLP_ENDPOINT: 'http://unrelated.invalid/' },
+      stdio: ['ignore', 'ignore', 'inherit'] });
+  const [status] = await once(child, 'exit');
+  assert.equal(status, 0);
+  assert(received.length >= 2);
+  for (const request of received) {
+    assert.equal(request.path, endpoint);
+    assert.equal(request.auth, 'Bearer ' + token);
+    assert.equal(request.legacy, undefined);
+  }
+  assert.equal(received[0].body, received[1].body);
+  assert.match(received[1].body, /fixture input/);
+  assert.match(received[1].body, /fixture-pi-model/);
+});

@@ -5,9 +5,13 @@ import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { experimentBaselineKey, experimentBaselinePoint } from '../application/experiment-baseline';
+import { summarizeExperimentList } from '../application/experiment-list';
+import { managedExperimentResultId } from '../application/experiment-management';
 import type { ExperimentRecords, ExperimentWrite } from '../application/experiment-records';
 import { experimentView } from '../experiment-service';
-import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+import type { CaseResult, Experiment, ExperimentPlan, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+import { activateExperimentWatch, experimentWatchEnabled } from './experiment-watch-postgresql';
 
 interface WorkspaceScope {
   projectId: string;
@@ -26,6 +30,13 @@ interface ViewRow {
   state: Experiment['state'];
 }
 
+interface ListRow extends ViewRow {
+  total_cases: number;
+  results_json: string | null;
+  target_agent: string | null;
+  watch_mode: boolean;
+}
+
 interface ReportRow extends ViewRow {
   job_id: string | null;
   completed_cases: number;
@@ -35,9 +46,24 @@ interface ReportRow extends ViewRow {
   error_code: string | null;
 }
 
+interface BaselineRow extends ViewRow {
+  case_ids: string | null;
+  total_cases: number;
+}
+
+interface BaselineScoreRow {
+  experiment_id: string;
+  case_id: string;
+  evaluator_key: string;
+  evaluator_version: string;
+  score: number;
+}
+
 interface ClaimedRow extends ViewRow {
   job_id: string;
+  owner_id: string;
   plan_json: string;
+  completed_cases: number;
 }
 
 interface StartRow {
@@ -49,7 +75,8 @@ type OwnedExperiment = OwnerScope & { id: string };
 type OperationKey = OwnerScope & { key: string };
 type Job = WorkspaceScope & { jobId: string; leaseToken: string };
 type JobClaim = WorkspaceScope & { leaseToken: string; leaseMs: number; runtimes: readonly { key: string; version: string }[] };
-type JobCompletion = Job & { results: CaseResult[]; errorId?: string; errorCode?: string };
+type CaseCheckpoint = Job & { index: number; results: readonly CaseResult[] };
+type JobCompletion = Job & { errorId?: string; errorCode?: string };
 const workspaceValues = (input: WorkspaceScope) => [input.projectId, input.workspaceId];
 const ownerValues = (input: OwnerScope) => [...workspaceValues(input), input.ownerId];
 const experimentValues = (input: OwnedExperiment) => [...ownerValues(input), input.id];
@@ -62,6 +89,7 @@ const viewColumns = 'experiment_id, name, view_plan_json, created_at, state';
 const eligible = "(deleted_at IS NULL AND (state='queued' OR (state='running' AND lease_until<=clock_timestamp())))";
 const supportsExecution = "(execution_target IS NULL OR (execution_target || '@' || runtime_version) = ANY($5::varchar[]))";
 const ownsJob = `${workspace} AND deleted_at IS NULL AND job_id=$3 AND state='running' AND lease_token=$4 AND lease_until>clock_timestamp()`;
+const ownsCheckpoint = `${ownsJob} AND completed_cases=$5 AND completed_cases<total_cases`;
 
 const insertExperiment = statement<'write', OwnerScope & ExperimentWrite, ViewRow>(
   'write', 'evaluation.insert-experiment', `INSERT INTO evaluation_experiments
@@ -81,15 +109,60 @@ const findCreated = statement<'read', OperationKey, ViewRow & { request_digest: 
     FROM evaluation_experiments WHERE ${owner} AND create_key=$4`,
   operationValues,
 );
-const listExperiments = statement<'read', OwnerScope, ViewRow>(
-  'read', 'evaluation.list-experiments', `SELECT ${viewColumns}
-    FROM evaluation_experiments WHERE ${owner} AND deleted_at IS NULL ORDER BY created_at DESC, experiment_id DESC LIMIT 100`,
-  ownerValues,
+const listExperiments = statement<'read', OwnerScope & { ids?: readonly string[] }, ListRow>(
+  'read', 'evaluation.list-experiments', `SELECT ${viewColumns}, total_cases,
+      CASE WHEN state='completed' THEN results_json ELSE NULL END AS results_json,
+      (${experimentWatchEnabled}) AS watch_mode,
+      (SELECT r.target_agent FROM evaluation_dataset_revisions r
+        WHERE r.project_id=e.project_id AND r.workspace_id=e.workspace_id AND r.owner_id=e.owner_id
+          AND r.dataset_id=e.view_plan_json::json->'dataset'->>'id'
+          AND r.revision::text=e.view_plan_json::json->'dataset'->>'revision') AS target_agent
+    FROM evaluation_experiments e WHERE ${owner} AND deleted_at IS NULL
+      AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[]))
+    ORDER BY created_at DESC, experiment_id DESC LIMIT 100`,
+  input => [...ownerValues(input), input.ids ?? null],
+);
+const listScoreAdjustments = statement<'read', OwnerScope & { ids: string[] }, { result_id: string; score: string }>(
+  'read', 'evaluation.experiment-list-adjustments', `SELECT result_id, score FROM evaluation_experiment_score_adjustments
+    WHERE ${owner} AND experiment_id=ANY($4::varchar[])`,
+  input => [...ownerValues(input), input.ids],
 );
 const findReport = statement<'read', OwnedExperiment, ReportRow>(
   'read', 'evaluation.experiment-report', `SELECT ${viewColumns}, job_id, completed_cases, total_cases, results_json, error_id, error_code
     FROM evaluation_experiments WHERE ${owned}`,
   experimentValues,
+);
+const listBaselineCandidates = statement<'read', OwnedExperiment & {
+  plan: ExperimentPlan; totalCases: number;
+}, BaselineRow>(
+  'read', 'evaluation.experiment-baseline-candidates',
+  `WITH current_experiment AS (
+      SELECT created_at AS cutoff FROM evaluation_experiments WHERE ${owned}
+    )
+    SELECT ${viewColumns}, total_cases,
+      CASE WHEN $5='score_only' THEN NULL ELSE (
+        SELECT jsonb_agg(item->>'id')::text FROM jsonb_array_elements(e.plan_json::jsonb->'cases') AS c(item)
+      ) END AS case_ids
+    FROM evaluation_experiments e CROSS JOIN current_experiment
+    WHERE ${owner} AND deleted_at IS NULL AND state='completed'
+      AND (created_at<cutoff OR (created_at=cutoff AND experiment_id<=$4))
+      AND view_plan_json::json->>'mode'=$5 AND total_cases=$6
+      AND view_plan_json::json->'dataset'->>'id' IS NOT DISTINCT FROM $7
+      AND view_plan_json::json->'dataset'->>'revision' IS NOT DISTINCT FROM $8
+      AND view_plan_json::json->'dataset'->>'digest' IS NOT DISTINCT FROM $9
+    ORDER BY created_at DESC, experiment_id DESC LIMIT 200`,
+  input => [...experimentValues(input), input.plan.mode, input.totalCases,
+    input.plan.dataset?.id ?? null, input.plan.dataset?.revision ?? null, input.plan.dataset?.digest ?? null],
+);
+const listBaselineScores = statement<'read', OwnerScope & { ids: string[] }, BaselineScoreRow>(
+  'read', 'evaluation.experiment-baseline-scores',
+  `SELECT experiment_id, result->>'caseId' AS case_id, result->'evaluator'->>'key' AS evaluator_key,
+      result->'evaluator'->>'version' AS evaluator_version, (result->>'score')::double precision AS score
+    FROM evaluation_experiments e
+      CROSS JOIN jsonb_array_elements(e.results_json::jsonb) AS r(result)
+    WHERE ${owner} AND deleted_at IS NULL AND state='completed' AND experiment_id=ANY($4::varchar[])
+      AND result->>'status'='scored'`,
+  input => [...ownerValues(input), input.ids],
 );
 const renameExperiment = statement<'write', OwnedExperiment & { name: string }, ViewRow>(
   'write', 'evaluation.rename-experiment', `UPDATE evaluation_experiments SET name=$5 WHERE ${owned} RETURNING ${viewColumns}`,
@@ -143,7 +216,7 @@ const claimExperiment = statement<'write', JobClaim, ClaimedRow>(
     SET state='running', lease_token=$3, lease_until=clock_timestamp()+($4::integer*interval '1 millisecond')
     WHERE ${workspace} AND ${eligible} AND job_id=(SELECT job_id FROM evaluation_experiments
       WHERE ${workspace} AND ${eligible} AND ${supportsExecution} ORDER BY queued_at, job_id LIMIT 1)
-    RETURNING ${viewColumns}, job_id, plan_json`,
+    RETURNING ${viewColumns}, job_id, owner_id, plan_json, completed_cases`,
   input => [...workspaceValues(input), input.leaseToken, input.leaseMs, input.runtimes.map(({ key, version }) => `${key}@${version}`)],
 );
 const renewExperiment = statement<'write', Job & { leaseMs: number }, never>(
@@ -151,14 +224,21 @@ const renewExperiment = statement<'write', Job & { leaseMs: number }, never>(
     SET lease_until=clock_timestamp()+($5::integer*interval '1 millisecond') WHERE ${ownsJob}`,
   input => [...jobValues(input), input.leaseMs],
 );
+const lockCheckpoint = statement<'lock', CaseCheckpoint, { results_json: string | null }>(
+  'lock', 'evaluation.lock-experiment-checkpoint', `SELECT results_json FROM evaluation_experiments WHERE ${ownsCheckpoint}`,
+  input => [...jobValues(input), input.index],
+);
+const checkpointExperimentCase = statement<'write', CaseCheckpoint & { resultsJson: string }, never>(
+  'write', 'evaluation.checkpoint-experiment-case', `UPDATE evaluation_experiments
+    SET completed_cases=completed_cases+1, results_json=$6
+    WHERE ${ownsCheckpoint}`,
+  input => [...jobValues(input), input.index, input.resultsJson],
+);
 const finishExperiment = statement<'write', JobCompletion, never>(
   'write', 'evaluation.finish-experiment', `UPDATE evaluation_experiments SET
-    state=$5, completed_cases=$6, results_json=$7, error_id=$8, error_code=$9, lease_token=NULL, lease_until=NULL
-    WHERE ${ownsJob}`,
-  input => [
-    ...jobValues(input), input.errorId ? 'failed' : 'completed',
-    new Set(input.results.map(item => item.caseId)).size, JSON.stringify(input.results), input.errorId ?? null, input.errorCode ?? null,
-  ],
+    state=$5, error_id=$6, error_code=$7, results_json=COALESCE(results_json, '[]'), lease_token=NULL, lease_until=NULL
+    WHERE ${ownsJob} AND ($6::varchar IS NOT NULL OR completed_cases=total_cases)`,
+  input => [...jobValues(input), input.errorId ? 'failed' : 'completed', input.errorId ?? null, input.errorCode ?? null],
 );
 
 function failure(code: string, category: ErrorCategory, safeMessage: string) {
@@ -181,12 +261,54 @@ async function readCreate(session: ReadSession, selector: OperationKey) {
   return row ? { experiment: view(row), requestDigest: row.request_digest } : undefined;
 }
 
-async function readReport(session: ReadSession, selector: OwnedExperiment): Promise<ExperimentReport | undefined> {
+async function readBaseline(
+  session: ReadSession, selector: OwnedExperiment, experiment: Experiment, totalCases: number, results: ExperimentReport['results'],
+) {
+  const current = experimentBaselinePoint(experiment, totalCases, results, experiment.id);
+  if (!current) return undefined;
+  const rows = await session.query(listBaselineCandidates, { ...selector, plan: experiment.plan, totalCases });
+  const baselineKey = (row: BaselineRow, plan: ExperimentPlan) =>
+    experimentBaselineKey(plan, row.case_ids ? JSON.parse(row.case_ids) as string[] : []);
+  const currentRow = rows.find(row => row.experiment_id === experiment.id);
+  if (!currentRow) return [current];
+  const key = baselineKey(currentRow, experiment.plan);
+  const historical = rows.filter(row => row.experiment_id !== experiment.id)
+    .map(row => ({ row, experiment: view(row) })).filter(item => baselineKey(item.row, item.experiment.plan) === key).slice(0, 49);
+  if (!historical.length) return [current];
+  const ids = historical.map(item => item.row.experiment_id);
+  const scores = await session.query(listBaselineScores, { ...selector, ids });
+  const adjustments = await session.query(listScoreAdjustments, { ...selector, ids });
+  const adjusted = new Map(adjustments.map(item => [item.result_id, Number(item.score)]));
+  const grouped = new Map<string, BaselineScoreRow[]>();
+  for (const result of scores) {
+    const items = grouped.get(result.experiment_id) ?? [];
+    items.push(result);
+    grouped.set(result.experiment_id, items);
+  }
+  const points = historical.flatMap(item => {
+    const point = experimentBaselinePoint(item.experiment, item.row.total_cases, (grouped.get(item.experiment.id) ?? []).map(row => {
+      const result = { caseId: row.case_id, evaluator: { key: row.evaluator_key, version: row.evaluator_version } };
+      return { ...result, status: 'scored', score: row.score, humanScore: adjusted.get(managedExperimentResultId(item.experiment.id, result)) };
+    }), experiment.id);
+    return point ? [point] : [];
+  });
+  return [...points.reverse(), current];
+}
+
+async function readReport(session: ReadSession, selector: OwnedExperiment, includeBaseline = false): Promise<ExperimentReport | undefined> {
   const [row] = await session.query(findReport, selector);
   if (!row) return undefined;
   const experiment = view(row);
-  const results = row.results_json ? JSON.parse(row.results_json) as CaseResult[] : [];
+  const rawResults = row.results_json ? JSON.parse(row.results_json) as CaseResult[] : [];
+  const adjustments = rawResults.some(result => result.status === 'scored')
+    ? await session.query(listScoreAdjustments, { ...selector, ids: [row.experiment_id] }) : [];
+  const scores = new Map(adjustments.map(item => [item.result_id, Number(item.score)]));
+  const results = rawResults.map(result => {
+    const humanScore = scores.get(managedExperimentResultId(row.experiment_id, result));
+    return result.status === 'scored' && humanScore !== undefined ? { ...result, humanScore } : result;
+  });
   if (!row.job_id || row.state === 'draft') return { experiment, results };
+  const baselineTrend = includeBaseline ? await readBaseline(session, selector, experiment, row.total_cases, results) : undefined;
   return {
     experiment,
     job: {
@@ -195,6 +317,7 @@ async function readReport(session: ReadSession, selector: OwnedExperiment): Prom
       ...(row.error_code ? { errorCode: row.error_code } : {}),
     },
     results,
+    ...(baselineTrend && { baselineTrend }),
   };
 }
 
@@ -243,11 +366,25 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
     ) =>
       readCreate(session, selector));
   const listOperation = storage.snapshot('list',
-    async (session, _context, selector: OwnerScope) =>
-      (await session.query(listExperiments, selector)).map(view));
+    async (session, _context, selector: OwnerScope & { ids?: readonly string[] }) => {
+      const rows = await session.query(listExperiments, selector);
+      const ids = rows.filter(row => row.results_json).map(row => row.experiment_id);
+      const adjustments = ids.length ? await session.query(listScoreAdjustments, { ...selector, ids }) : [];
+      const scores = new Map(adjustments.map(row => [row.result_id, Number(row.score)]));
+      return rows.map(row => {
+        const results = row.results_json ? JSON.parse(row.results_json) as CaseResult[] : [];
+        const experiment = view(row);
+        const agentName = experiment.plan.mode === 'device_execute_then_score' ? experiment.plan.deviceSelection.agent
+          : row.target_agent || (experiment.plan.mode === 'execute_then_score' ? experiment.plan.executionTarget : undefined);
+        const watchMode = experiment.plan.mode === 'score_only' && experiment.plan.watch !== undefined && row.watch_mode;
+        const listSummary = summarizeExperimentList(row.state, row.total_cases, results, result =>
+          scores.get(managedExperimentResultId(row.experiment_id, result)));
+        return { ...experiment, listSummary: { ...listSummary, watchMode, ...(agentName && { agentName }) } };
+      });
+    });
   const reportOperation = storage.snapshot('report',
-    (session, _context, selector: OwnedExperiment) =>
-      readReport(session, selector));
+    (session, _context, selector: OwnedExperiment, includeBaseline: boolean) =>
+      readReport(session, selector, includeBaseline));
   const renameOperation = storage.transaction('rename', async (session, context, id: string, name: string) => {
     const { rows: [row] } = await session.execute(renameExperiment, { ...scope(context), id, name });
     return row && view(row);
@@ -268,6 +405,7 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
         if (row.state !== 'draft') throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         const queued = await session.execute(queueExperiment, { ...selector, jobId });
         if (!queued.affectedRows) throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
+        await activateExperimentWatch(session, selector);
       }
       await session.execute(insertStart, { ...selector, jobId });
       return { id: jobId };
@@ -313,6 +451,7 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       const { rows: [row] } = await session.execute(claimExperiment, selector);
       return row ? {
         experiment: view(row), plan: JSON.parse(row.plan_json) as FrozenExperimentPlan, jobId: row.job_id,
+        completedCases: row.completed_cases, ownerId: row.owner_id,
       } : undefined;
     });
   const renewOperation = storage.transaction('renew',
@@ -321,6 +460,14 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       selector: Job & { leaseMs: number },
     ) =>
       (await session.execute(renewExperiment, selector)).affectedRows === 1);
+  const checkpointOperation = storage.transaction('checkpoint-case',
+    async (session, _context, selector: CaseCheckpoint) => {
+      const [row] = await session.lockRows(lockCheckpoint, selector, 'exclusive');
+      if (!row) return false;
+      const completed = row.results_json ? JSON.parse(row.results_json) as CaseResult[] : [];
+      const resultsJson = JSON.stringify([...completed, ...selector.results]);
+      return (await session.execute(checkpointExperimentCase, { ...selector, resultsJson })).affectedRows === 1;
+    });
   const finishOperation = storage.transaction('finish',
     async (
       session, _context,
@@ -349,13 +496,12 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       const selector = { ...scope(context), key };
       return findCreateOperation(context, selector);
     },
-    async list(context) {
-      const selector = scope(context);
-      return listOperation(context, selector);
+    async list(context, ids) {
+      return listOperation(context, { ...scope(context), ids });
     },
-    async report(context, id) {
+    async report(context, id, includeBaseline = false) {
       const selector = { ...scope(context), id };
-      return reportOperation(context, selector);
+      return reportOperation(context, selector, includeBaseline);
     },
     rename: renameOperation,
     async start(context, id, { runId, key }) {
@@ -389,6 +535,9 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
     async renew(context, jobId, leaseToken, leaseMs) {
       const selector = { ...scope(context), jobId, leaseToken, leaseMs };
       return renewOperation(context, selector);
+    },
+    async checkpointCase(context, jobId, leaseToken, index, results) {
+      return checkpointOperation(context, { ...scope(context), jobId, leaseToken, index, results });
     },
     async finish(context, jobId, leaseToken, result) {
       const selector = { ...scope(context), jobId, leaseToken, ...result };

@@ -1,3 +1,4 @@
+import { summarizeExperimentList } from '../application/experiment-list';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { benchmarkError } from '../benchmark-input';
@@ -139,7 +140,7 @@ export function createBenchmarkMock(config: {
   const createdAt = new Date(now()).toISOString();
   const dataset: BenchmarkDataset = {
     ...pinnedDataset, name: official.displayName, description: 'Synthetic cases for Benchmark interface verification.',
-    benchmark: official, readOnly: true, datasetKind: 'benchmark', targetAgent: '', targetSkill: '',
+    benchmark: { ...official, supportsAdditionalEvaluators: true }, readOnly: true, datasetKind: 'benchmark', targetAgent: '', targetSkill: '',
     tags: ['mock'], caseCount: cases.length, fields: [], cases, createdAt, updatedAt: createdAt,
   };
 
@@ -326,10 +327,16 @@ export function createBenchmarkMock(config: {
         () => createRecord(context, draft).experiment);
       return structuredClone(initial);
     },
-    async listExperiments(context) {
+    async listExperiments(context, ids) {
       const owner = scope(context);
-      return structuredClone([...experiments.values()].filter(item => item.owner === owner)
-        .map(({ record }) => experimentView(record)).reverse());
+      return structuredClone([...experiments.values()].filter(item => item.owner === owner &&
+        (!ids || ids.includes(item.record.experiment.id))).map(({ record }) => {
+          const experiment = experimentView(record);
+          const { plan } = experiment;
+          const listSummary = summarizeExperimentList(experiment.state, plan.caseIds.length, reportRows(record).map(row =>
+            row.score !== null ? { status: 'scored', score: row.score } : { status: 'unscored' }));
+          return { ...experiment, listSummary: { ...listSummary, agentName: plan.agent } };
+        }).reverse());
     },
     async start(context, id, key) {
       validateOperationKey(key);

@@ -1,3 +1,4 @@
+import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createBenchmarkWorker, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
@@ -21,7 +22,7 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.length > 1 || (args.length === 1 && args[0] !== '--once')) throw new Error('DEVICE_CLIENT_INVALID_ARGUMENTS');
   const url = required('DEVICE_CLIENT_URL');
-  const projectId = required('DEVICE_CLIENT_PROJECT_ID');
+  const projectId = deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID);
   const clientId = required('DEVICE_CLIENT_ID');
   const channel = createBenchmarkChannel({ url, projectId, clientId, token: required('DEVICE_CLIENT_TOKEN') });
   const scope = createHash('sha256').update(JSON.stringify(['benchmark', new URL(url).href.replace(/\/$/, ''), projectId, clientId])).digest('hex');

@@ -26,7 +26,7 @@ function patchOf(data: Record<string, unknown>): ExecutionPatch {
   throw invalidRecord();
 }
 
-export function createObservationBrowserController(service: ObservationBrowserService, authorize: ProjectRequest, maxBodyBytes: number) {
+export function createObservationBrowserController(service: ObservationBrowserService, authorize: ProjectRequest, maxBodyBytes: number, canViewAllTraces = (_principalId: string) => false) {
   async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
     const bytes = await readJsonPayload(req, maxBodyBytes, {
       unsupportedMedia: () => observationError('OBSERVATION_MEDIA_UNSUPPORTED', 'unsupported-media', 'Provide a JSON request body.'),
@@ -48,7 +48,20 @@ export function createObservationBrowserController(service: ObservationBrowserSe
     const q = url.searchParams;
     const optional = (key: string) => q.get(key) || undefined;
     switch (route) {
-      case 'observation-data': json(res, 200, await service.listExecutions(context, parseObservedExecutionQuery(q))); break;
+      case 'observation-data': {
+        const query = parseObservedExecutionQuery(q);
+        const summary = readOption(q.get('summary'), ['statistics']);
+        if (summary === 'statistics') {
+          const withOptions = readOption(q.get('includeFilterOptions'), ['true', 'false']) === 'true';
+          const result = await service.getTraceListStatistics(context, query, withOptions);
+          const { filterOptions } = result;
+          if (filterOptions && !canViewAllTraces(context.principalId)) {
+            const { users: _users, ...visible } = filterOptions;
+            json(res, 200, { ...result, filterOptions: visible });
+          } else json(res, 200, result);
+        } else json(res, 200, await service.listExecutions(context, query));
+        break;
+      }
       case 'data': {
         const data = await body(req);
         if (req.method === 'DELETE') json(res, 200, { success: true, count: await service.deleteExecutions(context, selectRecord(data, true)) });

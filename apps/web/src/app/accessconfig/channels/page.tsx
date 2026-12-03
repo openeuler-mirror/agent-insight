@@ -1,5 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { AccessFeaturePreview } from '@/components/platform/AccessConfigShell';
+import { FeaturePreviewPage } from '@/components/shell/FeaturePreviewPage';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {
@@ -7,9 +7,7 @@ export async function generateMetadata() {
   return { title: t('web.pages.channels') + ' · Agent Insight' };
 }
 
-const capabilities = ['web.pages.dingtalkWecom', 'web.pages.slackCustom', 'web.pages.genericApi'];
 
-export default async function AccessChannelsPage() {
-  const { t } = await getServerI18n();
-  return <AccessFeaturePreview title={t('web.pages.channels')} capabilities={capabilities.map(key => t(key))} />;
+export default function AccessChannelsPage() {
+  return <FeaturePreviewPage feature="channels" />;
 }

@@ -137,7 +137,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
         ? publishedSkill?.versions.find(version => version.version === record.publishedVersion) : undefined;
       const verification = publishedVersion?.externalVerification;
       const activeVersion = publishedVersion !== undefined && publishedSkill?.activeVersion === publishedVersion.version;
-      return <li key={record.id} className="min-w-0 space-y-2 rounded-md border border-border p-3 text-sm">
+      return <li key={record.id} id={record.id} className="min-w-0 scroll-mt-4 space-y-2 rounded-md border border-border p-3 text-sm target:border-primary">
         <h4 className="break-words font-medium">{record.candidateVersionLabel} · {statusLabels(t)[record.status]}</h4>
         <p className="whitespace-pre-wrap break-words">{record.summary}</p>
         {verification && <p role="status">{t(verificationStatusLabel[verification.status])}</p>}

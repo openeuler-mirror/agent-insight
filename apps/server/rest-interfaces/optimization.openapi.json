@@ -873,6 +873,26 @@
           },
           "skill": {
             "$ref": "#/components/schemas/Asset"
+          },
+          "selection": {
+            "type": "object",
+            "description": "按诊断报告中发现的顺序选择需要纳入草案的条目。提交的 Skill 版本及内容摘要必须与这些发现的记录一致。",
+            "additionalProperties": false,
+            "required": ["findings"],
+            "properties": {
+              "findings": {
+                "type": "array",
+                "description": "报告 findings 数组的零起始下标。",
+                "minItems": 1,
+                "maxItems": 30,
+                "uniqueItems": true,
+                "items": { "type": "integer", "minimum": 0 }
+              },
+              "constraints": {
+                "type": "string",
+                "maxLength": 8000
+              }
+            }
           }
         },
         "required": [

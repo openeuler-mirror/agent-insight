@@ -1,4 +1,4 @@
-import type { ObservationSpan, OtlpWireFormat, TraceEvidence } from '../trace-service';
+import type { ObservationSpan, OtlpIntakeMetadata, OtlpWireFormat, TraceEvidence } from '../trace-service';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { StorageOperation } from '../../foundation/storage';
 
@@ -6,7 +6,7 @@ export interface AcceptedBatch {
   receiptId: string;
   source: 'otlp' | 'bundle';
   key: string;
-  raw: ArtifactRef & { readonly otlpWire?: OtlpWireFormat };
+  raw: ArtifactRef & OtlpIntakeMetadata & { readonly otlpWire?: OtlpWireFormat };
   traceIds: readonly string[];
 }
 
@@ -32,12 +32,17 @@ export interface ObservationOperations {
   'observation.read-spans': StorageOperation<'analytical-query', 'workspace', {
     traceIds: readonly string[]; receiptIds: readonly string[];
   }, ObservationSpan[]>;
+  'observation.related-log-traces': StorageOperation<'analytical-query', 'workspace', {
+    parentSessionId: string; excludeTraceId: string;
+  }, string[]>;
   'observation.accept': Write<AcceptedBatch, BatchRow>;
   'observation.claim': Write<{ token: string; leaseMs: number }, BatchRow | undefined>;
   'observation.renew': Write<{ id: string; token: string; leaseMs: number }, boolean>;
   'observation.finish': Write<{ id: string; token: string; errorId?: string; retryMs?: number }, boolean>;
   'observation.receipt': Read<{ id: string }, BatchRow | undefined>;
-  'observation.trace-batches': Read<{ traceId: string }, readonly { receipt_id: string; state: BatchRow['state'] }[]>;
+  'observation.trace-batches': Read<{ traceId: string }, readonly { receipt_id: string; principal_id: string; state: BatchRow['state'] }[]>;
+  'observation.related-log-trace-batches': Read<{ traceIds: readonly string[]; expectedOwner: string },
+    readonly { trace_id: string; receipt_id: string }[]>;
   'observation.list': Read<{ after: string; limit: number; principalId?: string }, readonly { trace_id: string; receipt_id: string }[]>;
   'observation.deletion-masks': Read<{ traceIds: readonly string[] }, readonly { trace_id: string; span_id: string }[]>;
   'observation.deleted-receipt': Read<{ receiptId: string }, boolean>;

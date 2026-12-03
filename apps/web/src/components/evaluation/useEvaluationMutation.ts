@@ -26,5 +26,6 @@ export function useEvaluationMutation() {
       if (!request.signal.aborted) setBusy(false);
     }
   }
-  return { run, busy, error };
+  function clearError() { setError(''); }
+  return { run, busy, error, clearError };
 }

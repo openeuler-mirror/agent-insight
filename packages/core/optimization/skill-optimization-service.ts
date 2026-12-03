@@ -152,6 +152,11 @@ export interface SkillCandidate {
 }
 export interface CandidateRetest { experimentId: string | null; sourceScore: number; candidateScore: number; passed: boolean }
 
+export interface DiagnosisFindingSelection {
+  readonly findings: readonly number[];
+  readonly constraints?: string;
+}
+
 export type SkillRetestPlan = {
   dataset: SkillReference;
   evaluators: { key: string; version: string; config?: SkillReference }[];
@@ -161,7 +166,8 @@ export type SkillRetestPlan = {
 );
 
 export interface SkillOptimizationService {
-  proposeFromDiagnosis(context: CallContext, diagnosisId: string, asset: SkillReference, key: string): Promise<{ id: string }>;
+  proposeFromDiagnosis(context: CallContext, diagnosisId: string, asset: SkillReference, key: string,
+    selection?: DiagnosisFindingSelection): Promise<{ id: string }>;
   retestWithPlan(context: CallContext, candidateId: string, plan: SkillRetestPlan, key: string): Promise<{ id: string }>;
 
   listSessions(context: CallContext, name: string, version: number): Promise<OptimizationSessionSummary[]>;

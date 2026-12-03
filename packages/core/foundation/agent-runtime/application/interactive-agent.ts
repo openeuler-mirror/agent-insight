@@ -4,8 +4,7 @@ import { ApplicationError } from '../../common/errors/runtime';
 import type { ApiError } from '../../common/errors/safe-error';
 import type { DialogRecords, ProviderDialog } from '../adapters/dialog-records';
 import type { OpenCodeInteractiveProvider } from '../adapters/opencode/interactive';
-import type { InteractiveAgentService } from '../interactive-service';
-import type { InteractionReply } from '../console-service';
+import type { InteractiveAgentService, InteractionReply } from '../interactive-service';
 
 const issue = (code: string, category: 'invalid-input' | 'unavailable' | 'forbidden', safeMessage: string) =>
   new ApplicationError({ code, category, safeMessage, retryable: false });

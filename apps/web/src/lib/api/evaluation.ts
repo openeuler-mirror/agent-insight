@@ -3,6 +3,7 @@ import { ApiRequestError } from './observation';
 import type { ApiError } from './observation';
 import type { DeviceSelection } from './evaluation-requests';
 import type { BenchmarkDataset, BenchmarkPlan } from './benchmark';
+import type { AgentEvaluationVersionRef } from './agent-evaluation-versions';
 
 type WritableDatasetKind = 'ideal_output' | 'trajectory' | 'reliability';
 type DatasetKind = WritableDatasetKind | 'benchmark';
@@ -67,17 +68,38 @@ export interface ExperimentEvidence {
   traceId: string;
   revision: string;
   spanId: string;
+  referenceOutput?: string;
+  contextSource?: { dataset: { id: string; revision: string; digest: string }; caseId: string };
+  comparisonSide?: 'a' | 'b';
+  comparisonCaseId?: string;
+}
+
+export interface ExperimentComparisonPair {
+  id: string;
+  input: string;
+  status: 'paired' | 'unpaired' | 'incomparable';
+  traceA?: string;
+  traceB?: string;
+  caseA?: string;
+  caseB?: string;
+  reason?: 'skill' | 'skill_version' | 'output';
 }
 
 interface ExperimentPlanBase {
-  dataset: { id: string; revision: string; digest: string };
   evaluators: EvaluatorRef[];
 }
 
+type ExperimentDatasetRef = { id: string; revision: string; digest: string };
+type ExperimentExecutionPlan = { dataset: ExperimentDatasetRef; executionTarget: string; caseIds?: readonly string[] };
+
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
-  | { mode: 'score_only'; evidence: ExperimentEvidence[] }
-  | { mode: 'execute_then_score'; executionTarget: string }
-  | { mode: 'device_execute_then_score'; executionTarget: string; deviceSelection: DeviceSelection }
+  | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
+      { dataset?: ExperimentDatasetRef; watch?: never; comparison?: never; comparisonPairs?: never }
+      | { dataset?: never; watch: { agentName: string }; comparison?: never; comparisonPairs?: never }
+      | { dataset?: ExperimentDatasetRef; watch?: never; comparison: { agentName: string; modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
+    ))
+  | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
+  | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef })
 ));
 
 export interface ExperimentDraft {
@@ -91,6 +113,7 @@ export interface Experiment extends ExperimentDraft {
   id: string;
   createdAt: string;
   state: 'draft' | JobState;
+  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean };
 }
 
 export interface ExperimentJob {
@@ -107,6 +130,7 @@ interface ExperimentResultBase {
   evaluator: EvaluatorRef;
   evidence?: Record<string, unknown>;
   traceId?: string;
+  humanScore?: number | null;
 }
 
 export type ExperimentResult = ExperimentResultBase & (
@@ -114,10 +138,24 @@ export type ExperimentResult = ExperimentResultBase & (
   | { status: 'unscored'; reason: string }
 );
 
+export interface ExperimentBaselinePoint {
+  experimentId: string;
+  name: string;
+  agentName?: string;
+  agentVersion?: string;
+  model?: string;
+  createdAt: string;
+  value: number;
+  scoredCases: number;
+  totalCases: number;
+  isCurrent: boolean;
+}
+
 export interface ExperimentReport {
   experiment: Experiment;
   job?: ExperimentJob;
   results: ExperimentResult[];
+  baselineTrend?: ExperimentBaselinePoint[];
 }
 
 export interface ExecutionTarget {
@@ -157,8 +195,9 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
         `/v1/projects/${encodeURIComponent(projectId)}/evaluation/execution-targets`, { signal },
       );
     },
-    listExperiments(projectId: string, signal?: AbortSignal) {
-      return request<{ items: Experiment[] }>(experiments(projectId), { signal });
+    listExperiments(projectId: string, signal?: AbortSignal, page?: { limit: number; offset: number }) {
+      const query = page ? '?' + new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) }) : '';
+      return request<{ items: Experiment[]; total?: number }>(experiments(projectId) + query, { signal });
     },
     createExperiment(projectId: string, draft: ExperimentDraft, key: string, signal?: AbortSignal) {
       return request<Experiment>(experiments(projectId), {
@@ -171,8 +210,8 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
         method: 'POST', headers: { 'Idempotency-Key': key }, signal,
       });
     },
-    getExperimentReport(projectId: string, id: string, signal?: AbortSignal) {
-      return request<ExperimentReport>(experiment(projectId, id) + '/report', { signal });
+    getExperimentReport(projectId: string, id: string, signal?: AbortSignal, options?: { includeBaseline?: boolean }) {
+      return request<ExperimentReport>(experiment(projectId, id) + '/report' + (options?.includeBaseline ? '?includeBaseline=true' : ''), { signal });
     },
     cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
       return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
@@ -202,6 +241,13 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
       return request<DatasetVersion>(base(projectId), {
         method: 'POST', headers: { 'Content-Type': 'application/x-ndjson', 'Idempotency-Key': key },
         body: file, signal,
+      });
+    },
+    replaceGeneratedMetadata(projectId: string, id: string, revision: string, metadata: { name: string; description?: string },
+      key: string, signal?: AbortSignal) {
+      return request<DatasetVersion>(item(projectId, id) + '?view=metadata', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key, 'If-Match': `"${revision}"` },
+        body: JSON.stringify(metadata), signal,
       });
     },
     replace(projectId: string, id: string, revision: string, draft: DatasetDraft, key: string, signal?: AbortSignal) {

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageHeader } from '@/components/shell/PageContainer';
@@ -14,6 +15,7 @@ import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/api/
 import { InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
+import styles from './DatasetGeneration.module.css';
 import type { Translate } from '@/i18n/messages';
 
 const api = createDatasetGenerationApi();
@@ -121,7 +123,11 @@ function GenerationSummaryView({ value }: { value: NonNullable<GenerationProgres
   </section>;
 }
 
-function GenerationRun({ projectId, id, onDone }: { projectId: string; id: string; onDone: (config?: GenerationConfig) => void }) {
+const generationStages = ['read', 'dedup', 'stratify', 'sample', 'convert', 'save'] as const;
+
+function GenerationRun({ projectId, id, name, onDone, onClose }: {
+  projectId: string; id: string; name?: string; onDone: (config?: GenerationConfig) => void; onClose?: () => void;
+}) {
   const { t } = useI18n();
   const router = useRouter();
   const previous = useRef<GenerationConfig | undefined>(undefined);
@@ -160,10 +166,13 @@ function GenerationRun({ projectId, id, onDone }: { projectId: string; id: strin
     return () => { controller.abort(); clearTimeout(timer); };
   }, [projectId, id, refresh, deletionId]);
 
+  const failed = progress?.status === 'failed';
+  const published = progress?.status === 'published';
+
   function cancel(returnToConfig = false) {
     if (!window.confirm(t('evaluation.datasetGeneration.cancelGenerationAndDeleteTheUnpublished'))) return;
     void mutation.run('cancel', async signal => {
-      const result = await api.cancel(projectId, id, signal);
+      const result = failed ? await api.deleteDataset(projectId, id, signal) : await api.cancel(projectId, id, signal);
       if (!signal.aborted) {
         if (returnToConfig && progress?.generationConfig) previous.current = progress.generationConfig;
         cleanup.track(result);
@@ -172,59 +181,97 @@ function GenerationRun({ projectId, id, onDone }: { projectId: string; id: strin
   }
 
   function close(destination: string) {
+    function leave() {
+      if (onClose && destination === '/dataset') onClose();
+      else router.push(destination);
+    }
+    if (!published) {
+      leave();
+      return;
+    }
     void mutation.run('release', async signal => {
       await api.releaseSummary(projectId, id, signal);
-      if (!signal.aborted) router.push(destination);
+      if (!signal.aborted) leave();
     });
   }
 
-  return <section className="max-w-3xl space-y-4 rounded-md border border-border p-4 text-sm">
-    <h2 className="font-semibold">{t('evaluation.datasetGeneration.generationProgress')}</h2>
-    <p className="break-all text-foreground-muted">{t('evaluation.datasetGeneration.datasetId', { id: id })}</p>
+  const completed = published ? generationStages.length :
+    Math.max(0, Math.min(generationStages.length, (progress?.stageIndex ?? 0) - 1));
+  return <section className="space-y-4 text-sm">
+    <div className={styles.progressTitle}>
+      <span>{progress?.generationConfig?.name ?? name ?? id}</span>
+      {progress && <span className={`${styles.badge} ${progress.status === 'published' ? styles.success : progress.status === 'failed' ? styles.failure : styles.generating}`}>
+        {t('evaluation.datasetParity.' + (progress.status === 'published' ? 'published' : progress.status === 'failed' ? 'failed' : 'generating'))}
+      </span>}
+    </div>
     {(mutation.error || error || cleanupError) && <p role="alert" className="break-words text-error">{mutation.error || cleanupError || error}</p>}
     {!progress && !error && !deletionId && <p role="status">{t('evaluation.datasetGeneration.loadingProgress')}</p>}
     {deletionId && cleanup.status?.status !== 'cleanup_failed' && <p role="status">{t('evaluation.datasetGeneration.cleaningUpTheUnpublishedDataset')}</p>}
     {progress && !deletionId && <>
       <p role="status">{t('evaluation.datasetGeneration.generatedCases', { value1: stageLabel(t)[progress.stage], generatedCount: progress.generatedCount })}</p>
-      <progress className="w-full" aria-label={t('evaluation.datasetGeneration.generationProgress')} max={progress.totalStages} value={progress.stageIndex} />
-      {progress.error && <p role="alert" className="break-words text-error">{failureMessage(progress.error)}</p>}
+      <div role="progressbar" aria-label={t('evaluation.datasetGeneration.generationProgress')} aria-valuemin={0}
+        aria-valuemax={generationStages.length} aria-valuenow={completed} className={styles.bar}>
+        <span style={{ width: `${completed / generationStages.length * 100}%`, background: progress.status === 'published' ? 'var(--success)' : 'var(--primary)' }} />
+      </div>
+      <ol className={styles.stages} aria-label={t('evaluation.datasetGeneration.generationProgress')}>
+        {generationStages.map((stage, index) => {
+          const done = index < completed;
+          const current = progress.stage === stage;
+          return <li key={stage} className={`${styles.stage} ${done ? styles.done : current ? styles.running : ''}`} aria-current={current ? 'step' : undefined}>
+            <span className={styles.stepNumber} aria-hidden>{done ? <Check size={14} /> : index + 1}</span>
+            <h3>{stageLabel(t)[stage]}</h3>
+            <span className={styles.stageStatus}>{t('evaluation.datasetParity.' + (done ? 'stageComplete' : current ? 'stageRunning' : 'stageWaiting'))}</span>
+          </li>;
+        })}
+      </ol>
+      {progress.error && <p role="alert" className={styles.errorDetail}>{failureMessage(progress.error)}</p>}
       {progress.summary && <GenerationSummaryView value={progress.summary} />}
     </>}
-    <div className="flex flex-wrap gap-2">
-      {(progress?.canCancel && !deletionId || cleanup.status?.status === 'cleanup_failed') &&
+    <footer className={styles.footer}>
+      {((progress?.canCancel || failed) && !deletionId || cleanup.status?.status === 'cleanup_failed') &&
         <Button type="button" size="sm" variant="outline" disabled={mutation.busy} onClick={() => cancel()}>
           {cleanup.status?.status === 'cleanup_failed' ? t('evaluation.datasetGeneration.retryCleanup') : t('evaluation.datasetGeneration.cancelGeneration')}
         </Button>}
-      {progress?.canReturn && !deletionId && <Button type="button" size="sm" variant="outline" disabled={mutation.busy}
+      {failed && progress.canReturn && !deletionId && <Button type="button" size="sm" variant="outline" disabled={mutation.busy}
         onClick={() => cancel(true)}>{t('evaluation.datasetGeneration.cleanUpAndReturnToSettings')}</Button>}
       {progress?.canFinish && <Button type="button" size="sm" disabled={mutation.busy}
         onClick={() => close('/dataset/' + encodeURIComponent(id))}>{t('evaluation.datasetGeneration.viewGeneratedDataset')}</Button>}
       {progress && <Button type="button" size="sm" variant="outline" disabled={mutation.busy}
-        onClick={() => close('/dataset')}>{t('evaluation.datasetGeneration.returnToTheListAndClear')}</Button>}
+        onClick={() => close('/dataset')}>{t(published ? 'evaluation.datasetGeneration.returnToTheListAndClear' : 'evaluation.datasetGeneration.backToDatasets')}</Button>}
       {error && <Button type="button" size="sm" variant="outline" disabled={mutation.busy}
         onClick={() => setRefresh(value => value + 1)}>{t('evaluation.datasetGeneration.refreshProgress')}</Button>}
-    </div>
+    </footer>
   </section>;
 }
 
-export function DatasetGeneration({ projectId, initialId }: { projectId: string; initialId?: string }) {
+export function DatasetGeneration({ projectId, initialId, initialName, initialConfig, onClose }: {
+  projectId: string; initialId?: string; initialName?: string; initialConfig?: GenerationConfig; onClose?: () => void;
+}) {
   const { t } = useI18n();
   const router = useRouter();
   const [datasetId, setDatasetId] = useState(initialId);
-  const [days, setDays] = useState<1 | 7 | 30>(7);
-  const [range, setRange] = useState(() => generationWindow(7));
-  const [platform, setPlatform] = useState('');
-  const [agentKey, setAgentKey] = useState('');
+  const [days, setDays] = useState<1 | 7 | 30>(() => {
+    const days = initialConfig ? (Date.parse(initialConfig.to) - Date.parse(initialConfig.from)) / 86_400_000 : 7;
+    return days === 1 || days === 30 ? days : 7;
+  });
+  const [range, setRange] = useState(() => initialConfig ? { from: initialConfig.from, to: initialConfig.to } : generationWindow(7));
+  const [platform, setPlatform] = useState(initialConfig?.platform ?? '');
+  const [agentKey, setAgentKey] = useState(initialConfig?.agentKey ?? '');
+  const [datasetName, setDatasetName] = useState(initialConfig?.name ?? '');
+  const [limitInput, setLimitInput] = useState(String(initialConfig?.limit ?? 20));
   const pending = useRef<GenerationConfig | undefined>(undefined);
-  const [prefill, setPrefill] = useState<GenerationConfig>();
+  const [prefill, setPrefill] = useState<GenerationConfig | undefined>(initialConfig);
   const mutation = useEvaluationMutation();
   const read = useCallback((signal: AbortSignal) => api.options(projectId, range, platform || undefined, signal),
     [projectId, range, platform]);
   const options = useInsightRead(read, !datasetId);
   const reset = useCallback((config?: GenerationConfig) => {
+    if (onClose && !config) { onClose(); return; }
     setDatasetId(undefined);
     pending.current = undefined;
     setPrefill(config);
+    setDatasetName(config?.name ?? '');
+    setLimitInput(String(config?.limit ?? 20));
     if (config) {
       const duration = (Date.parse(config.to) - Date.parse(config.from)) / 86_400_000;
       const nextDays = duration === 1 || duration === 30 ? duration : 7;
@@ -233,22 +280,19 @@ export function DatasetGeneration({ projectId, initialId }: { projectId: string;
       setPlatform(config.platform);
       setAgentKey(config.agentKey);
     }
-    router.replace('/dataset/generate');
-  }, [router]);
+    if (!onClose) router.replace('/dataset/generate');
+  }, [router, onClose]);
   const available = options?.data?.agents.some(item => item.agentKey === agentKey);
+  const name = datasetName.trim();
+  const limit = Number(limitInput);
+  const valid = Boolean(platform && available && name && name.length <= 50 && Number.isSafeInteger(limit) && limit >= 1 && limit <= 500);
 
-  return <>
-    <Link href="/dataset" className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.datasetGeneration.backToDatasets')}</Link>
-    <PageHeader title={t('evaluation.datasetGeneration.generateADatasetFromTraces')} />
-    {datasetId ? <GenerationRun projectId={projectId} id={datasetId} onDone={reset} /> : <form
-      className="max-w-xl space-y-4 rounded-md border border-border p-4 text-sm" onSubmit={event => {
+  const title = t(datasetId ? 'evaluation.datasetGeneration.generationProgress' : 'evaluation.datasetGeneration.generateADatasetFromTraces');
+  const content = datasetId ? <GenerationRun projectId={projectId} id={datasetId} name={initialName} onDone={reset} onClose={onClose} /> :
+    <form className="space-y-4 text-sm" onSubmit={event => {
         event.preventDefault();
-        if (!platform || !available) return;
-        const form = new FormData(event.currentTarget);
-        const name = String(form.get('name') ?? '').trim();
-        const description = String(form.get('description') ?? '');
-        const limit = Number(form.get('limit'));
-        if (!name || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) return;
+        if (!valid) return;
+        const description = String(new FormData(event.currentTarget).get('description') ?? '');
         const config = { name, description, platform, agentKey, ...range, limit };
         const current = pending.current;
         if (!current || Object.entries(config).some(([key, value]) => current[key as keyof GenerationConfig] !== value)) {
@@ -260,7 +304,7 @@ export function DatasetGeneration({ projectId, initialId }: { projectId: string;
             const result = await api.start(projectId, payload, signal);
             if (!signal.aborted) {
               setDatasetId(result.datasetId);
-              router.replace('/dataset/generate?' + new URLSearchParams({ datasetId: result.datasetId }));
+              if (!onClose) router.replace('/dataset/generate?' + new URLSearchParams({ datasetId: result.datasetId }));
             }
           } catch (failure) {
             if (failure instanceof ApiRequestError && failure.details.code === 'REQUEST_EXPIRED') pending.current = undefined;
@@ -269,10 +313,22 @@ export function DatasetGeneration({ projectId, initialId }: { projectId: string;
         });
       }}>
         <fieldset className="space-y-3" disabled={mutation.busy}>
-          <label className="block">{t('evaluation.datasetGeneration.datasetName')}<Input name="name" maxLength={50} defaultValue={prefill?.name} required /></label>
+          <label className="block">{t('evaluation.datasetGeneration.datasetName')}
+            <Input name="name" maxLength={50} value={datasetName} required onChange={event => setDatasetName(event.target.value)} />
+          </label>
           <label className="block">{t('evaluation.datasetGeneration.description')}<Input name="description" maxLength={200} defaultValue={prefill?.description} /></label>
-          <div className="flex items-end gap-2">
-            <label className="grid flex-1 gap-1">{t('evaluation.datasetGeneration.traceTimeRange')}
+          <div className={styles.formGrid}>
+            <label className="grid gap-1">{t('evaluation.datasetGeneration.platform')}<select className={insightSelectClass} value={platform} required onChange={event => {
+              setPlatform(event.target.value); setAgentKey('');
+            }}>
+              <option value="">{t('evaluation.datasetGeneration.selectAPlatform')}</option>{options?.data?.platforms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select></label>
+            <label className="grid gap-1">Agent<select className={insightSelectClass} value={agentKey} required disabled={!platform} onChange={event =>
+              setAgentKey(event.target.value)}>
+              <option value="">{t('evaluation.datasetGeneration.selectAnAgent')}</option>{options?.data?.agents.map(item =>
+                <option key={item.agentKey} value={item.agentKey}>{t('evaluation.datasetGeneration.traces', { name: item.name, traceCount: item.traceCount })}</option>)}
+            </select></label>
+            <label className="grid gap-1">{t('evaluation.datasetGeneration.traceTimeRange')}
               <select className={insightSelectClass} value={days} onChange={event => {
                 const duration = Number(event.target.value) as 1 | 7 | 30;
                 setDays(duration); setRange(generationWindow(duration)); setAgentKey('');
@@ -280,25 +336,39 @@ export function DatasetGeneration({ projectId, initialId }: { projectId: string;
                 <option value="1">{t('evaluation.datasetGeneration.lastHours')}</option><option value="7">{t('evaluation.datasetGeneration.lastDays')}</option><option value="30">{t('evaluation.datasetGeneration.lastDays2')}</option>
               </select>
             </label>
-            <Button type="button" size="sm" variant="outline" onClick={() => {
-              setRange(generationWindow(days)); setAgentKey('');
-            }}>{t('evaluation.datasetGeneration.refreshSources')}</Button>
+            <label className="block">{t('evaluation.datasetGeneration.maximumCasesToGenerate')}
+              <Input name="limit" type="number" min="1" max="500" value={limitInput} required onChange={event => setLimitInput(event.target.value)} />
+            </label>
           </div>
           <InsightReadState state={options} loading={t('evaluation.datasetGeneration.loadingPlatformsAndAgents')} />
-          <label className="grid gap-1">{t('evaluation.datasetGeneration.platform')}<select className={insightSelectClass} value={platform} required onChange={event => {
-            setPlatform(event.target.value); setAgentKey('');
-          }}>
-            <option value="">{t('evaluation.datasetGeneration.selectAPlatform')}</option>{options?.data?.platforms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select></label>
-          <label className="grid gap-1">Agent<select className={insightSelectClass} value={agentKey} required disabled={!platform} onChange={event =>
-            setAgentKey(event.target.value)}>
-            <option value="">{t('evaluation.datasetGeneration.selectAnAgent')}</option>{options?.data?.agents.map(item =>
-              <option key={item.agentKey} value={item.agentKey}>{t('evaluation.datasetGeneration.traces', { name: item.name, traceCount: item.traceCount })}</option>)}
-          </select></label>
-          <label className="block">{t('evaluation.datasetGeneration.maximumCasesToGenerate')}<Input name="limit" type="number" min="1" max="500" defaultValue={prefill?.limit ?? 20} required /></label>
-          <Button type="submit" size="sm" disabled={!platform || !available}>{t('evaluation.datasetGeneration.startGeneration')}</Button>
+          <div>
+            <h3 className="ai-section-title">{t('evaluation.datasetParity.category.ideal_output')}</h3>
+            <table className="mt-2.5 w-full text-left">
+              <thead><tr><th>{t('evaluation.datasetParity.fieldName')}</th><th>{t('evaluation.datasetParity.fieldType')}</th><th>{t('evaluation.datasetParity.required')}</th></tr></thead>
+              <tbody>{['input', 'reference_output'].map(key => <tr key={key}><td className="py-2">{key}</td><td>String</td><td>{t('evaluation.datasetParity.yes')}</td></tr>)}</tbody>
+            </table>
+          </div>
         </fieldset>
         {mutation.error && <p role="alert" className="break-words text-error">{mutation.error}</p>}
-      </form>}
+        <footer className={styles.footer}>
+          <button type="button" className="ai-btn-s" disabled={mutation.busy} onClick={() => {
+            if (onClose) onClose(); else router.push('/dataset');
+          }}>{t('common.cancel')}</button>
+          <button type="submit" className="ai-btn-p" disabled={mutation.busy || !valid}>{t('evaluation.datasetGeneration.startGeneration')}</button>
+        </footer>
+      </form>;
+
+  if (onClose) return <div className={styles.overlay}>
+    <section role="dialog" aria-modal="true" aria-labelledby="dataset-generation-title"
+      className={`ai-card ${styles.dialog} ${datasetId ? styles.progressDialog : ''}`}>
+      <header className={styles.header}><h2 id="dataset-generation-title" className="ai-section-title">{title}</h2></header>
+      <div className={styles.body}>{content}</div>
+    </section>
+  </div>;
+
+  return <>
+    <Link href="/dataset" className="mb-3 self-start text-sm text-primary hover:underline">{t('evaluation.datasetGeneration.backToDatasets')}</Link>
+    <PageHeader title={title} />
+    <div className={`ai-card ${styles.dialog} ${datasetId ? styles.progressDialog : ''}`}><div className={styles.body}>{content}</div></div>
   </>;
 }

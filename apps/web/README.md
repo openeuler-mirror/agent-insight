@@ -9,12 +9,12 @@ Start the observation REST server first, then:
 ```sh
 cd apps/web
 npm ci
-AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 OBS_PROJECT_ID=acceptance npm run dev
+AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 npm run dev
 ```
 
-Open `http://127.0.0.1:4311/quickstart`. Connect using the configured project token. The Next server verifies it with the project identity endpoint and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The cookie also uses Secure over HTTPS. This setup uses a deployment token for the configured project.
+Open `http://127.0.0.1:4311/quickstart` and sign in with the configured deployment credentials. The Next server verifies the deployment token with the project identity endpoint and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The cookie also uses Secure over HTTPS.
 
-The project comes from server-side `OBS_PROJECT_ID`, defaulting to `acceptance`. It grants no permission itself: the API validates the session and project on every operation. `AGENT_INSIGHT_API_URL` is server-only, defaults to `http://127.0.0.1:4310`, and supplies the destination of the same-origin `/v1/*` rewrite.
+The Web and API services use the fixed internal scope `default`. Users sign in and use the platform directly without setting a project ID. `AGENT_INSIGHT_API_URL` is server-only, defaults to `http://127.0.0.1:4310`, and supplies the destination of the same-origin `/v1/*` rewrite.
 
 ## Verify
 

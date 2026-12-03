@@ -11,6 +11,7 @@ export type Delivery =
 export type DeviceCommandAck = Ack & { readonly attempt?: number };
 export type DeviceCommandResult = HandlerResult & { readonly attempt?: number };
 export type DeliveredCommand = Envelope & { readonly attempt: number };
+export type DeviceCommandKind = Pick<Envelope, 'type' | 'version'>;
 
 export interface DeviceCommandService {
   /** 确认持久化后返回。同一项目、设备和幂等键的重复提交返回同一命令。 */
@@ -21,7 +22,7 @@ export interface DeviceCommandService {
 /** 由已绑定设备身份的入口调用。收件确认与执行结果分别登记。 */
 export interface DeviceCommandDeliveryService {
   /** 已确认收件的命令由设备从本地持久记录继续处理。 */
-  claimNext(context: CallContext, clientId: string): Promise<DeliveredCommand | null>;
+  claimNext(context: CallContext, clientId: string, kind?: DeviceCommandKind): Promise<DeliveredCommand | null>;
   getCommand(context: CallContext, clientId: string, messageId: string): Promise<DeliveredCommand>;
   acknowledge(context: CallContext, clientId: string, messageId: string, input: DeviceCommandAck): Promise<Delivery>;
   complete(context: CallContext, clientId: string, messageId: string, input: DeviceCommandResult): Promise<Delivery>;

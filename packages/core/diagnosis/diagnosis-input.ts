@@ -1,4 +1,5 @@
 import type { DiagnosisInput, DiagnosisQuestion } from './diagnosis-service';
+import type { CaseDiagnosisStartInput } from './case-diagnosis-service';
 import type { ErrorCategory } from '../foundation/common/errors/error-code';
 import { ApplicationError } from '../foundation/common/errors/runtime';
 
@@ -54,11 +55,12 @@ export function diagnosisInput(value: unknown): DiagnosisInput {
 }
 
 export function diagnosisSessionInput(value: unknown) {
-  const body = fields(value, ['executionId', 'runtimeSessionId']);
+  const body = fields(value, ['executionId', 'runtimeSessionId', 'action']);
   if (body.runtimeSessionId !== undefined) {
     throw diagnosisError('DIAGNOSIS_RUNTIME_SESSION_FORBIDDEN', 'forbidden', 'The project credential cannot set a runtime session ID.');
   }
-  return diagnosisIdentifier(body.executionId, 'execution ID');
+  if (body.action !== undefined && body.action !== 'new') throw invalid('The diagnosis session action must be new.');
+  return { executionId: diagnosisIdentifier(body.executionId, 'execution ID'), newSession: body.action === 'new' };
 }
 
 export function diagnosisQuestion(value: unknown): DiagnosisQuestion {
@@ -78,4 +80,33 @@ export function diagnosisQuestion(value: unknown): DiagnosisQuestion {
     message: body.message,
     spanIds,
   };
+}
+
+export function invalidCaseDiagnosis() {
+  return diagnosisError('CASE_DIAGNOSIS_INVALID', 'invalid-input', 'Invalid case diagnosis request.');
+}
+
+export function caseDiagnosisResultIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 30 ||
+      !value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
+      new Set(value).size !== value.length) throw invalidCaseDiagnosis();
+  return value;
+}
+
+export function caseDiagnosisStartInput(value: Record<string, unknown>, key: unknown): CaseDiagnosisStartInput {
+  const { expectedInputHash, background } = value;
+  if (typeof key !== 'string' || !/^[!-~]{1,128}$/.test(key) ||
+      typeof expectedInputHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedInputHash) ||
+      (background !== undefined && typeof background !== 'boolean')) throw invalidCaseDiagnosis();
+  return { resultIds: caseDiagnosisResultIds(value.resultIds), expectedInputHash, key, background };
+}
+
+export function caseDiagnosisRequest(value: unknown, key: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidCaseDiagnosis();
+  const body = value as Record<string, unknown>;
+  const allowed = body.preview === true ? ['resultIds', 'preview'] : ['resultIds', 'expectedInputHash', 'background'];
+  if (Object.keys(body).some(field => !allowed.includes(field))) throw invalidCaseDiagnosis();
+  return body.preview === true
+    ? { kind: 'preview' as const, resultIds: caseDiagnosisResultIds(body.resultIds) }
+    : { kind: 'start' as const, input: caseDiagnosisStartInput(body, key) };
 }

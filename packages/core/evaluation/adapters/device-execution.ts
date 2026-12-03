@@ -4,7 +4,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { deviceEvaluationKind, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult } from '../../foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, maximumDeviceEvaluationTraceSpans,
+  type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService } from '../../observation/trace-service';
 import { experimentError } from '../experiment-input';
@@ -18,17 +19,52 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function single(value: unknown): Record<string, unknown> {
-  if (!Array.isArray(value) || value.length !== 1) throw invalid();
-  return record(value[0]);
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value) || value.length === 0) throw invalid();
+  return value;
+}
+
+function isSpanId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{16}$/.test(value) && value !== '0000000000000000';
 }
 
 function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: string) {
-  const scope = single(single(record(value).resourceSpans).scopeSpans);
-  const span = single(scope.spans);
-  if (span.traceId !== expected.traceId || span.spanId !== expected.spanId || span.parentSpanId ||
-    !Array.isArray(span.attributes) || span.attributes.length > 16) throw invalid();
-  const fields = span.attributes.map(record);
+  let root: Record<string, unknown> | undefined;
+  const spanIds = new Set<string>();
+  const children = new Map<string, string[]>();
+  for (const resource of list(record(value).resourceSpans)) {
+    for (const scope of list(record(resource).scopeSpans)) {
+      for (const item of list(record(scope).spans)) {
+        const span = record(item);
+        const { spanId, parentSpanId } = span;
+        if (span.traceId !== expected.traceId || !isSpanId(spanId) ||
+          spanIds.has(spanId) || spanIds.size >= maximumDeviceEvaluationTraceSpans) throw invalid();
+        spanIds.add(spanId);
+        if (spanId === expected.spanId) {
+          if (parentSpanId != null && parentSpanId !== '') throw invalid();
+          root = span;
+        } else {
+          if (!isSpanId(parentSpanId)) throw invalid();
+          const siblings = children.get(parentSpanId);
+          if (siblings) siblings.push(spanId);
+          else children.set(parentSpanId, [spanId]);
+        }
+      }
+    }
+  }
+  if (!root || !Array.isArray(root.attributes) || root.attributes.length > 16) throw invalid();
+
+  // With unique Span IDs and one parent per child, a cycle cannot be reachable from the root.
+  const pending = [expected.spanId];
+  let reachable = 0;
+  while (pending.length) {
+    const descendants = children.get(pending.pop()!);
+    reachable++;
+    if (descendants) pending.push(...descendants);
+  }
+  if (reachable !== spanIds.size) throw invalid();
+
+  const fields = root.attributes.map(record);
   if (new Set(fields.map(field => field.key)).size !== fields.length) throw invalid();
   function stringValue(key: string) {
     return record(fields.find(field => field.key === key)?.value).stringValue;
@@ -37,8 +73,8 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
     stringValue('device.id') !== clientId ||
     (expected.model !== undefined && stringValue('gen_ai.request.model') !== expected.model)) throw invalid();
   const output = stringValue('output');
-  const start = span.startTimeUnixNano;
-  const end = span.endTimeUnixNano;
+  const start = root.startTimeUnixNano;
+  const end = root.endTimeUnixNano;
   if (typeof output !== 'string' || !output.trim() || typeof start !== 'string' || typeof end !== 'string' ||
     !/^\d{1,20}$/.test(start) || !/^\d{1,20}$/.test(end) || BigInt(start) > BigInt(end)) throw invalid();
   return output;
@@ -133,7 +169,7 @@ export function createDeviceEvaluation({ clientId, artifacts, commands, observat
     executor,
     gateway: {
       async claim(context: WorkspaceContext, device: string): Promise<DeviceEvaluationCommand | null> {
-        const command = await commands.claimNext(context, device);
+        const command = await commands.claimNext(context, device, { type: deviceEvaluationKind, version: '1' });
         if (!command) return null;
         checkKind(command);
         return { ...command, input: await read<DeviceEvaluationInput>(context, command.payload) };

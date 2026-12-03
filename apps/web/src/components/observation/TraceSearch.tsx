@@ -1,191 +1,318 @@
 'use client';
 
 import Link from 'next/link';
-import { TraceClauseEditor } from './TraceClauseEditor';
-import { traceClauseFromDraft, type TraceClauseDraft } from '@/lib/api/trace-clauses';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { Download } from 'lucide-react';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { TraceListTable } from './TraceListTable';
+import { TraceListPagination } from './TraceListPagination';
+import { TraceListBackflowDialog } from './TraceListBackflowDialog';
+import { PageContainer, PageFooter } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
+import { TraceImportDialog } from './TraceImportDialog';
+import { TraceFilterBar, TraceFilterSidebar } from './TraceFilterBar';
+import { parseTraceClauses, type TraceClause } from '@/lib/api/trace-clauses';
+import { createClientInstallApi } from '@/lib/api/client-install';
+import { createTrajectoryEvaluationApi } from '@/lib/api/trajectory-evaluation';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { errorMessage } from '@/lib/api/observation';
-import { createTraceOperations, traceFilterKeys, traceFilterParams, type TraceFilters, type TraceRun } from '@/lib/api/trace-operations';
+import { ApiRequestError, errorMessage, type TraceImportResult } from '@/lib/api/observation';
+import { createTraceOperations, hasTracePageFilters, readTracePageFilters, resolveTracePageFilters, tracePageFilterParams, type TraceFilterOptions, type TracePageFilters, type TraceListStatistics, type TraceRun } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
 import { useI18n } from '@/i18n/provider';
-import type { Translate } from '@/i18n/messages';
+import { formatDurationMs } from '@/lib/trace-duration';
 
 const api = createTraceOperations();
 const catalog = createVersionManagementApi();
-const selectStyle = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
-const runtimeStates = (translate: Translate) => ({ running: translate('observation.trace-search.running'), success: translate('observation.trace-search.success'), failed: translate('observation.trace-search.failed'), interrupted: translate('observation.trace-search.interrupted'), timed_out: translate('observation.trace-search.timeout') });
-const statusLabels = (translate: Translate): Record<string, string> => ({ ...runtimeStates(translate), evaluating: translate('observation.trace-search.evaluating'), passed: translate('observation.trace-search.passed'), unscored: translate('observation.trace-search.unscored') });
-const fields = (translate: Translate) => ([
-  ['query', translate('observation.trace-search.task-content-or-id')], ['agentName', 'Agent'], ['framework', translate('observation.trace-search.framework')], ['skill', 'Skill'],
-  ['sourceKind', translate('observation.trace-search.source')], ['traceUser', translate('observation.trace-search.reporting-user')],
-] as const);
-
-function localDate(value?: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (!Number.isFinite(date.valueOf())) return '';
-  return new Date(date.valueOf() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-function filtersFromForm(form: HTMLFormElement): TraceFilters {
-  const data = new FormData(form);
-  const filters: TraceFilters = {};
-  for (const key of traceFilterKeys) {
-    const value = key === 'tagIds' ? data.getAll(key).join(',') : data.get(key);
-    if (typeof value === 'string' && value.trim()) filters[key] = value.trim();
-  }
-  return filters;
-}
-
-export function TraceSearch({ projectId, filters }: { projectId: string; filters: TraceFilters }) {
+const identity = createClientInstallApi();
+const trajectories = createTrajectoryEvaluationApi();
+export function TraceSearch({ projectId }: { projectId: string }) {
   const { t: translate, localeTag } = useI18n();
   const router = useRouter();
+  const queryString = useSearchParams().toString();
+  const locationHref = queryString ? `/trace?${queryString}` : '/trace';
+  const filters = useMemo(() => readTracePageFilters(new URLSearchParams(queryString)), [queryString]);
+  const [memoryKey, setMemoryKey] = useState<string>();
+  const [choices, setChoices] = useState<TraceFilterOptions>();
+  const [choicesError, setChoicesError] = useState<unknown>();
+
   const [items, setItems] = useState<TraceRun[]>([]);
-  const [cursor, setCursor] = useState<string>();
+  const { page, size, ...filterOptions } = filters;
+  const pageNumber = Number(page ?? 1);
+  const pageSize = Number(size ?? 20);
+  const [hasMore, setHasMore] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [backflowSelection, setBackflowSelection] = useState<readonly string[]>();
+  const [showImport, setShowImport] = useState(false);
+  const [showFilters, setShowFilters] = useState(() => !!filters.filters);
   const [loading, setLoading] = useState(true);
   const [tags, setTags] = useState<TraceTag[]>([]);
   const [tagError, setTagError] = useState<unknown>();
   const [error, setError] = useState<unknown>();
   const [revision, setRevision] = useState(0);
   const [inputError, setInputError] = useState<unknown>();
-  const request = useRef<AbortController | null>(null);
-  const [clauses, setClauses] = useState<TraceClauseDraft[]>([]);
-  const [dates, setDates] = useState({ from: '', to: '' });
+  const [statsResult, setStatsResult] = useState<{ key: string; data: TraceListStatistics }>();
+  const [statsError, setStatsError] = useState<unknown>();
+  const [statsRetry, setStatsRetry] = useState(0);
+  const filterKey = JSON.stringify(filterOptions);
+  const stats = statsResult?.key === filterKey ? statsResult.data : undefined;
+  const clauses = useMemo(() => {
+    try { return filters.filters ? parseTraceClauses(filters.filters) : []; } catch { return []; }
+  }, [filters.filters]);
 
   useEffect(() => {
     const active = new AbortController();
-    setDates({ from: localDate(filters.timeFrom), to: localDate(filters.timeTo) });
-    catalog.tags(projectId, active.signal).then(
+    void identity.identity(projectId, active.signal).then(result => {
+      if (active.signal.aborted) return;
+      const key = `trace.filters.v2:${projectId}:${encodeURIComponent(result.principalId)}`;
+      try {
+        const stored = sessionStorage.getItem(key);
+        if (stored && !location.search) window.history.replaceState(null, '', location.pathname + '?' + stored);
+      } catch {}
+      setMemoryKey(key);
+    }, () => {});
+    return () => active.abort();
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!memoryKey) return;
+    try { sessionStorage.setItem(memoryKey, location.search.slice(1)); } catch {}
+  }, [queryString, memoryKey]);
+
+  useEffect(() => {
+    const active = new AbortController();
+    setChoicesError(undefined);
+    setTagError(undefined);
+    void catalog.tags(projectId, active.signal).then(
       result => { if (!active.signal.aborted) setTags(result); },
       failure => { if (!active.signal.aborted) setTagError(failure); },
     );
+    void api.filterOptions(projectId, active.signal).then(
+      result => { if (!active.signal.aborted) setChoices(result); },
+      failure => { if (!active.signal.aborted) setChoicesError(failure); },
+    );
     return () => active.abort();
-  }, [projectId, filters.timeFrom, filters.timeTo]);
+  }, [projectId, revision]);
 
   useEffect(() => {
-    const active = request.current = new AbortController();
-    setLoading(true); setError(undefined); setCursor(undefined);
-    api.list(projectId, filters, undefined, active.signal).then(
-      result => { if (!active.signal.aborted) { setItems(result.items); setCursor(result.nextCursor); } },
-      failure => { if (!active.signal.aborted) setError(failure); },
-    ).finally(() => { if (!active.signal.aborted) setLoading(false); });
-    return () => request.current?.abort();
-  }, [projectId, filters, revision]);
-
-  async function more() {
-    if (!cursor || loading) return;
-    const active = request.current = new AbortController();
+    const active = new AbortController();
+    const filter = JSON.parse(filterKey) as TracePageFilters;
+    let pending = false;
+    setItems([]);
     setLoading(true);
+    setHasMore(false);
     setError(undefined);
-    try {
-      const result = await api.list(projectId, filters, cursor, active.signal);
-      if (active.signal.aborted) return;
-      setItems(previous => [...new Map([...previous, ...result.items].map(item => [item.executionId, item])).values()]);
-      setCursor(result.nextCursor);
-    } catch (failure) {
-      if (!active.signal.aborted) setError(failure);
-    } finally {
-      if (!active.signal.aborted) setLoading(false);
+    async function load() {
+      if (pending || active.signal.aborted) return;
+      pending = true;
+      try {
+        const result = await api.page(projectId, resolveTracePageFilters(filter, Date.now()), pageNumber, pageSize, active.signal);
+        if (!active.signal.aborted) {
+          setItems(result.items);
+          setHasMore(Boolean(result.nextCursor));
+          setError(undefined);
+        }
+      } catch (failure) {
+        if (!active.signal.aborted) setError(failure);
+      } finally {
+        pending = false;
+        if (!active.signal.aborted) setLoading(false);
+      }
     }
-  }
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void load(); };
+    void load();
+    const timer = window.setInterval(refreshVisible, 5_000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      active.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, [projectId, filterKey, pageNumber, pageSize, revision]);
 
-  function apply(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  useEffect(() => {
+    const active = new AbortController();
+    const filter = JSON.parse(filterKey) as TracePageFilters;
+    let pending = false;
+    setStatsError(undefined);
+    async function load() {
+      if (pending || active.signal.aborted) return;
+      pending = true;
+      try {
+        const data = await api.statistics(projectId, resolveTracePageFilters(filter, Date.now()), active.signal);
+        if (!active.signal.aborted) {
+          setStatsResult({ key: filterKey, data });
+          setStatsError(undefined);
+        }
+      } catch (failure) {
+        if (!active.signal.aborted) setStatsError(failure);
+      } finally {
+        pending = false;
+      }
+    }
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void load(); };
+    void load();
+    const timer = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      active.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
+  }, [projectId, filterKey, revision, statsRetry]);
+
+  const setPagination = useCallback((nextPage: number, nextSize: number) => {
+    const params = new URLSearchParams(location.search);
+    if (nextPage === 1) params.delete('page'); else params.set('page', String(nextPage));
+    if (nextSize === 20) params.delete('size'); else params.set('size', String(nextSize));
+    window.history.replaceState(null, '', location.pathname + (params.size ? '?' + params : ''));
+  }, []);
+
+  useEffect(() => {
+    if (!stats) return;
+    const lastPage = Math.max(1, Math.ceil(stats.total / pageSize));
+    if (pageNumber > lastPage) setPagination(lastPage, pageSize);
+  }, [stats, pageSize, pageNumber, setPagination]);
+
+  const refresh = () => setRevision(previous => previous + 1);
+
+  const changeFilters = useCallback((changes: TracePageFilters, reset = false) => {
     setInputError(undefined);
     try {
-      const input = filtersFromForm(event.currentTarget);
-      if (clauses.length) input.filters = JSON.stringify(clauses.map(traceClauseFromDraft));
-      const params = traceFilterParams(input);
-      params.set('view', 'search');
-      router.push(`/trace?${params}`);
+      const current = readTracePageFilters(new URLSearchParams(location.search));
+      const next = reset ? changes : { ...current, ...changes };
+      const params = tracePageFilterParams(next);
+      if (current.size) params.set('size', current.size);
+      const query = params.size ? '?' + params : '';
+      if (query !== location.search) {
+        setSelected([]);
+        window.history.replaceState(null, '', location.pathname + query);
+      }
     } catch (failure) {
       setInputError(failure);
     }
+  }, []);
+
+  function updateClauses(next: TraceClause[]) {
+    changeFilters({ filters: next.length ? JSON.stringify(next) : undefined });
   }
 
-  const attachedTagIds = filters.tagIds?.split(',').filter(Boolean) ?? [];
-  const namedTags = new Set(tags.map(tag => tag.id));
-  return <section aria-label={translate('observation.trace-search.filter-execution-records')} className="space-y-4">
-    <form onSubmit={apply} className="space-y-3 rounded-md border border-border p-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {fields(translate).map(([name, label]) => <label key={name} className="grid gap-1 text-sm">{label}
-          <Input name={name} defaultValue={filters[name]} maxLength={300} />
-        </label>)}
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.start-time')}<Input name="timeFrom" type="datetime-local" value={dates.from}
-          onChange={event => setDates({ ...dates, from: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.end-time')}<Input name="timeTo" type="datetime-local" value={dates.to}
-          onChange={event => setDates({ ...dates, to: event.target.value })} /></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.ownership')}<select name="ownership" defaultValue={filters.ownership ?? ''} className={selectStyle}>
-          <option value="">{translate('observation.trace-search.all')}</option><option value="user">{translate('observation.trace-search.user')}</option><option value="system">{translate('observation.trace-search.system')}</option>
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.agent-level')}<select name="scope" className={selectStyle} defaultValue={filters.scope ?? ''}>
-          <option value="">{translate('observation.trace-search.default')}</option><option value="main">{translate('observation.trace-search.root-agent')}</option><option value="subagent">{translate('observation.trace-search.subagent')}</option><option value="all">{translate('observation.trace-search.all')}</option>
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.status')}<select name="status" className={selectStyle} defaultValue={filters.status ?? ''}>
-          <option value="">{translate('observation.trace-search.all')}</option>
-          {Object.entries(runtimeStates(translate)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.reliability-anomalies')}<select name="anomaly" className={selectStyle} defaultValue={filters.anomaly ?? ''}>
-          <option value="">{translate('observation.trace-search.all')}</option><option value="abnormal">{translate('observation.trace-search.anomaly-detected')}</option>
-          <option value="detecting">{translate('observation.trace-search.detecting')}</option><option value="normal">{translate('observation.trace-search.no-anomalies')}</option>
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.preset-time-range')}<select className={selectStyle} defaultValue="custom" onChange={event => {
-          const minutes = Number(event.target.value);
-          const now = Date.now();
-          if (event.target.value === 'all') setDates({ from: '', to: '' });
-          else if (Number.isFinite(minutes)) setDates({
-            from: localDate(new Date(now - minutes * 60_000).toISOString()), to: localDate(new Date(now).toISOString()),
-          });
-        }}>
-          <option value="custom">{translate('observation.trace-search.current-filter-range')}</option><option value="all">{translate('observation.trace-search.all-time')}</option>
-          <option value="30">{translate('observation.trace-search.last-30-minutes')}</option><option value="60">{translate('observation.trace-search.last-hour')}</option>
-          <option value="1440">{translate('observation.trace-search.last-24-hours')}</option><option value="10080">{translate('observation.trace-search.last-7-days')}</option>
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.sort-by')}<select name="sort" className={selectStyle} defaultValue={filters.sort ?? 'timestamp'}>
-          <option value="timestamp">{translate('observation.trace-search.time')}</option><option value="agent">Agent</option>
-          <option value="status">{translate('observation.trace-search.evaluation-status')}</option><option value="tokens">{translate('observation.trace-search.token-count')}</option>
-        </select></label>
-        <label className="grid gap-1 text-sm">{translate('observation.trace-search.sort-direction')}<select name="dir" className={selectStyle} defaultValue={filters.dir ?? 'desc'}>
-          <option value="desc">{translate('observation.trace-search.descending')}</option><option value="asc">{translate('observation.trace-search.ascending')}</option>
-        </select></label>
-      </div>
-      <label className="block text-sm">{translate('observation.trace-search.version-and-business-tags')}
-        <select name="tagIds" multiple defaultValue={attachedTagIds}
-          className="mt-1 block max-h-24 w-full rounded-md border border-input bg-background p-1.5">
-          {attachedTagIds.filter(id => !namedTags.has(id)).map(id => <option key={id} value={id}>{id}</option>)}
-          {tags.map(tag => <option key={tag.id} value={tag.id}>{tag.name} · {tag.kind === 'version' ? translate('observation.trace-search.version') : translate('observation.trace-search.business')}</option>)}
-        </select>
-      </label>
-      <TraceClauseEditor initial={filters.filters} onChange={setClauses} />
-      {tagError !== undefined && <p role="alert" className="text-sm text-error">{errorMessage(tagError)}</p>}
-      {inputError !== undefined && <p role="alert" className="text-sm text-error">{errorMessage(inputError)}</p>}
-      <div className="flex gap-2"><Button type="submit">{translate('observation.trace-search.filters')}</Button><Button asChild variant="outline"><Link href="/trace">{translate('observation.trace-search.back-to-the-trace-list')}</Link></Button></div>
-    </form>
-    {error !== undefined && <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="break-words text-sm text-error">{errorMessage(error)}</p>
-      <Button size="sm" variant="outline" onClick={() => setRevision(previous => previous + 1)}>{translate('observation.trace-search.reload')}</Button>
-    </div>}
-    {loading && !items.length && <p role="status" className="text-sm text-foreground-muted">{translate('observation.trace-search.querying-records')}</p>}
-    {!loading && !items.length && error === undefined && <p className="text-sm text-foreground-muted">{translate('observation.trace-search.no-matching-execution-records')}</p>}
-    {items.length > 0 && <div className="overflow-auto rounded-md border border-border">
-      <table className="w-full text-left text-sm">
-        <thead className="bg-background-secondary">
-          <tr>{[translate('observation.trace-search.tasks'), 'Agent', translate('observation.trace-search.platform'), translate('observation.trace-search.time'), translate('observation.trace-search.tags'), translate('observation.trace-search.status-2')].map(label => <th key={label} className="p-3">{label}</th>)}</tr>
-        </thead>
-        <tbody>{items.map(item => <tr key={item.executionId} className="border-t border-border">
-          <td className="max-w-sm break-words p-3"><Link className="text-primary hover:underline" href={item.traceId
-            ? `/trace/${encodeURIComponent(item.traceId)}` : `/fault?${new URLSearchParams({ executionId: item.executionId })}`}>
-            {item.input || item.executionId}</Link></td>
-          <td className="p-3">{item.agentName ?? '—'}</td><td className="p-3">{item.platform ?? '—'}</td>
-          <td className="whitespace-nowrap p-3">{new Date(item.timestamp).toLocaleString(localeTag)}</td>
-          <td className="p-3">{item.tags?.map(tag => tag.name).join('、') || '—'}</td>
-          <td className="p-3">{statusLabels(translate)[item.traceStatus ?? item.status] ?? item.traceStatus ?? item.status}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>}
-    {cursor && <Button variant="outline" disabled={loading} onClick={() => void more()}>{loading ? translate('observation.trace-search.loading') : translate('observation.trace-search.load-more')}</Button>}
-  </section>;
+  function afterImport(result?: TraceImportResult) {
+    refresh();
+    setSelected([]);
+    if (!result) return;
+    setShowImport(false);
+    router.push(`/trace/${encodeURIComponent(result.rootExecutionId)}`);
+  }
+
+  const returnFilters = new URLSearchParams(Object.entries(filters)).toString();
+
+  function traceHref(item: TraceRun) {
+    if (!item.traceId) return analysisHref(item);
+    const detailQuery = new URLSearchParams();
+    if (item.isSubagent && item.spanId) detailQuery.set('spanId', item.spanId);
+    if (returnFilters) detailQuery.set('returnFilters', returnFilters);
+    return `/trace/${encodeURIComponent(item.traceId)}${detailQuery.size ? '?' + detailQuery : ''}`;
+  }
+
+  function analysisHref(item: TraceRun) {
+    return `/fault?${new URLSearchParams({ executionId: item.executionId })}`;
+  }
+
+  async function openEvaluation(item: TraceRun) {
+    const fallback = traceHref(item);
+    try {
+      const [result] = await trajectories.results(projectId, 'experiment', item.taskId
+        ? { taskId: item.taskId, limit: 1 } : { executionId: item.executionId, limit: 1 });
+      if (result?.evaluatorRunId && result.caseId) {
+        router.push(`/experiments/${encodeURIComponent(result.evaluatorRunId)}/cases/${encodeURIComponent(result.caseId)}`);
+        return;
+      }
+    } catch {}
+    router.push(fallback);
+  }
+
+  function togglePage(ids: string[]) {
+    setSelected(previous => ids.every(id => previous.includes(id))
+      ? previous.filter(id => !ids.includes(id)) : [...new Set([...previous, ...ids])]);
+  }
+
+  return <>
+    <WorkspaceTopBar title={translate('nav.trace')} actions={<>
+      <Button asChild variant="outline" size="sm"><Link href="/observe/collaborations">{translate('web.nav.collaborations')}</Link></Button>
+      <Button variant="outline" size="sm" onClick={() => setShowImport(true)}>
+        <Download size={15} />{translate('observation.trace-workspace.import-trace')}
+      </Button>
+    </>} />
+    <PageContainer>
+      <section aria-label={translate('nav.trace')} className="flex min-h-0 flex-1 flex-col">
+        <dl className="mb-4 grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4">
+          {[
+            ['statTotal', stats?.total.toLocaleString(localeTag)],
+            ['statFailed', stats?.failedCount.toLocaleString(localeTag)],
+            ['statAvgLatency', stats && formatDurationMs(stats.avgLatencyMs, localeTag)],
+            ['statToolErrorRate', stats && `${stats.toolErrorRate.toLocaleString(localeTag)}%`],
+          ].map(([label, value]) => <div key={label} className="rounded-md border border-card-border bg-card p-3">
+            <dt className="text-xs text-foreground-muted">{translate('tracePage.' + label)}</dt>
+            <dd className={`mt-1 text-xl font-semibold tabular-nums ${label === 'statFailed' && stats?.failedCount ? 'text-error' : ''}`}>{value ?? '—'}</dd>
+          </div>)}
+        </dl>
+        {statsError !== undefined && <div role="alert" className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-xs text-foreground-muted">
+          <p>{translate('tracePage.statsError')} {errorMessage(statsError)}</p>
+          <Button size="sm" variant="ghost" onClick={() => setStatsRetry(value => value + 1)}>{translate('tracePage.retry')}</Button>
+        </div>}
+        <div className="mb-2 shrink-0">
+          <TraceFilterBar filters={filters} clauses={clauses} choices={choices} tags={tags} showFilters={showFilters}
+            onToggle={() => setShowFilters(value => !value)} onChange={changeFilters} onRefresh={refresh}
+            onReset={() => { setShowFilters(false); changeFilters({ ownership: 'all' }, true); }}
+            onAdd={clause => updateClauses([...clauses, clause])} onRemove={index => updateClauses(clauses.filter((_, i) => i !== index))} />
+        </div>
+        {[inputError, choicesError, tagError].filter(failure => failure !== undefined).map((failure, index) =>
+          <p key={index} role="alert" className="break-words text-xs text-error">{errorMessage(failure)}</p>)}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+          {showFilters && <aside id="trace-filters" className="max-h-48 shrink-0 overflow-auto rounded-md border border-card-border bg-card lg:max-h-none lg:w-60">
+            <h2 className="border-b border-card-border px-3 py-2 text-sm font-semibold">{translate('traceFilter.panel')}</h2>
+            <div className="p-3"><TraceFilterSidebar clauses={clauses} choices={choices} onChange={updateClauses} /></div>
+          </aside>}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <TraceListTable projectId={projectId} items={items} loading={loading} total={stats?.total} selection={selected}
+              showTraceUser={choices?.users !== undefined}
+              availableTags={tags} onTagsChanged={(id, value) => {
+                setItems(current => current.map(item => item.executionId === id ? { ...item, tags: value } : item));
+                void catalog.tags(projectId).then(setTags, setTagError);
+              }}
+              onTagCreated={created => setTags(current => [...current.filter(tag => tag.id !== created.id), created])}
+              listError={error !== undefined && <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                <p role="alert" className="break-words text-error">{errorMessage(error)}</p>
+                {error instanceof ApiRequestError && error.status === 401 && <Link href={'/login?' + new URLSearchParams({ returnTo: locationHref })} className="text-primary hover:underline">
+                  {translate('observation.trace-workspace.connect-session')}</Link>}
+                <Button size="sm" variant="outline" onClick={refresh}>{translate('observation.trace-search.reload')}</Button>
+              </div>}
+              empty={loading ? <div role="status" className="space-y-2 p-4">
+                <span className="sr-only">{translate('observation.trace-search.querying-records')}</span>
+                {Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden className="h-8 w-full animate-pulse rounded-md bg-background-secondary" />)}
+              </div> : error === undefined && <EmptyState title={translate('observation.trace-search.no-matching-execution-records')}
+                description={hasTracePageFilters(filters) ? translate('tracePage.emptyDescription') : undefined}
+                action={hasTracePageFilters(filters) ? <Button size="sm" variant="outline" onClick={() => changeFilters({ ownership: 'all' }, true)}>
+                  {translate('tracePage.resetFilters')}
+                </Button> : undefined} />}
+              sort={filters.sort ?? 'timestamp'} direction={filters.dir ?? 'desc'} hrefFor={traceHref}
+              onOpen={href => router.push(href)} onAnalyze={analysisHref} onEvaluate={item => void openEvaluation(item)}
+              onSort={sort => changeFilters({ sort: sort === 'timestamp' ? undefined : sort,
+                dir: (filters.sort ?? 'timestamp') === sort
+                  ? (filters.dir ?? 'desc') === 'desc' ? 'asc' : undefined : sort === 'agent' || sort === 'status' ? 'asc' : undefined })}
+              onToggle={id => togglePage([id])} onTogglePage={togglePage} onClear={() => setSelected([])}
+              onBackflow={() => setBackflowSelection(selected)} />
+            {(items.length > 0 || pageNumber > 1) && <PageFooter className="mt-3 shrink-0 border-0 pt-0">
+              <TraceListPagination page={pageNumber} size={pageSize} total={stats?.total} itemCount={items.length} hasMore={hasMore}
+                onPage={next => setPagination(next, pageSize)} onSize={next => setPagination(1, next)} />
+            </PageFooter>}
+          </div>
+        </div>
+        {backflowSelection && <TraceListBackflowDialog projectId={projectId} selection={backflowSelection}
+          onClose={() => setBackflowSelection(undefined)} onSaved={() => setSelected([])} />}
+        {showImport && <TraceImportDialog projectId={projectId} onClose={() => setShowImport(false)} onImported={afterImport} />}
+      </section>
+    </PageContainer>
+  </>;
 }

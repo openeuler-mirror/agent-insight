@@ -1,0 +1,78 @@
+{
+  "name": "agent-insight-qoder-desktop",
+  "displayName": "Agent Insight Qoder Collector",
+  "description": "Collect Qoder Desktop Agent, Quest, Expert, Skill, Tool, MCP, connector, Subagent, and LLM traces for Agent Insight.",
+  "version": "0.1.13",
+  "publisher": "openeuler",
+  "license": "MulanPSL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://atomgit.com/openeuler/agent-insight.git"
+  },
+  "engines": {
+    "vscode": ">=1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:agentInsightQoder.configure",
+    "onCommand:agentInsightQoder.uninstallCollector"
+  ],
+  "files": [
+    "extension.js",
+    "uninstall-watcher.mjs",
+    "collector/**",
+    "LICENSE"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentInsightQoder.configure",
+        "title": "Agent Insight: Configure Qoder Desktop Collector"
+      },
+      {
+        "command": "agentInsightQoder.uninstallCollector",
+        "title": "Agent Insight: Uninstall Qoder Collector Data"
+      }
+    ],
+    "configuration": {
+      "title": "Agent Insight Qoder Collector",
+      "properties": {
+        "agentInsightQoder.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Qoder Desktop Trace collection."
+        },
+        "agentInsightQoder.host": {
+          "type": "string",
+          "default": "",
+          "description": "Project OTLP Trace URL or legacy server URL. When empty, use ~/.agent-insight/config."
+        },
+        "agentInsightQoder.maxContentChars": {
+          "type": "integer",
+          "default": 2000,
+          "minimum": 256,
+          "maximum": 20000,
+          "description": "Maximum captured characters for prompt, result, and tool content."
+        },
+        "agentInsightQoder.purgeOnUninstall": {
+          "type": "boolean",
+          "default": true,
+          "description": "Delete only the Qoder Desktop account-isolated spool after this extension is uninstalled."
+        }
+      }
+    }
+  },
+  "devDependencies": { "adm-zip": "0.5.18" },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  }
+}

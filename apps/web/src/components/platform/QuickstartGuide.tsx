@@ -4,35 +4,53 @@ import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Bot, Database, Download, Eye, FlaskConical, Globe2, LayoutGrid, Map, Network, Rocket, Route, Ruler, ScanSearch, Settings2, Sparkles } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { PageContainer } from '@/components/shell/PageContainer';
+import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { createQuickstartGuideApi, type QuickstartGuideState } from '@/lib/api/quickstart-guide';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 
 const guide = createQuickstartGuideApi();
 
-const getStages = (t: Translate) => ([
-  { id: 'access', label: t('platform.quickstartGuide.getConnected'), entries: [
-    { name: t('nav.accessInstall'), href: '/accessconfig/install', detail: t('platform.quickstartGuide.chooseAFrameworkDownloadTheInstallScriptAnd') },
-    { name: t('nav.modelRegistry'), href: '/modelconfig/registry', detail: t('platform.quickstartGuide.registerModelsForDiagnosisAndEvaluationTestThe') },
-    { name: t('nav.webSearch'), href: '/modelconfig/web-search', detail: t('platform.quickstartGuide.enableAndConfigureWebSearchForSkillGeneration') },
-  ] },
-  { id: 'observe', label: t('nav.groupObserve'), entries: [
-    { name: t('nav.agents'), href: '/agents', detail: t('platform.quickstartGuide.seeConnectedFrameworksRecentCallsAndAvailableTraces') },
-    { name: t('nav.trace'), href: '/trace', detail: t('platform.quickstartGuide.inspectAgentExecutionAndSpanDetailsToInvestigate') },
-  ] },
-  { id: 'evaluate', label: t('nav.evalCenter'), entries: [
-    { name: t('nav.experiments'), href: '/experiments', detail: t('platform.quickstartGuide.evaluateAnAgentWithExistingTracesOrGenerate') },
-    { name: t('nav.evalDataset'), href: '/dataset', detail: t('platform.quickstartGuide.prepareInputsExpectedOutputsAndReusableCases') },
-    { name: t('nav.evalMetrics'), href: '/metrics', detail: t('platform.quickstartGuide.chooseRulesForEvaluatingExecutionResultsConsistently') },
-  ] },
-  { id: 'diagnose', label: t('nav.fault'), entries: [
-    { name: t('platform.quickstartGuide.diagnosisWorkspace'), href: '/fault', detail: t('platform.quickstartGuide.viewAbnormalExecutionsDiagnosisSessionsAndRelatedTraces') },
-  ] },
-  { id: 'optimize', label: t('nav.groupSkills'), entries: [
-    { name: t('platform.quickstartGuide.skillLibrary'), href: '/skills', detail: t('platform.quickstartGuide.openSkillVersionsAndRunsToGenerateVerify') },
-  ] },
-] as const);
+const getStages = (text: Translate) => ([
+  { id: 'access', icon: Rocket, label: text('access.label'), hint: text('access.hint'),
+    description: text('access.description'), advice: text('access.advice'),
+    capabilities: [
+      { name: text('access.install.name'), description: text('access.install.description'), href: '/accessconfig/install', icon: Download, action: text('access.install.action') },
+      { name: text('access.registry.name'), description: text('access.registry.description'), href: '/modelconfig/registry', icon: Settings2 },
+      { name: text('access.web-search.name'), description: text('access.web-search.description'), href: '/modelconfig/web-search', icon: Globe2 },
+    ],
+  },
+  { id: 'observe', icon: Eye, label: text('observe.label'), hint: text('observe.hint'),
+    description: text('observe.description'), advice: text('observe.advice'),
+    capabilities: [
+      { name: text('observe.agents.name'), description: text('observe.agents.description'), href: '/agents', icon: Bot },
+      { name: text('observe.trace.name'), description: text('observe.trace.description'), href: '/trace', icon: Network },
+    ],
+  },
+  { id: 'evaluate', icon: FlaskConical, label: text('evaluate.label'), hint: text('evaluate.hint'),
+    description: text('evaluate.description'), advice: text('evaluate.advice'),
+    capabilities: [
+      { name: text('evaluate.experiments.name'), description: text('evaluate.experiments.description'), href: '/experiments', icon: FlaskConical },
+      { name: text('evaluate.dataset.name'), description: text('evaluate.dataset.description'), href: '/dataset', icon: Database },
+      { name: text('evaluate.metrics.name'), description: text('evaluate.metrics.description'), href: '/metrics', icon: Ruler },
+    ],
+  },
+  { id: 'diagnose', icon: ScanSearch, label: text('diagnose.label'), hint: text('diagnose.hint'),
+    description: text('diagnose.description'), advice: text('diagnose.advice'),
+    capabilities: [
+      { name: text('diagnose.fault.name'), description: text('diagnose.fault.description'), href: '/fault', icon: ScanSearch },
+    ],
+  },
+  { id: 'optimize', icon: Sparkles, label: text('optimize.label'), hint: text('optimize.hint'),
+    description: text('optimize.description'), advice: text('optimize.advice'),
+    capabilities: [
+      { name: text('optimize.skills.name'), description: text('optimize.skills.description'), href: '/skills', icon: LayoutGrid },
+    ],
+  },
+]);
 
 const sameDay = (value: string | null | undefined) => !!value && new Date(value).toDateString() === new Date().toDateString();
 
@@ -58,7 +76,8 @@ export function QuickstartGuide() {
   }, [reload]);
   useEffect(() => () => operation.current?.abort(), []);
 
-  const stages = getStages(t);
+  const text: Translate = (key, values) => t('platform.quickstartGuide.journey.' + key, values);
+  const stages = getStages(text);
   const clamp = (index: number) => Math.min(Math.max(index, 0), stages.length - 1);
   const index = clamp(selected ?? state?.currentStep ?? 0);
   const stage = stages[index];
@@ -81,7 +100,10 @@ export function QuickstartGuide() {
       if (change.currentStep !== undefined) setSelected(undefined);
       setStatus(message);
     } catch (failure) {
-      if (!request.signal.aborted) setError(failure);
+      if (!request.signal.aborted) {
+        if (change.currentStep !== undefined) setSelected(undefined);
+        setError(failure);
+      }
     } finally {
       operation.current = null;
       if (!request.signal.aborted) setBusy(false);
@@ -89,6 +111,7 @@ export function QuickstartGuide() {
   }
 
   function select(next: number) {
+    if (operation.current) return;
     setSelected(next);
     if (tracking && next !== index) {
       void update({ currentStep: next, lastShownAt: new Date().toISOString() }, t('platform.quickstartGuide.guidePositionSaved'));
@@ -105,38 +128,129 @@ export function QuickstartGuide() {
       progress === 'completedSteps' ? t('platform.quickstartGuide.stageMarkedComplete') : t('platform.quickstartGuide.stageSkipped'));
   }
 
+  const StageIcon = stage.icon;
   return (
-    <div className="space-y-4">
-      <nav aria-label={t('platform.quickstartGuide.quickStartStages')} className="flex flex-wrap gap-2">
-        {stages.map((item, itemIndex) => <Button key={item.id} type="button" size="sm" disabled={busy}
-          aria-pressed={index === itemIndex} variant={index === itemIndex ? 'default' : 'outline'} onClick={() => select(itemIndex)}>
-          {item.label}
-        </Button>)}
-      </nav>
+    <>
+      <WorkspaceTopBar title={<span className="flex min-w-0 items-center gap-3 font-medium">
+        <span className="truncate" aria-hidden>{text('title')}</span>
+        <span className="truncate">{text('title')}</span>
+      </span>} />
+      <PageContainer variant="wide" className="gap-5 bg-background">
+        <section className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-subtle px-2.5 py-1 text-xs font-medium text-primary">
+              <Route className="size-3.5" />
+              {text('kicker')}
+            </div>
+            <h2 className="text-2xl font-semibold tracking-tight text-foreground">{text('title')}</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-foreground-secondary">{text('description')}</p>
+          </div>
+          <div className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground-secondary shadow-sm">
+            <Map className="size-4 text-primary" />
+            {text('scope', { stages: stages.length, capabilities: stages.reduce((sum, item) => sum + item.capabilities.length, 0) })}
+          </div>
+        </section>
 
-      <section className="space-y-3 rounded-md border border-border p-4" aria-label={stage.label}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-semibold">{stage.label}</h2>
-          {state && <span className="text-sm text-foreground-muted">{marked}</span>}
+        <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-sm sm:grid-cols-5" role="tablist" aria-label={text('kicker')}>
+          {stages.map((stage, stepIndex) => {
+            const selected = stepIndex === index;
+            return (
+              <button
+                key={stage.id}
+                id={`quickstart-tab-${stage.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`quickstart-panel-${stage.id}`}
+                onClick={() => select(stepIndex)}
+                disabled={busy}
+                className={cn(
+                  'group relative flex min-w-0 items-center gap-3 border-b border-border px-4 py-4 text-left transition-colors last:border-b-0 sm:block sm:border-b-0 sm:border-r sm:last:border-r-0',
+                  selected ? 'bg-primary-subtle' : 'hover:bg-background-secondary',
+                )}
+              >
+                <span className={cn(
+                  'flex size-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold transition-colors sm:mb-3',
+                  selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border-dark bg-card text-foreground-secondary',
+                )}>
+                  {String(stepIndex + 1).padStart(2, '0')}
+                </span>
+                <span className="min-w-0">
+                  <span className={cn('block truncate text-sm font-semibold', selected ? 'text-primary' : 'text-foreground')}>{stage.label}</span>
+                  <span className="mt-0.5 block truncate text-xs text-foreground-muted">{stage.hint}</span>
+                </span>
+                {selected && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
+              </button>
+            );
+          })}
         </div>
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {stage.entries.map(entry => (
-            <li key={entry.href}>
-              <Link href={entry.href} className="flex h-full flex-col gap-2 rounded-md border border-border bg-background-secondary p-4 hover:border-primary">
-                <span className="inline-flex items-center gap-2 font-medium text-primary">{entry.name}<ArrowRight size={15} aria-hidden /></span>
-                <span className="text-sm text-foreground-muted">{entry.detail}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+
+        <section
+          id={`quickstart-panel-${stage.id}`}
+          role="tabpanel"
+          aria-labelledby={`quickstart-tab-${stage.id}`}
+          className="grid min-h-[360px] grid-cols-1 overflow-hidden rounded-xl border border-border bg-card shadow-sm lg:grid-cols-[minmax(260px,0.8fr)_minmax(420px,1.6fr)]"
+        >
+          <div className="border-b border-border bg-background-secondary p-6 lg:border-b-0 lg:border-r">
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-lg border border-primary-border bg-primary-subtle text-primary">
+                <StageIcon className="size-5" />
+              </span>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-foreground-muted">{text('stage')} {String(index + 1).padStart(2, '0')}</div>
+                <h3 className="mt-0.5 text-lg font-semibold text-foreground">{stage.label}</h3>
+              </div>
+            </div>
+            <p className="mt-5 text-sm leading-6 text-foreground-secondary">{stage.description}</p>
+            <div className="mt-6 rounded-lg border border-primary-border bg-primary-subtle p-4">
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Sparkles className="size-3.5" />
+                {text('advice')}
+              </div>
+              <p className="text-xs leading-5 text-foreground-secondary">{stage.advice}</p>
+            </div>
+          </div>
+
+          <div className="p-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">{text('capabilities')}</h3>
+              <span className="rounded-full bg-background-secondary px-2.5 py-1 text-[11px] font-medium text-foreground-muted">
+                {stage.capabilities.length} {text('entries')}
+              </span>
+            </div>
+            <div className="space-y-2.5">
+              {stage.capabilities.map(capability => {
+                const CapabilityIcon = capability.icon;
+                return (
+                  <Link
+                    key={capability.href}
+                    href={capability.href}
+                    className="group flex items-center gap-4 rounded-lg border border-border bg-card p-4 transition-all hover:border-primary-border hover:bg-primary-subtle hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background-secondary text-foreground-secondary transition-colors group-hover:border-primary-border group-hover:bg-card group-hover:text-primary">
+                      <CapabilityIcon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-foreground">{capability.name}</span>
+                      <span className="mt-1 block text-xs leading-5 text-foreground-secondary">{capability.description}</span>
+                    </span>
+                    <span className="hidden shrink-0 items-center gap-1 text-xs font-medium text-primary sm:inline-flex">
+                      {capability.action ?? text('enter')}
+                      <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+        {state && <p className="text-sm text-foreground-muted">{marked}</p>}
         {tracking && <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" disabled={busy || index === 0} onClick={() => select(index - 1)}>{t('guide.buttons.prev')}</Button>
           <Button type="button" size="sm" disabled={busy} onClick={() => mark('completedSteps')}>{t('platform.quickstartGuide.markComplete')}</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => mark('skippedSteps')}>{t('platform.quickstartGuide.skipThisStage')}</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy || index === stages.length - 1} onClick={() => select(index + 1)}>{t('guide.buttons.next')}</Button>
         </div>}
-      </section>
-
       {error !== undefined && <div role="alert" className="space-y-2 text-sm">
         <p className="break-words text-error">{errorMessage(error)}</p>
         {error instanceof ApiRequestError && error.status === 401 &&
@@ -160,6 +274,7 @@ export function QuickstartGuide() {
             }
           }}>{t('platform.quickstartGuide.resetProgress')}</Button>
       </div>}
-    </div>
+      </PageContainer>
+    </>
   );
 }

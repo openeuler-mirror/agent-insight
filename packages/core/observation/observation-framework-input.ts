@@ -23,11 +23,12 @@ function timestamp(input: unknown) {
   return ms;
 }
 
-function interaction(raw: unknown): FrameworkInteraction {
+function interaction(raw: unknown, openCode: boolean): FrameworkInteraction {
   const input = object(raw);
   const data = input.data === undefined ? {} : object(input.data);
+  const openCodeFields = openCode ? ['messageID', 'modelID', 'providerID', 'trace_kind', 'subagent_name', 'timeInfo', 'usage'] : [];
   const recorded = Object.fromEntries(['id', 'message_id', 'tool_calls', 'tool_call_id', 'parts', 'reasoning', 'reasoning_content',
-    'model', 'name', 'input', 'output', 'subagent_session_id'].flatMap(key => input[key] === undefined ? [] : [[key,input[key]]]));
+    'model', 'name', 'input', 'output', 'subagent_session_id', ...openCodeFields].flatMap(key => input[key] === undefined ? [] : [[key,input[key]]]));
   return {
     type: text(input.type), role: text(input.role), timestamp: timestamp(input.timestamp),
     content: input.content, data: Object.keys({ ...data, ...recorded }).length ? { ...data, ...recorded } : undefined,
@@ -40,19 +41,12 @@ export function parseFrameworkUpload(input: unknown): FrameworkUpload {
   const taskId = text(raw.task_id, true);
   const framework = text(raw.framework, true);
   if (!taskId || !framework) throw invalid();
+  const openCode = framework.trim().toLowerCase() === 'opencode';
   return {
-    taskId, framework, interactions: raw.interactions.map(interaction), query: text(raw.query), result: text(raw.final_result),
+    taskId, framework, interactions: raw.interactions.map(item => interaction(item, openCode)), query: text(raw.query), result: text(raw.final_result),
     agentName: text(raw.agentName), skill: text(raw.skill), skillVersion: text(raw.skill_version), timestamp: timestamp(raw.timestamp),
     completed: raw.opencode_cli_completed === true,
   };
-}
-
-export function parseFrameworkCompletion(input: unknown) {
-  const raw = object(input);
-  const taskId = text(raw.task_id, true);
-  const time = timestamp(raw.completed_at);
-  if (!taskId || raw.completed_at !== undefined && typeof raw.completed_at !== 'string') throw invalid();
-  return { taskId, completedAt: time === undefined ? undefined : new Date(time).toISOString() };
 }
 
 export function parseFrameworkSupplement(input: unknown) {

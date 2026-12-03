@@ -59,7 +59,7 @@ async function start(t, env) {
 }
 
 test('native Agent Debug runs against indexed Trace evidence and owns persisted jobs across replicas', { timeout: 150_000 }, async t => {
-  const project = 'agent-debug-native-' + randomUUID().slice(0, 10);
+  const project = 'default';
   const token = randomUUID() + randomUUID();
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
@@ -110,7 +110,7 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: artifactDirectory,
+    PROJECT_ID: project, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_ARTIFACT_DIRECTORY: artifactDirectory,
     PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'), PLATFORM_MODEL_ALLOWED_ORIGINS: providerOrigin,
   };
   const runtimeBinary = process.env.EXPERIMENT_TEST_OPENCODE_BINARY;

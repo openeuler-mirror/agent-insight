@@ -55,6 +55,11 @@ test('routes filter, paginate, edit and remove sample records; fleet reads refle
     assert.ok(before.nextCursor);
     const second = await request('/observation-data?fields=light&limit=1&cursor=' + encodeURIComponent(before.nextCursor));
     assert.notEqual(second.items[0].executionId, before.items[0].executionId);
+    const numbered = await request('/observation-data?fields=light&limit=1&page=2');
+    assert.deepEqual(numbered.items, second.items);
+    assert.equal((await request('/observation-data?limit=1&page=0', 400)).code, 'OBSERVATION_FILTER_INVALID');
+    assert.equal((await request('/observation-data?limit=1&page=2&cursor=' + encodeURIComponent(before.nextCursor), 400)).code,
+      'OBSERVATION_FILTER_INVALID');
     assert.equal((await request('/observation-data?fields=light&limit=1&query=change&cursor=' + encodeURIComponent(before.nextCursor), 400)).code,
       'OBSERVATION_CURSOR_INVALID');
     const filters = JSON.stringify([{ column: 'toolCallErrorCount', operator: '>', value: 0 }]);

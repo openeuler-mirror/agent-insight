@@ -5,7 +5,6 @@ type Row = Readonly<Record<string, unknown>>;
 type Run = GoalPlusDetail['runs'][number];
 type Candidate = Run['candidates'][number];
 
-const secretField = /(?:^|[-_.])(api[-_]?key|authorization|token|secret|password|passwd|private[-_]?key|cookie|hidden[-_]?(?:gold|grader|answer)|gold[-_]?(?:answer|label)|private[-_]?dataset)(?:$|[-_.])/i;
 const inlineSecret = /\b(api[-_]?key|token|secret|password|passwd)\b\s*([=:])\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi;
 const absolutePath = /(?:\b[A-Za-z]:[\\/][^\s"'<>|*?]+|\\\\[^\s"'<>|*?]+(?:\\[^\s"'<>|*?]+)+|\/(?:Users|home)\/[^\s/"']+(?:\/[^\s"']+)*)/g;
 function isRecord(value: unknown): value is Row {
@@ -25,16 +24,6 @@ export function sanitizeGoalPlusText(value: string, max: number) {
   return value.replace(inlineSecret, (_match, key, separator) => key + separator + '[REDACTED]')
     .replace(absolutePath, '[LOCAL_PATH]').slice(0, max);
 }
-export function sanitizeGoalPlusPayload(value: unknown, depth = 0): unknown {
-  if (depth > 12) return '[TRUNCATED_DEPTH]';
-  if (typeof value === 'string') return sanitizeGoalPlusText(value, 32 * 1024);
-  if (value == null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.slice(0, 512).map(item => sanitizeGoalPlusPayload(item, depth + 1));
-  return Object.fromEntries(Object.entries(record(value)).slice(0, 512).flatMap(([key, item]) =>
-    secretField.test(key.replace(/([a-z0-9])([A-Z])/g, '$1_$2')) || ['__proto__', 'constructor', 'prototype'].includes(key) ? [] :
-      [[key, sanitizeGoalPlusPayload(item, depth + 1)]]));
-}
-
 export type GoalTraceIntent = {
   role: string;
   ids: string[];
@@ -69,17 +58,6 @@ const sessionId = (snapshot: GoalPlusSnapshot) => first(snapshot.parentKeys.agen
 export const snapshotRevision = (snapshot: GoalPlusSnapshot) => snapshot.kind === 'goal'
   ? integer(snapshot.payload.currentRevision) ?? integer(snapshot.parentKeys.goalRevision) ?? 1
   : 1;
-
-export function snapshotEntity(snapshot: GoalPlusSnapshot) {
-  const id = goalPlusRunId(snapshot) ?? '';
-  switch (snapshot.kind) {
-    case 'goal': return hashIdentity([goalPlusGoalId(snapshot)]);
-    case 'run': return hashIdentity([id]);
-    case 'candidate': return hashIdentity([id, candidateId(snapshot)]);
-    case 'agent_session': return hashIdentity([id, sessionId(snapshot)]);
-    default: return hashIdentity([id, snapshot.objectKey]);
-  }
-}
 
 function projectionSort<T extends { observedAt: string; snapshotId: string }>(a: T, b: T) {
   return a.observedAt.localeCompare(b.observedAt) || a.snapshotId.localeCompare(b.snapshotId);

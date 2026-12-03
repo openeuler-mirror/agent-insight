@@ -1,15 +1,18 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpServer, request as requestHttp } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import WebSocket, { WebSocketServer } from 'ws';
+import { createFilesystemArtifactStore } from '../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -59,10 +62,143 @@ async function start(t, env) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
+function openDeviceSocket(t, origin, route, credential) {
+  const socket = new WebSocket(origin.replace(/^http/, 'ws') + route, {
+    headers: { Authorization: 'Bearer ' + credential }, handshakeTimeout: 5000,
+  });
+  socket.on('error', () => {});
+  t.after(() => socket.terminate());
+  const status = new Promise((resolve, reject) => {
+    socket.once('open', () => resolve(101));
+    socket.once('unexpected-response', (_request, response) => {
+      response.resume();
+      resolve(response.statusCode);
+      socket.terminate();
+    });
+    socket.once('error', reject);
+  });
+  return { socket, status };
+}
+
+async function pushedCommand(socket, timeout) {
+  const received = once(socket, 'message', { signal: AbortSignal.timeout(timeout) });
+  socket.send(JSON.stringify({ type: 'READY' }));
+  const [data] = await received;
+  const frame = JSON.parse(data.toString());
+  assert.equal(frame.type, 'COMMAND');
+  return frame.command;
+}
+
+async function deviceWebSocketProxy(t, origin, commandsPath) {
+  const socketServer = new WebSocketServer({ noServer: true });
+  const counts = { upgrades: 0, polls: 0, ready: 0, acks: 0, results: 0 };
+  let lastCommand;
+  let connectedDevice;
+  const proxy = createHttpServer((req, res) => {
+    if (req.method === 'GET' && req.url === commandsPath) {
+      counts.polls++;
+      res.writeHead(405, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'POLL_DISABLED_IN_TEST' }));
+      return;
+    }
+    const devicePath = commandsPath.slice(0, -'/commands'.length);
+    if (req.method === 'PUT' && req.url.startsWith(commandsPath + '/') && req.url.endsWith('/ack')) counts.acks++;
+    if (req.method === 'POST' && req.url === devicePath + '/inbox') counts.results++;
+    const remote = requestHttp(new URL(req.url, origin), { method: req.method, headers: req.headers }, response => {
+      res.writeHead(response.statusCode, response.headers);
+      response.pipe(res);
+    });
+    remote.on('error', () => res.destroy());
+    req.pipe(remote);
+  });
+  proxy.on('upgrade', (req, socket, head) => {
+    const upstream = new WebSocket(new URL(req.url, origin.replace(/^http/, 'ws')), {
+      headers: { Authorization: req.headers.authorization },
+    });
+    upstream.on('error', () => socket.destroy());
+    upstream.on('close', () => socket.destroy());
+    socket.on('error', () => upstream.terminate());
+    socket.on('close', () => upstream.terminate());
+    upstream.once('open', () => socketServer.handleUpgrade(req, socket, head, device => {
+      counts.upgrades++;
+      connectedDevice = device;
+      device.on('error', () => upstream.terminate());
+      device.on('message', (data, binary) => {
+        if (!binary && JSON.parse(data.toString()).type === 'READY') counts.ready++;
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary });
+      });
+      upstream.on('message', (data, binary) => {
+        if (!binary && JSON.parse(data.toString()).type === 'COMMAND') lastCommand = data;
+        if (device.readyState === WebSocket.OPEN) device.send(data, { binary });
+      });
+    }));
+  });
+  const sockets = new Set();
+  proxy.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    socketServer.close();
+    return new Promise(resolve => proxy.close(resolve));
+  });
+  return { origin: 'http://127.0.0.1:' + proxy.address().port, counts,
+    replayCommand() {
+      assert.ok(lastCommand);
+      assert.equal(connectedDevice?.readyState, WebSocket.OPEN);
+      connectedDevice.send(lastCommand, { binary: false });
+    },
+  };
+}
+
+async function waitForDeviceReady(proxy, minimum, timeout = 8000) {
+  const abort = AbortSignal.timeout(timeout);
+  while (proxy.counts.ready < minimum) await delay(50, undefined, { signal: abort });
+}
+
+const nativeDevicePrompt = 'Delegate a read of local-device-evidence.txt to the explore subagent and summarize its evidence.';
+const nativeDeviceAnswer = 'Device evidence confirmed';
+const nativeChildPrompt = 'Inspect native device evidence in the configured workspace.';
+const nativeEvidence = 'The local device reports order A-1024 shipped.';
+
+function nativeDeviceReply(input, evidencePath, stages) {
+  const user = input.messages.find(message => message.role === 'user');
+  const text = typeof user?.content === 'string' ? user.content : JSON.stringify(user?.content ?? '');
+  const child = text.includes(nativeChildPrompt);
+  if (!child && !text.includes(nativeDevicePrompt)) return;
+  const tools = (input.tools ?? []).map(tool => tool.function).filter(Boolean);
+  const replies = input.messages.filter(message => message.role === 'tool');
+  const tool = tools.find(item => child ? item.name === 'read' : ['task', 'subagent'].includes(item.name));
+  if (!tool && replies.length === 0) return { role: 'assistant', content: nativeDeviceAnswer };
+  if (replies.length > 0) {
+    assert.ok(JSON.stringify(replies).includes(nativeEvidence), 'Missing the device file contents in model tool evidence');
+    stages.push(child ? 'child-answer' : 'parent-answer');
+    return { role: 'assistant', content: child ? nativeEvidence : nativeDeviceAnswer };
+  }
+  const parameters = child
+    ? { filePath: evidencePath, file_path: evidencePath, path: evidencePath, offset: 1, limit: 10 }
+    : { description: 'Read local device evidence', prompt: nativeChildPrompt + ' Read ' + evidencePath,
+      subagent_type: 'explore', subagentType: 'explore', agent: 'explore', subagent: 'explore', name: 'explore',
+      agentName: 'explore', agent_name: 'explore', task_id: '', command: '' };
+  const args = Object.fromEntries(Object.entries(parameters).filter(([name]) => Object.hasOwn(tool.parameters?.properties ?? {}, name)));
+  for (const name of tool.parameters?.required ?? []) assert.ok(Object.hasOwn(args, name), 'Missing fixture tool argument ' + name);
+  stages.push(child ? 'child-read' : 'parent-task');
+  return { role: 'assistant', content: null, tool_calls: [
+    { index: 0, id: 'native_device_' + stages.length, type: 'function', function: { name: tool.name, arguments: JSON.stringify(args) } },
+  ] };
+}
+
 async function startModelFixture(t, directory) {
   const requests = [];
+  const nativeStages = [];
+  const nativeWorkspace = join(directory, 'device-workspace');
+  await mkdir(nativeWorkspace);
+  const evidencePath = join(nativeWorkspace, 'local-device-evidence.txt');
+  await writeFile(evidencePath, nativeEvidence, { mode: 0o600 });
   let releaseHold;
   const holdClosed = new Promise(resolve => { releaseHold = resolve; });
+  let heldResume = false;
   const server = createHttpServer(async (req, res) => {
     try {
       const chunks = [];
@@ -73,21 +209,35 @@ async function startModelFixture(t, directory) {
         return;
       }
       requests.push(input);
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (input.messages.some(message => message.role === 'user' && message.content === 'Fail the first case.')) {
+        res.writeHead(400).end();
+        return;
+      }
       if (input.messages.some(message => message.role === 'user' && message.content === 'Hold this evaluation open.')) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         res.on('close', releaseHold);
         res.write(': waiting for cancellation\n\n');
         return;
       }
-      for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'Shipped' }, null], [{}, 'stop']]) {
+      if (!heldResume && input.messages.some(message => message.role === 'user' && message.content === 'Complete the resumed case.')) {
+        heldResume = true;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(': waiting for lease takeover\n\n');
+        return;
+      }
+      const message = nativeDeviceReply(input, evidencePath, nativeStages) ?? { role: 'assistant', content: 'Shipped' };
+      const finish = message.tool_calls ? 'tool_calls' : 'stop';
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const [delta, finish_reason] of [[message, null], [{}, finish]]) {
         res.write('data: ' + JSON.stringify({
-          id: 'experiment-fixture', object: 'chat.completion.chunk', model: input.model,
+          id: 'experiment-fixture-' + requests.length, object: 'chat.completion.chunk', model: input.model,
           choices: [{ index: 0, delta, finish_reason }],
         }) + '\n\n');
       }
       res.end('data: [DONE]\n\n');
-    } catch {
-      res.writeHead(400).end();
+    } catch (error) {
+      if (!res.headersSent) res.writeHead(400);
+      res.end(JSON.stringify({ error: { message: error.message } }));
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -96,7 +246,7 @@ async function startModelFixture(t, directory) {
     return new Promise(resolve => server.close(() => resolve()));
   });
   const configPath = join(directory, 'runtime-fixture.json');
-  await writeFile(configPath, JSON.stringify({ providers: {
+  const providers = {
     fixture: {
       package: '@opencode/ai/providers/openai-compatible',
       settings: { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'fixture-only' },
@@ -105,11 +255,40 @@ async function startModelFixture(t, directory) {
         selected: { name: 'Selected', limit: { context: 8192, output: 512 } },
       },
     },
-  } }), { mode: 0o600 });
-  return { configPath, requests, holdClosed };
+  };
+  await writeFile(configPath, JSON.stringify({ providers }), { mode: 0o600 });
+  const nativeHome = join(directory, 'device-home');
+  const nativeConfig = join(nativeHome, '.config', 'opencode');
+  const nativeConfigPath = join(nativeConfig, 'opencode.json');
+  const pluginDirectory = join(nativeConfig, 'plugins');
+  await mkdir(pluginDirectory, { recursive: true, mode: 0o700 });
+  const assets = join(directory, 'device-collector');
+  await mkdir(assets);
+  execFileSync(process.execPath, ['deploy/collectors/build-opencode.mjs', assets], { cwd: root, encoding: 'utf-8', timeout: 20_000 });
+  await copyFile(join(assets, 'opencode-collector.js'), join(pluginDirectory, 'opencode-collector.js'));
+  await writeFile(nativeConfigPath, JSON.stringify({ providers, permissions: [
+    { action: 'read', resource: '*', effect: 'allow' },
+    { action: 'task', resource: '*', effect: 'allow' },
+    { action: 'subagent', resource: '*', effect: 'allow' },
+  ] }), { mode: 0o600 });
+  return { configPath, requests, holdClosed, nativeConfigPath, nativeHome, nativeWorkspace, nativeStages };
 }
 
-test('experiment execution and scores are reproducible across two platform instances', { timeout: 180_000 }, async t => {
+function deviceOpenCodeEnv(binary, runtime) {
+  return {
+    HOME: runtime.nativeHome, USERPROFILE: runtime.nativeHome,
+    XDG_CONFIG_HOME: join(runtime.nativeHome, '.config'), XDG_DATA_HOME: join(runtime.nativeHome, '.local', 'share'),
+    XDG_STATE_HOME: join(runtime.nativeHome, '.local', 'state'), XDG_CACHE_HOME: join(runtime.nativeHome, '.cache'),
+    OPENCODE_CONFIG_DIR: join(runtime.nativeHome, '.config', 'opencode'), OPENCODE_TEST_HOME: runtime.nativeHome,
+    OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true', OPENCODE_DISABLE_CLAUDE_CODE: 'true',
+    OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: 'true',
+    DEVICE_OPENCODE_WORKING_DIRECTORY: runtime.nativeWorkspace,
+    DEVICE_OPENCODE_BINARY: binary, DEVICE_OPENCODE_CONFIG: runtime.nativeConfigPath,
+    DEVICE_OPENCODE_MODEL: 'fixture/test', DEVICE_OPENCODE_AGENT: 'build',
+  };
+}
+
+test('experiment execution and scores are reproducible across two platform instances', { timeout: 240_000 }, async t => {
   const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
   assert.ok(['postgresql', 'opengauss'].includes(engine));
   if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
@@ -129,7 +308,7 @@ test('experiment execution and scores are reproducible across two platform insta
     ...process.env,
     OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_PROJECT_ID: 'experiments', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_LEASE_MS: '6000',
+    PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '', OBS_LEASE_MS: '6000',
     EVALUATION_CUSTOM_EVALUATOR_MOCK: '0', EVALUATION_EXPERIMENT_FEEDBACK_MOCK: '0', EVALUATION_CONFIGURATION_MOCK: '0',
     EVALUATION_BATCH_MOCK: '0', EVALUATION_WORKBENCH_MOCK: '0', OPTIMIZATION_WORKSPACE_MOCK: '0',
     OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-experiments-st-')),
@@ -188,7 +367,7 @@ test('experiment execution and scores are reproducible across two platform insta
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
   const { origin: a } = first;
   const { origin: b } = second;
-  const base = '/v1/projects/experiments';
+  const base = '/v1/projects/default';
   const path = base + '/evaluation/experiments';
   async function request(origin, route, { method, key, revision, body, authorized = true } = {}) {
     const headers = {};
@@ -312,7 +491,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const task = batchPath + '/' + created.id;
     assert.equal((await request(a, task, { authorized: false }))[0], 401);
-    assert.equal((await ok(b, task.replace('/projects/experiments/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
+    assert.equal((await ok(b, task.replace('/projects/default/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
     const submit = { method: 'POST', key: 'score-recorded-batch', body: { action: 'evaluate', traces: sources } };
     const [accepted, replay] = await Promise.all([ok(a, task, 202, submit), ok(b, task, 202, submit)]);
     assert.deepEqual(accepted, replay);
@@ -449,7 +628,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const [accepted, replay] = await Promise.all([ok(a, trajectoryPath + '/run', 202, submit), ok(b, trajectoryPath + '/run', 202, submit)]);
     assert.deepEqual(accepted, replay);
     assert.equal((await request(b, trajectoryPath + '/runs', { authorized: false }))[0], 401);
-    assert.equal((await request(b, trajectoryPath.replace('/projects/experiments/', '/projects/denied/') + '/runs'))[0], 403);
+    assert.equal((await request(b, trajectoryPath.replace('/projects/default/', '/projects/denied/') + '/runs'))[0], 403);
     async function terminal(origin, path, count) {
       for (let attempt = 0; attempt < 60; attempt++) {
         const { results } = await ok(origin, path, 200);
@@ -645,10 +824,90 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(report.results[0].score, 100);
     assert.equal(report.results[0].evaluator.version, '1.0.0');
     assert.equal(report.experiment.plan.dataset.revision, '1');
-    const refused = await ok(b, path.replace('/experiments/evaluation/', '/foreign/evaluation/') + '/' + saved.id + '/report', 403);
+    const refused = await ok(b, path.replace('/default/evaluation/', '/foreign/evaluation/') + '/' + saved.id + '/report', 403);
     assert.equal(refused.code, 'PROJECT_FORBIDDEN');
     const list = await ok(b, path, 200);
-    assert.ok(list.items.some(item => item.id === saved.id && item.state === 'completed'));
+    const listRow = list.items.find(item => item.id === saved.id);
+    assert.equal(listRow?.state, 'completed');
+    assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false });
+    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    await store.connect();
+    const seedIds = Array.from({ length: 101 }, () => randomUUID());
+    try {
+      const foreignExperiment = randomUUID();
+      await store.query(`INSERT INTO evaluation_experiments (
+        project_id, workspace_id, owner_id, experiment_id, name, plan_json, view_plan_json,
+        create_key, request_digest, created_at, total_cases, completed_cases, state, job_id, queued_at, results_json
+      ) SELECT project_id, workspace_id, 'other-experiment-owner', $2, 'Private history', plan_json, view_plan_json,
+        $2, request_digest, created_at - interval '1 second', total_cases, completed_cases, state, $3, queued_at, results_json
+        FROM evaluation_experiments WHERE experiment_id=$1`, [saved.id, foreignExperiment, randomUUID()]);
+      await store.query(`INSERT INTO evaluation_experiments (
+        project_id, workspace_id, owner_id, experiment_id, name, plan_json, view_plan_json,
+        create_key, request_digest, created_at, total_cases
+      ) SELECT project_id, workspace_id, owner_id, ids.id, name, plan_json, view_plan_json, ids.id,
+        request_digest, created_at + interval '1 hour', total_cases FROM evaluation_experiments
+        CROSS JOIN unnest($2::varchar[]) AS ids(id) WHERE experiment_id=$1`, [saved.id, seedIds]);
+      const firstPage = await ok(b, path + '?limit=100&offset=0', 200);
+      assert.equal(firstPage.items.length, 100);
+      assert.ok(firstPage.total > 100);
+      const laterPage = await ok(a, path + '?limit=3&offset=100', 200);
+      assert.equal(laterPage.total, firstPage.total);
+      assert.ok(laterPage.items.some(item => item.id === saved.id));
+      assert.ok(laterPage.items.every(item => !firstPage.items.some(first => first.id === item.id)));
+      assert.deepEqual(await ok(a, path + '?limit=20&offset=' + laterPage.total, 200), { items: [], total: laterPage.total });
+    } finally {
+      await store.query('DELETE FROM evaluation_experiments WHERE experiment_id=ANY($1::varchar[])', [seedIds]);
+      await store.end();
+    }
+    const overrideDraft = { ...draft, name: 'Experiment-specific reference', plan: { ...draft.plan,
+      evidence: [{ ...draft.plan.evidence[0], referenceOutput: 'Experiment-only answer' }],
+    } };
+    const override = await ok(a, path, 201, { method: 'POST', key: 'create-reference-override', body: overrideDraft });
+    assert.equal(override.plan.evidence[0].referenceOutput, 'Experiment-only answer');
+    await ok(b, path + '/' + override.id + '/runs', 202, { method: 'POST', key: 'start-reference-override' });
+    assert.equal((await complete(override.id)).results[0].score, 0);
+    assert.equal((await ok(a, path + '/' + override.id, 200)).cases[0].expectedOutput, 'Experiment-only answer');
+    assert.equal((await ok(a, datasetPath + '/' + dataset.id + '?revision=1', 200)).cases[0].expectedOutput, 'Shipped');
+
+    const catalog = await ok(b, datasetPath, 201, { method: 'POST', key: 'dataset-catalog-source', body: {
+      name: 'Tool and Skill catalog', fields: [
+        { key: 'available_tools', label: 'Tools', type: 'json' },
+        { key: 'available_skills', label: 'Skills', type: 'json' },
+      ],
+      cases: [{ id: 'catalog-case', input: 'Where is order A-1024?', expectedOutput: 'Shipped', values: {
+        available_tools: [{ name: 'lookup', inputSchema: { type: 'object' } }],
+        available_skills: [{ name: 'orders' }],
+      } }],
+    } });
+    const catalogSource = { dataset: { id: catalog.id, revision: catalog.revision, digest: catalog.digest }, caseId: 'catalog-case' };
+    function catalogDraft(contextSource) {
+      return { ...draft, name: 'Experiment-specific catalog', plan: { ...draft.plan,
+        evidence: [{ ...draft.plan.evidence[0], referenceOutput: 'Shipped', contextSource }],
+      } };
+    }
+    const changedCatalog = catalogDraft({ ...catalogSource, dataset: { ...catalogSource.dataset, digest: 'sha256:' + '0'.repeat(64) } });
+    assert.equal((await ok(a, path, 409, { method: 'POST', key: 'context-source-changed', body: changedCatalog })).code,
+      'EXPERIMENT_CONTEXT_SOURCE_CHANGED');
+    const importedCatalog = await ok(a, path, 201, { method: 'POST', key: 'create-context-source', body: catalogDraft(catalogSource) });
+    assert.deepEqual(importedCatalog.plan.evidence[0].contextSource, catalogSource);
+    await ok(b, datasetPath + '/' + catalog.id, 200, { method: 'PATCH', key: 'replace-context-source', revision: '1', body: {
+      name: 'Changed Tool and Skill catalog', fields: catalog.fields,
+      cases: [{ ...catalog.cases[0], values: { available_tools: [{ name: 'changed' }] } }],
+    } });
+    const frozenStore = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    await frozenStore.connect();
+    try {
+      const frozen = (await frozenStore.query('SELECT plan_json FROM evaluation_experiments WHERE experiment_id=$1', [importedCatalog.id])).rows[0];
+      assert.deepEqual(JSON.parse(frozen.plan_json).cases[0].caseContext, {
+        availableTools: [{ name: 'lookup', inputSchema: { type: 'object' } }],
+        availableSkills: [{ name: 'orders' }],
+      });
+    } finally {
+      await frozenStore.end();
+    }
+    await ok(b, path + '/' + importedCatalog.id + '/runs', 202, { method: 'POST', key: 'start-context-source' });
+    assert.equal((await complete(importedCatalog.id)).results[0].score, 100);
+
     const feedbackPath = path + '/' + saved.id;
     const renamed = await ok(b, feedbackPath, 200, { method: 'PATCH', body: { name: 'Order evidence, reviewed' } });
     assert.equal(renamed.name, 'Order evidence, reviewed');
@@ -677,9 +936,13 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.deepEqual(await ok(b, diagnosisPath, 202, diagnose), completedDiagnosis);
     assert.equal((await ok(b, diagnosisPath, 200)).runs[0].id, completedDiagnosis.id);
     const caseReport = await ok(b, base + '/diagnosis/runs/' + completedDiagnosis.id, 200);
+    assert.deepEqual(caseReport.caseSnapshot, { experimentId: saved.id, caseId: 'order', inputHash: preview.inputHash, ...preview.snapshot });
+    assert.deepEqual(caseReport.progress.map(step => [step.module, step.state]), [
+      ['evaluation', 'completed'], ['trace', 'completed'], ['report', 'completed'],
+    ]);
     assert.ok(caseReport.findings.some(finding => finding.code === 'TRACE_SPAN_COUNTS'));
     assert.ok(caseReport.findings.some(finding => finding.code === 'CASE_DIAGNOSIS_RECORDED_SCORE' && finding.explanation.includes('100')));
-    assert.equal((await ok(b, diagnosisPath.replace('/projects/experiments/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
+    assert.equal((await ok(b, diagnosisPath.replace('/projects/default/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
 
     const comment = await ok(a, commentsPath, 201, { method: 'POST', body: {
       caseId: 'order', body: 'Verified against the archived response.',
@@ -693,6 +956,9 @@ test('experiment execution and scores are reproducible across two platform insta
     const [retained] = (await ok(b, feedbackPath, 200)).results;
     assert.equal(retained.score, 100);
     assert.equal(retained.humanScore, 87);
+    assert.deepEqual((await ok(a, base + '/diagnosis/runs/' + completedDiagnosis.id, 200)).caseSnapshot, caseReport.caseSnapshot);
+    assert.equal((await ok(b, path, 200)).items.find(item => item.id === saved.id).listSummary.overallScore, 93.5);
+    assert.equal((await ok(b, feedbackPath + '/report', 200)).results.find(item => item.evaluator.key === managedScore.evaluator.key).humanScore, 87);
     const copy = { method: 'POST', key: 'copy-original-experiment' };
     const copies = feedbackPath + '/copies';
     const [cloned, repeated] = await Promise.all([ok(a, copies, 202, copy), ok(b, copies, 202, copy)]);
@@ -705,12 +971,21 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.notEqual(copiedReport.experiment.name, renamed.name);
     assert.equal(copiedReport.job.id, cloned.runId);
     assert.equal(copiedReport.results[0].score, 100);
+    assert.equal(copiedReport.baselineTrend, undefined);
+    const trendPath = path + '/' + cloned.id + '/report?includeBaseline=true';
+    const trend = (await ok(b, trendPath, 200)).baselineTrend;
+    assert.deepEqual(trend.map(({ experimentId, value, scoredCases, totalCases, isCurrent }) =>
+      ({ experimentId, value, scoredCases, totalCases, isCurrent })), [
+      { experimentId: saved.id, value: 93.5, scoredCases: 1, totalCases: 1, isCurrent: false },
+      { experimentId: cloned.id, value: 100, scoredCases: 1, totalCases: 1, isCurrent: true },
+    ]);
+    assert.deepEqual((await ok(a, trendPath, 200)).baselineTrend, trend);
     assert.equal((await ok(b, path + '/' + cloned.id, 200)).results[0].humanScore, null);
     assert.deepEqual((await ok(b, path + '/' + cloned.id + '/comments?caseId=order', 200)).items, []);
     assert.deepEqual(await ok(b, copies, 202, copy), cloned);
     assert.equal((await ok(b, path + '/' + cloned.id + '/copies', 409, copy)).code, 'EXPERIMENT_OPERATION_CONFLICT');
     assert.equal((await ok(b, path + '/' + randomUUID() + '/copies', 404, { ...copy, key: 'copy-missing' })).code, 'EXPERIMENT_NOT_FOUND');
-    assert.equal((await ok(b, copies.replace('/experiments/evaluation/', '/foreign/evaluation/'), 403, copy)).code, 'PROJECT_FORBIDDEN');
+    assert.equal((await ok(b, copies.replace('/default/evaluation/', '/foreign/evaluation/'), 403, copy)).code, 'PROJECT_FORBIDDEN');
     await ok(b, copies, 401, { ...copy, authorized: false });
     assert.equal((await ok(b, copies, 400, { ...copy, key: 'copy-wrong-input', body: { environment: {} } })).code, 'EXPERIMENT_COPY_BODY_UNSUPPORTED');
     const sibling = managed.results.find(row => row.id !== managedScore.id);
@@ -730,7 +1005,7 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await ok(a, siblingPath + '/retry', 409, retryWrite)).code, 'EXPERIMENT_OPERATION_CONFLICT');
     assert.equal((await ok(a, feedbackPath + '/cases/order/retry', 409, { method: 'POST', key: 'already-scored' })).code,
       'EXPERIMENT_RETRY_NO_FAILED_RESULTS');
-    assert.equal((await ok(b, retryRoute.replace('/projects/experiments/', '/projects/foreign/'), 403, retryWrite)).code, 'PROJECT_FORBIDDEN');
+    assert.equal((await ok(b, retryRoute.replace('/projects/default/', '/projects/foreign/'), 403, retryWrite)).code, 'PROJECT_FORBIDDEN');
     await ok(b, scorePath, 200, { method: 'PATCH', body: { humanScore: null } });
     assert.equal((await ok(a, feedbackPath, 200)).results[0].humanScore, null);
     await ok(b, commentsPath + '/' + comment.id, 204, { method: 'DELETE' });
@@ -747,6 +1022,8 @@ test('experiment execution and scores are reproducible across two platform insta
     await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'start-execute' });
     const report = await complete(saved.id);
     assert.equal(report.results[0].score, 100);
+    const generatedBaseline = await ok(a, path + '/' + saved.id + '/report?includeBaseline=true', 200);
+    assert.deepEqual(generatedBaseline.baselineTrend.map(point => [point.experimentId, point.value]), [[saved.id, 100]]);
     assert.equal(runtime.requests.length, previousCalls + 1, JSON.stringify(runtime.requests.slice(previousCalls).map(call =>
       call.messages.map(message => ({ role: message.role, content: JSON.stringify(message.content).slice(0, 180) })))));
     const call = runtime.requests[previousCalls];
@@ -767,11 +1044,115 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(runtime.requests.length, previousCalls + 2);
   });
 
+  await t.test('executes only selected cases from a pinned dataset version', { skip: !runtime }, async () => {
+    const callsBefore = runtime.requests.length;
+    const cases = await ok(a, datasetPath, 201, { method: 'POST', key: 'selection-dataset', body: {
+      name: 'Selectable cases', cases: [
+        { id: 'excluded', input: 'Do not run this request.', expectedOutput: 'Shipped' },
+        { id: 'selected', input: 'Run the selected order request.', expectedOutput: 'Shipped' },
+      ],
+    } });
+    const plan = { ...assets, mode: 'execute_then_score', executionTarget: 'opencode',
+      dataset: { id: cases.id, revision: cases.revision, digest: cases.digest }, caseIds: ['selected'] };
+    const name = 'Run selected cases';
+    await ok(a, path, 400, { method: 'POST', key: 'unknown-execution-case', body: {
+      name, plan: { ...plan, caseIds: ['not-in-version'] },
+    } });
+    const saved = await ok(b, path, 201, { method: 'POST', key: 'selection-experiment', body: { name, plan } });
+    assert.deepEqual(saved.plan.caseIds, ['selected']);
+    await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'start-selection' });
+    const report = await complete(saved.id);
+    assert.equal(report.job.completedCases, 1);
+    assert.deepEqual(report.results.map(row => [row.caseId, row.score]), [['selected', 100]]);
+    const calls = runtime.requests.slice(callsBefore);
+    assert.equal(calls.length, 1);
+    assert.match(JSON.stringify(calls[0].messages), /Run the selected order request/);
+  });
+
+  await t.test('resumes a local OpenCode experiment after its last completed case', { skip: !runtime }, async () => {
+    const callsBefore = runtime.requests.length;
+    const firstPrompt = 'Complete the checkpointed case.';
+    const nextPrompt = 'Complete the resumed case.';
+    const hasPrompt = (call, prompt) => call.messages.some(message => message.role === 'user' && message.content === prompt);
+    const cases = await ok(a, datasetPath, 201, { method: 'POST', key: 'checkpoint-dataset', body: {
+      name: 'Checkpoint cases', cases: [
+        { id: 'first', input: firstPrompt, expectedOutput: 'Shipped' },
+        { id: 'second', input: nextPrompt, expectedOutput: 'Shipped' },
+      ],
+    } });
+    const saved = await ok(a, path, 201, { method: 'POST', key: 'checkpoint-experiment', body: {
+      name: 'Resume remaining cases', plan: { ...assets, mode: 'execute_then_score', executionTarget: 'opencode',
+        dataset: { id: cases.id, revision: cases.revision, digest: cases.digest } },
+    } });
+    const experimentPath = path + '/' + saved.id;
+    const run = await ok(a, experimentPath + '/runs', 202, { method: 'POST', key: 'start-checkpoint' });
+    for (let attempt = 0; attempt < 120 && !runtime.requests.slice(callsBefore).some(call => hasPrompt(call, nextPrompt)); attempt++) {
+      await delay(100);
+    }
+    assert.ok(runtime.requests.slice(callsBefore).some(call => hasPrompt(call, nextPrompt)));
+    const running = await ok(b, experimentPath + '/report', 200);
+    assert.equal(running.job.state, 'running');
+    assert.equal(running.job.completedCases, 1);
+    assert.deepEqual(running.results.map(row => [row.caseId, row.score]), [['first', 100]]);
+
+    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    await store.connect();
+    let expiredLease;
+    try {
+      const { rows } = await store.query(
+        "UPDATE evaluation_experiments SET lease_until=clock_timestamp()-interval '1 second' WHERE job_id=$1 AND state='running' RETURNING lease_token", [run.id]);
+      assert.equal(rows.length, 1);
+      expiredLease = rows[0].lease_token;
+    } finally { await store.end(); }
+    const { createPlatformStorage } = await import('../../packages/core/foundation/storage/platform-runtime.ts');
+    const { createExperimentRecords } = await import('../../packages/core/evaluation/adapters/experiment-records.ts');
+    const storage = createPlatformStorage({
+      databaseUrl: env.OBS_DATABASE_URL, clickhouseUrl: env.OBS_CLICKHOUSE_URL,
+      clickhouseDatabase: env.OBS_CLICKHOUSE_DATABASE, artifactDirectory: env.OBS_ARTIFACT_DIRECTORY,
+    });
+    try {
+      const records = createExperimentRecords(storage.transactional.runner, 'default');
+      const worker = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'stale-checkpoint' };
+      assert.equal(await records.checkpointCase(worker, run.id, expiredLease, 1, []), false);
+    } finally { await storage.close(); }
+    const final = await complete(saved.id);
+    assert.equal(final.job.completedCases, 2);
+    assert.deepEqual(final.results.map(row => [row.caseId, row.score]), [['first', 100], ['second', 100]]);
+    const calls = runtime.requests.slice(callsBefore);
+    assert.equal(calls.filter(call => hasPrompt(call, firstPrompt)).length, 1);
+    assert.equal(calls.filter(call => hasPrompt(call, nextPrompt)).length, 2);
+  });
+
+  await t.test('reports a failed experiment before any case completes', { skip: !runtime }, async () => {
+    const cases = await ok(a, datasetPath, 201, { method: 'POST', key: 'failed-case-dataset', body: {
+      name: 'OpenCode error', cases: [{ id: 'fails', input: 'Fail the first case.', expectedOutput: 'Shipped' }],
+    } });
+    const saved = await ok(a, path, 201, { method: 'POST', key: 'failed-case-experiment', body: {
+      name: 'Fail before the first checkpoint', plan: { ...assets, mode: 'execute_then_score', executionTarget: 'opencode',
+        dataset: { id: cases.id, revision: cases.revision, digest: cases.digest } },
+    } });
+    const experimentPath = path + '/' + saved.id;
+    await ok(a, experimentPath + '/runs', 202, { method: 'POST', key: 'start-failed-case' });
+    let report;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      report = await ok(b, experimentPath + '/report', 200);
+      if (report.job.state === 'failed') break;
+      await delay(100);
+    }
+    assert.equal(report.job.state, 'failed');
+    assert.equal(report.job.errorCode, 'AGENT_RUNTIME_FAILED');
+    assert.equal(report.job.completedCases, 0);
+    assert.deepEqual(report.results, []);
+  });
+
   await t.test('cancelling on another instance interrupts execution and prevents result publication', { skip: !runtime }, async () => {
     const previousCalls = runtime.requests.length;
     const input = 'Hold this evaluation open.';
     const pending = await ok(a, datasetPath, 201, { method: 'POST', key: 'pending-dataset', body: {
-      name: 'Pending case', cases: [{ id: 'hold', input, expectedOutput: 'Shipped' }],
+      name: 'Pending second case', cases: [
+        { id: 'finished', input: 'Score this case before cancellation.', expectedOutput: 'Shipped' },
+        { id: 'hold', input, expectedOutput: 'Shipped' },
+      ],
     } });
     const saved = await ok(b, path, 201, { method: 'POST', key: 'cancel-experiment', body: {
       name: 'Cancel during runtime', plan: { ...assets, mode: 'execute_then_score', executionTarget: 'opencode',
@@ -792,7 +1173,8 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const report = await ok(a, experimentPath + '/report', 200);
     assert.equal(report.job.state, 'cancelled');
-    assert.deepEqual(report.results, []);
+    assert.equal(report.job.completedCases, 1);
+    assert.deepEqual(report.results.map(row => [row.caseId, row.score]), [['finished', 100]]);
   });
 
   await t.test('independent jobs run a configured Agent and cancel active work across instances', { skip: !runtime }, async () => {
@@ -875,6 +1257,66 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(runtime.requests.length, before + 2, 'rescoring uses the saved output');
   });
 
+  await t.test('pushes a durable command across instances and retries delivery after disconnection', { skip: !runtime }, async t => {
+    const devicePath = base + '/clients/' + deviceId;
+    const commandsPath = devicePath + '/commands';
+    assert.equal((await request(a, commandsPath))[0], 401, 'a project token cannot claim as a device');
+    assert.equal(await openDeviceSocket(t, a, commandsPath, token).status, 401);
+    assert.equal(await openDeviceSocket(t, b, commandsPath.replace(deviceId, 'another-device'), deviceToken).status, 403);
+    const firstConnection = openDeviceSocket(t, b, commandsPath, deviceToken);
+    assert.equal(await firstConnection.status, 101);
+
+    const seed = randomUUID().replaceAll('-', '');
+    const input = { runId: 'ws-run', caseId: 'ws-case', prompt: 'A complete device task', timeoutMs: 1000,
+      traceId: seed, spanId: seed.slice(0, 16), model: 'fixture/selected' };
+    const artifactStore = createFilesystemArtifactStore(env.OBS_ARTIFACT_DIRECTORY);
+    const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'ws-system-test' };
+    const payload = await artifactStore.put(context, [Buffer.from(JSON.stringify(input))]);
+    const command = { messageId: 'ws-delivery-' + seed, correlationId: input.runId, type: 'evaluation.execute', version: '1', payload };
+    const enqueue = { method: 'POST', key: command.messageId, body: command };
+    assert.deepEqual(await ok(a, commandsPath, 202, enqueue), { id: command.messageId });
+    assert.deepEqual(await ok(b, commandsPath, 202, enqueue), { id: command.messageId });
+    const receiptPath = devicePath + '/messages/' + command.messageId;
+    assert.deepEqual(await ok(a, receiptPath, 200), { messageId: command.messageId, state: 'queued' });
+
+    const first = await pushedCommand(firstConnection.socket, 6000);
+    assert.deepEqual(first, { ...command, attempt: 1, input });
+    const disconnected = once(firstConnection.socket, 'close');
+    firstConnection.socket.terminate();
+    await disconnected;
+
+    const recovered = openDeviceSocket(t, a, commandsPath, deviceToken);
+    assert.equal(await recovered.status, 101);
+    const replay = await pushedCommand(recovered.socket, 38_000);
+    assert.deepEqual(replay, { ...first, attempt: 2 });
+
+    async function deviceWrite(origin, route, method, body) {
+      const response = await fetch(origin + route, { method,
+        headers: { Authorization: 'Bearer ' + deviceToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+      return [response.status, await response.json()];
+    }
+    const ackPath = commandsPath + '/' + command.messageId + '/ack';
+    const acknowledged = { messageId: command.messageId, attempt: replay.attempt, receivedDigest: payload.digest };
+    const [staleStatus, stale] = await deviceWrite(b, ackPath, 'PUT', { ...acknowledged, attempt: first.attempt });
+    assert.equal(staleStatus, 409);
+    assert.equal(stale.code, 'DEVICE_COMMAND_ATTEMPT_STALE');
+    const received = { messageId: command.messageId, state: 'received' };
+    assert.deepEqual(await Promise.all([deviceWrite(a, ackPath, 'PUT', acknowledged), deviceWrite(b, ackPath, 'PUT', acknowledged)]),
+      [[200, received], [200, received]]);
+    assert.deepEqual(await ok(b, receiptPath, 200), received);
+
+    const failure = { code: 'FIXTURE_TERMINAL_RESULT', message: 'A terminal fixture result.', error_id: randomUUID(),
+      request_id: randomUUID(), retryable: false };
+    const outcome = { messageId: command.messageId, attempt: replay.attempt, outcome: 'failed', error: failure };
+    const result = { messageId: command.messageId, state: 'failed', error: failure };
+    assert.deepEqual(await deviceWrite(b, devicePath + '/inbox', 'POST', outcome), [200, result]);
+    assert.deepEqual(await deviceWrite(a, devicePath + '/inbox', 'POST', outcome), [200, result]);
+    assert.deepEqual(await deviceWrite(b, ackPath, 'PUT', acknowledged), [200, result]);
+    await assert.rejects(pushedCommand(recovered.socket, 1250), { name: 'AbortError' });
+    assert.deepEqual(await ok(a, receiptPath, 200), result);
+  });
+
   await t.test('dispatches to a separate device, archives its Trace and scores the indexed output', { skip: !runtime }, async t => {
     const devicePath = base + '/clients/' + deviceId + '/commands';
     assert.equal((await request(a, devicePath))[0], 401, 'project token cannot claim device commands');
@@ -888,10 +1330,10 @@ test('experiment execution and scores are reproducible across two platform insta
     const client = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
       cwd: root,
       env: {
-        ...process.env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: 'experiments',
+        ...process.env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: 'default',
         DEVICE_CLIENT_ID: deviceId, DEVICE_CLIENT_TOKEN: deviceToken,
         DEVICE_CLIENT_STATE_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-device-st-')),
-        DEVICE_OPENCODE_BINARY: runtimeBinary, DEVICE_OPENCODE_CONFIG: runtime.configPath, DEVICE_OPENCODE_MODEL: 'fixture/test',
+        ...deviceOpenCodeEnv(runtimeBinary, runtime),
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -915,18 +1357,18 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.match(result.traceId, /^[0-9a-f]{32}$/);
     assert.equal(runtime.requests.length, requestsBefore + 1);
     const trace = await ok(a, base + '/observation/traces/' + result.traceId, 200);
-    assert.equal(trace.spans.length, 1);
-    assert.equal(trace.spans[0].attributes.output, 'Shipped');
-    assert.ok(BigInt(trace.spans[0].endTimeUnixNano) > BigInt(trace.spans[0].startTimeUnixNano));
+    const span = trace.spans.find(span => span.spanId === trace.rootSpanId);
+    assert.equal(span.attributes.output, 'Shipped');
+    assert.ok(BigInt(span.endTimeUnixNano) > BigInt(span.startTimeUnixNano));
 
     const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
     await store.connect();
     try {
       const { rows: [command] } = await store.query(`SELECT state, attempt FROM device_command_deliveries
-        WHERE project_id=$1 AND client_id=$2 AND message_id LIKE $3`, ['experiments', deviceId, result.traceId + '%']);
+        WHERE project_id=$1 AND client_id=$2 AND message_id LIKE $3`, ['default', deviceId, result.traceId + '%']);
       assert.deepEqual(command, { state: 'processed', attempt: 1 });
       const { rows: [receipt] } = await store.query(`SELECT b.receipt_id, b.state, b.principal_id FROM observation_batches b
-        JOIN observation_trace_batches t ON b.receipt_id=t.receipt_id WHERE t.project_id=$1 AND t.trace_id=$2`, ['experiments', result.traceId]);
+        JOIN observation_trace_batches t ON b.receipt_id=t.receipt_id WHERE t.project_id=$1 AND t.trace_id=$2`, ['default', result.traceId]);
       assert.equal(receipt.state, 'indexed');
       assert.equal(receipt.principal_id, 'observation-api', 'Trace belongs to the experiment owner');
       const raw = await fetch(b + base + '/observation/trace-batches/' + receipt.receipt_id + '/raw', {
@@ -941,7 +1383,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
   });
 
-  await t.test('selects a registered device and its declared model and records the choice across instances', { skip: !runtime }, async t => {
+  await t.test('pushes a registered device task through WebSocket and archives its native OpenCode Trace', { skip: !runtime }, async t => {
     const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, {
       method: 'POST', body: { platform: 'linux' },
     });
@@ -961,19 +1403,36 @@ test('experiment execution and scores are reproducible across two platform insta
     })).status, 403);
 
     const deviceSelection = { clientId, platform: chosen.platform, agent: chosen.agent, model: 'fixture/selected' };
-    const plan = { ...assets, mode: 'device_execute_then_score', executionTarget: chosen.targetKey, deviceSelection };
+    const agentVersions = base + '/evaluation/agent-versions';
+    const agentIdentity = { platform: chosen.platform, agentName: chosen.agent };
+    const version = await ok(a, agentVersions, 201, { method: 'POST', key: 'device-agent-version',
+      body: { ...agentIdentity, externalVersion: 'fixture-release', note: 'Registered tool configuration' } });
+    const agentVersion = { id: version.id, revision: version.revision, digest: version.digest };
+    const taskDataset = await ok(b, datasetPath, 201, { method: 'POST', key: 'native-device-dataset', body: {
+      name: 'Read evidence through a local subagent',
+      cases: [{ id: 'local-evidence', input: nativeDevicePrompt, expectedOutput: nativeDeviceAnswer }],
+    } });
+    const plan = { ...assets, dataset: { id: taskDataset.id, revision: taskDataset.revision, digest: taskDataset.digest },
+      mode: 'device_execute_then_score', executionTarget: chosen.targetKey, deviceSelection, agentVersion };
     const draft = { name: 'Selected device experiment', plan };
     await ok(b, path, 400, { method: 'POST', key: 'unlisted-device-model',
       body: { ...draft, plan: { ...plan, deviceSelection: { ...deviceSelection, model: 'fixture/test' } } } });
+    const rejectedVersion = await ok(b, path, 400, { method: 'POST', key: 'unknown-device-version',
+      body: { ...draft, plan: { ...plan, agentVersion: { ...agentVersion, digest: 'sha256:' + 'f'.repeat(64) } } } });
+    assert.equal(rejectedVersion.code, 'EXPERIMENT_AGENT_VERSION_UNAVAILABLE');
     const saved = await ok(b, path, 201, { method: 'POST', key: 'selected-device', body: draft });
     assert.deepEqual(saved.plan.deviceSelection, deviceSelection);
+    assert.deepEqual(saved.plan.agentVersion, agentVersion);
+    await ok(b, agentVersions, 201, { method: 'POST', key: 'device-agent-version-2',
+      body: { ...agentIdentity, note: 'A later version must not change the saved plan' } });
     const run = await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'selected-device-start' });
 
+    const proxy = await deviceWebSocketProxy(t, b, devicePath);
     const client = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
-      cwd: root, env: { ...process.env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: 'experiments',
+      cwd: root, env: { ...process.env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: 'default',
         DEVICE_CLIENT_ID: clientId, DEVICE_CLIENT_TOKEN: deviceCredential,
         DEVICE_CLIENT_STATE_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-registered-device-st-')),
-        DEVICE_OPENCODE_BINARY: runtimeBinary, DEVICE_OPENCODE_CONFIG: runtime.configPath, DEVICE_OPENCODE_MODEL: 'fixture/test',
+        ...deviceOpenCodeEnv(runtimeBinary, runtime),
       }, stdio: ['ignore', 'ignore', 'pipe'],
     });
     let deviceLog = '';
@@ -984,14 +1443,39 @@ test('experiment execution and scores are reproducible across two platform insta
     const report = await complete(saved.id).catch(error => {
       throw new Error('Selected device experiment failed; device log: ' + deviceLog, { cause: error });
     });
+    assert.equal(proxy.counts.polls, 0);
+    assert.ok(proxy.counts.upgrades > 0, 'the actual executor received its command through WebSocket');
+    await waitForDeviceReady(proxy, 2);
+    const beforeReplay = { ...proxy.counts };
+    const modelCalls = runtime.requests.length;
+    proxy.replayCommand();
+    await waitForDeviceReady(proxy, beforeReplay.ready + 1);
+    assert.equal(proxy.counts.acks, beforeReplay.acks + 1, 'duplicate delivery is acknowledged against the terminal receipt');
+    assert.equal(proxy.counts.results, beforeReplay.results, 'the completed result is not submitted again');
+    assert.equal(runtime.requests.length, modelCalls, 'duplicate delivery does not run the model or tools again');
     assert.equal(report.job.id, run.id);
     assert.deepEqual(report.experiment.plan.deviceSelection, deviceSelection);
+    assert.deepEqual(report.experiment.plan.agentVersion, agentVersion);
     const [result] = report.results;
     assert.equal(result.score, 100);
+    assert.equal(result.caseId, 'local-evidence');
     assert.equal(runtime.requests[previous].model, 'selected');
     const trace = await ok(a, base + '/observation/traces/' + result.traceId, 200);
-    assert.equal(trace.spans[0].attributes['device.id'], clientId);
-    assert.equal(trace.spans[0].attributes['gen_ai.request.model'], 'fixture/selected');
+    assert.equal(trace.traceId, result.traceId);
+    assert.deepEqual(runtime.nativeStages, ['parent-task', 'child-read', 'child-answer', 'parent-answer']);
+    const span = trace.spans.find(span => span.spanId === trace.rootSpanId);
+    assert.equal(span.attributes['device.id'], clientId);
+    assert.equal(span.attributes['gen_ai.request.model'], 'fixture/selected');
+    const subagent = trace.spans.find(span => span.attributes.subagentSessionId &&
+      span.attributes['gen_ai.operation.name'] === 'invoke_agent');
+    assert.equal(subagent?.attributes['agent.name'], 'explore');
+    const byId = new Map(trace.spans.map(span => [span.spanId, span]));
+    const delegation = byId.get(subagent.parentSpanId);
+    assert.ok(['task', 'subagent'].includes(delegation?.attributes['gen_ai.tool.name']));
+    assert.equal(byId.get(delegation.parentSpanId)?.parentSpanId, trace.rootSpanId);
+    const read = trace.spans.find(span => span.attributes['gen_ai.tool.name'] === 'read');
+    assert.equal(byId.get(read?.parentSpanId)?.parentSpanId, subagent.spanId, 'the read tool call belongs to the subagent');
+    assert.match(JSON.stringify(read.attributes), /local-device-evidence\.txt/);
   });
 
   await t.test('runs Workbench recorded evaluation and scores newly indexed Watch Mode traces across instances', async () => {
@@ -1128,7 +1612,9 @@ test('experiment execution and scores are reproducible across two platform insta
         const score = await ok(b, generatedPath + '/report', 200);
         if (score.experiment.state === 'completed') {
           assert.equal(score.results[0].score, 100);
-          assert.ok(runtime.requests.some(request => request.messages.some(message => message.content.includes(skillContent.split('\n').at(-1)))));
+          const instruction = skillContent.split('\n').at(-1);
+          assert.ok(runtime.requests.some(request => request.messages.some(message =>
+            typeof message.content === 'string' && message.content.includes(instruction))));
           return;
         }
         await delay(140);

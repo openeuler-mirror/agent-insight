@@ -1,7 +1,8 @@
 import type { WorkspaceContext } from '../foundation/common/context/call-context';
 import type { ArtifactRef } from '../foundation/common/shared-interfaces/artifact-ref';
-import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from './evaluation-service';
+import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult } from './evaluation-service';
 import type { AgentRuntimeOutput } from '../foundation/agent-runtime';
+import type { BenchmarkExperiment } from './benchmark-service';
 
 export interface CaseTraceSelection {
   readonly caseId: string;
@@ -10,9 +11,21 @@ export interface CaseTraceSelection {
   readonly spanId: string;
 }
 
+export interface ScoreExperimentCase extends CaseTraceSelection {
+  readonly referenceOutput?: string;
+  readonly comparisonSide?: 'a' | 'b';
+  readonly comparisonCaseId?: string;
+  readonly contextSource?: { readonly dataset: EvaluationAsset; readonly caseId: string };
+}
+
 interface PlanAssets {
-  readonly dataset: EvaluationAsset;
   readonly evaluators: readonly EvaluatorRef[];
+}
+
+interface ExecutionPlanAssets {
+  readonly dataset: EvaluationAsset;
+  readonly executionTarget: string;
+  readonly caseIds?: readonly string[];
 }
 
 export interface ExperimentDeviceSelection {
@@ -42,10 +55,31 @@ export interface ExperimentDeviceAgent {
   readonly targets: readonly ExperimentDeviceTarget[];
 }
 
+export interface ExperimentModelComparison {
+  readonly agentName: string;
+  readonly modelA: string;
+  readonly modelB: string;
+}
+
+export interface ExperimentModelPair {
+  readonly id: string;
+  readonly input: string;
+  readonly status: 'paired' | 'unpaired' | 'incomparable';
+  readonly reason?: 'skill' | 'skill_version' | 'output';
+  readonly traceA?: string;
+  readonly traceB?: string;
+  readonly caseA?: string;
+  readonly caseB?: string;
+}
+
 export type ExperimentPlan = PlanAssets & (
-  | { readonly mode: 'score_only'; readonly evidence: readonly CaseTraceSelection[] }
-  | { readonly mode: 'execute_then_score'; readonly executionTarget: string }
-  | { readonly mode: 'device_execute_then_score'; readonly executionTarget: string; readonly deviceSelection: ExperimentDeviceSelection }
+  | { readonly mode: 'score_only'; readonly dataset?: EvaluationAsset; readonly evidence: readonly ScoreExperimentCase[];
+      readonly watch?: { readonly agentName: string };
+      readonly comparison?: ExperimentModelComparison;
+      readonly comparisonPairs?: readonly ExperimentModelPair[] }
+  | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
+  | (ExecutionPlanAssets & { readonly mode: 'device_execute_then_score';
+      readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset })
 );
 
 export interface ExperimentDraft {
@@ -53,13 +87,14 @@ export interface ExperimentDraft {
   readonly plan: ExperimentPlan;
 }
 
-export interface ExperimentCase {
+export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 'skillTrigger' | 'faultInjectionType'> {
   readonly id: string;
   readonly input: string;
   readonly reference: string;
   readonly output?: EvaluationValue;
   readonly artifact?: ArtifactRef;
   readonly traceId?: string;
+  readonly caseContext?: EvaluationCaseContext;
 }
 
 export type FrozenExperimentPlan = ExperimentPlan & {
@@ -83,10 +118,32 @@ export interface ExperimentExecutor {
   }): Promise<AgentRuntimeOutput>;
 }
 
+export interface ExperimentListSummary {
+  readonly caseCount: number;
+  readonly overallScore: number | null;
+  readonly partial: boolean;
+  readonly agentName?: string;
+  readonly watchMode?: boolean;
+}
+
 export interface Experiment extends ExperimentDraft {
   readonly id: string;
   readonly createdAt: string;
   readonly state: ExperimentState;
+  readonly listSummary?: ExperimentListSummary;
+}
+
+export interface ExperimentBaselinePoint {
+  readonly experimentId: string;
+  readonly name: string;
+  readonly agentName?: string;
+  readonly agentVersion?: string;
+  readonly model?: string;
+  readonly createdAt: string;
+  readonly value: number;
+  readonly scoredCases: number;
+  readonly totalCases: number;
+  readonly isCurrent: boolean;
 }
 
 export interface ExperimentReport {
@@ -99,15 +156,30 @@ export interface ExperimentReport {
     readonly errorId?: string;
     readonly errorCode?: string;
   };
-  readonly results: readonly CaseResult[];
+  readonly results: readonly (CaseResult & { readonly humanScore?: number })[];
+  readonly baselineTrend?: readonly ExperimentBaselinePoint[];
+}
+
+export interface ExperimentListQuery {
+  readonly offset: number;
+  readonly limit: number;
+}
+
+export interface ExperimentListResult {
+  readonly items: readonly (Experiment | BenchmarkExperiment)[];
+  readonly total?: number;
+}
+
+export interface ExperimentCatalogService {
+  listExperiments(context: WorkspaceContext, query?: ExperimentListQuery): Promise<ExperimentListResult>;
 }
 
 export interface ExperimentService {
-  list(context: WorkspaceContext): Promise<readonly Experiment[]>;
+  list(context: WorkspaceContext, ids?: readonly string[]): Promise<readonly Experiment[]>;
   create(context: WorkspaceContext, input: ExperimentDraft, key: string): Promise<Experiment>;
   start(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
   copyAndStart(context: WorkspaceContext, id: string, key: string): Promise<{ id: string; runId: string }>;
-  report(context: WorkspaceContext, id: string): Promise<ExperimentReport>;
+  report(context: WorkspaceContext, id: string, options?: { readonly includeBaseline?: boolean }): Promise<ExperimentReport>;
   rename(context: WorkspaceContext, id: string, name: string): Promise<Experiment>;
   cancel(context: WorkspaceContext, id: string): Promise<ExperimentReport>;
   listExecutionTargets(): readonly { key: string; version: string }[];

@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { normalizeCodexCollectorTrace, reconcileCodexCollectorSpan } from '../adapters/codex-otlp';
+import { normalizeDifyOtlpAttributes } from '../adapters/dify-otlp';
+import { normalizeAcTrailOtlpAttributes } from '../adapters/actrail-otlp';
+import { declaredOtlpFramework, normalizeCollectorOtlpAttributes } from '../adapters/collector-otlp-attributes';
 import type { ObservationSpan, ObservationValue, TraceImportResult } from '../trace-service';
 import { normalizedTraceBundleVersion, traceBundleFormat } from './trace-bundle';
 
@@ -60,6 +64,14 @@ function anyValue(input: unknown, depth: number): ObservationValue {
   return null;
 }
 
+export function decodeOtlpAttributes(input: unknown) {
+  return attributes(input);
+}
+
+export function decodeOtlpValue(input: unknown) {
+  return anyValue(input, 0);
+}
+
 function parseSpan(span: RecordValue, name: string, spanAttributes: Readonly<Record<string, ObservationValue>>): ObservationSpan {
   const start = nanos(span.startTimeUnixNano);
   const end = span.endTimeUnixNano === undefined ? undefined : nanos(span.endTimeUnixNano);
@@ -71,26 +83,43 @@ function parseSpan(span: RecordValue, name: string, spanAttributes: Readonly<Rec
     startTimeUnixNano: start, endTimeUnixNano: end, attributes: spanAttributes };
 }
 
-export function parseOtlp(input: unknown): ObservationSpan[] {
-  const spans = list(object(input).resourceSpans).flatMap(resource => {
+export function parseOtlp(input: unknown, allowEmpty = false): ObservationSpan[] {
+  const spans = list(object(input).resourceSpans ?? []).flatMap(resource => {
     const value = object(resource);
     const attributesFromResource = value.resource ? attributes(object(value.resource).attributes) : {};
+    const resourceFramework = declaredOtlpFramework(attributesFromResource);
     const metadata = selectedAttributes(attributesFromResource, ['service.name', 'agent_insight.framework', 'agent.framework', 'deployment.environment.name']);
-    return list(value.scopeSpans ?? []).flatMap(scope => list(object(scope).spans ?? []).map(raw => {
-      const span = object(raw);
-      const values: Record<string, ObservationValue> = { 'agent_insight.source': 'otlp', ...metadata, ...attributes(span.attributes) };
-      const code = span.status == null ? undefined : object(span.status).code;
-      if (code === 2 || code === 'STATUS_CODE_ERROR' || code === 'ERROR') values['otel.status_code'] = 'ERROR';
-      return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, string(span.name), values);
-    }));
+    return list(value.scopeSpans ?? []).flatMap(rawScope => {
+      const scope = object(rawScope);
+      const scopeName = scope.scope ? object(scope.scope).name : undefined;
+      return list(scope.spans ?? []).map(raw => {
+        const span = object(raw);
+        const name = string(span.name);
+        const reported = attributes(span.attributes);
+        const values: Record<string, ObservationValue> = { 'agent_insight.source': 'otlp', ...metadata, ...reported };
+        const framework = declaredOtlpFramework(reported) ?? resourceFramework;
+        normalizeCollectorOtlpAttributes(name, framework, attributesFromResource, reported, values);
+        normalizeDifyOtlpAttributes(name, framework, values);
+        normalizeAcTrailOtlpAttributes(scopeName, span.traceId, attributesFromResource, values);
+        const code = span.status == null ? undefined : object(span.status).code;
+        if (code === 2 || code === 'STATUS_CODE_ERROR' || code === 'ERROR') values['otel.status_code'] = 'ERROR';
+        return parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, name, values);
+      });
+    });
   });
-  if (!spans.length) throw new TypeError('Packet contains no spans');
+  if (!allowEmpty && !spans.length) throw new TypeError('Packet contains no spans');
+  return normalizeCodexCollectorTrace(deduplicateSpans(spans, reconcileCodexCollectorSpan));
+}
+
+function deduplicateSpans(spans: readonly ObservationSpan[],
+  reconcile?: (left: ObservationSpan, right: ObservationSpan) => ObservationSpan | undefined): ObservationSpan[] {
   const uniqueSpans = new Map<string, ObservationSpan>();
   for (const span of spans) {
     const key = span.traceId + span.spanId;
     const existing = uniqueSpans.get(key);
-    if (existing && !isDeepStrictEqual(existing, span)) throw new TypeError('Conflicting copies of the same span');
-    uniqueSpans.set(key, span);
+    const selected = existing && !isDeepStrictEqual(existing, span) ? reconcile?.(existing, span) : span;
+    if (!selected) throw new TypeError('Conflicting copies of the same span');
+    uniqueSpans.set(key, selected);
   }
   return [...uniqueSpans.values()];
 }
@@ -99,16 +128,52 @@ function idFor(seed: string, key: string, digits: number): string {
   return createHash('sha256').update(JSON.stringify([seed, key])).digest('hex').slice(0, digits);
 }
 
-function normalizedValue(input: unknown, depth: number): ObservationValue {
+function normalizedValue(input: unknown, depth: number, validateKey?: (key: string) => string): ObservationValue {
   if (depth > 32) throw new TypeError('Attribute nesting too deep');
   if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
   if (typeof input === 'number' && Number.isFinite(input)) return input;
-  if (Array.isArray(input)) return input.map(item => normalizedValue(item, depth + 1));
-  return normalizedAttributes(input, depth);
+  if (Array.isArray(input)) return input.map(item => normalizedValue(item, depth + 1, validateKey));
+  return normalizedAttributes(input, depth, validateKey);
 }
 
-function normalizedAttributes(input: unknown, depth = 0): Record<string, ObservationValue> {
-  return Object.fromEntries(Object.entries(object(input)).map(([key, value]) => [key, normalizedValue(value, depth + 1)]));
+function normalizedAttributes(input: unknown, depth = 0, validateKey?: (key: string) => string): Record<string, ObservationValue> {
+  return Object.fromEntries(Object.entries(object(input)).map(([key, value]) =>
+    [validateKey ? validateKey(key) : key, normalizedValue(value, depth + 1, validateKey)]));
+}
+
+export function parseNormalizedSpans(input: readonly ObservationSpan[]): ObservationSpan[] {
+  if (!input.length) throw new TypeError('Packet contains no spans');
+  return deduplicateSpans(input.map(raw => {
+    const span = object(raw);
+    const values = normalizedAttributes(span.attributes, 0, string);
+    if (!Object.hasOwn(values, 'agent_insight.source')) values['agent_insight.source'] = 'otlp';
+    return parseSpan(span, string(span.name), values);
+  }));
+}
+
+export function canonicalObservationJson(data: unknown): string {
+  return JSON.stringify(data, (_, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    : value);
+}
+
+function encodeValue(value: ObservationValue): unknown {
+  if (value === null) return {};
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'number') return { doubleValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
+  return { kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: encodeValue(item) })) } };
+}
+
+export function serializeOtlpSpans(input: readonly ObservationSpan[]): Uint8Array {
+  const spans = input.map(span => ({
+    ...span,
+    attributes: Object.entries(span.attributes).flatMap(([key, value]) => key === 'agent_insight.source' && value === 'otlp'
+      ? [] : [{ key, value: encodeValue(value) }]),
+  }));
+  // 保留已上线的归档字节与幂等键，旧实例可继续处理未完成批次。
+  return Buffer.from(canonicalObservationJson({ resourceSpans: [{ scopeSpans: [{ spans }] }] }));
 }
 
 function selectedAttributes(input: RecordValue, keys: readonly string[]) {

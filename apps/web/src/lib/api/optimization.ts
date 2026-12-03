@@ -144,11 +144,13 @@ export function createOptimizationClient(transport: typeof fetch = fetch) {
         `${base(projectId)}/skill-library/${encodeURIComponent(name)}/optimization-points?${query}`, { signal },
       );
     },
-    proposeCandidate(projectId: string, diagnosisId: string, skill: SkillRevision, key: string) {
+    proposeCandidate(projectId: string, diagnosisId: string, skill: SkillRevision, key: string,
+      selection?: { findings: number[]; constraints?: string }, signal?: AbortSignal) {
       return request<{ id: string }>(base(projectId) + '/candidates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-        body: JSON.stringify({ diagnosisId, skill }),
+        body: JSON.stringify({ diagnosisId, skill, ...(selection && { selection }) }),
+        signal,
       });
     },
   };

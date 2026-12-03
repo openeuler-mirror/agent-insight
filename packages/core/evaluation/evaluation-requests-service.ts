@@ -9,8 +9,14 @@ export interface TraceSource {
   readonly revision?: string;
 }
 
+export interface TraceBackflowSource extends TraceSource {
+  readonly spanId?: string;
+}
+
+export type ResolvedTraceBackflowSource = TraceBackflowSource & { readonly revision: string };
+
 export interface TraceCaseDraft {
-  readonly source: Required<TraceSource>;
+  readonly source: ResolvedTraceBackflowSource;
   readonly values: { readonly input: DatasetValue; readonly output: DatasetValue; readonly trace: DatasetValue };
   readonly warnings: readonly string[];
 }
@@ -21,7 +27,7 @@ export type DatasetBackflowTarget =
 
 export interface DatasetBackflowRequest {
   readonly target: DatasetBackflowTarget;
-  readonly cases: readonly { readonly source: Required<TraceSource>; readonly values: Readonly<Record<string, DatasetValue>> }[];
+  readonly cases: readonly { readonly source: ResolvedTraceBackflowSource; readonly values: Readonly<Record<string, DatasetValue>> }[];
   readonly fieldMappings: readonly { readonly key: string; readonly source: 'input' | 'output' | 'trace' | 'none' }[];
 }
 
@@ -59,7 +65,7 @@ export interface EvaluationJobStatus {
 }
 
 export type EvaluationJobResult = { readonly caseId: string; readonly evaluator: SchedulerEvaluator } & (
-  | { readonly score: number; readonly minimum: number; readonly maximum: number }
+  | { readonly score: number; readonly minimum: number; readonly maximum: number; readonly evidence?: Readonly<Record<string, unknown>> }
   | { readonly error: ApiError }
 );
 
@@ -74,7 +80,7 @@ export interface EvaluationPageQuery {
 }
 
 export interface EvaluationRequestService extends OwnedEvaluationStopService {
-  prepareTraceDraft(context: WorkspaceContext, source: TraceSource): Promise<TraceCaseDraft>;
+  prepareTraceDraft(context: WorkspaceContext, source: TraceBackflowSource): Promise<TraceCaseDraft>;
   saveBackflow(context: WorkspaceContext, input: DatasetBackflowRequest, key: string): Promise<DatasetBackflowReceipt>;
   importScores(context: WorkspaceContext, scores: Readonly<Record<string, number>>, key: string): Promise<{ readonly count: number }>;
   submit(context: WorkspaceContext, input: EvaluationJobSpec, key: string): Promise<{ readonly id: string }>;

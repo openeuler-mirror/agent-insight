@@ -140,8 +140,8 @@
           "观测"
         ],
         "operationId": "IngestOtlpTraces",
-        "summary": "采集器向指定项目上报一批 Span",
-        "description": "按 OTLP ExportTraceServiceRequest 解码，按凭据校验项目写权限。响应使用平台接收结果。",
+        "summary": "向指定项目提交 Trace 批次",
+        "description": "接收 OTLP JSON 或 Protobuf，支持 gzip 和未压缩内容。原始批次和回执保存后返回 HTTP 202，可根据回执查询异步索引进度。标准 OTLP/HTTP 导出器使用 /v1/projects/{projectId}/observation/otlp/v1/traces，成功时返回 HTTP 200。",
         "parameters": [
           {
             "name": "projectId",
@@ -149,20 +149,25 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 512
             }
           }
         ],
         "security": [
           {
-            "ingestKey": []
+            "bearer": []
           },
           {
-            "sourceBasic": []
-          },
-          {
-            "sourcePublicKey": [],
-            "sourceSecretKey": []
+            "projectSession": []
           }
         ],
         "requestBody": {
@@ -170,20 +175,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "description": "OTLP JSON 编码的 ExportTraceServiceRequest",
-                "properties": {
-                  "resourceSpans": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "description": "OTLP ResourceSpans"
-                    }
-                  }
-                }
+                "type": "object"
               }
             },
             "application/x-protobuf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/protobuf": {
               "schema": {
                 "type": "string",
                 "format": "binary"
@@ -192,61 +193,81 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "接收结果。按来源返回附加统计。",
+          "202": {
+            "description": "原始批次和回执已保存。索引进度可按回执查询。",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "accepted"
-                      ]
-                    },
-                    "received": {
-                      "type": "integer"
-                    },
-                    "sessions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "persisted": {
-                      "type": "integer"
-                    },
-                    "deduplicated": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "status",
-                    "received",
-                    "sessions"
-                  ]
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/Receipt"
                 }
               }
             }
           },
           "400": {
-            "description": "上报内容无法解码"
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "凭据无效"
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "403": {
-            "description": "调用方无权向指定项目上报"
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "413": {
-            "description": "超过接收限制。部分接收时返回 status=partial 和 rejected。"
+            "description": "请求体或解压内容超过大小限制。"
           },
           "415": {
-            "description": "不支持请求的编码"
+            "description": "不支持请求媒体类型或压缩方式。"
           },
-          "500": {
-            "description": "平台处理失败"
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "其他错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -3768,7 +3789,6 @@
           "GET /api/ingest/setup/auto",
           "GET /api/ingest/setup/codex",
           "GET /api/ingest/setup/deepseek-harness",
-          "GET /api/ingest/setup/goal-plus",
           "GET /api/ingest/setup/mcts-xgovernor",
           "GET /api/ingest/setup/pi-agent",
           "GET /api/ingest/setup/ras-client"
@@ -3785,7 +3805,6 @@
           "GET /api/ingest/setup/auto": "installerKey=auto；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/codex": "installerKey=codex；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/deepseek-harness": "installerKey=deepseek-harness；原查询、平台选择、媒体类型按该变体转换",
-          "GET /api/ingest/setup/goal-plus": "installerKey=goal-plus；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/mcts-xgovernor": "installerKey=mcts-xgovernor；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/pi-agent": "installerKey=pi-agent；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/ras-client": "installerKey=ras-client；原查询、平台选择、媒体类型按该变体转换"
@@ -3887,7 +3906,6 @@
           "GET /api/ingest/setup/codex/assets/[asset]",
           "GET /api/ingest/setup/deepseek-harness/assets/[asset]",
           "GET /api/ingest/setup/example-messages",
-          "GET /api/ingest/setup/goal-plus/assets/[asset]",
           "GET /api/ingest/setup/hermes-plugin",
           "GET /api/ingest/setup/jiuwen-extension",
           "GET /api/ingest/setup/llamaindex-collector",
@@ -3921,7 +3939,6 @@
           "GET /api/ingest/setup/codex/assets/[asset]": "assetKey=codex.assets; file 取原路径变量；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/deepseek-harness/assets/[asset]": "assetKey=deepseek-harness.assets; file 取原路径变量；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/example-messages": "assetKey=example-messages；原查询、平台选择、媒体类型按该变体转换",
-          "GET /api/ingest/setup/goal-plus/assets/[asset]": "assetKey=goal-plus.assets; file 取原路径变量；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/hermes-plugin": "assetKey=hermes-plugin；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/jiuwen-extension": "assetKey=jiuwen-extension；原查询、平台选择、媒体类型按该变体转换",
           "GET /api/ingest/setup/llamaindex-collector": "assetKey=llamaindex-collector；原查询、平台选择、媒体类型按该变体转换",
@@ -4068,6 +4085,11 @@
         "type": "apiKey",
         "in": "header",
         "name": "x-langfuse-secret-key"
+      },
+      "projectSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "obs_session"
       }
     },
     "schemas": {
@@ -4864,6 +4886,11 @@
           },
           "evidence": {
             "$ref": "#/components/schemas/Evidence"
+          },
+          "referenceOutput": {
+            "type": "string",
+            "maxLength": 200000,
+            "description": "本次实验评分使用的预期输出。省略时使用固定评测集版本的原预期输出。空字符串表示本次实验无预期输出。"
           }
         }
       },

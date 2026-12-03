@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { PageHeader } from '@/components/shell/PageContainer';
 import { UsageOverview } from './UsageOverview';
 import { createUsageClient, type UsageAccessResponse } from '@/lib/api/usage';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
@@ -26,8 +25,7 @@ export function UsageAccessGate() {
   }, []);
 
   if (access?.enabled && access.isAdmin) return <UsageOverview />;
-  return <>
-    <PageHeader title={translate('usage.usage-access-gate.usage-analytics')} />
+  return <div className="p-8">
     {error !== undefined
       ? <div role="alert" className="space-y-2 text-sm text-error">
         {error instanceof ApiRequestError && error.details.code === 'ROUTE_NOT_FOUND' && <p>{translate('usage.usage-access-gate.the-usage-analytics-api-is-unavailable')}</p>}
@@ -37,5 +35,5 @@ export function UsageAccessGate() {
       : !access
         ? <p role="status" className="text-sm text-foreground-muted">{translate('usage.usage-access-gate.checking-usage-analytics-access')}</p>
         : <p className="text-sm text-foreground-muted">{access.enabled ? translate('usage.usage-access-gate.only-platform-administrators-can-view-usage-analytics') : translate('usage.usage-access-gate.usage-statistics-have-not-yet-been-enabled')}</p>}
-  </>;
+  </div>;
 }

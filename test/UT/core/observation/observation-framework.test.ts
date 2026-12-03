@@ -28,8 +28,7 @@ test('framework interactions form a parented OTLP Trace with stable retries and 
   assert.equal(root.traceId, left.upload_id);
   assert.equal(spans.length, 2);
   assert.ok(spans.every(span => span.parentSpanId === root.spanId));
-  await assert.rejects(mock.completeOpenCodeSession({ ...context, principalId: 'other' }, input.taskId));
-  assert.equal((await mock.completeOpenCodeSession(context, input.taskId)).success, true);
+  assert.equal((await mock.uploadInteractions(context, { ...input, completed: true })).in_progress, false);
   assert.equal((await mock.uploadInteractions(context, input)).in_progress, false);
 });
 
@@ -38,14 +37,14 @@ test('OTLP log summary deduplicates session names and counts supported metrics',
   const attributes = [
     { key: 'service.name', value: { stringValue: 'collector' } }, { key: 'session.id', value: { stringValue: 'sample-session' } },
   ];
-  const logs = parseObservedLogs({ resourceLogs: [{ resource: { attributes }, scopeLogs: [{ logRecords: [{ body: { stringValue: 'Event' } }, {}] }] }] });
-  const logReceipt = await app.recordLogs(context, logs);
+  const logs = { resourceLogs: [{ resource: { attributes }, scopeLogs: [{ logRecords: [{ body: { stringValue: 'Event' } }, {}] }] }] };
+  const logReceipt = await app.recordLogs(context, parseObservedLogs(logs), logs);
   assert.equal(logReceipt.received, 2);
   assert.deepEqual(logReceipt.frameworks.collector.sessions, ['sample-session']);
-  const metrics = parseObservedMetrics({ resourceMetrics: [{ scopeMetrics: [{ metrics: [
+  const metrics = { resourceMetrics: [{ scopeMetrics: [{ metrics: [
     { name: 'vllm:running', gauge: { dataPoints: [{ asInt: '3' }] } },
     { name: 'vllm:tokens', sum: { dataPoints: [{ asInt: '7' }] } },
-  ] }] }] });
-  assert.deepEqual((await app.recordMetrics(context, metrics)).metrics, { gauges: 1, counters: 1, histograms: 0 });
+  ] }] }] };
+  assert.deepEqual((await app.recordMetrics(context, parseObservedMetrics(metrics), metrics)).metrics, { gauges: 1, counters: 1, histograms: 0 });
   assert.throws(() => parseObservedMetrics({ resourceMetrics: [{ scopeMetrics: [{ metrics: [{}] }] }] }));
 });

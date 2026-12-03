@@ -89,7 +89,11 @@
                 "90",
                 "all"
               ],
-              "default": "7"
+              "404": {
+            "description": "用量统计未启用（USAGE_DISABLED）。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+          },
+          "default": "7"
             }
           }
         ],
@@ -164,7 +168,11 @@
                 "90",
                 "all"
               ],
-              "default": "7"
+              "404": {
+            "description": "用量统计未启用（USAGE_DISABLED）。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+          },
+          "default": "7"
             }
           },
           {

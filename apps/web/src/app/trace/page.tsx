@@ -1,33 +1,19 @@
-import { getServerI18n } from '@/i18n/server';
-import Link from 'next/link';
+import { getDeploymentProjectId } from '@/lib/server/deployment-project';
 import { TraceSearch } from '@/components/observation/TraceSearch';
-import { TraceWorkspace } from '@/components/observation/TraceWorkspace';
-import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
-import { WorkspaceNavigation } from '@/components/shell/WorkspaceNavigation';
-import { traceFilterKeys, type TraceFilters } from '@/lib/api/trace-operations';
+import { TraceLegacyLink } from '@/components/observation/TraceLegacyLink';
 
 export const dynamic = 'force-dynamic';
 
-export default async function TracePage({
-  searchParams,
-}: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const { t } = await getServerI18n();
-  const inputs = await searchParams;
-  const projectId = process.env.OBS_PROJECT_ID ?? 'acceptance';
-  if (inputs.view !== 'search') return <TraceWorkspace projectId={projectId} />;
-
-  const filters: TraceFilters = {};
-  for (const key of traceFilterKeys) {
-    const value = inputs[key];
-    if (typeof value === 'string') filters[key] = value;
+export default async function TracePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first !== undefined) query.set(key, first);
   }
-  return <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-    <WorkspaceNavigation active="/trace" projectId={projectId} />
-    <main className="min-w-0 flex-1">
-      <PageContainer>
-        <PageHeader title={t('web.pages.filterRuns')} actions={<Link href="/version-management" className="text-sm text-primary hover:underline">{t('web.pages.manageTags')}</Link>} />
-        <TraceSearch key={JSON.stringify(filters)} projectId={projectId} filters={filters} />
-      </PageContainer>
-    </main>
-  </div>;
+  const projectId = getDeploymentProjectId();
+  const legacyLink = query.get('executionId')?.trim() || query.get('taskId')?.trim();
+  return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {legacyLink ? <TraceLegacyLink projectId={projectId} queryString={query.toString()} /> : <TraceSearch projectId={projectId} />}
+  </main>;
 }

@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun } from '@/lib/api/case-diagnosis';
+import { createCaseDiagnosisApi, type CaseDiagnosisPreview } from '@/lib/api/case-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/api/observation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -11,13 +12,14 @@ import type { Translate } from '@/i18n/messages';
 const api = createCaseDiagnosisApi();
 const statuses = (t: Translate) => ({ queued: t('evaluation.experimentCaseDiagnosis.queued'), running: t('evaluation.experimentCaseDiagnosis.running'), completed: t('evaluation.experimentCaseDiagnosis.completed'), failed: t('evaluation.experimentCaseDiagnosis.failed'), cancelled: t('evaluation.experimentCaseDiagnosis.canceled') });
 
-export function ExperimentCaseDiagnosis({ projectId, id, caseId }: {
+export function ExperimentCaseDiagnosis({ projectId, id, caseId, open }: {
   projectId: string;
   id: string;
   caseId: string;
+  open: boolean;
 }) {
   const { t, localeTag } = useI18n();
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
   const [history, setHistory] = useState<Awaited<ReturnType<typeof api.list>>>();
   const [selected, setSelected] = useState<string[]>([]);
   const [preview, setPreview] = useState<(CaseDiagnosisPreview & { key: string })>();
@@ -55,10 +57,11 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId }: {
         const data = await api.preview(projectId, id, caseId, selected, controller.signal);
         if (!controller.signal.aborted) setPreview({ ...data, key: crypto.randomUUID() });
       } else if (preview) {
-        await api.start(projectId, id, caseId, selected, preview.inputHash, preview.key, controller.signal);
+        const { id: runId } = await api.start(projectId, id, caseId, selected, preview.inputHash, preview.key, controller.signal);
         if (!controller.signal.aborted) {
           setPreview(undefined);
           setRefresh(value => value + 1);
+          router.push('/diagnosis-runs/' + encodeURIComponent(runId));
         }
       }
     } catch (failure) {
@@ -72,13 +75,19 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId }: {
     }
   }
 
-  return <section className="space-y-3 rounded-md border border-border p-4 text-sm">
-    <Button type="button" size="sm" variant="outline" disabled={busy} aria-expanded={open} onClick={() => setOpen(value => !value)}>{t('evaluation.experimentCaseDiagnosis.caseDiagnosis')}</Button>
-    {open && <>
+  if (!open) return null;
+  return <section id="experiment-case-diagnosis" aria-labelledby="experiment-case-diagnosis-title"
+    className="mb-3.5 min-w-0 overflow-hidden rounded-[10px] border border-card-border bg-card text-xs">
+    <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-[11px]">
+      <h2 id="experiment-case-diagnosis-title" className="flex-1 text-[12.5px] font-semibold">{t('evaluation.experimentCaseDiagnosis.caseDiagnosis')}</h2>
+      <Button variant="outline" type="button" size="sm" onClick={() => setRefresh(value => value + 1)} disabled={busy}
+        className="h-7 text-[11px]">{t('evaluation.experimentCaseDiagnosis.refresh')}</Button>
+    </div>
+    <div className="space-y-2.5 px-4 py-3">
       {(readError || actionError) && <p className="break-words text-error" role="alert">{readError || actionError}</p>}
       {!history && !readError && <p role="status">{t('evaluation.experimentCaseDiagnosis.loadingDiagnosisHistory')}</p>}
-      {history && <div className="space-y-2">
-        <p className="font-medium">{t('evaluation.experimentCaseDiagnosis.recentDiagnoses')} <Button variant="outline" type="button" size="sm" onClick={() => setRefresh(value => value + 1)}>{t('evaluation.experimentCaseDiagnosis.refresh')}</Button></p>
+      {history && <div className="space-y-1.5">
+        <h3 className="font-semibold">{t('evaluation.experimentCaseDiagnosis.recentDiagnoses')}</h3>
         {history.runs.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.noDiagnosesYet')}</p>}
         <ul className="space-y-1">{history.runs.map(run => <li key={run.id}>
           <Link href={'/diagnosis-runs/' + encodeURIComponent(run.id)} className="text-primary hover:underline">
@@ -88,8 +97,8 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId }: {
       </div>}
       {history && (eligible.length === 0
         ? <p className="text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.noScoredResults')}</p>
-        : <fieldset disabled={busy} className="space-y-2">
-        <legend className="font-medium">{t('evaluation.experimentCaseDiagnosis.selectTheScoresToDiagnose')}</legend>
+        : <fieldset disabled={busy} className="space-y-2 rounded-lg border border-border bg-background-secondary px-3 py-2">
+        <legend className="px-1 font-semibold">{t('evaluation.experimentCaseDiagnosis.selectTheScoresToDiagnose')}</legend>
         {eligible.map(result => <label key={result.id} className="flex flex-wrap items-center gap-2">
           <input type="checkbox" checked={selected.includes(result.id)} disabled={selected.length >= 30 && !selected.includes(result.id)}
             onChange={event => {
@@ -127,6 +136,6 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId }: {
         </li>)}</ul>
         <Button type="button" size="sm" disabled={busy} onClick={() => void perform('start')}>{t('evaluation.experimentCaseDiagnosis.confirmAndStartDiagnosis')}</Button>
       </div>}
-    </>}
+    </div>
   </section>;
 }

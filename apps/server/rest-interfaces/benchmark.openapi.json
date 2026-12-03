@@ -3367,6 +3367,10 @@
           "status": {
             "type": "string"
           },
+          "supportsAdditionalEvaluators": {
+            "type": "boolean",
+            "description": "该 Benchmark 是否允许在官方评估器之外选用其他评估器。未返回时表示不支持。"
+          },
           "profileKey": {
             "type": "string",
             "minLength": 1,

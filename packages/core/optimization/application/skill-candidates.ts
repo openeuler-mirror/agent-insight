@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type {
-  CandidateInput, CandidateRetest, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
+  CandidateInput, CandidateRetest, DiagnosisFindingSelection, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
   SkillReference, SkillRetestPlan,
 } from '../skill-optimization-service';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
@@ -43,6 +43,35 @@ export interface CandidateProofQueue {
 export type SkillCandidateService = Pick<SkillOptimizationService,
   'proposeFromDiagnosis' | 'retestWithPlan' | 'listCandidates' | 'createCandidate' | 'retestCandidate' | 'publishCandidate' | 'abandonCandidate'>;
 
+export interface OptimizationDiagnosis {
+  readonly findings: readonly string[];
+  readonly recordedFindings?: readonly {
+    readonly index: number;
+    readonly explanation: string;
+    readonly skill: { readonly name: string; readonly version: number; readonly digest?: string };
+  }[];
+  readonly sourceExperimentId?: string;
+}
+
+export function selectedDiagnosisFindings(diagnosis: OptimizationDiagnosis, baseline: { name: string; version: number; digest: string },
+  selection?: DiagnosisFindingSelection): readonly string[] {
+  if (!selection) return diagnosis.findings;
+  if (!selection.findings.length || selection.findings.length > 30 ||
+    selection.findings.some(index => !Number.isSafeInteger(index) || index < 0) ||
+    new Set(selection.findings).size !== selection.findings.length) throw invalid('findings');
+  if (selection.constraints !== undefined && (selection.constraints.length > 8000 || selection.constraints.includes('\0'))) {
+    throw invalid('constraints');
+  }
+  const available = new Map(diagnosis.recordedFindings?.map(finding => [finding.index, finding]));
+  return selection.findings.map(index => {
+    const finding = available.get(index);
+    if (!finding || finding.skill.name !== baseline.name || finding.skill.version !== baseline.version || finding.skill.digest !== baseline.digest) {
+      throw conflict('The selected finding is not linked to this recorded Skill version.');
+    }
+    return finding.explanation;
+  });
+}
+
 export function createSkillCandidates(options: {
   records: CandidateStore;
   queue: CandidateProofQueue;
@@ -50,8 +79,8 @@ export function createSkillCandidates(options: {
     resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
   };
   getSession: SkillOptimizationService['getSession'];
-  diagnose(context: WorkspaceContext, id: string): Promise<{ findings: readonly string[]; sourceExperimentId?: string }>;
-  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[] }): Promise<{ files: SkillFiles; summary: string }>;
+  diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
+  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string }>;
   inspectSource(context: WorkspaceContext, name: string, input: CandidateInput): Promise<boolean>;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
 }): SkillCandidateService {
@@ -93,18 +122,19 @@ export function createSkillCandidates(options: {
     if (!entry.retest?.passed || entry.status !== 'retest_passed') throw conflict('The candidate must pass retest before publication.');
   }
   return {
-    async proposeFromDiagnosis(input, diagnosisId, asset, key) {
+    async proposeFromDiagnosis(input, diagnosisId, asset, key, selection) {
       const context = scope(input);
       const id = candidatePrefix + fingerprint(['diagnosis-proposal', key]).slice(0, 48);
-      const expected = fingerprint([diagnosisId, asset]);
+      const expected = fingerprint(selection ? [diagnosisId, asset, selection] : [diagnosisId, asset]);
       const prior = await records.get(context, id);
       if (prior) {
         assertFingerprint(prior, expected);
         return { id };
       }
       const [diagnosis, base] = await Promise.all([options.diagnose(context, diagnosisId), catalog.resolveVersion(context, asset)]);
-      if (!diagnosis.findings.length) throw conflict('The diagnosis has no findings to address.');
-      const proposal = await options.generate(context, { original: base.files, findings: diagnosis.findings });
+      const findings = selectedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
+      if (!findings.length) throw conflict('The diagnosis has no findings to address.');
+      const proposal = await options.generate(context, { original: base.files, findings, ...(selection?.constraints && { constraints: selection.constraints }) });
       const stored = await records.put(context, make({ id, name: base.name, base: asset, baseVersion: base.version,
         original: base.files, files: skillFiles(proposal.files), summary: proposal.summary, fingerprint: expected,
         hasRetestableSource: !!diagnosis.sourceExperimentId, diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));

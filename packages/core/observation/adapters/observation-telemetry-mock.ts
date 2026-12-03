@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationTelemetryService, ObservedLog, ObservedMetric } from '../observation-telemetry-service';
+import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../observation-telemetry-service';
 
-function digest(rows: readonly (ObservedLog | ObservedMetric)[]) {
-  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+function digest(envelope: OtlpTelemetryEnvelope) {
+  return createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
 }
 
 export function createObservationTelemetryMock(): ObservationTelemetryService {
@@ -33,9 +33,9 @@ export function createObservationTelemetryMock(): ObservationTelemetryService {
   }
 
   return {
-    async recordLogs(context, logs) {
+    async recordLogs(context, logs, envelope) {
       const { logs: state } = scope(context);
-      const key = digest(logs);
+      const key = digest(envelope);
       const previous = state.get(key);
       if (previous) return structuredClone(previous);
       const byFramework = new Map<string, { received: number; sessions: Set<string> }>();
@@ -50,9 +50,9 @@ export function createObservationTelemetryMock(): ObservationTelemetryService {
         frameworks: Object.fromEntries([...byFramework].map(([name, row]) => [name, { received: row.received, sessions: [...row.sessions] }])),
       });
     },
-    async recordMetrics(context, metrics) {
+    async recordMetrics(context, metrics, envelope) {
       const { metrics: state } = scope(context);
-      const key = digest(metrics);
+      const key = digest(envelope);
       const previous = state.get(key);
       if (previous) return structuredClone(previous);
       const first = metrics[0];

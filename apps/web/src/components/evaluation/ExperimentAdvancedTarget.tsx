@@ -9,16 +9,18 @@ import { useI18n } from '@/i18n/provider';
 const api = createEvaluationRequests();
 const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
-export function ExperimentAdvancedTarget({ projectId, reliability, onChange }: {
-  projectId: string; reliability: boolean;
+export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, initialTarget, onChange }: {
+  projectId: string; reliability: boolean; scopedAgent?: string;
+  initialTarget?: { targetKey: string; selection: DeviceSelection };
   onChange: (value?: { targetKey: string; selection: DeviceSelection }) => void;
 }) {
   const { t } = useI18n();
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(initialTarget));
   const [agents, setAgents] = useState<ExperimentAgents>();
-  const [identifier, setIdentifier] = useState('');
-  const [model, setModel] = useState('');
+  const [identifier, setIdentifier] = useState(initialTarget
+    ? initialTarget.targetKey + ':' + initialTarget.selection.clientId + ':' + initialTarget.selection.agent : '');
+  const [model, setModel] = useState(initialTarget?.selection.model ?? '');
   const [error, setError] = useState('');
   useEffect(() => {
     if (!open) return;
@@ -29,7 +31,7 @@ export function ExperimentAdvancedTarget({ projectId, reliability, onChange }: {
     return () => active.abort();
   }, [open, projectId]);
 
-  const choices = agents?.agents.flatMap(entry => entry.targets.flatMap(target =>
+  const choices = agents?.agents.filter(entry => !scopedAgent || entry.name === scopedAgent).flatMap(entry => entry.targets.flatMap(target =>
     (reliability ? target.supportsFaultInjection : target.supportsGenericTrace)
       ? [{ id: target.targetKey + ':' + target.clientId + ':' + target.agent, entry, target }]
       : []

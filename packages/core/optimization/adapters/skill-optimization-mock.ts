@@ -8,6 +8,7 @@ import type {
   SkillFlow, SkillIteration, SkillOptimizationWorkspace, SkillPublication, SkillSummary, SkillVersionSummary,
 } from '../skill-optimization-service';
 import { archiveSkill } from './skill-archive';
+import { selectedDiagnosisFindings } from '../application/skill-candidates';
 
 interface StoredVersion {
   summary: SkillVersionSummary;
@@ -74,7 +75,13 @@ function receipt(skill: StoredSkill, version: number) {
 export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, additionalSkills = [] }: {
   now?: () => number;
   additionalSkills?: readonly { name: string; versions: readonly SkillFiles[] }[];
-  readDiagnosis?: (context: CallContext, id: string) => Promise<{ state: string; findings?: readonly { explanation: string }[] }>;
+  readDiagnosis?: (context: CallContext, id: string) => Promise<{
+    state: string;
+    findings?: readonly {
+      explanation: string;
+      skill?: { name: string; version: number; digest?: string };
+    }[];
+  }>;
 } = {}): SkillOptimizationWorkspace & {
   publishFilesForExternalVerification(context: CallContext, name: string, files: SkillFiles): Promise<SkillVersionSummary>;
 } {
@@ -214,10 +221,10 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       state.enterprise = { totalSkills: 1, successCount: 1, failedCount: 0, results: [{ skillName: name, success: true, version }] };
       return structuredClone(state.enterprise);
     },
-    async proposeFromDiagnosis(context, diagnosisId, asset, key) {
+    async proposeFromDiagnosis(context, diagnosisId, asset, key, selection) {
       const state = scope(context);
       const op = 'proposal-' + key;
-      const input = JSON.stringify([diagnosisId, asset]);
+      const input = JSON.stringify(selection ? [diagnosisId, asset, selection] : [diagnosisId, asset]);
       const prior = replay(state, op, input);
       if (prior) return prior;
       if (!readDiagnosis) throw skillWorkspaceError('DIAGNOSIS_UNAVAILABLE', 'unsupported-operation', 'Enable the diagnosis workspace to propose a candidate.');
@@ -231,7 +238,11 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const base = versionOf(skill, number);
       if (filesDigest(base.files) !== asset.digest) throw conflict('The frozen Skill digest does not match the catalog version.');
       if (state.candidates.size >= 128) throw conflict('The mock workspace has reached its candidate capacity.');
-      const notes = diagnosis.findings?.map(finding => finding.explanation).filter(Boolean) ?? [];
+      const findings = diagnosis.findings ?? [];
+      const notes = selectedDiagnosisFindings({
+        findings: findings.map(finding => finding.explanation).filter(Boolean),
+        recordedFindings: findings.flatMap((finding, index) => finding.skill ? [{ ...finding, index, skill: finding.skill }] : []),
+      }, { name: skill.name, version: number, digest: asset.digest }, selection);
       if (!notes.length) throw conflict('The diagnosis has no findings to apply.');
       const files = skillFiles({ ...base.files, 'SKILL.md': base.files['SKILL.md'] + '\n\n## Diagnosis recommendations\n\n' +
         notes.map(note => '- ' + note).join('\n') + '\n' });

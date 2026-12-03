@@ -1553,3 +1553,46 @@ input:focus, textarea:focus, select:focus {
   .diagnosis-status-arrival,
   .diagnosis-status-pop { animation: none; }
 }
+
+.workspace-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.workspace-sidebar-slot {
+  flex-shrink: 0;
+}
+
+.workspace-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
+}
+
+.workspace-content:has([data-workspace-topbar='page']) > [data-workspace-topbar='fallback'] {
+  display: none;
+}
+
+.workspace-content > .min-h-screen {
+  min-height: calc(100dvh - 3.5rem);
+}
+
+@media (width < 48rem) {
+  .workspace-sidebar-slot {
+    position: fixed;
+    z-index: 40;
+    inset: 3.5rem auto 0 0;
+  }
+
+  .workspace-sidebar-slot[data-mobile-open='false'] {
+    display: none;
+  }
+
+  .workspace-sidebar-slot > .workspace-sidebar {
+    height: 100% !important;
+  }
+}

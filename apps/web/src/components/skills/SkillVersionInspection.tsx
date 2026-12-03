@@ -1,59 +1,25 @@
 'use client';
 
 import { useI18n } from '@/i18n/provider';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { errorMessage } from '@/lib/api/observation';
-import type { SkillFile } from '@/lib/api/optimization';
+import { SkillOptimizationFilePreview } from '@/components/optimization/SkillOptimizationFilePreview';
+import '@/components/optimization/skill-optimization-catalog.css';
 import { createSkillLibraryClient, type SkillFlow } from '@/lib/api/skill-library';
 
 const api = createSkillLibraryClient();
 type Outcome<T> = { data: T } | { error: unknown };
 
-function VersionFile({ projectId, name, version, file }: {
-  projectId: string; name: string; version: number; file: string;
-}) {
-  const { localeTag, t } = useI18n();
-  const [result, setResult] = useState<Outcome<SkillFile>>();
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getFile(projectId, name, version, file, controller.signal).then(
-      data => { if (!controller.signal.aborted) setResult({ data }); },
-      error => { if (!controller.signal.aborted) setResult({ error }); },
-    );
-    return () => controller.abort();
-  }, [projectId, name, version, file]);
-
-  if (!result) return <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillGeneratorFiles.loadingFile')}</p>;
-  if ('error' in result) return <ErrorState error={result.error} />;
-  if (!result.data.isText) return <p className="text-sm text-foreground-muted">{t('optimization.skillGeneratorFiles.binaryFile') + ' '}{result.data.size.toLocaleString(localeTag)}{' ' + t('skills.skillVersionInspection.bytesDownloadTheZipForTheFullFile')}</p>;
-  return <>
-    {result.data.truncated && <p className="text-sm text-foreground-muted">{t('skills.skillVersionInspection.onlyPartOfThisLargeFileIsDisplayed')}</p>}
-    <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border p-4 text-sm">
-      {result.data.content || t('optimization.skillOptimization.thisFileIsEmpty')}
-    </pre>
-  </>;
-}
-
 export function SkillFilePreview({ projectId, name, version, files, content }: {
   projectId: string; name: string; version: number; files: string[]; content: string;
 }) {
-  const { t } = useI18n();
-  const [file, selectFile] = useState('SKILL.md');
-  const paths = [...new Set(['SKILL.md', ...files])].sort();
-  return (
-    <div className="space-y-2">
-      <label className="grid max-w-md gap-1 text-sm">{t('skills.skillVersionInspection.previewVersionFile')}<select value={file} onChange={event => selectFile(event.target.value)} className="rounded-md border border-input bg-background p-2">
-          {paths.map(path => <option key={path} value={path}>{path}</option>)}
-        </select>
-      </label>
-      {file === 'SKILL.md'
-        ? <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border p-4 text-sm">
-          {content || t('optimization.skillOptimization.thisFileIsEmpty')}
-        </pre>
-        : <VersionFile key={file} projectId={projectId} name={name} version={version} file={file} />}
-    </div>
-  );
+  const paths = useMemo(() => [...new Set(['SKILL.md', ...files])], [files]);
+  const contents = useMemo(() => ({ 'SKILL.md': content }), [content]);
+  const load = useCallback((path: string, signal: AbortSignal) => api.getFile(projectId, name, version, path, signal), [projectId, name, version]);
+  return <div className="overflow-hidden rounded-md border border-border">
+    <SkillOptimizationFilePreview files={contents} paths={paths} loadContent={load} />
+  </div>;
 }
 
 function ErrorState({ error }: { error: unknown }) {

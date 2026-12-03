@@ -12,6 +12,7 @@ export interface ObservedExecution extends ExecutionArchiveEntry {
   readonly framework?: string;
   readonly sourceKind?: string;
   readonly traceUser?: string;
+  readonly observedIp?: string;
   readonly ownership: 'user' | 'system';
   readonly isSubagent: boolean;
   readonly traceStatus: TraceStatus | 'interrupted';
@@ -81,7 +82,23 @@ export interface ObservedExecutionQuery {
   readonly skill?: string;
   readonly ok?: boolean;
   readonly cursor?: string;
+  readonly page?: number;
   readonly limit: number;
+}
+
+export interface TraceFilterOptions {
+  readonly frameworks: readonly string[];
+  readonly sources: readonly string[];
+  readonly agents: readonly string[];
+  readonly users?: readonly string[];
+}
+
+export interface TraceListStatistics {
+  readonly filterOptions?: TraceFilterOptions;
+  readonly total: number;
+  readonly failedCount: number;
+  readonly avgLatencyMs: number;
+  readonly toolErrorRate: number;
 }
 
 export type ExecutionSelector =
@@ -263,6 +280,7 @@ export interface FleetAgent {
 export interface ObservationBrowserService {
   compareVersions(context: WorkspaceContext, query: VersionAnalysisQuery): Promise<VersionCompare>;
   listVersionTraces(context: WorkspaceContext, tagId: string, query: VersionAnalysisQuery, limit: number): Promise<VersionTraces>;
+  getTraceListStatistics(context: WorkspaceContext, query: ObservedExecutionQuery, includeFilterOptions?: boolean): Promise<TraceListStatistics>;
   listExecutions(context: WorkspaceContext, query: ObservedExecutionQuery): Promise<Page<ObservedExecution>>;
   updateExecution(context: WorkspaceContext, selector: ExecutionSelector, patch: ExecutionPatch): Promise<ObservedExecution>;
   deleteExecutions(context: WorkspaceContext, selector: ExecutionSelector): Promise<number>;

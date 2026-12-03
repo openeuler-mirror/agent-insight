@@ -1,0 +1,45 @@
+import type { ExperimentComparisonPair, ExperimentResult } from './api/evaluation';
+
+export type AutomaticExperimentMode = 'watch' | 'comparison';
+
+export function formatExperimentTimestamp(now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+export function automaticTraceSource(mode: AutomaticExperimentMode, agent: string, left = '', right = '') {
+  const agentName = agent.trim();
+  if (!agentName) return { error: 'selectAgent' } as const;
+  if (mode === 'watch') return { watch: { agentName } } as const;
+
+  const modelA = left.trim();
+  const modelB = right.trim();
+  if (!modelA || !modelB) return { error: 'selectModels' } as const;
+  if (modelA === modelB) return { error: 'distinctModels' } as const;
+  return { comparison: { agentName, modelA, modelB } } as const;
+}
+
+export function comparisonScores(pairs: readonly ExperimentComparisonPair[], results: readonly ExperimentResult[]) {
+  const totals = new Map<string, { count: number; sum: number }>();
+  for (const row of results) {
+    if (row.status !== 'scored') continue;
+    const tally = totals.get(row.caseId) ?? { count: 0, sum: 0 };
+    tally.count++;
+    tally.sum += row.humanScore ?? row.score;
+    totals.set(row.caseId, tally);
+  }
+  const byCase = new Map([...totals].map(([id, score]) => [id, score.sum / score.count]));
+  const comparable = pairs.filter(pair => pair.status === 'paired');
+  const mean = (side: 'caseA' | 'caseB') => {
+    const values = comparable.flatMap(pair => {
+      const score = pair[side] && byCase.get(pair[side]);
+      return typeof score === 'number' ? [score] : [];
+    });
+    return values.length ? values.reduce((sum, score) => sum + score, 0) / values.length : undefined;
+  };
+  return {
+    paired: comparable.length, unpaired: pairs.filter(pair => pair.status === 'unpaired').length,
+    incomparable: pairs.filter(pair => pair.status === 'incomparable').length,
+    scores: { a: mean('caseA'), b: mean('caseB') }, byCase,
+  };
+}

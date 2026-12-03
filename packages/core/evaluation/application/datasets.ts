@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { BenchmarkFaultMode } from '../benchmark-service';
 import type {
-  DatasetCase, DatasetDocument, DatasetField, DatasetFieldType, DatasetService, DatasetSummary, DatasetValue, DatasetVersion,
+  DatasetCase, DatasetDocument, DatasetDraftService, DatasetDraftSnapshot, DatasetField, DatasetFieldType, DatasetService, DatasetSummary, DatasetValue, DatasetVersion,
 } from '../dataset-service';
-import { datasetError, maxDatasetBytes } from '../dataset-input';
+import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../dataset-input';
+import { conversationTurns } from '../dataset-jsonl';
 
 export interface DatasetWrite {
   id: string;
@@ -18,8 +19,14 @@ export interface DatasetPersistence {
   list(context: WorkspaceContext, cursor: string, limit: number): Promise<readonly DatasetSummary[]>;
   get(context: WorkspaceContext, id: string, revision?: string): Promise<DatasetVersion | undefined>;
   create(context: WorkspaceContext, input: DatasetWrite): Promise<DatasetVersion>;
-  replace(context: WorkspaceContext, input: DatasetWrite & { expectedRevision: string }): Promise<DatasetVersion>;
+  replace(context: WorkspaceContext, input: DatasetWrite & { expectedRevision: string; generatedMetadata?: true }): Promise<DatasetVersion>;
   remove(context: WorkspaceContext, id: string): Promise<boolean>;
+  drafts?: {
+    get(context: WorkspaceContext, id: string): Promise<DatasetDraftSnapshot | null>;
+    save(context: WorkspaceContext, draft: DatasetWrite, baseRevision: string, expectedDraft: string): Promise<DatasetDraftSnapshot>;
+    discard(context: WorkspaceContext, id: string, expectedDraft: string): Promise<void>;
+    publish(context: WorkspaceContext, id: string, expectedDraft: string, key: string): Promise<DatasetVersion>;
+  };
 }
 
 interface DatasetServiceOptions {
@@ -143,12 +150,16 @@ function cases(entries: readonly unknown[], customFields: readonly DatasetField[
       }
       return [key, jsonValue(val)];
     }));
+    const turns = keys.get('turns') === 'json' && Object.hasOwn(values, 'turns')
+      ? conversationTurns(values.turns, path => invalid(code, `Case 的 ${path} 格式错误。`)) : undefined;
+    const expectedOutput = turns?.at(-1)?.expectedOutput ?? text(entry.expectedOutput, 200_000, code, '参考输出');
+    const allowsEmptyInput = !catalog && typeof entry.input === 'string' && Boolean(expectedOutput.trim());
     return {
-      id, input: text(entry.input, 200_000, code, '输入', true),
-      expectedOutput: text(entry.expectedOutput, 200_000, code, '参考输出'),
+      id, input: turns?.[0].input ?? text(entry.input, 200_000, code, '输入', !allowsEmptyInput),
+      expectedOutput,
       evaluationFocus: text(entry.evaluationFocus, 10_000, code, '评测关注点'),
       trajectory: text(entry.trajectory, 200_000, code, '参考轨迹'),
-      tags: tags(entry.tags, code), values,
+      tags: tags(entry.tags, code), values: turns ? { ...values, turns: turns.map(turn => ({ ...turn })) } : values,
     };
   });
 }
@@ -201,8 +212,39 @@ export async function prepareDatasetWrite(context: WorkspaceContext, id: string,
   return { id, document: normalized, digest, operationKey, timestamp: new Date().toISOString() };
 }
 
-export function createDatasetService(storage: DatasetPersistence, options: DatasetServiceOptions = {}): DatasetService {
+export function createDatasetService(storage: DatasetPersistence, options: DatasetServiceOptions = {}): DatasetService & DatasetDraftService {
+  function getDrafts() {
+    if (!storage.drafts) throw datasetError('DATASET_DRAFT_UNAVAILABLE', 'unavailable', '评测集草稿存储不可用。');
+    return storage.drafts;
+  }
+  function checkDraftRevision(value: string, allowNew = false) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(value) || (!allowNew && value === '0')) {
+      throw datasetError('DATASET_DRAFT_INVALID_REVISION', 'invalid-input', '草稿版本格式错误。');
+    }
+  }
   return {
+    getDraft(context, id) {
+      checkId(id);
+      return getDrafts().get(context, id);
+    },
+    async saveDraft(context, id, baseRevision, expectedDraft, data, key) {
+      checkId(id);
+      checkRevision(baseRevision);
+      checkDraftRevision(expectedDraft, true);
+      checkDraftRevision(key);
+      return getDrafts().save(context, await prepareDatasetWrite(context, id, data, key, options), baseRevision, expectedDraft);
+    },
+    discardDraft(context, id, expectedDraft) {
+      checkId(id);
+      checkDraftRevision(expectedDraft);
+      return getDrafts().discard(context, id, expectedDraft);
+    },
+    publishDraft(context, id, expectedDraft, key) {
+      checkId(id);
+      checkDraftRevision(expectedDraft);
+      checkDraftRevision(key);
+      return getDrafts().publish(context, id, expectedDraft, key);
+    },
     async list(context, { cursor, limit }) {
       if (cursor) checkId(cursor);
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -226,6 +268,26 @@ export function createDatasetService(storage: DatasetPersistence, options: Datas
       checkId(id);
       checkRevision(expectedRevision);
       return storage.replace(context, { ...await prepareDatasetWrite(context, id, data, key, options), expectedRevision });
+    },
+    async replaceGeneratedMetadata(context, id, expectedRevision, value, key) {
+      checkId(id);
+      checkRevision(expectedRevision);
+      const metadata = validateDatasetMetadata(value);
+      const base = await storage.get(context, id, expectedRevision);
+      if (!base) {
+        if (await storage.get(context, id)) {
+          throw datasetError('DATASET_REVISION_CONFLICT', 'conflict', '评测集已更新，请重新加载后再编辑。');
+        }
+        throw datasetError('DATASET_NOT_FOUND', 'not-found', '找不到该评测集。');
+      }
+      if (base.generationSource !== 'trace') {
+        throw datasetError('DATASET_METADATA_UNSUPPORTED', 'invalid-input', '此入口用于编辑由 Trace 生成的评测集。');
+      }
+      const { targetAgent, targetSkill, tags, datasetKind, fields, cases } = base;
+      const document: DatasetDocument = { name: metadata.name, description: metadata.description ?? base.description, targetAgent,
+        targetSkill, tags, datasetKind, fields, cases };
+      const draft = await prepareDatasetWrite(context, id, document, key, options);
+      return storage.replace(context, { ...draft, expectedRevision, generatedMetadata: true });
     },
     async remove(context, id) {
       checkId(id);

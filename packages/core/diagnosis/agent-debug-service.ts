@@ -148,10 +148,12 @@ export interface ImportedDebugDiagnosis {
   readonly report: DiagnosisArtifact;
   readonly analyzer: { readonly key: string; readonly version: string };
   readonly evidence: readonly DiagnosisEvidence[];
+  readonly skills?: readonly import('./diagnosis-service').DiagnosisSkillBaseline[];
   readonly findings: readonly {
     readonly code: string;
     readonly explanation: string;
     readonly evidence: readonly DiagnosisEvidence[];
+    readonly skill?: import('./diagnosis-service').DiagnosisSkillBaseline;
   }[];
 }
 

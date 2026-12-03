@@ -21,7 +21,7 @@ const otlp = protobuf.Root.fromJSON(otlpSchema);
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
-const basePath = '/v1/projects/acceptance/observation';
+const basePath = '/v1/projects/default/observation';
 const token = 'observation-' + randomUUID();
 const leaseMs = 1800;
 const transactionEngine = process.env.OBS_TEST_TRANSACTIONAL ?? 'opengauss';
@@ -234,7 +234,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       OBS_CLICKHOUSE_PASSWORD: '',
       OBS_ARTIFACT_DIRECTORY: join(dir, 'artifacts'),
       OBS_TOKEN: token,
-      OBS_PROJECT_ID: 'acceptance',
+      PROJECT_ID: undefined,
       OBS_LEASE_MS: String(leaseMs),
       OBS_LOG_DIRECTORY: '',
       OBS_LOG_LEVEL: 'warn',
@@ -250,7 +250,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       cwd: repo, env: { ...process.env, ...env }, timeout: 40_000,
     });
     const apiA = await launch(t, 'instance-a', env, dir);
-    const apiB = await launch(t, 'instance-b', env, dir);
+    const apiB = await launch(t, 'instance-b', env, dir, { PROJECT_ID: 'default' });
     assert.equal((await json(await fetch(apiA.base + '/ready'), 200)).status, 'ready');
     assert.equal((await json(await fetch(apiB.base + '/ready'), 200)).status, 'ready');
 
@@ -291,8 +291,8 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
 
     await t.test('the same credential binds identity to the authorized project on both instances', async () => {
       const headers = { authorization: 'Bearer ' + token };
-      const identity = '/v1/projects/acceptance/access/identity';
-      const expected = { projectId: 'acceptance', workspaceId: 'acceptance', principalId: 'observation-api' };
+      const identity = '/v1/projects/default/access/identity';
+      const expected = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api' };
       assert.deepEqual(await json(await fetch(apiA.base + identity, { headers }), 200), expected);
       assert.deepEqual(await json(await fetch(apiB.base + identity, { headers }), 200), expected);
       const missing = await json(await fetch(apiB.base + identity), 401);
@@ -382,11 +382,11 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       assert.deepEqual(first.spans.map(s => [s.spanId, s.parentSpanId || null]).sort(), [
         [root.spanId, null], [child.spanId, root.spanId],
       ]);
-      const denied = await fetch(apiB.base + basePath.replace('acceptance', 'other') + '/traces/' + id,
+      const denied = await fetch(apiB.base + basePath.replace('default', 'other') + '/traces/' + id,
         { headers: { authorization: 'Bearer ' + token } });
       assert.ok([403, 404].includes(denied.status));
       errorContract(await denied.json());
-      const deniedRaw = await fetch(apiB.base + basePath.replace('acceptance', 'other') +
+      const deniedRaw = await fetch(apiB.base + basePath.replace('default', 'other') +
         '/trace-batches/' + retried.receiptId + '/raw', { headers: { authorization: 'Bearer ' + token } });
       assert.ok([403, 404].includes(deniedRaw.status));
       errorContract(await deniedRaw.json());
@@ -455,7 +455,7 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
       const copied = await json(await request(apiB.base, '/traces/' + restored.rootExecutionId), 200);
       assert.deepEqual(copied.spans, detail.spans.map(value => ({ ...value, traceId: restored.rootExecutionId })));
 
-      const wrongProject = await fetch(apiB.base + basePath.replace('acceptance', 'other') + exportPath,
+      const wrongProject = await fetch(apiB.base + basePath.replace('default', 'other') + exportPath,
         { headers: { authorization: 'Bearer ' + token } });
       assert.ok([403, 404].includes(wrongProject.status));
       errorContract(await wrongProject.json());
@@ -611,7 +611,8 @@ test('Trace ingest and recovery across two API instances and real ' + transactio
           const active = await monitor.query("SELECT count(*) AS count FROM pg_stat_activity WHERE state='active' AND query LIKE 'INSERT INTO observation_batches%'");
           return Number(active.rows[0].count) > 0;
         }, 6_000);
-        compose('stop', '-t', '2', transactionEngine);
+        // Graceful shutdown can release the blocking session while the pending writer can still commit.
+        compose('kill', '-s', 'SIGKILL', transactionEngine);
         failed = await json(await inFlight, 503);
       } finally {
         await Promise.all([blocker.end(), monitor.end()]);

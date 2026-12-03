@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
-import { createAgentRuntimeConsoleController } from '../../../../../apps/server/src/controllers/agent-runtime-console';
-import { createAgentRuntimeConsoleMock } from '../../../../../packages/core/foundation/agent-runtime/adapters/console-mock';
+import { createPlatformOperationsController } from '../../../../../apps/server/src/controllers/platform-operations';
+import { createAgentBackgroundTaskReader, emptyAgentTaskJournal } from '../../../../../packages/core/foundation/agent-runtime/adapters/background-tasks';
 import { createSkillOptimizationController } from '../../../../../apps/server/src/controllers/skill-optimization';
 import { createWorkbenchEvaluationController } from '../../../../../apps/server/src/controllers/workbench-evaluation';
 import { createWorkbenchEvaluationMock, workbenchMockIds, workbenchMockSkillName, workbenchMockSkillVersions } from '../../../../../packages/core/evaluation/adapters/workbench-evaluation-mock';
@@ -156,10 +156,13 @@ async function harness(t: Parameters<Parameters<typeof test>[1]>[0], { immediate
   const workbench = createWorkbenchEvaluationController(workbenchService, authorize, 512 * 1024, {
     ids: workbenchMockIds, skillName: workbenchMockSkillName, workspace: createWorkbenchWorkspace(workbenchService, catalog, generator),
   });
-  const runtimeConsole = createAgentRuntimeConsoleController(createAgentRuntimeConsoleMock(), authorize, 512 * 1024, generator.reply);
+  const platformOperations = createPlatformOperationsController({
+    background: createAgentBackgroundTaskReader({ read: async () => emptyAgentTaskJournal() }),
+    replyToGenerator: generator.reply,
+  }, authorize, 512 * 1024);
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
-    void runtimeConsole(req, res, url, 'test').then(handled => handled || workbench(req, res, url, 'test'))
+    void platformOperations(req, res, url, 'test').then(handled => handled || workbench(req, res, url, 'test'))
       .then(handled => handled || controller(req, res, url, 'test')).then(handled => {
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
     }).catch(error => {

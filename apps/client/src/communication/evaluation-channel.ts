@@ -2,12 +2,16 @@ import { createHash } from 'node:crypto';
 import { deviceEvaluationKind, type DeviceEvaluationCommand, type DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 import { createDeviceRequest, deviceIdPattern as idPattern } from './device-request';
+import { createEvaluationWebSocket } from './evaluation-websocket';
 export { DeviceRequestError } from './device-request';
+
+type AcknowledgedState = 'received' | 'processed' | 'failed';
 
 export interface EvaluationChannel {
   poll(signal?: AbortSignal): Promise<readonly DeviceEvaluationCommand[]>;
-  ack(command: DeviceEvaluationCommand, signal?: AbortSignal): Promise<void>;
+  ack(command: DeviceEvaluationCommand, signal?: AbortSignal): Promise<AcknowledgedState | void>;
   upload(result: DeviceEvaluationResult, signal?: AbortSignal): Promise<void>;
+  close?(): void;
 }
 
 export function validateCommand(value: unknown, projectId: string): DeviceEvaluationCommand {
@@ -35,23 +39,39 @@ export function validateCommand(value: unknown, projectId: string): DeviceEvalua
   return command;
 }
 
-export function createEvaluationChannel(config: { url: string; projectId: string; clientId: string; token: string }): EvaluationChannel {
+export function createEvaluationChannel(
+  config: { url: string; projectId: string; clientId: string; token: string },
+  options?: { transport: 'websocket' | 'rest' },
+): EvaluationChannel {
   if (!idPattern.test(config.clientId)) throw new Error('DEVICE_CLIENT_CONFIGURATION_INVALID');
-  const request = createDeviceRequest(config, '/clients/' + config.clientId);
+  const devicePath = '/clients/' + config.clientId;
+  const request = createDeviceRequest(config, devicePath);
+  const restUrl = new URL(config.url);
+  const socketUrl = new URL(restUrl.href.replace(/\/$/, '') + `/v1/projects/${config.projectId}${devicePath}/commands`);
+  socketUrl.protocol = restUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = options?.transport === 'rest' ? undefined
+    : createEvaluationWebSocket(socketUrl, config.token, command => validateCommand(command, config.projectId));
 
   return {
     async poll(signal) {
+      if (socket) return [await socket.receive(signal)];
       const body = await request('/commands', 'GET', undefined, signal) as { items?: unknown } | undefined;
       if (!Array.isArray(body?.items) || body.items.length > 1) throw new Error('DEVICE_POLL_RESPONSE_INVALID');
       return body.items.map(item => validateCommand(item, config.projectId));
     },
     async ack(command, signal) {
-      await request('/commands/' + encodeURIComponent(command.messageId) + '/ack', 'PUT', {
+      const receipt = await request('/commands/' + encodeURIComponent(command.messageId) + '/ack', 'PUT', {
         messageId: command.messageId, attempt: command.attempt, receivedDigest: command.payload.digest,
-      }, signal);
+      }, signal) as { messageId?: unknown; state?: unknown } | undefined;
+      const state = receipt?.state;
+      if (receipt?.messageId !== command.messageId || (state !== 'received' && state !== 'processed' && state !== 'failed')) {
+        throw new Error('DEVICE_ACK_RESPONSE_INVALID');
+      }
+      return state;
     },
     async upload(result, signal) {
       await request('/inbox', 'POST', result, signal);
     },
+    close: () => socket?.close(),
   };
 }
