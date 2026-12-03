@@ -66,6 +66,19 @@ function runRoute<Params extends unknown[]>(handler: (request: Request, ...param
 const fetcher: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
   if (url.pathname === '/v1/compat/observe/data') {
+    if (url.searchParams.get('summary') === 'agentGroups') {
+      assert.equal(url.searchParams.get('ownership'), 'user');
+      const groups = await prisma.execution.groupBy({
+        by: ['agentName', 'framework'],
+        where: { user: TEST_USER, isSubagent: false, agentName: { not: null } },
+        _count: { agentName: true },
+        orderBy: { _count: { agentName: 'desc' } },
+        take: 200,
+      });
+      return Response.json({ value: { agentGroups: groups.filter(group => group.agentName).map(group => ({
+        agentName: group.agentName, framework: group.framework || '', traces: group._count.agentName,
+      })) } });
+    }
     const agentName = url.searchParams.get('agentName') || undefined;
     const traces = await prisma.execution.findMany({ where: { user: TEST_USER, agentName } });
     return Response.json({ value: traces.map(trace => ({ ...trace, upload_id: trace.id, task_id: trace.taskId })) });
