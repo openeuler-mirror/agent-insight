@@ -12,7 +12,7 @@ import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
-import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
+import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
 /** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
 export const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
@@ -191,8 +191,8 @@ function FormulaHelp({ label, formula, children }: { label: string; formula: str
 }
 
 /** 右侧标题统一使用分数后的问号展示指标说明。 */
-function DetailHead({ label, value, children }: {
-  label: string; value: number | null; children: React.ReactNode;
+function DetailHead({ label, value, children, helpTitle = `怎么衡量${label}` }: {
+  label: string; value: number | null; children: React.ReactNode; helpTitle?: string;
 }) {
   return (
     <div className="flex items-center gap-2">
@@ -207,7 +207,7 @@ function DetailHead({ label, value, children }: {
         </TooltipTrigger>
         <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
           className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
-          <p className="font-semibold">怎么衡量{label}</p>
+          <p className="font-semibold">{helpTitle}</p>
           {children}
         </TooltipContent>
       </Tooltip>
@@ -265,35 +265,38 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
             <p className="m-0 text-sm leading-relaxed text-foreground-secondary">{RELIABILITY_EXPLAIN}</p>
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
-            <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
-              {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
-              <p>{dimension.explain}。</p>
-              {dimension.key === 'consistency' && (
-                <FormulaHelp label={dimension.label} formula={CONSISTENCY_FORMULA}>
-                  <dt><code>{dimension.symbol}</code></dt>
-                  <dd>一致性得分</dd>
-                  {dimension.metrics.filter(metric => metric.aggregate).map(metric => (
-                    <Fragment key={metric.name}>
-                      <dt><code>{metric.name}</code></dt>
-                      <dd>{metric.title}</dd>
-                    </Fragment>
-                  ))}
-                  <dt><code>M</code></dt>
-                  <dd>取平均值</dd>
-                </FormulaHelp>
-              )}
-              {dimension.key === 'robustness' && <>
-                <p>每种扰动分别计算，只比较既有基准成绩又有合格扰动结果的同一组题。</p>
+            <DetailHead label={dimension.label} value={dimension.score?.value ?? null}
+              helpTitle={dimension.key === 'robustness' ? '什么是扰动' : undefined}>
+              {dimension.key === 'robustness' ? <>
+                <p>扰动是在 Agent 执行任务时故意制造的小意外，比如让工具报错，或改变工具结果的格式。</p>
+                <p className="font-semibold">每种扰动的鲁棒性怎么算</p>
                 <FormulaHelp label={dimension.label} formula={ROBUSTNESS_FORMULA}>
                   <dt><code>A</code></dt>
-                  <dd>这组题在该扰动下的平均答对率</dd>
+                  <dd>同一组题加扰动后的平均答对率</dd>
                   <dt><code>B</code></dt>
                   <dd>这组题不加扰动时的平均答对率</dd>
                   <dt><code>r</code></dt>
-                  <dd>这一种扰动下保留的正常表现比例</dd>
+                  <dd>扰动后保留的正常表现比例</dd>
                 </FormulaHelp>
+                <p>用 A 除以 B，最高记为 100%。</p>
+              </> : <>
+                <p>{dimension.explain}。</p>
+                {dimension.key === 'consistency' && (
+                  <FormulaHelp label={dimension.label} formula={CONSISTENCY_FORMULA}>
+                    <dt><code>{dimension.symbol}</code></dt>
+                    <dd>一致性得分</dd>
+                    {dimension.metrics.filter(metric => metric.aggregate).map(metric => (
+                      <Fragment key={metric.name}>
+                        <dt><code>{metric.name}</code></dt>
+                        <dd>{metric.title}</dd>
+                      </Fragment>
+                    ))}
+                    <dt><code>M</code></dt>
+                    <dd>取平均值</dd>
+                  </FormulaHelp>
+                )}
+                <p>{dimension.help}</p>
               </>}
-              <p>{dimension.help}</p>
             </DetailHead>
             <div className="overflow-x-auto">
               <MetricTable dimension={dimension} summary={summary} />
