@@ -268,7 +268,7 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.store = self.root / "platform"
         self.version = benchmark.import_dataset(task, self.store)["datasetVersion"]
 
-    def answer(self, agent, reliability, mounted, error="expected one completed trial"):
+    def answer(self, agent, reliability, mounted, error="expected one completed trial", agent_timeout_seconds=None):
         request = benchmark.dispatch(self.store, self.version, "task-a", agent, "fixture/probe", self.root / "outbox",
                                      reliability=reliability)
         env = {"INSIGHT_HARBOR_MODEL_CONFIG": json.dumps({"agent": agent, "model": "fixture/probe"}),
@@ -276,7 +276,8 @@ class ReliabilityCommandTest(unittest.TestCase):
         with (patch.dict(os.environ, env), patch.object(benchmark, "mirror_settings", return_value=benchmark.mirror_settings({})),
               patch.object(benchmark.subprocess, "run") as run):
             with self.assertRaisesRegex(ValueError, error):
-                benchmark.answer(self.root / "outbox" / request["runId"], self.root / "client", mounted=mounted)
+                benchmark.answer(self.root / "outbox" / request["runId"], self.root / "client", mounted=mounted,
+                                 agent_timeout_seconds=agent_timeout_seconds)
         return run.call_args.args[0] if run.called else None
 
     def test_mounted_opencode_runs_the_reliable_agent_with_the_requested_rules(self):
@@ -289,6 +290,14 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIn("native_agent=build", kwargs)
         self.assertNotIn("--extra-instruction", args)
         self.assertNotIn("--extra-instruction", self.answer("opencode-host.build", {"condition": "normal"}, mounted=True))
+
+    def test_watchdog_uses_the_same_agent_timeout_override_as_harbor(self):
+        args = self.answer("opencode-host.build", {"condition": "normal"}, mounted=True, agent_timeout_seconds=30)
+        config = json.loads(Path(args[args.index("-c") + 1]).read_text())
+        self.assertEqual(config["agents"][0]["override_timeout_sec"], 30)
+        self.assertEqual(config["agents"][0]["import_path"], benchmark.RELIABLE_OPENCODE_MOUNTED_IMPORT)
+        self.assertIn("agent_timeout_sec=30", args)
+        self.assertNotIn("agent_timeout_sec=600", args)
 
     def test_reliability_needs_the_mounted_local_opencode(self):
         # Other Agents cannot carry a reliability request; the local OpenCode itself always runs mounted.

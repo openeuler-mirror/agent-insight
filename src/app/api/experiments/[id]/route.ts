@@ -826,8 +826,9 @@ export async function GET(
               agentOptions: executionAgentOptions,
               executionProfile: (configSnapshot.runConfig as Record<string, unknown>).executionProfile || null,
               model: (configSnapshot.runConfig as Record<string, unknown>).model || null,
-              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).harborAgentTimeoutOverrideSeconds
-                ?? (configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
+              timeoutSeconds: Number(benchmarkAdapterKey === 'harbor'
+                ? (configSnapshot.runConfig as Record<string, unknown>).harborAgentTimeoutOverrideSeconds
+                : (configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
             }
           : configSnapshot?.executionTarget ? { ...asRecord(configSnapshot.executionTarget), agentOptions: executionAgentOptions } : null,
       },

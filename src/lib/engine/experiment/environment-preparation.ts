@@ -27,7 +27,7 @@ import { digest } from '../../../../packages/benchmark-protocol/execution.cjs'
 import { ACTION, PROTOCOL, TIMEOUT_MS, contextDigest, preparationMessage, validateContext, type EnvironmentTask, type EnvironmentContext } from '../../../../packages/benchmark-protocol/environment.cjs'
 import { resolveReuseEnvironment } from './reuse-environment'
 import { loadReliabilityCatalog } from '@/lib/benchmark/reliability-catalog'
-import { MAX_BENCHMARK_RUN_TIMEOUT_SECONDS } from './constants'
+import { MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from './constants'
 
 const requestSchema = z.object({
   requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/),
@@ -39,7 +39,7 @@ const requestSchema = z.object({
   agentOptions: z.record(z.string(), z.unknown()).optional(),
   caseIds: z.array(z.string().min(1).max(65536)).max(500),
   mode: z.enum(['generate', 'skill-ab', 'trigger']),
-  timeoutSeconds: z.number().int().min(30).max(MAX_BENCHMARK_RUN_TIMEOUT_SECONDS),
+  timeoutSeconds: z.number().int().min(30).max(MAX_EXPERIMENT_AGENT_TIMEOUT_SECONDS),
   concurrency: z.number().int().min(1).max(1024),
   /** Harbor 可靠性评测：要求客户端的扰动组件与平台目录版本一致。 */
   reliability: z.boolean().optional(),
@@ -132,8 +132,6 @@ export async function createEnvironmentPreparation(user: string, body: unknown, 
       faultTypes: [...new Set(input.caseIds.flatMap(id => { const fault = catalog.get(id)?.values?.fault_injection_type; return typeof fault === 'string' && fault ? [fault] : [] }))],
     }
   }
-  // 只有 Benchmark 的单次运行上限可超过 3600 秒（它涵盖整个 Harbor trial）。
-  if (input.timeoutSeconds > 3600 && dataset.adapterKey !== 'harbor') throw new ReliabilityError('ENVIRONMENT_REQUEST_INVALID', '请检查数据集、执行目标和运行参数', 400)
   if (input.reliability && dataset.adapterKey !== 'harbor') throw new ReliabilityError('RELIABILITY_DATASET_UNSUPPORTED', '可靠性评测仅支持 Harbor Benchmark 数据集', 400)
   const reliability = input.reliability ? { catalogVersion: (await loadReliabilityCatalog()).version } : undefined
   let context: EnvironmentContext

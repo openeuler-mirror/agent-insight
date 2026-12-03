@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { freezeReliabilityConfig, loadReliabilityCatalog, reliabilityMinimumTimeout, reliabilityRunRequest } from '@/lib/benchmark/reliability-catalog'
+import { freezeReliabilityConfig, loadReliabilityCatalog, reliabilityRunRequest } from '@/lib/benchmark/reliability-catalog'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
 
 const clientId = 'reliability-client'
@@ -27,10 +27,6 @@ test('selecting individual subtypes freezes only those conditions', async () => 
   ])
   assert.throws(() => freezeReliabilityConfig(catalog, ['FAULT', 'STRUCT'], ['tool-timeout']),
     (error: { code?: string }) => error.code === 'RELIABILITY_CONDITION_INVALID')
-})
-
-test('the execution limit covers the largest sum of answer, verifier and preparation budgets', () => {
-  assert.equal(reliabilityMinimumTimeout({ first: { agent: 600, verifier: 300 }, second: { agent: 300, verifier: 500 } }), 1020)
 })
 
 test('dispatch asks the client for the slot condition with the frozen perturbation settings', async () => {

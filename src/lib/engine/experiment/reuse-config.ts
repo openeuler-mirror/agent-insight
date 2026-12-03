@@ -18,6 +18,7 @@ import {randomUUID} from 'node:crypto'
  */
 
 import { readSavedOptions } from './runtime-options'
+import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from './constants'
 import { customEvaluatorsForReuse } from '@/lib/evaluators/evaluator-skill-service'
 import { prisma } from '@/lib/storage/prisma'
 import { parseStoredEvaluatorExecutionConfig } from '@/lib/evaluators/evaluator-execution-config'
@@ -143,7 +144,8 @@ async function cloneCoreReliabilityExperiment(
       platform: String(config.platform || ''),
       agent: String(config.agent || ''),
       model: typeof config.model === 'string' ? config.model : undefined,
-      agentTimeoutSeconds: typeof config.timeoutSeconds === 'number' ? config.timeoutSeconds : undefined,
+      agentTimeoutSeconds: typeof config.harborAgentTimeoutOverrideSeconds === 'number'
+        ? config.harborAgentTimeoutOverrideSeconds : DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
       executionConcurrency: typeof config.executionConcurrency === 'number' ? config.executionConcurrency : undefined,
       reliability: {
         classes: reliability.classes,

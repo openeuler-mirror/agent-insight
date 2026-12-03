@@ -516,7 +516,10 @@ def agent_run_options(request, api_key_name=None, base_url=None, model_env=None,
             raise ValueError("Local OpenCode runtime and model configuration are required")
         args.extend(["--ak", f"native_agent={native_agent}"])
     if reliability is not None:
-        timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec") if public else None
+        # The watchdog follows the same answer deadline as Harbor.
+        timeout = (agent_config or {}).get("override_timeout_sec")
+        if timeout is None and public:
+            timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec")
         args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
         if timeout:
             args.extend(["--ak", f"agent_timeout_sec={timeout}"])

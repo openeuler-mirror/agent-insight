@@ -22,6 +22,7 @@ import { ensureCoreExperimentReadView, experimentReadSource, requireCoreExperime
 import { findAgentDataset } from '@/server/agent_datasets_storage'
 import { readExperimentDatasetCaseBinding } from './dataset-case-binding'
 import { readSavedOptions } from './runtime-options'
+import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from './constants'
 import type { EnvironmentSelection } from '@/lib/client/use-execution-environment'
 
 function object(value: unknown): Record<string, unknown> {
@@ -49,18 +50,30 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
       ? await withCoreBenchmarkReadView(sourceExperimentId, async () => (await benchmarkReadSource(store).experiment.findFirst(selectionQuery))?.benchmarkBinding)
       : source.benchmarkBinding
     if (!binding) incomplete()
-    const config = object(binding.runConfigJson)
+    const config = object(usesCore ? snapshot.runConfig : binding.runConfigJson)
     if (config.submissionSource === 'imported') throw new ReliabilityError('IMPORTED_EXPERIMENT', '历史导入提交实验不支持同配置运行', 409)
-    const typedDataset = usesCore ? await benchmarkCoreRpc<{ agentEvalDatasetId: string; cases: Array<{ id: string }> }>('dataset_load', { dataset_id: binding.datasetId }) : null
+    const benchmarkDatasetId = usesCore ? snapshot.datasetId : binding.datasetId
+    if (typeof benchmarkDatasetId !== 'string' || !benchmarkDatasetId) incomplete()
+    const typedDataset = usesCore ? await benchmarkCoreRpc<{ agentEvalDatasetId: string; cases: Array<{ id: string }> }>(
+      'dataset_load', { dataset_id: benchmarkDatasetId },
+    ) : null
     const datasetId = usesCore ? typedDataset?.agentEvalDatasetId
       : (await store.agentEvalDataset.findFirst({ where: { benchmarkDataset: { id: binding.datasetId }, user: { in: benchmarkDatasetOwners(user) } } }))?.id
     if (!datasetId) incomplete()
     const selection = object(binding.selectionJson)
-    const cases = selection.mode === 'explicit' ? strings(selection.caseIds)
-      : (typedDataset?.cases ?? await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
+    const frozenCaseIds = usesCore ? strings(snapshot.caseIds) : strings(selection.caseIds)
+    const cases = (usesCore ? frozenCaseIds.length > 0 : selection.mode === 'explicit')
+      ? frozenCaseIds
+      : (typedDataset?.cases ?? await store.benchmarkDatasetCase.findMany({
+        where: { datasetId: benchmarkDatasetId }, orderBy: { ordinal: 'asc' }, select: { id: true },
+      })).map((item: { id: string }) => item.id)
+    // Benchmark 快照的 timeoutSeconds 是整条 Trial 的保护时限。
+    const answerBudget = config.harborAgentTimeoutOverrideSeconds
+      ?? (binding.adapterKey === 'harbor' ? undefined : config.timeoutSeconds)
     return { datasetId, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
       agent: String(config.agent || source.agentName), model: String(config.model || ''), agentOptions: readSavedOptions(config.agentOptions),
-      caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1,
+      caseIds: cases, mode: 'generate', timeoutSeconds: Number(answerBudget) || DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
+      concurrency: Number(config.executionConcurrency) || 1,
       ...(config.reliability ? { reliability: true } : {}) }
   }
   const skillExecution = source.scope === 'skill-workbench' && Boolean(snapshot.grayscaleTaskId)
