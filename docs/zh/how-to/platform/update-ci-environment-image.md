@@ -50,7 +50,7 @@ docker buildx build \
   --tag "$CI_IMAGE" .
 ```
 
-如果这次变更就是升级基础镜像，使用本次 PR 选定的 `BASE_IMAGE`。每次发布使用新标签，旧标签保留供回退。构建沿用 `test/e2e/control/Dockerfile.dockerignore` 的文件白名单，公开镜像中只放构建所需的依赖清单、Prisma schema 和工具链。这里导出 Docker 格式以匹配 SWR 基础版。 [Docker 导出格式](https://docs.docker.com/build/exporters/oci-docker/) · [SWR 推送限制](https://support.huaweicloud.com/usermanual-swr/swr_01_0011.html)
+如果这次变更就是升级基础镜像，使用本次 PR 选定的 `BASE_IMAGE`。每次发布使用新标签，旧标签保留供回退。构建沿用 `test/e2e/control/Dockerfile.dockerignore` 的文件白名单，公开镜像中只放构建所需的依赖清单、Prisma schema 和工具链。镜像从按摘要固定的官方镜像复制 ClickHouse，构建时将二进制版本与 `scripts/clickhouse-server-release.json` 比对。升级 ClickHouse 时需同步更新 Dockerfile 中的官方镜像标签和摘要。这里导出 Docker 格式以匹配 SWR 基础版。 [Docker 导出格式](https://docs.docker.com/build/exporters/oci-docker/) · [SWR 推送限制](https://support.huaweicloud.com/usermanual-swr/swr_01_0011.html)
 
 在同一个终端，从同一源码目录执行以下检查。命令会比对镜像中的两份锁文件并启动一次离线 Chromium，同时核对镜像架构、运行用户及 CI 用到的工具。
 
@@ -65,6 +65,8 @@ node --version
 ps -eo pid=,ppid= >/dev/null
 pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
 /opt/e2e-python/bin/python -c 'import yaml, pydantic'
+clickhouse_version="$(node -p 'require("/checkout/scripts/clickhouse-server-release.json").version')"
+"$E2E_CLICKHOUSE_BINARY" --version | rg -F "version $clickhouse_version "
 /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode --version
 cd /opt/e2e
 node <<'NODE'

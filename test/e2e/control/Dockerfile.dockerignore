@@ -3,6 +3,8 @@
 !package-lock.json
 !prisma/
 !prisma/schema.prisma
+!scripts/
+!scripts/clickhouse-server-release.json
 !test/
 !test/e2e/
 !test/e2e/package.json
