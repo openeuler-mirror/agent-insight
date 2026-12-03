@@ -53,6 +53,8 @@ The page refreshes during execution. Check the experiment reaches completion or 
 
 Benchmark Case details show **Result evaluation** and **Trajectory evaluation**. The dataset evaluator shows its own verdict and score under **Result evaluation**. A binary verdict gives 100 points for a pass and 0 for a non-pass. Failed evaluations have no score.
 
+Reliability experiment results show the experiment status, reliability metrics, and Case details. Each run has a row with its baseline or perturbation label under **Perturbation method**. Open the Case to view its perturbation evidence.
+
 ## Step 6: Verify evidence
 
 Check that input, reference output, and actual output belong to the same Case; the verdict agrees with the score; failed criteria cite identifiable evidence; and suggestions refer to concrete output or execution steps.

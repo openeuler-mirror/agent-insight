@@ -129,8 +129,15 @@ test('the result panel shows every dimension; each item opens its own details', 
 
   const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
   assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)
-  // 可靠性区块在评估器分解上方。
-  assert.ok(detail.indexOf('<ReliabilityPanel summary') < detail.indexOf('{/* 评估器分解 */}'), '可靠性在评估器分解之前')
+  assert.match(detail, /!isReliabilityExperiment && \(\s*<div[^\n]+\n\s*<div[^\n]+\n\s*整体表现/)
+  assert.match(detail, /!isReliabilityExperiment && breakdown\.length > 0/)
+  assert.match(detail, /!isReliabilityExperiment && detail\.baselineTrend/)
+  assert.match(detail, /showExperimentComments = [^\n]+&& !isReliabilityExperiment/)
+  assert.match(detail, /user && showExperimentComments && \(/)
+  const caseTable = detail.slice(detail.indexOf('<table'), detail.indexOf('</table>'))
+  assert.match(caseTable, /isReliabilityExperiment && <th[^>]*>扰动方式<\/th>/)
+  assert.doesNotMatch(caseTable, />\s*(条件|第几次|证据)\s*<\/th>|ReliabilityEvidenceBadge/)
+  assert.match(caseTable, /colSpan=\{isHarbor \? \(isReliabilityExperiment \? 8 : 7\)/)
   assert.doesNotMatch(detail, /ReliabilityFilter|reliabilityFilter/)
 })
 
