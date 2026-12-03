@@ -174,10 +174,6 @@ export async function GET(
     const reliabilityConfig = experiment.scope === 'benchmark'
       ? (asRecord(configSnapshot?.runConfig)?.reliability as FrozenReliabilityConfig | undefined) ?? null
       : null;
-    // 可靠性指标覆盖全部槽位，不随用例分页；复用 Benchmark 结果服务的计算。
-    const reliabilitySummaryPromise = reliabilityConfig
-      ? getBenchmarkExperimentResult({ experimentId: id, user: experiment.user, page: 1, pageSize: 1 }).then(result => result.reliability)
-      : Promise.resolve(null);
     let executionAgentOptions = null;
     let executionParameterDefinition = null;
     if (executionConfig?.agentParameterDefinition) {
@@ -287,13 +283,15 @@ export async function GET(
       }>;
     }>();
     if (experiment.scope === 'benchmark' && pagedCases.length) {
+      // Storage Core already orders artifacts and omits their creation timestamps.
+      const artifactOrder = coreContext ? {} : { orderBy: { createdAt: 'asc' as const } };
       const runs = await experimentReads.benchmarkCaseRun.findMany({
         where: { experimentId: id, experimentCaseId: { in: pagedCases.map((item) => item.id) } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: {
           datasetCase: { select: { externalCaseId: true } },
           artifacts: {
-            orderBy: { createdAt: 'asc' },
+            ...artifactOrder,
             select: { id: true, name: true, sha256: true, sizeBytes: true, mediaType: true },
           },
           evaluations: {
@@ -314,7 +312,7 @@ export async function GET(
               normalizedResultJson: true,
               runtimeFactsJson: true,
               artifacts: {
-                orderBy: { createdAt: 'asc' },
+                ...artifactOrder,
                 select: { id: true, name: true, kind: true, sha256: true, sizeBytes: true, mediaType: true },
               },
             },
@@ -781,7 +779,9 @@ export async function GET(
       createdAt: experiment.createdAt,
       scope: experiment.scope,
       benchmarkAdapterKey,
-      reliability: await reliabilitySummaryPromise,
+      reliability: reliabilityConfig
+        ? (await getBenchmarkExperimentResult({ experimentId: id, user: experiment.user, page: 1, pageSize: 1 })).reliability
+        : null,
       skillName: experiment.skillName,
       skillVersion: experiment.skillVersion,
       preset: experiment.preset,

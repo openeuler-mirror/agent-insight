@@ -152,6 +152,8 @@ async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) 
     throw new BenchmarkProtocolError('CASE_CONDITION_FILTER_INVALID', '条件或扰动大类筛选值不属于该实验', 400)
   }
   const evaluatorKey = evaluatorId.slice('benchmark:'.length)
+  // Core returns artifacts in creation order without exposing a timestamp.
+  const artifactOrder = usesCoreBenchmark() ? {} : { orderBy: { createdAt: 'asc' as const } }
   const runs = await benchmarkPrisma().benchmarkCaseRun.findMany({
     where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -168,7 +170,7 @@ async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) 
       reliabilityEvidenceJson: true,
       datasetCase: { select: { externalCaseId: true } },
       artifacts: {
-        orderBy: { createdAt: 'asc' },
+        ...artifactOrder,
         select: {
           id: true,
           name: true,
@@ -204,7 +206,7 @@ async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) 
           normalizedResultJson: true,
           runtimeFactsJson: true,
           artifacts: {
-            orderBy: { createdAt: 'asc' },
+            ...artifactOrder,
             select: {
               id: true,
               name: true,
