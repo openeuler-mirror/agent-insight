@@ -227,3 +227,5 @@ opencode
 - [Docker 部署](../how-to/platform/deploy-docker.md)——服务器与容器化部署完整说明
 - [模型注册](../how-to/platform/settings/model-registry.md)——供应商、协议与测试连接的完整说明
 - [客户端兼容性参考](../reference/observability/client-compatibility.md)——OpenCode 1.x / 2.x 迁移与各框架采集器差异
+
+环境与接入已经就绪，链路追踪里也出现了第一条记录。进入[链路追踪实战](./01-trace-observability.md)：用 mini-dev V0 实现一个简单需求，从执行过程、Token 用量与耗时状态读懂一条完整 Trace。
