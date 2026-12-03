@@ -121,8 +121,7 @@ test('the result panel shows every dimension; each item opens its own details', 
   const robustness = render('robustness')
   assert.match(robustness, /<button[^>]+aria-label="鲁棒性怎么算"/)
   assert.doesNotMatch(robustness, /什么是扰动|扰动就是我们故意给 Agent 制造的小意外|Agent 调用搜索工具/)
-  assert.match(robustness, /看 Agent 能不能继续完成任务。<button[^>]+aria-label="API 执行异常示例"/)
-  assert.doesNotMatch(robustness, /aria-label="工具结果异常示例"/)
+  assert.doesNotMatch(robustness, /aria-label="(?:API 执行异常|工具结果异常)示例"/)
   for (const part of ['aria-label="各扰动类型结果"', '让工具超时、报错或返回空白',
     'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '运行异常：扰动没有施加', '2 种扰动中 1 种运行出现异常']) {
     assert.ok(robustness.includes(part), part)
