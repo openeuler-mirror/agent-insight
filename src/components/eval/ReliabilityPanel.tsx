@@ -10,9 +10,9 @@
 import { Fragment, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type ConditionSummary, type DimensionSummary,
+import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type DimensionSummary,
   type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
-import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
+import { CLASS_COPY } from '@/components/eval/ReliabilityClassPicker';
 
 /** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
 export const EXCLUSION_LABELS: Record<ExclusionReason, string> = {
@@ -82,22 +82,6 @@ const head: React.CSSProperties = { padding: '7px 10px', fontWeight: 600, textAl
 const nameHead: React.CSSProperties = { ...head, width: '29%' };
 const scoreHead: React.CSSProperties = { ...head, width: '19%' };
 const table: React.CSSProperties = { width: '100%', minWidth: 320, tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 12.5 };
-const caption: React.CSSProperties = { fontSize: 13, fontWeight: 700, padding: '4px 0 8px', textAlign: 'left' };
-
-/** 一次或多次运行的对错：只有 1 次写答对/答错，多次写答对几次；没有结果返回 null。 */
-function Answered({ correct, total }: { correct: number; total: number }) {
-  if (total === 0) return <span style={muted}>—</span>;
-  if (total === 1) return correct ? <span style={{ color: 'var(--success, var(--accent))' }}>✓ 答对</span>
-    : <span style={{ color: 'var(--error)' }}>✗ 答错</span>;
-  return <span>答对 {correct} / {total} 次</span>;
-}
-
-/** 和基准运行相比有没有受影响（r = min(1, 扰动后 ÷ 基准)）。 */
-function impact(ratio: number): string {
-  if (ratio >= 1) return '没受影响';
-  if (ratio <= 0) return '受影响：基准能答对，扰动后答错了';
-  return `部分受影响：保持了基准运行表现的 ${pct(ratio)}`;
-}
 
 /** 两个维度共用指标表。鲁棒性的得分按扰动大类汇总，可附运行异常数。 */
 function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
@@ -138,43 +122,6 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
         })}
       </tbody>
     </table>
-  );
-}
-
-function ConditionRow({ row }: { row: ConditionSummary }) {
-  const reasons = (Object.keys(EXCLUSION_LABELS) as ExclusionReason[]).filter(key => row.excluded[key] > 0);
-  return (
-    <tr title={`${row.name}${row.class ? ' · ' + classLabel(row.class) : ''}`}>
-      <td style={cell}>
-        {reliabilityConditionLabel(row.name)}
-        {row.class && <span style={{ display: 'block', fontSize: 11, ...muted }}>{classLabel(row.class)}</span>}
-      </td>
-      <td style={cell}><Answered correct={row.countedCorrect} total={row.counted} /></td>
-      <td style={{ ...cell, ...secondary }}>
-        {row.ratio !== null ? impact(row.ratio)
-          : row.counted === 0 ? (reasons.length === 1 && reasons[0] === 'pending' ? EXCLUSION_LABELS.pending
-            : `运行异常：${reasons.filter(key => key !== 'pending').map(key => EXCLUSION_LABELS[key]).join('、') || '没有结果'}`)
-            : row.reason}
-      </td>
-    </tr>
-  );
-}
-
-function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
-  return (
-    <div className="overflow-x-auto">
-      <table aria-label="按条件明细" style={table}>
-        <caption style={caption}>每种扰动的结果</caption>
-        <thead>
-          <tr>
-            <th style={nameHead}>扰动</th>
-            <th style={scoreHead}>扰动后</th>
-            <th style={head}>和基准运行比</th>
-          </tr>
-        </thead>
-        <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
-      </table>
-    </div>
   );
 }
 
@@ -302,7 +249,6 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
             <div className="overflow-x-auto">
               <MetricTable dimension={dimension} summary={summary} />
             </div>
-            {dimension.key === 'robustness' && <ConditionTable summary={summary} />}
           </>))}
         </div>
       </div>

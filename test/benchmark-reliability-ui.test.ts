@@ -109,7 +109,6 @@ test('the result panel shows every dimension; each item opens its own details', 
   assert.equal((html.match(/role="tabpanel"/g) || []).length, 1)
   assert.match(html, /<button[^>]+aria-label="总体可靠性怎么算"/)
   assert.doesNotMatch(html, /怎么衡量总体可靠性|各占一份，取平均/)
-  assert.ok(!html.includes('按条件明细'), '按条件明细不在默认视图')
 
   const consistency = render('consistency')
   const consistencyDimension = summary.dimensions.find(dimension => dimension.key === 'consistency')
@@ -121,26 +120,21 @@ test('the result panel shows every dimension; each item opens its own details', 
   for (const text of ['答案一致性', '工具使用一致性', '操作顺序一致性', '用时一致性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
   assert.match(consistency, /title="OUTC：/)
 
-  // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
+  // 鲁棒性只展示按扰动大类汇总的表格。
   const robustness = render('robustness')
   assert.match(robustness, /<button[^>]+aria-label="鲁棒性怎么算"/)
   assert.doesNotMatch(robustness, /什么是扰动|每种扰动的鲁棒性怎么算|Agent 调用搜索工具|鲁棒性公式|同一组题加扰动后的平均答对率/)
   assert.doesNotMatch(robustness, /aria-label="(?:API 执行异常|工具结果异常)示例"/)
   for (const part of ['aria-label="各扰动类型结果"', '让工具超时、报错或返回空白',
-    'aria-label="按条件明细"', '受影响：基准能答对，扰动后答错了', '运行异常：扰动没有施加', '2 种扰动中 1 种运行出现异常']) {
+    '2 种扰动中 1 种运行出现异常']) {
     assert.ok(robustness.includes(part), part)
   }
-  // 大类给鲁棒性分数；小类写答对/答错，异常运行写明是什么异常，不说“没算进去”。
   for (const view of [consistency, robustness]) {
     assert.match(view, /<th[^>]*>得分<\/th><th[^>]*>含义<\/th>/)
   }
   assert.match(robustness, /API 执行异常<\/td><td[^>]*>0\.0%/)
-  const conditions = robustness.slice(robustness.indexOf('aria-label="按条件明细"'))
-  assert.match(conditions, /<caption[^>]*>每种扰动的结果<\/caption><thead>/)
-  assert.doesNotMatch(conditions, /<tfoot|基准运行（不加扰动）/)
-  assert.doesNotMatch(robustness, /每种扰动在每道题上只跑/)
-  assert.doesNotMatch(conditions, /保持率|正确率|\d+\.\d%</)
-  assert.doesNotMatch(robustness, /没算进去|算进去/)
+  assert.equal((robustness.match(/<table\b/g) || []).length, 1)
+  assert.doesNotMatch(robustness, /按条件明细|每种扰动的结果/)
   // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
   assert.doesNotMatch(robustness, /工具结果异常/)
 
