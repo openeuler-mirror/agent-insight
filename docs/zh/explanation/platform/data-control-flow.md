@@ -62,9 +62,7 @@ changefreq: monthly
 
 普通非 Skill、非 FI 的 Trace 生成与 Benchmark 使用创建时冻结的 `executionConcurrency`，默认 1。普通实验按 Case 有界并发执行每轮重试；数据库事务领取 Attempt 并校验同 Case 活动尝试和实验总活动数，迟到结果不能覆盖更新的活动尝试或已取消实验。整个生成批次结束后才进入既有通用评估池（每进程共享 4 条结果行）。
 
-Benchmark 调度器领取待执行 Case 时检查执行额度及评分积压上限。客户端提交终态后释放执行额度。平台为有效作答建立独立的评分记录，按评分并发上限领取。
-
-Harbor 按 Task 定义准备作答和评分沙箱。平台评分调度器读取 `config/benchmark/evaluator.yaml` 及其本机覆盖中的 `maxConcurrency`，在并发额度内领取待评分记录。
+Benchmark 调度器领取待执行 Case 时检查执行并发和待评分额度。客户端按 Task 定义准备沙箱，在每题的 Trial 内依次作答和评分。不同 Trial 可以同时作答或评分。客户端上传结果后，平台校验归档、保存 Verifier 给出的分数与证据，再汇总实验结果。
 
 客户端为普通 Case 隔离临时目录，Benchmark 继续使用每 Run 的工作区。活动进程与取消上下文按 Run 管理，长轮询收取命令不再等待普通 Case 完成。`components.concurrent-execution/v1.ready` 用于拒绝将大于 1 的并发下发到旧客户端；Skill/FI 保留原有互斥。
 

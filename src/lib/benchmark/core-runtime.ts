@@ -1,9 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {benchmarkCoreRpc,benchmarkCallbackRpc,type BenchmarkCallbackContext} from './core-store';
 import {getBenchmarkAdapter} from './adapter-registry';
-import {buildHarborAgentTask} from './harbor-adapter';
+import {buildHarborAgentTask,harborTrialArtifact} from './harbor-adapter';
 import {gradeHarborSubmission} from './harbor-core-grading';
-import {defaultEvaluatorTargetResolver} from './evaluator-target';
 import {benchmarkEvaluationDispatchDigest,type ArtifactDescriptor,type BenchmarkEvaluationDispatchRequest,type EvaluationJob} from '../../../packages/benchmark-protocol/src/evaluation-contracts';
 import {fingerprintJson,type AgentTaskEnvelope,type BenchmarkRunConfig,type JsonValue} from '../../../packages/benchmark-protocol/src/contracts';
 import type {BenchmarkEvaluationCompletion,NormalizedBenchmarkResult} from '../../../packages/benchmark-protocol/src/evaluator-contracts';
@@ -11,9 +10,11 @@ import {evidenceSource,matchesEvidenceCollection} from '../../../packages/benchm
 
 interface StoredArtifact {artifactId:string;sha256:`sha256:${string}`;size:number;name:string;kind:string;media_type:string;bytes_base64:string}
 interface CoreBenchmarkWork {
+ harbor_case?: Record<string,JsonValue>;
+ harbor_group?: {runId:string;caseId:string;rawCase:unknown}[];
  actor_username:string;handle:{job_id:string;case_id:string;experiment_id:string;[key:string]:unknown};job:{job_id:string;adapter_key:string;evaluator_key?:string;protocol_state:string};
  binding:{dataset_source?:Record<string,unknown>;dataset_content_hash:string;adapter:Record<string,unknown>;run_config:BenchmarkRunConfig&{legacyOwner?:string;submissionSource?:string}};case:{dataset_case:{publicPayload:JsonValue;privatePayload:JsonValue;rawCase:unknown}};
- runplan:{config:{public_callback_origin:string;executor_callback_origin:string}};request:({task:AgentTaskEnvelope}|{evaluationJob:EvaluationJob})&Record<string,unknown>;artifacts:StoredArtifact[];completion:BenchmarkEvaluationCompletion;completion_hash:string;
+ runplan:{config:{public_callback_origin:string;executor_callback_origin:string;harbor_job_concurrency?:number}};request:({task:AgentTaskEnvelope}|{evaluationJob:EvaluationJob})&Record<string,unknown>;artifacts:StoredArtifact[];completion:BenchmarkEvaluationCompletion;completion_hash:string;
 }
 function frozenAdapter(work:CoreBenchmarkWork){
  const adapter=getBenchmarkAdapter(work.job.adapter_key);const expected={...work.binding.adapter};delete expected.key;delete expected.evaluatorId;
@@ -35,41 +36,37 @@ export async function completeCoreBenchmarkExecution(context:BenchmarkCallbackCo
  await dispatchCoreBenchmarkChild(context,jobId,prepared.evaluationRunId);await refillCoreBenchmarkExecutions(context,jobId);return accepted;
 }
 
-export async function prepareCoreBenchmarkEvaluation(work:CoreBenchmarkWork,jobId:string,options:{evaluationId?:string;dispatchTarget?:{baseUrl:string;evaluatorKey:string}}={}){
+export async function prepareCoreBenchmarkEvaluation(work:CoreBenchmarkWork,jobId:string,options:{evaluationId?:string}={}){
+ if(work.job.adapter_key!=='harbor')throw Object.assign(new Error('此 Benchmark 的原评分服务已下线，请使用当前题集创建实验'),{status:410,code:'BENCHMARK_EVALUATOR_RETIRED'});
  const adapter=frozenAdapter(work);const imported=work.binding.run_config.submissionSource==='imported';const task=imported?undefined:(work.request as {task:AgentTaskEnvelope}).task;
  const artifacts=work.artifacts.map(artifact=>({descriptor:{artifactId:artifact.artifactId,executionRunId:jobId,name:artifact.name,mediaType:artifact.media_type,sha256:artifact.sha256,sizeBytes:artifact.size} satisfies ArtifactDescriptor,readBytes:async()=>checkedArtifact(artifact)}));
- try{await adapter.validateSubmission(task?{task,artifacts}:{submission:{runId:jobId,publicPayload:work.case.dataset_case.publicPayload,privatePayload:work.case.dataset_case.privatePayload},artifacts});}catch{throw Object.assign(new Error('Benchmark submission validation failed'),{status:422,benchmarkSubmissionInvalid:true});}
+ try{
+  if(work.harbor_case){
+   const trial=artifacts[0]?.descriptor;
+   if(artifacts.length!==1||trial.name!==harborTrialArtifact.name||trial.mediaType!==harborTrialArtifact.mediaType||trial.sizeBytes>harborTrialArtifact.maxBytes)throw Error('Invalid Harbor Trial submission');
+  }else await adapter.validateSubmission(task?{task,artifacts}:{submission:{runId:jobId,publicPayload:work.case.dataset_case.publicPayload,privatePayload:work.case.dataset_case.privatePayload},artifacts});
+ }catch{throw Object.assign(new Error('Benchmark submission validation failed'),{status:422,benchmarkSubmissionInvalid:true});}
  const evaluationId=options.evaluationId||'veval_'+createHash('sha256').update(JSON.stringify([work.handle.experiment_id,jobId,'initial-evaluation/v1'])).digest('hex').slice(0,32);const defaults=adapter.manifest.evaluation;
  const evaluationJob=adapter.buildEvaluationRequest({context:{evaluationRunId:evaluationId,executionRunId:jobId,experimentId:work.handle.experiment_id,caseId:work.handle.case_id,datasetContentHash:work.binding.dataset_content_hash},publicPayload:work.case.dataset_case.publicPayload,privatePayload:work.case.dataset_case.privatePayload,artifacts:artifacts.map(value=>value.descriptor),runConfig:{evaluatorKey:defaults.evaluatorKey,timeoutSeconds:defaults.defaultTimeoutSeconds,cpu:defaults.defaultResources.cpu,memoryMiB:defaults.defaultResources.memoryMiB,agentModel:imported?(work.binding.run_config.model||'imported/submission'):(task!.agentConfig.model||`${task!.agentConfig.platform}/${task!.agentConfig.agent}`)}});
+ if(work.harbor_case)evaluationJob.payload={...evaluationJob.payload as Record<string,JsonValue>,harborCase:work.harbor_case};
  const origin=work.runplan.config.public_callback_origin.replace(/\/$/,'');const payload={runId:evaluationId,evaluationJob,platformBaseUrl:origin,callbackBaseUrl:origin+'/api/benchmark/v1/evaluations/'+evaluationId,timeoutSeconds:defaults.defaultTimeoutSeconds};
- const target=options.dispatchTarget||(defaults.evaluatorKey === 'harbor' ? {baseUrl:origin} : defaultEvaluatorTargetResolver.resolve(defaults.evaluatorKey));return {...payload,requestDigest:benchmarkEvaluationDispatchDigest(payload),dispatchTarget:{baseUrl:target.baseUrl,evaluatorKey:defaults.evaluatorKey}};
+ return {...payload,requestDigest:benchmarkEvaluationDispatchDigest(payload),dispatchTarget:{baseUrl:origin,evaluatorKey:defaults.evaluatorKey}};
+
 }
 
 export async function dispatchCoreBenchmarkChild(context:BenchmarkCallbackContext,parentJobId:string,childJobId:string):Promise<void>{
  const dispatch=await benchmarkCallbackRpc<{handle:Record<string,unknown>;request:BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}}}>(context,'load_child_dispatch',{job_id:parentJobId,child_job_id:childJobId});
- const state=await postCoreBenchmarkEvaluation(dispatch.request,context.fetcher||fetch);
+ const state=await evaluateHarborTrial(dispatch.request,context.fetcher||fetch);
  await benchmarkCallbackRpc(context,'child_dispatch_checkpoint',{...dispatch.handle,job_id:parentJobId,child_job_id:childJobId,state});
 }
 
-async function postCoreBenchmarkEvaluation(dispatch:BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}},fetcher:typeof fetch=fetch):Promise<'accepted'|'unknown'|'failed'>{
- const {dispatchTarget,...request}=dispatch;
- if (request.evaluationJob?.benchmark?.key === 'harbor') {
-  const context = { capability: request.callbackHeaders?.['x-agent-insight-callback-token'] || '', fetcher };
-  const completion = await gradeHarborSubmission(request, context);
-  await completeCoreBenchmarkEvaluation(context, request.runId, completion);
-  return 'accepted';
- }
- const url=new URL(dispatchTarget.baseUrl);
- if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw Object.assign(new Error('Frozen evaluator target is invalid'),{status:409});
- let state:'accepted'|'unknown'|'failed'='unknown';
- try{
-  const response=await fetcher(dispatchTarget.baseUrl.replace(/\/$/,'')+'/api/v1/evaluations',{method:'POST',redirect:'error',headers:{'content-type':'application/json','idempotency-key':request.runId,'x-agent-insight-request-digest':request.requestDigest},body:JSON.stringify(request),signal:AbortSignal.timeout(10_000)});
-  const reader=response.body?.getReader();let size=0;const chunks:Uint8Array[]=[];if(reader){for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536){await reader.cancel();throw new Error('Evaluator response exceeds acknowledgement budget');}chunks.push(value);}}
-  const ack=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if(response.status===202&&ack?.runId===request.runId&&ack?.requestDigest===request.requestDigest&&ack?.status==='accepted')state='accepted';
-  else if([400,401,403,404,405,413,415,422].includes(response.status)&&ack?.error?.retryable===false&&typeof ack.error.code==='string')state='failed';
- }catch{}
- return state;
+async function evaluateHarborTrial(dispatch: BenchmarkEvaluationDispatchRequest & {dispatchTarget: {baseUrl: string; evaluatorKey: string}}, fetcher: typeof fetch = fetch): Promise<'accepted' | 'failed'> {
+ const request: BenchmarkEvaluationDispatchRequest = dispatch;
+ if (request.evaluationJob?.benchmark?.key !== 'harbor') return 'failed';
+ const context = {capability: request.callbackHeaders?.['x-agent-insight-callback-token'] || '', fetcher};
+ const completion = await gradeHarborSubmission(request, context);
+ await completeCoreBenchmarkEvaluation(context, request.runId, completion);
+ return 'accepted';
 }
 
 export async function completeCoreBenchmarkEvaluation(context:BenchmarkCallbackContext,jobId:string,completion:BenchmarkEvaluationCompletion):Promise<unknown>{
@@ -109,11 +106,12 @@ export async function dispatchCoreBenchmarkExecution(work:CoreBenchmarkWork,rpc:
  if(!client)throw Object.assign(new Error('Benchmark执行客户端不存在'),{status:404});const {assertBenchmarkExecutionTarget}=await import('./execution-targets');const target=assertBenchmarkExecutionTarget(client,adapter.manifest,config);
  if(target.executionProfile?.definitionDigest!==config.executionProfile?.definitionDigest)throw Object.assign(new Error('Benchmark execution profile changed'),{status:409});
  const {benchmarkDispatchDigest}=await import('../../../packages/benchmark-protocol/src/contracts');
- const input = { publicPayload: split.publicPayload, runConfig: config, context: {
+ const input = { publicPayload: split.publicPayload, runConfig: work.harbor_group
+  ? {...config,executionConcurrency:work.runplan.config.harbor_job_concurrency} : config, context: {
   runId: work.handle.job_id, experimentId: work.handle.experiment_id, caseId: work.handle.case_id,
  }};
  const task = work.request ? null : work.job.adapter_key === 'harbor'
-  ? await buildHarborAgentTask(input, source.rawCase, work.binding.dataset_source || {})
+  ? await buildHarborAgentTask(input, source.rawCase, work.binding.dataset_source || {}, work.harbor_group)
   : adapter.buildAgentTask(input);
  const base={runId:work.handle.job_id,task:task!,callbackBaseUrl:work.runplan.config.executor_callback_origin.replace(/\/$/,'')+'/api/benchmark/v1/runs/'+work.handle.job_id,timeoutSeconds:config.timeoutSeconds};const request=work.request||{...base,requestDigest:benchmarkDispatchDigest(base),clientId:config.clientId};
  await rpc('checkpoint',{...work.handle,request,operation_key:'benchmark-seal:'+work.handle.job_id,operation_request:{job_id:work.handle.job_id,request}});const sealed=await rpc('load_dispatch',work.handle) as {request:Record<string,unknown>};const {clientId,...wire}=sealed.request;void clientId;
@@ -169,7 +167,7 @@ export async function resumeCoreBenchmarkIntents(options:{limit?:number;workerId
    try{await dispatchCoreBenchmarkExecution(intent.work!,benchmarkCoreRpc,context.actor.username);}catch(error){await failCoreBenchmarkPreparation(intent.work!,benchmarkCoreRpc);throw error;}
   }else if(intent.event_type==='benchmark.dispatch.requested.v1'){
    let state:'accepted'|'unknown'|'failed'='unknown';let command:string|null=null;
-   if(intent.job.kind==='evaluate')state=await postCoreBenchmarkEvaluation(intent.request as unknown as BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}},context.options.fetcher||fetch);
+   if(intent.job.kind==='evaluate')state=await evaluateHarborTrial(intent.request as unknown as BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}},context.options.fetcher||fetch);
    else{const request={...intent.request};const clientId=String(request.clientId||'');delete request.clientId;const {dispatchBenchmarkCommandForCore}=await import('./scheduler');try{const outcome=await dispatchBenchmarkCommandForCore({user:context.actor.username,clientId,request});state=outcome.status==='accepted'?'accepted':outcome.status==='rejected'?'failed':'unknown';command=outcome.commandId;}catch{}}
    await finish('dispatch_ack',{state,command_id:command});
   }else if(intent.event_type==='benchmark.continuation.requested.v1'){
@@ -197,7 +195,7 @@ export async function importCoreBenchmarkSubmissions(input:{experimentId:string;
 
 export async function dispatchCoreBenchmarkEvaluationForOwner(jobId:string):Promise<void>{
  const handle=await benchmarkCoreRpc<Record<string,unknown>|null>('claim',{job_id:jobId,worker_id:'benchmark-owner-evaluator-controller'});if(!handle)return;
- const work=await benchmarkCoreRpc<CoreBenchmarkWork>('load_work',handle);await benchmarkCoreRpc('checkpoint',{...handle,request:work.request,operation_key:'benchmark-owner-eval-seal:'+jobId});const context=(await import('@/lib/storage-core/experiments')).requireCoreExperimentContext();const dispatch=await benchmarkCoreRpc<{request:BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}}}>('load_dispatch',handle);const state=await postCoreBenchmarkEvaluation(dispatch.request,context.options.fetcher||fetch);await benchmarkCoreRpc('dispatch_checkpoint',{...handle,state,operation_key:'benchmark-owner-eval-ack:'+jobId+':'+state});
+ const work=await benchmarkCoreRpc<CoreBenchmarkWork>('load_work',handle);await benchmarkCoreRpc('checkpoint',{...handle,request:work.request,operation_key:'benchmark-owner-eval-seal:'+jobId});const context=(await import('@/lib/storage-core/experiments')).requireCoreExperimentContext();const dispatch=await benchmarkCoreRpc<{request:BenchmarkEvaluationDispatchRequest&{dispatchTarget:{baseUrl:string;evaluatorKey:string}}}>('load_dispatch',handle);const state=await evaluateHarborTrial(dispatch.request,context.options.fetcher||fetch);await benchmarkCoreRpc('dispatch_checkpoint',{...handle,state,operation_key:'benchmark-owner-eval-ack:'+jobId+':'+state});
 }
 
 export async function dispatchCoreBenchmarkExecutionForOwner(jobId:string):Promise<void>{

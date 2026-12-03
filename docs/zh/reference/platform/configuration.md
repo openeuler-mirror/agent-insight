@@ -50,9 +50,10 @@ changefreq: "monthly"
 
 | 配置 | 范围 | 生效方式 |
 | --- | --- | --- |
-| `evaluator.yaml` / `evaluator.local.yaml` | 平台处理客户端回传的 Harbor Trial 结果 | `maxConcurrency` 默认 1，限制平台同时校验并入库的结果数。每用户上限可通过 `platform.local.yaml` 的 `benchmarks.scheduling.maxEvaluationConcurrencyPerUser` 设置 |
 | `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | 客户端执行回传所用的平台地址覆盖 | 为空时从实验请求地址推导 |
-| `platform.yaml` / `platform.local.yaml` | Benchmark 配置目录中的默认业务配置与本机覆盖 | 数据来源、自动导入等以此配置为准，详见 Benchmark 部署指南 |
+| `platform.yaml` / `platform.local.yaml` | Benchmark 配置目录中的默认业务配置与本机覆盖 | 配置数据来源、自动导入及派题额度，参见 Benchmark 部署指南 |
+
+`benchmarks.scheduling.maxPendingEvaluationsPerUser` 默认 128，限制每个用户在同一工作区可占用派题额度的 Case 数。[Benchmark 下载源与并发配置](../evaluation/benchmark-protocol.md#下载源与并发配置)
 
 `platform.yaml` 默认启用 SWE-bench Verified 自动导入。`bash scripts/start.sh` 会导入 `benchmarks.datasets` 中设置 `autoImport: true` 的 Harbor 题集。`platform.local.yaml` 中的 `benchmarks.datasets` 会替换整个默认列表。若本机覆盖文件只包含旧的 SWE-bench 配置，可移除该覆盖段以使用默认值。`hub` 指定 Harbor Hub 题集，可附加 `@ref` 固定版本。也可用 `source` 指向本地任务目录。Hub 来源需要平台主机安装 Harbor CLI，首次下载后重启直接使用已导入的快照。显示名称 `name` 按需填写。相对路径以当前 Benchmark 配置目录为基准。[SWE-bench 部署指南](../../how-to/evaluation/benchmarks/deploy-swe-bench.md) · [Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)
 
@@ -66,7 +67,7 @@ changefreq: "monthly"
 
 [English](../../../en/reference/platform/configuration.md)
 
-升级前，如本机的 `platform.local.yaml` 或 `evaluator.local.yaml` 配置了 `benchmarks.zsoft-l1`，请移除该配置段。ZSoft 旧接入已下线。
+升级前，如本机的 `platform.local.yaml` 配置了 `benchmarks.zsoft-l1`，请移除该配置段。ZSoft 旧接入已下线。
 
 ## 数据库存储配置
 

@@ -21,7 +21,6 @@ function startupFixture(ready=true){
   '@/lib/storage/prisma':{prismaRaw:new Proxy({},{get:(_target,key)=>{legacy.push(String(key));return {updateMany:async()=>({count:0})};}})},
   '@/lib/grayscale/startup-reap':{reapStaleGrayscaleRunsAtStartup:async()=>{legacy.push('grayscale');return 0;}},
   '@/lib/benchmark/scheduler':{startBenchmarkRunWatchdog:()=>legacy.push('benchmark-watchdog'),reapStaleBenchmarkRuns:async()=>{legacy.push('benchmark-reap');return 0;},resumeBenchmarkDispatchesAtStartup:async()=>{legacy.push('benchmark-resume');return 0;}},
-  '@/lib/benchmark/evaluation-scheduler':{startBenchmarkEvaluationWatchdog:()=>legacy.push('benchmark-eval-watchdog'),reapStaleBenchmarkEvaluations:async()=>{legacy.push('benchmark-eval-reap');return 0;},resumeBenchmarkEvaluationDispatchesAtStartup:async()=>{legacy.push('benchmark-eval-resume');return 0;}},
   '@/lib/benchmark/evaluation-continuation-service':{resumeBenchmarkEvaluationContinuations:async()=>{legacy.push('benchmark-eval-continue');return 0;}},
   '@/lib/ingest/otel-consumer/consumer':{startOtelSpoolConsumer:()=>{}},'@/lib/infra/poller':{startInfraPoller:()=>{}},
   '@/lib/engine/experiment/experiment-watch':{startExperimentWatcher:()=>legacy.push('experiment-watch')},'@/server/trace-datasets/manager':{startTraceDatasetManager:()=>{}},

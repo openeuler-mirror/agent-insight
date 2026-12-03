@@ -36,6 +36,8 @@ const clientFiles = [
   'scripts/reliability-client.cjs',
   'scripts/jiuwen-experiment-runtime.cjs',
   'scripts/jiuwen-enterprise-ws.cjs',
+  'scripts/install-jiuwen-enterprise.py',
+  'scripts/install-jiuwen-enterprise-rail.cjs',
   'scripts/xgovernor.cjs',
   'scripts/ordinary-experiment-state.cjs',
   'scripts/skill-experiment-workspace.cjs',
@@ -143,6 +145,7 @@ test('standalone cwd still serves complete client and RAS archives from the pack
 
   for (const [name, required] of [
     ['client', clientFiles],
+    ['jiuwen-admin', ['scripts/install-jiuwen-enterprise.py', 'scripts/install-jiuwen-enterprise-rail.cjs', 'services/harbor/enterprise_rail/client_config.py']],
     ['ras', [
       'scripts/agent-insight-home.cjs',
       'scripts/install-ras.js',

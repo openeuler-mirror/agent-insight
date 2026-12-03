@@ -980,6 +980,8 @@ function buildCapabilities(cfg, opts) {
   const components = {
     clientVersion: AGENT_VERSION,
     'harbor/v1': { supported: true },
+    'harbor-snapshot-job/v1': { ready: true },
+    'harbor-snapshot-job-trace/v1': { ready: true },
     'concurrent-execution/v1': { ready: true },
   }
   for (const platform of platforms) {

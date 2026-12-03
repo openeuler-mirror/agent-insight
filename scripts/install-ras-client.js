@@ -50,7 +50,7 @@ const CLIENT_SCRIPT = path.join(RUNTIME_DIR, 'reliability-client.cjs')
 const USER_CONFIG_DIR = path.join(getAgentInsightHome(), 'config')
 
 /** 常驻进程自身及其本地依赖 —— 少拷一个都会在启动时 MODULE_NOT_FOUND。 */
-const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
+const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'install-jiuwen-enterprise.py', 'install-jiuwen-enterprise-rail.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
 
 function installRuntime() {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true })

@@ -75,10 +75,6 @@ OpenCode 1.x 创建隔离目录时，会从客户端运行账号现有的 OpenCo
 
 ## 结果页
 
-<p align="center">
-  <img src="../../../../images/skills/evaluation/evaluation_case_result.png" alt="用例分析实验结果，包含任务结果分、轨迹质量、实验进度、冻结配置、评估器分解和 Case 明细" style="width: 100%; max-width: 1120px; height: auto; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff;" />
-</p>
-
 页面主要区域包括：
 
 ### 核心指标
@@ -120,7 +116,7 @@ Case 明细中的 **执行进度**可打开步骤弹窗，查看等待调度、A
 Case 与评估明细默认展开，执行过程中也可查看；可点击 **收起 Case 与评估明细**手动收起，再点击 **查看 Case 与评估明细**重新展开。明细包括：
 
 - 实验状态、Case 数、评估器数和完成/失败数量。
-- 综合均分与评估器分解。
+- 综合均分。
 - 每条 Case 的输入、参考输出、实际输出和结果/轨迹得分。
 - **详情**用于查看单条证据与评分点。
 - 操作按钮会根据失败阶段显示 **重新评测** 或 **重新执行**。

@@ -39,7 +39,7 @@ Skill optimization now requires per-case non-regression and explicit success for
 
 Temporary verification experiments created during optimization are automatically soft-deleted after completion, failure or confirmed cancellation. Reports retain summaries and internal evidence remains available for validated reuse. Source experiments and explicitly initiated retests remain available; deleted temporary experiments no longer have report links.
 
-Start Insight and confirm the dataset appears on the platform. Run the client installation command on the execution host. Select a client-reported Agent such as OpenCode’s `build`, xiaoO’s `defaultagent`, or your JiuwenSwarm Agent. Run one case and check its score, submission and Trace ID. [Benchmark deployment and acceptance (Chinese)](../../zh/how-to/evaluation/benchmarks/deploy-services.md)
+For source deployments, run `npm install` to prepare the platform Harbor CLI when automatic Hub imports are enabled. Start Insight and confirm the dataset appears on the platform. Run the client installation command on the execution host. Select a client-reported Agent such as OpenCode’s `build`, xiaoO’s `defaultagent`, or your JiuwenSwarm Agent. Run one case and check its score, submission and Trace ID. [Benchmark deployment and acceptance (Chinese)](../../zh/how-to/evaluation/benchmarks/deploy-services.md)
 
 After a diagnosed optimization passes retesting and is published, deploy it to the source client from the optimization record. The client creates a version-labelled backup before replacing the Skill. See [deploying a published version (Chinese)](../../zh/how-to/optimization/skills/optimize.md#6-下发已发布版本).
 
@@ -68,7 +68,7 @@ Trace filtering supports **Time → Custom time range** with optional start/end 
 
 Administrators (default: `admin` when `AGENT_INSIGHT_ADMIN_USERS` is empty) can read all users’ Traces. Their Trace list includes a **User** column and an administrator-only **User** filter (default: **All users**). Selecting an owner filters the list and statistics together and supports links, same-tab filter memory, and reset. Their dashboard continues to aggregate all users’ Traces. Ordinary users continue to see their own data. An explicit administrator list replaces the default. See the [Trace visibility guide (Chinese)](../../zh/how-to/observability/view-traces.md#列表页总览).
 
-To run SWE-bench with OpenCode, select the imported dataset in the experiment wizard and choose an OpenCode Agent reported by the client, such as `build`. Select the client, choose a reported model and the cases, then continue to environment preparation. Open a case to inspect its submission, trace and score or to regrade the same answer. [SWE-bench guide (Chinese)](../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
+To run SWE-bench with OpenCode, select the imported dataset in the experiment wizard and choose an OpenCode Agent reported by the client, such as `build`. Select the client, choose a reported model and the cases, then continue to environment preparation. Open a case to see the evaluation result and download its evidence ZIP when available. Follow the execution trace to review the Agent's actions. [SWE-bench guide (Chinese)](../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
 [Enable an isolated Storage Core Trace workflow](./platform/storage-core.md): explicit initialization, private configuration, password login and bounded Trace reads.
 
 

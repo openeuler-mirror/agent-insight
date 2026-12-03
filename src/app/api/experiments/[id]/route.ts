@@ -796,7 +796,8 @@ export async function GET(
               agentOptions: executionAgentOptions,
               executionProfile: (configSnapshot.runConfig as Record<string, unknown>).executionProfile || null,
               model: (configSnapshot.runConfig as Record<string, unknown>).model || null,
-              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
+              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).harborAgentTimeoutOverrideSeconds
+                ?? (configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
             }
           : configSnapshot?.executionTarget ? { ...asRecord(configSnapshot.executionTarget), agentOptions: executionAgentOptions } : null,
       },
@@ -951,6 +952,8 @@ export async function GET(
                   startedAt: benchmarkRun.startedAt?.toISOString() || null,
                   lastProgressAt: benchmarkRun.lastProgressAt?.toISOString() || null,
                   stageStartedAt: typeof executionProgressDetail?.stageStartedAt === 'string' ? executionProgressDetail.stageStartedAt : null,
+                  ...(typeof benchmarkRunFacts?.harborTrialStartedAt === 'string' || benchmarkRunFacts?.harborTrialStartedAt === null
+                    ? { harborTrialStartedAt: benchmarkRunFacts.harborTrialStartedAt } : {}),
                 },
                 evaluation: benchmarkEvaluation ? {
                   stage: typeof evaluationProgress?.stage === 'string' ? evaluationProgress.stage : null,

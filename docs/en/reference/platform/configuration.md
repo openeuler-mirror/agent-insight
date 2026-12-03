@@ -50,9 +50,10 @@ The probe only reads files accessible to the service process; it does not call a
 
 | Setting | Scope | Application |
 | --- | --- | --- |
-| `evaluator.yaml` / `evaluator.local.yaml` | Platform intake of Harbor Trial results returned by clients | `maxConcurrency` defaults to 1 and limits concurrent validation and persistence. Set the per-user limit with `benchmarks.scheduling.maxEvaluationConcurrencyPerUser` in `platform.local.yaml` |
 | `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | Platform URL override for client execution callbacks | Defaults to the experiment request origin |
-| `platform.yaml` / `platform.local.yaml` | Benchmark defaults and local overrides in the config directory | Source and auto-import settings; see the Benchmark deployment guide |
+| `platform.yaml` / `platform.local.yaml` | Benchmark defaults and local overrides in the config directory | Dataset sources, automatic import, and dispatch limits. See the Benchmark deployment guide |
+
+`benchmarks.scheduling.maxPendingEvaluationsPerUser` defaults to 128 and limits how many cases can occupy dispatch capacity for one user in a workspace. [Benchmark mirrors and concurrency](../evaluation/benchmark-protocol.md#download-mirrors-and-concurrency)
 
 `platform.yaml` enables automatic import of SWE-bench Verified by default. `bash scripts/start.sh` imports Harbor entries under `benchmarks.datasets` that set `autoImport: true`. A `benchmarks.datasets` entry in `platform.local.yaml` replaces the default list. Remove an old SWE-bench-only override to use the default. Set `hub` to a Harbor Hub dataset, optionally pinned with `@ref`, or `source` to a local Task directory. Hub downloads require the Harbor CLI on the platform host. Subsequent starts reuse the imported snapshot without contacting the Hub. To reuse an existing local import on startup, set its display name and registered snapshot directory as `name` and `source` in the local override. Entries can also set a display `name`. Resolve relative paths against the active Benchmark configuration directory. [SWE-bench deployment guide](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
 

@@ -465,7 +465,7 @@ Regression coverage lives in `collaboration.test.ts`, `collaboration-logging.tes
 
 `POST /api/experiments` 的普通生成 Trace 和 Benchmark 数据集请求支持正整数 `executionConcurrency`，缺省 1；显式 Benchmark 请求放在 `benchmark.runConfig.executionConcurrency`，兼容旧 `maxParallelAgentCases` 字段。普通值写入 `configSnapshotJson`，Benchmark 写入冻结的 `runConfigJson`。Skill、FI 与已有 Trace 不使用这个设置。运行时使用冻结值，执行并发大于 1 要求客户端上报 `components.concurrent-execution/v1.ready=true`。
 
-`GET /api/experiments/:id` 返回适用实验的 `executionConcurrency`。Case 的 `evaluationWaitCode` 取最近一次 Benchmark 评分记录的失败码。Harbor 评分在客户端完成，平台按并发上限处理已回传的 Trial 结果。[Harbor Benchmark 协议](../evaluation/benchmark-protocol.md)
+`GET /api/experiments/:id` 返回适用实验的 `executionConcurrency`。Case 的 `evaluationWaitCode` 取最近一次 Benchmark 评分记录的失败码。Harbor 评分在客户端完成，平台核验已回传的 Trial 归档并记录分数。[Harbor Benchmark 协议](../evaluation/benchmark-protocol.md)
 
 ### Trace 批量生成评测集
 

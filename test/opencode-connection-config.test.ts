@@ -89,7 +89,7 @@ test('挂载模式允许以原生权限选择禁止编辑的 plan Agent', async 
     'agent.list': { data: [{ id: 'plan', ...agent }] },
     'model.list': { data: [{ providerID: 'test', id: 'model', enabled: true, package: '@opencode/ai/providers/openai-compatible',
       settings: { apiKey: 'test-key' } }] },
-    'config.get': { data: [{ type: 'document', path: f.configFile, info: { agents: { plan: agent } } }] },
+    'config.get': { data: [{ type: 'document', path: f.configFile, info: { agents: { plan: agent }, websearch: { provider: 'exa' } } }] },
   };
   f.write(f.changeFile, `const replies = ${JSON.stringify(responses)};
 const result = replies[process.argv.at(-1)];
@@ -100,6 +100,7 @@ process.exit(0);`);
   assert.equal(connection.hostOpenCode.agent, 'plan');
   assert.equal(connection.hostOpenCode.definition.system, agent.system);
   assert.deepEqual(connection.hostOpenCode.profile.settings.agents.plan.permissions, permissions);
+  assert.deepEqual(connection.hostOpenCode.profile.settings.websearch, { provider: 'exa' });
 });
 
 test('v2 共用同步与异步预检，执行前不会回退 v1 配置解析且保留错误分类', async t => {

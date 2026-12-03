@@ -27,8 +27,6 @@ import { dispatchCommand } from '@/lib/reliability/control-dispatch'
 import { prisma } from '@/lib/storage/prisma'
 
 import { executorCallbackBaseUrl } from './executor-callback'
-import { prepareBenchmarkEvaluation } from './evaluation-preparation-service'
-import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
 import { waitForBenchmarkEvaluationContinuationsForTest } from './evaluation-continuation-service'
 import { prepareNextBenchmarkCaseRun } from './orchestrator'
 
@@ -216,13 +214,6 @@ function scheduleBenchmarkDispatch(runId: string, delayMs: number): void {
   }, delayMs)
   dispatchTimers.add(timer)
   timer.unref?.()
-}
-
-async function resumeSubmittedBenchmarkEvaluation(runId: string): Promise<void> {
-  const prepared = await prepareBenchmarkEvaluation(runId)
-  if (['queued', 'dispatch_unknown'].includes(prepared.status)) {
-    await dispatchBenchmarkEvaluation(prepared.evaluationRunId)
-  }
 }
 
 async function markDispatchFailed(
@@ -455,11 +446,10 @@ export async function startBenchmarkExperiment(input: {
   })
 
   const active = await prisma.benchmarkCaseRun.findMany({
-    where: { experimentId: experiment.id, status: { in: ['dispatching', 'dispatch_unknown', 'submitted'] } },
+    where: { experimentId: experiment.id, status: { in: ['dispatching', 'dispatch_unknown'] } },
     select: { id: true, status: true },
   })
-  const completions: Promise<void>[] = active.map((run: { id: string; status: string }) => run.status === 'submitted'
-    ? trackDispatchWork(resumeSubmittedBenchmarkEvaluation(run.id)) : dispatchBenchmarkRun(run.id))
+  const completions: Promise<void>[] = active.map((run: { id: string }) => dispatchBenchmarkRun(run.id))
   let firstRunId = active[0]?.id || null
   for (;;) {
     let prepared

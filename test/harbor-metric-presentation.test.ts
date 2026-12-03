@@ -25,6 +25,7 @@ test('metric definitions map binary results without guessing unknown or intermed
   assert.equal(presentHarborMetrics({ reward: 0 }, definitions)[0].text, '未通过')
   assert.equal(presentHarborMetrics({ reward: 0.5 }, definitions)[0].text, '0.5')
   assert.equal(presentHarborMetrics({ reward: 1 }, undefined)[0].text, '1')
+  assert.equal(presentHarborMetrics({ reward: 1 }, undefined)[0].label, '评测值')
   assert.equal(presentHarborMetrics({ reward: null }, definitions)[0].text, '—')
   assert.equal(presentHarborMetrics({ reward: 1 }, definitions)[0].raw, '1')
 })

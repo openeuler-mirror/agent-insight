@@ -45,7 +45,6 @@
     "services/harbor/opencode_profile.py",
 
     "services/harbor/xiaoo_agent.py",
-    "services/evaluator/",
     "services/storage/",
     "!services/storage/tests/",
     "!services/storage/**/__pycache__/",
@@ -60,7 +59,6 @@
     "!**/config/storage.local.json",
     "config/benchmark/platform.yaml",
 
-    "config/benchmark/evaluator.yaml",
     "config/benchmark/executor.yaml",
     "!scripts/**/__pycache__/",
     "!scripts/**/*.pyc",
@@ -103,6 +101,11 @@
     "!scripts/autogen_trace/build",
     "!scripts/autogen_trace/dist/",
     "!scripts/autogen_trace/*.egg-info/",
+    "!.next/standalone/config/benchmark/evaluator.yaml",
+    "!.next/standalone/scripts/evaluator.sh",
+    "!.next/standalone/services/evaluator/",
+    "!.next/standalone/generated/benchmark-catalog/evaluators.cjs",
+    "!.next/standalone/benchmarks/*/evaluator/",
     "!.next/standalone/scripts/autogen_trace/build",
     "!.next/standalone/scripts/autogen_trace/dist/",
     "!.next/standalone/scripts/autogen_trace/*.egg-info/"

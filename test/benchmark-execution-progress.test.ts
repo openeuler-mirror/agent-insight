@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { benchmarkExecutionProgress, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress'
+import { acceptBenchmarkProgress, benchmarkExecutionProgress, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress'
 
 const now = Date.parse('2026-10-26T06:10:00Z')
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString()
@@ -64,6 +64,23 @@ test('长时间排队不误报执行进度更新延迟', () => {
   assert.equal(result.waiting, true)
   assert.equal(result.delayed, false)
   assert.equal(result.steps[0].state, 'running')
+})
+
+test('Harbor 按实际 Trial 开始时间区分排队和运行', () => {
+  const jobProgress = fixture()
+  const queued = fixture()
+  queued.progressDetails!.execution.harborTrialStartedAt = null
+  assert.equal(acceptBenchmarkProgress(jobProgress, queued), queued)
+  assert.equal(benchmarkExecutionProgress(queued, now).label, '等待执行')
+
+  const running = fixture()
+  running.progressDetails!.execution.harborTrialStartedAt = ago(10)
+  const progress = benchmarkExecutionProgress(running, now)
+  assert.equal(progress.label, 'Trial 执行中')
+  assert.equal(progress.stageElapsed, 10_000)
+  assert.equal(benchmarkExecutionProgress(running, now + 600_000).delayed, false)
+  assert.equal(acceptBenchmarkProgress(running, queued), running)
+  assert.equal(benchmarkExecutionProgress({ ...queued, runStatus: 'evaluated' }, now).label, '已完成')
 })
 
 test('上传中保留整理提交物进度，不提前显示评测完成', () => {

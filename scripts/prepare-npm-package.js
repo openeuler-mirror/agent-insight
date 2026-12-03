@@ -55,7 +55,7 @@ function copyBenchmarkExecutionRuntime(packageRoot, standaloneDir) {
   }
   const collectorFiles = require('./xiaoo-trace-collector/manifest.js').RUNTIME_FILES
   const collectorPaths = ['manifest.js', 'hooks.json', ...collectorFiles].map(file => `scripts/xiaoo-trace-collector/${file}`)
-  for (const file of ['scripts/xgovernor.cjs', 'scripts/reliability-client.cjs', 'scripts/jiuwen-enterprise-ws.cjs', 'scripts/ws-client.cjs', 'scripts/jiuwen-experiment-runtime.cjs', 'scripts/install-ras-client.js', 'scripts/agent-insight-home.cjs', 'scripts/lib/fi-python-runtime.cjs', 'scripts/agent-trace-collectors/shared/trace-transport.cjs', 'services/harbor/benchmark.py', 'services/harbor/swe_raw/sitecustomize.py', 'services/harbor/atif_trace.py', 'services/harbor/harness_cache.py', 'services/harbor/opencode_v2.py', 'services/harbor/opencode_profile.py', 'services/harbor/jiuwen-runtime.Dockerfile', 'services/harbor/jiuwen-runtime.lock', 'services/harbor/jiuwen_agent.py', 'services/harbor/jiuwen_enterprise_agent.py', 'services/harbor/jiuwen_enterprise_ws.cjs', 'services/harbor/enterprise_rail/__init__.py', 'services/harbor/enterprise_rail/rail.py', 'services/harbor/enterprise_rail/bridge.py', 'services/harbor/enterprise_rail/client_config.py', 'services/harbor/enterprise_rail/sandbox_search.py', 'services/harbor/jiuwen_sandbox.py', 'scripts/jiuwen_extension/extension.py', 'scripts/jiuwen_extension/extension.yaml', 'services/harbor/xiaoo_agent.py', ...collectorPaths]) {
+  for (const file of ['scripts/xgovernor.cjs', 'scripts/reliability-client.cjs', 'scripts/jiuwen-enterprise-ws.cjs', 'scripts/install-jiuwen-enterprise.py', 'scripts/install-jiuwen-enterprise-rail.cjs', 'scripts/ws-client.cjs', 'scripts/jiuwen-experiment-runtime.cjs', 'scripts/install-ras-client.js', 'scripts/agent-insight-home.cjs', 'scripts/lib/fi-python-runtime.cjs', 'scripts/agent-trace-collectors/shared/trace-transport.cjs', 'services/harbor/benchmark.py', 'services/harbor/swe_raw/sitecustomize.py', 'services/harbor/atif_trace.py', 'services/harbor/harness_cache.py', 'services/harbor/opencode_v2.py', 'services/harbor/opencode_profile.py', 'services/harbor/jiuwen-runtime.Dockerfile', 'services/harbor/jiuwen-runtime.lock', 'services/harbor/jiuwen_agent.py', 'services/harbor/jiuwen_enterprise_agent.py', 'services/harbor/jiuwen_enterprise_ws.cjs', 'services/harbor/enterprise_rail/__init__.py', 'services/harbor/enterprise_rail/rail.py', 'services/harbor/enterprise_rail/bridge.py', 'services/harbor/enterprise_rail/client_config.py', 'services/harbor/enterprise_rail/sandbox_search.py', 'services/harbor/jiuwen_sandbox.py', 'scripts/jiuwen_extension/extension.py', 'scripts/jiuwen_extension/extension.yaml', 'services/harbor/xiaoo_agent.py', ...collectorPaths]) {
     const source = path.join(packageRoot, file)
     if (!fs.existsSync(source)) continue
     const destination = path.join(standaloneDir, file)
@@ -257,6 +257,7 @@ function ensureStandalonePackage(packageRoot = process.cwd()) {
   const publicDir = path.join(packageRoot, 'public')
   const standalonePublicDir = path.join(standaloneDir, 'public')
   copyDirIfMissing(publicDir, standalonePublicDir, 'Public files')
+  fs.copyFileSync(path.join(publicDir, 'jiuwen-enterprise-admin.sh'), path.join(standalonePublicDir, 'jiuwen-enterprise-admin.sh'))
   // An existing standalone/public may contain a manifest from an earlier build.
   fs.cpSync(path.join(publicDir, 'autogen', 'packages'), path.join(standalonePublicDir, 'autogen', 'packages'), { recursive: true })
 
@@ -265,7 +266,7 @@ function ensureStandalonePackage(packageRoot = process.cwd()) {
   copyDirIfMissing(scriptsDir, standaloneScriptsDir, 'Scripts')
   copyBenchmarkExecutionRuntime(packageRoot, standaloneDir)
   fs.mkdirSync(path.join(standaloneDir, 'config', 'benchmark'), { recursive: true })
-  for (const filename of ['platform.yaml', 'evaluator.yaml', 'executor.yaml']) {
+  for (const filename of ['platform.yaml', 'executor.yaml']) {
     const source = path.join(packageRoot, 'config', 'benchmark', filename)
     if (fs.existsSync(source)) fs.copyFileSync(source, path.join(standaloneDir, 'config', 'benchmark', filename))
   }

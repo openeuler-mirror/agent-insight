@@ -489,6 +489,69 @@ class BenchmarkCompatibilityHTTPTests(unittest.TestCase):
         digest=hashlib.sha256(json.dumps(value).encode()).hexdigest()
         return hmac.new(bytes.fromhex('a'*64),'\0'.join((purpose,'alice','w',digest)).encode(),hashlib.sha256).hexdigest()
 
+    def test_platform_preset_available_on_first_read_without_a_publisher(self):
+        import hashlib
+        from services.storage.tests.test_benchmark_core import BenchmarkCoreTests
+        body=BenchmarkCoreTests.dataset(self)
+        name=body['public_dataset']['name']
+        identity='bp_'+hashlib.sha256(name.encode()).hexdigest()
+        body.update(dataset_id=identity, adapter_key='harbor', content_hash='sha256:'+'a'*64,
+                    source={'datasetVersion':'b'*64})
+        public_id='public_'+identity
+        body['public_dataset']['id']=public_id
+        register={'action':'register','preset':body}
+        key=Path(self.temp.name)/'controller'
+        key.write_text('a'*64)
+        key.chmod(0o600)
+        self.runtime.controller_key_file=key
+        url='/v1/compat/benchmarks?catalog=platform'
+        status,_,_=self.request(url,self.token,register)
+        self.assertEqual(status,403)
+        import hmac
+        def publish(request):
+            digest=hashlib.sha256(json.dumps(request).encode()).hexdigest()
+            proof=hmac.new(bytes.fromhex('a'*64),'\0'.join(('benchmark-presets/v1','platform-presets','platform-presets',digest)).encode(),hashlib.sha256).hexdigest()
+            return self.request(url,body=request,headers={'x-storage-controller-proof':proof})
+        for reused in (False,True):
+            status,data,_=publish(register)
+            self.assertEqual(status,200,data)
+            self.assertEqual(data['value']['reused'],reused)
+        status,_,_=publish({'action':'register','preset':{**body,'content_hash':'sha256:'+'c'*64}})
+        self.assertEqual(status,409)
+        reader=self.iam.issue_api_credential(self.token,'w',['read'])
+        status,data,_=self.request('/v1/compat/datasets?workspace_id=w',reader,{'action':'list'})
+        self.assertEqual(status,200,data)
+        self.assertEqual([row['id'] for row in data['value']],[public_id])
+        self.assertNotIn('PRIVATE GOLD',json.dumps(data))
+        for _ in range(2):
+            status,data,_=self.request('/v1/compat/benchmarks?workspace_id=w',reader,{'action':'dataset_load','dataset_id':identity})
+            self.assertEqual(status,200,data)
+            self.assertTrue(data['value']['shared'])
+            self.assertEqual(len(data['value']['cases']),1)
+        create={'action':'create','dataset_id':identity,'operation_key':'preset-selection',
+                'experiment':{'id':'preset-experiment','name':'Preset selection','cases':[]},
+                'selection':{'mode':'explicit','caseIds':['dc']},'adapter':{'key':'harbor'}}
+        status,data,_=self.request('/v1/compat/benchmarks?workspace_id=w',self.token,create,
+                                   {'x-storage-controller-proof':self.proof('experiment-frozen-assets/v1',create)})
+        self.assertEqual(status,200,data)
+        self.assertEqual(data['value']['caseCount'],1)
+        ordinary={**body,'action':'dataset_import','dataset_id':'user-copy','share_workspace':True,'operation_key':'copy'}
+        writer=self.iam.issue_api_credential(self.token,'w',['read','write'])
+        status,_,_=self.request('/v1/compat/benchmarks?workspace_id=w',writer,ordinary,{'x-storage-controller-proof':self.proof('experiment-frozen-assets/v1',ordinary)})
+        self.assertEqual(status,403)
+        self.control.create_workspace('second','Second')
+        self.iam.create_principal('bob','bob','Bob')
+        self.iam.bind_workspace('second',principal_id='bob')
+        status,_,_=self.request('/v1/compat/datasets?workspace_id=second',reader,{'action':'list'})
+        self.assertEqual(status,403)
+        bob=self.iam.issue_session_for_provisioning('bob')
+        status,data,_=self.request('/v1/compat/benchmarks?workspace_id=second',bob,{'action':'dataset_list'})
+        self.assertEqual(status,200,data)
+        self.assertEqual([row['id'] for row in data['value']],[identity])
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM benchmark_dataset_heads').fetchone()[0],2)
+            self.assertEqual(con.execute("SELECT status FROM iam_principals WHERE principal_id='__agent_insight_system__'").fetchone()[0],'disabled')
+
     def test_definition_dispatch_is_actor_and_body_bound(self):
         import sys,types
         from unittest.mock import patch

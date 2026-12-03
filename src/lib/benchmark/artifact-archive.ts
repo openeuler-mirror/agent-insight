@@ -3,18 +3,21 @@
 
 import AdmZip from 'adm-zip'
 import { inflateRawSync } from 'node:zlib'
-import { ARTIFACT_ARCHIVE_LIMITS, type ArtifactArchiveListing } from './artifact-archive-contract'
+import { ARTIFACT_ARCHIVE_LIMITS, BENCHMARK_EVIDENCE_ARCHIVE_FILENAME, type ArtifactArchiveListing } from './artifact-archive-contract'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
+import { isEvidencePath } from '../../../packages/benchmark-protocol/artifact-path.cjs'
+
+const VERIFIER_ARCHIVE_MAX_BYTES = 32 * 1024 * 1024
 
 function invalid(message: string): never {
   throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_INVALID', message, 422)
 }
 
-function archiveIndex(bytes: Buffer) {
-  const entries = new AdmZip(bytes).getEntries()
+function archiveIndex(bytes: Buffer, include?: (name: string) => boolean) {
+  const entries = new AdmZip(bytes).getEntries().filter(entry => !include || include(entry.entryName))
   const files = entries.filter(entry => !entry.isDirectory)
   if (files.length > ARTIFACT_ARCHIVE_LIMITS.files || entries.length > 600) {
-    throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_LIMIT', '归档超过 200 个文件，仅提供压缩包下载', 413)
+    throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_LIMIT', include ? '评测证据的归档条目超过限制' : '归档超过 200 个文件，仅提供压缩包下载', 413)
   }
   let totalBytes = 0
   const names = new Set<string>()
@@ -28,8 +31,8 @@ function archiveIndex(bytes: Buffer) {
     }
     names.add(name)
     totalBytes += entry.header.size
-    if (totalBytes > ARTIFACT_ARCHIVE_LIMITS.expandedBytes) {
-      throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_LIMIT', '归档解压后超过 10 MiB，仅提供压缩包下载', 413)
+    if (totalBytes > (include ? VERIFIER_ARCHIVE_MAX_BYTES : ARTIFACT_ARCHIVE_LIMITS.expandedBytes)) {
+      throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_LIMIT', include ? '评测证据超过 32 MiB' : '归档解压后超过 10 MiB，仅提供压缩包下载', 413)
     }
   }
   return { files, totalBytes }
@@ -100,4 +103,58 @@ export function readArtifactArchiveEntry(bytes: Buffer, member: string, preview 
     if (error instanceof BenchmarkProtocolError) throw error
     invalid('归档成员内容校验失败')
   }
+}
+
+export async function buildBenchmarkEvidenceArchive<T extends { name: string; sizeBytes: number }>(
+  files: readonly T[],
+  read: (file: T) => Buffer | Promise<Buffer>,
+) {
+  if (!files.length) throw new BenchmarkProtocolError('EVALUATION_EVIDENCE_NOT_FOUND', '暂无评测证据', 404)
+  if (files.length > ARTIFACT_ARCHIVE_LIMITS.files
+    || files.reduce((total, file) => total + file.sizeBytes, 0) > VERIFIER_ARCHIVE_MAX_BYTES) {
+    throw new BenchmarkProtocolError('ARTIFACT_ARCHIVE_LIMIT', '评测证据超过打包限制', 413)
+  }
+  const names = new Set(files.map(file => file.name))
+  if (names.size !== files.length || files.some(({ name }) =>
+    !isEvidencePath(name) || name.split('/').slice(0, -1).some((_, index, directories) =>
+      names.has(directories.slice(0, index + 1).join('/'))))) {
+    invalid('评测证据包含不受支持的路径')
+  }
+  const zip = new AdmZip()
+  for (const file of files) {
+    zip.addFile(`verifier/${file.name}`, await read(file))
+  }
+  return zip.toBuffer()
+}
+
+export async function extractBenchmarkVerifierArchive(bytes: Buffer) {
+  const isVerifier = (name: string) => /^(?:submission\/)?verifier\//.test(name)
+  let index: ReturnType<typeof archiveIndex>
+  try {
+    index = archiveIndex(bytes, isVerifier)
+  } catch (error) {
+    if (error instanceof BenchmarkProtocolError) throw error
+    invalid('无法读取评测证据归档')
+  }
+  return buildBenchmarkEvidenceArchive(index.files.map(entry => ({
+    name: entry.entryName.replace(/^(?:submission\/)?verifier\//, ''),
+    sizeBytes: entry.header.size,
+    entry,
+  })), ({ entry }) => {
+    try {
+      return readEntry(entry)
+    } catch (error) {
+      if (error instanceof BenchmarkProtocolError) throw error
+      invalid('评测证据内容校验失败')
+    }
+  })
+}
+
+export function benchmarkEvidenceArchiveResponse(bytes: Buffer) {
+  return new Response(new Uint8Array(bytes), { headers: {
+    'content-type': 'application/zip',
+    'content-length': String(bytes.byteLength),
+    'content-disposition': `attachment; filename="${BENCHMARK_EVIDENCE_ARCHIVE_FILENAME}"`,
+    'cache-control': 'private, no-store',
+  } })
 }

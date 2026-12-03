@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 
 import { parse } from 'dotenv'
@@ -27,12 +26,8 @@ const CONFIG_KEYS = new Set([
   'AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP',
 ])
 
-export type EvaluatorRuntimeConfigSnapshot = Readonly<{
-  source: 'file' | 'environment'
-  revision: string
+type ExecutorCallbackConfigSnapshot = Readonly<{
   executorCallbackBaseUrl?: string
-  evaluatorBaseUrl?: string
-  allowInsecureHttp: boolean
 }>
 
 type RuntimeConfigProviderOptions = {
@@ -62,52 +57,14 @@ function normalizeUrl(value: string | undefined, label: string): string | undefi
   return url.toString().replace(/\/$/, '')
 }
 
-function parseBoolean(value: string | undefined): boolean {
-  const normalized = value?.trim() || 'true'
-  if (normalized !== 'true' && normalized !== 'false') {
-    throw new Error('AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP 必须是 true 或 false')
-  }
-  return normalized === 'true'
-}
-
-function isLoopback(hostname: string): boolean {
-  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]'
-}
-
 function buildSnapshot(
-  source: 'file' | 'environment',
   values: NodeJS.ProcessEnv | Record<string, string>,
-  requireComplete: boolean,
-): EvaluatorRuntimeConfigSnapshot {
-  const allowInsecureHttp = parseBoolean(values.AGENT_INSIGHT_BENCHMARK_EVALUATOR_ALLOW_INSECURE_HTTP)
+): ExecutorCallbackConfigSnapshot {
   const executorCallbackBaseUrl = normalizeUrl(
     values.AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL,
     'AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL',
   )
-  const evaluatorBaseUrl = normalizeUrl(
-    values.AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL,
-    'AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL',
-  )
-  if (requireComplete && !evaluatorBaseUrl) throw new Error('运行时配置文件必须提供 Evaluator Base URL')
-  if (evaluatorBaseUrl) {
-    const evaluatorUrl = new URL(evaluatorBaseUrl)
-    if (evaluatorUrl.protocol === 'http:' && !isLoopback(evaluatorUrl.hostname) && !allowInsecureHttp) {
-      throw new Error('非本机 Evaluator Base URL 必须使用 HTTPS，或显式允许受控内网 HTTP')
-    }
-  }
-  const revisionInput = JSON.stringify({
-    executorCallbackBaseUrl,
-    evaluatorBaseUrl,
-    allowInsecureHttp,
-  })
-  const revision = createHash('sha256').update(revisionInput).digest('hex').slice(0, 24)
-  return Object.freeze({
-    source,
-    revision,
-    ...(executorCallbackBaseUrl ? { executorCallbackBaseUrl } : {}),
-    ...(evaluatorBaseUrl ? { evaluatorBaseUrl } : {}),
-    allowInsecureHttp,
-  })
+  return Object.freeze({ executorCallbackBaseUrl })
 }
 
 function parseConfigFile(source: string): Record<string, string> {
@@ -121,11 +78,11 @@ function parseConfigFile(source: string): Record<string, string> {
   return parse(source)
 }
 
-export class EvaluatorRuntimeConfigProvider {
+export class ExecutorCallbackConfigProvider {
   private readonly configuredPath?: string
   private readonly environment: NodeJS.ProcessEnv
   private readonly onInvalidUpdate: (message: string) => void
-  private activeFileSnapshot?: EvaluatorRuntimeConfigSnapshot
+  private activeFileSnapshot?: ExecutorCallbackConfigSnapshot
   private lastFileIdentity?: string
   private lastInvalidIdentity?: string
 
@@ -133,7 +90,7 @@ export class EvaluatorRuntimeConfigProvider {
     this.configuredPath = options.configPath
     this.environment = options.environment || process.env
     this.onInvalidUpdate = options.onInvalidUpdate || ((message) => {
-      console.error(`[benchmark/evaluator-runtime-config] ${message}`)
+      console.error(`[benchmark/executor-callback-config] ${message}`)
     })
   }
 
@@ -141,7 +98,7 @@ export class EvaluatorRuntimeConfigProvider {
     return this.configuredPath || resolveAgentInsightDataPath('config', 'benchmark-evaluator.env')
   }
 
-  snapshot(): EvaluatorRuntimeConfigSnapshot {
+  snapshot(): ExecutorCallbackConfigSnapshot {
     const configPath = this.configPath()
     let stat: fs.Stats
     try {
@@ -153,7 +110,7 @@ export class EvaluatorRuntimeConfigProvider {
       }
       this.activeFileSnapshot = undefined
       this.lastFileIdentity = undefined
-      return buildSnapshot('environment', this.environment, false)
+      return buildSnapshot(this.environment)
     }
     const identity = `${configPath}:${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeMs}`
     if (identity === this.lastFileIdentity && this.activeFileSnapshot) return this.activeFileSnapshot
@@ -163,7 +120,7 @@ export class EvaluatorRuntimeConfigProvider {
         throw new Error('运行时配置文件权限必须为 0600')
       }
       const values = parseConfigFile(fs.readFileSync(configPath, 'utf8'))
-      const snapshot = buildSnapshot('file', values, true)
+      const snapshot = buildSnapshot(values)
       this.activeFileSnapshot = snapshot
       this.lastFileIdentity = identity
       this.lastInvalidIdentity = undefined
@@ -173,7 +130,7 @@ export class EvaluatorRuntimeConfigProvider {
         `运行时配置更新无效，继续使用上一份有效配置：${error instanceof Error ? error.message : '未知错误'}`,
         identity,
       )
-      return this.activeFileSnapshot || buildSnapshot('environment', this.environment, false)
+      return this.activeFileSnapshot || buildSnapshot(this.environment)
     }
   }
 
@@ -184,4 +141,4 @@ export class EvaluatorRuntimeConfigProvider {
   }
 }
 
-export const defaultEvaluatorRuntimeConfigProvider = new EvaluatorRuntimeConfigProvider()
+export const defaultExecutorCallbackConfigProvider = new ExecutorCallbackConfigProvider()

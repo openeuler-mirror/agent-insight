@@ -106,6 +106,8 @@ interface ExperimentDetail {
     traceAttemptStatus?: string | null;
     caseValues?: Record<string, unknown> | null;
     benchmark?: {
+      runAttemptNo?: number;
+      evaluationAttemptNo?: number;
       submissionSource?: string;
       adapterKey: string;
       displayName: string;
@@ -678,7 +680,8 @@ export function ExperimentCaseDetail({
       }, column.path), { format: column.format });
       return `${column.label}：${truncateBenchmarkText(value, column.truncate)}`;
     });
-    return [...values, benchmark.reference.description].filter(Boolean).join('\n');
+    const description = benchmark.adapterKey === 'harbor' ? '按题目随附的测试规则评测。' : benchmark.reference.description;
+    return [...values, description].filter(Boolean).join('\n');
   })();
 
   const backControl = embedded && onBack ? (
@@ -773,7 +776,7 @@ export function ExperimentCaseDetail({
 
             <ExperimentReferenceOverride values={caseRow.caseValues}/>
             <div
-              className="mb-4 grid min-w-0 max-w-full items-stretch gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]"
+              className={`mb-4 grid min-w-0 max-w-full items-stretch gap-3 ${isBenchmark ? 'lg:grid-cols-2' : 'lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]'}`}
             >
               {([
                 { label: '任务输入', value: caseRow.input, missing: '' },
@@ -784,15 +787,7 @@ export function ExperimentCaseDetail({
                       missing: 'Benchmark 测试契约不可用',
                     }
                   : { label: '预期输出', value: caseRow.referenceOutput || '', missing: '未标注预期输出' },
-                isBenchmark
-                  ? {
-                      label: '提交物',
-                      value: caseRow.benchmark?.submissions
-                        .map((artifact) => `${artifact.name} · ${benchmarkPresentationText(artifact.sizeBytes, { format: 'bytes' })}`)
-                        .join('\n') || '',
-                      missing: '尚未生成提交物',
-                    }
-                  : { label: '实际输出', value: caseRow.actualOutput, missing: '' },
+                ...(isBenchmark ? [] : [{ label: '实际输出', value: caseRow.actualOutput, missing: '' }]),
               ] as const).map((box) => (
                 <div key={box.label} style={{ display: 'flex', flexDirection: 'column' }}>
                   <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--foreground-muted)', marginBottom: 5 }}>
@@ -813,6 +808,7 @@ export function ExperimentCaseDetail({
               const rows = byCategory[cat];
               if (!rows.length && !isBenchmarkCase) return null;
               const summary = categorySummary(rows);
+              const showCategoryScore = !isBenchmarkCase || rows.some(row => !row.evaluatorId.startsWith('benchmark:'));
               return (
                 <section key={cat} aria-labelledby={`case-evaluation-${cat}`} style={{ ...CARD, minWidth: 0, maxWidth: '100%', overflow: 'hidden', marginBottom: 14 }}>
                   <div style={{
@@ -824,13 +820,15 @@ export function ExperimentCaseDetail({
                       <span className="hidden text-[10.5px] text-foreground-muted sm:inline">勾选已完成项作为诊断依据</span>
                     )}
                     <span style={{ flex: 1 }} />
-                    <span style={{ fontSize: 17, fontWeight: 700, color: 'var(--accent)' }}>
-                      {typeof summary.avg === 'number' ? summary.avg : '—'}
-                    </span>
-                    <span style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>
-                      类目均分 · {summary.scored}/{summary.total} 项计入
-                      {summary.adjusted > 0 && ` · 含 ${summary.adjusted} 项人工修正`}
-                    </span>
+                    {showCategoryScore && <>
+                      <span style={{ fontSize: 17, fontWeight: 700, color: 'var(--accent)' }}>
+                        {typeof summary.avg === 'number' ? summary.avg : '—'}
+                      </span>
+                      <span style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>
+                        类目均分 · {summary.scored}/{summary.total} 项计入
+                        {summary.adjusted > 0 && ` · 含 ${summary.adjusted} 项人工修正`}
+                      </span>
+                    </>}
                   </div>
                   {rows.length === 0 ? (
                     <p className="m-0 px-4 py-5 text-center text-xs text-foreground-muted">
@@ -872,8 +870,8 @@ export function ExperimentCaseDetail({
                             (caseRow.benchmark.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions, metric)
                           : [];
                         const metricLabel = metricPresentation?.label
-                          || metric?.key
-                          || '结果';
+                          || (metric?.key === 'reward' ? '评测值' : metric?.key)
+                          || '评测值';
                         const metricValue = benchmarkPresentationText(
                           metricPresentation
                             ? benchmarkPresentationValue({ primaryMetric: metric }, metricPresentation.path)
@@ -906,62 +904,39 @@ export function ExperimentCaseDetail({
                               <b style={{ fontSize: 12.5 }}>
                                 {evaluatorName}
                               </b>
-                              <TagChip text="预置" />
-                              <TagChip text="Benchmark 评测" />
-                              <span style={{ flex: 1 }} />
-                              <span style={{ background: outcomeTone?.bg, color: outcomeTone?.fg || 'var(--foreground-muted)', fontSize: 11, padding: '2px 9px', borderRadius: 8, fontWeight: 600 }}>
-                                {outcome.label}
-                              </span>
-                              <span className="text-sm font-semibold text-foreground">
-                                {outcome.score === null ? '—' : `${outcome.score} 分`}
-                              </span>
                             </div>
-                            <div style={{ padding: '11px 13px' }}>
-                              <div style={{ fontSize: 12, color: 'var(--foreground-secondary)', marginBottom: 10 }}>
+                            <div className="grid gap-3 px-3 py-3">
+                              <div className="grid gap-1 text-sm">
+                                <span className="font-medium text-foreground-secondary">评测结果</span>
                                 {failed ? (
                                   <EvaluationErrorNotice message={benchmarkFailureDisplayMessage(
                                     r.errorMessage || '评测未产出结果。',
                                     benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : caseRow.benchmark?.progressStage === 'preparing' ? 'prepare' : 'execution',
                                   )} />
-                                ) : !mappedMetrics.length && r.summary}
-                              </div>
-                              {(mappedMetrics.length > 0 || metric) && (
-                                <details className="mb-3 text-sm text-foreground-secondary">
-                                  <summary className="cursor-pointer">原始指标</summary>
-                                  {mappedMetrics.length
-                                    ? mappedMetrics.map(item => (
-                                      <div key={item.key} className="break-words">
-                                        {item.label}：{item.text}
-                                        {(item.label !== item.key || item.text !== item.raw) && (
-                                          <span className="ml-2 font-mono text-foreground-muted">{item.key} = {item.raw}</span>
-                                        )}
+                                ) : r.status === 'done' && mappedMetrics.length > 0 ? (
+                                  <dl className="m-0 grid gap-1">
+                                    {mappedMetrics.map(item => (
+                                      <div key={item.key} className="flex flex-wrap items-baseline gap-x-2 break-words">
+                                        <dt className="text-foreground-secondary">{item.label}</dt>
+                                        <dd className="m-0 font-semibold text-foreground">{item.text}</dd>
                                       </div>
-                                    ))
-                                    : <div>{metricLabel}：{metricValue}</div>}
-                                </details>
-                              )}
-                              {points.length > 0 && (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                                  {points.map((point) => {
-                                    const value = benchmarkPresentationText(point.value, {
-                                      format: point.format,
-                                      total: point.total,
-                                    });
-                                  return (
-                                    <div key={point.label} style={{ padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--background-secondary)' }}>
-                                      <div style={{ fontSize: 10, color: 'var(--foreground-muted)', marginBottom: 3 }}>{point.label}</div>
-                                      <b style={{ fontSize: 13 }}>{value}</b>
-                                    </div>
-                                  );
-                                  })}
-                                </div>
-                              )}
+                                    ))}
+                                  </dl>
+                                ) : (
+                                  <div className="flex flex-wrap items-baseline gap-x-2">
+                                    <span className="font-semibold" style={{ color: outcomeTone?.fg }}>{outcome.label}</span>
+                                    {r.status === 'done' && metric && <span>{metricLabel} {metricValue}</span>}
+                                  </div>
+                                )}
+                              </div>
                               {user && (
                                 <BenchmarkArtifactActions
+                                  key={`${caseRow.benchmark?.runAttemptNo}:${caseRow.benchmark?.evaluationAttemptNo}`}
                                   user={user}
+                                  experimentId={detail.id}
+                                  completed={r.status === 'done'}
                                   submissions={caseRow.benchmark?.submissions || []}
                                   evidence={caseRow.benchmark?.evidenceArtifacts || []}
-                                  presentation={caseRow.benchmark?.presentation}
                                 />
                               )}
                             </div>

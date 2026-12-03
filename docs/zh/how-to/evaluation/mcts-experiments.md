@@ -6,6 +6,9 @@ changefreq: monthly
 ---
 
 <a id="mcts-实验用户使用说明书"></a>
+
+本文记录原 MCTS Benchmark 的操作。原独立评分服务已下线，已有实验的得分、日志和 Trace 可以继续查看。当前 Benchmark 的部署和运行步骤见 [Harbor Benchmark 指南](./benchmarks/deploy-services.md)。
+
 适用于已部署 MCTS 和 xGovernor 的使用者。**所有终端命令在 MCTS 执行机上执行**；文中及截图中的地址、目录和主机均为示例，请使用自己的配置。
 
 ## 1. 接入前准备
@@ -89,9 +92,9 @@ curl -sSf "https://insight.example.com/api/ingest/setup?key=<当前账号的APIK
 
 打开实验详情查看进度和 Case 结果。**已完成**表示评测流程完成，是否解决任务以 **Resolved** 为准；执行失败时点击 Case 的 **详情**查看错误。
 
-![实验详情页面：综合分、Harness 结果、同评测基线趋势和 Case 明细中的 model.patch 与 Resolved 结果](../../../images/agent/evaluation/mcts/experiment-result.png)
+![旧版实验详情截图，展示单条 Case 的 model.patch 和 Resolved 结果](../../../images/agent/evaluation/mcts/experiment-result.png)
 
-*图 8：单条 Case 通过评测的结果示例。*
+*图 8：旧版实验详情中的单条 Case 结果。*
 
 ### 5.2 最终 Patch 与评测证据
 
@@ -123,10 +126,7 @@ curl -sSf "https://insight.example.com/api/ingest/setup?key=<当前账号的APIK
 | `MCTS_LLM_INSUFFICIENT_BALANCE` | 模型服务明确返回余额或付费额度不足，检查所用账户或渠道后重跑 Case |
 | `MCTS_LLM_OUTPUT_TRUNCATED` | 输出达到 token 上限，写文件工具可能未执行；缩短单次输出或分段写入，并核对有效输出限额 |
 | 环境修复后重新执行 | 点击 **重试 / 重跑 Case**，沿用原实验参数 |
-| 已有 Patch，评测阶段失败 | 点击 **Benchmark 重评**，使用已有提交物重新评测 |
 | 需要中止执行 | 使用平台停止入口；中断时尚未生成 Patch 的 Case 可能没有提交物 |
-
-不同 Case 可以同时提交 **Benchmark 重评**，复用已有提交物，不重新执行 MCTS。首次评测和重评共用评测服务的并发容量；例如服务配置 `EVALUATOR_MAX_CONCURRENCY=4` 时，合计最多同时执行 4 个评测，其余自动排队。若管理员配置了单用户并发配额，还需遵守该配额。同一 Case 在重评完成前不能重复提交。重评会自动触发镜像准备，镜像尚未就绪时显示等待并自动重试。
 
 **Trace 耗时与执行上限的计时范围不同。** Trace 可能未包含首次 xGovernor 请求前的准备时间；Case 总耗时还包含工作区准备和中断清理。判断是否超时，以 Case 的错误说明和配置上限为准。
 

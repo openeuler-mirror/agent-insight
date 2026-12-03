@@ -20,4 +20,3 @@ benchmarks:
   scheduling:
     maxPendingEvaluations: 256
     maxPendingEvaluationsPerUser: 128
-    maxEvaluationConcurrencyPerUser: null

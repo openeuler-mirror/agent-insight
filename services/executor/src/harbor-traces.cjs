@@ -79,10 +79,11 @@ function jiuwenTraceId(payload) {
 }
 
 class HarborTraceDelivery {
-  constructor({ baseDir, script, callback, getApiKey, insightBaseUrl, runProcess, fetchImpl = fetch, logError }) {
+  constructor({ baseDir, script, callback, getApiKey, insightBaseUrl, runProcess, fetchImpl = fetch, logError, loadRequest }) {
     this.root = path.join(baseDir, 'harbor-traces')
     this.script = script
     this.callback = callback
+    this.loadRequest = loadRequest
     this.getApiKey = getApiKey || (() => null)
     this.endpoint = `${insightBaseUrl.replace(/\/$/, '')}/api/ingest/otel/v1/traces`
     this.runProcess = runProcess
@@ -93,8 +94,8 @@ class HarborTraceDelivery {
     this.timer.unref?.()
   }
 
-  async enqueue(runId, trajectoryFile, format = 'atif') {
-    if (!RUN_ID.test(runId)) return 'queue_failed'
+  async enqueue(runId, trajectoryFile, format = 'atif', { leaderRunId, resultPath } = {}) {
+    if (!RUN_ID.test(runId) || (leaderRunId && !RUN_ID.test(leaderRunId))) return 'queue_failed'
     let staging
     try {
       const stat = await fs.lstat(trajectoryFile).catch(error => {
@@ -105,11 +106,16 @@ class HarborTraceDelivery {
       if (!stat?.isFile()) return native ? 'missing_trace' : 'missing_atif'
       if (!this.getApiKey()) return 'missing_key'
       if (native && stat.size > MAX_NATIVE_TRACE_BYTES) return 'queue_failed'
+      const destination = path.join(this.root, runId)
+      if (existsSync(destination)) return 'queued'
       await fs.mkdir(this.root, { recursive: true, mode: 0o700 })
       staging = await fs.mkdtemp(path.join(this.root, '.trace-'))
       await fs.copyFile(trajectoryFile, path.join(staging, native ? `${format}-trace.otlp.json` : 'trajectory.json'))
+      if (leaderRunId) {
+        await fs.writeFile(path.join(staging, 'leader'), leaderRunId, { mode: 0o600 })
+      }
       if (!native) {
-        const resultPath = path.join(path.dirname(trajectoryFile), 'result.json')
+        resultPath ||= path.join(path.dirname(trajectoryFile), 'result.json')
         if (existsSync(resultPath)) {
           const { agent_execution: timing } = JSON.parse(await fs.readFile(resultPath, 'utf8'))
           if (timing) await fs.writeFile(path.join(staging, 'agent-execution.json'), JSON.stringify({
@@ -117,7 +123,7 @@ class HarborTraceDelivery {
           }), { mode: 0o600 })
         }
       }
-      await fs.rename(staging, path.join(this.root, runId))
+      await fs.rename(staging, destination)
       this.kick()
       return 'queued'
     } catch {
@@ -165,14 +171,22 @@ class HarborTraceDelivery {
     const payload = path.join(directory, native ? 'trace.otlp.json' : 'trace.pb')
     const acknowledged = path.join(directory, 'accepted')
     const signal = this.controller.signal
+    const leader = await fs.readFile(path.join(directory, 'leader'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
     const report = async (harborTraceStatus) => {
-      try {
-        await this.callback.progress({ runId }, 'agent_running', {
-          harborTraceStatus,
-          ...(harborTraceStatus === 'accepted' ? { traceId } : {}),
-        })
-      } catch (error) {
-        if (error.status !== 404 && error.code !== 'EXPERIMENT_CANCELLED') throw error
+      const request = await this.loadRequest?.(leader || runId)
+      if (!leader || request?.runId === leader) {
+        try {
+          await this.callback.progress(request || { runId }, 'agent_running', {
+            harborTraceStatus,
+            ...(harborTraceStatus === 'accepted' ? { traceId } : {}),
+          }, leader ? runId : undefined)
+        } catch (error) {
+          if (error.status !== 404 && error.code !== 'EXPERIMENT_CANCELLED'
+            && (!leader || ![401, 403, 409].includes(error.status))) throw error
+        }
       }
       await fs.rm(directory, { recursive: true, force: true })
     }

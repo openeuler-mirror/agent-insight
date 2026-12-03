@@ -28,10 +28,12 @@ import type { JsonValue } from '../../../packages/benchmark-protocol/src/contrac
 import { normalizeBenchmarkAgentOptions } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { prisma } from '@/lib/storage/prisma'
+import { parseCapabilities } from '@/lib/reliability/client-registry'
 
 import { benchmarkEvaluatorId, getBenchmarkAdapter } from './adapter-registry'
 import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
+import { harborExecutionBudget } from './harbor-adapter'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
 
@@ -150,10 +152,10 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   if (!dataset || dataset.status !== 'ready') {
     throw new BenchmarkProtocolError('BENCHMARK_DATASET_NOT_FOUND', 'Benchmark 数据集不存在或未就绪', 404)
   }
-  const adapter = getBenchmarkAdapter(dataset.adapterKey)
-  if (!imported&&adapter.manifest.supportsAgentExecution === false) {
-    throw new BenchmarkProtocolError('BENCHMARK_AGENT_EXECUTION_UNSUPPORTED', '该 Benchmark 不支持 Agent 执行', 409)
+  if (dataset.adapterKey !== 'harbor') {
+    throw new BenchmarkProtocolError('BENCHMARK_EVALUATOR_RETIRED', '此 Benchmark 的原评分服务已下线，请选择当前题集', 410)
   }
+  const adapter = getBenchmarkAdapter(dataset.adapterKey)
   const catalogInputs = new Map<string, string>()
   try {
     const catalogCases = JSON.parse(dataset.agentEvalDataset.casesJson) as Array<{
@@ -188,7 +190,7 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   }
   const reportedAgent = target?.agentCatalog?.find(entry => entry.id === agent)
   const agentLabel = reportedAgent?.label.trim()
-  if (dataset.adapterKey === 'harbor' && !imported) {
+  if (!imported) {
     if (agentOptions != null) throw new BenchmarkProtocolError('AGENT_OPTIONS_UNSUPPORTED', '当前执行端仅接收 Agent 和模型', 400)
     const model = input.runConfig.model?.trim()
     if (!model) throw new BenchmarkProtocolError('MODEL_REQUIRED', '请选择客户端上报的运行模型', 400)
@@ -197,18 +199,30 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   }
   const resolved = imported?{agentOptions:undefined,definition:undefined}:resolveAgentOptions(target!.parameterDefinitions, platform, agent, agentOptions)
   agentOptions = resolved.agentOptions
-  if (!imported&&executionConcurrency > 1 && JSON.parse(client!.capabilitiesJson || '{}').components?.['concurrent-execution/v1']?.ready !== true) {
+  const components = parseCapabilities(client?.capabilitiesJson).components
+  const ready = (name: string) => (components?.[name] as { ready?: unknown } | undefined)?.ready === true
+  if (!imported&&executionConcurrency > 1 && !ready('concurrent-execution/v1')) {
     throw new BenchmarkProtocolError('CLIENT_UPGRADE_REQUIRED', '执行并发大于 1 需要升级客户端', 400)
   }
 
+  const harborSnapshotJob = usesCoreBenchmark() && ready('harbor-snapshot-job/v1')
+  const harborAgentTimeoutOverrideSeconds = imported ? undefined : input.runConfig.agentTimeoutSeconds
+  const executionBudget = harborAgentTimeoutOverrideSeconds === undefined
+    ? timeoutSeconds
+    : await harborExecutionBudget(cases.map(row => parsePublicPayload(row.publicPayloadJson)), harborAgentTimeoutOverrideSeconds)
   const runConfig = {
+    ...(harborSnapshotJob ? {
+      harborSnapshotJob,
+      ...(ready('harbor-snapshot-job-trace/v1') ? { harborSnapshotTrace: true } : {}),
+    } : {}),
     ...(target?.executionProfile ? { executionProfile: target?.executionProfile, executionArch: ['arm64', 'aarch64'].includes(client!.arch || '') ? 'arm64' as const : 'amd64' as const } : {}),
     ...(imported?{submissionSource:'imported' as const}:{}),
     platform,
     agent,
     ...(agentOptions ? { agentOptions, agentParameterDefinition: resolved.definition } : {}),
     ...(input.runConfig.model?.trim() ? { model: input.runConfig.model.trim() } : {}),
-    timeoutSeconds,
+    ...(harborAgentTimeoutOverrideSeconds !== undefined ? { harborAgentTimeoutOverrideSeconds } : {}),
+    timeoutSeconds: executionBudget,
     executionConcurrency,
   }
   const evaluatorIds = Array.from(new Set([
@@ -219,10 +233,6 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
     const publicPayload = parsePublicPayload(datasetCase.publicPayloadJson)
     const runId = newRunId()
     const experimentCaseId = newExperimentCaseId()
-    if (!imported && dataset.adapterKey !== 'harbor') adapter.buildAgentTask({
-      publicPayload, runConfig,
-      context: { runId, experimentId: 'preflight', caseId: experimentCaseId },
-    })
     return {
       datasetCase,
       ordinal,

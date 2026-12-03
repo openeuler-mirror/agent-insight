@@ -40,7 +40,7 @@ export type HarborTraceStatus =
 export type BenchmarkExecutionProgress = {
   kind: 'execution'
   stage: 'preparing' | 'agent_running' | 'collecting' | 'uploading' | 'cleaning'
-  progress?: { traceId?: string; harborTraceStatus?: HarborTraceStatus; message?: string; elapsedSeconds?: number; stageStartedAt?: string; stageDeadlineAt?: string }
+  progress?: { traceId?: string; harborTraceStatus?: HarborTraceStatus; message?: string; elapsedSeconds?: number; stageStartedAt?: string; stageDeadlineAt?: string; reportsHarborTrialStarts?: boolean; harborTrialStartedAt?: string }
   occurredAt: string
 }
 

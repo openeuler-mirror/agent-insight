@@ -31,8 +31,6 @@ import { resolveAgentInsightDataPath } from '@/lib/env'
 import { prisma } from '@/lib/storage/prisma'
 import { mergeTraceFacts, traceIdFromFacts } from '@/lib/trace-reference'
 
-import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
-import { prepareBenchmarkEvaluation } from './evaluation-preparation-service'
 import { failBenchmarkCaseResults } from './experiment-lifecycle'
 
 const ACTIVE_STATUSES = new Set([
@@ -304,11 +302,6 @@ export async function completeBenchmarkRun(input: {
     const evaluation = await prisma.benchmarkEvaluation.findFirst({
       where: { caseRunId: input.runId, attemptNo: 1 },
     })
-    if (evaluation && ['queued', 'dispatch_unknown'].includes(evaluation.status)) {
-      void dispatchBenchmarkEvaluation(evaluation.id).catch((error) => {
-        console.error('[benchmark/run-callback] evaluation redispatch failed', error)
-      })
-    }
     return {
       accepted: true,
       status: run.status,
@@ -381,31 +374,11 @@ export async function completeBenchmarkRun(input: {
     )
     return { accepted: true, status }
   }
-  try {
-    const prepared = await prepareBenchmarkEvaluation(input.runId)
-    void dispatchBenchmarkEvaluation(prepared.evaluationRunId).catch((error) => {
-      console.error('[benchmark/run-callback] evaluation dispatch failed', error)
-    })
-    return {
-      accepted: true,
-      status,
-      evaluationRunId: prepared.evaluationRunId,
-    }
-  } catch (error) {
-    if (!(error instanceof BenchmarkProtocolError) || error.details?.phase !== 'submission-validation') {
-      throw error
-    }
-    await prisma.benchmarkCaseRun.updateMany({
-      where: { id: input.runId, status: { not: 'cancelled' } },
-      data: {
-        status: 'submission_invalid',
-        failureCode: error.code,
-        failureMessage: error.message,
-      },
-    })
-    void failBenchmarkCaseResults(input.runId, error.message).catch((continuationError) => {
-      console.error('[benchmark/run-callback] invalid submission continuation failed', continuationError)
-    })
-    return { accepted: true, status: 'submission_invalid' }
-  }
+  const message = '此 Benchmark 的原评分服务已下线，请使用当前题集创建实验'
+  await prisma.benchmarkCaseRun.updateMany({
+    where: { id: input.runId, status: 'submitted' },
+    data: { status: 'evaluation_failed', failureCode: 'BENCHMARK_EVALUATOR_RETIRED', failureMessage: message },
+  })
+  await failBenchmarkCaseResults(input.runId, message)
+  return { accepted: true, status: 'evaluation_failed' }
 }

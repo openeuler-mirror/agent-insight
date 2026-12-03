@@ -40,6 +40,7 @@ class HarborBenchmarkTest(unittest.TestCase):
 
     def test_import_and_dispatch_complete_original_task(self):
         first = benchmark.import_dataset(self.task.parent, self.store)
+        self.assertEqual(first["cases"][0]["agentTimeouts"], [{"seconds": None}])
         self.assertEqual(first, benchmark.import_dataset(self.task, self.store))
         request = benchmark.dispatch(self.store, first["datasetVersion"], "task-a", "opencode", "model",
                                      self.root / "outbox")
@@ -51,6 +52,265 @@ class HarborBenchmarkTest(unittest.TestCase):
         (public / "instruction.md").write_text("different")
         with self.assertRaisesRegex(ValueError, "does not match"):
             benchmark.answer(public.parent, self.root / "client")
+
+    def test_import_projects_task_timeout_and_step_overrides(self):
+        (self.task / "task.toml").write_text(
+            '[agent]\ntimeout_sec = 300\n'
+            '[[steps]]\nname = "inspect"\n'
+            '[[steps]]\nname = "review"\n[steps.agent]\ntimeout_sec = 90\n'
+        )
+        result = benchmark.import_dataset(self.task, self.store)
+        self.assertEqual(result["cases"][0]["agentTimeouts"], [
+            {"step": "inspect", "seconds": 300},
+            {"step": "review", "seconds": 90},
+        ])
+
+    def test_execution_budget_keeps_the_longest_selected_verifier_and_step_time(self):
+        (self.task / "task.toml").write_text(
+            '[environment]\nbuild_timeout_sec = 700\n[verifier]\ntimeout_sec = 1500\n'
+            '[[steps]]\nname = "first"\n'
+            '[[steps]]\nname = "second"\n[steps.verifier]\ntimeout_sec = 2000\n'
+        )
+        unselected = self.task.parent / "unselected"
+        shutil.copytree(self.task, unselected)
+        (unselected / "task.toml").write_text('[verifier]\ntimeout_sec = 99999\n')
+        version = benchmark.import_dataset(self.task.parent, self.store)["datasetVersion"]
+        for seconds in (600, 1200):
+            budget = benchmark.dataset_execution_budget(self.store, {
+                "datasetVersion": version, "taskIds": ["task-a"], "agentTimeoutSeconds": seconds,
+            })
+            self.assertEqual(budget["timeoutSeconds"], 700 + 1200 + 120 + seconds * 2 + 1500 + 2000)
+
+    def test_single_task_passes_the_same_harbor_agent_override_as_batch(self):
+        version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
+        request = benchmark.dispatch(self.store, version, "task-a", "oracle", "fixture/model",
+                                     self.root / "outbox", "single")
+        client_dir = self.root / "client"
+
+        def inspect_command(args, **kwargs):
+            self.assertEqual(args[:3], ["harbor", "run", "-p"])
+            self.assertNotIn("-a", args)
+            self.assertNotIn("-m", args)
+            config = benchmark.read_json(Path(args[args.index("-c") + 1]))
+            self.assertEqual(config, {"agents": [{"name": "oracle", "model_name": "fixture/model", "override_timeout_sec": 600}],
+                                      "agent_timeout_multiplier": 1})
+            raise RuntimeError("checked command")
+
+        with patch.object(benchmark.subprocess, "run", side_effect=inspect_command) as cli:
+            with self.assertRaisesRegex(RuntimeError, "checked command"):
+                benchmark.answer(self.root / "outbox" / request["runId"], client_dir,
+                                 prepared=({"env": {}, "dataset": {}}, None), agent_timeout_seconds=600)
+        cli.assert_called_once()
+
+    def test_dataset_job_stages_individual_trial_results_before_exit(self):
+        hub = "demo/benchmark"
+        names = ["task-a", "demo/task-b", "unselected"]
+        source = self.task.parent
+        for index, name in enumerate(names[1:], 1):
+            task = source / f"task-{index}"
+            shutil.copytree(self.task, task)
+            (task / "task.toml").write_text(f'[task]\nname = "{name}"\n[agent]\ntimeout_sec = {30 + index}\n')
+        imported = benchmark.import_dataset(source, self.store)
+        selected = [{"runId": f"run-{index}", "taskId": name} for index, name in enumerate(names[:2])]
+        cases = [item | {"agent": "oracle", "model": "demo/model", "hub": hub} for item in
+                 benchmark.dataset_task_specs(self.store, {"datasetVersion": imported["datasetVersion"], "cases": selected})]
+        request = {case["runId"]: case for case in cases}
+        for override in (None, 600, 1200):
+            with self.subTest(override=override):
+                work = self.root / f"job-{override}"
+                work.mkdir()
+                archive = work / "task-bundles.zip"
+                plan = work / "plan.json"
+                benchmark.write_json(plan, {"source": "snapshot", "hub": hub, "executionConcurrency": 4,
+                                            "agentTimeoutOverrideSeconds": override, "cases": cases})
+                with archive.open("wb") as output:
+                    benchmark.dispatch_job_bundle(self.store, cases[:1], output)
+                with patch.object(benchmark.subprocess, "run") as cli:
+                    with self.assertRaisesRegex(ValueError, "archive differs from the frozen Case selection"):
+                        benchmark.run_dataset_job(plan)
+                    cli.assert_not_called()
+                with archive.open("wb") as output:
+                    benchmark.dispatch_job_bundle(self.store, cases, output)
+
+                def run(command, **kwargs):
+                    self.assertEqual(command[:5], ["harbor", "run", "-n", "4", "-c"])
+                    self.assertFalse({"-d", "--dataset", "-i"} & set(command))
+                    config = benchmark.read_json(Path(command[command.index("-c") + 1]))
+                    tasks = [Path(task["path"]) for task in config["tasks"]]
+                    self.assertEqual([task.name for task in tasks], [benchmark.task_directory(name) for name in names[:2]])
+                    self.assertEqual([benchmark.tree_digest(task) for task in tasks], [case["publicHash"] for case in cases])
+                    self.assertEqual(tomllib.loads((tasks[1] / "task.toml").read_text())["agent"]["timeout_sec"], 31)
+                    self.assertEqual(config["agent_timeout_multiplier"], 1)
+                    self.assertEqual(config.get("agents"), None if override is None else [
+                        {"name": "oracle", "model_name": "demo/model", "override_timeout_sec": override}])
+                    self.assertEqual("-a" in command, override is None)
+                    job = work / "job"
+                    job.mkdir()
+                    benchmark.write_json(job / "result.json", {"stats": {"n_trials": 2}})
+                    for index, case in enumerate(cases):
+                        case_dir = work / case["runId"]
+                        case_dir.mkdir()
+                        trial = job / f"trial-{index}"
+                        trial.mkdir()
+                        benchmark.write_json(case_dir / "trial.json", {"trialName": trial.name})
+                        if index:
+                            self.assertTrue((work / "ready" / "run-0.json").is_file())
+                            self.assertFalse((work / "ready" / "run-1.json").exists())
+                        benchmark.write_json(trial / "result.json", {
+                            "id": trial.name,
+                            "task_name": case["taskId"],
+                            "finished_at": "2026-12-03T00:00:00Z",
+                            "agent_execution": {"finished_at": "2026-12-03T00:00:00Z"},
+                            "config": {"agent": {"name": case["agent"], "model_name": case["model"]}},
+                            "verifier_result": {"rewards": {"reward": index}},
+                        })
+                        (trial / "verifier").mkdir()
+                        (trial / "verifier" / "report.json").write_text("{}")
+                        benchmark.stage_dataset_trial(case, trial, work / "ready")
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch.object(benchmark.subprocess, "run", side_effect=run) as cli:
+                    outcome = benchmark.run_dataset_job(plan)
+                cli.assert_called_once()
+                self.assertEqual(outcome, {"exitCode": 0})
+                self.assertFalse(list(work.rglob("answer.zip")))
+                artifact = work / "ready" / "run-0.json"
+                result = benchmark.validate_dataset_trial(artifact, request["run-0"], work)
+                self.assertEqual(result["rewards"], {"reward": 0})
+                self.assertEqual((work / "verifier" / "report.json").read_text(), "{}")
+                with self.assertRaisesRegex(ValueError, "frozen Case"):
+                    benchmark.validate_dataset_trial(artifact, request["run-1"], work)
+
+    def test_snapshot_task_download_uses_the_frozen_hash(self):
+        catalog = benchmark.import_dataset(self.task, self.store)
+        version = catalog["datasetVersion"]
+        spec, = benchmark.dataset_task_specs(self.store, {"datasetVersion": version,
+                  "cases": [{"runId": "case-run", "taskId": "task-a"}]})
+        (self.store / "datasets" / version / "task-a" / "instruction.md").write_text("changed after sealing")
+        with self.assertRaisesRegex(ValueError, "from frozen snapshot"):
+            benchmark.dispatch_bundle(self.store, version, "task-a", "oracle", "model/id",
+                                      "case-run", public_hash=spec["publicHash"])
+
+    def test_job_reuses_open_code_mounts_and_checks_each_image_once(self):
+        work = self.root / "open-code-job"
+        work.mkdir()
+        descriptor = work / "opencode.json"
+        benchmark.write_json(descriptor, {"agent": "build"})
+        request = {"agent": "opencode-host.build", "model": "demo/model"}
+        settings = {"env": {}, "dataset": {"githubRawTemplate": "https://example.test/{path}"}}
+        job = benchmark.HarborJobPreparation(work, settings)
+        images = {"demo/amd64": "linux/amd64", "demo/arm64": "linux/arm64"}
+
+        def mount(cache, task, local, profile, *, image_platform):
+            return ["--mounts", json.dumps([harness_cache.read_only_mount(profile, "/profile")]),
+                    "--ak", f"runtimePlatform={image_platform}"]
+
+        results = []
+        with (
+            patch.dict(os.environ, {"DOCKER_HOST": "unix:///docker"}, clear=True),
+            patch.object(harness_cache, "docker_output", side_effect=lambda *args: images[args[-1]]) as inspect,
+            patch.object(benchmark, "stage_opencode_profile") as stage,
+            patch.object(benchmark, "mounted_opencode_arguments", side_effect=mount) as build,
+        ):
+            for index, (image, command) in enumerate((
+                ("demo/amd64", "/review first"),
+                ("demo/amd64", "/review second"),
+                ("demo/arm64", "/review third"),
+                ("demo/amd64", "/fix fourth"),
+            )):
+                task = work / f"task-{index}"
+                task.mkdir()
+                (task / "instruction.md").write_text(command)
+                (task / "task.toml").write_text(f'[environment]\ndocker_image = "{image}"\n'
+                                               f'[verifier.env]\nPYTHONPATH = "/case-{index}"\n')
+                args, _, overlay = benchmark.prepare_task_runtime(request, task, task, work, descriptor, job=job)
+                self.assertIsNone(overlay)
+                combined = benchmark.trial_mirror_arguments(settings, task, args)
+                self.assertIn(f"PYTHONPATH=/opt/insight-swe-raw:/case-{index}", combined)
+                results.append(args)
+
+        self.assertEqual([call.args[-1] for call in inspect.call_args_list], ["demo/amd64", "demo/arm64"])
+        self.assertEqual(stage.call_count, 2)
+        self.assertEqual(build.call_count, 3)
+        self.assertEqual(results[0], results[1])
+        self.assertIn("runtimePlatform=linux/arm64", results[2])
+        self.assertNotEqual(results[0], results[3])
+        self.assertEqual(len(json.loads(results[0][1])), 1)
+
+    def test_job_reuses_the_swe_mirror_by_image_without_applying_it_to_compose(self):
+        work = self.root / "swe-job"
+        work.mkdir()
+        job = benchmark.HarborJobPreparation(work, {"env": {}, "dataset": {}})
+        sources = ["swebench/sweb.eval.x86_64.pallets_1776_flask-5014:latest",
+                   "swebench/sweb.eval.x86_64.astropy_1776_astropy-12907:latest"]
+        repositories = ["mirror.test/repository"]
+        with (
+            patch.dict(os.environ, {"DOCKER_HOST": "unix:///docker"}, clear=True),
+            patch.object(benchmark, "docker_output", return_value="linux/amd64 sha256:fixture") as inspect,
+        ):
+            for index, source in enumerate((sources[0], sources[0], sources[1], sources[0])):
+                task = work / f"task-{index}"
+                directory = task / "environment"
+                directory.mkdir(parents=True)
+                (task / "task.toml").write_text(f'[environment]\ndocker_image = "{source}"\n')
+                if index == 3:
+                    (directory / "docker-compose.yaml").touch()
+                result = benchmark.prepare_swe_base(task, repositories, job=job)
+                self.assertEqual(result, None if index == 3 else "linux/amd64")
+        self.assertEqual([call.args[-1] for call in inspect.call_args_list], sources)
+
+    def test_job_reuses_the_prepared_xiaoo_descriptor_across_architectures(self):
+        with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
+            import xiaoo_agent
+
+        work = self.root / "xiaoo-job"
+        work.mkdir()
+        descriptor = work / "xiaoo.json"
+        benchmark.write_json(descriptor, {"agent": "defaultagent", "executable": "/client/xiaoo"})
+        request = {"agent": "xiaoo", "model": "demo/model"}
+        job = benchmark.HarborJobPreparation(work, {"env": {}, "dataset": {}})
+
+        def stage(local, *_):
+            local.update(version="0.3.0", hook_mounts=[("/client/assets", "/assets")])
+
+        with (
+            patch.object(job.docker, "platform", side_effect=["linux/amd64", "linux/amd64", "linux/arm64"]),
+            patch.object(benchmark, "xiaoo_model_config", return_value=("demo/model", {})),
+            patch.object(xiaoo_agent, "stage_xiaoo_profile", side_effect=stage) as prepare,
+            patch.object(benchmark, "mounted_xiaoo_arguments", return_value=["--ak", "version=0.3.0"]) as build,
+        ):
+            for index in range(3):
+                task = work / f"task-{index}"
+                task.mkdir()
+                (task / "instruction.md").write_text(f"/review example {index}")
+                benchmark.prepare_task_runtime(request, task, task, work, xiaoo_config=descriptor, job=job)
+        prepare.assert_called_once()
+        self.assertEqual(build.call_count, 2)
+        for call in build.call_args_list:
+            self.assertEqual(call.args[2]["version"], "0.3.0")
+            self.assertEqual(call.args[2]["hook_mounts"], [("/client/assets", "/assets")])
+
+    def test_job_keeps_jiuwen_runtime_probes_scoped_to_their_image(self):
+        work = self.root / "jiuwen-job"
+        work.mkdir()
+        job = benchmark.HarborJobPreparation(work, {"env": {}, "dataset": {}})
+        request = {"agent": "jiuwenswarm", "model": "demo/model"}
+        installation = ("0.2.9", work, "3.12", None, [])
+
+        with (
+            patch.object(job.docker, "platform", return_value="linux/amd64"),
+            patch.object(benchmark, "jiuwen_installation", return_value=installation) as discover,
+            patch.object(benchmark, "mounted_jiuwen_arguments", return_value=["--ak", "version=0.2.9"]) as build,
+        ):
+            for index, image in enumerate(("demo/common", "demo/common", "demo/other")):
+                task = work / f"task-{index}"
+                task.mkdir()
+                (task / "task.toml").write_text(f'[environment]\ndocker_image = "{image}"\n')
+                benchmark.prepare_task_runtime(request, task, task, work, job=job)
+        discover.assert_called_once()
+        self.assertEqual([call.args[1].name for call in build.call_args_list], ["task-0", "task-2"])
+        self.assertTrue(all(call.args[2] == work / "jiuwen-profile" for call in build.call_args_list))
+        self.assertTrue(all(call.kwargs["shared_profile"] for call in build.call_args_list))
 
     def test_hub_tasks_with_same_leaf_keep_distinct_identities(self):
         (self.task / "task.toml").write_text('[task]\nname="org/task-a"\n[metadata.insight.metrics.reward]\nlabel="Pass"\nformat="boolean"\ntrueValue=1\nfalseValue=0\n[verifier]\nenvironment_mode="separate"\n')

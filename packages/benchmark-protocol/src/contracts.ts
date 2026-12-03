@@ -21,6 +21,7 @@ import { validateExecution, validateProfile, type ExecutionProfile, type Executi
 import { validatePublicBundleSpec } from '../../../services/executor/src/public-bundle.cjs'
 import { validateZsoftTasksSpec } from '../../../services/executor/src/zsoft-tasks.cjs'
 import { normalizeAgentOptions, type AgentOptions } from '../../agent-runtime/index.cjs'
+import { validateHarborJob, type HarborJobSelection } from '../harbor-job.cjs'
 export type { AgentOptions } from '../../agent-runtime/index.cjs'
 
 export function normalizeBenchmarkAgentOptions(value: unknown): AgentOptions | undefined {
@@ -160,6 +161,8 @@ export type BenchmarkRunConfig = {
   executionProfile?: ExecutionProfile
   executionArch?: 'amd64' | 'arm64'
   executionConcurrency?: number
+  harborSnapshotJob?: boolean
+  harborAgentTimeoutOverrideSeconds?: number
   platform: string
   agent: string
   model?: string
@@ -185,6 +188,13 @@ export type AgentTaskEnvelope = {
   workspace: {
     provider: 'harbor'
     bundle: string
+    harborJob?: never
+    repository?: never
+    revision?: never
+  } | {
+    provider: 'harbor'
+    harborJob: HarborJobSelection
+    bundle?: never
     repository?: never
     revision?: never
   } | {
@@ -332,8 +342,12 @@ export function validateTaskEnvelope(
     throw new BenchmarkProtocolError('TASK_PAYLOAD_TOO_LARGE', '任务公开数据超过 256 KiB')
   }
   if (task.workspace.provider === 'harbor') {
-    if (!task.workspace.bundle || task.benchmark.key !== 'harbor') {
+    if (task.benchmark.key !== 'harbor' || Boolean(task.workspace.bundle) === Boolean(task.workspace.harborJob)) {
       throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', 'Harbor 任务包契约不合法')
+    }
+    if (task.workspace.harborJob) {
+      try { validateHarborJob(task.workspace.harborJob, context.runId) }
+      catch (error) { throw new BenchmarkProtocolError('TASK_WORKSPACE_INVALID', (error as Error).message) }
     }
   } else if (task.workspace.provider === 'zsoft-tasks') {
     try { validateZsoftTasksSpec(task.workspace) }

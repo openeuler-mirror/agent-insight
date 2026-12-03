@@ -14,6 +14,53 @@ import { aggregateGenericOtelTraceEvents } from '../src/lib/ingest/otel/adapters
 const { HarborTraceDelivery } = require('../services/executor/src/harbor-traces.cjs')
 const execFileAsync = promisify(execFile)
 
+test('batch Trace recovery authenticates as the Harbor Job and binds only the producing Case', async t => {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-job-trace-'))
+  t.after(() => fs.rm(work, { recursive: true, force: true }))
+  const caseRunId = 'fast-case'
+  const traceId = `harbor:${caseRunId}`
+  const request = { runId: 'job-leader', callbackHeaders: { 'x-agent-insight-callback-token': 'fixture' } }
+  const source = path.join(work, 'trajectory.json')
+  await fs.writeFile(source, '{}')
+  let offline = true
+  let uploads = 0
+  const bindings: unknown[] = []
+  const options = {
+    baseDir: work,
+    script: path.resolve('services/harbor/atif_trace.py'),
+    insightBaseUrl: 'http://insight.test',
+    getApiKey: () => 'key',
+    loadRequest: async (key: string) => {
+      assert.equal(key, request.runId)
+      return request
+    },
+    callback: { progress: async (...args: unknown[]) => { bindings.push(args) } },
+    runProcess: async (_command: string, args: string[]) => {
+      assert.equal(args.at(-1), traceId)
+      await fs.writeFile(args.at(-2)!, 'test Trace')
+    },
+    fetchImpl: async () => {
+      uploads++
+      return offline ? new Response(null, { status: 503 })
+        : Response.json({ status: 'accepted', sessions: [traceId] })
+    },
+  }
+  const first = new HarborTraceDelivery(options)
+  try {
+    assert.equal(await first.enqueue(caseRunId, source, 'atif', { leaderRunId: request.runId }), 'queued')
+    await first.pending
+    assert.deepEqual(bindings, [])
+  } finally { await first.close() }
+  const restarted = new HarborTraceDelivery(options)
+  try {
+    offline = false
+    restarted.kick()
+    await restarted.pending
+    assert.deepEqual(bindings, [[request, 'agent_running', { harborTraceStatus: 'accepted', traceId }, caseRunId]])
+    assert.equal(uploads, 2)
+  } finally { await restarted.close() }
+})
+
 test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to its Run', async t => {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'harbor-jiuwen-test-'))
   t.after(() => fs.rm(work, { recursive: true, force: true }))

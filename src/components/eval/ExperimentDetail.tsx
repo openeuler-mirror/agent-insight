@@ -17,10 +17,6 @@
 'use client';
 import { DeleteExperimentButton, PendingExperimentCancellations, isCompletedExperimentCase } from './DeleteExperimentButton';
 
-// 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 评估器分解（单色条 + N/M 计入）
-// → Case 明细表 → 实验级评论。
-// 聚合口径统一走 src/lib/engine/experiment/detail-agg.ts（有分才入均分，分 = humanScore ?? score）。
-import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useExperimentCasePagination } from '@/lib/client/use-experiment-case-pagination';
@@ -36,7 +32,6 @@ import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
 import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
-import { ExperimentBaselineTrend } from '@/components/eval/ExperimentBaselineTrend';
 import { ExperimentRenameButton } from '@/components/eval/ExperimentRenameButton';
 import { displayedExperimentName } from '@/lib/engine/experiment/experiment-name';
 import type { AgentOptions, RuntimeDefinition } from '@/lib/engine/experiment/runtime-options';
@@ -49,12 +44,7 @@ import { PageContainer } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/auth-context';
 import { apiFetch } from '@/lib/client/api';
-import { caseScore, type EvaluatorBreakdownRow } from '@/lib/engine/experiment/detail-agg';
-import {
-  summarizeEvaluatorRunConfig,
-  type EvaluatorRunConfigMap,
-} from '@/lib/evaluators/evaluator-run-config';
-import type { ExperimentBaselineTrend as BaselineTrend } from '@/lib/engine/experiment/baseline-trend';
+import { caseScore } from '@/lib/engine/experiment/detail-agg';
 import type {
   BenchmarkPresentation,
   BenchmarkPresentationColumn,
@@ -85,7 +75,6 @@ interface ExperimentDetail {
   watchMode?: boolean;
   watchEnabledAt?: string | null;
   evaluatorIds: string[];
-  evaluatorConfigs: EvaluatorRunConfigMap;
   createdAt: string;
   cases: Array<{
     id: string;
@@ -159,8 +148,6 @@ interface ExperimentDetail {
   executionProgress: { total: number; succeeded: number; failed: number; pending: number } | null;
   evaluationProgress: { total: number; succeeded: number; failed: number; pending: number; skipped?: number; unscored?: number } | null;
   overall: number | null;
-  breakdown: EvaluatorBreakdownRow[];
-  baselineTrend: BaselineTrend | null;
   caseTotal: number;
   casePage: number;
   casePageSize: number;
@@ -414,9 +401,7 @@ export function ExperimentDetail({
 
   const status = STATUS_META[detail?.status ?? 'draft'] ?? STATUS_META.draft;
 
-  // 聚合口径（整体均分/评估器分解）由服务端按全量结果算好返回
   const overall = detail?.overall ?? null;
-  const breakdown = detail?.breakdown ?? [];
   // caseRows = 当前页 case（服务端已分页）+ 逐 case 得分（用本页结果算）
   // 对比模式（type='llm'）不走 caseRows——ComparisonDetail 自带 pairing 数据；guard 避免 undefined.map()
   const caseRows = useMemo(() => {
@@ -445,7 +430,6 @@ export function ExperimentDetail({
   const hasItemProgress = Boolean(detail?.executionProgress && detail?.evaluationProgress);
   const totalPages = Math.max(1, Math.ceil(caseTotal / casePageSize));
   const pagedRows = caseRows;
-  const benchmark = detail?.cases.find((item) => item.benchmark)?.benchmark;
   const benchmarkPresentation = detail?.cases.find((item) => item.benchmark?.presentation)?.benchmark?.presentation;
   const isHarbor = detail?.scope === 'benchmark' && (detail.benchmarkAdapterKey === 'harbor' || detail.cases.some(item => item.benchmark?.adapterKey === 'harbor'));
   const benchmarkCaseColumns = benchmarkPresentation?.caseTable.columns || DEFAULT_BENCHMARK_CASE_COLUMNS;
@@ -627,86 +611,6 @@ export function ExperimentDetail({
                 <span style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>综合均分（仅计入评估成功且有分的结果）</span>
               </div>
             </div>
-
-            {/* 评估器分解 */}
-            {breakdown.length > 0 && (
-              <div style={{ ...CARD, marginBottom: 14 }}>
-                <div style={{
-                  padding: '11px 16px', borderBottom: '1px solid var(--border)',
-                  fontSize: 12.5, fontWeight: 600,
-                }}>
-                  评估器分解
-                </div>
-                <div style={{ padding: '12px 16px', display: 'grid', gap: 12 }}>
-                  {breakdown.map((row) => {
-                    const configSummary = summarizeEvaluatorRunConfig(
-                      row.evaluatorId,
-                      detail.evaluatorConfigs?.[row.evaluatorId as keyof EvaluatorRunConfigMap],
-                    );
-                    const isBenchmarkEvaluator = detail.scope === 'benchmark'
-                      && row.evaluatorId.startsWith('benchmark:');
-                    const evaluatorName = isBenchmarkEvaluator
-                      ? (!isHarbor && benchmarkPresentation?.evaluator?.displayName)
-                        || benchmarkEvaluatorDisplayName(benchmark?.displayName)
-                      : lookup.nameOf(row.evaluatorId);
-                    return (
-                    <div key={row.evaluatorId} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <div style={{ width: 240, minWidth: 0 }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {detail.preset === 'trigger'
-                              ? ({
-                                'skill-trigger-analyzer': 'skill-trigger-analyzer',
-                                'skill-trigger-accuracy': 'skill-trigger-analyzer（历史结果）',
-                                'preset-agent-task-completion': 'skill-trigger-analyzer（历史结果）',
-                                'preset-result-accuracy': 'skill-trigger-analyzer（历史结果）',
-                              }[row.evaluatorId] || evaluatorName)
-                            : evaluatorName}
-                        </div>
-                        <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)', marginTop: 2 }}>
-                          {isBenchmarkEvaluator
-                            ? '预置 · Benchmark 评测'
-                            : lookup.tagsOf(row.evaluatorId).join(' · ') || row.evaluatorId}
-                        </div>
-                        {configSummary && (
-                          <div title={configSummary} style={{
-                            fontSize: 10.5, color: 'var(--primary)', marginTop: 2,
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}>
-                            配置：{configSummary}
-                          </div>
-                        )}
-                      </div>
-                      <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ flex: 1, height: 8, borderRadius: 5, background: 'var(--background-secondary)', overflow: 'hidden' }}>
-                          <div style={{
-                            width: `${row.avg ?? 0}%`, height: '100%', borderRadius: 5,
-                            background: 'var(--accent)',
-                          }} />
-                        </div>
-                        <span style={{ width: 44, textAlign: 'right', fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>
-                          {fmtScore(row.avg)}
-                        </span>
-                      </div>
-                      <span style={{ width: 120, flexShrink: 0, fontSize: 10.5, color: 'var(--foreground-muted)', textAlign: 'right' }}>
-                        已计分 {row.scored} / {detail.caseTotal} 项
-                        {row.scored < detail.caseTotal && <span style={{ display: 'block' }}>均分仅含已计分项</span>}
-                        {row.failed > 0 && (
-                          <span style={{ display: 'block', color: 'var(--error)' }}>{row.failed} 项评估失败</span>
-                        )}
-                        {row.adjusted > 0 && (
-                          <span style={{ display: 'block', color: 'var(--warning)' }}>{row.adjusted} 项人工修正</span>
-                        )}
-                      </span>
-                    </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {detail.baselineTrend && (
-              <ExperimentBaselineTrend key={detail.id} trend={detail.baselineTrend} />
-            )}
 
             {/* Case 明细表 */}
             <div style={{ ...CARD, overflow: 'hidden' }}>

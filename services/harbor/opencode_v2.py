@@ -4,6 +4,8 @@ import os
 import re
 import shlex
 
+import semver
+
 from harbor.agents.installed.base import NonZeroAgentExitCodeError, with_prompt_template
 from harbor.agents.installed.opencode import OpenCode, OpenCodeOptions
 from harbor.models.model_api_format import ModelApiFormat
@@ -97,6 +99,21 @@ class OpenCodeV2(OpenCode):
             raise NonZeroAgentExitCodeError(f"OpenCode exited with code {result.return_code}")
 
 
+def configure_mounted_web_tools(config, *, disabled, version):
+    if not disabled:
+        config.setdefault("websearch", False)
+        return
+
+    if semver.Version.parse(version) < semver.Version(2, 0, 29):
+        raise ValueError(f"Harbor 禁用联网工具需要 OpenCode v2.0.29 或更高版本，当前为 {version}")
+    config["websearch"] = False
+    policies = config.setdefault("policies", [])
+    if not isinstance(policies, list):
+        raise ValueError("OpenCode policies 必须是有序列表")
+    policies.extend({"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"}
+                    for tool in ("websearch", "webfetch"))
+
+
 class OpenCodeMountedOptions(OpenCodeOptions):
     native_agent: str
     binary_source: str
@@ -134,6 +151,7 @@ class OpenCodeMounted(OpenCodeV2):
         user["providers"] = settings["providers"]
         agents = user.setdefault("agents", {})
         agents[agent] = {**agents.get(agent, {}), **definition}
+        configure_mounted_web_tools(user, disabled=self.options.disable_web_search, version=self._version)
         env.update({
             "OPENCODE_CONFIG_CONTENT": json.dumps(user),
             "OPENCODE_DISABLE_PROJECT_CONFIG": "true",

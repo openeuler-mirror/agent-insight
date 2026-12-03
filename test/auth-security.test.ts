@@ -7,6 +7,7 @@ const suffix = `${Date.now()}-${process.pid}`;
 const alice = `alice-${suffix}`;
 const bob = `bob-${suffix}`;
 const admin = 'admin';
+const outsider = `outsider-${suffix}`;
 let aliceKey: string;
 let bobKey: string;
 let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
@@ -42,6 +43,7 @@ test.before(async () => {
     { username: admin, principal: admin, workspace: 'shared', role: 'owner' },
     { username: alice, principal: alice, workspace: 'shared', role: 'member' },
     { username: bob, principal: bob, workspace: 'shared', role: 'member' },
+    outsider,
   ], { worker: true });
   aliceKey = core.tokens[alice];
   bobKey = core.tokens[bob];
@@ -119,6 +121,14 @@ test('其他用户也不能读取私有 Skill', async () => {
     { params: Promise.resolve({ id: privateSkillId, version: '0' }) },
   );
   assert.equal(response.status, 403);
+});
+
+test('其他工作区不能读取私有 Skill', async () => {
+  const response = await GET_VERSION(
+    request(`http://localhost/api/skills/${privateSkillId}/versions/0`, core.tokens[outsider]),
+    { params: Promise.resolve({ id: privateSkillId, version: '0' }) },
+  );
+  assert.equal(response.status, 404);
 });
 
 test('所有者携带 API Key 可以读取私有 Skill', async () => {
@@ -223,7 +233,7 @@ test('Trace 写操作拒绝以其他用户身份删除记录', async () => {
   assert.deepEqual((await missing.json()).records, []);
 });
 
-test('数据集入口在缺少有效 Key 时失败关闭', async () => {
+test('实验和数据集入口在缺少有效 Key 时失败关闭', async () => {
   const [{ GET }, { GET: GET_DATASET }] = await Promise.all([
     import('@/app/api/experiments/route'),
     import('@/app/api/agent-datasets/route'),

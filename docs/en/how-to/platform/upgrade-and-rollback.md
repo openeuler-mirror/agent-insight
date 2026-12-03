@@ -18,6 +18,8 @@ When switching from the `schema_meta` global row lock to resource locks, stop ac
 
 Existing `.env` files are not automatically filled with every new template setting. Compare with the target version's template, preserving local secrets and real addresses instead of overwriting the file. See [runtime configuration](../../reference/platform/configuration.md).
 
+If you deployed the legacy standalone Benchmark evaluator, let existing jobs finish and stop the service before upgrading. Legacy jobs that still lack results are marked as failed. Historical scores, logs, and traces remain available. The new version ignores any remaining `evaluator.local.yaml`.
+
 ## Update using the original deployment method
 
 | Method | Update | Retain |

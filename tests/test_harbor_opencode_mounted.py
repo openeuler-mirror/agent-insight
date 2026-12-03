@@ -1,4 +1,5 @@
 import json
+from importlib.util import find_spec
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,32 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services" / "harbor"))
 from opencode_profile import INVENTORY_PLUGIN, resolve_command_prompt, stage_opencode_profile
+
+
+@unittest.skipUnless(find_spec("harbor"), "requires the Harbor runtime")
+class OpenCodeMountedWebToolsTest(unittest.TestCase):
+    def test_host_choice_and_noninteractive_default(self):
+        from opencode_v2 import configure_mounted_web_tools
+
+        for settings, expected in [({}, False), ({"websearch": False}, False),
+                                   ({"websearch": {"provider": "exa"}}, {"provider": "exa"})]:
+            with self.subTest(settings=settings):
+                configure_mounted_web_tools(settings, disabled=False, version="2.2.0")
+                self.assertEqual(settings, {"websearch": expected})
+
+    def test_harbor_disables_both_tools_after_existing_rules(self):
+        from opencode_v2 import configure_mounted_web_tools
+
+        allow = {"action": "tool.use", "resource": "*", "effect": "allow"}
+        settings = {"websearch": {"provider": "exa"}, "policies": [allow]}
+        configure_mounted_web_tools(settings, disabled=True, version="2.0.29")
+        self.assertEqual(settings, {"websearch": False, "policies": [
+            allow,
+            {"action": "tool.use", "resource": "websearch:*", "effect": "deny"},
+            {"action": "tool.use", "resource": "webfetch:*", "effect": "deny"},
+        ]})
+        with self.assertRaisesRegex(ValueError, "2.0.29"):
+            configure_mounted_web_tools({}, disabled=True, version="2.0.28")
 
 
 class OpenCodeCommandTest(unittest.TestCase):

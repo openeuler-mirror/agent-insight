@@ -45,7 +45,7 @@ test('report reads use bounded authenticated core calls and never caller supplie
 });
 
 
-async function reportHarness(options:{badReceipt?:boolean;denyProgress?:boolean;cached?:boolean;waitForAbort?:boolean;failHeartbeatAt?:number;ambiguous?:boolean;skills?:boolean}={}){
+async function reportHarness(options:{badReceipt?:boolean;denyProgress?:boolean;cached?:boolean;waitForAbort?:boolean;failHeartbeatAt?:number;ambiguous?:boolean;skills?:boolean;beforeBackground?:()=>Promise<void>}={}){
  process.env.AGENT_INSIGHT_TRACE_STORAGE='core';process.env.AGENT_INSIGHT_STORAGE_CORE_URL='http://127.0.0.1:19000';
  let heartbeatCallback:(()=>void)|undefined;
  const interval=options.waitForAbort?((callback:()=>void,delay:number)=>{assert.equal(delay,15000);heartbeatCallback=AsyncResource.bind(callback);return {unref:()=>{}};}):setInterval;
@@ -98,7 +98,7 @@ async function reportHarness(options:{badReceipt?:boolean;denyProgress?:boolean;
  };
  const call=()=>handler.handleCoreReport(new Request('http://localhost/api/report?workspace_id=w',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({user:'forged',...(options.skills?{force:true}:{})})}),'root',options.skills?'skills-analysis':'agent-debug',{
   fetcher,model:async user=>{assert.equal(user,'alice');modelCalls++;return {providerID:'fixture',modelID:'frozen-model',apiKey:'private-model-key'};},workspace:()=>home,
-  background:async(run,user)=>{assert.equal(user,'alice');await run();},
+  background:async(run,user)=>{assert.equal(user,'alice');await options.beforeBackground?.();await run();},
   execute:async input=>{
    executions++;notifyStarted();assert.equal(input.user,'alice');assert.equal(getTrustedCoreAgentContext()?.trustedModel.modelID,'frozen-model');
    if(options.waitForAbort)await new Promise<void>((_resolve,reject)=>{input.runtime.cancelSignal!.addEventListener('abort',()=>{cancelled=true;reject(input.runtime.cancelSignal!.reason);},{once:true});});
@@ -107,7 +107,8 @@ async function reportHarness(options:{badReceipt?:boolean;denyProgress?:boolean;
   },
  });
  const settle=async()=>{const deadline=Date.now()+4000;while(Date.now()<deadline&&value.row?.status==='running')await new Promise(resolve=>setTimeout(resolve,5));assert.notEqual(value.row?.status,'running');};
- return {call,settle,started,heartbeat:()=>heartbeatCallback?.(),state:()=>value,counts:()=>({calls,modelCalls,executions,indexed,progressWrites,cancelled,beginResponseLost,progressResponseLost,terminalResponseLost})};
+ const read=()=>handler.handleCoreReport(request(),'root',options.skills?'skills-analysis':'agent-debug',{fetcher});
+ return {call,read,settle,started,heartbeat:()=>heartbeatCallback?.(),state:()=>value,counts:()=>({calls,modelCalls,executions,indexed,progressWrites,cancelled,beginResponseLost,progressResponseLost,terminalResponseLost})};
 }
 
 test('public report generation binds frozen evidence, persists progress, and publishes only after indexed Agent Trace',async()=>{
@@ -162,4 +163,34 @@ test('committed begin, progress and terminal response loss recover one actual Ag
 });
 test('original Skills generation force body reserves and runs through the same authenticated pipeline',async()=>{
  const h=await reportHarness({skills:true});const response=await h.call();assert.equal(response.status,202);await h.settle();assert.equal(h.state().row?.status,'done');assert.equal(h.counts().executions,1);
+});
+
+
+test('Skill report reads keep a reserved job running until background startup actually fails', async () => {
+ let rejectStartup!: (reason: Error) => void;
+ const startup = new Promise<void>((_resolve,reject)=>{rejectStartup=reject;});
+ let starts = 0;
+ const h=await reportHarness({skills:true,beforeBackground:async()=>{
+  if(++starts===1)await startup;
+ }});
+ const accepted=await h.call();
+ assert.equal(accepted.status,202);
+ try {
+  const duringStartup=await h.read();
+  assert.equal(duringStartup.status,200);
+  const {row}=await duringStartup.json();
+  assert.equal(row.status,'running');
+  assert.equal(row.errorMessage,null);
+  assert.equal(h.counts().executions,0);
+ } finally {
+  rejectStartup(new Error('controlled background startup failure'));
+  await h.settle();
+ }
+ const failed=await h.read();
+ assert.equal((await failed.json()).row.status,'failed');
+ assert.equal(h.counts().executions,0);
+ assert.equal((await h.call()).status,202);
+ await h.settle();
+ assert.equal(h.state().row?.status,'done');
+ assert.equal(h.counts().executions,1);
 });
