@@ -78,7 +78,12 @@ server.serve_forever()
   const writeStartupConfig = (datasets: unknown[]) => {
     fs.writeFileSync(path.join(startupConfigDir, 'platform.local.yaml'), JSON.stringify({ benchmarks: { datasets } }))
   }
-  const autoImport = () => spawnSync(process.execPath, ['--import', 'tsx', 'scripts/benchmark/auto-import-datasets.ts'], {
+  const importUnit = fs.readFileSync('deploy/systemd/agent-insight-benchmark-import@.service', 'utf8')
+  assert.match(importUnit, /^After=%i\.service$/m)
+  assert.match(importUnit, /^WantedBy=%i\.service$/m)
+  const start = importUnit.match(/^ExecStart=\/usr\/bin\/env node (.+)$/m)
+  assert.ok(start)
+  const autoImport = () => spawnSync(process.execPath, start[1].split(' '), {
     env: { ...cliEnv, AGENT_INSIGHT_CONFIG_DIR: startupConfigDir, PATH: startupConfigDir + path.delimiter + process.env.PATH },
     encoding: 'utf8',
   })
@@ -111,6 +116,7 @@ server.serve_forever()
   const cli = path.join(startupConfigDir, 'harbor')
   fs.writeFileSync(cli, `#!/bin/sh
 set -eu
+if [ "$3" = "--help" ]; then echo --export; exit 0; fi
 test "$1 $2 $3 $4 $5" = "datasets download org/issues@v1 --export --output-dir"
 mkdir -p "$6/issues"
 cp -R "$AGENT_INSIGHT_CONFIG_DIR/source-moved" "$6/issues/issue-1"
@@ -137,10 +143,33 @@ cp -R "$AGENT_INSIGHT_CONFIG_DIR/source-moved" "$6/issues/issue-2"
   assert.equal(fromManaged.status, 0, fromManaged.stderr)
   assert.match(fromManaged.stdout, /managed-issues (已导入|复用) 2 道题/)
 
+  fs.renameSync(managedBin, path.join(testDir, 'retired-harbor-bin'))
+  fs.writeFileSync(path.join(startupConfigDir, 'uv'), `#!/bin/sh
+set -eu
+case "$1" in
+  --version) echo fixture-uv ;;
+  venv)
+    mkdir -p "$4/bin"
+    cp "$AGENT_INSIGHT_HOME/retired-harbor-bin/harbor" "$4/bin/harbor"
+    cp "$AGENT_INSIGHT_HOME/retired-harbor-bin/python" "$4/bin/python"
+    ;;
+  pip) test "$2" = install && test "$5" = harbor==0.27.0 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+  writeStartupConfig([{ name: 'new-runtime-issues', hub: 'org/issues@v1', autoImport: true }])
+  const fromFreshRuntime = autoImport()
+  assert.equal(fromFreshRuntime.status, 0, fromFreshRuntime.stderr)
+  assert.match(fromFreshRuntime.stdout, /Harbor CLI 安装完成/)
+  assert.match(fromFreshRuntime.stdout, /new-runtime-issues 已导入 2 道题/)
+  assert.ok(fs.lstatSync(path.join(managedBin, 'harbor')).isSymbolicLink())
+
+  fs.renameSync(managedBin, path.join(testDir, 'unavailable-harbor-bin'))
   writeStartupConfig([{ hub: 'org/issues@v1', autoImport: true }])
   const restart = autoImport()
   assert.equal(restart.status, 0, restart.stderr)
   assert.match(restart.stdout, /issues 已就绪.*跳过/)
+  assert.doesNotMatch(restart.stdout, /安装 Harbor CLI|从 Hub 下载/)
   assert.equal((await readHarborPreset('issues'))?.caseCount, 2)
 })
 

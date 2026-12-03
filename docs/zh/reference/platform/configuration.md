@@ -55,7 +55,7 @@ changefreq: "monthly"
 
 `benchmarks.scheduling.maxPendingEvaluationsPerUser` 默认 128，限制每个用户在同一工作区可占用派题额度的 Case 数。[Benchmark 下载源与并发配置](../evaluation/benchmark-protocol.md#下载源与并发配置)
 
-`platform.yaml` 默认启用 SWE-bench Verified 自动导入。`bash scripts/start.sh` 会导入 `benchmarks.datasets` 中设置 `autoImport: true` 的 Harbor 题集。`platform.local.yaml` 中的 `benchmarks.datasets` 会替换整个默认列表。若本机覆盖文件只包含旧的 SWE-bench 配置，可移除该覆盖段以使用默认值。`hub` 指定 Harbor Hub 题集，可附加 `@ref` 固定版本。也可用 `source` 指向本地任务目录。Hub 来源需要平台主机安装 Harbor CLI，首次下载后重启直接使用已导入的快照。显示名称 `name` 按需填写。相对路径以当前 Benchmark 配置目录为基准。[SWE-bench 部署指南](../../how-to/evaluation/benchmarks/deploy-swe-bench.md) · [Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)
+`platform.yaml` 默认启用 SWE-bench Verified 自动导入。`bash scripts/start.sh` 和启用后的 systemd 题集导入单元都会导入 `benchmarks.datasets` 中设置 `autoImport: true` 的 Harbor 题集。`platform.local.yaml` 中的 `benchmarks.datasets` 会替换整个默认列表。若本机覆盖文件只包含旧的 SWE-bench 配置，可移除该覆盖段以使用默认值。`hub` 指定 Harbor Hub 题集，可附加 `@ref` 固定版本。也可用 `source` 指向本地任务目录。首次从 Hub 下载时，平台会复用兼容的 Harbor CLI，缺少 CLI 时用 `uv` 或 Python 3.12+ 准备托管运行时。后续启动直接使用已导入的快照。显示名称 `name` 按需填写。相对路径以当前 Benchmark 配置目录为基准。[SWE-bench 部署指南](../../how-to/evaluation/benchmarks/deploy-swe-bench.md) · [Benchmark 通用服务部署](../../how-to/evaluation/benchmarks/deploy-services.md)
 
 ## 运维入口
 
