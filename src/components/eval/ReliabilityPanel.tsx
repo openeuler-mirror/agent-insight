@@ -10,7 +10,7 @@
 import { Fragment, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type DimensionSummary,
+import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_CLASS_CALCULATION, ROBUSTNESS_FORMULA, type DimensionSummary,
   type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY } from '@/components/eval/ReliabilityClassPicker';
 
@@ -86,6 +86,10 @@ const table: React.CSSProperties = { width: '100%', minWidth: 320, tableLayout: 
 /** 两个维度共用指标表。鲁棒性的得分按扰动大类汇总，可附运行异常数。 */
 function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
   const robustness = dimension.key === 'robustness';
+  const metricsByName = new Map(dimension.metrics.map(metric => [metric.name, metric]));
+  const rowNames = robustness
+    ? [...new Set([...Object.keys(CLASS_COPY), ...summary.config.classes, ...metricsByName.keys()])]
+    : [...metricsByName.keys()];
   return (
     <table aria-label={robustness ? '各扰动类型结果' : `${dimension.label}各项指标`} style={table}>
       <thead>
@@ -96,18 +100,29 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
         </tr>
       </thead>
       <tbody>
-        {dimension.metrics.map(metric => {
-          const matchingConditions = robustness ? summary.conditions.filter(row => row.class === metric.name) : [];
+        {rowNames.map(name => {
+          const metric = metricsByName.get(name);
+          const selected = !robustness || summary.config.classes.includes(name);
+          const value = selected ? metric?.value ?? null : null;
+          const matchingConditions = robustness && selected ? summary.conditions.filter(row => row.class === name) : [];
           const abnormal = matchingConditions.filter(row => row.counted === 0 && row.slots > row.excluded.pending).length;
-          const copy = robustness ? CLASS_COPY[metric.name] : undefined;
-          const note = dataNote(metric, robustness ? '种扰动' : '道题');
+          const copy = robustness ? CLASS_COPY[name] : undefined;
+          const coverage = robustness && metric ? {
+            ...metric,
+            observed: matchingConditions.filter(row => row.ratio !== null).length,
+            required: matchingConditions.length,
+          } : metric;
+          const note = !selected ? '本次实验未选择此类扰动。'
+            : coverage ? dataNote(coverage, robustness ? '种扰动' : '道题') : null;
+          const label = robustness ? classLabel(name) : metric?.title ?? name;
+          const calculation = metric?.calculation ?? (robustness ? ROBUSTNESS_CLASS_CALCULATION : undefined);
           return (
-            <tr key={metric.name}>
+            <tr key={name}>
               <td style={cell}>
-                <MetricHelp metric={metric} label={robustness ? classLabel(metric.name) : metric.title} note={note} />
+                <MetricHelp calculation={calculation} help={metric?.help} label={label} note={note} />
               </td>
               <td style={{ ...cell, fontWeight: 600 }}>
-                {metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}
+                {value === null ? <span style={muted}>{selected ? '暂无' : '未选择'}</span> : pct(value)}
                 {abnormal > 0 && (
                   <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, ...muted }}>
                     {abnormal === matchingConditions.length ? `${matchingConditions.length} 种扰动的运行都出现异常`
@@ -116,8 +131,8 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
                 )}
               </td>
               <td style={{ ...cell, ...secondary }}>
-                {copy?.description ?? metric.explain}
-                {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
+                {copy?.description ?? metric?.explain}
+                {selected && value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
               </td>
             </tr>
           );
@@ -156,8 +171,9 @@ function CalculationTooltip({ title, trigger, children }: {
 }
 
 /** 悬停指标名时展示该项得分的计算步骤。 */
-function MetricHelp({ metric, label, note }: { metric: MetricSummary; label: string; note: string | null }) {
-  const calculation = metric.calculation;
+function MetricHelp({ calculation, help, label, note }: {
+  calculation?: MetricSummary['calculation']; help?: string; label: string; note: string | null;
+}) {
   return (
     <CalculationTooltip title={`${label}怎么算`} trigger={
       <button type="button" aria-label={`${label}怎么算`}
@@ -175,7 +191,7 @@ function MetricHelp({ metric, label, note }: { metric: MetricSummary; label: str
           ))}
         </FormulaHelp>
         <p>{calculation.detail}</p>
-      </> : <p>{metric.help}</p>}
+      </> : <p>{help}</p>}
       {note && <p className="text-foreground-muted">{note}</p>}
     </CalculationTooltip>
   );

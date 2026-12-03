@@ -139,8 +139,8 @@ test('the result panel shows every dimension; each item opens its own details', 
     /r = min\(1, A\/B\).*大类得分 = 合计\(r × n\) ÷ 合计\(n\)/s)
   assert.equal((robustness.match(/<table\b/g) || []).length, 1)
   assert.doesNotMatch(robustness, /按条件明细|每种扰动的结果/)
-  // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
-  assert.doesNotMatch(robustness, /工具结果异常/)
+  assert.match(robustness, /aria-label="工具结果异常怎么算"[^>]*>工具结果异常<\/button><\/td><td[^>]*><span[^>]*>未选择<\/span>/)
+  assert.deepEqual(summary.dimensions.find(dimension => dimension.key === 'robustness')?.metrics.map(metric => metric.name), ['FAULT'])
 
   const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentDetail.tsx'), 'utf8')
   assert.match(detail, /<ReliabilityPanel summary=\{detail\.reliability\} \/>/)

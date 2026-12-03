@@ -15,6 +15,7 @@
 export { availableMean, type ConditionSummary, type ExclusionReason, type MetricDefinition, type MetricValue,
   type SlotRecord } from './reliability/base'
 export { exclusion } from './reliability/conditions'
+export { ROBUSTNESS_CLASS_CALCULATION } from './reliability/robustness'
 export { jensenShannon, levenshtein } from './reliability/consistency'
 export { CONSISTENCY_FORMULA, DIMENSIONS, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type DimensionDefinition } from './reliability/dimensions'
 export { reliabilitySummary, type DimensionSummary, type MetricSummary, type ReliabilitySummary } from './reliability/summary'
