@@ -64,7 +64,7 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
     if (!datasetId) incomplete()
     const selection = object(binding.selectionJson)
     const cases = selection.mode === 'explicit' ? strings(selection.caseIds)
-      : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map(item => item.id)
+      : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
     return { datasetId, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
       agent: String(config.agent || source.agentName), model: String(config.model || ''), agentOptions: readSavedOptions(config.agentOptions),
       caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1 }
