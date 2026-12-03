@@ -7,10 +7,10 @@
 //   所以整根条填满的比例就是总体可靠性（维度分数的平均）。各维度是可点击的行。结果页不展示正确率。
 // - 右边：总体可靠性说明评测用途，计算口径在问号里；各维度展示指标明细。
 // 维度、指标、名称与说明都来自指标注册表（src/lib/benchmark/reliability/），这里不写死指标；代号和口径在悬浮提示里。
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
+import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
@@ -256,6 +256,23 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
               {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
               <p>{dimension.explain}。</p>
+              {dimension.key === 'consistency' && <>
+                <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
+                  <dt><code>{dimension.symbol}</code></dt>
+                  <dd>一致性得分</dd>
+                  {dimension.metrics.filter(metric => metric.aggregate).map(metric => (
+                    <Fragment key={metric.name}>
+                      <dt><code>{metric.name}</code></dt>
+                      <dd>{metric.title}</dd>
+                    </Fragment>
+                  ))}
+                  <dt><code>M</code></dt>
+                  <dd>取平均值</dd>
+                </dl>
+                <p className="rounded bg-muted px-2 py-1" aria-label="一致性公式">
+                  <code className="break-words">{CONSISTENCY_FORMULA}</code>
+                </p>
+              </>}
               <p>{dimension.help}</p>
             </DetailHead>
             <div className="overflow-x-auto">
