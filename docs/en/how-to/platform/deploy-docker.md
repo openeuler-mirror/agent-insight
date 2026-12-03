@@ -6,6 +6,8 @@ changefreq: monthly
 
 ---
 
+The supplied ClickHouse Compose files set both open-file limits to 262144. Set the same service-level `ulimits.nofile` in custom Compose files. Recreate the ClickHouse container with its existing data volume to apply a changed limit.
+
 ## Three-container deployment
 
 From the repository root, run `bash scripts/deploy-docker.sh up` with Python 3, Docker Engine and Compose v2 supporting `--wait`. The first run builds the application image and starts PostgreSQL 16, ClickHouse 26.8 and one application container running Core and Web. Each database owns a separate volume. Web listens on `0.0.0.0:3000` by default. From another host, open `http://<server-address>:3000`. Select `--transaction sqlite` or `--transaction opengauss` on first install to use another backend.

@@ -8,7 +8,7 @@ Collector records retain their source namespace. Timestamp lists, statistics and
 
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
 
-If records fail to load, click the outlined **Retry** button above the list. It shows **Retrying…** and is temporarily disabled while the request is pending. Success restores the list; failure shows **Retry failed. Please try again later.** and enables another attempt. Automatic refresh remains in the background without showing the manual retry state.
+The list automatically retries brief network and service failures. If the initial load still fails, select **Retry**. A background refresh keeps the last successful page and shows its update time if the delay persists. Expired sessions and permission errors clear the records. Visible lists refresh about every 5 seconds for running traces, every 15 seconds otherwise, and every 30 seconds once stable. Repeated failures extend the interval up to 60 seconds.
 
 Trace detail loads up to 50 Span structures on opening and up to 50 more per batch as you scroll near the end of the call tree. If the tree is too short to scroll, select **Show more calls**.
 
