@@ -648,6 +648,7 @@ export function ExperimentWizard({
   const [advancingTrace, setAdvancingTrace] = useState(false);
   const traceAdvanceRef = useRef(false);
   const agentsRequestIdRef = useRef(0);
+  const pendingAgents = useRef<{ user: string; requestId: number; result: Promise<AgentOption[]> } | null>(null);
 
   // ① 实验设计
   const [experimentName, setName] = useState<string | null>(null);
@@ -686,6 +687,7 @@ export function ExperimentWizard({
     String(DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS),
   );
   const [selectedTargetKey, setSelectedTargetKey] = useState('');
+  const [benchmarkTargetDisplay, setBenchmarkTargetDisplay] = useState<{ key: string; label: string } | null>(null);
   const [runtimeDrafts, setRuntimeDrafts] = useState<Record<string, RuntimeDraft>>({});
   const [faultModeLabels, setFaultModeLabels] = useState<Map<string, string>>(() => new Map());
 
@@ -863,11 +865,19 @@ export function ExperimentWizard({
   );
   const selectedTarget = targetOptions.find(
     (target) => `${target.workerId}::${target.platform}` === selectedTargetKey,
-  ) || targetOptions[0] || null;
+  ) || ((!isBenchmarkDataset || !selectedTargetKey) ? targetOptions[0] : null) || null;
   const benchmarkModelValid = Boolean(selectedTarget?.models.some(model => model.id && model.id === genModel));
   const effectiveTargetKey = selectedTarget
     ? `${selectedTarget.workerId}::${selectedTarget.platform}`
-    : '';
+    : isBenchmarkDataset ? selectedTargetKey : '';
+  const benchmarkTargetUnavailable = isBenchmarkDataset && Boolean(selectedTargetKey) && !selectedTarget;
+  if (isBenchmarkDataset && step === 2 && selectedTarget) {
+    const label = executionTargetLabel(selectedTarget);
+    if (!selectedTargetKey) setSelectedTargetKey(effectiveTargetKey);
+    if (benchmarkTargetDisplay?.key !== effectiveTargetKey || benchmarkTargetDisplay.label !== label) {
+      setBenchmarkTargetDisplay({ key: effectiveTargetKey, label });
+    }
+  }
   const generateAvailable = Boolean(selectedDataset && selectedTarget);
   const agentVersionBusinessId = versionedFlow && !isBenchmarkDataset && traceMode === 'generate' && selectedTarget
     ? agentAssetBusinessId(selectedTarget.platform, selectedTarget.agent) : '';
@@ -931,20 +941,31 @@ export function ExperimentWizard({
 
   const refreshAgents = useCallback(async (confirmPreparation = false) => {
     if (!user || (traceAdvanceRef.current && !confirmPreparation)) return [];
-    const requestId = ++agentsRequestIdRef.current;
-    const query = new URLSearchParams({ user });
-    const response = await apiFetch(`/api/experiments/agents?${query}`);
-    if (!response.ok) throw new Error('Agent 列表刷新失败');
-    const data = await response.json();
-    const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
-    if (agentsRequestIdRef.current === requestId) {
-      setAgents(updated);
-      setTraceGenerationDiagnostics(Array.isArray(data?.traceGenerationDiagnostics) ? data.traceGenerationDiagnostics : []);
+    const pending = pendingAgents.current;
+    if (!confirmPreparation && pending?.user === user && pending.requestId === agentsRequestIdRef.current) {
+      return pending.result;
     }
-    return updated;
+    const requestId = ++agentsRequestIdRef.current;
+    const result = (async () => {
+      const response = await apiFetch(`/api/experiments/agents?user=${encodeURIComponent(user)}`);
+      if (!response.ok) throw new Error('Agent 列表刷新失败');
+      const data = await response.json();
+      const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
+      if (agentsRequestIdRef.current === requestId) {
+        setAgents(updated);
+        setTraceGenerationDiagnostics(Array.isArray(data?.traceGenerationDiagnostics) ? data.traceGenerationDiagnostics : []);
+      }
+      return updated;
+    })();
+    pendingAgents.current = { user, requestId, result };
+    try {
+      return await result;
+    } finally {
+      if (pendingAgents.current?.requestId === requestId) pendingAgents.current = null;
+    }
   }, [user]);
 
-  useEffect(() => () => { agentsRequestIdRef.current += 1; }, [refreshAgents]);
+  useEffect(() => () => { agentsRequestIdRef.current += 1; }, [user]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1875,20 +1896,33 @@ export function ExperimentWizard({
           else throw error;
         }
       }
-      const casesPayload = selectedList.map((c) => ({
-        executionId: traceMode === 'generate' ? undefined : c.executionId,
-        taskId: c.taskId || undefined,
-        input: c.input,
-        datasetInput: c.datasetInput,
-        actualOutput: c.actualOutput,
-        referenceOutput: c.referenceOutput,
-        evaluatorContext: c.evaluatorContext,
-        faultInjectionType: c.faultInjectionType || undefined,
-        values: c.values,
-        datasetId: c.datasetId,
-        datasetCaseId: c.datasetCaseId,
-        ...(referenceOverrideFor(c) ? { referenceOverride: referenceOverrideFor(c) } : {}),
-      }));
+      const casesPayload = [];
+      for (const c of selectedList) {
+        let actualOutput = c.actualOutput;
+        // Trace 列表的摘要可能省略较长的输出。
+        if (traceMode === 'existing' && expType !== 'llm' && skillPreset !== 'skill-ab' && !actualOutput) {
+          const response = await apiFetch(`/api/observe/traces/export?executionId=${encodeURIComponent(c.executionId)}`);
+          if (!response.ok) throw new Error('读取所选 Trace 的实际输出失败，请刷新后重试');
+          const bundle = await response.json() as { executions?: Array<{ execution: { id: string; finalResult?: string | null } }> };
+          const trace = bundle.executions?.find(item => item.execution.id === c.executionId)?.execution;
+          if (!trace) throw new Error('所选 Trace 已变化，请重新选择');
+          actualOutput = trace.finalResult ?? '';
+        }
+        casesPayload.push({
+          executionId: traceMode === 'generate' ? undefined : c.executionId,
+          taskId: c.taskId || undefined,
+          input: c.input,
+          datasetInput: c.datasetInput,
+          actualOutput,
+          referenceOutput: c.referenceOutput,
+          evaluatorContext: c.evaluatorContext,
+          faultInjectionType: c.faultInjectionType || undefined,
+          values: c.values,
+          datasetId: c.datasetId,
+          datasetCaseId: c.datasetCaseId,
+          ...(referenceOverrideFor(c) ? { referenceOverride: referenceOverrideFor(c) } : {}),
+        });
+      }
       const selectedEvaluatorConfigs = Object.fromEntries(
         Object.entries(evaluatorConfigs).filter(([id]) => selectedEvaluators.has(id)),
       );
@@ -2140,7 +2174,7 @@ export function ExperimentWizard({
   );
   const datasetVersionReady = !versionedFlow || expType === 'llm' || isBenchmarkDataset || !selectedDatasetId || versionBackendUnsupported || datasetVersionStatus === 'ready';
   const step1Valid = name.trim() !== '' && agentName !== '' && triggerDatasetReady && datasetVersionReady && !selectedDatasetLoading
-    && (!isBenchmarkDataset || Boolean(selectedTarget))
+    && (!isBenchmarkDataset || Boolean(selectedTarget || selectedTargetKey))
     && (skillPreset !== 'skill-ab' || eligibleWizardDatasets.some((dataset) => dataset.id === selectedDatasetId))
     && (skillPreset !== 'skill-ab' || validAbComparison)
     && (expType === 'single' || (groupAValue.trim() !== '' && groupBValue.trim() !== '' && groupAValue.trim() !== groupBValue.trim()))
@@ -2689,7 +2723,7 @@ export function ExperimentWizard({
                 </div>
               )}
 
-              {!generateAvailable ? (
+              {!generateAvailable && !benchmarkTargetUnavailable ? (
                 <div style={{ padding: 18, border: '1px dashed var(--border-dark)', borderRadius: 10, color: 'var(--foreground-secondary)', fontSize: 12, lineHeight: 1.6 }}>
                   {!selectedDataset
                     ? '生成 Trace 需要数据集 Case，请返回第一步选择评测数据集。'
@@ -2723,25 +2757,37 @@ export function ExperimentWizard({
                 <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', alignItems: 'start', gap: 12, marginBottom: 10 }}>
                 <div>
-                  <label style={FIELDLBL}>{isBenchmarkDataset ? '执行客户端 *' : '运行主机 IP *'}</label>
+                  <label htmlFor="experiment-execution-target" style={FIELDLBL}>{isBenchmarkDataset ? '执行客户端 *' : '运行主机 IP *'}</label>
                   <select
+                    id="experiment-execution-target"
                     style={{ ...INPUT, cursor: 'pointer' }}
                     value={effectiveTargetKey}
+                    disabled={!targetOptions.length}
                     onChange={(e) => {
                       setSelectedTargetKey(e.target.value);
                       setGenModel('');
                     }}
                   >
+                    {benchmarkTargetUnavailable && (
+                      <option value={effectiveTargetKey} disabled>
+                        {benchmarkTargetDisplay?.key === effectiveTargetKey ? benchmarkTargetDisplay.label : '已选执行客户端'} · 暂不可用
+                      </option>
+                    )}
                     {targetOptions.map((target) => (
                       <option key={`${target.workerId}::${target.platform}`} value={`${target.workerId}::${target.platform}`} disabled={multiTurnSelected && !target.supportsMultiTurn}>
                         {executionTargetLabel(target)}{multiTurnSelected && !target.supportsMultiTurn ? ' · 不支持多轮' : ''}
                       </option>
                     ))}
                   </select>
+                  {benchmarkTargetUnavailable && (
+                    <div role="status" style={{ ...FIELD_HINT, color: 'var(--error)' }}>已选客户端暂不可用。可以等待恢复，或选择其他客户端并重新选择模型。</div>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="experiment-runtime-model" style={FIELDLBL}>运行模型 *</label>
-                  {isBenchmarkDataset && selectedTarget ? (
+                  {benchmarkTargetUnavailable ? (
+                    <input id="experiment-runtime-model" style={INPUT} value={genModel} placeholder="请选择运行模型" readOnly disabled />
+                  ) : isBenchmarkDataset && selectedTarget ? (
                     <>
                       <RuntimeModelSelect key={effectiveTargetKey} id="experiment-runtime-model" allowDefault={false}
                         models={selectedTarget.models} value={benchmarkModelValid ? genModel : ''} onChange={setGenModel} />
@@ -3871,13 +3917,14 @@ export function ExperimentWizard({
                 {evaluatorLoadError || evaluatorExecutionState.error}
               </p>}
               {skillTargetError && <p role="alert" style={{ color: 'var(--error)', fontSize: 12 }}>{skillTargetError}</p>}
+              {benchmarkTargetUnavailable && <p role="alert" className="mt-3 text-sm text-error">已选客户端暂不可用，请返回「配置作答」确认执行客户端。</p>}
               {selectedVersionError && <p role="alert" className="mt-3 text-sm text-error">版本加载失败：{selectedVersionError}。请重新选择对应版本。</p>}
               {submitError && (
                 <div style={{ marginTop: 12, fontSize: 12, color: 'var(--error)' }}>{submitError}</div>
               )}
 
               {footer({
-                nextDisabled: selectedEvaluators.size < 1 || submitting || !evaluatorConfigLoaded || Boolean(evaluatorExecutionState.error) || Boolean(skillTargetError) || Boolean(selectedVersionError),
+                nextDisabled: selectedEvaluators.size < 1 || submitting || !evaluatorConfigLoaded || Boolean(evaluatorExecutionState.error) || Boolean(skillTargetError) || Boolean(selectedVersionError) || benchmarkTargetUnavailable,
                 nextLabel: submitting ? '创建中…' : '🚀 开始实验',
                 onNext: submit,
               })}

@@ -7,9 +7,9 @@ import { categorySummary } from '@/lib/engine/experiment/detail-agg'
 
 test('Benchmark evaluator presents its own verdict and counts a valid zero but skips a failed score', () => {
   const base = { evaluatorId: 'benchmark:harbor', humanScore: null }
-  const passed = { ...base, status: 'done', verdict: 'pass', score: 100 } as const
-  const notPassed = { ...base, status: 'done', verdict: 'fail', score: 0 } as const
-  const errored = { ...notPassed, status: 'failed' } as const
+  const passed = { ...base, caseId: 'passed', status: 'done', verdict: 'pass', score: 100 } as const
+  const notPassed = { ...base, caseId: 'not-passed', status: 'done', verdict: 'fail', score: 0 } as const
+  const errored = { ...notPassed, caseId: 'errored', status: 'failed' } as const
   assert.deepEqual(benchmarkEvaluatorOutcome(passed), { label: '通过', verdict: 'pass', score: 100 })
   assert.deepEqual(benchmarkEvaluatorOutcome(notPassed), { label: '未通过', verdict: 'fail', score: 0 })
   assert.deepEqual(benchmarkEvaluatorOutcome(errored), { label: '评分失败', verdict: null, score: null })
@@ -25,6 +25,7 @@ test('metric definitions map binary results without guessing unknown or intermed
   assert.equal(presentHarborMetrics({ reward: 0 }, definitions)[0].text, '未通过')
   assert.equal(presentHarborMetrics({ reward: 0.5 }, definitions)[0].text, '0.5')
   assert.equal(presentHarborMetrics({ reward: 1 }, undefined)[0].text, '1')
+  assert.equal(presentHarborMetrics({ reward: 1 }, undefined)[0].label, '评测值')
   assert.equal(presentHarborMetrics({ reward: null }, definitions)[0].text, '—')
   assert.equal(presentHarborMetrics({ reward: 1 }, definitions)[0].raw, '1')
 })

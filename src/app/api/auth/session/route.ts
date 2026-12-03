@@ -15,6 +15,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { readWebAccount } from '@/lib/storage-core/web-accounts';
 import { db } from '@/lib/storage/prisma';
 import { isAdminUser } from '@/lib/auth/admin';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
     if (setupToken) {
         const setup = verifyPasswordSetupToken(setupToken);
         if (setup) {
-            const tokenAccount = await db.findUserByUsername(setup.username);
+            const tokenAccount = await readWebAccount(setup.username);
             // 改密凭据只在仍待改密时有效，且必须匹配签发时的密码版本；
             // 管理员重置或改密完成后，旧凭据不能继续当会话凭据使用。
             if (tokenAccount
@@ -46,7 +47,8 @@ export async function GET(request: Request) {
         }
     }
     if (!user && apiKey) {
-        user = await db.findUserByApiKey(apiKey);
+        const identity = await db.findUserByApiKey(apiKey);
+        user = identity ? await readWebAccount(identity.username) : null;
     }
 
     if (!user || user.disabledAt) {

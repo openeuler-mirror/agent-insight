@@ -90,7 +90,7 @@ test('挂载模式保留 plan Agent 的原生权限与显式网页搜索配置',
     'model.list': { data: [{ providerID: 'test', id: 'model', enabled: true, package: '@opencode/ai/providers/openai-compatible',
       settings: { apiKey: 'test-key' } }] },
   };
-  for (const websearch of [undefined, false, { provider: 'local-search' }] as const) {
+  for (const websearch of [undefined, false, { provider: 'local-search' }, { provider: 'exa' }] as const) {
     const info = { agents: { plan: agent }, ...(websearch === undefined ? {} : { websearch }) };
     const configured = { ...responses, 'config.get': { data: [{ type: 'document', path: f.configFile, info }] } };
     f.write(f.changeFile, `const replies = ${JSON.stringify(configured)};

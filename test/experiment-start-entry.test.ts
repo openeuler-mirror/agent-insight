@@ -124,15 +124,13 @@ test('Benchmark Case 使用 Run 状态，不被通用 Trace pending 覆盖', () 
   assert.match(detailRoute, /traceError: benchmarkRun \? benchmarkRun\.failureMessage : traceState\?\.error \|\| null/);
 });
 
-test('Benchmark 文件使用完整通用列表，并按媒体类型决定是否预览', () => {
+test('Benchmark 评测详情仅提供评分证据包下载', () => {
   const artifactActions = fs.readFileSync(
     path.join(root, 'src/components/eval/BenchmarkArtifactActions.tsx'),
     'utf8',
   );
 
-  assert.match(artifactActions, /presentBenchmarkArtifacts/);
-  assert.match(artifactActions, /canPreviewBenchmarkArtifact/);
-  assert.match(artifactActions, /submissionArtifacts/);
-  assert.match(artifactActions, /evidenceArtifacts/);
-  assert.doesNotMatch(artifactActions, /report\.json|test_output\.txt|run_instance\.log/);
+  assert.match(artifactActions, /BENCHMARK_EVIDENCE_ARCHIVE_VIEW/);
+  assert.match(artifactActions, /下载评测证据（ZIP）/);
+  assert.doesNotMatch(artifactActions, /presentBenchmarkArtifacts|下载完整压缩包|运行记录/);
 });

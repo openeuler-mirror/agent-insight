@@ -116,7 +116,7 @@ changefreq: monthly
 }
 ```
 
-帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要。此接口不是任意命令执行入口。
+帧的引用和值为示例，需使用实际投递内容。命令白名单为 `APPLY_CLIENT_CONFIG/PREPARE_EXPERIMENT_CASE/RUN_EXPERIMENT_CASE/RUN_BENCHMARK_CASE/CANCEL_EXPERIMENT_RUN/REFRESH_CAPABILITIES/PREPARE_EXECUTION_ENVIRONMENT/PRECHECK_SKILL_DEPLOYMENT/DEPLOY_SKILL_ARTIFACT/RUN_DEMO_STEP`。运行类 action 禁 `command/shell/args/cwd/executable/script`；配置类 action 禁 `url/config/path/downloadUrl/file`。Skill 下发对两组禁用字段做递归检查，执行环境准备另校验 context 结构与摘要；`RUN_DEMO_STEP` 只接受 `sessionId/scenario/step/runId/skillName/skillVersion/assetsVersion` 引用字段。此接口不是任意命令执行入口。
 
 `POST /api/reliability/client/v1/commands/:commandId/status` 使用设备凭证，JSON 为 `status` 加可选 `occurredAt/result/error`；允许 `RECEIVED/RUNNING/SUCCEEDED/FAILED`，成功 `200 { ok: true }`。错误状态 `400`，命令不存在或非本设备 `404`，未终结命令已过期 `410`，对已结束或不再接受开始确认的命令发送 `RECEIVED` 返回 `409 COMMAND_NOT_ACCEPTED`。命令终态不被后续回执改写；配置 delivery 仍需按上一节看写入与加载状态。
 
@@ -132,7 +132,7 @@ WebSocket `/api/reliability/client/v1/control` 由 `scripts/control-server.js` �
 
 当前客户端无论通过 WebSocket 还是轮询收到命令，都先通过 HTTPS 发送 `RECEIVED`，只有收到 `200 { ok: true }` 才执行本地动作；拒绝、超时或响应丢失时不执行。已有客户端必须更新并重启，单独更新平台镜像不会替换设备上已安装的脚本。WebSocket 仍可承载指令和后续进度、结果回执。
 
-WebSocket 写入成功只表示写入 socket，送达需客户端 `RECEIVED`。ACK 窗口默认 5 秒（`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`，最小 1 秒）；通用命令 TTL 默认 30 秒（`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`，最小 5 秒），具体执行任务可覆盖 TTL。执行任务等待命令状态时会检查该命令的 ACK 截止，未确认的 `SENT` 会转为 `DELIVERY_FAILED/ACK_TIMEOUT`，无需查询客户端列表触发。已确认或运行中的指令不受此 ACK 清理影响；收到 ACK 后响应丢失时，客户端不执行，已记录的 `RECEIVED` 按任务原有 TTL 和超时机制收敛，不以丢失 ACK 为由重发可能已运行的工作。不能因网络中断就无限重复同步或假定进程已退出。
+WebSocket 写入成功只表示写入 socket，送达需客户端 `RECEIVED`。ACK 窗口默认 5 秒（`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`，最小 1 秒）；通用命令 TTL 默认 30 秒（`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`，最小 5 秒），具体执行任务可覆盖 TTL。客户端的 `RECEIVED` HTTP 请求以命令剩余有效期为等待上限，最长 30 秒。执行任务等待命令状态时会检查该命令的 ACK 截止，未确认的 `SENT` 会转为 `DELIVERY_FAILED/ACK_TIMEOUT`，无需查询客户端列表触发。已确认或运行中的指令不受此 ACK 清理影响；收到 ACK 后响应丢失时，客户端不执行，已记录的 `RECEIVED` 按任务原有 TTL 和超时机制收敛，不以丢失 ACK 为由重发可能已运行的工作。不能因网络中断就无限重复同步或假定进程已退出。
 
 ## 用户级 RAS 能力配置
 

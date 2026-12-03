@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 import { loginAndModel } from '../../shared/browser-setup.mjs';
 import { command, poll, runtimeEnv, writePrivate } from '../../shared/runtime.mjs';
@@ -11,6 +10,8 @@ import { assertSnapshot, assertSkillAnswer, toolJsonObjects, semanticTraceHash, 
 import { traceBaselineFiles } from './trace-only-contract.mjs';
 import { verifyOptimizationReopen, reopenTraceExperiment } from './trace-only-reopen.mjs';
 import { businessTraceAudit, assertFactComparison, assertNativeSkillBinding, assertSkillVerification, assertTraceOnlyRequest, assertTraceOnlyResult, assertFourFieldSummary, assertLoadedSkill, decodeTraceInput, assertDatasetFreeVerification, interactionProof } from './trace-only-evidence.mjs';
+import { readCoreTraceSummaries } from '../../shared/storage-evidence.mjs';
+import { waitForDiagnosis } from '../../shared/diagnosis-ui.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 // 内置可靠性评测集由 /api/agent-datasets 首次访问时懒创建（名字见 src/lib/agent-dataset-builtin.ts），
@@ -34,11 +35,37 @@ export async function scenario004(ctx) {
   const traceSnapshots={};
   let files, skill, version, env, workspace, skillDir, logFile, prompt, baseline, candidate, firstExperiment, secondExperiment, diagnosis, workSession, record, datasetSnapshot;
   const name = `e2e-messages-trace-${runId}`, marker = `E2E-${runId}-004`;
-  const database = path.join(root, 'app/data/witty_insight.db');
-  const read = fn => { const db = new DatabaseSync(database, { readOnly: true });try { return fn(db); } finally { db.close(); } };
-  const datasets = () => read(db => db.prepare('SELECT id, user, name, targetSkill, casesJson, referenceCasesJson, caseCount FROM AgentEvalDataset WHERE user=? AND name<>? ORDER BY id').all(ctx.account.username, BUILTIN_RELIABILITY_DATASET_NAME));
-  const traceAudit=()=>read(db=>businessTraceAudit(db.prepare('SELECT taskId, query, agentName FROM Execution WHERE user=? ORDER BY taskId').all(ctx.account.username),prompt));
-  const businessIds=()=>traceAudit().businessTraceIds;
+  const datasets = async () => (await ctx.api('/api/agent-datasets'))
+    .filter(dataset => dataset.name !== BUILTIN_RELIABILITY_DATASET_NAME)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const readTrace = async reference => {
+    const bundle = await ctx.api(`/api/observe/traces/export?executionId=${encodeURIComponent(reference)}`);
+    const node = bundle.executions.find(node => node.execution.id === bundle.rootExecutionId);
+    assert.ok(Array.isArray(node?.session?.interactions), 'Persisted Trace bundle lacks root interactions');
+    return { executionId: node.execution.id, taskId: node.execution.taskId ?? node.session.taskId, query: node.execution.query ?? node.session.query, interactions: node.session.interactions };
+  };
+  const persistedTrace = async executionId => {
+    const trace = await readTrace(executionId);
+    assert.equal(trace.executionId, executionId);
+    return trace;
+  };
+  const readTraceAudit = async () => {
+    const summaries = await readCoreTraceSummaries(ctx);
+    const candidates = summaries.filter(row => {
+      const attributes = JSON.parse(row.attributes_json || '{}');
+      return !attributes.is_subagent && (attributes.query ?? attributes.query_preview)?.includes(marker);
+    });
+    const traces = await Promise.all(candidates.map(async row => {
+      const { taskId, query } = await readTrace(row.trace_id);
+      return { taskId, query, agentName: row.agent_name };
+    }));
+    return businessTraceAudit(traces, prompt);
+  };
+  const traceAudit = () => poll(async () => {
+    try { return await readTraceAudit(); }
+    catch (error) { if (error.status !== 409) throw error; }
+  }, Boolean, 30000, 500);
+  const businessIds = async () => (await traceAudit()).businessTraceIds;
   const installFiles = snapshot => {
     for (const [file, content] of Object.entries(snapshot)) { assert.ok(!file.startsWith('/') && !file.split('/').includes('..'));const dest = path.join(skillDir, file);fs.mkdirSync(path.dirname(dest), { recursive: true });fs.writeFileSync(dest, content); }
     const actual = Object.fromEntries(Object.keys(snapshot).map(file => [file, fs.readFileSync(path.join(skillDir, file), 'utf8')]));return assertSnapshot(snapshot, actual);
@@ -72,19 +99,27 @@ export async function scenario004(ctx) {
       assert.equal(sha(fs.readFileSync(logFile)), '6d50cefa82380651f910df35fda0995a237a3c788b7b2e3d2d37e51fb9debca9');
       for (const [file, content] of Object.entries(snapshot)) assert.equal(fs.readFileSync(path.join(skillDir, file), 'utf8'), content, 'Native Agent modified installed Skill');
       writePrivate(path.join(root, `private/${label}-trace.json`), session);
-      assert.equal(decodeTraceInput(rows[0].query), prompt, 'Collected Trace task differs from original task');
+      const stored = await persistedTrace(rows[0].upload_id);
+      assert.equal(decodeTraceInput(stored.query), prompt, 'Collected Trace task differs from original task');
       traceSnapshots[label]=session.interactions;
-      const persisted=read(db=>db.prepare('SELECT interactions FROM Session WHERE taskId=?').get(taskId));const traceProof=interactionProof(session.interactions,JSON.parse(persisted.interactions));
-      return { taskId, executionId: rows[0].upload_id, input: rows[0].query, output, hashes, loaded, binding, scriptResult, snapshotPublished: !summary, interactionHash: semanticTraceHash(session.interactions), diagnosticInteractionHash: traceProof.storedHash, interactionCount: session.interactions.length };
+      const traceProof=interactionProof(session.interactions,stored.interactions);
+      return { taskId, executionId: rows[0].upload_id, input: stored.query, output, hashes, loaded, binding, scriptResult, snapshotPublished: !summary, interactionHash: semanticTraceHash(session.interactions), diagnosticInteractionHash: traceProof.storedHash, interactionCount: session.interactions.length };
     };
     const evaluate = async (trace, label) => {
-      const before = businessIds();
+      const before = await businessIds();
+      assert.ok(before.includes(trace.taskId), 'Trace audit must include the business execution being evaluated');
       await page.goto(baseUrl + '/experiments');await page.getByRole('button', { name: '新建实验', exact: true }).first().click();
       await page.getByPlaceholder('如：客服 Agent 回答质量基线', { exact: true }).fill(`e2e-no-dataset-${label}-${runId}`);
       await page.locator('select').filter({ has: page.locator('option[value="build"]') }).selectOption('build');
       await page.getByRole('button', { name: '下一步：Trace 来源 →', exact: true }).click();
+      const pendingTraces = responseFor(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/experiments/traces' && url.searchParams.get('search') === trace.taskId;
+      }, { timeout: 120000 });
       await page.getByPlaceholder('模糊搜索 Trace ID 或任务输入…', { exact: true }).fill(trace.taskId);
       await page.getByPlaceholder('模糊搜索 Trace ID 或任务输入…', { exact: true }).press('Enter');
+      const traces = await pendingTraces;
+      assert.ok(traces.ok(), `Experiment Trace search returned ${traces.status()}`);
       const row = page.locator('tbody tr').filter({ has: page.getByRole('checkbox') });await poll(()=>row.count(), n=>n===1,15000,100);await row.click();
       await page.getByRole('button', { name: '下一步：预期答案 →', exact: true }).click();
       await page.getByRole('button', { name: '下一步：评估器与执行 →', exact: true }).click();
@@ -95,7 +130,7 @@ export async function scenario004(ctx) {
       const response = await created, payload = response.request().postDataJSON();writePrivate(path.join(root, `private/${label}-experiment-request.json`), payload);assertTraceOnlyRequest(payload, trace);
       const result = await response.json();assert.ok(response.ok(), result.error);assert.ok(result.id);
       const detail = await poll(async()=>{const data=await api(`/api/experiments/${result.id}?user=${encodeURIComponent(username)}`);writePrivate(path.join(root,`private/${label}-experiment.json`),data);return data;},value=>{if(['failed','partial','cancelled'].includes(value.status))throw new Error(`${label} evaluation ${value.status}`);return value.status==='done';},300000,2000);
-      const checked = assertTraceOnlyResult(detail, trace);assert.deepEqual(businessIds(), before, 'Existing Trace evaluation reran the business Agent');
+      const checked = assertTraceOnlyResult(detail, trace);assert.deepEqual(await businessIds(), before, 'Existing Trace evaluation reran the business Agent');
       await page.getByText('任务完成度（无标准答案）', { exact: false }).first().waitFor();await shot(`${label}-evaluation`);
       return { ...checked, noBusinessRerun: true, url: new URL(page.url()).pathname, config: detail.configSnapshot, evaluatorConfigs: payload.evaluatorConfigs, evaluatorExecutionConfig: payload.evaluatorExecutionConfig };
     };
@@ -106,7 +141,7 @@ export async function scenario004(ctx) {
       assert.equal(skill.name, name);assert.equal(skill.user, username);assert.equal(skill.visibility, 'private');
       const clientRoot = path.join(root,'ordinary');env = runtimeEnv(clientRoot, path.join(clientRoot, 'bin'));env.OPENCODE_DISABLE_MODELS_FETCH = 'true';env.AGENT_INSIGHT_HOST = baseUrl;env.AGENT_INSIGHT_API_KEY = ctx.account.apiKey;
       workspace = path.join(clientRoot, 'workspace');skillDir = path.join(workspace, '.opencode/skills', name);logFile = path.join(workspace, 'fixtures/messages');fs.mkdirSync(path.dirname(logFile),{recursive:true});fs.copyFileSync(path.join(project,'test/e2e/fixtures/messages'),logFile);
-      const hashes = assertSnapshot(files,files);datasetSnapshot = datasets();assert.ok(!datasetSnapshot.some(d => d.targetSkill === name));
+      const hashes = assertSnapshot(files,files);datasetSnapshot = await datasets();assert.ok(!datasetSnapshot.some(d => d.targetSkill === name));
       writePrivate(path.join(root,'private/baseline-files.json'),files);
       prompt = `${marker}：使用 ${name} 分析 ${logFile}。请先通过原生 skill 工具加载 ${name}，遵守其步骤。请统计 root 账户认证失败的次数，找出次数最多的来源及其次数，并给出日志证据。只分析提供的离线日志，不连接远程主机，不读取当前机器的 /var/log，不修改文件。`;
       writePrivate(path.join(root,'private/original-task.json'),{prompt,logFile,skillDir});return {skillName:name,version,skillId:skill.id,fileCount:Object.keys(files).length,hashes,datasetId:null,targetSkillDatasetCount:0};
@@ -114,15 +149,32 @@ export async function scenario004(ctx) {
     await stage('baseline-run', '正式采集真实 OpenCode 基线任务，事实正确且保存原任务和实际加载证据', async () => {baseline = await nativeRun('baseline',files,false);return baseline;});
     await stage('skill-binding','原生 Skill 加载内容与正式上传基线一致，Trace 关联正确名称及版本',async()=>{assert.ok(baseline.loaded.nativeLoad);return {...baseline.binding,hashes:baseline.hashes};});
     await stage('trace-ui','从列表打开本轮已有 Trace，确认实际输入和结果',async()=>{
-      await page.goto(baseUrl+'/trace');const search=page.getByRole('textbox',{name:'搜索或过滤 trace',exact:true});await search.fill(baseline.taskId);await search.press('Escape');await page.getByRole('button',{name:`Trace ID ${baseline.taskId}`,exact:true}).click();await page.waitForURL(url=>url.searchParams.get('taskId')===baseline.taskId);await page.getByRole('treeitem').first().waitFor();await shot('baseline-trace');return {taskId:baseline.taskId,executionId:baseline.executionId};
+      await page.goto(baseUrl + '/trace');
+      const search = page.getByRole('textbox', { name: '搜索或过滤 trace', exact: true });
+      const searchResults = () => responseFor(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/observe/data' && url.searchParams.get('query') === baseline.taskId
+          && url.searchParams.get('listPart') === 'records';
+      });
+      let pending = searchResults();
+      await search.fill(baseline.taskId);
+      await search.press('Escape');
+      let response = await pending;
+      for (let retry = 0; response.status() === 409 && retry < 2; retry++) {
+        pending = searchResults();
+        await page.getByRole('button', { name: '重试', exact: true }).click();
+        response = await pending;
+      }
+      assert.ok(response.ok(), `Trace search returned ${response.status()}`);
+      await page.getByRole('button',{name:`Trace ID ${baseline.taskId}`,exact:true}).click();await page.waitForURL(url=>url.searchParams.get('taskId')===baseline.taskId);await page.getByRole('treeitem').first().waitFor();await shot('baseline-trace');return {taskId:baseline.taskId,executionId:baseline.executionId};
     });
     await stage('baseline-evaluation','页面新建已有 Trace 实验，无数据集、答案或上下文，唯一评估器完成度 ≥80',async()=>{firstExperiment=await evaluate(baseline,'baseline');return firstExperiment;});
     await stage('diagnosis','从原 Trace 进入真实智能诊断，报告及锚点对应原链路',async()=>{
       await page.goto(baseUrl+`/trace?taskId=${baseline.taskId}`);
       const link=page.locator(`a[href="/fault?taskId=${baseline.taskId}"]`);await link.first().click();await page.waitForURL(url=>url.pathname==='/fault' && url.searchParams.get('taskId')===baseline.taskId);
       const accepted=responseFor(r=>new URL(r.url()).pathname===`/api/observe/executions/${baseline.taskId}/agent-debug` && r.request().method()==='POST');await page.getByRole('button',{name:'启动智能诊断',exact:true}).click();const acceptedResponse=await accepted;assert.ok(acceptedResponse.ok());const acceptedSnapshot=await acceptedResponse.json();writePrivate(path.join(root,'private/diagnosis-accepted.json'),acceptedSnapshot);
-      diagnosis=await poll(async()=>{const data=await api(`/api/observe/executions/${baseline.taskId}/agent-debug`);writePrivate(path.join(root,'private/diagnosis.json'),data);return data;},value=>{if(value.row?.status==='failed')throw new Error(`Diagnosis failed: ${value.row.errorMessage}`);return value.row?.status==='done' && value.report;},480000,2000);
-      const report=diagnosis.report;assert.equal(report.executionId,baseline.executionId);assert.equal(report.status,'done');baseline.diagnosticInteractionHash=assertDiagnosticBinding(acceptedSnapshot,diagnosis,baseline.executionId);assertSameTraceSnapshot(traceSnapshots.baseline,JSON.parse(read(db=>db.prepare('SELECT interactions FROM Session WHERE taskId=?').get(baseline.taskId)).interactions));assert.ok(report.stats.llmCallCount>0,'Diagnosis must actually call model');assert.ok(report.stats.stepCount>0);assert.ok(!report.skippedReason);
+      diagnosis=await waitForDiagnosis(ctx,`/api/observe/executions/${baseline.taskId}/agent-debug`,'diagnosis.json',value=>{if(value.row?.status==='failed')throw new Error(`Diagnosis failed: ${value.row.errorMessage}`);return value.row?.status==='done' && value.report;});
+      const report=diagnosis.report;assert.equal(report.executionId,baseline.executionId);assert.equal(report.status,'done');baseline.diagnosticInteractionHash=assertDiagnosticBinding(acceptedSnapshot,diagnosis,baseline.executionId);assertSameTraceSnapshot(traceSnapshots.baseline,(await persistedTrace(baseline.executionId)).interactions);assert.ok(report.stats.llmCallCount>0,'Diagnosis must actually call model');assert.ok(report.stats.stepCount>0);assert.ok(!report.skippedReason);
       const anchorsResult=await command(process.execPath,['--import','tsx','-e',`const fs=require('node:fs');const {buildFaultPathSteps}=require('./src/lib/engine/observability/fault-path.ts');const trace=JSON.parse(fs.readFileSync(process.argv[1]));console.log(JSON.stringify(buildFaultPathSteps(trace.interactions,'zh').map(s=>({id:s.id,index:s.stepIndex,interaction:s.interactionIndex}))));`,path.join(root,'private/baseline-trace.json')],{cwd:project,timeout:30000});assert.equal(anchorsResult.code,0,'Cannot resolve original Trace anchors');const anchors=JSON.parse(anchorsResult.output.trim());
       const references=[];const walk=value=>{if(!value || typeof value!=='object')return;if(value.anchorId){assert.ok(anchors.some(a=>a.id===value.anchorId),'Diagnosis references a nonexistent Trace anchor');references.push(value.anchorId);}for(const item of Object.values(value))walk(item);};walk(report);
       for(const step of report.stepRecords||[]){assert.ok(Number.isInteger(step.sourceInteractionIndex) && step.sourceInteractionIndex>=0 && step.sourceInteractionIndex<baseline.interactionCount);}
@@ -132,8 +184,8 @@ export async function scenario004(ctx) {
       await shot('diagnosis');return {reportId:diagnosis.row.id,executionId:report.executionId,interactionHash:report.interactionHash,modelLabel:report.modelLabel,llmCallCount:report.stats.llmCallCount,issueCount:report.stats.issueCount,validatedAnchors:[...new Set(references)],verifiedJumps};
     });
     await stage('skill-verification','真实 Skills 步骤核验完成，本例全部核心动作均有覆盖证据',async()=>{
-      const data=await poll(async()=>{const value=await api(`/api/observe/executions/${baseline.taskId}/agent-debug/skills-analysis`);writePrivate(path.join(root,'private/skills-verification.json'),value);return value;},value=>{if(value.row?.status==='failed')throw new Error(`Skills verification failed: ${value.row.errorMessage}`);return value.row?.status==='done';},480000,2000);
-      const parsed=read(db=>db.prepare('SELECT flowJson FROM ParsedFlow WHERE skillId=? AND version=? AND user=?').get(skill.id,version,username));assert.ok(parsed?.flowJson);const flow=JSON.parse(parsed.flowJson);writePrivate(path.join(root,'private/skill-reference-flow.json'),flow);
+      const data=await waitForDiagnosis(ctx,`/api/observe/executions/${baseline.taskId}/agent-debug/skills-analysis`,'skills-verification.json',value=>{if(value.row?.status==='failed')throw new Error(`Skills verification failed: ${value.row.errorMessage}`);return value.row?.status==='done';});
+      const parsed=await api(`/api/skills/${encodeURIComponent(skill.id)}/versions/${version}/parse-flow`);assert.ok(parsed?.flowJson);const flow=JSON.parse(parsed.flowJson);writePrivate(path.join(root,'private/skill-reference-flow.json'),flow);
       const proof=assertSkillVerification(data,baseline.diagnosticInteractionHash,{flow,scriptResult:baseline.scriptResult});
       const section=page.getByRole('button',{name:/Skills 步骤核验/}).filter({hasText:'已有结果'});await section.waitFor();if(await section.getAttribute('aria-expanded')!=='true')await section.click();await section.scrollIntoViewIfNeeded();await shot('skill-verification');return proof;
     });
@@ -149,10 +201,11 @@ export async function scenario004(ctx) {
       const complete=await poll(async()=>{const data=await api(sessionApi(workSession.id));writePrivate(path.join(root,'private/optimization-session.json'),data);return data.session;},value=>{const latest=value.optimizations[0],task=value.tasks.filter(t=>t.type==='optimization').at(-1);if(task?.status==='failed'||latest?.status==='optimization_failed')throw new Error('Optimization failed; see private/optimization-session.json');return latest && task?.status==='done' && latest.status!=='optimizing';},Math.min(900000,ctx.executionConfig.timeouts.caseMs),2000);
       record=complete.optimizations[0];assert.ok(record.diff.length);assert.deepEqual(Object.keys(record.candidateFiles).sort(),Object.keys(files).sort());for(const file of Object.keys(files).filter(f=>f!=='SKILL.md'))assert.equal(record.candidateFiles[file],files[file],`Unexpected change: ${file}`);assert.notEqual(record.candidateFiles['SKILL.md'],files['SKILL.md']);assert.ok(record.candidateFiles['SKILL.md'].startsWith(files['SKILL.md']),'Candidate changed existing Skill instructions rather than appending');assert.ok(record.candidateFiles['SKILL.md'].includes('E2E-SUMMARY'));assert.ok(record.staticEvaluationId);
       assert.equal(record.blockingIssues.length,0,'Candidate static quality gate failed');
-      const blocks=read(db=>db.prepare('SELECT blocks FROM SkillOptMessage WHERE sessionId=? ORDER BY createdAt').all(complete.optSessionId)).flatMap(row=>JSON.parse(row.blocks));
+      const {session: optimization} = await api(`/api/skill-opt/sessions/${encodeURIComponent(complete.optSessionId)}`);
+      const blocks = optimization.messages.flatMap(message => JSON.parse(message.blocks));
       const verification=blocks.filter(b=>b.kind==='verification').at(-1);const skip=assertDatasetFreeVerification(verification?.detail);
       writePrivate(path.join(root,'private/verification.json'),verification);
-      writePrivate(path.join(root,'private/candidate-files.json'),record.candidateFiles);writePrivate(path.join(root,'private/candidate.json'),record);assert.ok(!record.retestExperimentId,'Unexpected dataset-driven retest');assert.deepEqual(datasets(),datasetSnapshot);
+      writePrivate(path.join(root,'private/candidate-files.json'),record.candidateFiles);writePrivate(path.join(root,'private/candidate.json'),record);assert.ok(!record.retestExperimentId,'Unexpected dataset-driven retest');assert.deepEqual(await datasets(),datasetSnapshot);
       await shot('optimization');return {recordId:record.id,status:record.status,sessionPreparation:'formal optimization initialization API only; real targeted request submitted via UI',candidateContentHash:record.candidateContentHash,staticEvaluationId:record.staticEvaluationId,sourceRefs:record.sourceRefs,behavioralVerification:skip,candidateHashes:assertSnapshot(record.candidateFiles,record.candidateFiles)};
     });
     await stage('candidate-run','隔离安装最终候选，以完全相同原任务直接运行，实际读取日志并生成正确四字段摘要',async()=>{candidate=await nativeRun('candidate',record.candidateFiles,true);assert.notEqual(candidate.taskId,baseline.taskId);return {...candidate,summary:assertFourFieldSummary(candidate.output)};});
@@ -160,9 +213,9 @@ export async function scenario004(ctx) {
     await stage('persistence','刷新重开实验与优化结果，旧版/旧 Trace 不变，数据集内容和引用无新增',async()=>{
       for(const item of [firstExperiment,secondExperiment]){await reopenTraceExperiment(page,baseUrl,item);const detail=await api(`/api/experiments/${item.experimentId}?user=${encodeURIComponent(username)}`);assertTraceOnlyResult(detail,item===firstExperiment?baseline:candidate);}
       const preserved={};for(const file of Object.keys(files))preserved[file]=(await api(`/api/skills/${skill.id}/versions/${version}/files/${file}?user=${encodeURIComponent(username)}`)).content;assertSnapshot(files,preserved);
-      const original=await api(`/api/observe/session?taskId=${baseline.taskId}`);assert.equal(semanticTraceHash(original.interactions),baseline.interactionHash);assert.deepEqual(datasets(),datasetSnapshot);assert.deepEqual(businessIds(),[baseline.taskId,candidate.taskId].sort());
+      const original=await api(`/api/observe/session?taskId=${baseline.taskId}`);assert.equal(semanticTraceHash(original.interactions),baseline.interactionHash);assert.deepEqual(await datasets(),datasetSnapshot);assert.deepEqual(await businessIds(),[baseline.taskId,candidate.taskId].sort());
       for(const request of datasetRequests)assert.ok(request.path==='/api/agent-datasets' && request.method==='GET' && request.view==='summary',`Unexpected dataset access ${request.method} ${request.path} (${request.view})`);
-      const ui=await verifyOptimizationReopen(page,baseUrl,workSession.id,name,record.candidateContentHash);const restored=(await api(sessionApi(workSession.id))).session.optimizations.find(o=>o.id===record.id);assert.ok(restored);assertSnapshot(record.candidateFiles,restored.candidateFiles);await shot('persisted');writePrivate(path.join(root,'private/dependency-audit.json'),{datasetRequests,unchangedDatasetIds:datasetSnapshot.map(d=>d.id),...traceAudit()});return {oldVersionPreserved:true,oldTracePreserved:true,experimentsReopened:true,candidatePreserved:true,optimizationUi:ui,datasetContentUnchanged:true,newDatasets:0,datasetRequests,...traceAudit()};
+      const ui=await verifyOptimizationReopen(page,baseUrl,workSession.id,name,record.candidateContentHash);const restored=(await api(sessionApi(workSession.id))).session.optimizations.find(o=>o.id===record.id);assert.ok(restored);assertSnapshot(record.candidateFiles,restored.candidateFiles);await shot('persisted');const audit=await traceAudit();writePrivate(path.join(root,'private/dependency-audit.json'),{datasetRequests,unchangedDatasetIds:datasetSnapshot.map(d=>d.id),...audit});return {oldVersionPreserved:true,oldTracePreserved:true,experimentsReopened:true,candidatePreserved:true,optimizationUi:ui,datasetContentUnchanged:true,newDatasets:0,datasetRequests,...audit};
     });
   } catch(error) {
     try { await page.screenshot({path:path.join(root,'failure.png'),fullPage:true,mask:[page.locator('input,textarea,code,pre')]});writePrivate(path.join(root,'private/failure-ui.txt'),await page.locator('body').innerText()); } catch {}

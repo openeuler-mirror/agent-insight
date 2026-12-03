@@ -40,7 +40,7 @@ function resolvePort(script: string, env: NodeJS.ProcessEnv, args: string[] = []
   assert.ok(offset > 0);
   const variable = script === platformScript ? 'PLATFORM_PORT' : 'EVALUATOR_HOST_PORT';
   const commandArgs = args;
-  return spawnSync('bash', ['-c', `${source.slice(0, offset)}\nprintf 'RESOLVED=%s\\n' "$${variable}"`, script, ...commandArgs], { env, encoding: 'utf8' });
+  return spawnSync('bash', ['-c', `${source.slice(0, offset)}\nprintf 'RESOLVED=%s\\n' "$${variable}"`, script, ...commandArgs], { env: { ...env, AGENT_INSIGHT_RUNTIME_CHILD: '1' }, encoding: 'utf8' });
 }
 
 for (const [label, script, variable, defaultPort] of [

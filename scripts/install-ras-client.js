@@ -50,7 +50,7 @@ const CLIENT_SCRIPT = path.join(RUNTIME_DIR, 'reliability-client.cjs')
 const USER_CONFIG_DIR = path.join(getAgentInsightHome(), 'config')
 
 /** 常驻进程自身及其本地依赖 —— 少拷一个都会在启动时 MODULE_NOT_FOUND。 */
-const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
+const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'install-jiuwen-enterprise.py', 'install-jiuwen-enterprise-rail.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
 
 function installRuntime() {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true })
@@ -80,6 +80,10 @@ function installRuntime() {
   for (const file of ['benchmark.py', 'atif_trace.py', 'harness_cache.py', 'opencode_v2.py', 'opencode_profile.py', 'jiuwen-runtime.Dockerfile', 'jiuwen-runtime.lock', 'jiuwen_agent.py', 'jiuwen_enterprise_agent.py', 'jiuwen_enterprise_ws.cjs', 'jiuwen_sandbox.py', 'xiaoo_agent.py']) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor', file), path.join(executorDest, 'harbor', file))
   }
+  fs.cpSync(path.join(PACKAGE_ROOT, 'services/harbor/reliability'), path.join(executorDest, 'harbor', 'reliability'), {
+    recursive: true,
+    filter: file => path.basename(file) !== '__pycache__',
+  })
   const rawMirror = path.join(executorDest, 'harbor', 'swe_raw')
   fs.mkdirSync(rawMirror, { recursive: true })
   fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/swe_raw/sitecustomize.py'), path.join(rawMirror, 'sitecustomize.py'))
@@ -256,11 +260,11 @@ function normalizeInsightBaseUrl(value) {
   }
 }
 
-async function register({ host, token, name, previousClientId, supervisor }) {
+async function register({ host, token, name, previousClientId, previousDeviceCredential, supervisor }) {
   const base = String(host || '').replace(/\/+$/, '')
   const res = await fetch(`${base}/api/reliability/client/v1/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...(previousDeviceCredential ? { authorization: `Bearer ${previousDeviceCredential}` } : {}) },
     body: JSON.stringify({
       installToken: token,
       client: {
@@ -816,6 +820,7 @@ async function main() {
       name: args.name,
       // clientId 只在签发它的完整服务基址内有意义；来源缺失或跨路径时都不能带旧 ID。
       previousClientId: sameService ? existing.clientId : null,
+      previousDeviceCredential: sameService ? existing.deviceCredential : undefined,
       supervisor,
     })
   } else if (!existing.clientId) {

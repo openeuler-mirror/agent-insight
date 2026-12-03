@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from functools import cached_property
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -57,35 +58,54 @@ def docker_output(*args, timeout=10):
     return result.stdout.strip()
 
 
-def docker_platform(task, prepare_image=False):
-    context = os.environ.get("DOCKER_CONTEXT")
-    endpoint = os.environ.get("DOCKER_HOST") if not context else None
-    endpoint = endpoint or docker_output("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-    if not endpoint.startswith("unix://"):
-        return ""
+class DockerPlatformProbe:
+    def __init__(self):
+        self.images = {}
+        self.pull_attempts = set()
 
-    with (task / "task.toml").open("rb") as stream:
-        env = tomllib.load(stream).get("environment", {})
-    directory = task / "environment"
-    if env.get("os", "linux") != "linux" or any(directory.glob("*compose*.y*ml")):
-        return ""
-    image = env.get("docker_image")
-    dockerfile = directory / "Dockerfile"
-    if not image and dockerfile.is_file() and re.search(
-        r"^\s*FROM\b[^\r\n]*--platform\s*=", dockerfile.read_text(), re.IGNORECASE | re.MULTILINE,
-    ):
-        return ""
-    configured = os.environ.get("DOCKER_DEFAULT_PLATFORM")
-    if configured:
-        return configured
-    if image:
+    @cached_property
+    def endpoint(self):
+        context = os.environ.get("DOCKER_CONTEXT")
+        endpoint = os.environ.get("DOCKER_HOST") if not context else None
+        return endpoint or docker_output("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+
+    @cached_property
+    def server_platform(self):
+        return docker_output("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
+
+    def image_platform(self, image, prepare_image):
         inspect = ("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image)
-        platform_name = docker_output(*inspect)
-        if not platform_name and prepare_image:
+        if image not in self.images:
+            self.images[image] = docker_output(*inspect)
+        if not self.images[image] and prepare_image and image not in self.pull_attempts:
             docker_output("pull", "--", image, timeout=240)
-            platform_name = docker_output(*inspect)
-        return platform_name
-    return docker_output("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
+            self.pull_attempts.add(image)
+            self.images[image] = docker_output(*inspect)
+        return self.images[image]
+
+    def platform(self, task, prepare_image=False):
+        if not self.endpoint.startswith("unix://"):
+            return ""
+
+        with (task / "task.toml").open("rb") as stream:
+            env = tomllib.load(stream).get("environment", {})
+        directory = task / "environment"
+        if env.get("os", "linux") != "linux" or any(directory.glob("*compose*.y*ml")):
+            return ""
+        image = env.get("docker_image")
+        dockerfile = directory / "Dockerfile"
+        if not image and dockerfile.is_file() and re.search(
+            r"^\s*FROM\b[^\r\n]*--platform\s*=", dockerfile.read_text(), re.IGNORECASE | re.MULTILINE,
+        ):
+            return ""
+        configured = os.environ.get("DOCKER_DEFAULT_PLATFORM")
+        if configured:
+            return configured
+        return self.image_platform(image, prepare_image) if image else self.server_platform
+
+
+def docker_platform(task, prepare_image=False):
+    return DockerPlatformProbe().platform(task, prepare_image)
 
 
 def download_binary(binary, archive, url, expected, executable_member):
@@ -252,7 +272,7 @@ def matching_linux_executable(executable, architecture):
 
 def mounted_xiaoo_arguments(cache, task, local, profile, *, image_platform=None):
     version = local["version"]
-    system, _, architecture = (image_platform or docker_platform(task, prepare_image=True)).partition("/")
+    system, _, architecture = (image_platform if image_platform is not None else docker_platform(task, prepare_image=True)).partition("/")
     architecture = architecture.split("/")[0]
     if system != "linux" or architecture not in XIAOO_PACKAGES:
         raise ValueError("本机 xiaoO 挂载需要可识别架构的本地 Linux Docker 任务")
@@ -282,7 +302,7 @@ def mounted_opencode_arguments(cache, task, local, profile, *, image_platform=No
     version = local.get("version", "")
     if not re.fullmatch(r"2\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?", version):
         raise ValueError("本机 OpenCode 的版本无法映射到可挂载构建")
-    system, _, architecture = (image_platform or docker_platform(task, prepare_image=True)).partition("/")
+    system, _, architecture = (image_platform if image_platform is not None else docker_platform(task, prepare_image=True)).partition("/")
     architecture = architecture.split("/")[0]
     machines = {"amd64": 62, "arm64": 183}
     if cache is None or system != "linux" or architecture not in machines:
@@ -335,17 +355,23 @@ def jiuwen_installation():
     return version, Path(prefix), minor, container, command
 
 
-def mounted_jiuwen_arguments(cache, task, profile, image_platform):
-    version, prefix, minor, container, probe_command = jiuwen_installation()
-    target = image_platform or docker_platform(task, prepare_image=True)
+def jiuwen_task_image(task):
+    config = tomllib.loads((task / "task.toml").read_text()).get("environment", {})
+    image = config.get("docker_image")
+    dockerfile = task / "environment/Dockerfile"
+    if not image and dockerfile.is_file():
+        match = re.search(r"^FROM\s+([^\s$]+)\s*$", dockerfile.read_text(), re.M | re.I)
+        image = match[1] if match else None
+    return image
+
+
+def mounted_jiuwen_arguments(cache, task, profile, image_platform, *, installation=None, shared_profile=False):
+    version, prefix, minor, container, probe_command = installation or jiuwen_installation()
+    target = image_platform if image_platform is not None else docker_platform(task, prepare_image=True)
     if target not in ("linux/amd64", "linux/arm64"):
         raise ValueError("个人版需要可识别的本机 Docker Linux 任务架构")
     architecture = target.split("/")[1]
-    config = tomllib.loads((task / "task.toml").read_text()).get("environment", {})
-    image = config.get("docker_image")
-    if not image and (task / "environment/Dockerfile").is_file():
-        match = re.search(r"^FROM\s+([^\s$]+)\s*$", (task / "environment/Dockerfile").read_text(), re.M | re.I)
-        image = match[1] if match else None
+    image = jiuwen_task_image(task)
     mounts = []
     venv = f"{JIUWEN_RUNTIME}/venv"
     source = "linux-cache"
@@ -380,7 +406,8 @@ print(json.dumps(dependencies))"""
             raise ValueError("需要执行机本地缓存来准备兼容的 JiuwenSwarm Linux 运行时")
         runtime = cached_jiuwen_runtime(cache.resolve(), architecture, version, minor)
         mounts.append(read_only_mount(runtime, JIUWEN_RUNTIME))
-    stage_jiuwen_profile(profile, container, probe_command)
+    if not shared_profile or not profile.is_dir():
+        stage_jiuwen_profile(profile, container, probe_command)
     mounts.append(read_only_mount(profile.resolve(), "/opt/insight-jiuwen-profile"))
     return ["--mounts", json.dumps(mounts), "--ak", f"version={version}", "--ak", f"runtime_venv={venv}",
             "--ak", f"runtime_source={source}"]
@@ -443,7 +470,7 @@ def harness_arguments(cache, task, agent, *, image_platform=None):
         return mounted_jiuwen_arguments(cache, task, task.parent / "jiuwen-profile", image_platform)
     if cache is None or (agent not in HARNESSES and agent not in (XIAOO_AGENT, JIUWEN_AGENT)) or os.name != "posix":
         return []
-    system, _, architecture = (image_platform or docker_platform(task)).partition("/")
+    system, _, architecture = (image_platform if image_platform is not None else docker_platform(task)).partition("/")
     architecture = architecture.split("/")[0]
     if agent == XIAOO_AGENT:
         version, executable, packages = XIAOO_VERSION, "xiaoo", XIAOO_PACKAGES

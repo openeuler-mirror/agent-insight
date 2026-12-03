@@ -38,6 +38,11 @@ export const dynamic = 'force-dynamic'
  * 与 /api/ingest/setup/opencode 下发单文件是同一模式，只是这里要整目录。
  */
 const BUNDLES: Record<string, string[]> = {
+  'jiuwen-admin': [
+    'scripts/install-jiuwen-enterprise.py', 'scripts/install-jiuwen-enterprise-rail.cjs',
+    'scripts/jiuwen-enterprise-ws.cjs', 'scripts/ws-client.cjs', 'scripts/agent-insight-home.cjs',
+    'services/harbor/enterprise_rail',
+  ],
   // RAS 运行时 + 安装器 + install-ras 顺带部署的 xiaoO Trace collector。
   ras: ['scripts/install-ras.js', 'scripts/agent-insight-home.cjs', 'scripts/xiaoo-trace-collector', 'agent_ras'],
   // 常驻客户端：安装器 + 守护进程 + WSS 客户端；FI 组件安装由 install-ras-client 串联。
@@ -48,7 +53,9 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/client-process.cjs',
     'scripts/reliability-client.cjs',
     'scripts/jiuwen-experiment-runtime.cjs',
-  'scripts/jiuwen-enterprise-ws.cjs',
+    'scripts/jiuwen-enterprise-ws.cjs',
+    'scripts/install-jiuwen-enterprise.py',
+    'scripts/install-jiuwen-enterprise-rail.cjs',
     'scripts/xgovernor.cjs',
     'scripts/ordinary-experiment-state.cjs',
     'scripts/skill-experiment-workspace.cjs',
@@ -66,6 +73,7 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/fi-worker.js',
     'services/executor/src',
     'services/harbor/benchmark.py',
+    'services/harbor/reliability',
     'services/harbor/swe_raw/sitecustomize.py',
 
     'services/harbor/atif_trace.py',

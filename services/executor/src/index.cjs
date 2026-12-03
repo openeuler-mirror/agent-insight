@@ -17,10 +17,19 @@
 'use strict'
 
 const { createHash, createHmac, timingSafeEqual } = require('node:crypto')
+const { createWriteStream } = require('node:fs')
 const fsp = require('node:fs/promises')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const { Readable, Transform } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const callbackProtocolPath = path.resolve(__dirname, '../../../packages/benchmark-protocol/callback-capability.cjs')
+const { callbackCapabilityHeaders } = require(require('node:fs').existsSync(callbackProtocolPath)
+  ? callbackProtocolPath : path.resolve(__dirname, '../packages/benchmark-protocol/callback-capability.cjs'))
+const harborJobProtocolPath = path.resolve(path.dirname(callbackProtocolPath), 'harbor-job.cjs')
+const { validateHarborJob } = require(require('node:fs').existsSync(harborJobProtocolPath)
+  ? harborJobProtocolPath : path.resolve(__dirname, '../packages/benchmark-protocol/harbor-job.cjs'))
 const { spawn } = require('node:child_process')
 const { LocalRetention, SWEEP_INTERVAL } = require('./retention.cjs')
 const { loadProjectConfig } = require('./project-config.cjs')
@@ -65,6 +74,7 @@ function deviceCredentialHash(value) {
 }
 
 function dispatchDigest(request) {
+  callbackCapabilityHeaders(request)
   return sha256(canonicalJson({
     runId: request.runId,
     task: request.task,
@@ -175,9 +185,19 @@ function validateTaskEnvelope(task, runId) {
     || (task.agentConfig.nativeAgent !== undefined && (task.agentConfig.agent !== 'jiuwenswarm-enterprise'
       || typeof task.agentConfig.nativeAgent !== 'string' || !/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(task.agentConfig.nativeAgent)))
     || !task.agentConfig.model || task.execution || task.agentConfig.agentOptions
-    || typeof task.workspace.bundle !== 'string' || !task.workspace.bundle.length
-    || task.workspace.bundle.length > 900000) {
+    || (task.workspace.harborJob
+      ? task.workspace.bundle !== undefined
+      : typeof task.workspace.bundle !== 'string' || !task.workspace.bundle.length || task.workspace.bundle.length > 900000)) {
     throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', 'Harbor Task 配置无效')
+  }
+  if (task.workspace.harborJob) {
+    try { validateHarborJob(task.workspace.harborJob, runId) }
+    catch (error) { throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', error.message) }
+  }
+  const harborAgentTimeout = task.agentConfig?.harborAgentTimeoutOverrideSeconds
+  if (harborAgentTimeout !== undefined && (!Number.isSafeInteger(harborAgentTimeout)
+    || harborAgentTimeout < 1 || harborAgentTimeout > 86_400 || task.workspace.harborJob)) {
+    throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', 'Harbor 作答时限无效')
   }
   if (
     task.policy?.workspaceWrite !== 'allow'
@@ -281,10 +301,11 @@ class FileRunStore {
   writeState(runId, patch) {
     const next = (this.stateWrites.get(runId) || Promise.resolve()).catch(() => {}).then(async () => {
       const prior = await this.state(runId) || {}
+      const update = typeof patch === 'function' ? patch(prior) : patch
       const updatedAt = new Date().toISOString()
       await atomicWriteJson(path.join(this.runDir(runId), 'state.json'), {
-        ...prior, ...patch, updatedAt,
-        ...(patch.stage === 'terminal' ? { terminalAt: prior.terminalAt || updatedAt } : {}),
+        ...prior, ...update, updatedAt,
+        ...(update.stage === 'terminal' ? { terminalAt: prior.terminalAt || updatedAt } : {}),
       })
     })
     this.stateWrites.set(runId, next)
@@ -420,10 +441,11 @@ class AgentInsightCallbackClient {
     this.timeoutMs = Math.max(1_000, Number(options.callbackTimeoutMs) || 30_000)
   }
 
-  headers(extra = {}) {
+  headers(extra = {}, request = {}) {
     return {
       authorization: `Bearer ${this.deviceCredential}`,
       'x-agent-insight-client-id': this.clientId,
+      ...callbackCapabilityHeaders(request),
       ...extra,
     }
   }
@@ -462,18 +484,60 @@ class AgentInsightCallbackClient {
     try { return text ? JSON.parse(text) : {} } catch { return {} }
   }
 
-  progress(request, stage, progress = {}) {
-    return this.checkedFetch(`${this.runCallbackBaseUrl(request)}/progress`, {
+  progress(request, stage, progress = {}, caseRunId, signal) {
+    const target = caseRunId ? { runId: caseRunId } : request
+    return this.checkedFetch(`${this.runCallbackBaseUrl(target)}/progress`, {
       method: 'POST',
-      headers: this.headers({ 'content-type': 'application/json' }),
+      headers: this.headers({ 'content-type': 'application/json', ...(caseRunId ? { 'x-agent-insight-harbor-job': request.runId } : {}) }, request),
       body: JSON.stringify({ kind: 'execution', stage, progress, occurredAt: new Date().toISOString() }),
+      ...(signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) } : {}),
     })
   }
 
-  async uploadArtifact(request, artifact) {
+  async downloadHarborJobTasks(request, target, signal) {
+    const caseCount = request.task.workspace.harborJob.cases.length
+    const maximum = caseCount * (640 * 1024 + 512) + 128
+    const idle = new AbortController()
+    const timer = setTimeout(() => idle.abort(), this.timeoutMs)
+    timer.unref()
+    const downloadSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal
+    const url = `${this.insightBaseUrl}/api/benchmark/v1/artifacts/${encodeURIComponent(request.runId)}/content?view=harbor-job-tasks`
+    try {
+      const response = await this.fetch(url, {
+        redirect: 'error',
+        headers: this.headers({ 'x-agent-insight-harbor-job': request.runId }, request),
+        signal: downloadSignal,
+      })
+      if (!response.ok || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'application/zip') {
+        await response.body?.cancel()
+        const status = response.ok ? 502 : response.status
+        throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', `平台未返回 Harbor Job 题包（HTTP ${response.status}）`, status, status >= 500)
+      }
+      let size = 0
+      const checkSize = new Transform({
+        transform(chunk, _encoding, done) {
+          timer.refresh()
+          size += chunk.byteLength
+          if (size > maximum) return done(new BenchmarkExecutorError('HARBOR_TASK_TOO_LARGE', 'Harbor Job 题包超过大小限制', 413))
+          done(null, chunk)
+        },
+      })
+      await pipeline(Readable.fromWeb(response.body), checkSize, createWriteStream(target, { mode: 0o600, flags: 'wx' }), { signal: downloadSignal })
+      if (!size) throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', '平台返回了空的 Harbor Job 题包', 502, true)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof BenchmarkExecutorError) throw error
+      throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', '无法从平台下载完整的 Harbor Job 题包', 503, true)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async uploadArtifact(request, artifact, caseRunId) {
     const form = new FormData()
     form.set('metadata', JSON.stringify({
-      runId: request.runId,
+      runId: caseRunId || request.runId,
+      ...(caseRunId ? { harborJobId: request.runId } : {}),
       name: artifact.name,
       mediaType: artifact.mediaType,
       sha256: artifact.sha256,
@@ -481,17 +545,73 @@ class AgentInsightCallbackClient {
     form.set('file', new Blob([artifact.bytes], { type: artifact.mediaType }), artifact.name)
     return this.checkedFetch(`${this.insightBaseUrl}/api/benchmark/v1/artifacts`, {
       method: 'POST',
-      headers: this.headers(),
+      headers: this.headers({}, request),
       body: form,
     })
   }
 
-  complete(request, body) {
-    return this.checkedFetch(`${this.runCallbackBaseUrl(request)}/complete`, {
+  complete(request, body, caseRunId) {
+    const target = caseRunId ? { runId: caseRunId } : request
+    return this.checkedFetch(`${this.runCallbackBaseUrl(target)}/complete`, {
       method: 'POST',
-      headers: this.headers({ 'content-type': 'application/json' }),
+      headers: this.headers({ 'content-type': 'application/json', ...(caseRunId ? { 'x-agent-insight-harbor-job': request.runId } : {}) }, request),
       body: JSON.stringify(body),
     })
+  }
+}
+
+class HarborCaseDeliveryQueue {
+  constructor({ readReady, send, selected, delivered, signal, logError }) {
+    this.readReady = readReady
+    this.send = send
+    this.selected = selected
+    this.delivered = delivered
+    this.signal = signal
+    this.logError = logError
+    this.inFlight = new Map()
+    this.failures = new Map()
+  }
+
+  async startReady(attempted) {
+    if (this.signal?.aborted) return false
+    const ready = await this.readReady()
+    if (this.signal?.aborted) return false
+    ready.sort((a, b) => Number(this.failures.has(a.runId)) - Number(this.failures.has(b.runId)))
+    let started = false
+    for (const item of ready) {
+      const { runId } = item
+      if (!this.selected.has(runId) || this.delivered.has(runId) || this.inFlight.has(runId) || attempted?.has(runId)) continue
+      attempted?.add(runId)
+      const upload = this.send(item).then(() => {
+        this.delivered.add(runId)
+        this.failures.delete(runId)
+      }, error => {
+        this.failures.set(runId, error)
+        this.logError?.(`Harbor Case ${runId} delivery deferred`, error)
+      }).finally(() => this.inFlight.delete(runId))
+      this.inFlight.set(runId, upload)
+      started = true
+    }
+    return started
+  }
+
+  waitForUploads() {
+    return Promise.all(this.inFlight.values())
+  }
+
+  async drain() {
+    const attempted = new Set()
+    try {
+      while (!this.signal?.aborted) {
+        const started = await this.startReady(attempted)
+        if (this.inFlight.size) await Promise.race(this.inFlight.values())
+        else if (!started) break
+      }
+    } finally {
+      await this.waitForUploads()
+    }
+    this.signal?.throwIfAborted()
+    if (this.failures.size) throw this.failures.values().next().value
   }
 }
 
@@ -500,10 +620,10 @@ class BenchmarkExecutionRunner {
     Object.assign(this, options)
   }
 
-  async progress(request, stage, message, seconds) {
+  async progress(request, stage, message, seconds, details = {}) {
     if (await this.store.cancellation?.(request.runId)) throw new BenchmarkExecutorError('EXECUTION_CANCELLED', '实验已取消', 409)
     this.currentProgress = this.currentProgress || new Map()
-    const progress = { ...(this.currentProgress?.get(request.runId)?.progress.traceId ? { traceId: this.currentProgress.get(request.runId).progress.traceId } : {}), message, stageStartedAt: new Date().toISOString(), ...(seconds ? { stageDeadlineAt: new Date(Date.now() + seconds * 1000).toISOString() } : {}) }
+    const progress = { ...(this.currentProgress?.get(request.runId)?.progress.traceId ? { traceId: this.currentProgress.get(request.runId).progress.traceId } : {}), message, stageStartedAt: new Date().toISOString(), ...(seconds ? { stageDeadlineAt: new Date(Date.now() + seconds * 1000).toISOString() } : {}), ...details }
     this.currentProgress.set(request.runId, { stage, progress })
     await this.store.writeState(request.runId, { stage, progress })
     await this.callback.progress(request, stage, progress).catch(() => undefined)
@@ -517,7 +637,158 @@ class BenchmarkExecutionRunner {
     } catch (cause) { return { status: 'failed', message: cause.message || String(cause) } }
   }
 
+  async deliverHarborCase(request, handle, { runId, file }, signal) {
+    signal?.throwIfAborted()
+    try {
+      const bytes = await fsp.readFile(file)
+      const packet = JSON.parse(bytes)
+      if (packet.runId !== runId || bytes.length > 32 * 1024 * 1024) {
+        throw new BenchmarkExecutorError('HARBOR_TRIAL_INVALID', 'Harbor Trial 与所选 Case 不匹配', 422)
+      }
+      const artifacts = []
+      if (!packet.error) {
+        const artifact = { name: 'harbor-trial.json', mediaType: 'application/json', bytes, sha256: sha256(bytes) }
+        const { artifactId } = await this.callback.uploadArtifact(request, artifact, runId)
+        artifacts.push({ name: artifact.name, sha256: artifact.sha256, artifactId })
+      }
+      const agent = request.task.agentConfig.agent
+      const trialId = packet.result?.id
+      const prior = (await this.store.state(request.runId))?.harborCaseTraceFacts || {}
+      let traceFacts = Object.hasOwn(prior, runId) ? prior[runId] : null
+      if (!traceFacts) {
+        traceFacts = await this.backend.datasetTraceFacts?.(handle, runId, agent, trialId)
+          .catch(() => ({ harborTraceStatus: 'queue_failed' })) || {}
+        await this.store.writeState(request.runId, state => ({
+          harborCaseTraceFacts: { ...state.harborCaseTraceFacts, [runId]: traceFacts },
+        }))
+      }
+      signal?.throwIfAborted()
+      await this.callback.complete(request, {
+        kind: 'execution', status: packet.error ? 'failed' : 'succeeded', artifacts,
+        runFacts: { ...(agent ? { agent } : {}), ...(trialId ? { trialId } : {}), ...traceFacts },
+        cleanup: { status: 'succeeded' },
+        ...(packet.error ? { error: { code: 'HARBOR_TRIAL_FAILED', message: packet.error } } : {}),
+      }, runId)
+    } catch (error) {
+      if (error.retryable !== false) throw error
+      this.logError?.(`Harbor Case ${runId} result rejected`, error)
+    }
+    await this.store.writeState(request.runId, state => ({
+      harborCasesDelivered: [...(state.harborCasesDelivered || []), runId],
+    }))
+  }
+
+  async harborCaseUploads(request, handle, signal) {
+    const state = await this.store.state(request.runId)
+    const { cases } = request.task.workspace.harborJob
+    return new HarborCaseDeliveryQueue({
+      readReady: () => this.backend.readDatasetResults(handle),
+      send: item => this.deliverHarborCase(request, handle, item, signal),
+      selected: new Set(cases.map(item => item.runId)),
+      delivered: new Set(state?.harborCasesDelivered || []),
+      signal,
+      logError: this.logError,
+    })
+  }
+
+  async finishHarborJob(request, state, signal, uploads) {
+    uploads ||= await this.harborCaseUploads(request, state.executionHandle, signal)
+    await uploads.drain()
+    signal?.throwIfAborted()
+    const cleanup = state.cleanup?.status === 'succeeded' ? state.cleanup
+      : state.executionHandle ? await this.cleanup(this.backend, state.executionHandle, request)
+        : { status: 'succeeded' }
+    if (cleanup.status !== 'succeeded') throw new BenchmarkExecutorError('HARBOR_CLEANUP_PENDING', 'Harbor Job 清理待重试', 503, true)
+    await this.store.writeState(request.runId, { cleanup })
+    await this.callback.complete(request, { kind: 'harbor-job', cleanup, error: state.harborJobError || null })
+    await this.store.writeState(request.runId, { stage: 'terminal', terminalStatus: state.harborJobError ? 'failed' : 'succeeded', completionDeliveredAt: new Date().toISOString() })
+  }
+
+  async executeHarborJob(request, signal) {
+    const task = request.task
+    let handle
+    let uploads
+    let scan
+    let startReports
+    let startScan
+    const stopStarts = new AbortController()
+    const startSignal = signal ? AbortSignal.any([signal, stopStarts.signal]) : stopStarts.signal
+    let timer
+    let error
+    const context = {
+      runId: request.runId, signal,
+      fetchJobTasks: target => this.callback.downloadHarborJobTasks(request, target, signal),
+      persist: async next => { handle = next; await this.store.writeState(request.runId, { executionHandle: next }) },
+    }
+    const reportStarts = () => startReports.startReady()
+      .catch(cause => this.logError?.('Harbor Case start scan failed', cause))
+    const tick = () => {
+      if (!scan) scan = uploads.startReady()
+        .catch(cause => this.logError?.('Harbor Case result scan failed', cause))
+        .finally(() => { scan = undefined })
+      if (startReports && !startScan) startScan = reportStarts()
+        .finally(() => { startScan = undefined })
+    }
+    try {
+      await this.progress(request, 'preparing', '正在准备 Harbor Job')
+      handle = await this.backend.prepare(task, context)
+      const selection = task.workspace.harborJob
+      const waves = Math.ceil(selection.cases.length / (selection.executionConcurrency || 1))
+      const deadline = Math.min(request.timeoutSeconds * waves, Math.floor(0x7fffffff / 1000))
+      if (this.backend.readDatasetTrialStarts) {
+        startReports = new HarborCaseDeliveryQueue({
+          readReady: () => this.backend.readDatasetTrialStarts(handle),
+          send: async ({ runId, file }) => {
+            const { mtime } = await fsp.stat(file)
+            startSignal.throwIfAborted()
+            await this.callback.progress(request, 'agent_running', {
+              harborTrialStartedAt: mtime.toISOString(),
+            }, runId, startSignal).catch(error => {
+              if (error.retryable !== false) throw error
+            })
+          },
+          selected: new Set(selection.cases.map(item => item.runId)),
+          delivered: new Set(),
+          signal: startSignal,
+          logError: this.logError,
+        })
+      }
+      await this.progress(request, 'agent_running', '正在运行 Harbor 题集', deadline,
+        startReports ? { reportsHarborTrialStarts: true } : {})
+      const timeout = AbortSignal.timeout(deadline * 1000)
+      context.signal = signal ? AbortSignal.any([signal, timeout]) : timeout
+      uploads = await this.harborCaseUploads(request, handle, signal)
+      timer = setInterval(tick, 500)
+      const result = await this.backend.runAgent(handle, {
+        ...task.agentConfig, input: task.task.instruction,
+      }, context)
+      if (result.exitCode !== 0) error = { code: 'HARBOR_JOB_FAILED', message: 'Harbor Job 异常结束' }
+    } catch (cause) {
+      error = { code: cause.code || 'HARBOR_JOB_FAILED', message: String(cause.message || cause).slice(0, 512) }
+    } finally {
+      clearInterval(timer)
+      await Promise.all([scan, startScan])
+      this.currentProgress?.delete(request.runId)
+    }
+    try {
+      if (await this.store.cancellation?.(request.runId)) {
+        stopStarts.abort()
+        await uploads?.waitForUploads()
+        const cleanup = handle ? await this.cleanup(this.backend, handle, request) : { status: 'succeeded' }
+        await this.store.writeState(request.runId, { cleanup, stage: cleanup.status === 'succeeded' ? 'terminal' : 'cleanup_pending', terminalStatus: 'cancelled' })
+        return
+      }
+      if (startReports) await reportStarts()
+      const state = { executionHandle: handle, harborJobError: error, stage: 'complete_pending' }
+      await this.store.writeState(request.runId, state)
+      await this.finishHarborJob(request, state, signal, uploads)
+    } finally {
+      stopStarts.abort()
+    }
+  }
+
   async execute(request, signal) {
+    if (request.task.workspace?.harborJob) return this.executeHarborJob(request, signal)
     const task = request.task
     const backend = this.backend
     let handle = null
@@ -578,7 +849,8 @@ class BenchmarkExecutionRunner {
       await this.progress(request, stage, '正在收集提交物', 300)
       stageSignal = timedSignal(300)
       context.signal = stageSignal
-      for (const contract of task.submission.requiredArtifacts) {
+      const contracts = task.submission.requiredArtifacts
+      for (const contract of contracts) {
         const artifact = await backend.collect(handle, contract, { ...context, runFacts })
         if (artifact.name !== contract.name || artifact.mediaType !== contract.mediaType || !Buffer.isBuffer(artifact.bytes) || artifact.bytes.length < 1 || artifact.bytes.length > contract.maxBytes || artifact.sha256 !== sha256(artifact.bytes)) throw new BenchmarkExecutorError('ARTIFACT_COLLECTOR_OUTPUT_INVALID', '提交物收集器返回了错误的契约')
         artifact.path = await this.store.writeArtifact(request.runId, artifact.name, artifact.bytes)
@@ -641,6 +913,13 @@ class BenchmarkExecutionRunner {
   async resume(request, state) {
     const cancelled = Boolean(await this.store.cancellation?.(request.runId))
     if (state.stage === 'accepted' && !cancelled) return this.execute(request)
+    if (request.task.workspace?.harborJob && !cancelled) {
+      if (state.stage !== 'complete_pending') {
+        state = { ...state, stage: 'complete_pending', harborJobError: { code: 'EXECUTOR_RESTARTED', message: '执行器重启，未自动重跑 Harbor Job' } }
+        await this.store.writeState(request.runId, state)
+      }
+      return this.finishHarborJob(request, state)
+    }
     if (cancelled || ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning', 'cleanup_pending', 'cancelling'].includes(state.stage)) {
       const backend = this.backend
       const cleanup = state.cleanup?.status === 'succeeded' ? state.cleanup : await this.cleanup(backend, state.executionHandle, request, true)
@@ -708,6 +987,7 @@ function createBenchmarkExecutor(options) {
     backend: options.backend || new HarborExecutionBackend(baseDir, runProcess, {
       callback, getApiKey: options.getHarborTraceApiKey, insightBaseUrl: options.insightBaseUrl,
       fetchImpl: options.fetchImpl, logError: options.logError, resolveHostModel: options.resolveHostModel,
+      loadRequest: runId => store.request(runId),
     }),
     insightBaseUrl: options.insightBaseUrl,
     store,
@@ -913,7 +1193,7 @@ function createBenchmarkExecutor(options) {
           status: 'healthy',
           busy: activeRunIds.size > 0,
           concurrentExecution: true,
-          capabilities: ['harbor/v1'],
+          capabilities: ['harbor/v1', 'harbor-snapshot-job/v1', 'harbor-snapshot-job-trace/v1'],
         })
         return
       }

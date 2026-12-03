@@ -21,6 +21,8 @@ import { ReliabilityError, deriveStatus, deriveServiceHealth, parseCapabilities 
 import { dispatchCommand } from '@/lib/reliability/control-dispatch'
 import { ackTimeoutMs, markSent, type CommandFrame } from '@/lib/reliability/command-bus'
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
+import { benchmarkCoreRpc } from '@/lib/benchmark/core-store'
+import { findAgentDataset } from '@/server/agent_datasets_storage'
 import { digest } from '../../../../packages/benchmark-protocol/execution.cjs'
 import { ACTION, PROTOCOL, TIMEOUT_MS, contextDigest, preparationMessage, validateContext, type EnvironmentTask, type EnvironmentContext } from '../../../../packages/benchmark-protocol/environment.cjs'
 import { resolveReuseEnvironment } from './reuse-environment'
@@ -54,6 +56,25 @@ export async function createReuseEnvironmentPreparation(user: string, body: unkn
 type CommandRow = { commandId: string; user: string; clientId: string; action: string; status: string; payloadJson: string; resultJson: string | null; errorMessage: string | null; expiresAt: Date; createdAt: Date; sentAt?: Date | null }
 type DatasetCase = { id?: string; input?: string; values?: Record<string, unknown> }
 function json(value: string | null): Record<string, unknown> { try { return JSON.parse(value || '{}') } catch { return {} } }
+
+interface EnvironmentBenchmarkDataset {
+  agentEvalDatasetId: string
+  adapterKey: string
+  contentHash: string
+  status: string
+}
+
+async function readEnvironmentDataset(user: string, id: string, store: Store) {
+  if (store !== prisma) {
+    return store.agentEvalDataset.findFirst({ where: { id, user: { in: benchmarkDatasetOwners(user) } }, include: { benchmarkDataset: true } })
+  }
+  const dataset = await findAgentDataset(user, id)
+  if (!dataset) return null
+  const benchmarkDataset = dataset.datasetKind === 'benchmark'
+    ? (await benchmarkCoreRpc<EnvironmentBenchmarkDataset[]>('dataset_list')).find(row => row.agentEvalDatasetId === id)
+    : undefined
+  return { ...dataset, casesJson: JSON.stringify(dataset.cases), updatedAt: new Date(dataset.updatedAt), benchmarkDataset }
+}
 
 export function environmentTask(row: CommandRow): EnvironmentTask {
   const result = json(row.resultJson)
@@ -95,7 +116,7 @@ export async function createEnvironmentPreparation(user: string, body: unknown, 
   let dataset: EnvironmentContext['dataset'] = { id: 'trace-samples', adapterKey: 'generic', revision: digest(input.caseIds), caseIds: [], faultTypes: [] }
   if (!input.datasetId && input.mode !== 'skill-ab') throw new ReliabilityError('DATASET_REQUIRED', '请先选择数据集', 400)
   if (input.datasetId) {
-    const record = await store.agentEvalDataset.findFirst({ where: { id: input.datasetId, user: { in: benchmarkDatasetOwners(user) } }, include: { benchmarkDataset: true } })
+    const record = await readEnvironmentDataset(user, input.datasetId, store)
     if (!record || (record.user !== user && record.datasetKind !== 'benchmark')) throw new ReliabilityError('DATASET_NOT_FOUND', '数据集不存在或无权访问', 404)
     let cases: DatasetCase[]
     try { cases = JSON.parse(record.casesJson) } catch { throw new ReliabilityError('DATASET_INVALID', '数据集内容无法读取', 409) }
@@ -148,7 +169,7 @@ export async function getEnvironmentPreparation(user: string, taskId: string, st
     let message = ''
     if (deriveStatus(row.client) !== 'online' || deriveServiceHealth(row.client) !== 'healthy') message = '执行主机当前不在线或服务未就绪，请确认后再次点击“下一步”。'
     if (context.dataset.id !== 'trace-samples') {
-      const dataset = await store.agentEvalDataset.findFirst({ where: { id: context.dataset.id, user: { in: benchmarkDatasetOwners(user) } }, include: { benchmarkDataset: true } })
+      const dataset = await readEnvironmentDataset(user, context.dataset.id, store)
       const revision = dataset && (dataset.benchmarkDataset?.contentHash || digest({ updatedAt: dataset.updatedAt.toISOString(), cases: dataset.casesJson }))
       if (!dataset || (dataset.user !== user && dataset.datasetKind !== 'benchmark') || revision !== context.dataset.revision || (dataset.datasetKind === 'benchmark' && dataset.benchmarkDataset?.status !== 'ready')) message = '数据集内容或接入状态已变化，请重新选择并再次点击“下一步”。'
     }

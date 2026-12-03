@@ -2,6 +2,8 @@
 
 > The Chinese documentation (`docs/zh/how-to/observability/view-traces.md`) is the authoritative source. This page is a condensed English mirror of the trace viewing and import workflows.
 
+Collector records retain their source namespace. Timestamp lists, statistics and common facets use batch reads with access, receipt and revision checks. Reservations without a published summary do not contribute to totals. Complex filters retain compatibility reads. To roll back, set `trace_list_optimization.enabled` to `false` in the Storage Core configuration and restart the application.
+
 ## Viewing traces
 
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
@@ -9,6 +11,8 @@ The trace list supports filtering by agent, framework, user tags, and keywords. 
 The **Agent** column shows `jiuwenswarm` for JiuwenSwarm root traces that report the default name `main_agent`. Custom Agent names appear as reported.
 
 If records fail to load, click the outlined **Retry** button above the list. It shows **Retrying…** and is temporarily disabled while the request is pending. Success restores the list; failure shows **Retry failed. Please try again later.** and enables another attempt. Automatic refresh remains in the background without showing the manual retry state.
+
+Trace detail loads up to 50 Span structures on opening and up to 50 more per batch as you scroll near the end of the call tree. If the tree is too short to scroll, select **Show more calls**.
 
 Opening traces from an Agent overview card selects that Agent and its matching scope: main Agents use root-only scope, while subagents use subagent-only scope.
 
@@ -27,6 +31,9 @@ Each file is imported independently — one file failing never interrupts the ot
 - **Stop remaining imports** immediately stops files that have not started; the file currently importing finishes normally. **Cancel** asks for confirmation; confirming closes the window immediately while started imports finish in the background and pending files never start. Already-imported data is kept and never rolled back by stop or cancel.
 - **View trace** on a succeeded row opens the trace detail in a new browser tab, using the real imported trace identifier (after ID remapping).
 
+## Trace timing and standalone tools
+
+Detail reads and history repair use the same active duration, excluding idle gaps between user turns. Structure, single-interaction and full-session reads retain that derived value rather than overwriting it with a historical wall-clock value. Standalone tools without explicit call-ID/parent evidence remain fully preserved and do not add an LLM call or acquire a guessed parent by timing.
 ## DeepSeek Harness existing-data first version
 
 The right pane has Overview, Context, Adjacent diff and Events tabs. The original SPAN tree, 900px split-pane breakpoint and node detail layout are preserved. Overview retains the original header and body scrolling. Overview shows the original node details only; context-event counts and cards are available in Events without duplication in Overview. Previous/Next preserves the tab.

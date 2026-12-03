@@ -19,12 +19,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { isolateTestDatabase } from './helpers/isolated-test-db';
-isolateTestDatabase('infra-registry');
 import { deriveCandidates, probeEndpoint } from '@/lib/infra/registry';
 import { pollOnce } from '@/lib/infra/poller';
 import { ensureSource, querySamples } from '@/lib/infra/store';
-import { prismaRaw } from '@/lib/storage/prisma';
+import { withCoreInfraRequest } from '@/lib/storage-core/infra';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
 const FIXTURE = readFileSync(join(import.meta.dirname, 'fixtures', 'vllm-metrics-sample.txt'), 'utf8');
 
@@ -62,18 +61,20 @@ test('probeEndpoint 非 vLLM / 不可达 → not reachable', async () => {
   assert.match(down.error ?? '', /HTTP 500/);
 });
 
-test('pollOnce 抓启用 pull 源并落样本', async () => {
+test('pollOnce 抓启用 pull 源并落样本', async t => {
+  const owner = 'infra-registry';
+  const core = await startIsolatedControlCore([owner], { worker: true });
+  t.after(core.dispose);
   const endpoint = 'http://test-poller.local:9998';
-  await prismaRaw.infraSource.deleteMany({ where: { endpoint } });
-  const src = await ensureSource({ endpoint, scrapeUrl: `${endpoint}/metrics`, kind: 'pull' });
-  try {
+  const response = await withCoreInfraRequest(core.request(owner), async () => {
+    const src = await ensureSource({ endpoint, scrapeUrl: `${endpoint}/metrics`, kind: 'pull' });
     const res = await pollOnce({ fetchImpl: fakeFetch(FIXTURE), tsMs: 5000, endpoints: [endpoint] });
     assert.equal(res.polled, 1);
     assert.equal(res.failed, 0);
     const samples = await querySamples(src.id, 0, 10000);
     assert.equal(samples.length, 1);
     assert.equal(samples[0].model, 'Qwen3-Coder-30B-A3B-Instruct-FP8');
-  } finally {
-    await prismaRaw.infraSource.deleteMany({ where: { endpoint } });
-  }
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(response.status, 204, await response.text());
 });

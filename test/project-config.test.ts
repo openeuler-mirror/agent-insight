@@ -36,16 +36,15 @@ function fixture(t: any) {
 test('defaults, scoped files and local overrides need no version field', (t) => {
   const f = fixture(t)
   f.write('platform.yaml', 'benchmarks:\n  scheduling:\n    maxPendingEvaluations: 50\n')
-  f.write('platform.local.yaml', { benchmarks: { scheduling: { maxEvaluationConcurrencyPerUser: 2 } } })
-  f.write('evaluator.yaml', { maxConcurrency: 3 })
+  f.write('platform.local.yaml', { benchmarks: { scheduling: { maxPendingEvaluationsPerUser: 12 } } })
+  f.write('evaluator.local.yaml', 'maxConcurrency: [')
   const platform = loadProjectConfig('platform', f.options)
   assert.equal(platform.benchmarks.scheduling.maxPendingEvaluations, 50)
-  assert.equal(platform.benchmarks.scheduling.maxPendingEvaluationsPerUser, 128)
-  assert.equal(platform.benchmarks.scheduling.maxEvaluationConcurrencyPerUser, 2)
+  assert.equal(platform.benchmarks.scheduling.maxPendingEvaluationsPerUser, 12)
   assert.deepEqual(loadProjectConfig('platform', { root: f.root, env: {} }), platform)
-  assert.equal(loadProjectConfig('evaluator', { root: f.root, env: {} }).maxConcurrency, 3)
-  assert.equal(loadProjectConfig('evaluator', f.options).maxConcurrency, 3)
   assert.equal(loadProjectConfig('executor', f.options).retention.days, 7)
+  f.write('platform.local.yaml', { benchmarks: { scheduling: { maxEvaluationConcurrencyPerUser: 2 } } })
+  assert.throws(() => loadProjectConfig('platform', f.options), /未知配置字段 benchmarks\.scheduling\.maxEvaluationConcurrencyPerUser/)
   f.write('platform.local.yaml', { version: 1 })
   assert.throws(() => loadProjectConfig('platform', f.options), /platform.local.yaml.*未知配置字段 version/)
 })
@@ -64,16 +63,16 @@ test('local history retention accepts only positive integer days', t => {
 test('unknown keys, wrong types, duplicate YAML keys and cross-field errors identify the configuration', (t) => {
   const f = fixture(t)
   for (const [value, expected] of [
-    [{ maxConcurrency: '2' }, /maxConcurrency/],
-    [{ benchmarks: { 'swe-bench': { images: { source: 'epoch' } } } }, /未知配置字段 benchmarks/],
-    ['maxConcurrency: 2\nmaxConcurrency: 3', /duplicated mapping key/],
-    ['maxConcurrency: [', /evaluator.local.yaml/],
+    [{ retention: { days: '2' } }, /retention.days/],
+    [{ benchmarks: { 'swe-bench': { unknownSetting: true } } }, /未知配置字段 benchmarks\.swe-bench\.unknownSetting/],
+    ['retention:\n  days: 2\n  days: 3', /duplicated mapping key/],
+    ['retention: [', /executor.local.yaml/],
   ] as const) {
-    f.write('evaluator.local.yaml', value)
-    assert.throws(() => loadProjectConfig('evaluator', f.options), expected)
+    f.write('executor.local.yaml', value)
+    assert.throws(() => loadProjectConfig('executor', f.options), expected)
   }
-  f.write('executor.yaml', { benchmarks: { 'swe-bench': { gitSource: 'http://user:secret@mirror.example' } } })
-  assert.throws(() => loadProjectConfig('executor', f.options), /未知配置字段 benchmarks/)
+  f.write('executor.local.yaml', { benchmarks: { 'swe-bench': { images: { source: 'epoch' } } } })
+  assert.throws(() => loadProjectConfig('executor', f.options), /source=epoch/)
 })
 
 test('installed client loads user configuration outside runtime and retains overrides on reinstall', (t) => {

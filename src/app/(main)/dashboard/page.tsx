@@ -147,35 +147,38 @@ export default function DashboardPage() {
     const [platformFilter, setPlatformFilter] = useState("all");
     const [agentFilter, setAgentFilter] = useState("all");
     const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+    const [excludeDemo, setExcludeDemo] = useState(true);
+    const demoParam = excludeDemo ? "" : "&includeDemo=1";
 
     useEffect(() => {
         if (!user) return;
         let live = true;
         setTrends(null); setTErr(null); setBd(null); setReliability(null);
         setPlatformFilter("all"); setAgentFilter("all");
-        apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}`)
+        apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
             .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
             .then((d) => { if (live) setTrends(d); })
             .catch((e) => { if (live) setTErr(e.message || "取数失败"); });
         return () => { live = false; };
-    }, [win, user]);
+    }, [win, user, excludeDemo]);
 
     useEffect(() => {
         if (tab === "trends" || tab === "reliability" || bd || !user) return;
         let live = true;
         setBLoading(true); setBErr(null);
-        apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}`)
+        apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
             .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
             .then((d) => { if (live) setBd(d); })
             .catch((e) => { if (live) setBErr(e.message || "取数失败"); })
             .finally(() => { if (live) setBLoading(false); });
         return () => { live = false; };
-    }, [tab, win, bd, user]);
+    }, [tab, win, bd, user, excludeDemo]);
 
     useEffect(() => {
         if (tab !== "reliability" || !user) return;
         let live = true;
         const params = new URLSearchParams({ window: win, user });
+        if (!excludeDemo) params.set("includeDemo", "1");
         if (platformFilter !== "all") params.set("platform", platformFilter);
         if (agentFilter !== "all") params.set("agent", agentFilter);
         setRLoading(true); setRErr(null);
@@ -185,7 +188,7 @@ export default function DashboardPage() {
             .catch((e) => { if (live) setRErr(e.message || "取数失败"); })
             .finally(() => { if (live) setRLoading(false); });
         return () => { live = false; };
-    }, [tab, win, user, platformFilter, agentFilter]);
+    }, [tab, win, user, platformFilter, agentFilter, excludeDemo]);
 
     const refreshRef = React.useRef<() => void>(() => { });
     // 渲染期写 ref 违反 react-hooks/refs；useLayoutEffect 把同步放在提交阶段，
@@ -193,18 +196,19 @@ export default function DashboardPage() {
     useLayoutEffect(() => {
         refreshRef.current = () => {
             if (!user) return;
-            apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}`)
+            apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
                 .then((r) => (r.ok ? r.json() : null))
                 .then((d) => { if (d) setTrends(d); })
                 .catch(() => { });
             if (bd) {
-                apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}`)
+                apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
                     .then((r) => (r.ok ? r.json() : null))
                     .then((d) => { if (d) setBd(d); })
                     .catch(() => { });
             }
             if (reliability) {
                 const params = new URLSearchParams({ window: win, user });
+                if (!excludeDemo) params.set("includeDemo", "1");
                 if (platformFilter !== "all") params.set("platform", platformFilter);
                 if (agentFilter !== "all") params.set("agent", agentFilter);
                 apiFetch(`/api/fleet/reliability?${params.toString()}`)
@@ -260,6 +264,11 @@ export default function DashboardPage() {
                     <>
                         <KpiGrid kpi={trends.kpi} />
 
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--foreground-secondary)', alignSelf: 'flex-end' }}>
+                            <input type="checkbox" checked={!excludeDemo} onChange={(e) => setExcludeDemo(!e.target.checked)} />
+                            包含示例数据
+                        </label>
+
                         {/* 页签栏 */}
                         <div style={{ display: 'flex', gap: 2, borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
                             {TABS.map((tb) => {
@@ -305,7 +314,7 @@ export default function DashboardPage() {
                 )}
             </div>
             {selectedAgent && user && (
-                <AgentDetailDrawer name={selectedAgent} win={win} user={user} onClose={() => setSelectedAgent(null)} />
+                <AgentDetailDrawer name={selectedAgent} win={win} user={user} excludeDemo={excludeDemo} onClose={() => setSelectedAgent(null)} />
             )}
         </div>
     );
@@ -1357,18 +1366,18 @@ interface AgentResp {
     errTypes: { tool: { label: string; count: number }[]; judge: { label: string; count: number }[] };
     slowTraces: { taskId: string; query: string; latency: number; avgLlmMs: number | null; ok: boolean }[];
 }
-function AgentDetailDrawer({ name, win, user, onClose }: { name: string; win: string; user: string; onClose: () => void }) {
+function AgentDetailDrawer({ name, win, user, excludeDemo, onClose }: { name: string; win: string; user: string; excludeDemo: boolean; onClose: () => void }) {
     const c = useThemeColors();
     const [data, setData] = useState<AgentResp | null>(null);
     const [err, setErr] = useState<string | null>(null);
     useEffect(() => {
         let live = true; setData(null); setErr(null);
-        apiFetch(`/api/fleet/agent?name=${encodeURIComponent(name)}&window=${win}&user=${encodeURIComponent(user)}`)
+        apiFetch(`/api/fleet/agent?name=${encodeURIComponent(name)}&window=${win}&user=${encodeURIComponent(user)}${excludeDemo ? '' : '&includeDemo=1'}`)
             .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
             .then((d) => { if (live) setData(d); })
             .catch((e) => { if (live) setErr(e instanceof Error ? e.message : '取数失败'); });
         return () => { live = false; };
-    }, [name, win, user]);
+    }, [name, win, user, excludeDemo]);
     const s = data?.stats;
     return (
         <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.3)', zIndex: 60, display: 'flex', justifyContent: 'flex-end' }}>

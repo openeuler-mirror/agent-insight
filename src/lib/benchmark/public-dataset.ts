@@ -1,3 +1,5 @@
+import {benchmarkCoreRpc,usesCoreBenchmark} from './core-store'
+import {getDatasetRepositoryContext,findCoreDataset} from '@/lib/storage-core/datasets'
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -14,7 +16,7 @@
  * limitations under the License.
  */
 
-import type { BenchmarkDataset } from '@prisma/client'
+import { getBenchmarkAdapter } from './adapter-registry'
 import { prisma } from '@/lib/storage/prisma'
 import type { BenchmarkPresentation } from '../../../packages/benchmark-protocol/src/contracts'
 
@@ -41,21 +43,55 @@ export async function publicBenchmarkDatasetMeta(
   datasetIds: string[],
 ): Promise<Map<string, PublicBenchmarkDatasetMeta>> {
   if (!datasetIds.length) return new Map()
-  const rows = await prisma.benchmarkDataset.findMany({
+  const rows = usesCoreBenchmark()?(await benchmarkCoreRpc<Array<{agentEvalDatasetId:string;user:string;adapterKey:string;status:string;sourceJson:string;name:string;shared?:boolean}>>('dataset_list')).filter(row=>datasetIds.includes(row.agentEvalDatasetId)):await prisma.benchmarkDataset.findMany({
     where: { user: { in: benchmarkDatasetOwners(user) }, agentEvalDatasetId: { in: datasetIds } },
-    select: { agentEvalDatasetId: true, user: true, adapterKey: true, status: true, name: true },
+    select: { agentEvalDatasetId: true, user: true, adapterKey: true, status: true, name: true, sourceJson: true },
   })
-  return new Map(rows.map((row: Pick<BenchmarkDataset, 'agentEvalDatasetId' | 'user' | 'adapterKey' | 'status' | 'name'>) => [row.agentEvalDatasetId, {
-    readOnly: true as const, shared: row.user === SYSTEM_BENCHMARK_DATASET_OWNER,
-    benchmark: {
-      adapterKey: row.adapterKey, displayName: row.name,
-      evaluatorKey: row.adapterKey === 'harbor' ? 'harbor' : '',
-      status: row.adapterKey === 'harbor' ? row.status : 'adapter_missing',
-    },
-  }]))
+  return new Map(rows.map((row: {
+    agentEvalDatasetId: string
+    user: string
+    adapterKey: string
+    status: string
+    name: string
+    sourceJson: string
+    shared?:boolean
+  }) => {
+    let profileKey: string | undefined
+    try {
+      const source = JSON.parse(row.sourceJson) as { profileKey?: unknown }
+      if (typeof source.profileKey === 'string' && source.profileKey) profileKey = source.profileKey
+    } catch {
+      profileKey = undefined
+    }
+    let displayName = row.adapterKey
+    let evaluatorKey = ''
+    let presentation: BenchmarkPresentation | undefined
+    let status = row.status
+    try {
+      const manifest = getBenchmarkAdapter(row.adapterKey).manifest
+      displayName = row.adapterKey === 'harbor' ? row.name : manifest.displayName
+      evaluatorKey = manifest.evaluation.evaluatorKey
+      presentation = manifest.presentation
+    } catch {
+      status = 'adapter_missing'
+    }
+    return [row.agentEvalDatasetId, {
+      readOnly: true as const,
+      shared: row.shared ?? row.user === SYSTEM_BENCHMARK_DATASET_OWNER,
+      benchmark: {
+        adapterKey: row.adapterKey,
+        evaluatorKey,
+        displayName,
+        status,
+        ...(profileKey ? { profileKey } : {}),
+        ...(presentation ? { presentation } : {}),
+      },
+    }]
+  }))
 }
 
 export async function isReadOnlyBenchmarkDataset(user: string, datasetId: string): Promise<boolean> {
+  if (getDatasetRepositoryContext()) return (await findCoreDataset(datasetId))?.datasetKind === 'benchmark'
   return Boolean(await prisma.benchmarkDataset.findFirst({
     where: { user: { in: benchmarkDatasetOwners(user) }, agentEvalDatasetId: datasetId },
     select: { id: true },

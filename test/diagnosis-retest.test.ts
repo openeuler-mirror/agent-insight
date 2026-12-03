@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
@@ -18,9 +19,9 @@ test('dataset fingerprints survive binding serialization and preserve meaningful
 });
 
 function fixture(options: { score?: number; mutateSource?: boolean; mutateDataset?: boolean; humanScore?: number; evaluatorChanged?: boolean; storedAnswer?: string; datasetAnswer?: string; fingerprint?: boolean } = {}) {
-  const config = { datasetId: 'dataset', caseIds: ['input'], executionTarget: { workerId: 'worker', model: 'model', timeoutSeconds: 60 } };
+  const config = { datasetId: 'dataset', caseIds: ['input'], executionTarget: { workerId: 'worker', model: 'model', timeoutSeconds: 60 }, coreAssets: { releases: { dataset: 'sealed-dataset' } } };
   const source: any = { id: 'source', user: 'owner', name: 'source experiment', type: 'single', status: 'done', deletedAt: null, configSnapshotJson: JSON.stringify(config), evaluatorIdsJson: JSON.stringify(options.evaluatorChanged ? ['different'] : ['metric']), evaluatorConfigsJson: '{}' };
-  const original: any[] = [{ id: 'case', input: 'question', datasetInput: 'question', referenceOutput: 'expected', actualOutput: 'answer', executionId: 'trace', caseValuesJson: '{"__agentInsightDatasetCase":{"caseId":"input"}}', results: [{ id: 'result', evaluatorId: 'metric', status: 'done', score: 80, humanScore: options.humanScore ?? null, updatedAt: new Date(0) }] }];
+  const original: any[] = [{ id: 'case', input: 'question', datasetInput: 'question', referenceOutput: 'expected', actualOutput: 'answer', executionId: 'trace', caseValuesJson: '{"__agentInsightDatasetCase":{"caseId":"input"}}', results: [{ id: 'result', evaluatorId: 'metric', status: 'done', score: 80, humanScore: options.humanScore ?? null, updatedAt: new Date(0).toISOString() }] }];
   original[0].referenceOutput = options.storedAnswer ?? 'expected';
   const dataset = { cases: [{ id: 'input', input: 'question', expectedOutput: options.datasetAnswer ?? 'expected', values: {} as Record<string, unknown> }] };
   if (options.fingerprint) original[0].caseValuesJson = JSON.stringify({ __agentInsightDatasetCase: { datasetId: 'dataset', caseId: 'input', contentHash: datasetSnapshot.datasetCaseContentHash(dataset.cases[0]) } });
@@ -29,14 +30,6 @@ function fixture(options: { score?: number; mutateSource?: boolean; mutateDatase
   const calls: any[] = [];
   const state = { record: { ...record }, experiment: null as any };
   const db: any = {
-    diagnosisRun: { findFirst: async () => ({ id: 'run', caseId: 'case', inputSnapshotJson: JSON.stringify(frozen) }) },
-    experimentCase: { findMany: async () => structuredClone(original) },
-    experiment: {
-      findUnique: async () => source,
-      create: async ({ data }: any) => (state.experiment = { ...data, id: 'retest' }),
-      update: async ({ data }: any) => Object.assign(state.experiment, data),
-      updateMany: async ({ data }: any) => { Object.assign(state.experiment, data); return { count: 1 }; },
-    },
     skillOptimizationRecord: {
       update: async ({ data }: any) => Object.assign(state.record, data),
       updateMany: async ({ where, data }: any) => {
@@ -45,41 +38,85 @@ function fixture(options: { score?: number; mutateSource?: boolean; mutateDatase
         return { count: matches ? 1 : 0 };
       },
     },
-    $transaction: async (work: any) => typeof work === 'function' ? work(db) : Promise.all(work),
+  };
+  const context = {
+    actor: { username: 'owner', workspace: 'workspace', principal: 'owner-principal' },
+    request: new Request('http://localhost/api/diagnosis/run/retest'),
+    operationKey: 'test-retest',
+    async rpc(action: string, payload: any) {
+      switch (action) {
+        case 'read':
+          assert.equal(payload.experiment_id, 'source');
+          return { experiment: { ...source, cases: structuredClone(original) } };
+        case 'create':
+          state.experiment = { ...payload.experiment, id: 'retest', status: 'draft' };
+          return { experiment: state.experiment };
+        case 'reconcile':
+        case 'cancel':
+          assert.equal(payload.experiment_id, state.experiment.id);
+          state.experiment.status = action === 'reconcile' ? 'done' : 'cancelled';
+          return { experiment: state.experiment };
+        default:
+          throw new Error(`Unexpected experiment operation: ${action}`);
+      }
+    },
   };
   const dependencies: Record<string, unknown> = {
+    'node:crypto': crypto,
+    '@/lib/storage/server-config': {},
     '@/lib/storage/prisma': { prismaRaw: db },
-    '@/lib/skill-workbench/client-execution': { executeSkillCaseOnClient: async (args: any) => {
+    '@/lib/engine/experiment/trace-generation': { generateExperimentTraces: async (args: any) => {
       calls.push(args);
-      if (options.mutateSource) original[0].results[0].updatedAt = new Date(1000);
+      if (options.mutateSource) original[0].results[0].updatedAt = new Date(1000).toISOString();
       if (options.mutateDataset) dataset.cases[0].expectedOutput = 'changed during retest';
-      return { experimentCaseId: 'candidate-case' };
+      return { readyCaseIds: [args.cases[0].caseId] };
     } },
     '@/lib/engine/experiment/run-experiment': { evaluateEvalExperimentCase: async () => [{ evaluatorId: 'metric', status: 'done', score: options.score ?? 90, verdict: 'pass' }] },
-    '@/server/agent_datasets_storage': { findAgentDataset: async () => structuredClone(dataset) },
     '@/lib/engine/experiment/dataset-case-snapshot': datasetSnapshot,
-    './contracts': contracts,
+    '@/lib/diagnosis/contracts': contracts,
+    './frozen-model': {},
+    './experiment-assets': {},
+    './experiments': {
+      requireCoreExperimentContext: () => context,
+      runWithCoreExperimentContext: (_: unknown, run: () => unknown) => run(),
+    },
+    './diagnosis-consumer': {
+      readCoreDiagnosis: async (id: string) => {
+        assert.equal(id, 'run');
+        return { id, status: 'done', experiment_id: 'source', case_id: 'case', source_model_selection_consistent: true, input_hash: 'diagnosis-input', snapshot: frozen };
+      },
+      verifyCoreDiagnosisSource: async () => ({ historical_origin: false }),
+    },
+    './datasets': {
+      withCoreDatasets: (_: Request, run: () => unknown) => run(),
+      coreDatasetRequest: async (action: string, payload: { dataset_id: string; version: string }) => {
+        assert.equal(action, 'get');
+        assert.equal(payload.dataset_id, 'dataset');
+        assert.equal(payload.version, 'sealed-dataset');
+        return { dataset: structuredClone(dataset) };
+      },
+    },
   };
-  const compiled = ts.transpileModule(fs.readFileSync('src/lib/diagnosis/retest.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const compiled = ts.transpileModule(fs.readFileSync('src/lib/storage-core/diagnosis-retest.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const fakeModule = { exports: {} as any };
   vm.runInNewContext(compiled, { exports: fakeModule.exports, module, AbortController, require: (name: string) => {
     if (!(name in dependencies)) throw new Error('Unexpected dependency: ' + name);
     return dependencies[name];
   } });
-  return { run: () => fakeModule.exports.retestDiagnosisCase(record, source, { 'SKILL.md': 'candidate' }), state, calls, original, dataset };
+  return { run: () => fakeModule.exports.retestCoreDiagnosisCase(record, source, { 'SKILL.md': 'candidate' }), state, calls, original, dataset };
 }
 
 test('legacy flattened answers can be retested without rewriting the baseline', async () => {
   const f = fixture({ storedAnswer: 'first second', datasetAnswer: 'first\nsecond' });
   assert.equal((await f.run()).passed, true);
-  assert.equal(f.calls[0].referenceOutput, 'first second');
+  assert.equal(f.state.experiment.cases[0].referenceOutput, 'first second');
 });
 
 test('dataset changes during execution invalidate an otherwise passing retest', async () => {
   const f = fixture({ fingerprint: true, mutateDataset: true });
   await assert.rejects(f.run(), /复测期间来源数据集发生变化/);
   assert.equal(f.state.record.status, 'retest_failed');
-  assert.equal(f.state.experiment.status, 'failed');
+  assert.equal(f.state.experiment.status, 'cancelled');
 });
 
 test('fingerprinted cases retain exact answers and reject changed context or whitespace', async () => {
@@ -116,10 +153,10 @@ test('diagnosis retest uses the original worker, model and cases before allowing
   assert.equal(result.passed, true);
   assert.equal(f.state.record.status, 'retest_passed');
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].executionTarget.workerId, 'worker');
-  assert.equal(f.calls[0].executionTarget.model, 'model');
-  assert.equal(f.calls[0].query, 'question');
-  assert.equal(f.calls[0].skill.files['SKILL.md'], 'candidate');
+  assert.equal(f.calls[0].workerId, 'worker');
+  assert.equal(f.calls[0].model, 'model');
+  assert.equal(f.calls[0].cases[0].input, 'question');
+  assert.equal(f.calls[0].skillExecution.skill.files['SKILL.md'], 'candidate');
   assert.equal(f.original[0].results[0].score, 80);
   assert.equal(f.state.experiment.sourceExperimentId, 'source');
 });
@@ -135,7 +172,7 @@ test('changed source evidence invalidates an otherwise passing retest', async ()
   const f = fixture({ mutateSource: true });
   await assert.rejects(f.run(), /来源证据发生变化/);
   assert.equal(f.state.record.status, 'retest_failed');
-  assert.equal(f.state.experiment.status, 'failed');
+  assert.equal(f.state.experiment.status, 'cancelled');
 });
 
 test('human corrections and evaluator changes require review before running the candidate', async () => {

@@ -101,11 +101,10 @@ $labelBlock = @(
   'LABEL org.opencontainers.image.title="Agent Insight local build" \'
   '      org.opencontainers.image.version="${LOCAL_BUILD_ID}" \'
   '      org.opencontainers.image.source="local-worktree"'
+  ''
+  'ENV AGENT_INSIGHT_BUILD_ID=${LOCAL_BUILD_ID}'
 ) -join "`n"
-$text = Replace-Once $text $labelBlock '' 'LOCAL_BUILD_ID label'
-
-$buildEnvOld = "    AGENT_INSIGHT_BUILD_ID=`${LOCAL_BUILD_ID} \`n"
-$text = Replace-Once $text $buildEnvOld '' 'AGENT_INSIGHT_BUILD_ID env'
+$text = Replace-Once $text $labelBlock '' 'LOCAL_BUILD_ID metadata'
 
 $cmdLine = 'CMD ["agent-insight-entrypoint"]'
 $cmdNew = @(

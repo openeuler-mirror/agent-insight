@@ -2348,3 +2348,52 @@ model EvaluationAssetDraft {
   contentJson String
   updatedAt   DateTime @updatedAt
 }
+
+/// 端到端 Coding 示例的一次完整向导会话。设计见 design/platform/coding-demo/。
+/// 步骤状态只服务向导展示，落在 stateJson；验收证据在 DemoRun。
+model DemoSession {
+  id           String   @id @default(cuid())
+  user         String
+  scenario     String   @default("coding")
+  clientId     String?
+  status       String   @default("active") // active|completed|reset
+  currentStep  String   @default("access")
+  stateJson    String   @default("{}")
+  baselineJson String?
+  skillName    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  runs DemoRun[]
+
+  @@index([user, status, updatedAt])
+  @@index([user, clientId, status])
+}
+
+/// 一次示例运行。baseline/verify 没有 Trace；round1/round2 各对应一条 root Trace。
+/// taskId 在 OpenCode 场景即会话 ID；executionId 在 Trace 入库后解析，允许短暂为空。
+model DemoRun {
+  id             String   @id @default(cuid())
+  sessionId      String
+  session        DemoSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user           String
+  clientId       String?
+  step           String // baseline|round1|round2|verify
+  version        String // none|v1|v2
+  skillName      String?
+  skillVersion   Int?
+  taskId         String?
+  executionId    String?
+  commandId      String?
+  status         String   @default("pending") // pending|running|succeeded|failed|expired
+  acceptanceJson String?
+  errorCode      String?
+  errorMessage   String?
+  startedAt      DateTime @default(now())
+  completedAt    DateTime?
+
+  @@index([sessionId, step, startedAt])
+  @@index([user, taskId])
+  @@index([commandId])
+  @@index([executionId])
+}

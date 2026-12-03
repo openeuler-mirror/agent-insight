@@ -50,7 +50,7 @@ changefreq: monthly
 ## lib — storage / ingest / auth / shared
 | File | Area | Key symbols |
 |---|---|---|
-| `benchmark/{dataset-admin-service,dataset-service,orchestrator,run-callback-service,evaluation-preparation-service,evaluation-scheduler}.ts` | 导入 Harbor Task、派发单题、接收客户端 Trial、保存分数与证据 |
+| `benchmark/{dataset-admin-service,dataset-service,orchestrator,core-runtime,harbor-core-grading}.ts` | 导入 Harbor Task、派发单题、接收客户端 Trial、保存分数与证据 |
 | `packages/benchmark-protocol/src/contracts.ts`、`services/harbor/benchmark.py`、`services/executor/src/harbor-backend.cjs` | 客户端任务说明、Harbor 公共命令和客户端执行实现 |
 | `storage/data-service.ts` | storage | `saveExecutionRecord`、`extractInvokedSkillsFromSessionInteractions`、`readRecords`、`readConfig`、`findBestRoutingConfig`、`findBestOutcomeConfig`、`deriveSubagentExecutions`；`ExecutionRecord`、`RoutingEvaluationSnapshot`、`OutcomeEvaluationSnapshot`、`ConfigItem` |
 | `trace-tags.ts` | storage | `listTraceTags`、`createTraceTag`、`updateTraceTag`、`deleteTraceTag`、`getExecutionTraceTags`、`addExecutionTraceTags`、`replaceExecutionTraceTags`、`removeExecutionTraceTag`、`getTraceTagsByExecutionIds` |
@@ -126,7 +126,7 @@ changefreq: monthly
 | skill-workbench | `skill-workbench/{sessions/*,skills/[name]/*}` | 会话、工作快照、快照/正式评估、三类实验、触发数据集、候选复测和按来源发布；Skill 对外 key 使用 name |
 | skill-management | `skill-management/skills` | 管理中心服务端搜索、筛选和分页；传入精确 `name + version` 时返回正式版本文件快照 |
 | eval | `eval/{config/*,evaluation,rejudge,settings,trajectory/*}` | 数据集配置、评测运行、轨迹评测 |
-| experiments / benchmark | `experiments`、`experiments/[id]/run`、`benchmark/v1/execution-targets`、`benchmark/v1/artifacts`、`benchmark/v1/artifacts/[artifactId]/content`、`benchmark/v1/runs/[runId]/{progress,complete}`、`benchmark/v1/evaluations/[evaluationId]/{progress,artifacts,complete}`、`benchmark/v1/experiments/[experimentId]`、`benchmark/v1/evaluations/[evaluationId]/artifacts/[artifactId]/content` | 普通与 Benchmark 统一实验生命周期；Benchmark 内部分支冻结 Run，经常驻客户端控制通道下发 Agent 任务，再下发不可变 EvaluationJob、接收并归一化原生结果，并按用户返回固定分母聚合与受控 Artifact 内容 |
+| experiments / benchmark | `experiments`、`experiments/[id]/run`、`benchmark/v1/execution-targets`、`benchmark/v1/artifacts`、`benchmark/v1/artifacts/[artifactId]/content`、`benchmark/v1/runs/[runId]/{progress,complete}`、`benchmark/v1/evaluations/[evaluationId]/{progress,artifacts,complete}`、`benchmark/v1/experiments/[experimentId]`、`benchmark/v1/evaluations/[evaluationId]/artifacts/[artifactId]/content` | 普通与 Benchmark 统一实验生命周期；Benchmark 内部分支冻结 Run，经常驻客户端控制通道下发 Agent 任务，接收 Trial 并校验其 Verifier 结果，并按用户返回固定分母聚合与受控 Artifact 内容 |
 | debug | `debug/{batch-tasks/*,grayscale-tasks/*,execute/*,history/*}` | 批量与灰度（A/B）执行编排 |
 | observe | `observe/{data,session,task-stats,task-insight,infra/*,executions/[executionId]/*,version-analysis/*}` | Observability data, infra observation, execution analysis, Trace tag binding, version-analysis aggregation, and root-trace token/task insight |
 | tags | `tags`、`tags/[id]` | Trace 用户标签定义 CRUD（版本标签 / 业务标签） |

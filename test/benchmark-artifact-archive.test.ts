@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import AdmZip from 'adm-zip'
 import test from 'node:test'
-import { listArtifactArchive, readArtifactArchiveEntry } from '../src/lib/benchmark/artifact-archive'
+import { buildBenchmarkEvidenceArchive, extractBenchmarkVerifierArchive, listArtifactArchive, readArtifactArchiveEntry } from '../src/lib/benchmark/artifact-archive'
 import { ARTIFACT_ARCHIVE_LIMITS } from '../src/lib/benchmark/artifact-archive-contract'
 
 function archive(files: Record<string, string | Buffer>) {
@@ -12,6 +12,37 @@ function archive(files: Record<string, string | Buffer>) {
   for (const [name, content] of Object.entries(files)) zip.addFile(name, Buffer.from(content))
   return zip.toBuffer()
 }
+
+test('the evidence ZIP includes only verifier files and retains original contents and paths', async () => {
+  const output = await extractBenchmarkVerifierArchive(archive({
+    'run.json': '{}',
+    'submission/result.json': '{}',
+    'submission/agent/trace.json': '{}',
+    'submission/artifacts/answer.sql': 'select 1',
+    'submission/verifier/reward.txt': '1\n',
+    'submission/verifier/test-stdout.txt': '',
+    'submission/verifier/测试/报告.json': '{"resolved":true}',
+  }))
+  const zip = new AdmZip(output)
+  assert.deepEqual(zip.getEntries().map(entry => entry.entryName).sort(), [
+    'verifier/reward.txt', 'verifier/test-stdout.txt', 'verifier/测试/报告.json',
+  ])
+  assert.equal(zip.readAsText('verifier/reward.txt'), '1\n')
+  assert.equal(zip.readAsText('verifier/测试/报告.json'), '{"resolved":true}')
+  assert.deepEqual(zip.readFile('verifier/test-stdout.txt'), Buffer.alloc(0))
+  await assert.rejects(extractBenchmarkVerifierArchive(archive({ 'submission/result.json': '{}' })), { httpStatus: 404 })
+})
+
+test('packaging separately stored evidence preserves names and rejects ambiguous paths', async () => {
+  const files = [{ name: 'details/report.json', sizeBytes: 2 }, { name: 'reward.txt', sizeBytes: 2 }]
+  const zip = new AdmZip(await buildBenchmarkEvidenceArchive(files, file => Buffer.from(file.name === 'reward.txt' ? '0\n' : '{}')))
+  assert.deepEqual(zip.getEntries().map(entry => entry.entryName), ['verifier/details/report.json', 'verifier/reward.txt'])
+  for (const names of [['../outside'], ['report', 'report/child'], ['report', 'report']]) {
+    await assert.rejects(buildBenchmarkEvidenceArchive(names.map(name => ({ name, sizeBytes: 0 })), () => {
+      assert.fail('invalid paths must be rejected before reading any files')
+    }), { httpStatus: 422 })
+  }
+})
 
 test('Harbor archive lists actual collected files separately from execution records and preserves original bytes', () => {
   const patch = 'diff --git a/a.py b/a.py\n+fixed\n'

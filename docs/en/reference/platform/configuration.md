@@ -11,7 +11,7 @@ This reference covers common platform settings. Client processes load their own 
 
 The launch environment selects `AGENT_INSIGHT_HOME`, defaulting to the runtime user's `~/.agent-insight`; the platform then reads its `.env`. Set the root through the startup command, systemd, or Docker environment. A root's own `.env` cannot select itself.
 
-For npm CLI startup, port precedence is `--port`, process `AGENT_INSIGHT_PORT`, runtime-root `.env`, then `3000`. SQLite `DATABASE_URL` uses the process value before `.env`, with an empty value selecting the default path. Source `scripts/start.sh` preserves these explicit launch overrides too. Do not generalize this precedence to every setting or independent service.
+For npm CLI startup, port precedence is `--port`, process `AGENT_INSIGHT_PORT`, runtime-root `.env`, then `3000`. Database connections belong to the Storage Core configuration; Web does not use `DATABASE_URL` as a legacy application database. Source `scripts/start.sh` preserves these explicit launch overrides too. Do not generalize this precedence to every setting or independent service.
 
 `.env.example` is a template used to initialize missing runtime settings. Editing it does not update an existing runtime `.env`. Platform changes usually require restart; frontend build settings require rebuilding. Evaluation connection hot reload is described below.
 
@@ -21,10 +21,9 @@ For npm CLI startup, port precedence is `--port`, process `AGENT_INSIGHT_PORT`, 
 | --- | --- | --- |
 | `AGENT_INSIGHT_HOME` | Runtime root, default `~/.agent-insight` | Launch environment; prefer an absolute path. Contains `.env` and `data/`, not necessarily the checkout |
 | `AGENT_INSIGHT_PORT` | Platform HTTP port, default `3000` | Platform settings or process environment; integer `1`–`65535`, overridden by `--port` |
-| `DATABASE_URL` | SQLite URL; empty uses root `data/witty_insight.db` | Prefer `file:/absolute/path`; inspect old absolute paths when moving the root |
-| `DB_HOST` | Optional OpenGauss host, no default | Set only for that database deployment and check all connection fields |
-| `DB_PORT` | OpenGauss port | Set explicitly: platform default is `5432`, initialization-script default is `26000`; match the actual instance |
-| `DB_NAME` / `DB_USER` / `DB_PASSWORD` | Template defaults database to `postgres`, user to `omm`, no password default | Store credentials only in actual deployment settings; SQLite copying is not an external-database backup |
+| `AGENT_INSIGHT_STORAGE_CORE_URL` | Required local Core HTTP origin | Transactional and ClickHouse connections belong to Core; see [Storage Core](./storage-core.md) |
+| `AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE` | Private controller credential file | Server-only; must match Core `controller_key_file` |
+| `DATABASE_URL` / `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` | Legacy database tooling | Explicit offline migration or isolated historical fixtures only; cannot enable single-database runtime storage |
 | `AGENT_INSIGHT_CONFIG_DIR` | Benchmark configuration directory; empty uses installation `config/benchmark/` | Use an absolute override. This is not the runtime root and does not replace its `.env` |
 | `NEXT_PUBLIC_URL_PREFIX` | Frontend URL prefix | Rebuild after changing it. Source startup uses the prefix recorded in the build to check page readiness. |
 
@@ -51,9 +50,10 @@ The probe only reads files accessible to the service process; it does not call a
 
 | Setting | Scope | Application |
 | --- | --- | --- |
-| `evaluator.yaml` / `evaluator.local.yaml` | Platform intake of Harbor Trial results returned by clients | `maxConcurrency` defaults to 1 and limits concurrent validation and persistence. Set the per-user limit with `benchmarks.scheduling.maxEvaluationConcurrencyPerUser` in `platform.local.yaml` |
 | `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` | Platform URL override for client execution callbacks | Defaults to the experiment request origin |
-| `platform.yaml` / `platform.local.yaml` | Benchmark defaults and local overrides in the config directory | Source and auto-import settings; see the Benchmark deployment guide |
+| `platform.yaml` / `platform.local.yaml` | Benchmark defaults and local overrides in the config directory | Dataset sources, automatic import, and dispatch limits. See the Benchmark deployment guide |
+
+`benchmarks.scheduling.maxPendingEvaluationsPerUser` defaults to 128 and limits how many cases can occupy dispatch capacity for one user in a workspace. [Benchmark mirrors and concurrency](../evaluation/benchmark-protocol.md#download-mirrors-and-concurrency)
 
 `platform.yaml` enables automatic import of SWE-bench Verified by default. `bash scripts/start.sh` imports Harbor entries under `benchmarks.datasets` that set `autoImport: true`. A `benchmarks.datasets` entry in `platform.local.yaml` replaces the default list. Remove an old SWE-bench-only override to use the default. Set `hub` to a Harbor Hub dataset, optionally pinned with `@ref`, or `source` to a local Task directory. Hub downloads require the Harbor CLI on the platform host. Subsequent starts reuse the imported snapshot without contacting the Hub. To reuse an existing local import on startup, set its display name and registered snapshot directory as `name` and `source` in the local override. Entries can also set a display `name`. Resolve relative paths against the active Benchmark configuration directory. [SWE-bench deployment guide](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md)
 
@@ -70,3 +70,9 @@ This page does not enumerate every collector, performance, or diagnostic paramet
 Execution Profiles use `execution.profiles.<key>.backend/options` with explicit bindings. Supported backends validate their own settings; local uses native workspaces and client-default networking, while xGovernor validates its Docker requirements. Legacy flat Profiles retain xGovernor semantics. New explicit configurations do not inject an extra xGovernor Profile. Duplicate Benchmark/platform bindings and unknown fields are rejected. See the [Chinese guide](../../../zh/how-to/evaluation/benchmarks/deploy-services.md#执行-profile-的后端配置).
 
 When upgrading, remove the retired `benchmarks.zsoft-l1` section from local platform and evaluator YAML overrides, if present.
+
+## Database configuration
+
+The user-facing source is project config/storage.local.json. See the [field and installation guide](../../how-to/platform/storage-core.md#configure-external-databases-and-install). runtime.home selects application state; database connections are never inferred from legacy .env settings.
+
+Set `"max_concurrent_requests": 96` at the top level of `config/storage.local.json` for 96 Core HTTP slots. Valid settings are integers from 1 to 256. Omitting the field selects 64. An invalid value produces a warning and selects 64 for this run, preserving the original file. Stop and restart Core/Web, then check `http.capacity` in the Core `GET /v1/health` response. Database pools are configured separately. See [Core request capacity](./storage-core.md#core-request-capacity-and-ingest-retries-021).

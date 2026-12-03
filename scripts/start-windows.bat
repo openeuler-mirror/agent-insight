@@ -26,7 +26,6 @@ REM  Data root : %AGENT_INSIGHT_HOME%, default %USERPROFILE%\.agent-insight
 REM  Database  : <data root>\data\witty_insight.db unless DATABASE_URL is set
 REM  An explicit DATABASE_URL / AGENT_INSIGHT_HOME in the calling environment
 REM  wins over %AGENT_INSIGHT_HOME%\.env and these defaults.
-REM  Evaluator : not started here (needs Linux/WSL2, see scripts/evaluator.sh)
 REM
 REM  NOTE: pure ASCII on purpose (cmd GBK codepage safety).
 REM ============================================================

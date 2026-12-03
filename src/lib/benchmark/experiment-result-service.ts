@@ -31,8 +31,12 @@ import { reliabilitySummary, type SlotRecord } from './reliability-metrics'
 import { resolveHarborAnswerTimeout } from './reliability/answer-timeout'
 import { prisma } from '@/lib/storage/prisma'
 import type { ExtendedPrismaClient } from '@/lib/storage/prisma-client'
+import { buildBenchmarkEvidenceArchive } from './artifact-archive'
+import { isBenchmarkScoringArtifact } from './artifact-archive-contract'
 
-const benchmarkPrisma = prisma as ExtendedPrismaClient
+import {usesCoreBenchmark,withCoreBenchmarkReadView,benchmarkReadSource,readCoreBenchmarkArtifact} from './core-store'
+
+const benchmarkPrisma = () => benchmarkReadSource(prisma) as ExtendedPrismaClient
 
 const TERMINAL_CASE_STATUSES = new Set([
   'evaluated',
@@ -105,7 +109,7 @@ function primaryMetricFrom(value: string | null): NormalizedBenchmarkPrimaryMetr
   return metric
 }
 
-export async function getBenchmarkExperimentResult(input: {
+type BenchmarkResultInput = {
   experimentId: string
   user: string
   page: number
@@ -116,14 +120,19 @@ export async function getBenchmarkExperimentResult(input: {
   condition?: string
   /** 可靠性评测：按扰动大类筛选运行。 */
   reliabilityClass?: string
-}) {
+}
+export async function getBenchmarkExperimentResult(input:BenchmarkResultInput){
+  if(usesCoreBenchmark())return withCoreBenchmarkReadView(input.experimentId,()=>getBenchmarkExperimentResultFromView(input))
+  return getBenchmarkExperimentResultFromView(input)
+}
+async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) {
   if (input.status && !CASE_STATUS_FILTERS.has(input.status)) {
     throw new BenchmarkProtocolError('CASE_STATUS_FILTER_INVALID', 'Case 状态筛选值不合法', 400)
   }
   if (input.verdict && !OUTCOME_FILTERS.has(input.verdict)) {
     throw new BenchmarkProtocolError('CASE_VERDICT_FILTER_INVALID', 'Case 判定筛选值不合法', 400)
   }
-  const experiment = await benchmarkPrisma.experiment.findFirst({
+  const experiment = await benchmarkPrisma().experiment.findFirst({
     where: { id: input.experimentId, user: input.user, scope: 'benchmark', deletedAt: null },
     select: {
       id: true,
@@ -143,7 +152,7 @@ export async function getBenchmarkExperimentResult(input: {
     throw new BenchmarkProtocolError('CASE_CONDITION_FILTER_INVALID', '条件或扰动大类筛选值不属于该实验', 400)
   }
   const evaluatorKey = evaluatorId.slice('benchmark:'.length)
-  const runs = await benchmarkPrisma.benchmarkCaseRun.findMany({
+  const runs = await benchmarkPrisma().benchmarkCaseRun.findMany({
     where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: {
@@ -313,7 +322,7 @@ export async function getBenchmarkExperimentResult(input: {
     }
   })
 
-  const expectedTotal = await benchmarkPrisma.experimentCase.count({ where: { experimentId: input.experimentId, deletedAt: null } });
+  const expectedTotal = await benchmarkPrisma().experimentCase.count({ where: { experimentId: input.experimentId, deletedAt: null } });
   const terminalRows = rows.filter((row) => TERMINAL_CASE_STATUSES.has(row.runStatus))
   const outcomes = { pass: 0, warn: 0, fail: 0, unknown: 0 }
   for (const row of terminalRows) {
@@ -407,7 +416,8 @@ export async function readBenchmarkEvaluationArtifact(input: {
   artifactId: string
   user: string
 }) {
-  const artifact = await benchmarkPrisma.benchmarkEvaluationArtifact.findFirst({
+  if(usesCoreBenchmark())return readCoreBenchmarkArtifact(input)
+  const artifact = await benchmarkPrisma().benchmarkEvaluationArtifact.findFirst({
     where: {
       id: input.artifactId,
       evaluationId: input.evaluationId,
@@ -446,11 +456,61 @@ export async function readBenchmarkEvaluationArtifact(input: {
   return { ...artifact, bytes }
 }
 
+export async function readBenchmarkEvaluationEvidenceArchive(input: {
+  experimentId: string
+  evaluationId: string
+  artifactId: string
+  user: string
+}) {
+  const load = () => benchmarkPrisma().benchmarkCaseRun.findMany({
+    where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
+    select: {
+      evaluations: {
+        where: { id: input.evaluationId },
+        select: {
+          runtimeFactsJson: true,
+          artifacts: {
+            orderBy: { name: 'asc' },
+            select: { id: true, name: true, kind: true, sha256: true, sizeBytes: true },
+          },
+        },
+      },
+    },
+  })
+  const useCore = usesCoreBenchmark()
+  if (!useCore) {
+    const experiment = await benchmarkPrisma().experiment.findFirst({
+      where: { id: input.experimentId, user: input.user, scope: 'benchmark', deletedAt: null },
+      select: { id: true },
+    })
+    if (!experiment) throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_NOT_FOUND', '评测证据不存在', 404)
+  }
+  const runs = useCore
+    ? await withCoreBenchmarkReadView(input.experimentId, load)
+    : await load()
+  const evaluation = runs.flatMap(run => run.evaluations)[0]
+  if (!evaluation?.artifacts.some(artifact => artifact.id === input.artifactId)) {
+    throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_NOT_FOUND', '评测证据不存在', 404)
+  }
+  const files = evaluation.artifacts.filter(artifact => isBenchmarkScoringArtifact({
+    kind: artifact.kind,
+    evidenceSource: evidenceSource(evaluation.runtimeFactsJson, artifact.id),
+  }))
+  return buildBenchmarkEvidenceArchive(files, async (file) => {
+    const artifact = await readBenchmarkEvaluationArtifact({ ...input, artifactId: file.id })
+    if (artifact.name !== file.name || artifact.sha256 !== file.sha256 || artifact.bytes.byteLength !== file.sizeBytes) {
+      throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_CONTENT_MISMATCH', '评测证据完整性校验失败', 409)
+    }
+    return artifact.bytes
+  })
+}
+
 export async function readBenchmarkRunArtifact(input: {
   artifactId: string
   user: string
 }) {
-  const artifact = await benchmarkPrisma.benchmarkArtifact.findFirst({
+  if(usesCoreBenchmark())return readCoreBenchmarkArtifact(input)
+  const artifact = await benchmarkPrisma().benchmarkArtifact.findFirst({
     where: {
       id: input.artifactId,
       run: {

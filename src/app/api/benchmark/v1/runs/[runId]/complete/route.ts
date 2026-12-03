@@ -1,3 +1,6 @@
+import {benchmarkCallbackRpc} from '@/lib/benchmark/core-store'
+import {coreBenchmarkCallbackContext,coreBenchmarkCallbackJson} from '@/lib/benchmark/core-public-callback'
+import {completeCoreBenchmarkExecution} from '@/lib/benchmark/core-runtime'
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -19,7 +22,6 @@ import { NextResponse } from 'next/server'
 import type { BenchmarkExecutionCompletion } from '../../../../../../../../packages/benchmark-protocol/src/executor-contracts'
 import { BenchmarkProtocolError } from '../../../../../../../../packages/benchmark-protocol/src/errors'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
-import { completeBenchmarkRun } from '@/lib/benchmark/run-callback-service'
 import { authenticateDevice, ReliabilityError } from '@/lib/reliability/client-registry'
 
 export const dynamic = 'force-dynamic'
@@ -36,17 +38,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
       }
       throw error
     }
-    let completion: BenchmarkExecutionCompletion
-    try {
-      completion = await req.json() as BenchmarkExecutionCompletion
-    } catch {
-      throw new BenchmarkProtocolError('RUN_COMPLETION_JSON_INVALID', 'Run 终态不是合法 JSON', 400)
+    const context = coreBenchmarkCallbackContext(req, identity.clientId, identity.user)
+    const completion = await coreBenchmarkCallbackJson(req)
+    if (completion.kind === 'harbor-job') {
+      return NextResponse.json(await benchmarkCallbackRpc(context, 'harbor_job_finish', { job_id: runId, cleanup: completion.cleanup, error: completion.error }))
     }
-    return NextResponse.json(await completeBenchmarkRun({
-      runId,
-      clientId: identity.clientId,
-      completion,
-    }))
+    const harborJobId = req.headers.get('x-agent-insight-harbor-job')
+    return NextResponse.json(await completeCoreBenchmarkExecution(harborJobId ? { ...context, harborJobId } : context, runId, completion))
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/runs/complete')
   }

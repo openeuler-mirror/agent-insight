@@ -74,9 +74,9 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 
 ## 6. 项目内部约定
 
-### SQLite 结构升级
+### Storage Core 结构升级
 
-- **兼容性的加表、加字段由启动流程自动同步。** 新字段应允许为空或提供适用于旧记录的默认值。通过现有 [`scripts/db_push.sh`](scripts/db_push.sh) 执行 `prisma db push`。Docker Compose 部署应保留原数据卷，使用新镜像执行 `docker compose up -d` 即可补齐结构。不得为这类变更新增强制手工迁移，或在同步前因缺少待新增的表或字段而中止启动。
+- **运行时只使用 Storage Core：事务库（SQLite / PostgreSQL / openGauss 三选一）＋ ClickHouse。** 兼容性的加表、加字段沿用 Core 的版本化迁移，字段允许为空或提供适用于旧记录的默认值。部署保留事务库、ClickHouse 和制品卷。Web 启动只做 Core 就绪检查，不得执行 `prisma db push` 或恢复旧单库模式；[`scripts/db_push.sh`](scripts/db_push.sh) 仅用于显式隔离的历史库准备。
 - **保留现有的数据丢失拦截。** 需要数据回填、转换或可能丢失数据的变更，先在设计中明确备份、迁移和回滚方案，按第 4 节对齐。不得通过默认开启 `--accept-data-loss` 或重置数据库来使升级通过。
 - **用旧库副本验证升级。** 修改 schema 或启动同步流程时，用含代表性历史记录的上一版本 SQLite 副本走实际部署入口，验证结构补齐、原有记录保留，以及再次启动可重复执行。涉及 Docker 时，用 Compose 验证。详见[升级与回滚指南](docs/zh/how-to/platform/upgrade-and-rollback.md)。
 
@@ -100,6 +100,7 @@ push 前先 `git remote -v` 确认 `origin` 仍指向 `gyctl/agent-insight`，�
 标准 Next.js 结构（`src/app` / `src/components` / `src/lib` / `prisma/`）按常规理解即可。下列是项目特有的：
 
 - `skills/` —— 内置 Skill 定义，每个 skill 一个子目录，含 `SKILL.md`。
+- `examples/` —— 可运行的示例工程；当前 `coding-demo/` 是端到端 Coding 示例的工程、验收脚本与两版 patchCopilot Skill，随客户端发布包一起分发。
 - `docs/` —— 公开文档统一入口（[导航](docs/README.md)），按语言、四类用途和业务领域组织。只有 tutorial 正文用数字前缀，其余使用小写英文语义名；一个主题一份正文，跨分类通过链接关联。
 - `design/` —— 内部需求、设计、开发计划和历史资料（[需求清单](design/README.md)），按相同业务领域组织；实现完成后设计原地保留，当前行为同步到公开文档。
 - [Agent RAS 导航](docs/zh/explanation/reliability/agent-ras/README.md) 与 [故障注入导航](docs/zh/explanation/reliability/agent-fault-injection/README.md) —— 串联四类文档中 reliability 下的专题；内部设计在 `design/reliability/`，源码仍为仓根 `agent_ras/`、`agent_fault_injection/`。

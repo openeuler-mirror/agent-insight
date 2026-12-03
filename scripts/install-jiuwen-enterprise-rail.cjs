@@ -45,10 +45,19 @@ async function main(account, agent, source, matches) {
     let current = await inspect()
     if (current && !['InsightHarborRail', expected].includes(current.class_name))
       throw Error('Another Rail already owns ' + name)
-    if (matches !== 'yes' || current?.class_name !== expected) {
+    if (matches === 'check') {
+      if (!current?.enabled || current.class_name !== expected) process.exitCode = 3
+      return
+    }
+    if (matches === 'ensure' && current && current.class_name !== expected)
+      throw Error('Existing Rail needs an administrator upgrade')
+    if (matches === 'no' || current?.class_name !== expected) {
       if (current?.enabled) await toggle(false)
       if (current) await ext('delete', { name })
-      await ext('import', { folder_path: source })
+      try { await ext('import', { folder_path: source }) }
+      catch (error) {
+        if (matches !== 'ensure' || (await inspect())?.class_name !== expected) throw error
+      }
       current = await inspect()
       if (current?.class_name !== expected) throw Error('Imported Rail has unexpected class')
       console.log('Rail imported')

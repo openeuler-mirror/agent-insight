@@ -55,7 +55,7 @@ test('start.sh accepts a one-shot port override before startup side effects', ()
   }
 })
 
-test('start.sh explains an inaccessible custom SQLite target before destructive startup work', { skip: process.platform === 'win32' ? 'POSIX startup filesystem validation; validated under Linux/WSL' : false }, () => {
+test('start.sh refuses implicit provisioning when an obsolete Web database target is configured', () => {
   const managedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-start-sqlite-'))
   const missingDir = path.join(managedHome, 'missing', 'nested')
   fs.writeFileSync(path.join(managedHome, '.env'), `DATABASE_URL=file:${missingDir}/test.db\n`, 'utf8')
@@ -63,11 +63,14 @@ test('start.sh explains an inaccessible custom SQLite target before destructive 
     const env: NodeJS.ProcessEnv = { ...process.env, AGENT_INSIGHT_HOME: managedHome }
     delete env.AGENT_INSIGHT_DATA_DIR
     delete env.DATABASE_URL
-    const result = spawnSync('bash', [startScript, '--port', '31999'], { encoding: 'utf8', env })
+    delete env.AGENT_INSIGHT_STORAGE_CORE_URL
+    delete env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE
+    const config = path.join(managedHome, 'missing-storage.json')
+    const result = spawnSync('bash', [startScript, '--port', '31999', '--config', config], { encoding: 'utf8', env })
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /SQLite 数据库父目录不存在/)
-    assert.match(result.stderr, new RegExp(missingDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-    assert.match(result.stderr, /mkdir -p/)
+    assert.ok(result.stderr.includes(`缺少 ${config}`), result.stderr)
+    assert.match(result.stderr, /control 与 clickhouse/)
+    assert.equal(fs.existsSync(missingDir), false)
     assert.doesNotMatch(result.stdout, /Clearing Next\.js build cache/)
     assert.doesNotMatch(result.stdout, /Syncing database schema/)
   } finally {

@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
+import {requireCoreExperimentContext} from '@/lib/storage-core/experiments'
+import {freezeExperimentAssets} from '@/lib/storage-core/experiment-assets'
+import {benchmarkCoreContext,benchmarkCoreRpc,usesCoreBenchmark} from './core-store'
 import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/evaluator-skill-service'
+import { resolveAgentOptions } from '../../../packages/agent-runtime/index.cjs'
 import { parseExecutionConcurrency } from '@/lib/engine/experiment/execution-concurrency'
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity'
 import { MAX_BENCHMARK_RUN_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants'
@@ -22,8 +26,10 @@ import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 
 import type { JsonValue } from '../../../packages/benchmark-protocol/src/contracts'
+import { normalizeBenchmarkAgentOptions } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { prisma } from '@/lib/storage/prisma'
+import { parseCapabilities } from '@/lib/reliability/client-registry'
 
 import { harborAgentForTarget } from '../../../packages/benchmark-protocol/environment.cjs'
 import { benchmarkDatasetOwners } from './dataset-ownership'
@@ -33,6 +39,8 @@ import {
   freezeReliabilityConfig, loadReliabilityCatalog, readTaskBudgets, reliabilityMinimumTimeout,
 } from './reliability-catalog'
 import { reliabilitySlots, type ReliabilitySlot } from './reliability-slots'
+import { benchmarkEvaluatorId, getBenchmarkAdapter } from './adapter-registry'
+import { harborExecutionBudget } from './harbor-adapter'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
 
@@ -42,6 +50,7 @@ type BenchmarkCaseSelection =
 
 export type CreateBenchmarkExperimentInput = {
   frozenCustomEvaluators?: CustomSnapshots
+  sourceExperimentId?: string
   user: string
   name: string
   agentName?: string
@@ -56,6 +65,7 @@ export type CreateBenchmarkExperimentInput = {
     platform: string
     agent: string
     model?: string
+    executionProfileDigest?: string
     agentOptions?: unknown
     agentTimeoutSeconds?: number
     executionConcurrency?: number
@@ -115,21 +125,29 @@ type BenchmarkDatasetCaseSnapshot = {
   ordinal: number
 }
 
-export async function createBenchmarkExperiment(input: CreateBenchmarkExperimentInput): Promise<{
+export async function createBenchmarkExperiment(input:CreateBenchmarkExperimentInput){return createBenchmarkExperimentInternal(input,false)}
+export async function createImportedCoreBenchmarkDraft(input:Omit<CreateBenchmarkExperimentInput,'clientId'|'runConfig'>&{model?:string}){
+  if(!usesCoreBenchmark())throw new BenchmarkProtocolError('CORE_STORAGE_REQUIRED','受控历史提交物导入需要新存储',503)
+  return createBenchmarkExperimentInternal({...input,clientId:'',runConfig:{platform:'imported',agent:'imported',model:input.model}},true)
+}
+async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimentInput,imported:boolean): Promise<{
   id: string
   status: string
   caseCount: number
 }> {
+  if(usesCoreBenchmark()){
+    const context=benchmarkCoreContext();if(context.actor.username!==input.user.trim())throw new BenchmarkProtocolError('BENCHMARK_ACTOR_MISMATCH','实验用户与当前身份不一致',403)
+    const prior=await benchmarkCoreRpc<{id:string;status:string;caseCount:number}|null>('lookup_operation',{kind:'create',operation_key:context.operationKey,operation_request:context.body})
+    if(prior)return prior
+  }
   const user = input.user.trim()
   const name = input.name.trim()
   const datasetId = input.datasetId.trim()
   const clientId = input.clientId.trim()
   const platform = input.runConfig.platform.trim()
   const agent = input.runConfig.agent.trim()
-  if (input.runConfig.agentOptions != null) {
-    throw new BenchmarkProtocolError('AGENT_OPTIONS_UNSUPPORTED', '当前 Harbor 执行端仅接收 Agent 和模型，请移除旧 Runtime 参数', 400)
-  }
-  if (!user || !name || !datasetId || !clientId || !platform || !agent) {
+  let agentOptions = normalizeBenchmarkAgentOptions(input.runConfig.agentOptions)
+  if (!user || !name || !datasetId || (!imported&&(!clientId || !platform || !agent))) {
     throw new BenchmarkProtocolError(
       'BENCHMARK_EXPERIMENT_INVALID',
       'name、datasetId、clientId、platform 和 agent 均为必填项',
@@ -139,7 +157,8 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   let executionConcurrency: number
   try { executionConcurrency = parseExecutionConcurrency(input.runConfig.executionConcurrency ?? input.runConfig.maxParallelAgentCases) }
   catch { throw new BenchmarkProtocolError('EXECUTION_CONCURRENCY_INVALID', '执行并发必须为正整数', 400) }
-  const dataset = await prisma.benchmarkDataset.findFirst({
+  if(usesCoreBenchmark()&&benchmarkCoreContext().actor.username!==user)throw new BenchmarkProtocolError('BENCHMARK_ACTOR_MISMATCH','实验用户与当前身份不一致',403)
+  const dataset = usesCoreBenchmark()?await benchmarkCoreRpc<NonNullable<Awaited<ReturnType<typeof prisma.benchmarkDataset.findFirst>>>&{cases:BenchmarkDatasetCaseSnapshot[];agentEvalDataset:{casesJson:string}}>('dataset_load',{dataset_id:datasetId}):await prisma.benchmarkDataset.findFirst({
     where: { id: datasetId, user: { in: benchmarkDatasetOwners(user) } },
     include: {
       cases: { orderBy: { ordinal: 'asc' } },
@@ -149,8 +168,10 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
   if (!dataset || dataset.status !== 'ready') {
     throw new BenchmarkProtocolError('BENCHMARK_DATASET_NOT_FOUND', 'Benchmark 数据集不存在或未就绪', 404)
   }
-  if (dataset.adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '请重新导入 Harbor 数据集', 409)
-  if (!input.runConfig.model?.trim()) throw new BenchmarkProtocolError('MODEL_REQUIRED', '请选择客户端上报的运行模型', 400)
+  if (dataset.adapterKey !== 'harbor') {
+    throw new BenchmarkProtocolError('BENCHMARK_EVALUATOR_RETIRED', '此 Benchmark 的原评分服务已下线，请选择当前题集', 410)
+  }
+  const adapter = getBenchmarkAdapter(dataset.adapterKey)
   const catalogInputs = new Map<string, string>()
   try {
     const catalogCases = JSON.parse(dataset.agentEvalDataset.casesJson) as Array<{
@@ -170,23 +191,36 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     dataset.cases as BenchmarkDatasetCaseSnapshot[],
     input.caseSelection,
   )
-  const timeoutSeconds = input.runConfig.agentTimeoutSeconds ?? 1800
-  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_BENCHMARK_RUN_TIMEOUT_SECONDS) {
-    throw new BenchmarkProtocolError('AGENT_TIMEOUT_INVALID', `单次运行上限必须在 1～${MAX_BENCHMARK_RUN_TIMEOUT_SECONDS} 秒之间`, 400)
+  const reliabilityRequested = input.runConfig.reliability !== undefined
+  const timeoutSeconds = input.runConfig.agentTimeoutSeconds ?? (reliabilityRequested ? 1800 : imported
+    ? adapter.manifest.evaluation.defaultTimeoutSeconds : adapter.manifest.defaultTimeoutSeconds)
+  const timeoutLimit = reliabilityRequested ? MAX_BENCHMARK_RUN_TIMEOUT_SECONDS : 86_400
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > timeoutLimit) {
+    throw new BenchmarkProtocolError('AGENT_TIMEOUT_INVALID', `超时时间必须在 1～${timeoutLimit} 秒之间`, 400)
   }
 
-  const client = await prisma.reliabilityClient.findFirst({ where: { clientId, user } })
-  if (!client || client.unboundAt) {
+  const client = imported?null:await prisma.reliabilityClient.findFirst({ where: { clientId, user } })
+  if (!imported&&(!client || client.unboundAt)) {
     throw new BenchmarkProtocolError('EXECUTOR_NOT_FOUND', '执行客户端不存在', 404)
   }
-  const executionTarget = assertBenchmarkExecutionTarget(client, { platform, agent })
-  const modelCatalog = executionTarget.agentCatalog?.find(entry => entry.id === agent)
-  const agentLabel = modelCatalog?.label.trim()
-  const models = modelCatalog?.models ?? (platform === 'harbor' ? null : executionTarget.models)
-  if (models && !models.includes(input.runConfig.model.trim())) {
-    throw new BenchmarkProtocolError('MODEL_UNAVAILABLE', '所选模型未出现在客户端上报的模型列表中，请刷新后重新选择', 409)
+  const target = imported?null:assertBenchmarkExecutionTarget(client!, adapter.manifest, { platform, agent, agentOptions })
+  if (input.runConfig.executionProfileDigest !== undefined && input.runConfig.executionProfileDigest !== target?.executionProfile?.definitionDigest) {
+    throw new BenchmarkProtocolError('EXECUTION_PROFILE_CHANGED', '执行环境已变化，请刷新后重新确认', 409)
   }
-  if (executionConcurrency > 1 && JSON.parse(client.capabilitiesJson || '{}').components?.['concurrent-execution/v1']?.ready !== true) {
+  const reportedAgent = target?.agentCatalog?.find(entry => entry.id === agent)
+  const agentLabel = reportedAgent?.label.trim()
+  if (!imported) {
+    if (agentOptions != null) throw new BenchmarkProtocolError('AGENT_OPTIONS_UNSUPPORTED', '当前执行端仅接收 Agent 和模型', 400)
+    const model = input.runConfig.model?.trim()
+    if (!model) throw new BenchmarkProtocolError('MODEL_REQUIRED', '请选择客户端上报的运行模型', 400)
+    const models = reportedAgent?.models ?? (platform === 'harbor' ? null : target?.models)
+    if (models && !models.includes(model)) throw new BenchmarkProtocolError('MODEL_UNAVAILABLE', '所选模型未出现在客户端上报的模型列表中', 409)
+  }
+  const resolved = imported?{agentOptions:undefined,definition:undefined}:resolveAgentOptions(target!.parameterDefinitions, platform, agent, agentOptions)
+  agentOptions = resolved.agentOptions
+  const components = parseCapabilities(client?.capabilitiesJson).components
+  const ready = (name: string) => (components?.[name] as { ready?: unknown } | undefined)?.ready === true
+  if (!imported&&executionConcurrency > 1 && !ready('concurrent-execution/v1')) {
     throw new BenchmarkProtocolError('CLIENT_UPGRADE_REQUIRED', '执行并发大于 1 需要升级客户端', 400)
   }
 
@@ -197,7 +231,7 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     if (!request || typeof request !== 'object' || Array.isArray(request) || Object.keys(request).some(key => key !== 'classes' && key !== 'conditions')) {
       throw new BenchmarkProtocolError('RELIABILITY_CLASS_INVALID', '可靠性评测只接受扰动大类和小类选择', 400)
     }
-    if (!(platform === 'harbor' ? agent : harborAgentForTarget(platform, agent) ?? '').startsWith('opencode-host.')) {
+    if (imported || !(platform === 'harbor' ? agent : harborAgentForTarget(platform, agent) ?? '').startsWith('opencode-host.')) {
       throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测当前只支持本机 OpenCode', 400)
     }
     reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes, request.conditions)
@@ -223,16 +257,30 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     }
   }
 
+  // Native Harbor Jobs do not support per-slot perturbations or their evidence yet.
+  const harborSnapshotJob = !imported && !reliability && usesCoreBenchmark() && ready('harbor-snapshot-job/v1')
+  const harborAgentTimeoutOverrideSeconds = imported || reliability ? undefined : input.runConfig.agentTimeoutSeconds
+  const executionBudget = harborAgentTimeoutOverrideSeconds === undefined
+    ? timeoutSeconds
+    : await harborExecutionBudget(cases.map(row => parsePublicPayload(row.publicPayloadJson)), harborAgentTimeoutOverrideSeconds)
   const runConfig = {
+    ...(harborSnapshotJob ? {
+      harborSnapshotJob,
+      ...(ready('harbor-snapshot-job-trace/v1') ? { harborSnapshotTrace: true } : {}),
+    } : {}),
+    ...(target?.executionProfile ? { executionProfile: target?.executionProfile, executionArch: ['arm64', 'aarch64'].includes(client!.arch || '') ? 'arm64' as const : 'amd64' as const } : {}),
+    ...(imported?{submissionSource:'imported' as const}:{}),
     platform,
     agent,
+    ...(agentOptions ? { agentOptions, agentParameterDefinition: resolved.definition } : {}),
     ...(input.runConfig.model?.trim() ? { model: input.runConfig.model.trim() } : {}),
-    timeoutSeconds,
+    ...(harborAgentTimeoutOverrideSeconds !== undefined ? { harborAgentTimeoutOverrideSeconds } : {}),
+    timeoutSeconds: executionBudget,
     executionConcurrency,
     ...(reliability ? { reliability } : {}),
   }
   const evaluatorIds = Array.from(new Set([
-    'benchmark:harbor',
+    benchmarkEvaluatorId(dataset.adapterKey),
     ...(input.evaluatorIds || []).map(String).filter(Boolean),
   ]))
   // 普通实验每题一个槽位；可靠性评测每题按冻结配置展开为“条件 × 重复”多个槽位，同题相邻。
@@ -255,6 +303,18 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
     throw error
   }
 
+  if(usesCoreBenchmark()){
+    const context=requireCoreExperimentContext();const id='bexp_'+(await import('node:crypto')).createHash('sha256').update(JSON.stringify([context.actor.workspace,context.actor.principal,context.operationKey])).digest('hex').slice(0,32)
+    if(input.agentEvalDatasetId&&input.agentEvalDatasetId!==dataset.agentEvalDatasetId)throw new BenchmarkProtocolError('BENCHMARK_DATASET_MISMATCH','公开数据集与Benchmark绑定不一致',409)
+    const frozen=await freezeExperimentAssets(context,{evaluatorIdsJson:JSON.stringify(evaluatorIds.filter(id=>!id.startsWith('benchmark:'))),configSnapshotJson:JSON.stringify({agentEvalDatasetId:dataset.agentEvalDatasetId})})
+    const assets=JSON.parse(String(frozen.configSnapshotJson));assets.coreAssets.evaluators[benchmarkEvaluatorId(dataset.adapterKey)]={origin:'benchmark',adapter:adapter.manifest,implementation_version:'benchmark-adapter/v1'}
+    return benchmarkCoreRpc<{id:string;status:string;caseCount:number}>('create',{
+      dataset_id:dataset.id,selection:input.caseSelection,run_config:{...runConfig,clientId,legacyOwner:context.actor.username},adapter:{...adapter.manifest,key:adapter.manifest.adapterKey,evaluatorId:benchmarkEvaluatorId(dataset.adapterKey)},
+      experiment:{id,user,name,sourceExperimentId:input.sourceExperimentId,type:'single',agentName:canonicalExperimentAgentName(platform,input.agentName?.trim()||agent),evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson,status:'draft',scope:'benchmark',configSnapshotJson:JSON.stringify({...assets,...(agentLabel && agentLabel !== agent ? { agentLabel } : {}),...(dataset.adapterKey === 'harbor' ? { primaryMetric: { key: 'reward', label: 'Reward', aggregation: 'mean' } } : {}),...(imported?{submissionSource:'imported'}:{}),customEvaluatorSnapshots,datasetId:dataset.id,agentEvalDatasetId:input.agentEvalDatasetId||dataset.agentEvalDatasetId,datasetContentHash:dataset.contentHash,adapterKey:dataset.adapterKey,evaluatorKey:adapter.manifest.evaluation.evaluatorKey,clientId,evaluatorIds,traceSource:'generate',caseIds:cases.map(row=>row.id),runConfig})},
+      operation_request:context.body,
+    })
+  }
+
   const experiment = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const created = await tx.experiment.create({
       data: {
@@ -268,13 +328,11 @@ export async function createBenchmarkExperiment(input: CreateBenchmarkExperiment
         scope: 'benchmark',
         configSnapshotJson: JSON.stringify({
           customEvaluatorSnapshots,
-          ...(agentLabel && agentLabel !== agent ? { agentLabel } : {}),
           datasetId: dataset.id,
           agentEvalDatasetId: input.agentEvalDatasetId || dataset.agentEvalDatasetId,
           datasetContentHash: dataset.contentHash,
           adapterKey: dataset.adapterKey,
-          evaluatorKey: 'harbor',
-          primaryMetric: { key: 'reward', label: 'Reward', aggregation: 'mean' },
+          evaluatorKey: adapter.manifest.evaluation.evaluatorKey,
           clientId,
           evaluatorIds,
           traceSource: 'generate',

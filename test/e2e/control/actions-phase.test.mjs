@@ -94,9 +94,13 @@ test('phase reports retain the platform attempt for safe rerun publication', asy
 
 test('case imports a matching build, runs only its case with file credentials, and preserves a nonzero exit', async t => {
   const options = await build(t);let keyPath;
+  options.env.E2E_STORAGE_PYTHON = '/fixture/python';
+  options.env.E2E_CLICKHOUSE_PACKAGE_DIR = '/fixture/clickhouse';
   const result = await phase.runActionsPhase({ ...options, phase: 'case', caseId: '001' }, { run: async (bin, args, { env, cwd }) => {
     assert.ok(args.includes('test/e2e/run-case.mjs'));assert.ok(args.includes('001'));assert.equal(cwd, options.project);
     assert.equal(env.E2E_MODEL_API_KEY, undefined);assert.equal(env.ATOMGIT_TOKEN, undefined);assert.equal(env.E2E_STATE_ROOT, undefined);
+    assert.equal(env.E2E_STORAGE_PYTHON, options.env.E2E_STORAGE_PYTHON);
+    assert.equal(env.E2E_CLICKHOUSE_PACKAGE_DIR, options.env.E2E_CLICKHOUSE_PACKAGE_DIR);
     keyPath = args[args.indexOf('--key-file') + 1];assert.equal(fs.readFileSync(keyPath, 'utf8'), 'synthetic-phase-key');assert.equal(fs.statSync(keyPath).mode & 0o777, 0o600);
     const childId = args[args.indexOf('--run-id') + 1], directory = path.join(cwd, 'exclude/core-e2e', childId);fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify({ runId: childId, testedSha: options.testedSha, configuration: JSON.parse(env.E2E_CONFIG_PROVENANCE), mode: 'real', startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), scenarios: [{ id: 'CORE-E2E-001', status: 'PASS', stages: requiredStagesFor('001').map(id => ({ id, status: 'PASS' })) }] }));

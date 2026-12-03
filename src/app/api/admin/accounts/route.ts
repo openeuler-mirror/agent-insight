@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/storage/prisma';
+import { listWebAccounts, createWebAccount } from '@/lib/storage-core/web-accounts';
 import { resolveLoginMode } from '@/lib/auth/login-mode';
 import { isAdminUser, resolveAdminUser } from '@/lib/auth/admin';
 import {
     generateActivationPassword,
-    hashPassword,
+    hashCorePassword,
     validatePasswordPolicy,
 } from '@/lib/auth/password';
 import {
@@ -37,7 +36,7 @@ function toAccount(user: any) {
         username: user.username,
         externalAccount: user.externalAccount || null,
         isAdmin: isAdminUser(user.username),
-        hasPassword: Boolean(user.passwordHash),
+        hasPassword: user.hasPassword,
         disabled: Boolean(user.disabledAt),
         disabledAt: user.disabledAt || null,
         createdAt: user.createdAt || null,
@@ -65,7 +64,7 @@ export async function GET(request: Request) {
     const access = await guard(request);
     if ('error' in access) return access.error;
 
-    const users = await db.findUsers();
+    const users = await listWebAccounts(request);
     return NextResponse.json(
         { accounts: users.map(toAccount) },
         { headers: NO_STORE },
@@ -101,15 +100,9 @@ export async function POST(request: Request) {
     const initialPassword = requestedPassword || generateActivationPassword();
 
     try {
-        await db.createUser({
-            username,
-            apiKey: 'wi_' + crypto.randomBytes(24).toString('hex'),
-            passwordHash: await hashPassword(initialPassword),
-            passwordUpdatedAt: new Date(),
-            mustChangePassword: true,
-        });
+        await createWebAccount('admin', username, await hashCorePassword(initialPassword), request);
     } catch (error: any) {
-        if (isDuplicateUsernameError(error)) {
+        if (error?.status === 409 || isDuplicateUsernameError(error)) {
             return NextResponse.json({ error: 'Username already exists' }, { status: 409 });
         }
         throw error;

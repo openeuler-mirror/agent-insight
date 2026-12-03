@@ -1,3 +1,9 @@
+import {withCoreExperiments,requireCoreExperimentContext} from '@/lib/storage-core/experiments'
+import {coreBenchmarkCallbackContext,coreBenchmarkArtifactResponse} from '@/lib/benchmark/core-public-callback'
+import {benchmarkCallbackRpc} from '@/lib/benchmark/core-store'
+import {harborCommand,harborJobTaskArchive} from '@/lib/benchmark/harbor-command'
+import {authenticateDevice, ReliabilityError} from '@/lib/reliability/client-registry'
+import {createHash} from 'node:crypto'
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -14,15 +20,11 @@
  * limitations under the License.
  */
 
-import { createHash } from 'node:crypto'
-import fs from 'node:fs/promises'
 
-import { resolveUser } from '@/lib/auth/auth'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
-import { benchmarkArtifactAbsolutePath } from '@/lib/benchmark/evaluation-preparation-service'
 import { readBenchmarkRunArtifact } from '@/lib/benchmark/experiment-result-service'
-import { prisma } from '@/lib/storage/prisma'
-import { listArtifactArchive, readArtifactArchiveEntry } from '@/lib/benchmark/artifact-archive'
+import { benchmarkEvidenceArchiveResponse, extractBenchmarkVerifierArchive, listArtifactArchive, readArtifactArchiveEntry } from '@/lib/benchmark/artifact-archive'
+import { BENCHMARK_EVIDENCE_ARCHIVE_VIEW } from '@/lib/benchmark/artifact-archive-contract'
 import { BenchmarkProtocolError } from '../../../../../../../../packages/benchmark-protocol/src/errors'
 
 export const dynamic = 'force-dynamic'
@@ -31,14 +33,62 @@ export async function GET(req: Request, { params }: { params: Promise<{ artifact
   try {
     const { artifactId } = await params
     const url = new URL(req.url)
-    const { username } = await resolveUser(req, url.searchParams.get('user'))
-    if (username) {
-      const artifact = await readBenchmarkRunArtifact({ artifactId, user: username })
+    const view = url.searchParams.get('view')
+    if (view === 'harbor-task' || view === 'harbor-job-tasks') {
+      const harborJobId = req.headers.get('x-agent-insight-harbor-job')?.trim()
+      if (!harborJobId) throw new BenchmarkProtocolError('HARBOR_JOB_REQUIRED', '缺少 Harbor Job 标识', 400)
+      const device = await authenticateDevice(req)
+      const context = coreBenchmarkCallbackContext(req, device.clientId, device.user)
+      if (view === 'harbor-job-tasks') {
+        const tasks = await benchmarkCallbackRpc<unknown[]>(
+          { ...context, harborJobId }, 'harbor_job_tasks', { job_id: artifactId },
+        )
+        return new Response(harborJobTaskArchive(tasks, req.signal), { headers: {
+          'content-type': 'application/zip',
+          'content-disposition': 'attachment; filename="harbor-task-bundles.zip"',
+          'cache-control': 'private, no-store',
+        } })
+      }
+      const task = await benchmarkCallbackRpc<{
+        runId: string; datasetVersion: string; taskId: string; publicHash: string
+        agent: string; model: string; hub?: string; benchmarkKey?: string
+      }>({ ...context, harborJobId }, 'harbor_job_task', { job_id: artifactId })
+      const { bundle } = await harborCommand(['dispatch-bundle', '--dataset-version', task.datasetVersion,
+        '--task', task.taskId, '--agent', task.agent, '--model', task.model, '--run-id', task.runId,
+        '--public-hash', task.publicHash, ...(task.hub ? ['--hub', task.hub] : []),
+        ...(task.benchmarkKey ? ['--benchmark-key', task.benchmarkKey] : []),
+      ], req.signal)
+      const bytes = Buffer.from(bundle, 'base64')
+      return coreBenchmarkArtifactResponse({
+        name: 'task.zip', mediaType: 'application/zip', bytes,
+        sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+      })
+    }
+    const callback = req.headers.has('x-agent-insight-callback-token')
+    if (callback) {
+      const jobId = req.headers.get('x-agent-insight-evaluation-id')?.trim()
+      if (!jobId) throw new BenchmarkProtocolError('EVALUATION_ID_MISSING', '缺少评测 Run 标识', 400)
+      const artifact = await benchmarkCallbackRpc<{ name: string; media_type: string; sha256: string; bytes_base64: string }>(
+        coreBenchmarkCallbackContext(req), 'artifact_read', { job_id: jobId, artifact_id: artifactId },
+      )
+      return coreBenchmarkArtifactResponse({
+        name: artifact.name, mediaType: artifact.media_type, sha256: artifact.sha256,
+        bytes: Buffer.from(artifact.bytes_base64, 'base64'),
+      })
+    }
+
+    return await withCoreExperiments(req, async () => {
+      const user = requireCoreExperimentContext().actor.username
+      const artifact = await readBenchmarkRunArtifact({ artifactId, user })
+      if (url.searchParams.get('view') === BENCHMARK_EVIDENCE_ARCHIVE_VIEW) {
+        return benchmarkEvidenceArchiveResponse(await extractBenchmarkVerifierArchive(artifact.bytes))
+      }
       if (url.searchParams.get('view') === 'entries') {
         return Response.json(listArtifactArchive(artifact.bytes), { headers: { 'cache-control': 'private, no-store' } })
       }
-      if (url.searchParams.has('entry')) {
-        const member = readArtifactArchiveEntry(artifact.bytes, url.searchParams.get('entry')!, url.searchParams.get('preview') === '1')
+      const entry = url.searchParams.get('entry')
+      if (entry !== null) {
+        const member = readArtifactArchiveEntry(artifact.bytes, entry, url.searchParams.get('preview') === '1')
         return new Response(new Blob([new Uint8Array(member.bytes)]), { headers: {
           'content-type': member.mediaType,
           'content-length': String(member.bytes.byteLength),
@@ -46,53 +96,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ artifact
           'cache-control': 'private, no-store',
         } })
       }
-      return new Response(new Blob([new Uint8Array(artifact.bytes)]), {
-        status: 200,
-        headers: {
-          'content-type': artifact.mediaType,
-          'content-length': String(artifact.bytes.byteLength),
-          'content-disposition': `attachment; filename="${artifact.name}"`,
-          etag: `"${artifact.sha256}"`,
-          'cache-control': 'private, no-store',
-        },
-      })
-    }
-    const evaluationId = req.headers.get('x-agent-insight-evaluation-id')?.trim()
-    if (!evaluationId) {
-      throw new BenchmarkProtocolError('EVALUATION_ID_MISSING', '缺少评测 Run 标识', 400)
-    }
-    const [artifact, evaluation] = await Promise.all([
-      prisma.benchmarkArtifact.findUnique({ where: { id: artifactId } }),
-      prisma.benchmarkEvaluation.findUnique({ where: { id: evaluationId } }),
-    ])
-    if (!artifact || !evaluation || artifact.runId !== evaluation.caseRunId) {
-      throw new BenchmarkProtocolError('ARTIFACT_NOT_FOUND', 'Artifact 不存在或不属于当前评测', 404)
-    }
-    let request: { artifacts?: Array<{ artifactId?: string }> }
-    try {
-      request = JSON.parse(evaluation.requestJson) as typeof request
-    } catch {
-      throw new BenchmarkProtocolError('EVALUATION_JOB_INVALID', '评测任务快照损坏', 500)
-    }
-    if (!request.artifacts?.some((item) => item.artifactId === artifactId)) {
-      throw new BenchmarkProtocolError('ARTIFACT_NOT_REFERENCED', '评测任务未引用该 Artifact', 403)
-    }
-    const bytes = await fs.readFile(benchmarkArtifactAbsolutePath(artifact.storagePath))
-    const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-    if (bytes.byteLength !== artifact.sizeBytes || digest !== artifact.sha256) {
-      throw new BenchmarkProtocolError('ARTIFACT_CONTENT_MISMATCH', 'Artifact 内容完整性校验失败', 409)
-    }
-    return new Response(new Blob([bytes]), {
-      status: 200,
-      headers: {
-        'content-type': artifact.mediaType,
-        'content-length': String(bytes.byteLength),
-        'content-disposition': `attachment; filename="${artifact.name}"`,
-        etag: `"${artifact.sha256}"`,
-        'cache-control': 'private, no-store',
-      },
+      return coreBenchmarkArtifactResponse(artifact)
     })
   } catch (error) {
+    if (error instanceof ReliabilityError) error = new BenchmarkProtocolError(error.code, error.message, error.status)
     return benchmarkErrorResponse(error, 'benchmark/artifacts/content')
   }
 }

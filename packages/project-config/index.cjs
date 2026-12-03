@@ -17,13 +17,45 @@
 'use strict'
 
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { createRequire } = require('node:module')
 const yaml = require('./yaml.cjs')
 
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0
-const leaf = (defaultValue, valid) => ({ defaultValue, valid })
+const nullableString = (value) => value === null || (typeof value === 'string' && value.trim().length > 0 && !/[\r\n]/.test(value))
+const leaf = (defaultValue, valid, normalize) => ({ defaultValue, valid, normalize })
+const boolean = (defaultValue) => leaf(defaultValue, (value) => typeof value === 'boolean')
 const integer = (defaultValue) => leaf(defaultValue, positiveInteger)
+const choice = (defaultValue, values) => leaf(defaultValue, (value) => values.includes(value))
+
+function resolvePath(value, filePath) {
+  if (value === null) return null
+  const expanded = value.trim().replace(/^(?:~|\$HOME|\$\{HOME\})(?=[/\\]|$)/, os.homedir())
+  return path.resolve(path.dirname(filePath), expanded)
+}
+
+function source(value, filePath) {
+  if (value === null) return null
+  value = value.trim()
+  if (/^https?:\/\//i.test(value)) {
+    new URL(value)
+    return value.trim()
+  }
+  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^[a-z]:[\\/]/i.test(value)) throw new Error('必须是 HTTP(S) 地址或文件路径')
+  return resolvePath(value, filePath)
+}
+
+function gitSource(value, filePath) {
+  if (value === null) return null
+  value = value.trim()
+  if (/^https?:\/\//i.test(value)) {
+    const url = new URL(value)
+    if (url.username || url.password || url.search || url.hash) throw new Error('Git 根地址不能包含凭证、query 或 fragment')
+    return value.trim()
+  }
+  return source(value, filePath)
+}
 
 function runtimeOverrides(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -47,18 +79,25 @@ const schemas = {
   platform: {
     benchmarks: {
       datasets: leaf([], Array.isArray),
+      'swe-bench': {
+        dataset: { autoImport: boolean(true), source: leaf(null, nullableString, source) },
+        loader: { sourceArchive: leaf(null, nullableString, source), python: leaf(null, nullableString, resolvePath) },
+      },
+      'zsoft-l1': {
+        dataset: {
+          autoImport: boolean(true),
+          source: leaf(null, nullableString, source),
+          revision: leaf(null, value => value === null || (typeof value === 'string' && /^[a-f0-9]{40}$/.test(value))),
+        },
+      },
       scheduling: {
         maxPendingEvaluations: integer(256),
         maxPendingEvaluationsPerUser: integer(128),
-        maxEvaluationConcurrencyPerUser: leaf(null, (value) => value === null || positiveInteger(value)),
       },
       reliability: {
         maxSlots: integer(2000),
       },
     },
-  },
-  evaluator: {
-    maxConcurrency: integer(1),
   },
   executor: {
     mirrors: {
@@ -70,6 +109,18 @@ const schemas = {
       datasets: leaf({}, datasetMirrors),
     },
     retention: { days: integer(7) },
+    benchmarks: {
+      'swe-bench': {
+        gitSource: leaf(null, nullableString, gitSource),
+        images: {
+          source: choice('official', ['official', 'epoch']),
+          arch: choice('auto', ['auto', 'x86_64', 'arm64']),
+          allowNonOfficial: boolean(false),
+          proxyPrefix: leaf(null, (value) => value === null || (typeof value === 'string' && /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)*$/i.test(value))),
+          verifiedMirrorRepositories: leaf(null, (value) => value === null || (Array.isArray(value) && value.length <= 8 && value.every((item) => typeof item === 'string' && /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)+$/.test(item)))),
+        },
+      },
+    },
     runtimes: leaf({}, runtimeOverrides),
     execution: leaf({}, value => value && typeof value === 'object' && !Array.isArray(value)),
   },
@@ -77,14 +128,19 @@ const schemas = {
 
 const legacySettings = {
   platform: {
+    AGENT_INSIGHT_BENCHMARK: 'benchmarks.swe-bench.dataset.autoImport',
+    SWE_BENCH_DATASET_SOURCE: 'benchmarks.swe-bench.dataset.source',
+    SWE_BENCH_DATASET_PATH: 'benchmarks.swe-bench.dataset.source',
+    SWE_BENCH_DATASET_URL: 'benchmarks.swe-bench.dataset.source',
+    SWE_BENCH_SOURCE_ARCHIVE_SOURCE: 'benchmarks.swe-bench.loader.sourceArchive',
+    SWE_BENCH_SOURCE_ARCHIVE_URL: 'benchmarks.swe-bench.loader.sourceArchive',
+    SWE_BENCH_PYTHON: 'benchmarks.swe-bench.loader.python',
+    ZSOFT_DATASET_SOURCE: 'benchmarks.zsoft-l1.dataset.source',
+    ZSOFT_DATASET_REVISION: 'benchmarks.zsoft-l1.dataset.revision',
     AGENT_INSIGHT_BENCHMARK_MAX_PENDING_EVALUATIONS: 'benchmarks.scheduling.maxPendingEvaluations',
     AGENT_INSIGHT_BENCHMARK_MAX_PENDING_EVALUATIONS_PER_USER: 'benchmarks.scheduling.maxPendingEvaluationsPerUser',
-    AGENT_INSIGHT_BENCHMARK_EVAL_MAX_CONCURRENCY_PER_USER: 'benchmarks.scheduling.maxEvaluationConcurrencyPerUser',
   },
-  evaluator: {
-    EVALUATOR_MAX_CONCURRENCY: 'maxConcurrency',
-  },
-  executor: {},
+  executor: { SWE_BENCH_GIT_SOURCE: 'benchmarks.swe-bench.gitSource' },
 }
 const warned = new Set()
 
@@ -116,14 +172,14 @@ function apply(target, schema, values, filePath, prefix = '') {
           for (const [runtimeKey, runtime] of Object.entries(value)) {
             target[key][runtimeKey] = { defaults: { ...target[key][runtimeKey]?.defaults, ...structuredClone(runtime.defaults || {}) } }
           }
-        } else if (field === 'execution' || field === 'mirrors.datasets') {
+        } else if (field === 'execution') {
           const merge = (base, next) => Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(next)])].map(key => [key,
             next[key] === undefined ? base[key]
               : base[key] && next[key] && typeof base[key] === 'object' && typeof next[key] === 'object' && !Array.isArray(base[key]) && !Array.isArray(next[key])
                 ? merge(base[key], next[key]) : structuredClone(next[key]),
           ]))
           target[key] = merge(target[key], value)
-        } else target[key] = structuredClone(value)
+        } else target[key] = rule.normalize ? rule.normalize(value, filePath) : structuredClone(value)
       } catch (error) {
         throw new Error(`${filePath}: ${field} ${error.message}`)
       }
@@ -153,9 +209,13 @@ function loadProjectConfig(scope, options = {}) {
     apply(config, schemas[scope], values === undefined ? {} : values, filePath)
   }
   if (scope === 'executor') {
+    const images = config.benchmarks['swe-bench'].images
+    if (images.source === 'epoch' && (!images.allowNonOfficial || images.arch === 'x86_64')) {
+      throw new Error('config/benchmark/executor.yaml: benchmarks.swe-bench.images.source=epoch 需要允许非官方镜像且使用 ARM64')
+    }
     config.execution = require('./execution.cjs').normalizeExecutionConfig(config.execution)
   }
   return config
 }
 
-module.exports = { loadProjectConfig, warnLegacy, packageEnvironment }
+module.exports = { loadProjectConfig, warnLegacy, legacySettings, packageEnvironment }

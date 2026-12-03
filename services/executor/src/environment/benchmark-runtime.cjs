@@ -12,8 +12,8 @@ const installedBootstrap = path.resolve(__dirname, '../../lib/fi-python-runtime.
 const { resolveBootstrapPython } = require(existsSync(installedBootstrap)
   ? installedBootstrap : path.resolve(__dirname, '../../../../scripts/lib/fi-python-runtime.cjs'))
 
-function runtimeBootstrap() {
-  if (!process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME || !['darwin', 'linux'].includes(process.platform)) return null
+function runtimeBootstrap(root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME) {
+  if (!root || !['darwin', 'linux'].includes(process.platform)) return null
   const uv = spawnSync('uv', ['--version'], { stdio: 'ignore', timeout: 3000 }).status === 0
   if (uv) return { uv }
   const python = resolveBootstrapPython({
@@ -41,16 +41,14 @@ async function checkRuntime(entry, signal) {
   return null
 }
 
-async function benchmarkRuntime(signal) {
-  const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
+async function benchmarkRuntime(signal, root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME) {
   return root ? checkRuntime(path.join(root, 'bin', 'harbor'), signal) : null
 }
 
-async function installBenchmarkRuntime(signal) {
-  const existing = await benchmarkRuntime(signal)
+async function installBenchmarkRuntime(signal, root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME) {
+  const existing = await benchmarkRuntime(signal, root)
   if (existing) return existing
-  const root = process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME
-  const bootstrap = runtimeBootstrap()
+  const bootstrap = runtimeBootstrap(root)
   if (!bootstrap) throw Object.assign(new Error('请在执行机安装 Python 3.12 或以上版本，或安装 uv，再次点击“下一步”。'), { code: 'ENVIRONMENT_BENCHMARK_BOOTSTRAP_UNAVAILABLE' })
   const destination = path.join(root, 'bin', 'harbor')
   let staging

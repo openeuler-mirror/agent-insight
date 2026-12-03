@@ -1,3 +1,5 @@
+import {withCoreControlRequest} from '@/lib/storage-core/control-context';
+import {bootstrapCoreControlUser} from '@/lib/storage-core/control-auth';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -85,29 +87,13 @@ export async function syncLocalUserExternalAccount(
 }
 
 export async function findOrCreateLocalUser(username: string, rawExternalAccount?: string) {
-  const externalAccount = String(rawExternalAccount || '').trim();
-  let user = await db.findUserByUsername(username);
-
-  if (!user) {
-    const apiKey = 'wi_' + crypto.randomBytes(24).toString('hex');
-    try {
-      user = await db.createUser({
-        username,
-        apiKey,
-        ...(externalAccount ? { externalAccount } : {}),
-      });
-    } catch (error: any) {
-      if (!isDuplicateUsernameError(error)) throw error;
-      user = await db.findUserByUsername(username);
-      if (!user) throw error;
-    }
+  {
+    const user=await bootstrapCoreControlUser(username,rawExternalAccount);
+    return withCoreControlRequest(new Request('http://localhost/internal/local-user',{headers:{authorization:'Bearer '+user.apiKey}}),async()=>{
+      const synced=await syncLocalUserExternalAccount(user,rawExternalAccount);
+      return synced;
+    });
   }
-
-  if (!user) throw new Error('Failed to retrieve or create user');
-  if (user.disabledAt) throw new Error('Local user is disabled');
-  user = await syncLocalUserExternalAccount(user, externalAccount);
-
-  return user;
 }
 
 export async function authenticateOrRegisterLocalUser(
@@ -115,6 +101,20 @@ export async function authenticateOrRegisterLocalUser(
   apiKey: string | null,
   store: LocalUserStore = db,
 ) {
+  if (store === db) {
+    if (apiKey) {
+      const identity = await db.findUserByApiKey(apiKey);
+      if (!identity || identity.username !== username) throw new LocalUserAuthenticationError();
+      return identity;
+    }
+    const {createWebAccount} = await import('@/lib/storage-core/web-accounts');
+    try {
+      return await createWebAccount('organization', username);
+    } catch (error) {
+      if ((error as {status?: number}).status === 409) throw new LocalUserAuthenticationError();
+      throw error;
+    }
+  }
   let user = await store.findUserByUsername(username);
 
   if (user) {

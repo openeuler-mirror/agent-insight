@@ -180,6 +180,6 @@ summary 必须用一句中文说明最关键的通过或失败原因，不得只
 
 ## 二、延伸阅读
 
-- [Skill 优化](../../how-to/optimization/skills/optimize.md)——优化会话、候选版本与发布下发的完整说明
-- [评估器](../../how-to/evaluation/evaluators.md) / [实验](../../how-to/evaluation/experiments.md)——自建评估器与实验向导的细节
+- [Skill 优化](../how-to/optimization/skills/optimize.md)——优化会话、候选版本与发布下发的完整说明
+- [评估器](../how-to/evaluation/evaluators.md) / [实验](../how-to/evaluation/experiments.md)——自建评估器与实验向导的细节
 - [设计评估实战](./03-design-evaluation.md)——同款实验向导的另一条用法（数据集匹配参考输出）

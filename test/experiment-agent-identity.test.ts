@@ -17,40 +17,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createIsolatedDatabase } from './helpers/isolated-database';
-
-const database = createIsolatedDatabase();
-
 import { GET as listExperimentAgents } from '@/app/api/experiments/agents/route';
 import { GET as listExperimentTraces } from '@/app/api/experiments/traces/route';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import { LLM_DIMENSION } from '@/lib/engine/experiment/variable-dimension';
+import { withCoreExperiments } from '@/lib/storage-core/experiments';
 import { prisma } from '@/lib/storage/prisma';
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
-const RUN_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const TEST_USER = `experiment-xiaoo-${RUN_ID}`;
-const CLIENT_ID = `xiaoo-client-${RUN_ID}`;
-
-test.after(async () => { await prisma.$disconnect(); database.dispose(); });
+function listAgents(core: Awaited<ReturnType<typeof startIsolatedControlCore>>, user: string, framework: string, names: string[]) {
+  const request = new Request(`http://localhost/api/experiments/agents?user=${user}`, {
+    headers: { authorization: `Bearer ${core.tokens[user]}` },
+  });
+  const fetcher: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname !== '/v1/compat/observe/data') return fetch(input, init);
+    assert.equal(url.searchParams.get('workspace_id'), user);
+    assert.equal(url.searchParams.get('ownership'), 'user');
+    return Promise.resolve(Response.json({ value: names.map(agentName => ({ agentName, framework })) }));
+  };
+  return withCoreExperiments(request, () => listExperimentAgents(request), { fetcher });
+}
 
 test('xiaoo display identity keeps the native CLI agent id on executable targets', async (t) => {
-  await ensureTestApiUsers(TEST_USER);
+  const user = 'experiment-xiaoo';
+  const core = await startIsolatedControlCore([user]);
+  t.after(core.dispose);
   assert.equal(canonicalExperimentAgentName('xiaoo', 'defaultagent'), 'xiaoo');
   assert.equal(canonicalExperimentAgentName('opencode', 'build'), 'build');
 
-  const execution = await prisma.execution.create({
+  await core.run(user, () => prisma.reliabilityClient.create({
     data: {
-      taskId: `xiaoo-task-${RUN_ID}`,
-      framework: 'xiaoo',
-      agentName: 'xiaoo',
-      user: TEST_USER,
-    },
-  });
-  await prisma.reliabilityClient.create({
-    data: {
-      clientId: CLIENT_ID,
-      user: TEST_USER,
+      clientId: 'xiaoo-client',
+      user,
       name: 'xiaoo test host',
       hostname: 'xiaoo-host',
       status: 'online',
@@ -67,17 +66,10 @@ test('xiaoo display identity keeps the native CLI agent id on executable targets
         }],
       }),
     },
-  });
+  }));
 
-  t.after(async () => {
-    await prisma.reliabilityClient.deleteMany({ where: { clientId: CLIENT_ID } });
-    await prisma.execution.deleteMany({ where: { id: execution.id } });
-  });
-
-  const response = await listExperimentAgents(
-    testRequest(`http://localhost/api/experiments/agents?user=${encodeURIComponent(TEST_USER)}`, TEST_USER),
-  );
-  assert.equal(response.status, 200);
+  const response = await listAgents(core, user, 'xiaoo', ['xiaoo']);
+  assert.equal(response.status, 200, await response.clone().text());
   const body = await response.json();
   assert.equal(body.agents.some((agent: { name: string }) => agent.name === 'defaultagent'), false);
   const xiaoo = body.agents.find((agent: { name: string }) => agent.name === 'xiaoo');
@@ -91,15 +83,12 @@ test('xiaoo display identity keeps the native CLI agent id on executable targets
   assert.equal(xiaoo.targets[0].supportsGenericTrace, true);
 });
 
-test('JiuwenSwarm uses its native target without adding an adapter alias', async (t) => {
-  const user = `experiment-jiuwen-${RUN_ID}`;
-  await ensureTestApiUsers(user);
-  const clientId = `jiuwen-client-${RUN_ID}`;
-  await prisma.execution.createMany({ data: ['main_agent', 'jiuwenswarm', 'main_agent_react'].map((agentName, index) => ({
-    taskId: `jiuwen-candidate-${RUN_ID}-${index}`, framework: 'jiuwenswarm', agentName, user, model: `jiuwen-model-${RUN_ID}`,
-  })) });
-  await prisma.reliabilityClient.create({ data: {
-    clientId, user, name: 'jiuwen host', hostname: 'jiuwen-host', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(),
+test('an online JiuwenSwarm target hides trace-only collector names from the new experiment selector', async (t) => {
+  const user = 'experiment-jiuwen';
+  const core = await startIsolatedControlCore([user]);
+  t.after(core.dispose);
+  await core.run(user, () => prisma.reliabilityClient.create({ data: {
+    clientId: 'jiuwen-client', user, name: 'jiuwen host', hostname: 'jiuwen-host', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(),
     capabilitiesJson: JSON.stringify({
       actions: ['RUN_EXPERIMENT_CASE'],
       platforms: [
@@ -109,14 +98,10 @@ test('JiuwenSwarm uses its native target without adding an adapter alias', async
       ],
       components: { 'agent-runtime/jiuwenswarm/v1': { ready: true }, 'harbor/v1': { ready: true } },
     }),
-  } });
-  t.after(async () => {
-    await prisma.reliabilityClient.deleteMany({ where: { clientId } });
-    await prisma.execution.deleteMany({ where: { user } });
-  });
+  } }));
 
-  const response = await listExperimentAgents(testRequest(`http://localhost/api/experiments/agents?user=${encodeURIComponent(user)}`, user));
-  assert.equal(response.status, 200);
+  const response = await listAgents(core, user, 'jiuwenswarm', ['main_agent', 'jiuwenswarm', 'main_agent_react']);
+  assert.equal(response.status, 200, await response.clone().text());
   const body = await response.json();
   assert.deepEqual(body.agents.filter((agent: { frameworks: string[] }) => agent.frameworks.includes('jiuwenswarm'))
     .map((agent: { name: string }) => agent.name), ['jiuwenswarm']);
@@ -128,14 +113,28 @@ test('JiuwenSwarm uses its native target without adding an adapter alias', async
     ['jiuwenswarm', 'main_agent'],
   ]);
 
-  await prisma.execution.create({ data: {
-    taskId: `other-candidate-${RUN_ID}`, framework: 'opencode', agentName: 'main_agent', user, model: `jiuwen-model-${RUN_ID}`,
-  } });
-  const traces = await listExperimentTraces(testRequest(
-    `http://localhost/api/experiments/traces?user=${encodeURIComponent(user)}&agent=jiuwenswarm&search=candidate-${RUN_ID}`, user,
-  ));
-  assert.equal(traces.status, 200);
+  const model = 'jiuwen-model';
+  const traceRows = ['candidate-0', 'candidate-1'].map(upload_id => ({
+    upload_id, task_id: upload_id, timestamp: '2026-11-15T12:00:00Z', agentName: 'jiuwenswarm', framework: 'jiuwenswarm', model,
+  }));
+  const fetcher: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname !== '/v1/compat/observe/data') return fetch(input, init);
+    assert.equal(url.searchParams.get('agentName'), 'jiuwenswarm');
+    if (url.searchParams.has('filters')) {
+      assert.deepEqual(JSON.parse(url.searchParams.get('filters')!), [{ column: 'model', operator: '=', value: model }]);
+    } else {
+      assert.equal(url.searchParams.get('query'), 'candidate-');
+    }
+    return Promise.resolve(Response.json({ value: traceRows }));
+  };
+  const traceRequest = new Request(`http://localhost/api/experiments/traces?user=${user}&agent=jiuwenswarm&search=candidate-`, {
+    headers: { authorization: `Bearer ${core.tokens[user]}` },
+  });
+  const traces = await withCoreExperiments(traceRequest, () => listExperimentTraces(traceRequest), { fetcher });
+  assert.equal(traces.status, 200, await traces.clone().text());
   assert.equal((await traces.json()).total, 2);
-  const candidates = await LLM_DIMENSION.queryCandidateTraces('jiuwenswarm', `jiuwen-model-${RUN_ID}`);
+  const candidates = await withCoreExperiments(core.request(user),
+    () => LLM_DIMENSION.queryCandidateTraces('jiuwenswarm', model), { fetcher });
   assert.deepEqual(candidates.map(candidate => candidate.agentName), ['jiuwenswarm', 'jiuwenswarm']);
 });

@@ -26,7 +26,8 @@
               {
                 "group": "平台公共",
                 "pages": [
-                  "zh/tutorial/platform/01-quick-start"
+                  "zh/tutorial/platform/01-quick-start",
+                  "zh/tutorial/platform/02-coding-demo"
                 ]
               },
               {
@@ -80,6 +81,7 @@
                   "zh/how-to/platform/deploy-docker",
                   "zh/how-to/platform/upgrade-and-rollback",
                   "zh/how-to/platform/backup-and-restore",
+                  "zh/how-to/platform/coding-demo",
                   "zh/how-to/platform/conventions-and-extension",
                   "zh/how-to/platform/deploy-shared-account",
                   "zh/how-to/platform/docker-testing",
@@ -167,6 +169,7 @@
               {
                 "group": "平台公共",
                 "pages": [
+                  "zh/reference/platform/coding-demo-api",
                   "zh/reference/platform/http-api",
                   "zh/reference/platform/model-connection-test",
                   "zh/reference/platform/configuration",
@@ -221,6 +224,7 @@
                 "group": "平台公共",
                 "pages": [
                   "zh/explanation/platform/architecture",
+                  "zh/explanation/platform/coding-demo",
                   "zh/explanation/platform/core-concepts",
                   "zh/explanation/platform/data-control-flow",
                   "zh/explanation/platform/developer-index",

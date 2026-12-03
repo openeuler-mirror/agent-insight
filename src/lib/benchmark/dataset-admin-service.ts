@@ -31,6 +31,7 @@ import type { Prisma } from '@prisma/client'
 import type { MetricDefinitions } from './metric-presentation'
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from './dataset-ownership'
 import { verifiedDatasetKey } from './verified-dataset'
+import { benchmarkCoreContext, usesCoreBenchmark } from './core-store'
 import { buildBenchmarkDatasetFields, importBenchmarkDataset } from './dataset-service'
 
 function resolveSourcePath(sourcePath: string): string {
@@ -44,6 +45,7 @@ function resolveSourcePath(sourcePath: string): string {
 export async function installBenchmarkDataset(input: {
   sourcePath: string
   hub?: string
+  platformPreset?: boolean
   createOnly?: boolean
   name?: string
   description?: string
@@ -74,7 +76,7 @@ export async function installBenchmarkDataset(input: {
   const sourceSha256 = `sha256:${digest}`
   const benchmarkKey = verifiedDatasetKey(cases, input.hub)
   const imported = await importBenchmarkDataset({
-    user: SYSTEM_BENCHMARK_DATASET_OWNER,
+    user: !input.platformPreset && usesCoreBenchmark() ? benchmarkCoreContext().actor.username : SYSTEM_BENCHMARK_DATASET_OWNER,
     name: input.name || path.basename(sourcePath), description: input.description,
     cases: cases.map(row => ({ ...row, datasetVersion })),
     source: {
@@ -82,7 +84,8 @@ export async function installBenchmarkDataset(input: {
       datasetVersion, sha256: sourceSha256, ...(benchmarkKey ? { benchmarkKey } : {}),
     },
     createOnly: input.createOnly,
-  })
+    shareWorkspace: !input.platformPreset && usesCoreBenchmark() && benchmarkCoreContext().actor.username === SYSTEM_BENCHMARK_DATASET_OWNER,
+  }, input.platformPreset ? 'platform-preset' : undefined)
   return { ...imported, datasetVersion, sourceSha256 }
 }
 

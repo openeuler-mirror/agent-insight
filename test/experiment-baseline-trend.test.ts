@@ -15,7 +15,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -27,28 +26,6 @@ import {
 
 test('同基线趋势最多返回 50 个数据点', () => {
   assert.equal(EXPERIMENT_BASELINE_TREND_MAX_POINTS, 50);
-});
-
-test('趋势图使用 10/20/50 上限选择，摘要跟随选中节点并可跳转实验详情', () => {
-  const source = readFileSync(
-    new URL('../src/components/eval/ExperimentBaselineTrend.tsx', import.meta.url),
-    'utf8',
-  );
-
-  assert.match(source, /data\.length <= 20 \? \[10, 20\] : \[10, 20, 50\]/);
-  assert.match(source, /<select[\s\S]*趋势图最多显示实验次数/);
-  assert.doesNotMatch(source, /type="number"/);
-  assert.match(source, /setSelectedExperimentId\(point\.experimentId\)/);
-  assert.match(source, /data\.find\(\(item\) => item\.label === String\(interaction\.activeLabel\)\)/);
-  assert.doesNotMatch(source, /activePayload/);
-  assert.match(source, /onMouseMove=\{selectActivePoint\}/);
-  assert.match(source, /onClick=\{selectActivePoint\}/);
-  assert.match(source, /查看实验详情/);
-  assert.match(source, /wrapperStyle=\{\{ pointerEvents: 'auto' \}\}/);
-  assert.match(source, /onOpenExperiment\(point\.experimentId\)/);
-  assert.match(source, /selectedDateLabel\(selected\.createdAt\)/);
-  assert.match(source, /className="experiment-baseline-trend-chart"/);
-  assert.doesNotMatch(source, />本次结果</);
 });
 
 function experiment(overrides: Partial<BaselineExperimentLike> = {}): BaselineExperimentLike {

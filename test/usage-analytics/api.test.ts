@@ -17,43 +17,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { prismaRaw } from '@/lib/storage/prisma';
 import { UsageQueue, __setUsageQueueForTest } from '@/lib/usage-analytics/queue';
 import { InMemoryUsageStorage } from '@/lib/usage-analytics/storage';
+import { startIsolatedControlCore } from '../helpers/isolated-control-core';
 
 const ADMIN = 'ut-usage-admin';
 const NORMAL = 'ut-usage-normal';
-const ADMIN_KEY = 'ut-usage-admin-key';
-const NORMAL_KEY = 'ut-usage-normal-key';
-
-async function ensureUsers() {
-    for (const [username, apiKey] of [[ADMIN, ADMIN_KEY], [NORMAL, NORMAL_KEY]]) {
-        await prismaRaw.user.upsert({
-            where: { username },
-            create: { username, apiKey },
-            update: { apiKey },
-        });
-    }
-}
-
-async function cleanupUsers() {
-    await prismaRaw.user.deleteMany({ where: { username: { in: [ADMIN, NORMAL] } } });
-}
+let ADMIN_KEY: string;
+let NORMAL_KEY: string;
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
 
 function req(url: string, apiKey?: string, init?: RequestInit) {
     const headers = new Headers(init?.headers);
-    if (apiKey) headers.set('x-witty-api-key', apiKey);
+    if (apiKey) headers.set('authorization', `Bearer ${apiKey}`);
     return new Request(url, { ...init, headers });
 }
 
 test.before(async () => {
-    await ensureUsers();
+    const workspace = 'usage-test';
+    core = await startIsolatedControlCore([
+        { username: ADMIN, principal: ADMIN, workspace, role: 'owner' },
+        { username: NORMAL, principal: NORMAL, workspace, role: 'member' },
+    ]);
+    ADMIN_KEY = core.tokens[ADMIN];
+    NORMAL_KEY = core.tokens[NORMAL];
     process.env.AGENT_INSIGHT_USAGE_ENABLED = '1';
     process.env.AGENT_INSIGHT_ADMIN_USERS = ADMIN;
 });
 
 test.after(async () => {
-    await cleanupUsers();
+    await core?.dispose();
     delete process.env.AGENT_INSIGHT_USAGE_ENABLED;
     delete process.env.AGENT_INSIGHT_ADMIN_USERS;
     __setUsageQueueForTest(null);
@@ -107,18 +100,19 @@ test('featureKey 只接受注册表值', async () => {
     assert.equal((await ok.json()).featureKey, 'trace');
 });
 
-test('AC-002 未配置管理员时 access 返回 isAdmin=false', async () => {
+test('管理员环境变量不能授予普通成员工作区统计权限', async () => {
     const saved = process.env.AGENT_INSIGHT_ADMIN_USERS;
-    delete process.env.AGENT_INSIGHT_ADMIN_USERS;
+    process.env.AGENT_INSIGHT_ADMIN_USERS = NORMAL;
     try {
         const { GET } = await import('@/app/api/admin/usage/access/route');
-        const res = await GET(req('http://x/api/admin/usage/access', ADMIN_KEY));
+        const res = await GET(req('http://x/api/admin/usage/access', NORMAL_KEY));
         const body = await res.json();
         assert.equal(body.enabled, true);
         assert.equal(body.isAdmin, false, 'fail-closed');
+        assert.equal((await (await GET(req('http://x/api/admin/usage/access', ADMIN_KEY))).json()).isAdmin, true);
 
         const { GET: SUM } = await import('@/app/api/admin/usage/summary/route');
-        assert.equal((await SUM(req('http://x/api/admin/usage/summary?range=7', ADMIN_KEY))).status, 403);
+        assert.equal((await SUM(req('http://x/api/admin/usage/summary?range=7', NORMAL_KEY))).status, 403);
     } finally {
         process.env.AGENT_INSIGHT_ADMIN_USERS = saved;
     }

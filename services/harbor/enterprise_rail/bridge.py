@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 from secrets import token_urlsafe
-from threading import Condition
+from threading import Condition, Thread
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -202,11 +202,18 @@ def main():
     parser.add_argument("--credentials", type=Path, required=True)
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18934)
+    parser.add_argument("--worker-listen")
     args = parser.parse_args()
     credentials = private_json(args.credentials)
     with ThreadingHTTPServer((args.listen, args.port), Handler) as server:
         server.relay = Relay(args.state, credentials["clientToken"], credentials["railToken"])
-        server.serve_forever()
+        if args.worker_listen:
+            with ThreadingHTTPServer((args.worker_listen, args.port), Handler) as worker:
+                worker.relay = server.relay
+                Thread(target=worker.serve_forever, daemon=True).start()
+                server.serve_forever()
+        else:
+            server.serve_forever()
 
 
 if __name__ == "__main__":

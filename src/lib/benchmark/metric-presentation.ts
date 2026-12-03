@@ -65,6 +65,6 @@ export function presentHarborMetrics(
     else text = benchmarkPresentationText(typeof raw === 'number' ? raw * (d?.scale ?? 1) : raw, {
       format: d?.format === 'percentage' ? 'percentage' : 'plain', unit: d?.unit, precision: d?.precision,
     })
-    return { key, label: d?.label || key, text, raw: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '—' }
+    return { key, label: d?.label || (key === 'reward' ? '评测值' : key), text, raw: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '—' }
   })
 }

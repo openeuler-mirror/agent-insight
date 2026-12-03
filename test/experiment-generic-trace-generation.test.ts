@@ -36,11 +36,17 @@ const {
 const { GET: getExperiment } = require('@/app/api/experiments/[id]/route') as typeof import('@/app/api/experiments/[id]/route');
 const { prisma } = require('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma');
 import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
+import { withCoreControlRequest } from '@/lib/storage-core/control-context';
 test.after(async () => { await prisma.$disconnect(); database.dispose(); });
 
 const TEST_USER = `generic-trace-${Date.now()}`;
 const CLIENT_ID = `generic-client-${Date.now()}`;
-test.before(async () => { await ensureTestApiUsers(TEST_USER); });
+const AVAILABLE_USER = `availability-${process.pid}`;
+test.before(async () => { await ensureTestApiUsers(TEST_USER, AVAILABLE_USER, AVAILABLE_USER + '-other'); });
+
+function runAs<T>(user: string, action: () => Promise<T>) {
+  return withCoreControlRequest(testRequest('http://localhost/internal/trace-test', user), action);
+}
 
 test('generic trace generation collects every unbound case with a user input', async (t) => {
   t.after(async () => {
@@ -70,10 +76,10 @@ test('generic trace generation collects every unbound case with a user input', a
   ]);
 });
 
-test('generic trace generation only accepts an online command-capable selected client', async (t) => {
-  t.after(async () => {
+test('generic trace generation only accepts an online command-capable selected client', async (t) => runAs(TEST_USER, async () => {
+  t.after(() => runAs(TEST_USER, async () => {
     await prisma.reliabilityClient.deleteMany({ where: { clientId: CLIENT_ID } });
-  });
+  }));
   const capabilities = {
     platforms: [{
       id: 'opencode',
@@ -128,7 +134,7 @@ test('generic trace generation only accepts an online command-capable selected c
     }),
     (error: Error & { code?: string }) => error.code === 'execution_target_unavailable',
   );
-});
+}));
 
 test('generic trace binding consumes the client Trace ID and never normalizes user input', () => {
   assert.equal(
@@ -527,9 +533,9 @@ test('Skill 执行成功后独立等待入库，超时保留 Trace ID 且不再�
 });
 
 
-test('Trace availability explains account binding, offline state, empty catalogs and unsupported runtimes', async () => {
+test('Trace availability explains account binding, offline state, empty catalogs and unsupported runtimes', async () => runAs(AVAILABLE_USER, async () => {
   const { listClientTraceGenerationAvailability } = require('@/lib/engine/experiment/execution-targets');
-  const user = `availability-${Date.now()}`;
+  const user = AVAILABLE_USER;
   const clientId = `availability-client-${Date.now()}`;
   assert.equal((await listClientTraceGenerationAvailability(user)).diagnostics[0].code, 'NO_BOUND_CLIENT');
   try {
@@ -544,8 +550,8 @@ test('Trace availability explains account binding, offline state, empty catalogs
     availability = await listClientTraceGenerationAvailability(user);
     assert.equal(availability.targets.length, 0);
     assert.equal(availability.diagnostics[0].message, 'v2 Agent discovery failed');
-    assert.equal((await listClientTraceGenerationAvailability(user + '-other')).diagnostics[0].code, 'NO_BOUND_CLIENT');
+    assert.equal((await runAs(user + '-other', () => listClientTraceGenerationAvailability(user + '-other'))).diagnostics[0].code, 'NO_BOUND_CLIENT');
     await prisma.reliabilityClient.update({ where: { clientId }, data: { capabilitiesJson: JSON.stringify(capability) } });
     assert.equal((await listClientTraceGenerationAvailability(user)).targets[0].agent, 'build');
   } finally { await prisma.reliabilityClient.deleteMany({ where: { clientId } }); }
-});
+}));

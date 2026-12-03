@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { loadAgentInsightEnv } from '../../src/lib/env'
+import { loadPresetEnvironment } from './preset-environment'
 
 type CliOptions = {
   sourcePath: string
@@ -41,18 +41,11 @@ export function parseInstallDatasetArgs(args: string[]): CliOptions {
 }
 
 async function main(): Promise<void> {
-  loadAgentInsightEnv()
+  loadPresetEnvironment()
   const options = parseInstallDatasetArgs(process.argv.slice(2))
-  const [{ installBenchmarkDataset }, { prisma }] = await Promise.all([
-    import('../../src/lib/benchmark/dataset-admin-service'),
-    import('../../src/lib/storage/prisma'),
-  ])
-  try {
-    const result = await installBenchmarkDataset(options)
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } finally {
-    await prisma.$disconnect()
-  }
+  const { installBenchmarkDataset } = await import('../../src/lib/benchmark/dataset-admin-service')
+  const result = await installBenchmarkDataset({ ...options, platformPreset: true })
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
 }
 
 void main().catch((error) => {

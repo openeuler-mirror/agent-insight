@@ -157,10 +157,7 @@ class JiuwenEnterprise(BaseAgent):
     async def setup(self, environment):
         if self.mcp_servers or self.skills_dir:
             raise ValueError("This Harbor adapter supports the authorized enterprise Agent tools only")
-        self.config = configuration()
-        expected_agent = os.environ.get("INSIGHT_HARBOR_ENTERPRISE_AGENT")
-        if expected_agent and self.config["agentId"] != expected_agent:
-            raise ValueError("所选企业 Agent 与 Benchmark 工具桥的绑定不一致")
+        self.config = configuration(os.environ.get("INSIGHT_HARBOR_ENTERPRISE_AGENT"))
         ready = await self.request("ready", {})
         if ready.get("version") != RELAY_VERSION:
             raise ValueError("Enterprise Harbor relay version is incompatible")

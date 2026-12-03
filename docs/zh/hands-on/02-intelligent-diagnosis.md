@@ -78,6 +78,6 @@
 
 ## 二、延伸阅读
 
-- [智能诊断操作指南](../../how-to/diagnosis/agent-debug/diagnosis.md)——六个区块、故障模式与 Skills 步骤核验的完整说明
-- [将诊断发现用于 Skill 优化](../../how-to/diagnosis/agent-debug/diagnosis.md#将诊断发现用于-skill-优化)——诊断结论转向优化计划的衔接
+- [智能诊断操作指南](../how-to/diagnosis/agent-debug/diagnosis.md)——六个区块、故障模式与 Skills 步骤核验的完整说明
+- [将诊断发现用于 Skill 优化](../how-to/diagnosis/agent-debug/diagnosis.md#将诊断发现用于-skill-优化)——诊断结论转向优化计划的衔接
 

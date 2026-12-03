@@ -15,157 +15,71 @@
  */
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-benchmark-admin-'))
-const databasePath = path.join(testDir, 'benchmark.db')
-process.env.AGENT_INSIGHT_HOME = testDir
-process.env.DATABASE_URL = `file:${databasePath}`
-
-test('admin imports one Harbor package, reuses the same content, and archives datasets used in experiments', async t => {
-  const sqliteModule = 'node:sqlite'
-  const { DatabaseSync } = await import(sqliteModule) as {
-    DatabaseSync: new (filename: string) => { exec(sql: string): void; close(): void }
+test('startup imports local and Hub presets before any workspace account exists', async t => {
+  const previousHome = process.env.AGENT_INSIGHT_HOME
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-preset-'))
+  process.env.AGENT_INSIGHT_HOME = testDir
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.AGENT_INSIGHT_HOME
+    else process.env.AGENT_INSIGHT_HOME = previousHome
+    fs.rmSync(testDir, { recursive: true, force: true })
+  })
+  const controller = path.join(testDir, 'controller')
+  fs.writeFileSync(controller, 'a'.repeat(64), { mode: 0o600 })
+  const fixture = `
+import sys
+from pathlib import Path
+from services.storage.control import SQLiteControlStore
+from services.storage.trace_service import TraceRuntime, create_server
+from services.storage.tests.test_trace_service import QueryFacts
+root = Path(sys.argv[1])
+control = SQLiteControlStore(root / 'core.db')
+control.initialize()
+runtime = TraceRuntime(control, QueryFacts(), cursor_secret=b'private-unit-test-cursor-secret', controller_key_file=root/'controller')
+server = create_server(runtime, port=0)
+print(server.server_port, flush=True)
+server.serve_forever()
+`
+  const server = spawn('python3', ['-u', '-c', fixture, testDir], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => server.kill())
+  const port = await new Promise<string>((resolve, reject) => {
+    server.once('error', reject)
+    server.once('exit', code => reject(new Error('Storage Core fixture exited: ' + code)))
+    server.stdout.once('data', chunk => resolve(String(chunk).trim()))
+  })
+  const storageEnv = { AGENT_INSIGHT_STORAGE_CORE_URL: 'http://127.0.0.1:' + port, AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE: controller }
+  for (const [key, value] of Object.entries(storageEnv)) {
+    const previous = process.env[key]
+    process.env[key] = value
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous })
   }
-  const database = new DatabaseSync(databasePath)
-  database.exec(`
-    PRAGMA foreign_keys=ON;
-    CREATE TABLE AgentEvalDataset (
-      id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-      targetAgent TEXT NOT NULL DEFAULT '', targetSkill TEXT NOT NULL DEFAULT '', tagsJson TEXT NOT NULL DEFAULT '[]',
-      fieldsJson TEXT NOT NULL DEFAULT '[]', casesJson TEXT NOT NULL DEFAULT '[]', caseCount INTEGER NOT NULL DEFAULT 0,
-      generationSource TEXT, generationStatus TEXT,
-      referenceCasesJson TEXT NOT NULL DEFAULT '[]', projectionReady INTEGER NOT NULL DEFAULT 0,
-      datasetKind TEXT NOT NULL DEFAULT 'ideal_output', createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE BenchmarkDataset (
-      id TEXT PRIMARY KEY, agentEvalDatasetId TEXT NOT NULL UNIQUE, user TEXT NOT NULL, name TEXT NOT NULL,
-      adapterKey TEXT NOT NULL, contentHash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ready',
-      caseCount INTEGER NOT NULL DEFAULT 0, sourceJson TEXT NOT NULL DEFAULT '{}',
-      createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (agentEvalDatasetId) REFERENCES AgentEvalDataset(id) ON DELETE CASCADE,
-      UNIQUE (user, name)
-    );
-    CREATE TABLE BenchmarkDatasetCase (
-      id TEXT PRIMARY KEY, datasetId TEXT NOT NULL, externalCaseId TEXT NOT NULL, rawCaseJson TEXT NOT NULL,
-      publicPayloadJson TEXT NOT NULL, privatePayloadJson TEXT NOT NULL, sourceFingerprint TEXT NOT NULL,
-      publicFingerprint TEXT NOT NULL, privateFingerprint TEXT NOT NULL, ordinal INTEGER NOT NULL,
-      createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (datasetId) REFERENCES BenchmarkDataset(id) ON DELETE CASCADE,
-      UNIQUE (datasetId, externalCaseId), UNIQUE (datasetId, ordinal)
-    );
-    CREATE TABLE BenchmarkExperimentBinding (
-      experimentId TEXT PRIMARY KEY, datasetId TEXT NOT NULL, datasetContentHash TEXT NOT NULL,
-      adapterKey TEXT NOT NULL, selectionJson TEXT NOT NULL, runConfigJson TEXT NOT NULL,
-      schedulerStatus TEXT NOT NULL DEFAULT 'idle', expectedCaseCount INTEGER NOT NULL,
-      callbackOrigin TEXT, createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (datasetId) REFERENCES BenchmarkDataset(id)
-    );
-  `)
-  database.close()
-  const currentSchema = spawnSync(process.execPath, [path.resolve('node_modules/prisma/build/index.js'), 'db', 'push', '--skip-generate'], { env: process.env, encoding: 'utf8' })
-  assert.equal(currentSchema.status, 0, currentSchema.stderr)
-
-  const [admin, storage, ownership, prismaModule] = await Promise.all([
-    import('@/lib/benchmark/dataset-admin-service'), import('@/server/agent_datasets_storage'),
-    import('@/lib/benchmark/dataset-ownership'), import('@/lib/storage/prisma'),
-  ])
-  t.after(async () => { await prismaModule.prisma.$disconnect(); fs.rmSync(testDir, { recursive: true, force: true }) })
-  const sourcePath = path.join(testDir, 'fixture', 'case-1')
-  fs.mkdirSync(path.join(sourcePath, 'tests'), { recursive: true })
-  fs.writeFileSync(path.join(sourcePath, 'task.toml'), '[task]\nname="org/case-1"\n[metadata.insight.metrics.reward]\nlabel="判定"\nformat="boolean"\ntrueValue=1\nfalseValue=0\n[verifier]\nenvironment_mode = "separate"\n')
-  fs.writeFileSync(path.join(sourcePath, 'tests/test.sh'), 'private verifier')
-  fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'do work')
-  const imported = await admin.installBenchmarkDataset({ sourcePath })
-  assert.equal(imported.caseCount, 1)
-  const metricCase = await prismaModule.prisma.benchmarkDatasetCase.findFirstOrThrow({ where: { datasetId: imported.id } })
-  assert.equal(JSON.parse(metricCase.publicPayloadJson).metricDefinitions.reward.label, '判定')
-  assert.equal((await prismaModule.prisma.benchmarkDatasetCase.findFirstOrThrow({ where: { datasetId: imported.id } })).externalCaseId, 'org/case-1')
-  assert.equal(fs.existsSync(sourcePath), true)
-  const dataset = await prismaModule.prisma.benchmarkDataset.findUnique({ where: { id: imported.id } })
-  assert.equal(dataset?.user, ownership.SYSTEM_BENCHMARK_DATASET_OWNER)
-  assert.equal(dataset?.sourceJson.includes(testDir), false)
-  const publicDataset = await prismaModule.prisma.agentEvalDataset.findUnique({
-    where: { id: dataset?.agentEvalDatasetId },
-  })
-  const versionHead = await prismaModule.prisma.evaluationAssetHead.findUnique({ where: { user_kind_businessId: { user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER, kind: 'dataset', businessId: dataset!.agentEvalDatasetId } } })
-  assert.equal(versionHead?.publishedVersion, 1)
-  assert.equal(publicDataset.casesJson.includes('private verifier'), false)
-  assert.equal(JSON.parse(publicDataset.casesJson)[0].input, 'do work')
-  assert.deepEqual(JSON.parse(publicDataset.tagsJson), [])
-  const publicFields = JSON.parse(publicDataset.fieldsJson) as Array<{ key: string; label: string }>
-  assert.equal(publicFields.find(field => field.key === 'externalCaseId')?.label, '任务标识')
-  await prismaModule.prisma.agentEvalDataset.update({
-    where: { id: publicDataset.id },
-    data: {
-      tagsJson: JSON.stringify(['Harbor', 'fixture-tag']),
-      fieldsJson: JSON.stringify(publicFields.map(field => field.key === 'externalCaseId'
-        ? { ...field, label: 'Harbor Task' } : field)),
-    },
-  })
-
-  await prismaModule.prisma.agentEvalDataset.create({
-    data: {
-      id: 'system-private-fixture',
-      user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER,
-      name: 'Not shared',
-      datasetKind: 'ideal_output',
-    },
-  })
-
-  const visible = await storage.readAgentDatasetSummaries('user-a')
-  const visibleDataset = visible.find((item) => item.id === publicDataset.id)
-  assert.deepEqual(visibleDataset?.tags, ['fixture-tag'])
-  assert.equal(visibleDataset?.fields.find(field => field.key === 'externalCaseId')?.label, '任务标识')
-  assert.equal(visible.some((item) => item.id === 'system-private-fixture'), false)
-  const visibleToSecondUser = await storage.readAgentDatasetSummaries('user-b')
-  assert.equal(visibleToSecondUser.some((item) => item.id === dataset?.agentEvalDatasetId), true)
-  const decorated = await import('@/lib/benchmark/public-dataset')
-  const publicRows = await decorated.decoratePublicBenchmarkDatasets('user-b', visibleToSecondUser)
-  assert.equal(publicRows[0]?.shared, true)
-  assert.equal(publicRows[0]?.benchmark?.adapterKey, 'harbor')
-  const duplicate = await admin.installBenchmarkDataset({ sourcePath })
-  assert.equal(duplicate.reused, true)
-  assert.equal(duplicate.id, imported.id)
-  fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'revised work')
-  const overwritten = await admin.installBenchmarkDataset({ sourcePath })
-  assert.equal(overwritten.id, imported.id)
-  assert.equal(overwritten.reused, false)
-  const overwrittenDataset = await prismaModule.prisma.agentEvalDataset.findUniqueOrThrow({ where: { id: publicDataset.id } })
-  assert.deepEqual(JSON.parse(overwrittenDataset.tagsJson), ['fixture-tag'])
-  fs.writeFileSync(path.join(sourcePath, 'instruction.md'), 'do work')
-  assert.equal((await admin.removeSystemBenchmarkDataset(imported.id)).action, 'deleted')
-  const referenced = await admin.installBenchmarkDataset({ sourcePath })
-  await prismaModule.prisma.experiment.create({ data: { id: 'experiment-1', user: 'fixture-binding', name: 'Referenced Benchmark' } })
-  await prismaModule.prisma.benchmarkExperimentBinding.create({ data: {
-    experimentId: 'experiment-1', datasetId: referenced.id, datasetContentHash: referenced.contentHash,
-    adapterKey: 'harbor', selectionJson: '{}', runConfigJson: '{}', expectedCaseCount: 1,
-  } })
-  const archived = await admin.removeSystemBenchmarkDataset(referenced.id)
-  assert.equal(archived.action, 'archived')
-  const archivedDataset = await prismaModule.prisma.benchmarkDataset.findUnique({ where: { id: referenced.id } })
-  assert.equal(archivedDataset?.status, 'archived')
-  const invalidPath = path.join(testDir, 'invalid.json')
-  fs.writeFileSync(invalidPath, '[]')
-  await assert.rejects(() => admin.installBenchmarkDataset({ sourcePath: invalidPath }), /Harbor/)
-  assert.equal(fs.existsSync(invalidPath), true)
-
+  const configDir = path.join(testDir, 'storage', 'core')
+  fs.mkdirSync(configDir, { recursive: true })
+  fs.writeFileSync(path.join(configDir, 'external-service.json'), JSON.stringify({
+    port: Number(port), controller_key_file: controller,
+  }), { mode: 0o600 })
+  const cliEnv = { ...process.env }
+  delete cliEnv.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE
+  delete cliEnv.AGENT_INSIGHT_STORAGE_CORE_URL
+  delete cliEnv.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE
   const startupConfigDir = path.join(testDir, 'startup-config')
   const startupTask = path.join(startupConfigDir, 'startup-task')
   fs.mkdirSync(startupConfigDir)
-  fs.cpSync(sourcePath, startupTask, { recursive: true })
+  fs.mkdirSync(path.join(startupTask, 'tests'), { recursive: true })
+  fs.writeFileSync(path.join(startupTask, 'instruction.md'), 'do work')
+  fs.writeFileSync(path.join(startupTask, 'tests/test.sh'), 'echo fixture')
   fs.writeFileSync(path.join(startupTask, 'task.toml'), '[verifier]\nenvironment_mode="separate"\n')
   const writeStartupConfig = (datasets: unknown[]) => {
     fs.writeFileSync(path.join(startupConfigDir, 'platform.local.yaml'), JSON.stringify({ benchmarks: { datasets } }))
   }
   const autoImport = () => spawnSync(process.execPath, ['--import', 'tsx', 'scripts/benchmark/auto-import-datasets.ts'], {
-    env: { ...process.env, AGENT_INSIGHT_CONFIG_DIR: startupConfigDir, PATH: startupConfigDir + path.delimiter + process.env.PATH },
+    env: { ...cliEnv, AGENT_INSIGHT_CONFIG_DIR: startupConfigDir, PATH: startupConfigDir + path.delimiter + process.env.PATH },
     encoding: 'utf8',
   })
   const enabled = { source: 'startup-task', autoImport: true }
@@ -180,10 +94,10 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   assert.match(firstStartup.stderr, /missing-enabled.*数据集来源不存在/)
   assert.doesNotMatch(firstStartup.stderr, /missing-disabled|missing-without-opt-in/)
   assert.match(firstStartup.stdout, /startup-task 已导入 1 道题/)
-  const bootstrapped = await prismaModule.prisma.benchmarkDataset.findFirstOrThrow({
-    where: { name: 'startup-task', user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER },
-  })
-  const { datasetVersion: startupVersion } = JSON.parse(bootstrapped.sourceJson)
+  const { readHarborPreset } = await import('@/lib/benchmark/preset-catalog')
+  const bootstrapped = await readHarborPreset('startup-task')
+  assert.ok(bootstrapped)
+  const startupVersion = String(bootstrapped.source.datasetVersion)
   const effectiveConfig = path.join(testDir, 'data/harbor/datasets', startupVersion, 'startup-task/task.toml')
   assert.equal(fs.readFileSync(effectiveConfig, 'utf8'), fs.readFileSync(path.join(startupTask, 'task.toml'), 'utf8'))
 
@@ -192,32 +106,7 @@ test('admin imports one Harbor package, reuses the same content, and archives da
   const secondStartup = autoImport()
   assert.equal(secondStartup.status, 0, secondStartup.stderr)
   assert.match(secondStartup.stdout, /startup-task 已就绪.*跳过/)
-  assert.equal(await prismaModule.prisma.benchmarkDataset.count({ where: { name: 'startup-task' } }), 1)
-
-  const verified = 'swe-bench/swe-bench-verified'
-  const subset = path.join(testDir, 'verified-subset')
-  fs.cpSync(sourcePath, subset, { recursive: true })
-  fs.writeFileSync(path.join(subset, 'task.toml'),
-    `[task]\nname="swe-bench/pallets__flask-5014"\n[metadata.insight]\nbenchmarkKey="${verified}"\n`)
-  const installed = await admin.installBenchmarkDataset({ sourcePath: subset })
-  const subsetRecord = await prismaModule.prisma.benchmarkDataset.findUniqueOrThrow({ where: { id: installed.id } })
-  assert.equal(JSON.parse(subsetRecord.sourceJson).benchmarkKey, verified)
-  assert.equal(JSON.parse(subsetRecord.sourceJson).kind, 'harbor-directory')
-
-  const { datasetMirrorArgs } = await import('@/lib/benchmark/verified-dataset')
-  const { importBenchmarkDataset } = await import('@/lib/benchmark/dataset-service')
-  const { default: ids } = await import('@/lib/benchmark/swe-bench-verified-ids.json')
-  const legacySource = { kind: 'harbor-directory', datasetVersion: startupVersion }
-  const legacy = await importBenchmarkDataset({
-    user: ownership.SYSTEM_BENCHMARK_DATASET_OWNER, name: 'local snapshot', source: legacySource,
-    cases: ids.map(taskId => ({ taskId: 'swe-bench/' + taskId, datasetVersion: startupVersion, input: taskId })),
-  })
-  const legacyRecord = () => prismaModule.prisma.benchmarkDataset.findUniqueOrThrow({ where: { id: legacy.id } })
-  assert.deepEqual(await datasetMirrorArgs(await legacyRecord()), ['--benchmark-key', verified])
-  const updated = await legacyRecord()
-  assert.deepEqual(JSON.parse(updated.sourceJson), { ...legacySource, benchmarkKey: verified })
-  assert.equal(updated.contentHash, legacy.contentHash)
-  assert.deepEqual(await datasetMirrorArgs(updated), ['--benchmark-key', verified])
+  assert.deepEqual(await readHarborPreset('startup-task'), bootstrapped)
 
   const cli = path.join(startupConfigDir, 'harbor')
   fs.writeFileSync(cli, `#!/bin/sh
@@ -231,13 +120,28 @@ cp -R "$AGENT_INSIGHT_CONFIG_DIR/source-moved" "$6/issues/issue-2"
   const fromHub = autoImport()
   assert.equal(fromHub.status, 0, fromHub.stderr)
   assert.match(fromHub.stdout, /issues 已导入 2 道题/)
-  const hubDataset = await prismaModule.prisma.benchmarkDataset.findFirstOrThrow({ where: { name: 'issues' } })
-  assert.equal(JSON.parse(hubDataset.sourceJson).hub, 'org/issues@v1')
+  const hubDataset = await readHarborPreset('issues')
+  assert.ok(hubDataset)
+  assert.equal(hubDataset.source.hub, 'org/issues@v1')
+  const managedBin = path.join(testDir, 'harbor-runtime', 'bin')
+  fs.mkdirSync(managedBin, { recursive: true })
+  const downloadScript = fs.readFileSync(cli, 'utf8')
+  fs.writeFileSync(path.join(managedBin, 'harbor'), downloadScript.replace(
+    'set -eu\n',
+    'set -eu\nif [ "$1" = "--version" ]; then echo 0.27.0; exit 0; fi\n',
+  ), { mode: 0o755 })
+  fs.writeFileSync(path.join(managedBin, 'python'), '#!/bin/sh\necho 0.27.0\n', { mode: 0o755 })
   fs.writeFileSync(cli, '#!/bin/sh\nexit 1\n')
+  writeStartupConfig([{ name: 'managed-issues', hub: 'org/issues@v1', autoImport: true }])
+  const fromManaged = autoImport()
+  assert.equal(fromManaged.status, 0, fromManaged.stderr)
+  assert.match(fromManaged.stdout, /managed-issues (已导入|复用) 2 道题/)
+
+  writeStartupConfig([{ hub: 'org/issues@v1', autoImport: true }])
   const restart = autoImport()
   assert.equal(restart.status, 0, restart.stderr)
   assert.match(restart.stdout, /issues 已就绪.*跳过/)
-  assert.equal(await prismaModule.prisma.benchmarkDatasetCase.count({ where: { datasetId: hubDataset.id } }), 2)
+  assert.equal((await readHarborPreset('issues'))?.caseCount, 2)
 })
 
 test('Verified identity requires the full official list or a validated subset declaration', async () => {

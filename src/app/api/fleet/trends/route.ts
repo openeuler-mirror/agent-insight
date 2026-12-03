@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
+import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
+
+
 // 舰队监控大盘 · 系统趋势 + 健康总览 KPI 聚合端点。
 //
 // 口径依据《视图数据计算口径说明》，共享逻辑见 src/lib/fleet/agg.ts：
@@ -23,6 +27,7 @@
 //  - 环比 = 与「上一个等长窗口」比较。
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/storage/prisma';
+import { demoTraceFilter } from '@/lib/demo/coding/isolation';
 import { resolveTraceReadScope } from '@/lib/auth/admin';
 import {
     normalizeWindow, planOf, bucketStarts, bucketLabel, pct,
@@ -69,9 +74,12 @@ function aggregate(rows: FleetRow[], missing: Set<string>) {
 export async function GET(req: Request) {
     try {
         const url = new URL(req.url);
-        const { username, user } = await resolveTraceReadScope(req);
+        const analytics = (await readCoreAnalytics(req));
+        const executionReader = analytics ?? prisma.execution;
+        const { username, user } = analytics ? {username: analytics.username, user: undefined} : await resolveTraceReadScope(req);
         if (!username) return NextResponse.json({ error: 'Missing user identity' }, { status: 401 });
-        const userFilter = user ? { user } : {};
+        const userFilter = analytics ? {} : user ? { user } : {};
+        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
 
         const window = normalizeWindow(url.searchParams.get('window'));
         const plan = planOf(window);
@@ -82,8 +90,8 @@ export async function GET(req: Request) {
         const spanMs = plan.count * plan.step;
         const prevFrom = currentFrom - spanMs;
 
-        const rows = (await prisma.execution.findMany({
-            where: { ...userFilter, isSubagent: false, timestamp: { gte: new Date(prevFrom) } },
+        const rows = (await executionReader.findMany({
+            where: { ...userFilter, ...demoFilter, isSubagent: false, timestamp: { gte: new Date(prevFrom) } },
             select: {
                 timestamp: true, latency: true, isAnswerCorrect: true,
                 toolCallCount: true, toolCallErrorCount: true, llmCallCount: true, failures: true,
@@ -169,6 +177,7 @@ export async function GET(req: Request) {
             };
         });
 
+        if (analytics) await analytics.validate();
         return NextResponse.json({
             window,
             granularity: plan.gran,
@@ -180,7 +189,6 @@ export async function GET(req: Request) {
             buckets,
         });
     } catch (error) {
-        console.error('[Fleet Trends Error]', error);
-        return NextResponse.json({ error: 'Failed to load fleet trends' }, { status: 500 });
+        return analyticsFailure(error);
     }
 }

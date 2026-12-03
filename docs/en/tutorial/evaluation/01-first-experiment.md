@@ -16,6 +16,8 @@ An administrator imports the dataset and prepares Docker and the target Agent on
 3. Confirm the automatically bound dataset evaluator and start. The client runs the Agent and the Task verifier in one Harbor Trial.
 4. Open the Case to inspect its result evaluator, score and evidence. Execution progress links to the Trace when available. Retrying the Case invokes the Agent and verifier again.
 
+If the selected client becomes unavailable, wait for it to recover or choose another client and select a model again. Your Case selection is preserved.
+
 ## Prerequisites for the ordinary experiment below
 
 Use an account with access to the Agent and an existing Trace. If the evaluator uses a model, configure and test the default evaluation model under **Settings → Model registration**.
@@ -89,6 +91,8 @@ OpenGauss retains the original workflow. Specialized Skill generation/A/B and FI
 ### Diagnose a Case and review a Skill change
 
 The Case detail shows the task, expected output, actual output, and evaluation results together on one page. Select diagnosis evidence directly on completed evaluation cards. Partially met and unmet results are selected by default, while pending, running, or failed evaluations cannot be selected. The diagnosis action bar appears after all evaluation sections and immediately before the Case comments; it summarizes the selection and links the measured execution Trace automatically.
+
+For a Benchmark Case, open the evaluation result and download the evidence ZIP when available. Follow the execution trace to review the Agent's steps.
 
 The diagnosis action automatically prepares input whenever the selected evaluation results change. **Start diagnosis** remains disabled while the input is being prepared. Task content, outputs, and evaluation evidence stay in the Case sections above instead of being repeated in the action area; a failed preparation can be retried from its error message. Starting again creates a new diagnosis even for identical inputs. Choose an entry in **Diagnosis history** to view a previous result. Changing the selection, adjusting a score, or rerunning an evaluator automatically prepares a fresh input. Each diagnosis retains its original inputs and links back to the Case.
 

@@ -1,3 +1,7 @@
+import {coreExperimentWriteRoute,patchCoreExperimentRoute,deleteCoreExperimentRoute} from '@/lib/storage-core/experiment-routes';
+import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
+import {experimentReadSource,getCoreExperimentContext,withCoreExperimentReadRoute,coreExperimentFailure} from '@/lib/storage-core/experiments';
+import {coreExperimentProjection} from '@/lib/storage-core/experiment-view';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -57,7 +61,7 @@ import {
 } from '@/lib/skill-workbench/item-progress';
 
 import { loadSkillExecutionProgress } from '@/lib/skill-workbench/execution-progress-service';
-import { loadCaseExecutionProgress } from '@/lib/engine/experiment/execution-progress-service';
+import { loadCaseExecutionProgress, type CaseExecutionSnapshot } from '@/lib/engine/experiment/execution-progress-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -101,8 +105,10 @@ function deriveGeneratedTraceStatus(input: {
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
-) {
+): Promise<Response> {
+  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.readView){try{return await withCoreExperimentReadRoute(req,input=>GET(input, {params}));}catch(cause){return coreExperimentFailure(cause);}}
   try {
+    const experimentReads=experimentReadSource(prisma);
     const { id } = await params;
     const url = new URL(req.url);
     const q = url.searchParams;
@@ -114,7 +120,7 @@ export async function GET(
     const locateCaseId = q.get('locateCaseId') || '';
     const wantCaseId = q.get('caseId') || '';
 
-    const experimentMeta = await prisma.experiment.findFirst({
+    const experimentMeta = await experimentReads.experiment.findFirst({
       where: { id, deletedAt: null, user: username },
       select: { id: true, type: true, configSnapshotJson: true, evaluatorConfigsJson: true },
     });
@@ -134,7 +140,7 @@ export async function GET(
     }
 
     // 单组实验：走原聚合路径（响应 shape 不变）
-    const experiment = await prisma.experiment.findFirst({
+    const experiment = await experimentReads.experiment.findFirst({
       where: { id, user: username },
       select: {
         id: true, user: true, name: true, type: true, agentName: true, status: true,
@@ -148,6 +154,9 @@ export async function GET(
     if (!experiment) {
       return NextResponse.json({ error: 'experiment not found' }, { status: 404 });
     }
+    const coreContext = getCoreExperimentContext();
+    const coreProjection = coreContext ? coreExperimentProjection(experiment) : undefined;
+    const executionOwner = coreContext?.actor.username || experiment.user;
 
     let evaluatorIds: string[] = [];
     try {
@@ -186,7 +195,7 @@ export async function GET(
 
     // 聚合口径按全量结果算（轻量选列，不取 points/evidence）。
     // humanScore 必须一起取——聚合走生效分（humanScore ?? score），漏了它人工修正就不生效。
-    const allResults = await prisma.experimentEvalResult.findMany({
+    const allResults = await experimentReads.experimentEvalResult.findMany({
       where: { experimentId: id, case: { deletedAt: null } },
       select: { caseId: true, evaluatorId: true, status: true, score: true, humanScore: true },
     });
@@ -207,7 +216,7 @@ export async function GET(
       const names = conditionFilter ? [conditionFilter] : known
       reliabilityWhere = { reliabilityCondition: { in: byClass ? names.filter(name => byClass.includes(name)) : names } };
     }
-    const allExperimentCases = await prisma.experimentCase.findMany({
+    const allExperimentCases = await experimentReads.experimentCase.findMany({
       where: { experimentId: id, deletedAt: null, ...reliabilityWhere },
       select: { id: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -216,21 +225,26 @@ export async function GET(
     // caseTotal 始终是全部用例数（评估器汇总用）；筛选时分页按 filteredCaseTotal。
     const filteredCaseTotal = allExperimentCaseIds.length;
     const caseTotal = reliabilityWhere.reliabilityCondition
-      ? await prisma.experimentCase.count({ where: { experimentId: id, deletedAt: null } })
+      ? await experimentReads.experimentCase.count({ where: { experimentId: id, deletedAt: null } })
       : filteredCaseTotal;
     const { casePage, locatedCaseId } = locateCasePage(allExperimentCaseIds, casePageRaw, casePageSize, wantCaseId || locateCaseId);
-    const pagedCases = await prisma.experimentCase.findMany({
+    const pagedCases = await experimentReads.experimentCase.findMany({
       where: { experimentId: id, deletedAt: null, ...reliabilityWhere, ...(wantCaseId ? { id: wantCaseId } : {}) },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       ...(wantCaseId ? {} : { skip: (casePage - 1) * casePageSize, take: casePageSize }),
       include: { results: { orderBy: { createdAt: 'asc' } } },
     }) as Array<ExperimentCase & { results: ExperimentEvalResult[] }>;
 
-    const skillExecutionSnapshot = experiment.scope === 'skill-workbench' ? await loadSkillExecutionProgress(id, experiment.user) : null;
+    const skillExecutionSnapshot = experiment.scope === 'skill-workbench' && !coreProjection?.ownerRedacted ? await loadSkillExecutionProgress(id, executionOwner) : null;
     const skillRowProgress = new Map(Object.values(skillExecutionSnapshot?.progress || {}).flatMap(sides => Object.values(sides).flatMap(runs => runs || []))
       .filter(run => run.experimentCaseId).map(run => [run.experimentCaseId!, run]));
-    const caseExecutionProgress = !experiment.scope && experiment.type !== 'llm'
-      ? await loadCaseExecutionProgress(id, experiment.user, pagedCases.map(c => c.id), evaluatorIds, configSnapshot?.traceSource === 'generate')
+    const caseExecutionProgress = coreProjection?.ownerRedacted
+      ? new Map(pagedCases.flatMap(c => {
+          const snapshot = (c as typeof c & { executionSnapshot?: CaseExecutionSnapshot }).executionSnapshot;
+          return snapshot ? [[c.id, {...snapshot, results:c.results}] as const] : [];
+        }))
+      : !experiment.scope && experiment.type !== 'llm'
+      ? await loadCaseExecutionProgress(id, executionOwner, pagedCases.map(c => c.id), evaluatorIds, configSnapshot?.traceSource === 'generate')
       : null;
 
     const benchmarkAttemptByRun = new Map<string, number>();
@@ -273,7 +287,7 @@ export async function GET(
       }>;
     }>();
     if (experiment.scope === 'benchmark' && pagedCases.length) {
-      const runs = await prisma.benchmarkCaseRun.findMany({
+      const runs = await experimentReads.benchmarkCaseRun.findMany({
         where: { experimentId: id, experimentCaseId: { in: pagedCases.map((item) => item.id) } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: {
@@ -320,22 +334,22 @@ export async function GET(
         if (retried.has(run.id)) continue;
         if (!benchmarkRunByCase.has(run.experimentCaseId)) benchmarkRunByCase.set(run.experimentCaseId, run);
       }
-      await reconcileJiuwenRunTraces(experiment.user, runs);
+      if (!coreContext) await reconcileJiuwenRunTraces(experiment.user, runs);
       const traceIds = [...benchmarkRunByCase.values()].map(run => asRecord(parseJsonValue(run.runFactsJson))?.traceId).filter((value): value is string => typeof value === 'string' && Boolean(value));
       if (traceIds.length) {
-        const roots = await prisma.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: { in: traceIds } }, select: { id: true, taskId: true } });
+        const roots = await experimentReads.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: { in: traceIds } }, select: { id: true, taskId: true } });
         for (const root of roots) if (root.taskId) benchmarkExecutionsByTrace.set(root.taskId, [...(benchmarkExecutionsByTrace.get(root.taskId) || []), root]);
-        for (const traceId of traceIds.filter(value => /^[0-9a-f]{32}$/.test(value) && !benchmarkExecutionsByTrace.has(value))) {
+        for (const traceId of coreContext ? [] : traceIds.filter(value => /^[0-9a-f]{32}$/.test(value) && !benchmarkExecutionsByTrace.has(value))) {
           const legacy = await findBenchmarkExecution(experiment.user, traceId);
           if (legacy?.taskId) {
-            const matches = await prisma.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: legacy.taskId }, select: { id: true, taskId: true }, take: 2 });
+            const matches = await experimentReads.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: legacy.taskId }, select: { id: true, taskId: true }, take: 2 });
             if (matches.length === 1) benchmarkExecutionsByTrace.set(traceId, matches);
           }
         }
       }
     }
 
-    const generatedCases = await prisma.experimentCase.findMany({
+    const generatedCases = await experimentReads.experimentCase.findMany({
       where: {
         experimentId: id,
         deletedAt: null,
@@ -390,14 +404,14 @@ export async function GET(
         .filter((value): value is string => Boolean(value)),
     ));
     const [fiRunsRaw, generationCommandsRaw] = await Promise.all([
-      fiRunKeys.length ? prisma.faultInjectionRun.findMany({
+      fiRunKeys.length ? experimentReads.faultInjectionRun.findMany({
         where: {
           ...generatedUserWhere,
           OR: [{ id: { in: fiRunKeys } }, { runId: { in: fiRunKeys } }],
         },
         select: { id: true, runId: true, status: true, sessionTaskId: true, error: true, agent: true, platform: true, updatedAt: true },
       }) : [],
-      commandIds.length ? prisma.reliabilityCommand.findMany({
+      commandIds.length ? experimentReads.reliabilityCommand.findMany({
         where: { ...generatedUserWhere, commandId: { in: commandIds } },
         select: { commandId: true, status: true, errorMessage: true, errorCode: true },
       }) : [],
@@ -433,14 +447,14 @@ export async function GET(
     ));
     const [generatedExecutionsRaw, generatedSessionsRaw] = await Promise.all([
       generatedTaskIds.length
-        ? prisma.execution.findMany({
+        ? experimentReads.execution.findMany({
           where: { ...generatedUserWhere, taskId: { in: generatedTaskIds }, isSubagent: false },
           orderBy: { timestamp: 'desc' },
           select: { id: true, taskId: true, query: true, finalResult: true, agentName: true },
         })
         : [],
       generatedTaskIds.length
-        ? prisma.session.findMany({
+        ? experimentReads.session.findMany({
           where: { ...generatedUserWhere, taskId: { in: generatedTaskIds } },
           select: { taskId: true, interactions: true, endTime: true },
         })
@@ -484,7 +498,14 @@ export async function GET(
       const taskId = item.taskId || run?.sessionTaskId || null;
       const execution = taskId ? generatedExecutionByTask.get(taskId) : undefined;
       const session = taskId ? generatedSessionByTask.get(taskId) : undefined;
-      const usable = Boolean(execution && (run
+      const sourceReadiness = coreProjection?.traceReadiness[item.id];
+      const trustedReadiness = sourceReadiness && sourceReadiness.executionId === item.executionId
+        && sourceReadiness.executionId === execution?.id && sourceReadiness.taskId === taskId ? sourceReadiness : undefined;
+      const actualAgent = trustedReadiness && run ? canonicalExperimentAgentName(run.platform, trustedReadiness.executionAgent || '') : '';
+      const usable = trustedReadiness ? trustedReadiness.hasInteractions && (!run || Boolean(
+        trustedReadiness.hasBusinessResponse && trustedReadiness.hasEndTime && actualAgent && actualAgent !== 'ras-judge'
+        && actualAgent === canonicalExperimentAgentName(run.platform, run.agent),
+      )) : Boolean(execution && (run
         ? isFiBusinessTraceUsable({
             platform: run.platform, agent: run.agent, executionAgent: execution.agentName,
             interactions: session?.interactions, endTime: session?.endTime,
@@ -542,7 +563,7 @@ export async function GET(
     let itemProgress: ReturnType<typeof summarizeWorkbenchItemProgress> | null = null;
     let sideProgress: Partial<Record<'a' | 'b', ReturnType<typeof summarizeWorkbenchItemProgress>>> | null = null;
     if (experiment.scope === 'skill-workbench' && configSnapshot) {
-      const cancellations: Array<{ caseKey: string }> = await prisma.experimentCancellation.findMany({ where: { experimentId: id }, select: { caseKey: true } });
+      const cancellations: Array<{ caseKey: string }> = await experimentReads.experimentCancellation.findMany({ where: { experimentId: id }, select: { caseKey: true } });
       const removedDatasetCases = new Set(cancellations.filter((item) => item.caseKey.startsWith('dataset:')).map((item) => item.caseKey.slice(8)));
       if (Array.isArray(configSnapshot.caseIds)) configSnapshot.caseIds = configSnapshot.caseIds.filter((key) => !removedDatasetCases.has(String(key)));
       const supportsItemProgress = ['trigger', 'use-case', 'skill-ab'].includes(experiment.preset || '');
@@ -562,7 +583,7 @@ export async function GET(
         ? configSnapshot.grayscaleTaskId
         : '';
       if (grayscaleTaskId && evaluatorIds.length) {
-        const grayscaleTask = await prisma.grayscaleTask.findFirst({
+        const grayscaleTask = coreContext || skillExecutionSnapshot ? null : await experimentReads.grayscaleTask.findFirst({
           where: { id: grayscaleTaskId, ...(username ? { user: username } : {}) },
           select: { caseStatesJson: true },
         });
@@ -661,7 +682,7 @@ export async function GET(
     const execFallback = new Map<string, ExecutionFallback>();
     const execFallbackById = new Map<string, ExecutionFallback>();
     if (needExecTaskIds.length || needExecutionIds.length) {
-      const execs = await prisma.execution.findMany({
+      const execs = await experimentReads.execution.findMany({
         where: {
           OR: [
             ...(needExecTaskIds.length ? [{ taskId: { in: needExecTaskIds } }] : []),
@@ -718,7 +739,7 @@ export async function GET(
       })),
     );
     const traceIds = results.map(result => agentEvaluationTraceId(result.evidence)).filter((id): id is string => Boolean(id));
-    const recordedTraces = username && traceIds.length ? await prisma.execution.findMany({
+    const recordedTraces = username && traceIds.length ? await experimentReads.execution.findMany({
       where: { user: username, taskId: { in: traceIds } }, select: { taskId: true },
     }) : [];
     const availableTraces = new Set(recordedTraces.map((trace: { taskId: string | null }) => trace.taskId));
@@ -805,7 +826,8 @@ export async function GET(
               agentOptions: executionAgentOptions,
               executionProfile: (configSnapshot.runConfig as Record<string, unknown>).executionProfile || null,
               model: (configSnapshot.runConfig as Record<string, unknown>).model || null,
-              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
+              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).harborAgentTimeoutOverrideSeconds
+                ?? (configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
             }
           : configSnapshot?.executionTarget ? { ...asRecord(configSnapshot.executionTarget), agentOptions: executionAgentOptions } : null,
       },
@@ -967,6 +989,8 @@ export async function GET(
                   startedAt: benchmarkRun.startedAt?.toISOString() || null,
                   lastProgressAt: benchmarkRun.lastProgressAt?.toISOString() || null,
                   stageStartedAt: typeof executionProgressDetail?.stageStartedAt === 'string' ? executionProgressDetail.stageStartedAt : null,
+                  ...(typeof benchmarkRunFacts?.harborTrialStartedAt === 'string' || benchmarkRunFacts?.harborTrialStartedAt === null
+                    ? { harborTrialStartedAt: benchmarkRunFacts.harborTrialStartedAt } : {}),
                 },
                 evaluation: benchmarkEvaluation ? {
                   stage: typeof evaluationProgress?.stage === 'string' ? evaluationProgress.stage : null,
@@ -1022,50 +1046,8 @@ export async function GET(
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id } = await params;
-    const body = await req.json().catch(() => ({}));
-    const { username } = await resolveUser(req, body?.user);
-    if (!username) return NextResponse.json({ error: 'user is required' }, { status: 400 });
-
-    if (body && Object.prototype.hasOwnProperty.call(body, 'name')) {
-      if (body.watchMode !== undefined) {
-        return NextResponse.json({ error: '一次只能修改一个实验字段' }, { status: 400 });
-      }
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      if (!name || name.length > 120) {
-        return NextResponse.json({ error: '实验名称须为 1～120 个字符' }, { status: 400 });
-      }
-      const updated = await prisma.experiment.updateMany({
-        where: { id, user: username, deletedAt: null },
-        data: { name },
-      });
-      if (updated.count === 0) return NextResponse.json({ error: 'experiment not found' }, { status: 404 });
-      return NextResponse.json({ success: true, name });
-    }
-
-    if (body?.watchMode !== false) {
-      return NextResponse.json({ error: 'only supports watchMode:false (stop watching)' }, { status: 400 });
-    }
-
-    const exp = await prisma.experiment.findFirst({
-      where: { id, user: username },
-      select: { id: true },
-    });
-    if (!exp) return NextResponse.json({ error: 'experiment not found' }, { status: 404 });
-
-    await prisma.experiment.update({
-      where: { id },
-      data: { watchMode: false, watchEnabledAt: null },
-    });
-    recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.watch.stop' });
-
-    return NextResponse.json({ success: true, watchMode: false });
-  } catch (error) {
-    console.error('[Experiment PATCH Error]', error);
-    return NextResponse.json({ error: 'Failed to update experiment' }, { status: 500 });
-  }
+):Promise<Response> {
+  {const {id}=await params;return coreExperimentWriteRoute(req,()=>patchCoreExperimentRoute(id));}
 }
 
 // 创建页启动失败时的补偿操作。只允许删除仍未启动的内部 draft；如果 run 已经
@@ -1073,63 +1055,6 @@ export async function PATCH(
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id } = await params;
-    const url = new URL(req.url);
-    const { username } = await resolveUser(req, url.searchParams.get('user'));
-    if (!username) return NextResponse.json({ error: 'user is required' }, { status: 400 });
-
-    const experiment = await prisma.experiment.findFirst({
-      where: { id, user: username },
-      select: { status: true, scope: true, configSnapshotJson: true },
-    });
-    if (!experiment) {
-      return NextResponse.json({ error: 'experiment not found' }, { status: 404 });
-    }
-    if (url.searchParams.get('stop') === 'true') {
-      const { deleteExperimentExecution } = await import('@/lib/engine/experiment/cancellation-service');
-      const result = await deleteExperimentExecution(username, id);
-      return NextResponse.json({ deleted: true, cancellation: result }, { status: result.status === 'completed' ? 200 : 202 });
-    }
-    if (experiment.status !== 'draft') {
-      return NextResponse.json({
-        error: 'experiment has already started',
-        status: experiment.status,
-      }, { status: 409 });
-    }
-
-    let grayscaleTaskId = '';
-    if (experiment.scope === 'skill-workbench') {
-      try {
-        const snapshot = JSON.parse(experiment.configSnapshotJson || '{}') as { grayscaleTaskId?: unknown };
-        grayscaleTaskId = typeof snapshot.grayscaleTaskId === 'string' ? snapshot.grayscaleTaskId : '';
-      } catch { /* ignore malformed rollback metadata */ }
-    }
-    const rollbackTask = grayscaleTaskId
-      ? await prisma.grayscaleTask.findFirst({ where: { id: grayscaleTaskId, user: username } })
-      : null;
-    const rollbackTaskConfig = rollbackTask ? parseJsonValue(rollbackTask.configJson) : null;
-    const canDeleteTask = rollbackTask
-      && rollbackTaskConfig
-      && typeof rollbackTaskConfig === 'object'
-      && !Array.isArray(rollbackTaskConfig)
-      && (rollbackTaskConfig as { evalExperimentId?: unknown }).evalExperimentId === id;
-    const deleted = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const result = await tx.experiment.deleteMany({
-        where: { id, user: username, status: 'draft' },
-      });
-      if (result.count > 0 && canDeleteTask) {
-        await tx.grayscaleTask.deleteMany({ where: { id: grayscaleTaskId, user: username } });
-      }
-      return result;
-    });
-    if (deleted.count === 0) {
-      return NextResponse.json({ error: 'experiment has already started' }, { status: 409 });
-    }
-    return NextResponse.json({ deleted: true });
-  } catch (error) {
-    console.error('[Experiment DELETE Error]', error);
-    return NextResponse.json({ error: 'Failed to rollback experiment' }, { status: 500 });
-  }
+):Promise<Response> {
+  {const {id}=await params;return coreExperimentWriteRoute(req,()=>deleteCoreExperimentRoute(req,id));}
 }

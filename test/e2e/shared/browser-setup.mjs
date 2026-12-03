@@ -15,7 +15,7 @@ export async function loginAndModel(ctx, page) {
   const api = async (route, init = {}) => {
     const response = await fetchStatusResponse(baseUrl + route, { ...init, headers: { 'content-type': 'application/json', 'x-witty-api-key': account.apiKey, ...init.headers } }, {onTransportFailure:event=>console.warn('[e2e-api-transport]',JSON.stringify(event))});
     const data = await response.json();
-    assert.ok(response.ok, `${route.split('?')[0]} returned ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`${route.split('?')[0]} returned ${response.status}`), { status: response.status });
     return data;
   };
     await stage('login', '预建账号首次登录并改密，刷新后保持相同身份', async () => {

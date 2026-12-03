@@ -32,8 +32,31 @@ if (process.env.NODE_ENV !== 'production' || process.argv.some(arg => arg === 'b
   require('./scripts/build-trace-dataset-worker.cjs').buildTraceDatasetWorker();
 }
 
+function previewDevOrigins(): string[] {
+  const origins = new Set<string>();
+  for (const value of [
+    process.env.NIGHTSHIFT_PREVIEW_PUBLIC_HOSTNAME,
+    process.env.NIGHTSHIFT_PREVIEW_PUBLIC_ORIGIN,
+  ]) {
+    const raw = (value || '').trim();
+    if (!raw) continue;
+    origins.add(raw);
+    try {
+      const parsed = new URL(raw.includes('://') ? raw : `https://${raw}`);
+      origins.add(parsed.host);
+      origins.add(parsed.hostname);
+    } catch {
+      // 非法值由 Next 自行忽略，不阻断启动。
+    }
+  }
+  return [...origins];
+}
+
 const nextConfig: NextConfig = {
   basePath: process.env.NEXT_PUBLIC_URL_PREFIX || '',
+  // 开发服务器默认拦截跨站访问 /_next/* 与 HMR：经隧道访问时浏览器拿不到客户端 chunk，
+  // 页面会停在首屏静态内容（例如「加载中…」）。隧道地址由预览进程注入，按实际主机放行。
+  allowedDevOrigins: previewDevOrigins(),
   output: 'standalone',
   // Worktrees must not inherit a home-directory lockfile as the tracing root.
   outputFileTracingRoot: process.cwd(),
@@ -47,6 +70,9 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     '*': [
       'config/**/*.local.yaml',
+      '**/config/storage.local.json',
+      'config/storage.local.json',
+      '**/config/deployment/storage.ini',
       '.git/**',
       'tmp/**',
       '*.tar',
@@ -80,7 +106,6 @@ const nextConfig: NextConfig = {
       'packages/agent-runtime/**',
       'services/executor/runtimes/**',
       'config/benchmark/platform.yaml',
-      'config/benchmark/evaluator.yaml',
       'config/benchmark/executor.yaml',
       'node_modules/next/dist/server/mcp/**/*',
       'node_modules/next/dist/next-devtools/**/*',

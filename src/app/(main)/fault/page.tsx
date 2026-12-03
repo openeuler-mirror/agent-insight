@@ -237,6 +237,8 @@ function FaultExecutionPageContent() {
     const [data, setData] = useState<Execution[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedExecution, setSelectedExecution] = useState<Execution | null>(null);
+    const [linkedExecution, setLinkedExecution] = useState<{ user: string; taskKey: string; execution: Execution } | null>(null);
+    const linkedTaskKey = searchParams?.get('taskId');
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState<number>(20);
 
@@ -261,16 +263,33 @@ function FaultExecutionPageContent() {
         router.push(`${window.location.pathname}?${params.toString()}`, { scroll: false });
     };
 
-    // 同步 URL taskId / executionId → selectedExecution
-    // executionId 为质量监控下钻入口（仅加性）：命中列表则按 task_id/upload_id 选中；
-    // 列表未含该 trace（如内部 agent 不在默认数据源）时构造最小 stub，由详情视图按 id 直接加载完整 trace。
-    // 不改既有 ?agent= / ?taskId= 行为（?taskId 未命中仍回退默认列表）。
+    useEffect(() => {
+        if (!linkedTaskKey || !user) return;
+        const request = new AbortController();
+        const read = async (field: 'taskId' | 'executionId') => {
+            const query = new URLSearchParams({ [field]: linkedTaskKey, fields: 'light', includeEvaluations: '0', skipAutoEvalReady: '1' });
+            const response = await apiFetch(`/api/observe/data?${query.toString()}`, { signal: request.signal });
+            if (!response.ok) return null;
+            const rows: unknown = await response.json();
+            return Array.isArray(rows)
+                ? rows.find((row: Execution) => row.task_id === linkedTaskKey || row.upload_id === linkedTaskKey)
+                : null;
+        };
+        void (async () => {
+            const execution = await read('taskId') || await read('executionId');
+            if (execution && !request.signal.aborted) setLinkedExecution({ user, taskKey: linkedTaskKey, execution });
+        })().catch(() => {});
+        return () => request.abort();
+    }, [linkedTaskKey, user]);
+
+    // 质量监控下钻使用 executionId，选中后由详情加载完整 Trace。
     useEffect(() => {
         const taskKey = searchParams?.get('taskId');
         const execKey = searchParams?.get('executionId');
         const key = taskKey || execKey;
         if (key) {
-            const exec = data.find(e => e.task_id === key || e.upload_id === key);
+            const exec = data.find(e => e.task_id === key || e.upload_id === key)
+                ?? (linkedExecution?.user === user && linkedExecution?.taskKey === key ? linkedExecution.execution : null);
             if (exec) {
                 if (selectedExecution !== exec) setSelectedExecution(exec);
             } else if (execKey && (!selectedExecution || (selectedExecution.task_id !== key && selectedExecution.upload_id !== key))) {
@@ -279,7 +298,7 @@ function FaultExecutionPageContent() {
         } else if (selectedExecution) {
             setSelectedExecution(null);
         }
-    }, [searchParams, data]);
+    }, [searchParams, data, linkedExecution, user]);
 
     useEffect(() => {
         if (!user) return;

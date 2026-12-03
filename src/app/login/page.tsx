@@ -28,6 +28,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isCompletingIdaas, setIsCompletingIdaas] = useState(false);
+  const [modeTimedOut, setModeTimedOut] = useState(false);
   const idaasCompletionStarted = useRef(false);
   const {
     login, loginMode, loginModeReady, organizationLoginRedirectUrl,
@@ -35,6 +36,14 @@ export default function LoginPage() {
   const router = useRouter();
   const { isDark } = useTheme();
   const { t, locale } = useLocale();
+
+  // 登录方式探测依赖一次 API 请求；隧道刚部署或首屏编译较慢时不能一直停在「检查中」。
+  useEffect(() => {
+    if (loginModeReady) return;
+    const timer = window.setTimeout(() => setModeTimedOut(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [loginModeReady]);
+  const modeAvailable = loginModeReady || modeTimedOut;
 
   useEffect(() => {
     if (loginMode !== 'organization' || !organizationLoginRedirectUrl) return;
@@ -178,7 +187,7 @@ export default function LoginPage() {
     errorBorder: 'rgba(185, 28, 28, 0.18)',
   };
 
-  if (!loginModeReady || isCompletingIdaas || loginMode === 'organization') {
+  if (!modeAvailable || isCompletingIdaas || loginMode === 'organization') {
     return (
       <div className="login-container">
         <div className="login-box">
@@ -221,6 +230,20 @@ export default function LoginPage() {
                 <span style={{ fontSize: '0.8125rem', color: colors.fgMuted, letterSpacing: '0.04em', textTransform: 'uppercase', marginTop: '0.25rem' }}>{t('login.subtitle')}</span>
             </div>
         </div>
+
+        {modeTimedOut && !loginModeReady && (
+          <div style={{
+            color: colors.fgMuted,
+            fontSize: '0.75rem',
+            marginBottom: '0.875rem',
+            padding: '0.5rem 0.625rem',
+            background: 'rgba(113, 113, 122, 0.08)',
+            borderRadius: '0.375rem',
+            border: '1px solid rgba(113, 113, 122, 0.2)',
+          }}>
+            {t('login.modeTimeoutNotice')}
+          </div>
+        )}
 
         {loginMode === 'idaas_oauth' ? (
           <div className="login-form">
