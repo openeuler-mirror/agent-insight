@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shlex
+from typing import Literal
 
 import semver
 
@@ -116,7 +117,8 @@ def configure_mounted_web_tools(config, *, disabled, version):
 
 class OpenCodeMountedOptions(OpenCodeOptions):
     native_agent: str
-    binary_source: str
+    # Harbor validates the Job before the plugin selects the binary for each sandbox.
+    binary_source: Literal["client-installation", "linux-release"] | None = None
 
 
 class OpenCodeMounted(OpenCodeV2):
@@ -128,6 +130,8 @@ class OpenCodeMounted(OpenCodeV2):
         return "opencode-mounted"
 
     async def install(self, environment):
+        if self.options.binary_source is None:
+            raise RuntimeError("挂载的 OpenCode 缺少可执行文件来源")
         expected = self.options.version
         if not expected or await self._detect_version(environment) != expected:
             raise RuntimeError(f"挂载的 OpenCode 无法在题目沙箱运行或版本与 {expected} 不一致")

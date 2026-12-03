@@ -232,6 +232,24 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
         self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
         self.assertEqual(callback('execution_complete',**data)['status'],'submitted')
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'partial')
+
+    def test_harbor_job_failure_settles_scoring_slots_without_recovery_worker(self):
+        leader,members,callback=self.snapshot_job()
+        finish={'job_id':leader,'cleanup':{'status':'succeeded'},
+                'error':{'code':'HARBOR_JOB_FAILED','message':'Job startup failed'}}
+        outcome=callback('harbor_job_finish',**finish)
+        self.assertEqual(outcome['unfinishedCases'],len(members))
+        self.assertEqual(callback('harbor_job_finish',**finish),outcome)
+
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'failed')
+        self.assertEqual({run['status'] for run in snapshot['benchmark_runs']},{'execution_failed'})
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM work_items WHERE status IN ('queued','running')").fetchone()[0],0)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM result_receipts").fetchone()[0],len(members))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox_events WHERE event_type='benchmark.failure.classification.requested.v1' AND state<>'sent'").fetchone()[0],0)
 
     def test_harbor_job_projects_trial_starts_independently_of_job_progress(self):
         leader,members,callback=self.snapshot_job()

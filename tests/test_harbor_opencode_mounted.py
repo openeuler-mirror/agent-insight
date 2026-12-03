@@ -11,7 +11,22 @@ from opencode_profile import INVENTORY_PLUGIN, resolve_command_prompt, stage_ope
 
 
 @unittest.skipUnless(find_spec("harbor"), "requires the Harbor runtime")
-class OpenCodeMountedWebToolsTest(unittest.TestCase):
+class OpenCodeMountedRuntimeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_deferred_binary_source_is_required_when_installing(self):
+        from types import SimpleNamespace
+
+        from opencode_v2 import OpenCodeMounted, OpenCodeMountedOptions
+
+        options = OpenCodeMountedOptions.model_validate({"native_agent": "build", "version": "2.2.0"})
+        with self.assertRaisesRegex(RuntimeError, "缺少可执行文件来源"):
+            await OpenCodeMounted.install(SimpleNamespace(options=options), None)
+        for source in ("client-installation", "linux-release"):
+            with self.subTest(source=source):
+                options = OpenCodeMountedOptions.model_validate({
+                    "native_agent": "build", "version": "2.2.0", "binary_source": source,
+                })
+                self.assertEqual(options.binary_source, source)
+
     def test_host_choice_and_noninteractive_default(self):
         from opencode_v2 import configure_mounted_web_tools
 

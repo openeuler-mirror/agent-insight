@@ -782,8 +782,12 @@ class BenchmarkStore:
         state='submitted' if completion['status']=='succeeded' else 'execution_failed';row=self._job_bump(con,row,protocol_state=state,completion_hash=digest,completion_ref=ref);now=self.control.clock();status='done' if state=='submitted' else 'failed'
         con.execute('UPDATE work_attempts SET status=?,finished_at_ms=? WHERE workspace_id=? AND attempt_id=?',(status,now,row['workspace_id'],attempt['attempt_id']));con.execute('UPDATE work_items SET status=?,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']));con.execute('UPDATE experiment_result_slots SET status=?,revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']))
         if state=='execution_failed':
-            self._seal_failure_tx(con,row,'execution')
-            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']));self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
+            failure_source=self._seal_failure_tx(con,row,'execution')
+            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']))
+            if group:
+                self._classify_failure_tx(con,row,scope,failure_source)
+            else:
+                self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
         self._outbox(con,row,'benchmark.execution.completed.v1',{'job_id':row['job_id'],'completion_hash':digest,'completion_ref':ref,'needs_evaluation':state=='submitted'})
         return {'accepted':True,'status':state}
 
