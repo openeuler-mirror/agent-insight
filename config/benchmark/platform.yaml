@@ -20,7 +20,6 @@ benchmarks:
   scheduling:
     maxPendingEvaluations: 256
     maxPendingEvaluationsPerUser: 128
-    maxEvaluationConcurrencyPerUser: null
   # Harbor 可靠性评测：一个实验最多生成的运行槽位数（题数 × 每题槽位数）
   reliability:
     maxSlots: 2000
