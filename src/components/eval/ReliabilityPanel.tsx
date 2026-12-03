@@ -10,6 +10,7 @@
 import { useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import { RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
@@ -129,6 +130,11 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
               </td>
               <td style={{ ...cell, ...secondary }}>
                 {copy?.description ?? metric.explain}
+                {copy && (
+                  <HelpTooltip label={`${copy.label}示例`} className="ml-1">
+                    <p>{copy.example}</p>
+                  </HelpTooltip>
+                )}
                 {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
               </td>
             </tr>
@@ -178,6 +184,26 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   );
 }
 
+/** 结果页的问号随悬停或键盘聚焦打开，离开后收起。 */
+function HelpTooltip({ label, children, className }: {
+  label: string; children: React.ReactNode; className?: string;
+}) {
+  return (
+    <Tooltip delayDuration={200} disableHoverableContent>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={label}
+          className={cn('inline-flex size-6 cursor-help items-center justify-center self-center rounded-full align-middle text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', className)}>
+          <CircleHelp className="size-4" aria-hidden />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
+        className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** 右侧标题统一使用分数后的问号展示指标说明。 */
 function DetailHead({ label, value, children }: {
   label: string; value: number | null; children: React.ReactNode;
@@ -186,19 +212,10 @@ function DetailHead({ label, value, children }: {
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
       <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
       <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
-      <Tooltip delayDuration={200} disableHoverableContent>
-        <TooltipTrigger asChild>
-          <button type="button" aria-label={`${label}怎么算`}
-            className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <CircleHelp className="size-4" aria-hidden />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
-          className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
-          <p className="font-semibold">怎么衡量{label}</p>
-          {children}
-        </TooltipContent>
-      </Tooltip>
+      <HelpTooltip label={`${label}怎么算`}>
+        <p className="font-semibold">怎么衡量{label}</p>
+        {children}
+      </HelpTooltip>
     </div>
   );
 }
@@ -254,13 +271,7 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
-              {dimension.key === 'robustness' && <>
-                <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>
-                {dimension.metrics.map(metric => {
-                  const copy = CLASS_COPY[metric.name];
-                  return copy && <p key={metric.name}><strong>{copy.label}</strong>　例如，{copy.example}</p>;
-                })}
-              </>}
+              {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
               <p>{dimension.explain}。</p>
               <p>{dimension.help}</p>
             </DetailHead>
