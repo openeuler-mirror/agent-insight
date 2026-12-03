@@ -161,20 +161,20 @@ function ConditionRow({ row }: { row: ConditionSummary }) {
 function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   const normal = summary.accuracy.runs.normal ?? { correct: 0, total: 0 };
   return (
-    <>
-      <div style={caption}>每种扰动的结果</div>
-      <div style={{ fontSize: 12, marginBottom: 4, ...muted }}>
-        每种扰动在每道题上只跑 1 次，直接看扰动后有没有答对、和基准运行比有没有受影响。
-        运行出现异常的扰动（例如模型没读到改动）会写明原因，不影响鲁棒性分数。
-      </div>
-      <div style={{ fontSize: 12.5, marginBottom: 4 }}>基准运行（不加扰动）：<Answered correct={normal.correct} total={normal.total} /></div>
-      <div className="overflow-x-auto">
-        <table aria-label="按条件明细" style={table}>
-          <thead><tr>{['扰动', '扰动后', '和基准运行比'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
-          <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
-        </table>
-      </div>
-    </>
+    <div className="overflow-x-auto">
+      <table aria-label="按条件明细" style={table}>
+        <caption style={{ ...caption, textAlign: 'left' }}>每种扰动的结果</caption>
+        <thead><tr>{['扰动', '扰动后', '和基准运行比'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
+        <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={3} style={{ ...cell, ...muted }}>
+              基准运行（不加扰动）：<Answered correct={normal.correct} total={normal.total} />
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   );
 }
 

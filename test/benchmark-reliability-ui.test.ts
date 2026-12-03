@@ -136,6 +136,9 @@ test('the result panel shows every dimension; each item opens its own details', 
   }
   assert.match(robustness, /API 执行异常<\/td><td[^>]*>0\.0%/)
   const conditions = robustness.slice(robustness.indexOf('aria-label="按条件明细"'))
+  assert.match(conditions, /<caption[^>]*>每种扰动的结果<\/caption><thead>/)
+  assert.match(conditions, /<tfoot><tr><td[^>]*>基准运行（不加扰动）/)
+  assert.doesNotMatch(robustness, /每种扰动在每道题上只跑/)
   assert.doesNotMatch(conditions, /保持率|正确率|\d+\.\d%</)
   assert.doesNotMatch(robustness, /没算进去|算进去/)
   // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。
