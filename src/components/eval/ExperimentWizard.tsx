@@ -746,7 +746,7 @@ export function ExperimentWizard({
 
   // ④ 评估器
   const [customEvaluators, setCustomEvaluators] = useState<EvaluatorCard[]>([]);
-  const [selectedEvaluators, setSelectedEvaluators] = useState<Set<string>>(new Set());
+  const [requestedEvaluators, setRequestedEvaluators] = useState<Set<string>>(new Set());
   const [evaluatorConfigs, setEvaluatorConfigs] = useState<EvaluatorRunConfigMap>({});
   const [evaluatorExecutionDraft, setEvaluatorExecutionDraft] = useState(() => executionDraft());
   const [executionCapabilities, setExecutionCapabilities] = useState<EvaluatorExecutionCapabilities>({});
@@ -838,6 +838,11 @@ export function ExperimentWizard({
   const benchmarkEvaluatorId = selectedDataset?.benchmark?.evaluatorKey
     ? `benchmark:${selectedDataset.benchmark.evaluatorKey}`
     : '';
+  // 可靠性评测的界面和提交共用数据集评估器，避免沿用旧实验的额外选择。
+  const selectedEvaluators = useMemo(() => {
+    if (!reliabilityMode) return requestedEvaluators;
+    return new Set(benchmarkEvaluatorId ? [benchmarkEvaluatorId] : []);
+  }, [benchmarkEvaluatorId, reliabilityMode, requestedEvaluators]);
   const selectedAgent = useMemo(
     () => agents.find((agent) => agent.name === agentName) || null,
     [agentName, agents],
@@ -1054,7 +1059,7 @@ export function ExperimentWizard({
     setSelected(new Map());
     setSelectedGenerated(new Map());
     setBenchmarkInstanceSearch('');
-    setSelectedEvaluators(new Set());
+    setRequestedEvaluators(new Set());
     setTriggerDatasetExpanded(false);
     setTriggerDatasetDirty(false);
     if (!nextId || !user) {
@@ -1182,7 +1187,7 @@ export function ExperimentWizard({
       setAgentName(restoredAgentName);
       setTraceMode(restoredTraceSource);
       setWatchMode(false);
-      setSelectedEvaluators(new Set(restoredEvaluators));
+      setRequestedEvaluators(new Set(restoredEvaluators));
       setEvaluatorConfigs(config.evaluatorConfigs && typeof config.evaluatorConfigs === 'object'
         ? config.evaluatorConfigs as EvaluatorRunConfigMap
         : {});
@@ -1222,7 +1227,7 @@ export function ExperimentWizard({
             setSelectedGenerated(new Map(restoredCases.map((item) => [item.executionId, item])));
           }
         }
-        setSelectedEvaluators(new Set(restoredEvaluators));
+        setRequestedEvaluators(new Set(restoredEvaluators));
       } else if (restoredDatasetId || skillContext && (skillPreset !== 'use-case' || restoredTraceSource !== 'existing')) {
         throw new Error('原实验的评测集已不可用，无法恢复原条件；请明确重新选择数据集。');
       }
@@ -1284,7 +1289,7 @@ export function ExperimentWizard({
       setTraceMode('generate');
       setWatchMode(false);
       setSelected(new Map());
-      setSelectedEvaluators((current) => {
+      setRequestedEvaluators((current) => {
         const next = new Set<string>([benchmarkEvaluatorId]);
         for (const id of current) {
           if (id.startsWith('benchmark:')) continue;
@@ -1781,13 +1786,13 @@ export function ExperimentWizard({
       : ['preset-agent-task-completion', 'preset-agent-trace-quality'])
       .filter((id) => allEvaluators.some((item) => item.id === id));
     if (!defaults.length) return;
-    const timer = window.setTimeout(() => setSelectedEvaluators(new Set(defaults)), 0);
+    const timer = window.setTimeout(() => setRequestedEvaluators(new Set(defaults)), 0);
     return () => window.clearTimeout(timer);
   }, [allEvaluators, selectedEvaluators.size, skillContext, skillPreset]);
 
   const toggleEvaluator = (id: string) => {
-    if (isBenchmarkDataset && id === benchmarkEvaluatorId) return;
-    setSelectedEvaluators((prev) => {
+    if (reliabilityMode || (isBenchmarkDataset && id === benchmarkEvaluatorId)) return;
+    setRequestedEvaluators((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
@@ -1814,7 +1819,7 @@ export function ExperimentWizard({
   useEffect(() => {
     if (!watchMode) return;
     const timer = window.setTimeout(() => {
-      setSelectedEvaluators((prev) => {
+      setRequestedEvaluators((prev) => {
         const next = new Set(prev);
         for (const card of allEvaluators) {
           if (getEvaluatorMeta(card).requires.length > 0) next.delete(card.id);
@@ -3719,7 +3724,9 @@ export function ExperimentWizard({
                 ))}
               </div>
               <div style={{ fontSize: 12, color: 'var(--foreground-secondary)', marginBottom: 12, lineHeight: 1.6 }}>
-                为本次实验挑选评估器（可多选）。依赖预期输出、数据集输入或 Tool/Skill 目录的评估器要求所有已选 case 满足对应前置条件。
+                {reliabilityMode
+                  ? '可靠性评测自动使用当前数据集的默认评估器。'
+                  : '为本次实验挑选评估器（可多选）。依赖预期输出、数据集输入或 Tool/Skill 目录的评估器要求所有已选 case 满足对应前置条件。'}
               </div>
               <div className="mb-3 flex flex-wrap items-center gap-3">
                 <Input className="max-w-sm" type="search" aria-label="搜索评估器" placeholder="搜索评估器名称或描述……"
@@ -3738,8 +3745,11 @@ export function ExperimentWizard({
                 {visibleEvaluators.map((card) => {
                   const meta = getEvaluatorMeta(card);
                   const isBoundBenchmarkEvaluator = isBenchmarkDataset && card.id === benchmarkEvaluatorId;
+                  const lockedByReliability = reliabilityMode && !isBoundBenchmarkEvaluator;
                   // 监听模式的新 trace 没有逐条预期输出或 Tool/Skill 目录，带前置条件的评估器不可用。
-                  const gate = RELIABILITY_EVALUATOR_IDS.has(card.id) && !isReliabilityDataset
+                  const gate = lockedByReliability
+                    ? { usable: false, reason: '可靠性评测只使用当前数据集的默认评估器' }
+                    : RELIABILITY_EVALUATOR_IDS.has(card.id) && !isReliabilityDataset
                     ? { usable: false, reason: '该评估器仅适用于可靠性数据集' }
                     : isBenchmarkDataset && meta.requires.includes('reference')
                     ? { usable: false, reason: 'Benchmark 隐藏评测契约不会作为普通预期输出提供' }
@@ -3754,6 +3764,7 @@ export function ExperimentWizard({
                   return (
                     <div
                       key={card.id}
+                      aria-disabled={!gate.usable || isBoundBenchmarkEvaluator || undefined}
                       title={gate.usable ? undefined : (expType === 'llm' ? undefined : gate.reason)}
                       onClick={() => gate.usable && !isBoundBenchmarkEvaluator && toggleEvaluator(card.id)}
                       style={{
@@ -3772,7 +3783,7 @@ export function ExperimentWizard({
                           ⚠ {gate.reason}
                         </div>
                       )}
-                      {isBenchmarkDataset && !gate.usable && gate.reason && (
+                      {isBenchmarkDataset && !lockedByReliability && !gate.usable && gate.reason && (
                         <div style={{ marginBottom: 8, padding: '6px 10px', borderRadius: 6, background: 'var(--warning-subtle)', border: '1px solid var(--warning-subtle-border)', color: 'var(--warning)', fontSize: 11 }}>
                           {gate.reason}
                         </div>
@@ -3832,7 +3843,7 @@ export function ExperimentWizard({
                             style={{ ...BTN_OUTLINE_SM, flexShrink: 0 }}
                             onClick={(event) => {
                               event.stopPropagation();
-                              if (!checked) setSelectedEvaluators((prev) => new Set(prev).add(card.id));
+                              if (!checked) setRequestedEvaluators((prev) => new Set(prev).add(card.id));
                               setConfiguringEvaluatorId(configurableId);
                             }}
                           >

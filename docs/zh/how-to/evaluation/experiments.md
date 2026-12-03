@@ -226,6 +226,7 @@ xiaoo 实验成功但没有链路追踪时，需区分模型鉴权和 Trace 上�
 
 2. 后续步骤与普通 Benchmark 实验相同，但「待执行 Agent」只能选本机 OpenCode。每道题正常运行 2 次，每个已选小类各运行 1 次。使用默认选择时每道题运行 6 次。选题后，第二步会按所选小类显示运行总数。
 3. 下一步会检查客户端的扰动组件版本。第三步按实际运行逐行列出 Case 及其扰动方式，正常运行标为「基准运行」或「基准复测」。
+4. 第四步「评估器与执行」自动选中当前数据集的默认评估器，其他评估器置灰。
 
 **网页搜索配置**。OpenCode 2.x 没有默认搜索服务。需要网页搜索的题目（如 GAIA）应提前在执行机的 OpenCode 配置中写入 `"websearch": {"provider": "exa"}`，Exa 不需要 API Key。不写时，无人值守运行会取消服务选择表单，Agent 的网页搜索全部失败，答完后 OpenCode 仍以退出码 `1` 结束。[OpenCode 沙箱配置](../../reference/evaluation/benchmark-protocol.md#本机-opencode)
 
