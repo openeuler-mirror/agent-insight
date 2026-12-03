@@ -100,6 +100,31 @@ class TraceListQueryTests(unittest.TestCase):
         result=query_trace_list(Facts(),'w',routes,ListPlan('stats',filters={'subagents':'main'}))['stats']
         self.assertEqual(result,{'total':201,'failedCount':3,'avgLatencyMs':1000/201,'toolErrorRate':1.0})
 
+    def test_agent_groups_count_by_framework_across_batches(self):
+        class Facts:
+            def _scope(self,*_):pass
+            def _request(self,sql,**_):
+                if 'incompatible' in sql:return b'{"incompatible":0}'
+                if 'GROUP BY agent_name,framework' not in sql:raise AssertionError(sql)
+                if "'t200'" in sql:return b'{"agent_name":"build","framework":"opencode","count":1}'
+                return b'{"agent_name":"build","framework":"opencode","count":2}\n{"agent_name":"build","framework":"xiaoo","count":1}'
+        plan=ListPlan.parse({'summary':'agentGroups','ownership':'user'},1000)
+        self.assertEqual(plan.filters,{'ownership':'user','subagents':'main'})
+        routes=[dict(trace_id='t'+str(i),trace_bucket='2026-11-25',created_at_ms=1) for i in range(201)]
+        self.assertEqual(query_trace_list(Facts(),'w',routes,plan),{'agentGroups':[
+            {'agentName':'build','framework':'opencode','traces':3},
+            {'agentName':'build','framework':'xiaoo','traces':1},
+        ]})
+
+    def test_compatibility_agent_groups_preserve_visibility_and_root_filter(self):
+        self.fixture.facts.rows[0].update(framework='opencode')
+        self.fixture.facts.rows[2].update(framework='opencode',attributes_json='{"is_subagent":true}')
+        actor=self.fixture.tokens['alice']
+        self.assertEqual(self.api.read(actor,'w',{'summary':'agentGroups','ownership':'user'}),{'agentGroups':[
+            {'agentName':'fixture','framework':'opencode','traces':1},
+        ]})
+        self.assertEqual(self.api.read(actor,'w',{'summary':'agents','ownership':'user'}),{'agents':['fixture']})
+
     def test_empty_aggregate_is_zero(self):
         self.assertEqual(query_trace_list(None,'w',[],ListPlan('stats')),{'stats':{'total':0,'failedCount':0,'avgLatencyMs':0,'toolErrorRate':0}})
 

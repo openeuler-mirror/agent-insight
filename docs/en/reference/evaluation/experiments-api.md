@@ -12,6 +12,7 @@ This reference covers common ordinary-experiment calls and asynchronous behavior
 | Endpoint | Parameters and response |
 | --- | --- |
 | `GET /api/experiments` | `limit` defaults to `20`, bounded to `1`–`100`; `offset` defaults to `0`; optional `skillName`. Returns `{ items, total, limit, offset }`. The ordinary list excludes deleted records, drafts, and several Skill-specific scopes |
+| `GET /api/experiments/agents` | Returns `{ agents, traceGenerationDiagnostics }`. Storage Core groups the main Traces visible to the current account by Agent and framework. If the historical lookup fails, the response still includes candidates from online clients and a `HISTORICAL_TRACE_UNAVAILABLE` diagnostic. |
 | `GET /api/experiments/:id` | Experiment details, Cases, results, and phase information; fields vary by experiment type, so a list-item type cannot describe every detail response |
 | `GET /api/experiments/cancellations` | Up to 100 current-user `pending` cancellation records as `{ cancellations }`, not the complete cancellation history |
 

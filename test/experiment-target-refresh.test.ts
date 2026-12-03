@@ -44,13 +44,13 @@ function refreshHarness({user='test@example.com',advancing=false,fetchImpl}:{use
  const apiFetch=(url:string)=>{state.reads++;state.urls.push(url);return fetchImpl(url);};
  const setAgents=(value:unknown)=>{state.agents=value;};
  const setTraceGenerationDiagnostics=(value:unknown)=>{state.diagnostics=value;};
- const refreshAgents=new Function('user','traceAdvanceRef','agentsRequestIdRef','apiFetch','setAgents','setTraceGenerationDiagnostics',`${refreshCompiled}\nreturn refreshAgents;`)(user,traceAdvanceRef,agentsRequestIdRef,apiFetch,setAgents,setTraceGenerationDiagnostics) as (confirmPreparation?:boolean)=>Promise<unknown[]>;
+ const refreshAgents=new Function('user','traceAdvanceRef','agentsRequestIdRef','pendingAgents','apiFetch','setAgents','setTraceGenerationDiagnostics',`${refreshCompiled}\nreturn refreshAgents;`)(user,traceAdvanceRef,agentsRequestIdRef,{current:null},apiFetch,setAgents,setTraceGenerationDiagnostics) as (confirmPreparation?:boolean)=>Promise<unknown[]>;
  return {refreshAgents,state};
 }
 test('Agent 刷新按请求序号丢弃过期响应',async()=>{
  const pending:Array<(value:AgentListResponse)=>void>=[];
  const h=refreshHarness({fetchImpl:()=>new Promise(resolve=>{pending.push(resolve);})});
- const first=h.refreshAgents(),second=h.refreshAgents();
+ const first=h.refreshAgents(),second=h.refreshAgents(true);
  assert.equal(pending.length,2);assert.deepEqual(h.state.urls,['/api/experiments/agents?user=test%40example.com','/api/experiments/agents?user=test%40example.com']);
  pending[1]({ok:true,json:async()=>({agents:[{name:'fresh'}],traceGenerationDiagnostics:[{code:'FRESH'}]})});
  assert.deepEqual(await second,[{name:'fresh'}]);
@@ -68,18 +68,20 @@ test('未登录或刷新失败时不覆盖现有目标',async()=>{
  assert.deepEqual(await anonymous.refreshAgents(),[]);assert.equal(anonymous.state.reads,0);
  const failed=refreshHarness({fetchImpl:async()=>({ok:false,json:async()=>({})})});
  await assert.rejects(failed.refreshAgents(),/Agent 列表刷新失败/);assert.equal(failed.state.agents,null);
+ assert.deepEqual(failed.state.diagnostics,[{code:'AGENT_LIST_UNAVAILABLE',message:'Agent 列表加载失败，稍后会自动重试。'}]);
 });
 
 test('重新检查成功后，较早的请求失败不会覆盖新结果', async () => {
  const pending: Array<(response: AgentListResponse) => void> = [];
  const h = refreshHarness({ fetchImpl: () => new Promise(resolve => pending.push(resolve)) });
  const first = h.refreshAgents();
- const second = h.refreshAgents();
+ const second = h.refreshAgents(true);
  pending[1]({ ok: true, json: async () => ({ agents: [{ name: 'current' }] }) });
  await second;
  pending[0]({ ok: false, json: async () => ({}) });
  await assert.rejects(first);
  assert.deepEqual(h.state.agents, [{ name: 'current' }]);
+ assert.deepEqual(h.state.diagnostics, []);
 });
 
 type Target = { workerId: string; platform: string; host: string; models: { id: string }[] };

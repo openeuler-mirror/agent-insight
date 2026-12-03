@@ -25,7 +25,7 @@ import { withCoreExperiments } from '@/lib/storage-core/experiments';
 import { prisma } from '@/lib/storage/prisma';
 import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
-function listAgents(core: Awaited<ReturnType<typeof startIsolatedControlCore>>, user: string, framework: string, names: string[]) {
+function listAgents(core: Awaited<ReturnType<typeof startIsolatedControlCore>>, user: string, framework: string, names: string[] | null) {
   const request = new Request(`http://localhost/api/experiments/agents?user=${user}`, {
     headers: { authorization: `Bearer ${core.tokens[user]}` },
   });
@@ -34,7 +34,10 @@ function listAgents(core: Awaited<ReturnType<typeof startIsolatedControlCore>>, 
     if (url.pathname !== '/v1/compat/observe/data') return fetch(input, init);
     assert.equal(url.searchParams.get('workspace_id'), user);
     assert.equal(url.searchParams.get('ownership'), 'user');
-    return Promise.resolve(Response.json({ value: names.map(agentName => ({ agentName, framework })) }));
+    assert.equal(url.searchParams.get('summary'), 'agentGroups');
+    if (names === null) throw new Error('Historical Trace query timed out');
+    const agentGroups = [...new Set(names)].map(agentName => ({ agentName, framework, traces: names.filter(name => name === agentName).length }));
+    return Promise.resolve(Response.json({ value: { agentGroups } }));
   };
   return withCoreExperiments(request, () => listExperimentAgents(request), { fetcher });
 }
@@ -81,6 +84,13 @@ test('xiaoo display identity keeps the native CLI agent id on executable targets
   assert.equal(xiaoo.targets[0].platform, 'xiaoo');
   assert.equal(xiaoo.targets[0].agent, 'defaultagent');
   assert.equal(xiaoo.targets[0].supportsGenericTrace, true);
+
+  const degraded = await listAgents(core, user, 'xiaoo', null);
+  assert.equal(degraded.status, 200, await degraded.clone().text());
+  const fallback = await degraded.json();
+  assert.deepEqual(fallback.agents.map(({ name, traces, executable }: typeof xiaoo) => ({ name, traces, executable })),
+    [{ name: 'xiaoo', traces: 0, executable: true }]);
+  assert.ok(fallback.traceGenerationDiagnostics.some((item: { code: string }) => item.code === 'HISTORICAL_TRACE_UNAVAILABLE'));
 });
 
 test('an online JiuwenSwarm target hides trace-only collector names from the new experiment selector', async (t) => {
