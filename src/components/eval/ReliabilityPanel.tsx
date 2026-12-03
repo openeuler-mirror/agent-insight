@@ -10,7 +10,7 @@
 import { Fragment, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, type ConditionSummary, type DimensionSummary,
+import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type ConditionSummary, type DimensionSummary,
   type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY, PERTURBATION_EXPLAIN, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
 
@@ -178,6 +178,18 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   );
 }
 
+/** 符号释义放在公式前，便于逐项对照。 */
+function FormulaHelp({ label, formula, children }: { label: string; formula: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">{children}</dl>
+      <p className="rounded bg-muted px-2 py-1" aria-label={`${label}公式`}>
+        <code className="break-words">{formula}</code>
+      </p>
+    </>
+  );
+}
+
 /** 右侧标题统一使用分数后的问号展示指标说明。 */
 function DetailHead({ label, value, children }: {
   label: string; value: number | null; children: React.ReactNode;
@@ -256,8 +268,8 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
               {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
               <p>{dimension.explain}。</p>
-              {dimension.key === 'consistency' && <>
-                <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
+              {dimension.key === 'consistency' && (
+                <FormulaHelp label={dimension.label} formula={CONSISTENCY_FORMULA}>
                   <dt><code>{dimension.symbol}</code></dt>
                   <dd>一致性得分</dd>
                   {dimension.metrics.filter(metric => metric.aggregate).map(metric => (
@@ -268,10 +280,18 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
                   ))}
                   <dt><code>M</code></dt>
                   <dd>取平均值</dd>
-                </dl>
-                <p className="rounded bg-muted px-2 py-1" aria-label="一致性公式">
-                  <code className="break-words">{CONSISTENCY_FORMULA}</code>
-                </p>
+                </FormulaHelp>
+              )}
+              {dimension.key === 'robustness' && <>
+                <p>每种扰动分别计算，只比较既有基准成绩又有合格扰动结果的同一组题。</p>
+                <FormulaHelp label={dimension.label} formula={ROBUSTNESS_FORMULA}>
+                  <dt><code>A</code></dt>
+                  <dd>这组题在该扰动下的平均答对率</dd>
+                  <dt><code>B</code></dt>
+                  <dd>这组题不加扰动时的平均答对率</dd>
+                  <dt><code>r</code></dt>
+                  <dd>这一种扰动下保留的正常表现比例</dd>
+                </FormulaHelp>
               </>}
               <p>{dimension.help}</p>
             </DetailHead>

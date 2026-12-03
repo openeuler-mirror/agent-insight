@@ -33,7 +33,7 @@ export const DIMENSIONS: DimensionDefinition[] = [
   {
     key: 'robustness', label: '鲁棒性', symbol: 'R·AGG', score: 'R_AGG', short: 'R', inReliability: true, listed: true,
     explain: 'API 执行异常等干扰下还能保持多少正常表现，越高越抗干扰',
-    help: '鲁棒性 R·AGG = 各扰动大类分数的可用值平均：只计严格证据的扰动运行，每个小类 r = min(1, A/B)。',
+    help: '扰动后超过基准时，按 100% 记分。每个大类按可对比的题数汇总各扰动方式，再对有得分的大类取平均。',
   },
   {
     key: 'diagnostic', label: '诊断', symbol: null, score: null, short: null, inReliability: false, listed: false,
@@ -43,6 +43,7 @@ export const DIMENSIONS: DimensionDefinition[] = [
 ]
 
 export const CONSISTENCY_FORMULA = 'C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)'
+export const ROBUSTNESS_FORMULA = 'r = min(1, A/B)'
 
 export const RELIABILITY_EXPLAIN = '重复执行评测集任务，并在部分运行中加入扰动，衡量 Agent 的表现有多稳定。'
 export const RELIABILITY_HELP = '总体可靠性 = 一致性和鲁棒性分数的平均值。'
