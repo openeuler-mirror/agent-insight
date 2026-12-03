@@ -58,6 +58,13 @@ export type MetricContext = {
   conditions: ConditionSummary[]
 }
 
+/** 表格悬浮提示依次显示符号的中文含义、公式和补充说明。 */
+type MetricCalculation = {
+  terms: readonly (readonly [symbol: string, meaning: string])[]
+  formula: string
+  detail: string
+}
+
 /**
  * 一个指标的登记项。
  *
@@ -77,6 +84,7 @@ export type MetricDefinition = {
   explain: string
   /** 计算口径，结果页悬浮显示。 */
   help: string
+  calculation?: MetricCalculation
   aggregate: boolean
   group?: string
   compute: (context: MetricContext) => MetricValue

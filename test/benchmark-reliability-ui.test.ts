@@ -118,7 +118,9 @@ test('the result panel shows every dimension; each item opens its own details', 
   assert.match(consistency, /<button[^>]+aria-label="一致性怎么算"/)
   assert.doesNotMatch(consistency, /aria-label="(总体可靠性|鲁棒性)怎么算"/)
   for (const text of ['答案一致性', '工具使用一致性', '操作顺序一致性', '用时一致性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
-  assert.match(consistency, /title="OUTC：/)
+  assert.match(consistency, /<button[^>]+aria-label="答案一致性怎么算"/)
+  assert.doesNotMatch(consistency, /title="OUTC：/)
+  assert.equal(consistencyDimension?.metrics.find(metric => metric.name === 'OUTC')?.calculation?.formula, '单题得分 = (2 × p − 1)²')
 
   // 鲁棒性只展示按扰动大类汇总的表格。
   const robustness = render('robustness')
@@ -132,7 +134,9 @@ test('the result panel shows every dimension; each item opens its own details', 
   for (const view of [consistency, robustness]) {
     assert.match(view, /<th[^>]*>得分<\/th><th[^>]*>含义<\/th>/)
   }
-  assert.match(robustness, /API 执行异常<\/td><td[^>]*>0\.0%/)
+  assert.match(robustness, /<button[^>]+aria-label="API 执行异常怎么算"[^>]*>API 执行异常<\/button><\/td><td[^>]*>0\.0%/)
+  assert.match(summary.dimensions.find(dimension => dimension.key === 'robustness')?.metrics[0].calculation?.formula ?? '',
+    /r = min\(1, A\/B\).*大类得分 = 合计\(r × n\) ÷ 合计\(n\)/s)
   assert.equal((robustness.match(/<table\b/g) || []).length, 1)
   assert.doesNotMatch(robustness, /按条件明细|每种扰动的结果/)
   // 鲁棒性按注册表生成：只有选中的 FAULT，也只介绍这一类。

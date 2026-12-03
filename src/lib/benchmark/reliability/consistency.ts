@@ -60,6 +60,11 @@ export const METRICS: MetricDefinition[] = [
     name: 'OUTC', dimension: 'consistency', label: 'OUTC',
     title: '答案一致性', explain: '同一道题跑几次，是否每次都答对或每次都答错；越高越稳定', aggregate: true,
     help: '结果一致性：每题 (2p−1)²，再按题平均；稳定答错也得高分。',
+    calculation: {
+      terms: [['p', '同一道题不加扰动时的答对率']],
+      formula: '单题得分 = (2 × p − 1)²',
+      detail: '先算每道题，再取平均。跑两次时，两次都对或都错得 100%，一对一错得 0%。',
+    },
     compute(context) {
       const outcome = repeated(context, () => true)
       return outcome.length
@@ -71,18 +76,39 @@ export const METRICS: MetricDefinition[] = [
     name: 'TRAJ_D', dimension: 'consistency', label: 'TRAJ_D',
     title: '工具使用一致性', explain: '几次运行用到的工具种类和次数是否相近；越高越一致', aggregate: true, group: 'trajectory',
     help: '在作答时限内比较同题的工具名频率分布，按两两 1 − JSD 计算。超时计入实际记录。',
+    calculation: {
+      terms: [['JSD', '两次运行中各工具调用占比的差异，0 表示占比相同']],
+      formula: '单题得分 = 1 − 平均(JSD)',
+      detail: '把同一道题的基准运行两两比较，再对各题得分取平均。作答超时使用实际记录的工具调用。',
+    },
     compute: context => pairwise(context, (a, b) => jensenShannon(distribution(a), distribution(b))),
   },
   {
     name: 'TRAJ_S', dimension: 'consistency', label: 'TRAJ_S',
     title: '操作顺序一致性', explain: '几次运行调用工具的先后顺序是否相近；越高越一致', aggregate: true, group: 'trajectory',
     help: '在作答时限内比较同题的工具调用顺序，按两两 1 − 归一化编辑距离计算。超时计入实际记录。',
+    calculation: {
+      terms: [
+        ['D', '把一条工具调用序列改成另一条所需的最少增、删、换次数'],
+        ['N', '两条序列中较长的工具调用次数，最小取 1'],
+      ],
+      formula: '单题得分 = 1 − 平均(D ÷ N)',
+      detail: '把同一道题的基准运行两两比较，再对各题得分取平均。作答超时使用实际记录的工具调用。',
+    },
     compute: context => pairwise(context, (a, b) => levenshtein(a, b) / Math.max(a.length, b.length, 1)),
   },
   {
     name: 'RES', dimension: 'consistency', label: 'RES',
     title: '用时一致性', explain: '几次运行的用时差别小不小；越高越稳定', aggregate: true,
     help: '耗时一致性：每题答题耗时的 exp(−CV)。',
+    calculation: {
+      terms: [
+        ['CV', '同一道题的作答耗时标准差除以平均耗时'],
+        ['exp', '以自然常数 e 为底的指数函数'],
+      ],
+      formula: '单题得分 = exp(−CV)',
+      detail: '先算每道题，再取平均。作答耗时越接近，得分越高。',
+    },
     compute(context) {
       const timed = repeated(context, record => record.evidence?.agentSeconds != null)
       return timed.length

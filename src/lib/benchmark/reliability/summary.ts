@@ -17,9 +17,9 @@ import * as robustness from './robustness'
 /** 各维度文件提供的指标，顺序即结果页的展示顺序。 */
 const PROVIDERS: MetricProvider[] = [consistency.metrics, robustness.metrics, diagnostics.metrics]
 
-export type MetricSummary = MetricValue & {
-  name: string; label: string; title: string; explain: string; help: string; aggregate: boolean; group: string | null
-}
+export type MetricSummary = MetricValue
+  & Pick<MetricDefinition, 'name' | 'label' | 'title' | 'explain' | 'help' | 'calculation' | 'aggregate'>
+  & { group: string | null }
 
 export type DimensionSummary = Pick<DimensionDefinition, 'key' | 'label' | 'symbol' | 'explain' | 'help' | 'inReliability' | 'listed'> & {
   /** 维度分数，指标名为 DimensionDefinition.score；没有维度分数时为 null。 */
@@ -88,7 +88,7 @@ export function reliabilitySummary(config: FrozenReliabilityConfig, records: Slo
   const dimensions: DimensionSummary[] = DIMENSIONS.map(dimension => {
     const metrics = definitions.filter(metric => metric.dimension === dimension.key).map(metric => ({
       name: metric.name, label: metric.label, title: metric.title, explain: metric.explain, help: metric.help,
-      aggregate: metric.aggregate, group: metric.group ?? null,
+      calculation: metric.calculation, aggregate: metric.aggregate, group: metric.group ?? null,
       ...metric.compute(data),
     }))
     const { key, label, symbol, explain, help, inReliability, listed } = dimension

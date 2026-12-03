@@ -11,7 +11,7 @@ import { Fragment, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { CONSISTENCY_FORMULA, RELIABILITY_EXPLAIN, RELIABILITY_HELP, ROBUSTNESS_FORMULA, type DimensionSummary,
-  type ExclusionReason, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+  type ExclusionReason, type MetricSummary, type MetricValue, type ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
 import { CLASS_COPY } from '@/components/eval/ReliabilityClassPicker';
 
 /** 扰动运行没有计入鲁棒性的原因，结果页与证据标记共用同一套说法。 */
@@ -102,8 +102,10 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
           const copy = robustness ? CLASS_COPY[metric.name] : undefined;
           const note = dataNote(metric, robustness ? '种扰动' : '道题');
           return (
-            <tr key={metric.name} title={`${metric.name}：${metric.help}${note ? '\n' + note : ''}`}>
-              <td style={cell}>{robustness ? classLabel(metric.name) : metric.title}</td>
+            <tr key={metric.name}>
+              <td style={cell}>
+                <MetricHelp metric={metric} label={robustness ? classLabel(metric.name) : metric.title} note={note} />
+              </td>
               <td style={{ ...cell, fontWeight: 600 }}>
                 {metric.value === null ? <span style={muted}>暂无</span> : pct(metric.value)}
                 {abnormal > 0 && (
@@ -131,9 +133,51 @@ function FormulaHelp({ label, formula, children }: { label: string; formula: str
     <>
       <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">{children}</dl>
       <p className="rounded bg-muted px-2 py-1" aria-label={`${label}公式`}>
-        <code className="break-words">{formula}</code>
+        <code className="break-words whitespace-pre-line">{formula}</code>
       </p>
     </>
+  );
+}
+
+/** 表格项与标题问号共用浮层样式。 */
+function CalculationTooltip({ title, trigger, children }: {
+  title: string; trigger: React.ReactElement; children: React.ReactNode;
+}) {
+  return (
+    <Tooltip delayDuration={200} disableHoverableContent>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
+        className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
+        <p className="font-semibold">{title}</p>
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 悬停指标名时展示该项得分的计算步骤。 */
+function MetricHelp({ metric, label, note }: { metric: MetricSummary; label: string; note: string | null }) {
+  const calculation = metric.calculation;
+  return (
+    <CalculationTooltip title={`${label}怎么算`} trigger={
+      <button type="button" aria-label={`${label}怎么算`}
+        className="cursor-help rounded-sm text-left underline decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring">
+        {label}
+      </button>
+    }>
+      {calculation ? <>
+        <FormulaHelp label={label} formula={calculation.formula}>
+          {calculation.terms.map(([symbol, meaning]) => (
+            <Fragment key={symbol}>
+              <dt><code>{symbol}</code></dt>
+              <dd>{meaning}</dd>
+            </Fragment>
+          ))}
+        </FormulaHelp>
+        <p>{calculation.detail}</p>
+      </> : <p>{metric.help}</p>}
+      {note && <p className="text-foreground-muted">{note}</p>}
+    </CalculationTooltip>
   );
 }
 
@@ -145,19 +189,14 @@ function DetailHead({ label, value, children, helpTitle = `怎么衡量${label}`
     <div className="flex items-center gap-2">
       <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
       <span className="tabular-nums" style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
-      <Tooltip delayDuration={200} disableHoverableContent>
-        <TooltipTrigger asChild>
-          <button type="button" aria-label={`${label}怎么算`}
-            className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <CircleHelp className="size-4" aria-hidden />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="start" sideOffset={6} hideArrow
-          className="max-w-[min(22rem,calc(100vw-2rem))] space-y-2 whitespace-normal border border-border bg-card p-3 text-left text-xs leading-relaxed text-foreground text-wrap shadow-md">
-          <p className="font-semibold">{helpTitle}</p>
-          {children}
-        </TooltipContent>
-      </Tooltip>
+      <CalculationTooltip title={helpTitle} trigger={
+        <button type="button" aria-label={`${label}怎么算`}
+          className="inline-flex size-6 cursor-help items-center justify-center self-center rounded-full text-foreground-muted hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <CircleHelp className="size-4" aria-hidden />
+        </button>
+      }>
+        {children}
+      </CalculationTooltip>
     </div>
   );
 }
