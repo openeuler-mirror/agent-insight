@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .collector_sources import NAMESPACE, CollectorSources, _source_state, check_receipts
 from .observations import ObservationIngest
-from .trace_refresh import measure, shared_reads
+from .trace_refresh import SharedReads, measure, shared_reads
 
 from .contracts import identifier, canonical_json, content_hash
 from .control import Conflict
@@ -21,6 +21,7 @@ from .read_transitions import TraceReadChanged
 
 LOG = logging.getLogger(__name__)
 BATCH_SIZE = 200
+_execution_fields = SharedReads()
 
 
 class UseCompatibility(Exception):
@@ -44,7 +45,7 @@ class ListPlan:
             raise UseCompatibility('complex_filter')
         mode = params.get('listPart')
         facet = params.get('facet')
-        if facet == 'values' and params.get('column') in ('framework','sourceKind'):
+        if facet == 'values' and params.get('column') in ('framework','sourceKind','user'):
             mode = 'facet'
         elif params.get('summary') == 'agents':
             mode = 'agents'
@@ -117,7 +118,7 @@ def collector_states(snapshot, con, group):
         marks = ','.join('?' for _ in chunk)
         for row in con.execute('SELECT batch_id,state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id IN ('+marks+')',(ws,*chunk)):
             batches[row['batch_id']] = row
-    sources = CollectorSources(control,ObservationIngest(control,None))
+    sources = CollectorSources(control, snapshot.api.ingest or ObservationIngest(control, None))
     for t in ids:check_receipts(sources,con,ws,t,snapshot.collectors[t],batches)
 
 
@@ -262,7 +263,7 @@ def optimized_read(api, token, workspace, params):
             from .execution_metadata import select_execution
             from .trace_analytics import MAX_EXECUTION_SOURCE_BYTES, AnalyticsTooLarge
             budget = MAX_EXECUTION_SOURCE_BYTES
-            ingest = ObservationIngest(api.control,None)
+            ingest = api.ingest or ObservationIngest(api.control, None)
             artifact_start = time.monotonic()
             missing = set()
             for t,state in page.collectors.items():
@@ -273,7 +274,11 @@ def optimized_read(api, token, workspace, params):
                     continue
                 budget -= Path(ref).stat().st_size
                 if budget<0:raise AnalyticsTooLarge('Collector page exceeds source budget')
-                executions[t] = select_execution(ingest._load(ref)['execution'])
+                # Revalidate the durable bytes even when the decoded projection is cached.
+                api.control._verify_artifact(Path(ref).name, ref)
+                key = (api.control, workspace, page.scope.principal_id, page.scope.fingerprint, t, ref)
+                executions[t] = _execution_fields.read(
+                    key, 30, lambda: select_execution(ingest._load(ref)['execution']))
             measure(artifact_ms=round((time.monotonic()-artifact_start)*1000), projected=len(page.projected))
             overrides = {}
             if missing:

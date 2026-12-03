@@ -26,6 +26,7 @@ class SharedReads:
         with self.lock:
             hit = self.cache.get(key)
             if hit and hit[0] > self.clock():
+                self.cache.move_to_end(key)
                 measure(shared='cached')
                 return json.loads(hit[1])
             future = self.pending.get(key)

@@ -81,7 +81,8 @@ def record_from_summary(row, aliases, properties, tags, owner, execution=None):
 
 
 class LegacyTraceList:
-    def __init__(self,queries,metadata=None,*,analytics=None):
+    def __init__(self,queries,metadata=None,*,analytics=None,ingest=None):
+        self.ingest = ingest
         self.queries=queries;self.control=queries.control;self.iam=queries.iam;self.metadata=metadata;self.analytics=analytics
 
     def _records(self,token,workspace,trace_ids=None):

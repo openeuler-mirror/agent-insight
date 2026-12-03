@@ -6,6 +6,8 @@ Collector records retain their source namespace. Timestamp lists, statistics and
 
 ## Viewing traces
 
+For accounts with access to multiple users, the user filter counts published traces visible to the current account.
+
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
 
 The list automatically retries brief network and service failures. If the initial load still fails, select **Retry**. A background refresh keeps the last successful page and shows its update time if the delay persists. Expired sessions and permission errors clear the records. Visible lists refresh about every 5 seconds for running traces, every 15 seconds otherwise, and every 30 seconds once stable. Repeated failures extend the interval up to 60 seconds.
