@@ -129,7 +129,6 @@ function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summ
               </td>
               <td style={{ ...cell, ...secondary }}>
                 {copy?.description ?? metric.explain}
-                {copy && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>例如：{copy.example}</span>}
                 {metric.value === null && note && <span style={{ display: 'block', fontSize: 11.5, ...muted }}>{note}</span>}
               </td>
             </tr>
@@ -255,7 +254,13 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
           </>)}
           {summary.dimensions.filter(dimension => dimension.listed).map(dimension => panel(dimension.key, <>
             <DetailHead label={dimension.label} value={dimension.score?.value ?? null}>
-              {dimension.key === 'robustness' && <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>}
+              {dimension.key === 'robustness' && <>
+                <p><strong>什么是扰动</strong>　{PERTURBATION_EXPLAIN}</p>
+                {dimension.metrics.map(metric => {
+                  const copy = CLASS_COPY[metric.name];
+                  return copy && <p key={metric.name}><strong>{copy.label}</strong>　例如，{copy.example}</p>;
+                })}
+              </>}
               <p>{dimension.explain}。</p>
               <p>{dimension.help}</p>
             </DetailHead>

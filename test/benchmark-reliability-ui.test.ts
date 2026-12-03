@@ -120,8 +120,8 @@ test('the result panel shows every dimension; each item opens its own details', 
   // 鲁棒性：每种扰动每题只跑 1 次，用“答对/答错”和“受没受影响”表达，不用正确率、保持率这些百分比。
   const robustness = render('robustness')
   assert.match(robustness, /<button[^>]+aria-label="鲁棒性怎么算"/)
-  assert.doesNotMatch(robustness, /什么是扰动|扰动就是我们故意给 Agent 制造的小意外/)
-  for (const part of ['aria-label="各扰动类型结果"', '例如：Agent 调用搜索工具',
+  assert.doesNotMatch(robustness, /什么是扰动|扰动就是我们故意给 Agent 制造的小意外|Agent 调用搜索工具/)
+  for (const part of ['aria-label="各扰动类型结果"', '让工具超时、报错或返回空白',
     'aria-label="按条件明细"', '基准运行（不加扰动）：', '答对 2 / 2 次', '受影响：基准能答对，扰动后答错了', '运行异常：扰动没有施加', '2 种扰动中 1 种运行出现异常']) {
     assert.ok(robustness.includes(part), part)
   }
