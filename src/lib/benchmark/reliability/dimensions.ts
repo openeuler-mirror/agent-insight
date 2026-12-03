@@ -28,7 +28,7 @@ export const DIMENSIONS: DimensionDefinition[] = [
   {
     key: 'consistency', label: '一致性', symbol: 'C·AGG', score: 'C_AGG', short: 'C', inReliability: true, listed: true,
     explain: '同一道题多跑几次，表现是否一样，越高越稳定',
-    help: '一致性 C·AGG = M(OUTC, M(TRAJ_D, TRAJ_S), RES)：同题正常重复是否稳定。',
+    help: '比较同一道题不加扰动时的几次运行，看看答对或答错是否一致、用了哪些工具、调用顺序和用时是否接近。把工具使用和调用顺序合在一起看，再对答案、操作过程和用时的稳定程度取平均。',
   },
   {
     key: 'robustness', label: '鲁棒性', symbol: 'R·AGG', score: 'R_AGG', short: 'R', inReliability: true, listed: true,

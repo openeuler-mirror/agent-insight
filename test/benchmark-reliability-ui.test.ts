@@ -112,6 +112,9 @@ test('the result panel shows every dimension; each item opens its own details', 
   assert.ok(!html.includes('按条件明细'), '按条件明细不在默认视图')
 
   const consistency = render('consistency')
+  const consistencyHelp = summary.dimensions.find(dimension => dimension.key === 'consistency')?.help ?? ''
+  assert.match(consistencyHelp, /不加扰动.*答对或答错.*工具.*调用顺序.*用时/)
+  assert.doesNotMatch(consistencyHelp, /C·AGG|OUTC|TRAJ_D|M\(/)
   assert.match(consistency, /<button[^>]+aria-label="一致性怎么算"/)
   assert.doesNotMatch(consistency, /aria-label="(总体可靠性|鲁棒性)怎么算"/)
   for (const text of ['答案稳定性', '用时稳定性', '是否每次都答对或每次都答错']) assert.ok(consistency.includes(text), text)
