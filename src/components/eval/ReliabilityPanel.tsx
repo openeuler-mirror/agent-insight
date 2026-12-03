@@ -161,7 +161,6 @@ function ConditionRow({ row }: { row: ConditionSummary }) {
 }
 
 function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
-  const normal = summary.accuracy.runs.normal ?? { correct: 0, total: 0 };
   return (
     <div className="overflow-x-auto">
       <table aria-label="按条件明细" style={table}>
@@ -174,13 +173,6 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
           </tr>
         </thead>
         <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={3} style={{ ...cell, ...muted }}>
-              基准运行（不加扰动）：<Answered correct={normal.correct} total={normal.total} />
-            </td>
-          </tr>
-        </tfoot>
       </table>
     </div>
   );
