@@ -56,3 +56,7 @@ Native summary/checkpoint text is now stored separately after redaction and load
 Events defaults to the whole session, with an optional before-this-request interval filter. Context source details are collapsed; content loads when expanded. Timed-out reads are cancelled and their peers disposed. At most two uncooperative underlying reads are retained; the next session can recover after one hang, while two persistent hangs stop further admission until completion or plugin recovery.
 
 Detail tabs stay at the top of the panel. Request identity belongs inside the content area, so switching tabs does not insert a header above the tab bar.
+
+## Dashboard trends and refresh
+
+The dashboard counts executions in the selected window and the preceding window of the same duration. Imported sessions without an execution remain in storage and do not contribute to these metrics. While summaries are being prepared, the dashboard shows available metrics and resumes comparisons once both windows are complete. A temporary refresh failure shows the time of the last successful read. The page retries automatically and reloads when you switch accounts or time windows.

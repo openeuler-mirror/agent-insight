@@ -69,16 +69,19 @@ class TraceQueries:
     def _candidates(self, credential, workspace_id, after, limit):
         with self.control.read_transaction() as con:
             scope=self.iam._scope(con,credential)
-            access,params=self._selection(con,scope,workspace_id)
-            if after is not None:
-                access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
-                params.extend([after[0],after[0],after[1]])
-            params.append(limit)
-            rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
-                JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
-                JOIN iam_principals p ON p.principal_id=a.owner_principal_id
-                WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
-            return scope,[dict(r) for r in rows]
+            return scope,self._candidate_rows(con,scope,workspace_id,after,limit)
+
+    def _candidate_rows(self,con,scope,workspace_id,after,limit):
+        access,params=self._selection(con,scope,workspace_id)
+        if after is not None:
+            access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
+            params.extend([after[0],after[0],after[1]])
+        params.append(limit)
+        rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
+            JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
+            JOIN iam_principals p ON p.principal_id=a.owner_principal_id
+            WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
+        return [dict(r) for r in rows]
 
     def _trace_rows(self, workspace_id, candidates, *, status, agent, search, credential=None, scope=None, read_boundaries=None):
         if not candidates:
