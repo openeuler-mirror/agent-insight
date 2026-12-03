@@ -95,7 +95,7 @@ class LegacyTraceReads:
                 yield row
             if len(rows)<200:return
 
-    def _metadata(self,row,index,summary):
+    def _metadata(self,row,index,summary,layout=None):
         attrs=_object(row.get('attributes_json'));nested=_object(attrs.get('span'))
         attrs={**attrs,**nested}
         kind=row.get('kind');role=attrs.get('legacy.role',attrs.get('role'))
@@ -137,6 +137,8 @@ class LegacyTraceReads:
         if row.get('error_type'):interaction['error']=row['error_type']
         if isinstance(attrs.get('legacy.tool_calls'),list):interaction['tool_calls']=copy.deepcopy(attrs['legacy.tool_calls'])
         elif kind=='tool' and isinstance(attrs.get('legacy.tool_call'),dict):interaction['tool_calls']=[copy.deepcopy(attrs['legacy.tool_call'])]
+        if layout:
+            interaction.update(layout.get((row['span_id'], str(row.get('revision'))), {}))
         semantic={key:value for key,value in interaction.items() if key not in {'_interactionIndex','_payloadDeferred','_payloadVersion'}}
         version={'format':1,'workspace_id':row.get('workspace_id'),'bucket':row.get('trace_bucket'),
                  'row_revision':str(row.get('revision')),'payload_revision':row['payload_revision'],'interaction':semantic}
@@ -303,6 +305,11 @@ class LegacyTraceReads:
         cursor_kind = 'legacy-session-page-v1' if legacy_structure else 'session-page-v1'
         query=hashlib.sha256(json.dumps([workspace,trace,str(summary['revision']),cursor_kind]).encode()).hexdigest()
         after=self.queries._decode(cursor,scope.fingerprint,query) if cursor else (0,'')
+        layout = {}
+        if (not legacy_structure and route.get('source_namespace') == 'collector.source.v1'
+                and summary.get('framework') == 'jiuwenswarm'):
+            from .collector_sources import session_layout
+            _, layout = session_layout(self.queries.control, token, workspace, route)
         if legacy_structure:
             result = self.session(token,workspace,trace,view='structure')
             start = after[0]
@@ -320,10 +327,12 @@ class LegacyTraceReads:
         elif span_id:
             row=self.authorized.read_span(token,workspace,route['trace_bucket'],trace,span_id)
             if not row:raise TraceNotFound('Span unavailable')
-            result={'interaction':self._full(token,workspace,route,row,self._metadata(row,index,summary),{})}
+            result={'interaction':self._full(token,workspace,route,row,self._metadata(row,index,summary,layout),{})}
         else:
             rows=self.authorized.read_spans(token,workspace,route['trace_bucket'],trace,limit=SESSION_PAGE_SIZE+1,time_after=after)
-            interactions=[self._metadata(row,index+i,summary) for i,row in enumerate(rows[:SESSION_PAGE_SIZE])]
+            interactions=[self._metadata(row,index+i,summary,layout) for i,row in enumerate(rows[:SESSION_PAGE_SIZE])]
+            if layout and _bytes(interactions) > MAX_STRUCTURE_BYTES:
+                raise CompatibilityLimitError('Trace team structure exceeds16MiB compatibility budget')
             next_cursor=None
             if len(rows)>SESSION_PAGE_SIZE:
                 last=rows[SESSION_PAGE_SIZE-1]
@@ -343,11 +352,12 @@ class LegacyTraceReads:
         if not route:raise TraceNotFound('Trace is not available')
         summary=self.queries.summary(token,workspace_id,trace_id).get('trace')
         if summary is None:raise TraceNotFound('Trace has no indexed facts')
-        source_langfuse=False
+        source_kind = None
+        layout = {}
         if route.get('source_namespace')=='collector.source.v1' and getattr(self.queries,'control',None) is not None:
-            from .collector_sources import primary_kind
-            source_langfuse=primary_kind(self.queries.control,token,workspace_id,route)=='langfuse_node'
-        if source_langfuse or route.get('source_namespace','').startswith('trace.bundle.') and route['source_namespace'].endswith('.lf'):
+            from .collector_sources import session_layout
+            source_kind, layout = session_layout(self.queries.control, token, workspace_id, route)
+        if source_kind=='langfuse_node' or route.get('source_namespace','').startswith('trace.bundle.') and route['source_namespace'].endswith('.lf'):
             return self._langfuse_session(token,workspace_id,route,summary,view,index)
         input_tokens=_integer(summary.get('input_tokens'));output_tokens=_integer(summary.get('output_tokens'))
         start=_integer(summary.get('started_at_ms'));end=_integer(summary.get('ended_at_ms'))
@@ -390,7 +400,7 @@ class LegacyTraceReads:
                     tools.setdefault(row['parent_span_id'],[]).append(dependency)
                 continue
             position+=1
-            metadata=self._metadata(row,position,summary)
+            metadata=self._metadata(row,position,summary,layout)
             for field,source in [('query','legacy.session_query'),('label','legacy.session_label')]:
                 if source_rows is None and base.get(field) is None and attrs.get(source) is not None:base[field]=attrs[source]
             if view=='interaction' and position==index:selected=(row,metadata)

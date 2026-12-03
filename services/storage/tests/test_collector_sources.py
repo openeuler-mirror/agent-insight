@@ -85,6 +85,62 @@ class CollectorSourceTests(unittest.TestCase):
         row=service.agent_metadata(self.token,'w',[{'trace_id':trace,'boundary':boundary,'registrations':True}])['items'][0]
         self.assertEqual(row['interactions'],[{'role':'user'},{'role':'assistant','agent':'build'}])
 
+    def test_team_structure_pages_keep_original_members_and_ownership(self):
+        from services.storage.compatibility import LegacyTraceReads
+
+        members = [{'sessionId': 'one', 'name': 'sum'}, {'sessionId': 'two', 'name': 'check', 'parentSessionId': 'one'}]
+        items = [
+            {'role': 'user', 'jiuwen_team_members': members},
+            {'role': 'subagent', 'subagent_session_id': 'one', 'subagent_name': 'sum',
+             'tool_calls': [{'id': 'c1', 'function': {'name': 'claim_task'}, 'output': 'private result'}]},
+            {'role': 'subagent', 'subagent_session_id': 'two', 'subagent_name': 'check'},
+        ]
+        value = self.snapshot(items, framework='jiuwenswarm')
+        receipt = self.commit(self.reserve(framework='jiuwenswarm'), value)
+        self.drain()
+        reads = LegacyTraceReads(self.queries, self.authorized)
+        def page(**params):
+            return reads.session_page(self.token, 'w', receipt['trace_id'], **params)
+        with patch('services.storage.compatibility.SESSION_PAGE_SIZE', 2):
+            first = page()
+            second = page(cursor=first['nextCursor'])
+            self.assertIsNone(second['nextCursor'])
+            turns = first['interactions'] + second['interactions']
+        self.assertEqual(turns[0]['jiuwen_team_members'], members)
+        self.assertEqual([(x['subagent_session_id'], x['subagent_name']) for x in turns[1:]],
+                         [('one', 'sum'), ('two', 'check')])
+        self.assertEqual(turns[1]['tool_calls'][0]['id'], 'c1')
+        self.assertNotIn('private result', json.dumps(turns))
+        # Force the fact-page branch against the same previously indexed facts.
+        with patch('services.storage.compatibility.MAX_LEGACY_SESSION_SPANS', 0):
+            facts = {row['spanId']: row for row in page()['interactions']}
+        for turn in turns:
+            found = facts[turn['spanId']]
+            for field in ('jiuwen_team_members', 'subagent_session_id', 'subagent_name', '_payloadVersion'):
+                self.assertEqual(found.get(field), turn.get(field))
+
+    def test_other_framework_structure_ignores_team_fields(self):
+        from services.storage.compatibility import LegacyTraceReads
+
+        value = self.snapshot([{'role': 'user', 'jiuwen_team_members': [{'sessionId': 'one', 'name': 'sum'}]},
+                               {'role': 'subagent', 'subagent_session_id': 'one'}], framework='opencode')
+        receipt = self.commit(self.reserve(framework='opencode'), value)
+        self.drain()
+        turns = LegacyTraceReads(self.queries, self.authorized).session_page(
+            self.token, 'w', receipt['trace_id'])['interactions']
+        self.assertNotIn('jiuwen_team_members', turns[0])
+        self.assertNotIn('subagent_session_id', turns[1])
+
+    def test_jiuwen_session_without_team_roster_keeps_existing_structure(self):
+        from services.storage.compatibility import LegacyTraceReads
+
+        value = self.snapshot([{'role': 'subagent', 'subagent_session_id': 'unrelated'}], framework='jiuwenswarm')
+        receipt = self.commit(self.reserve(framework='jiuwenswarm'), value)
+        self.drain()
+        turns = LegacyTraceReads(self.queries, self.authorized).session_page(
+            self.token, 'w', receipt['trace_id'])['interactions']
+        self.assertNotIn('subagent_session_id', turns[0])
+
     def test_completion_first_has_no_fake_facts_and_keeps_bucket_and_time_across_retry(self):
         source=self.body('complete',operation='complete',framework=None,completion_at_ms=1794873600000)
         complete=self.service().complete(self.api,'w',source);self.assertEqual(complete['state'],'indexed');self.assertEqual(self.facts.spans,{})
