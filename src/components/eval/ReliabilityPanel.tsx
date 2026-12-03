@@ -77,10 +77,12 @@ function NavRow({ id, selected, onSelect, swatch, label, value, note }: {
   );
 }
 
-const cell: React.CSSProperties = { padding: '7px 10px', borderTop: '1px solid var(--border)', textAlign: 'left', verticalAlign: 'top' };
-const head: React.CSSProperties = { padding: '6px 10px', fontWeight: 600, textAlign: 'left', whiteSpace: 'nowrap', ...muted };
-const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 12.5 };
-const caption: React.CSSProperties = { fontSize: 13, fontWeight: 700, margin: '4px 0' };
+const cell: React.CSSProperties = { padding: '8px 10px', borderTop: '1px solid var(--border)', textAlign: 'left', verticalAlign: 'top' };
+const head: React.CSSProperties = { padding: '7px 10px', fontWeight: 600, textAlign: 'left', whiteSpace: 'nowrap', ...muted };
+const nameHead: React.CSSProperties = { ...head, width: '29%' };
+const scoreHead: React.CSSProperties = { ...head, width: '19%' };
+const table: React.CSSProperties = { width: '100%', minWidth: 320, tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 12.5 };
+const caption: React.CSSProperties = { fontSize: 13, fontWeight: 700, padding: '4px 0 8px', textAlign: 'left' };
 
 /** 一次或多次运行的对错：只有 1 次写答对/答错，多次写答对几次；没有结果返回 null。 */
 function Answered({ correct, total }: { correct: number; total: number }) {
@@ -101,11 +103,11 @@ function impact(ratio: number): string {
 function MetricTable({ dimension, summary }: { dimension: DimensionSummary; summary: ReliabilitySummary }) {
   const robustness = dimension.key === 'robustness';
   return (
-    <table aria-label={robustness ? '各扰动类型结果' : `${dimension.label}各项指标`} style={{ ...table, tableLayout: 'fixed' }}>
+    <table aria-label={robustness ? '各扰动类型结果' : `${dimension.label}各项指标`} style={table}>
       <thead>
         <tr>
-          <th style={{ ...head, width: '29%' }}>{robustness ? '扰动类型' : '指标'}</th>
-          <th style={{ ...head, width: '19%' }}>得分</th>
+          <th style={nameHead}>{robustness ? '扰动类型' : '指标'}</th>
+          <th style={scoreHead}>得分</th>
           <th style={head}>含义</th>
         </tr>
       </thead>
@@ -163,8 +165,14 @@ function ConditionTable({ summary }: { summary: ReliabilitySummary }) {
   return (
     <div className="overflow-x-auto">
       <table aria-label="按条件明细" style={table}>
-        <caption style={{ ...caption, textAlign: 'left' }}>每种扰动的结果</caption>
-        <thead><tr>{['扰动', '扰动后', '和基准运行比'].map(label => <th key={label} style={head}>{label}</th>)}</tr></thead>
+        <caption style={caption}>每种扰动的结果</caption>
+        <thead>
+          <tr>
+            <th style={nameHead}>扰动</th>
+            <th style={scoreHead}>扰动后</th>
+            <th style={head}>和基准运行比</th>
+          </tr>
+        </thead>
         <tbody>{summary.conditions.map(row => <ConditionRow key={row.name} row={row} />)}</tbody>
         <tfoot>
           <tr>
@@ -183,9 +191,9 @@ function DetailHead({ label, value, children }: {
   label: string; value: number | null; children: React.ReactNode;
 }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+    <div className="flex items-center gap-2">
       <span style={{ fontSize: 15, fontWeight: 700 }}>{label}</span>
-      <span style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
+      <span className="tabular-nums" style={{ fontSize: 20, fontWeight: 600 }}>{pct(value)}</span>
       <Tooltip delayDuration={200} disableHoverableContent>
         <TooltipTrigger asChild>
           <button type="button" aria-label={`${label}怎么算`}
@@ -213,7 +221,7 @@ export function ReliabilityPanel({ summary, initialView = 'overall' }: { summary
   // 只渲染选中的详情，卡片高度随内容变化，不留空白。
   const panel = (id: View, children: React.ReactNode) => view === id && (
     <div key={id} role="tabpanel" id={`reliability-view-${id}`} aria-labelledby={`reliability-tab-${id}`}
-      style={{ display: 'grid', gap: 10, alignContent: 'start', minWidth: 0 }}>
+      style={{ display: 'grid', gap: 12, alignContent: 'start', minWidth: 0 }}>
       {children}
     </div>
   );
