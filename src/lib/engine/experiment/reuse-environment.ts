@@ -17,6 +17,9 @@
 import { prisma } from '@/lib/storage/prisma'
 import { ReliabilityError } from '@/lib/reliability/client-registry'
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
+import { benchmarkCoreRpc, benchmarkReadSource, withCoreBenchmarkReadView } from '@/lib/benchmark/core-store'
+import { ensureCoreExperimentReadView, experimentReadSource, requireCoreExperimentContext } from '@/lib/storage-core/experiments'
+import { findAgentDataset } from '@/server/agent_datasets_storage'
 import { readExperimentDatasetCaseBinding } from './dataset-case-binding'
 import { readSavedOptions } from './runtime-options'
 import type { EnvironmentSelection } from '@/lib/client/use-execution-environment'
@@ -31,23 +34,31 @@ function incomplete(): never {
 }
 
 export async function resolveReuseEnvironment(user: string, sourceExperimentId: string, store = prisma): Promise<EnvironmentSelection | null> {
-  const source = await store.experiment.findFirst({
+  const usesCore = store === prisma
+  if (usesCore) await ensureCoreExperimentReadView(requireCoreExperimentContext(), sourceExperimentId)
+  const reads = usesCore ? experimentReadSource(store) : store
+  const selectionQuery = {
     where: { id: sourceExperimentId, user, deletedAt: null },
     include: { benchmarkBinding: true, cases: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } } },
-  })
+  }
+  const source = await reads.experiment.findFirst(selectionQuery)
   if (!source) throw new ReliabilityError('SOURCE_EXPERIMENT_NOT_FOUND', '原实验不存在或无权访问', 404)
   const snapshot = object(source.configSnapshotJson)
   if (source.scope === 'benchmark') {
-    const binding = source.benchmarkBinding
+    const binding = usesCore
+      ? await withCoreBenchmarkReadView(sourceExperimentId, async () => (await benchmarkReadSource(store).experiment.findFirst(selectionQuery))?.benchmarkBinding)
+      : source.benchmarkBinding
     if (!binding) incomplete()
     const config = object(binding.runConfigJson)
     if (config.submissionSource === 'imported') throw new ReliabilityError('IMPORTED_EXPERIMENT', '历史导入提交实验不支持同配置运行', 409)
-    const dataset = await store.agentEvalDataset.findFirst({ where: { benchmarkDataset: { id: binding.datasetId }, user: { in: benchmarkDatasetOwners(user) } } })
-    if (!dataset) incomplete()
+    const typedDataset = usesCore ? await benchmarkCoreRpc<{ agentEvalDatasetId: string; cases: Array<{ id: string }> }>('dataset_load', { dataset_id: binding.datasetId }) : null
+    const datasetId = usesCore ? typedDataset?.agentEvalDatasetId
+      : (await store.agentEvalDataset.findFirst({ where: { benchmarkDataset: { id: binding.datasetId }, user: { in: benchmarkDatasetOwners(user) } } }))?.id
+    if (!datasetId) incomplete()
     const selection = object(binding.selectionJson)
     const cases = selection.mode === 'explicit' ? strings(selection.caseIds)
-      : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
-    return { datasetId: dataset.id, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
+      : (typedDataset?.cases ?? await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
+    return { datasetId, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
       agent: String(config.agent || source.agentName), model: String(config.model || ''), agentOptions: readSavedOptions(config.agentOptions),
       caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1 }
   }
@@ -59,14 +70,15 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
   if (!target.workerId || !target.platform || !datasetId) incomplete()
   let caseIds: string[]
   if (skillExecution) {
-    const cancelled = await store.experimentCancellation.findMany({ where: { experimentId: source.id, caseKey: { startsWith: 'dataset:' } }, select: { caseKey: true } })
+    const cancelled = await reads.experimentCancellation.findMany({ where: { experimentId: source.id, caseKey: { startsWith: 'dataset:' } }, select: { caseKey: true } })
     const removed = new Set(cancelled.map((item: { caseKey: string }) => item.caseKey.slice(8)))
     caseIds = strings(snapshot.caseIds).filter(id => !removed.has(id))
   } else {
-    const dataset = await store.agentEvalDataset.findFirst({ where: { id: datasetId, user } })
-    if (!dataset || (dataset.datasetKind === 'reliability') !== Boolean(snapshot.fiOrchestrate)) incomplete()
+    const dataset = usesCore ? await findAgentDataset(user, datasetId)
+      : await store.agentEvalDataset.findFirst({ where: { id: datasetId, user } })
+    if (!dataset || dataset.user !== user || (dataset.datasetKind === 'reliability') !== Boolean(snapshot.fiOrchestrate)) incomplete()
     let catalog: Array<{ id?: string; input?: string; values?: Record<string, unknown> }> = []
-    try { catalog = JSON.parse(dataset.casesJson) } catch { incomplete() }
+    try { catalog = usesCore ? dataset.cases : JSON.parse(dataset.casesJson) } catch { incomplete() }
     if (!Array.isArray(catalog)) incomplete()
     const faults = new Map(catalog.map((item, index) => [String(item.id || `dataset-case-${index}:${item.input || ''}`), item.values?.fault_injection_type || '']))
     caseIds = source.cases.map((item: { caseValuesJson: string | null; faultInjectionType: string | null }) => {

@@ -1764,6 +1764,7 @@ function TraceDetailView({
         }
     }, [taskId]);
 
+    const interactionRefresh = useRef<string | null>(null);
     const loadInteraction = useCallback(async (index: number) => {
         const selectedSpan = sessionRef.current?.interactions?.[index];
         const paging = sessionRef.current?.paged === true
@@ -1778,8 +1779,16 @@ function TraceDetailView({
         );
         if (!response.ok) throw new Error(await readApiError(response));
         const body = await response.json();
-        return body?.interaction;
-    }, [taskId, user, apiKey]);
+        const loaded = body?.interaction;
+        if (!source && selectedSpan?._payloadVersion && loaded?._payloadVersion !== selectedSpan._payloadVersion
+            && sessionRef.current?.interactions?.[index] === selectedSpan) {
+            const refreshKey = `${taskId}:${selectedSpan.spanId ?? index}:${selectedSpan._payloadVersion}`;
+            if (interactionRefresh.current === refreshKey) throw new Error(locale === 'zh' ? 'Trace 已更新，请刷新后重试' : 'The trace changed. Refresh and try again.');
+            interactionRefresh.current = refreshKey;
+            fetchSession(true);
+        }
+        return loaded;
+    }, [taskId, user, apiKey, fetchSession, locale]);
 
     const loadFullInteractions = useCallback(async () => {
         const requestId = sessionRequestRef.current;

@@ -40,8 +40,31 @@ class TraceListQueryTests(unittest.TestCase):
 
     def test_legacy_sources_use_compatibility(self):
         from services.storage.authorized import AuthorizedStorage
-        AuthorizedStorage(self.fixture.iam,self.fixture.facts).create_trace(self.token,'w','legacy','2026-11-25',source_namespace='collector.source.v1',native_trace_id='legacy')
+        AuthorizedStorage(self.fixture.iam,self.fixture.facts).create_trace(self.token,'w','legacy','2026-11-25',source_namespace='trace.bundle.v1',native_trace_id='legacy')
         with self.assertRaises(UseCompatibility):BatchSnapshot(self.api,self.token,'w')
+
+    def test_collector_batch_matches_legacy_and_checks_receipts(self):
+        from services.storage.tests.test_collector_sources import CollectorSourceTests
+        from services.storage.collector_sources import CollectorIndexing, CollectorSourcePending
+        from services.storage.trace_analytics import TraceAnalytics
+        f=CollectorSourceTests();f.setUp();self.addCleanup(f.doCleanups)
+        api=LegacyTraceList(f.queries,f.metadata,analytics=TraceAnalytics(f.queries,f.authorized))
+        f.commit(f.reserve())
+        with self.assertRaises(CollectorIndexing):BatchSnapshot(api,f.token,'w')
+        f.drain()
+        self.assertFalse(BatchSnapshot(api,f.tokens['bob'],'w').routes)
+        params={'paginated':'1','listPart':'records'}
+        expected=api.read(f.token,'w',params)
+        row=next(iter(f.facts.summaries.values()))
+        f.queries.optimize_lists=True
+        with patch.object(f.facts,'query_trace_list',return_value={'rows':[row]},create=True):
+            self.assertEqual(optimized_read(api,f.token,'w',params),expected)
+        routes=BatchSnapshot(api,f.token,'w').select({})
+        class Facts:
+            def _scope(self,*args):pass
+            def _request(self,sql,**kwargs):
+                return b'{"incompatible":0}' if 'incompatible' in sql else b''
+        with self.assertRaises(CollectorSourcePending):query_trace_list(Facts(),'w',routes,ListPlan('stats'))
 
     def test_page_enriches_only_selected_ids_and_preserves_record_fields(self):
         snapshot_ids=[]

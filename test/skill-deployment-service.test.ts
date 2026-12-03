@@ -6,11 +6,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import type { ClientPlatformCapability } from '@/lib/reliability/client-registry'
+import { withCoreExperiments } from '@/lib/storage-core/experiments'
+import { getSkillVersionStorageDir } from '@/lib/env'
 
-import { createIsolatedDatabase } from './helpers/isolated-database'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
-const database = createIsolatedDatabase()
 const require_ = createRequire(import.meta.url)
 const { computeSkillSnapshotHash } = require_('../src/lib/skill-workbench/domain') as typeof import('@/lib/skill-workbench/domain')
 const { handleCommandStatus } = require_('../src/lib/reliability/command-receipt') as typeof import('@/lib/reliability/command-receipt')
@@ -19,13 +22,17 @@ const { createInstallToken, registerClient, updateCapabilities, normalizeCapabil
 const { registerSocket, unregisterSocket } = require_('../src/lib/reliability/control-hub') as typeof import('@/lib/reliability/control-hub')
 const { prismaRaw } = require_('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 
-test.after(async () => {
-  await prismaRaw.$disconnect()
-  database.dispose()
-})
+const registrationUser = `deployment-registration-${process.pid}`
+const artifactUser = `skill-deploy-${process.pid}`
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+test.before(async () => { core = await startIsolatedControlCore([registrationUser, artifactUser], { worker: true }) })
+test.after(async () => { await core?.dispose() })
 
-test('registered and refreshed deployment capabilities reach the real preview command', async () => {
-  const user = `deployment-registration-${process.pid}`
+function ownerTest(name: string, user: string, run: (actor: string) => Promise<void>) {
+  test(name, () => withCoreExperiments(core.request(user), () => run(user)))
+}
+
+ownerTest('registered and refreshed deployment capabilities reach the real preview command', registrationUser, async user => {
   const name = 'registration-preview'
   const skill = await prismaRaw.skill.create({ data: { name, user } })
   await prismaRaw.skillVersion.create({ data: { skillId: skill.id, version: 1, content: '# skill' } })
@@ -36,7 +43,8 @@ test('registered and refreshed deployment capabilities reach the real preview co
   const stored = await prismaRaw.reliabilityClient.findUniqueOrThrow({ where: { clientId: client.clientId } })
   assert.deepEqual(JSON.parse(stored.capabilitiesJson).platforms[0].skillDeployment, capability)
   await updateCapabilities({ clientId: client.clientId, revision: 'updated', capabilities })
-  const execution = await prismaRaw.execution.create({ data: { user, framework: 'jiuwenswarm', clientId: client.clientId } })
+  const executionId = 'jiuwen-preview-source'
+  await core.importTrace(user, { id: executionId, framework: 'jiuwenswarm', clientId: client.clientId }, [{ role: 'assistant', content: 'completed work' }])
   const acknowledgements: Promise<unknown>[] = []
   registerSocket(client.clientId, { close() {}, send(raw) {
     const frame = JSON.parse(raw)
@@ -44,7 +52,7 @@ test('registered and refreshed deployment capabilities reach the real preview co
     acknowledgements.push(handleCommandStatus({ clientId: client.clientId, commandId: frame.commandId, status: 'SUCCEEDED', result: { current: { exists: false } } }))
   } })
   try {
-    const preview = await previewSkillDeployment({ user, skillName: name, sourceExecutionId: execution.id, source: { type: 'published_version', skillVersion: 1 } })
+    const preview = await previewSkillDeployment({ user, skillName: name, sourceExecutionId: executionId, source: { type: 'published_version', skillVersion: 1 } })
     assert.equal(preview.deployable, true)
     assert.equal(preview.target.mode, 'framework_global')
     assert.equal(preview.clientId, client.clientId)
@@ -59,12 +67,16 @@ test('deployment capability normalization strips untrusted fields and unsupporte
   assert.equal((normalizeCapabilities(raw).platforms[0] as any).skillDeployment, undefined)
 })
 
-test('artifact claims are client-bound and terminal deployment receipts are idempotent', async () => {
-  const user = `skill-deploy-${process.pid}`
+ownerTest('artifact claims are client-bound and terminal deployment receipts are idempotent', artifactUser, async user => {
   const clientId = `client-skill-deploy-${process.pid}`
   const files = { 'SKILL.md': '# deployed', 'references/a.md': 'a' }
   const artifactHash = computeSkillSnapshotHash(files)
   const skill = await prismaRaw.skill.create({ data: { name: 'deploy-test', user } })
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(getSkillVersionStorageDir(skill.id, 2), name)
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, content)
+  }
   await prismaRaw.skillVersion.create({
     data: { skillId: skill.id, version: 2, content: files['SKILL.md'], files: JSON.stringify(files) },
   })

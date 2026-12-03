@@ -17,66 +17,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createIsolatedDatabase } from './helpers/isolated-database';
-
-const database = createIsolatedDatabase();
-
 import { POST as appendExperimentCases } from '@/app/api/experiments/[id]/cases/route';
-import { prisma } from '@/lib/storage/prisma';
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
+import { requireCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments';
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 
-const TEST_USER = `experiment-quantity-${Date.now()}`;
-test.before(async () => { await ensureTestApiUsers(TEST_USER); });
+const owner = 'experiment-quantity';
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>;
+
+test.before(async () => { core = await startIsolatedControlCore([owner]); });
+test.after(async () => { await core?.dispose(); });
 
 async function createExperiment(): Promise<string> {
-  const experiment = await prisma.experiment.create({
-    data: {
-      user: TEST_USER,
-      name: '实验数量边界测试',
-      type: 'single',
-      evaluatorIdsJson: JSON.stringify(['preset-agent-task-completion']),
-      status: 'draft',
-    },
-    select: { id: true },
+  return withCoreExperiments(core.request(owner), async () => {
+    const { experiment } = await requireCoreExperimentContext().rpc('create', {
+      experiment: { name: '实验数量边界测试', type: 'single' },
+    }) as { experiment: { id: string } };
+    return experiment.id;
   });
-  return experiment.id;
+}
+
+function caseCount(experimentId: string): Promise<number> {
+  return withCoreExperiments(core.request(owner), async () => {
+    const { experiment } = await requireCoreExperimentContext().rpc('read', {
+      experiment_id: experimentId,
+    }) as { experiment: { cases: unknown[] } };
+    return experiment.cases.length;
+  });
 }
 
 function appendRequest(experimentId: string, count: number): Promise<Response> {
   const cases = Array.from({ length: count }, (_, index) => ({
-    taskId: `${experimentId}-trace-${index + 1}`,
     input: `输入 ${index + 1}`,
     actualOutput: `输出 ${index + 1}`,
   }));
   return appendExperimentCases(
-    testRequest(`http://localhost/api/experiments/${experimentId}/cases`, TEST_USER, {
+    new Request(`http://localhost/api/experiments/${experimentId}/cases`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: TEST_USER, cases, autoRun: false }),
+      headers: { 'Content-Type': 'application/json', authorization: `Bearer ${core.tokens[owner]}` },
+      body: JSON.stringify({ user: owner, cases, autoRun: false }),
     }),
     { params: Promise.resolve({ id: experimentId }) },
   );
 }
-
-test.after(async () => {
-  await prisma.experiment.deleteMany({ where: { user: TEST_USER } });
-  await prisma.$disconnect();
-  database.dispose();
-});
 
 test('case 追加数量边界：200 条成功，201 条拒绝且不产生部分写入', async () => {
   const acceptedExperimentId = await createExperiment();
   const accepted = await appendRequest(acceptedExperimentId, 200);
   const acceptedBody = await accepted.json();
 
-  assert.equal(accepted.status, 200);
+  assert.equal(accepted.status, 200, JSON.stringify(acceptedBody));
   assert.equal(acceptedBody.added, 200);
   assert.equal(acceptedBody.reused, 0);
   assert.equal(acceptedBody.evaluating, false);
-  assert.equal(
-    await prisma.experimentCase.count({ where: { experimentId: acceptedExperimentId } }),
-    200,
-  );
+  assert.equal(await caseCount(acceptedExperimentId), 200);
 
   const rejectedExperimentId = await createExperiment();
   const rejected = await appendRequest(rejectedExperimentId, 201);
@@ -84,8 +77,5 @@ test('case 追加数量边界：200 条成功，201 条拒绝且不产生部分�
 
   assert.equal(rejected.status, 400);
   assert.match(rejectedBody.error, /一次最多追加 200 条 case/);
-  assert.equal(
-    await prisma.experimentCase.count({ where: { experimentId: rejectedExperimentId } }),
-    0,
-  );
+  assert.equal(await caseCount(rejectedExperimentId), 0);
 });

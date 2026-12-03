@@ -640,6 +640,7 @@ export function ExperimentWizard({
   const [advancingTrace, setAdvancingTrace] = useState(false);
   const traceAdvanceRef = useRef(false);
   const agentsRequestIdRef = useRef(0);
+  const pendingAgents = useRef<{ user: string; requestId: number; result: Promise<AgentOption[]> } | null>(null);
 
   // ① 实验设计
   const [name, setName] = useState(() => skillContext
@@ -873,20 +874,31 @@ export function ExperimentWizard({
 
   const refreshAgents = useCallback(async (confirmPreparation = false) => {
     if (!user || (traceAdvanceRef.current && !confirmPreparation)) return [];
-    const requestId = ++agentsRequestIdRef.current;
-    const query = new URLSearchParams({ user });
-    const response = await apiFetch(`/api/experiments/agents?${query}`);
-    if (!response.ok) throw new Error('Agent 列表刷新失败');
-    const data = await response.json();
-    const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
-    if (agentsRequestIdRef.current === requestId) {
-      setAgents(updated);
-      setTraceGenerationDiagnostics(Array.isArray(data?.traceGenerationDiagnostics) ? data.traceGenerationDiagnostics : []);
+    const pending = pendingAgents.current;
+    if (!confirmPreparation && pending?.user === user && pending.requestId === agentsRequestIdRef.current) {
+      return pending.result;
     }
-    return updated;
+    const requestId = ++agentsRequestIdRef.current;
+    const result = (async () => {
+      const response = await apiFetch(`/api/experiments/agents?user=${encodeURIComponent(user)}`);
+      if (!response.ok) throw new Error('Agent 列表刷新失败');
+      const data = await response.json();
+      const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
+      if (agentsRequestIdRef.current === requestId) {
+        setAgents(updated);
+        setTraceGenerationDiagnostics(Array.isArray(data?.traceGenerationDiagnostics) ? data.traceGenerationDiagnostics : []);
+      }
+      return updated;
+    })();
+    pendingAgents.current = { user, requestId, result };
+    try {
+      return await result;
+    } finally {
+      if (pendingAgents.current?.requestId === requestId) pendingAgents.current = null;
+    }
   }, [user]);
 
-  useEffect(() => () => { agentsRequestIdRef.current += 1; }, [refreshAgents]);
+  useEffect(() => () => { agentsRequestIdRef.current += 1; }, [user]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1814,20 +1826,33 @@ export function ExperimentWizard({
           else throw error;
         }
       }
-      const casesPayload = selectedList.map((c) => ({
-        executionId: traceMode === 'generate' ? undefined : c.executionId,
-        taskId: c.taskId || undefined,
-        input: c.input,
-        datasetInput: c.datasetInput,
-        actualOutput: c.actualOutput,
-        referenceOutput: c.referenceOutput,
-        evaluatorContext: c.evaluatorContext,
-        faultInjectionType: c.faultInjectionType || undefined,
-        values: c.values,
-        datasetId: c.datasetId,
-        datasetCaseId: c.datasetCaseId,
-        ...(referenceOverrideFor(c) ? { referenceOverride: referenceOverrideFor(c) } : {}),
-      }));
+      const casesPayload = [];
+      for (const c of selectedList) {
+        let actualOutput = c.actualOutput;
+        // Trace 列表的摘要可能省略较长的输出。
+        if (traceMode === 'existing' && expType !== 'llm' && skillPreset !== 'skill-ab' && !actualOutput) {
+          const response = await apiFetch(`/api/observe/traces/export?executionId=${encodeURIComponent(c.executionId)}`);
+          if (!response.ok) throw new Error('读取所选 Trace 的实际输出失败，请刷新后重试');
+          const bundle = await response.json() as { executions?: Array<{ execution: { id: string; finalResult?: string | null } }> };
+          const trace = bundle.executions?.find(item => item.execution.id === c.executionId)?.execution;
+          if (!trace) throw new Error('所选 Trace 已变化，请重新选择');
+          actualOutput = trace.finalResult ?? '';
+        }
+        casesPayload.push({
+          executionId: traceMode === 'generate' ? undefined : c.executionId,
+          taskId: c.taskId || undefined,
+          input: c.input,
+          datasetInput: c.datasetInput,
+          actualOutput,
+          referenceOutput: c.referenceOutput,
+          evaluatorContext: c.evaluatorContext,
+          faultInjectionType: c.faultInjectionType || undefined,
+          values: c.values,
+          datasetId: c.datasetId,
+          datasetCaseId: c.datasetCaseId,
+          ...(referenceOverrideFor(c) ? { referenceOverride: referenceOverrideFor(c) } : {}),
+        });
+      }
       const selectedEvaluatorConfigs = Object.fromEntries(
         Object.entries(evaluatorConfigs).filter(([id]) => selectedEvaluators.has(id)),
       );

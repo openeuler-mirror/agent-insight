@@ -26,6 +26,7 @@ import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { listWorkerExecutionTargets } from '@/lib/fault-injection/worker-protocol';
 import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/execution-targets';
 import { canonicalExperimentAgentName, JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from '@/lib/engine/experiment/agent-identity';
+import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read-retry';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +42,10 @@ export async function GET(req: Request):Promise<Response> {
     const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
 
     const [grouped, faultInjectionTargets, genericTraceAvailability] = await Promise.all([
-      getCoreExperimentContext()?coreAgentGroups():prisma.execution.groupBy({
+      getCoreExperimentContext()?withCoreReadRetry(req, () => {
+        bindCoreReadIdentity(requireCoreExperimentContext().actor);
+        return coreAgentGroups();
+      }):prisma.execution.groupBy({
       by: ['agentName', 'framework'],
       where: {
         ...userFilter,

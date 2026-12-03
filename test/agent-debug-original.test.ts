@@ -200,11 +200,13 @@ test('fault diagnosis trace persistence uses one mode-specific skill label', () 
   const generalRunner = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'engine', 'general-agent', 'runner.ts'), 'utf-8');
   const agentDebugRunner = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'engine', 'agent-debug', 'runner.ts'), 'utf-8');
   const diagnosisRoute = fs.readFileSync(path.join(process.cwd(), 'src', 'app', 'api', 'fault', 'diagnosis', 'stream', 'route.ts'), 'utf-8');
+  const diagnosis = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'storage-core', 'diagnosis.ts'), 'utf-8');
 
   assert.ok(generalRunner.includes('const effectiveTraceSkill = skillMeta?.name ?? input.skill ?? input.tagSkill ?? systemAgentDefinition?.traceSkill'));
   assert.equal(generalRunner.match(/skill: effectiveTraceSkill/g)?.length, 3);
   assert.match(agentDebugRunner, /tagSkill: AGENT_DEBUG_SKILL_NAME/);
-  assert.match(diagnosisRoute, /tagSkill: 'agent-debug-diagnosis'/);
+  assert.match(diagnosisRoute, /handleCoreDiagnosisStream\(request,/);
+  assert.match(diagnosis, /tagSkill:\s*'agent-debug-diagnosis'/);
 });
 
 test('agent-debug runner uses the validated final report file as the only report source', () => {
@@ -252,9 +254,12 @@ test('agent-debug reruns reset the report attempt start time', () => {
 
 test('agent-debug GET exposes completed reports from older generators', () => {
   const route = fs.readFileSync(path.join(process.cwd(), 'src', 'app', 'api', 'observe', 'executions', '[executionId]', 'agent-debug', 'route.ts'), 'utf-8');
+  const handler = fs.readFileSync(path.join(process.cwd(), 'src', 'lib', 'storage-core', 'report-handlers.ts'), 'utf-8');
+  const service = fs.readFileSync(path.join(process.cwd(), 'services', 'storage', 'trace_reports.py'), 'utf-8');
 
-  assert.match(route, /const report = row\?\.status === 'done' \? parseReportPayload\(row\) : null/);
-  assert.match(route, /existing\?\.status === 'done' && existing\.generator === AGENT_DEBUG_GENERATOR/);
+  assert.match(route, /handleCoreReport\(_request, executionId, 'agent-debug'\)/);
+  assert.match(handler, /report:\s*value\.row\?\.status\s*===\s*'done'\s*\?\s*value\.payload\s*:\s*null/);
+  assert.match(service, /current\['generator'\] == generator.+current\['status'\] in \('done', 'skipped'\)/);
 });
 
 test('agent-debug no longer uses candidate windows for analysis', () => {
@@ -289,13 +294,15 @@ test("specialized diagnosis orchestration stays inside the unified Skill", () =>
   const root = process.cwd();
   const runner = fs.readFileSync(path.join(root, "src", "lib", "engine", "agent-debug", "runner.ts"), "utf8");
   const diagnosisRoute = fs.readFileSync(path.join(root, "src", "app", "api", "fault", "diagnosis", "stream", "route.ts"), "utf8");
+  const diagnosis = fs.readFileSync(path.join(root, "src", "lib", "storage-core", "diagnosis.ts"), "utf8");
 
   assert.equal((runner.match(/await runGeneralAgent\(/g) || []).length, 1);
   assert.doesNotMatch(runner, /runSkillDetectors|enrichDetectorFindings|requestDetectorMergeDecisions|reconcileDetectorFindings/);
   assert.doesNotMatch(diagnosisRoute, /runTargetedDiagnosis|targetedFindings/);
   assert.match(diagnosisRoute, /detector_runner\.py run-all --mode targeted/);
-  assert.match(diagnosisRoute, /interactionPolicy: .auto-allow./);
-  assert.match(diagnosisRoute, /agent: .build./);
+  assert.match(diagnosisRoute, /handleCoreDiagnosisStream\(request,\{prepare:prepareDiagnosisPrompt/);
+  assert.match(diagnosis, /interactionPolicy:\s*'auto-allow'/);
+  assert.match(diagnosis, /agent:\s*'build'/);
   for (const file of ["detector-runtime.ts", "interactive-diagnosis.ts", "detector-reconciliation.ts", "finding-reconciler.ts", "finding-enricher.ts"]) {
     assert.equal(fs.existsSync(path.join(root, "src", "lib", "engine", "agent-debug", file)), false);
   }

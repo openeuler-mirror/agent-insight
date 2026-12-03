@@ -16,20 +16,17 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createIsolatedDatabase } from './helpers/isolated-database';
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
-
-const database = createIsolatedDatabase();
+import { startIsolatedControlCore } from './helpers/isolated-control-core';
 const { prisma } = require('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma');
 const { GET: listAgents } = require('@/app/api/experiments/agents/route') as typeof import('@/app/api/experiments/agents/route');
 
-test.after(async () => { await prisma.$disconnect(); database.dispose(); });
-
 async function fixture(t: import('node:test').TestContext, { offline = false, harborReady = false } = {}) {
-  const clientId = `readiness-${t.name}`;
-  await ensureTestApiUsers(clientId);
-  await prisma.reliabilityClient.create({ data: {
-    clientId, user: clientId, name: 'readiness host', hostname: 'benchmark-host',
+  const user = 'benchmark-readiness';
+  const clientId = 'benchmark-client';
+  const core = await startIsolatedControlCore([user]);
+  t.after(core.dispose);
+  await core.run(user, () => prisma.reliabilityClient.create({ data: {
+    clientId, user, name: 'readiness host', hostname: 'benchmark-host',
     status: 'online', serviceHealth: 'healthy',
     lastSeenAt: new Date(offline ? Date.now() - 86_400_000 : Date.now()),
     capabilitiesJson: JSON.stringify({
@@ -42,10 +39,12 @@ async function fixture(t: import('node:test').TestContext, { offline = false, ha
       ],
       components: { 'harbor/v1': { ready: harborReady } },
     }),
-  } });
-  t.after(async () => { await prisma.reliabilityClient.deleteMany({ where: { clientId } }); });
-  const response = await listAgents(testRequest(`http://localhost/api/experiments/agents?user=${encodeURIComponent(clientId)}`, clientId));
-  assert.equal(response.status, 200);
+  } }));
+  const request = new Request(`http://localhost/api/experiments/agents?user=${user}`, {
+    headers: { authorization: `Bearer ${core.tokens[user]}` },
+  });
+  const response = await listAgents(request);
+  assert.equal(response.status, 200, await response.clone().text());
   return response.json();
 }
 

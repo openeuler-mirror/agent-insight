@@ -554,7 +554,7 @@ export async function GET(
         ? configSnapshot.grayscaleTaskId
         : '';
       if (grayscaleTaskId && evaluatorIds.length) {
-        const grayscaleTask = await experimentReads.grayscaleTask.findFirst({
+        const grayscaleTask = coreContext || skillExecutionSnapshot ? null : await experimentReads.grayscaleTask.findFirst({
           where: { id: grayscaleTaskId, ...(username ? { user: username } : {}) },
           select: { caseStatesJson: true },
         });

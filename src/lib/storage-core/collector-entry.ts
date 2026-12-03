@@ -109,7 +109,7 @@ export async function mutateCoreCollectorSession(identity:CoreCollectorIdentity,
 export async function patchCoreCollectorSession(request:Request,taskId:string,changes:Row){const identity=getActiveCoreCollectorIdentity()||await resolveCollectorRequest(request,'snapshot');const {getCoreSessionScope}=await import('./session-source');const source=getCoreSessionScope()?.values.get(taskId);return mutateCoreCollectorSession(identity,taskId,changes,'patch',randomUUID(),source);}
 export async function handleCoreCollectorUpload(request:Request){
  try{
-  const body=await request.json();const data=structuredClone(body?.data??body);if(!data||typeof data!=='object'||Array.isArray(data))throw fail(400,'Collector object required');
+  const body=await request.json().catch(()=>{throw fail(400,'Invalid collector JSON');});const data=structuredClone(body?.data??body);if(!data||typeof data!=='object'||Array.isArray(data))throw fail(400,'Collector object required');
   if (String(data.framework || '').toLowerCase() === 'opencode' && /^ses_ih_/.test(String(data.task_id || '').trim())) {
    return Response.json({error:'Legacy OpenCode Trace upload has been retired'},{status:410});
   }

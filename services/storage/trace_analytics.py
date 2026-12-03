@@ -743,11 +743,11 @@ class TraceAnalytics:
                         if source_bytes>128*1024*1024:raise AnalyticsTooLarge('Agent metadata sources exceed byte budget')
                         text=source['sections'].get('legacy_interaction')
                         if capsule:
+                            attrs=json.loads(source['sections']['attributes']).get('span',{})
+                            if attrs.get('legacy.transfer_kind')=='carrier':continue
                             if text is None:raise AnalyticsUnavailable('Original Agent registration source is missing')
                             raw=json.loads(text)
                             if begin['route']['source_namespace']=='agent.record.v1':
-                                attrs=json.loads(source['sections']['attributes']);attrs=attrs.get('span',{})
-                                if attrs.get('legacy.transfer_kind')=='carrier':continue
                                 if raw.get('format')!='agent-insight.trace-item' or raw.get('version')!=1 or raw.get('kind')!='interaction' or not isinstance(raw.get('value'),dict):raise AnalyticsUnavailable('Recorded Agent registration source differs')
                                 projected=LegacyTraceReads(self.queries,self.authorized)._metadata(span,len(original),summary)
                                 original.append((len(original),{**projected,**raw['value']}))

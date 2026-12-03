@@ -21,24 +21,90 @@ import { createIsolatedDatabase } from './helpers/isolated-database';
 
 const database = createIsolatedDatabase();
 
-import { GET as listExperiments } from '@/app/api/experiments/route';
-import { GET as getExperimentDetail } from '@/app/api/experiments/[id]/route';
-import { GET as listEvalRuns } from '@/app/api/experiments/eval-runs/route';
-import { GET as listEvalResults } from '@/app/api/experiments/eval-results/route';
-import { GET as listExperimentAgents } from '@/app/api/experiments/agents/route';
-import { GET as listExperimentTraces } from '@/app/api/experiments/traces/route';
+import { GET as getExperiments } from '@/app/api/experiments/route';
+import { GET as getDetail } from '@/app/api/experiments/[id]/route';
+import { GET as getEvalRuns } from '@/app/api/experiments/eval-runs/route';
+import { GET as getEvalResults } from '@/app/api/experiments/eval-results/route';
+import { GET as getAgents } from '@/app/api/experiments/agents/route';
+import { GET as getTraces } from '@/app/api/experiments/traces/route';
 import {
-  GET as listComments,
-  POST as postComment,
+  GET as getComments,
+  POST as createComment,
 } from '@/app/api/experiments/[id]/comments/route';
-import { PATCH as patchResult } from '@/app/api/experiments/[id]/results/[resultId]/route';
-import { prisma } from '@/lib/storage/prisma';
+import { PATCH as updateResult } from '@/app/api/experiments/[id]/results/[resultId]/route';
+import { withCoreExperiments } from '@/lib/storage-core/experiments';
+import { prisma } from './helpers/historical-prisma';
 import { ensureTestApiUsers, testRequest } from './helpers/api-auth';
 
 const TEST_USER = `experiment-api-limits-${Date.now()}`;
 const authRequest = (url: string, init?: RequestInit) => testRequest(url, TEST_USER, init);
 let primaryExperimentId = '';
 let resultId = '';
+
+async function experimentSnapshot(id?: string) {
+  const rows = await prisma.experiment.findMany({
+    where: { user: TEST_USER, ...(id ? { id } : {}) },
+    include: {
+      cases: { include: { results: { select: {
+        id: true, experimentId: true, caseId: true, evaluatorId: true, status: true, score: true,
+        humanScore: true, humanReason: true, humanBy: true, humanAt: true, errorMessage: true,
+        createdAt: true, updatedAt: true,
+      } } } },
+      groups: true, comments: true,
+    },
+  });
+  return rows.map(experiment => ({
+    coverage: 'complete', experiment, executions: [], sessions: [], cancellations: [],
+    local_executions: [], benchmark_runs: [], commands: [], fi_runs: [], grayscale_tasks: [],
+  }));
+}
+
+function runRoute<Params extends unknown[]>(handler: (request: Request, ...params: Params) => Promise<Response>) {
+  return (request: Request, ...params: Params) => withCoreExperiments(request, () => handler(request, ...params), { fetcher });
+}
+
+const fetcher: typeof fetch = async (input, init) => {
+  const url = new URL(String(input));
+  if (url.pathname === '/v1/compat/observe/data') {
+    const agentName = url.searchParams.get('agentName') || undefined;
+    const traces = await prisma.execution.findMany({ where: { user: TEST_USER, agentName } });
+    return Response.json({ value: traces.map(trace => ({ ...trace, upload_id: trace.id, task_id: trace.taskId })) });
+  }
+  if (url.pathname !== '/v1/compat/experiments') return fetch(input, init);
+
+  const command = JSON.parse(String(init?.body));
+  switch (command.action) {
+    case 'list_view':
+    case 'read_view':
+      return Response.json({ value: { coverage: 'complete', snapshots: await experimentSnapshot(command.experiment_id) } });
+    case 'comment': {
+      assert.equal(command.experiment_id, primaryExperimentId);
+      const value = await prisma.experimentEvalComment.create({ data: { experimentId: primaryExperimentId, body: command.body, user: TEST_USER } });
+      return Response.json({ value });
+    }
+    case 'review': {
+      assert.equal(command.experiment_id, primaryExperimentId);
+      assert.equal(command.result_id, resultId);
+      await prisma.experimentEvalResult.update({
+        where: { id: resultId }, select: { id: true },
+        data: { humanScore: command.human_score, humanReason: command.human_reason },
+      });
+      return Response.json({ value: (await experimentSnapshot(primaryExperimentId))[0] });
+    }
+    default:
+      assert.fail(`Unexpected experiment action ${command.action}`);
+  }
+};
+
+const listExperiments = runRoute(getExperiments);
+const getExperimentDetail = runRoute(getDetail);
+const listEvalRuns = runRoute(getEvalRuns);
+const listEvalResults = runRoute(getEvalResults);
+const listExperimentAgents = runRoute(getAgents);
+const listExperimentTraces = runRoute(getTraces);
+const listComments = runRoute(getComments);
+const postComment = runRoute(createComment);
+const patchResult = runRoute(updateResult);
 
 test.before(async () => {
   await ensureTestApiUsers(TEST_USER);

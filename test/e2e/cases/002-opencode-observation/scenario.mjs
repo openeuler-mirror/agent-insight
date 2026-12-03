@@ -66,8 +66,9 @@ export async function scenario002(ctx) {
     });
     await stage('ingest', '本轮新 Trace 唯一入库、归属正确且包含实际工具输入输出和最终结果', async () => {
       const records = await poll(async () => api(`/api/observe/data?user=${encodeURIComponent(username)}&taskId=${encodeURIComponent(native.sessionId)}&includeEvaluations=0&skipAutoEvalReady=1`), rows => Array.isArray(rows) && rows.length > 0 && rows[0].trace_status === 'success', 120000);
+      writePrivate(path.join(root, 'private/trace-list-records.json'), records);
       assert.equal(records.length, 1, 'Duplicate root executions for native session');record = records[0];
-      assert.equal(record.framework, 'opencode');assert.ok(record.query.includes(marker));
+      assert.equal(record.framework, 'opencode');assert.ok(record.query?.includes(marker), 'Trace list lost the native task input');
       session = await poll(async () => api(`/api/observe/session?taskId=${encodeURIComponent(native.sessionId)}`, {}, true), value => {
         if (!value) return false;
         writePrivate(path.join(root, 'private/last-observed-session.json'), value);
