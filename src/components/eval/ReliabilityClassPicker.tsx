@@ -31,7 +31,7 @@ export const CLASS_COPY: Partial<Record<string, { label: string; description: st
 };
 
 /**
- * 每个小类的界面文案：名称、一句说明，以及示例（工具原本返回的内容 → Agent 实际看到的内容）。
+ * 每个小类的界面文案：名称、一句说明，以及示例（扰动前的原始内容和扰动后的实际内容）。
  * 示例取自扰动注册表（services/harbor/reliability/hook/perturbations）对同一输入的真实输出。
  * 每次运行只扰动 1 次工具调用（从第一次符合条件的调用开始），其余调用照常。
  */
@@ -116,9 +116,7 @@ const NOT_EXECUTED = '（工具不执行）';
 const shown = (text: string) => text.replace(/\\n/g, '\n');
 
 /**
- * 小类示例：上下两个独立的框——"工具返回"（灰底、左侧细灰线，原始内容）↓"Agent 看到"（淡琥珀底、左侧细琥珀线，表示被改动过），
- * 与选中卡片的主题紫色区分开，多行内容也能一眼分清；
- * 工具不执行的小类只有一个"工具未执行 · Agent 看到"的框。
+ * 展示扰动前后的内容。工具未执行时没有原始结果，只展示扰动后的提示。
  */
 function Example({ name }: { name: string }) {
   const copy = SUBTYPE_COPY[name];
@@ -128,7 +126,7 @@ function Example({ name }: { name: string }) {
   const seen = (
     <span className="block rounded-md border border-border px-2.5 py-1.5"
       style={{ borderLeft: '2px solid color-mix(in srgb, var(--warning) 45%, var(--border))', background: 'color-mix(in srgb, var(--warning) 5%, var(--background))' }}>
-      <span className={caption}>{copy.before === NOT_EXECUTED ? '工具未执行 · Agent 看到' : 'Agent 看到'}</span>
+      <span className={caption}>扰动后</span>
       <span className={text} title={shown(copy.after)}>{shown(copy.after)}</span>
     </span>
   );
@@ -137,7 +135,7 @@ function Example({ name }: { name: string }) {
       {copy.before !== NOT_EXECUTED && <>
         <span className="block rounded-md border border-border bg-background-secondary px-2.5 py-1.5"
           style={{ borderLeft: '2px solid var(--border-dark)' }}>
-          <span className={caption}>工具返回</span>
+          <span className={caption}>扰动前</span>
           <span className={text} title={shown(copy.before)}>{shown(copy.before)}</span>
         </span>
         <span aria-hidden="true" className="block py-0.5 text-center text-[11px] leading-none text-foreground-muted">↓</span>
