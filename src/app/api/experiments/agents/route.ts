@@ -1,6 +1,5 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
-import {withCoreExperimentMutationRoute,getCoreExperimentContext,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
-import {requestCore} from '@/lib/storage-core/server';
+import { withCoreExperimentMutationRoute, requireCoreExperimentContext } from '@/lib/storage-core/experiments';
+import { requestCore } from '@/lib/storage-core/server';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -20,42 +19,29 @@ import {requestCore} from '@/lib/storage-core/server';
 import type { RuntimeDefinition } from '../../../../../packages/agent-runtime/index.cjs';
 // 实验向导 ① 步：候选 Agent 下拉 —— distinct Execution.agentName（root trace），按出现次数降序。
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
-import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { listWorkerExecutionTargets } from '@/lib/fault-injection/worker-protocol';
-import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/execution-targets';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, listClientTraceGenerationAvailability, loadExperimentTraceAgentResolver } from '@/lib/engine/experiment/execution-targets';
 import { canonicalExperimentAgentName, JIUWEN_AGENT_NAME, JIUWEN_DEFAULT_AGENT_NAME } from '@/lib/engine/experiment/agent-identity';
 import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read-retry';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request):Promise<Response> {
-  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.compatibilityRoute)return withCoreExperimentMutationRoute(req,GET);
+export function GET(req: Request): Promise<Response> {
+  return withCoreExperimentMutationRoute(req, listAgents);
+}
+
+async function listAgents(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const { username } = await resolveUser(req, url.searchParams.get('user'));
     if (!username) {
       return NextResponse.json({ error: 'user is required' }, { status: 401 });
     }
-    const userFilter = username ? { user: username } : {};
-    const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
-
     const [grouped, faultInjectionTargets, genericTraceAvailability] = await Promise.all([
-      getCoreExperimentContext()?coreAgentGroups(req).catch(error => {
+      coreAgentGroups(req).catch(error => {
         console.warn('[Experiment Agent History]', error);
         return null;
-      }):prisma.execution.groupBy({
-      by: ['agentName', 'framework'],
-      where: {
-        ...userFilter,
-        isSubagent: false,
-        agentName: { not: null },
-        AND: [userOwnershipWhere],
-      },
-      _count: { agentName: true },
-      orderBy: { _count: { agentName: 'desc' } },
-      take: 200,
       }),
       listWorkerExecutionTargets(username),
       listClientTraceGenerationAvailability(username),
@@ -146,6 +132,29 @@ export async function GET(req: Request):Promise<Response> {
     for (const target of genericTraceAvailability.reportedTargets) {
       if (!traceTargets.has(target)) attachTarget(target, 'reported');
     }
+    const enterpriseCandidates = Array.from(byName.values()).filter(candidate => isJiuwenEnterpriseAgent(candidate.name));
+    if (enterpriseCandidates.length && grouped !== null) {
+      const [resolveTraceAgent, ownGroups] = await Promise.all([
+        loadExperimentTraceAgentResolver(username),
+        coreAgentGroups(req, true).catch(error => {
+          console.warn('[Enterprise Agent History]', error);
+          return [];
+        }),
+      ]);
+      const countsByName = new Map(ownGroups.map(row => [row.agentName, row._count.agentName]));
+      for (const candidate of enterpriseCandidates) {
+        try {
+          const scope = resolveTraceAgent(candidate.name);
+          candidate.traces = countsByName.get(scope.agentName) || 0;
+        } catch (error) {
+          if (!(error instanceof ExperimentTraceAgentError)) throw error;
+          candidate.traces = 0;
+          genericTraceAvailability.diagnostics.push({ platform: 'jiuwenswarm', code: error.code,
+            message: `${candidate.targets[0]?.agentLabel || candidate.name}：${error.message}` });
+        }
+      }
+    }
+
     const hasRunnableJiuwen = Array.from(byName.values()).some((candidate) =>
       candidate.targets.some((target) => target.platform === 'jiuwenswarm' && target.supportsGenericTrace));
     const agents = Array.from(byName.values())
@@ -198,12 +207,16 @@ export async function GET(req: Request):Promise<Response> {
   }
 }
 
-async function coreAgentGroups(req: Request) {
+async function coreAgentGroups(req: Request, ownJiuwenOnly = false) {
   const { actor, options } = requireCoreExperimentContext();
   const signal = AbortSignal.any([req.signal, AbortSignal.timeout(8_000)]);
   return withCoreReadRetry(new Request(req, { signal }), async () => {
     bindCoreReadIdentity(actor);
     const query = new URLSearchParams({ workspace_id: actor.workspace, ownership: 'user', summary: 'agentGroups' });
+    if (ownJiuwenOnly) {
+      query.set('framework', 'jiuwenswarm');
+      query.set('traceUser', actor.principalUsername || actor.username);
+    }
     const { data } = await requestCore(`/v1/compat/observe/data?${query}`, {
       token: actor.token, signal, responseLimit: 1024 * 1024,
     }, options.fetcher || fetch);

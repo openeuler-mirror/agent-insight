@@ -129,7 +129,7 @@ OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮�
 
 Harbor 在题目沙箱内启动 `jiuwenswarm-process --run-json`。每次作答初始化独立会话，将题目的工作区绑定为当前项目，使用 JiuwenSwarm 原生文件与命令工具。当前适配支持单 Agent，任务额外指定的 Skill 和 MCP 暂未接入。[运行环境准备](../../how-to/evaluation/benchmarks/deploy-services.md#在任务沙箱运行-jiuwenswarm)
 
-沙箱内的观测扩展将 LLM、工具和 Agent Span 通过本地 OTLP 接收器写成 `jiuwen-trace.otlp.json`。Harbor 收回日志后，Insight 客户端脱敏并通过现有 OTLP 接口鉴权上传，沿用上传队列和重试机制。平台以 JiuwenSwarm 原生链路入库，客户端把平台确认的 `jiuwen-<traceId>` 回传给本次 Run。链路上传独立于评分，重跑使用新链路。
+沙箱内的观测扩展将 LLM、工具和 Agent Span 通过本地 OTLP 接收器写成 `jiuwen-trace.otlp.json`。Harbor 收回日志后，Insight 客户端脱敏并通过现有 OTLP 接口鉴权上传，沿用上传队列和重试机制。客户端用原始 OTLP Trace ID 核对上传回执，再通过 `jiuwen-<traceId>` 将链路关联到本次 Run。平台完成入库后可查看链路。链路上传独立于评分，重跑使用新链路。
 
 ### 运行时序
 
@@ -176,4 +176,4 @@ scale = 100
 precision = 1
 ```
 
-`format` 支持 `number`、`boolean`、`percentage`。判定格式要求声明不同的 `trueValue`、`falseValue`，只有精确匹配时才显示对应结论。数值可设置 `scale`、`precision` 和 `unit`，例如原始比例 0.85 乘以 100 后显示 85.0%。缺少定义时，单题详情将 `reward` 显示为「评测值」，其他指标沿用名称和数值。显示映射按导入时的任务快照生效，仅影响展示。
+`format` 支持 `number`、`boolean`、`percentage`。判定格式要求声明不同的 `trueValue`、`falseValue`，只有精确匹配时才显示对应结论。数值可设置 `scale`、`precision` 和 `unit`，例如原始比例 0.85 乘以 100 后显示 85.0%。Harbor 评估器卡片的标题栏显示评测结论和百分制本题得分。用于百分制得分的 `reward` 行会省略，其余指标直接显示在卡片内。缺少显示定义时，指标沿用原名称和数值。显示映射按导入时的任务快照生效，仅影响展示。

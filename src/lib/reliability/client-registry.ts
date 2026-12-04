@@ -35,7 +35,7 @@ export type ClientPlatformCapability = {
   version?: string
   models?: string[]
   agents?: string[]
-  agentCatalog?: Array<{ id: string; label: string; models: string[]; ready: boolean; unavailableReason?: string }>
+  agentCatalog?: Array<{ id: string; label: string; traceAgentName?: string; models: string[]; ready: boolean; unavailableReason?: string }>
   skillDeployment?: {
     protocolVersion: 1
     ready: boolean
@@ -298,6 +298,12 @@ export async function authenticateDevice(req: Request): Promise<{
   return authenticateCoreControlDevice(req)
 }
 
+export function normalizeTraceAgentName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 1024 || /[\x00-\x1f\x7f]/.test(value)) return undefined
+  const name = value.trim()
+  return name && Array.from(name).length <= 128 ? name : undefined
+}
+
 export function normalizeCapabilities(raw: unknown): ClientCapabilities {
   const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<ClientCapabilities>
   const platforms: ClientPlatformCapability[] = Array.isArray(value.platforms)
@@ -317,11 +323,15 @@ export function normalizeCapabilities(raw: unknown): ClientCapabilities {
               : [],
             ...(Array.isArray(rec.agentCatalog) ? { agentCatalog: rec.agentCatalog
               .filter(a => a && typeof a.id === 'string' && rec.agents?.includes(a.id))
-              .map(a => ({ id: a.id, label: String(a.label || a.id).slice(0, 512),
-                models: Array.isArray(a.models) ? a.models.filter(m => typeof m === 'string').slice(0, id === 'harbor' ? 2000 : 200) : [],
-                ready: a.ready === true,
-                ...(typeof a.unavailableReason === 'string' ? { unavailableReason: a.unavailableReason.slice(0, 1000) } : {}),
-              })) } : {}),
+              .map(a => {
+                const traceAgentName = normalizeTraceAgentName(a.traceAgentName)
+                return { id: a.id, label: String(a.label || a.id).slice(0, 512),
+                  ...(traceAgentName ? { traceAgentName } : {}),
+                  models: Array.isArray(a.models) ? a.models.filter(m => typeof m === 'string').slice(0, id === 'harbor' ? 2000 : 200) : [],
+                  ready: a.ready === true,
+                  ...(typeof a.unavailableReason === 'string' ? { unavailableReason: a.unavailableReason.slice(0, 1000) } : {}),
+                }
+              }) } : {}),
             ...(rec.skillDeployment && rec.skillDeployment.protocolVersion === 1 ? {
               skillDeployment: {
                 protocolVersion: 1,

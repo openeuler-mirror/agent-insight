@@ -111,6 +111,12 @@ def query_trace_list(store, workspace, routes, plan):
             for line in store._request(sql,parameters=params).splitlines():
                 row = json.loads(line)
                 facets[(row['agent_name'],row['framework'])] += int(row['count'])
+        elif plan.mode == 'facet' and plan.facet == 'user':
+            owners = {route['trace_id']: route['owner_login'] or route['owner_principal_id'] for route in group}
+            sql = 'SELECT trace_id' + base + ' FORMAT JSONEachRow'
+            for line in store._request(sql, parameters=params).splitlines():
+                if line:
+                    facets[owners[json.loads(line)['trace_id']]] += 1
         else:
             expression = fields['agentName' if plan.mode=='agents' else plan.facet]
             sql = 'SELECT '+expression+' AS value,count() AS count'+base+' GROUP BY value FORMAT JSONEachRow'

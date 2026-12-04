@@ -60,6 +60,71 @@ export type TraceGenerationDiagnostic = {
   clientId?: string; host?: string; platform?: string; code: string; message: string;
 };
 
+export type ExperimentTraceAgent = { agentName: string; framework?: 'jiuwenswarm' };
+
+export function isJiuwenEnterpriseAgent(agent: string): boolean {
+  return /^jiuwen-ee-[a-f0-9]{32}$/.test(agent);
+}
+
+export class ExperimentTraceAgentError extends Error {
+  readonly code = 'JIUWEN_TRACE_AGENT_NAME_MISSING';
+  readonly status = 409;
+  constructor() {
+    super('缺少该 Agent 的 Trace 名称映射，请更新并重启 Insight 客户端，等待能力刷新后重试');
+    this.name = 'ExperimentTraceAgentError';
+  }
+}
+
+async function* enterpriseCatalogs(user: string | null) {
+  if (!user) return;
+  const pageSize = 100;
+  let afterId: string | undefined;
+  for (;;) {
+    const clients: Array<{ id: string; capabilitiesJson: string; status: string; lastSeenAt: Date }> = await prisma.reliabilityClient.findMany({
+      where: { user, unboundAt: null,
+        ...(afterId ? { id: { gt: afterId } } : {}) },
+      select: { id: true, capabilitiesJson: true, status: true, lastSeenAt: true },
+      orderBy: { id: 'asc' },
+      take: pageSize,
+    });
+    yield* clients;
+    if (clients.length < pageSize) return;
+    afterId = clients[clients.length - 1].id;
+  }
+}
+
+export async function loadExperimentTraceAgentResolver(user: string | null, selectedAgent?: string): Promise<(agent: string) => ExperimentTraceAgent> {
+  const mappings = new Map<string, { name: string; priority: number }>();
+  for await (const client of enterpriseCatalogs(user)) {
+    // 在线客户端按稳定的目录遍历顺序择一，避免每次心跳切换查询名称。
+    const priority = deriveStatus(client) === 'online' ? Infinity : client.lastSeenAt.getTime();
+    for (const platform of parseCapabilities(client.capabilitiesJson).platforms) {
+      if (platform.id !== 'jiuwenswarm') continue;
+      for (const entry of platform.agentCatalog || []) {
+        if (selectedAgent && entry.id !== selectedAgent) continue;
+        if (!isJiuwenEnterpriseAgent(entry.id) || !entry.traceAgentName) continue;
+        const name = entry.traceAgentName.toLowerCase() === 'default' ? 'jiuwenswarm' : entry.traceAgentName;
+        const current = mappings.get(entry.id);
+        if (!current || priority > current.priority) {
+          mappings.set(entry.id, { name, priority });
+        }
+      }
+    }
+    if (selectedAgent && mappings.get(selectedAgent)?.priority === Infinity) break;
+  }
+  return (agent) => {
+    if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
+    const mapping = mappings.get(agent);
+    if (!mapping) throw new ExperimentTraceAgentError();
+    return { agentName: mapping.name, framework: 'jiuwenswarm' };
+  };
+}
+
+export async function resolveExperimentTraceAgent(user: string | null, agent: string): Promise<ExperimentTraceAgent> {
+  if (!isJiuwenEnterpriseAgent(agent)) return { agentName: agent };
+  return (await loadExperimentTraceAgentResolver(user, agent))(agent);
+}
+
 export async function listClientTraceGenerationAvailability(
   user: string | null,
 ): Promise<{ targets: ClientTraceGenerationTarget[]; reportedTargets: ClientTraceGenerationTarget[]; diagnostics: TraceGenerationDiagnostic[] }> {

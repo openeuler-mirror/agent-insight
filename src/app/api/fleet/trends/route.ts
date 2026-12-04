@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isStorageCoreEnabled } from '@/lib/storage-core/mode';
+import { randomUUID } from 'node:crypto';
 import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytics';
 
 
@@ -26,9 +26,6 @@ import { readCoreAnalytics, analyticsFailure } from '@/lib/storage-core/analytic
 //  - 成本【不读 Execution.cost】（库内为 NULL），一律按 per-call 模型单价加权重算（口径 0.5）。
 //  - 环比 = 与「上一个等长窗口」比较。
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/storage/prisma';
-import { demoTraceFilter } from '@/lib/demo/coding/isolation';
-import { resolveTraceReadScope } from '@/lib/auth/admin';
 import {
     normalizeWindow, planOf, bucketStarts, bucketLabel, pct,
     isSuccess, rowTokens, rowCost, rowCacheSaved, concurrencyPerBucket, assignBuckets, type FleetRow,
@@ -72,26 +69,26 @@ function aggregate(rows: FleetRow[], missing: Set<string>) {
 }
 
 export async function GET(req: Request) {
+    const requestId=randomUUID();
+    const started=Date.now();
+    let phase='read';
+    let readMs=0,aggregateMs=0;
     try {
         const url = new URL(req.url);
-        const analytics = (await readCoreAnalytics(req));
-        const executionReader = analytics ?? prisma.execution;
-        const { username, user } = analytics ? {username: analytics.username, user: undefined} : await resolveTraceReadScope(req);
-        if (!username) return NextResponse.json({ error: 'Missing user identity' }, { status: 401 });
-        const userFilter = analytics ? {} : user ? { user } : {};
-        const demoFilter = analytics ? {} : await demoTraceFilter(user || null, url.searchParams.get('includeDemo') === '1');
-
+        const now = new Date();
+        const analytics = await readCoreAnalytics(req,{},now);
+        readMs=Date.now()-started;
+        phase='aggregate';
         const window = normalizeWindow(url.searchParams.get('window'));
         const plan = planOf(window);
 
-        const now = new Date();
         const starts = bucketStarts(now, plan);
         const currentFrom = starts[0];
         const spanMs = plan.count * plan.step;
         const prevFrom = currentFrom - spanMs;
 
-        const rows = (await executionReader.findMany({
-            where: { ...userFilter, ...demoFilter, isSubagent: false, timestamp: { gte: new Date(prevFrom) } },
+        const rows = (await analytics.findMany({
+            where: { isSubagent: false, timestamp: { gte: new Date(prevFrom) } },
             select: {
                 timestamp: true, latency: true, isAnswerCorrect: true,
                 toolCallCount: true, toolCallErrorCount: true, llmCallCount: true, failures: true,
@@ -177,7 +174,19 @@ export async function GET(req: Request) {
             };
         });
 
-        if (analytics) await analytics.validate();
+        aggregateMs=Date.now()-started-readMs;
+        phase='validate';
+        await analytics.validate();
+        const validateMs=Date.now()-started-readMs-aggregateMs;
+        const headers={'cache-control':'private, no-store','x-request-id':requestId,
+            'server-timing':`read;dur=${readMs}, aggregate;dur=${aggregateMs}, validate;dur=${validateMs}`};
+        const coverage=analytics.coverage;
+        if(coverage?.unavailable)console.warn('[fleet/trends]',{requestId,code:'ANALYTICS_SOURCE_UNAVAILABLE',count:coverage.unavailable,readMs,aggregateMs,validateMs});
+        if(coverage && !rows.length && (coverage.pending || coverage.unavailable)){
+            const blocked=coverage.unavailable>0;
+            return NextResponse.json({code:blocked?'ANALYTICS_SOURCE_UNAVAILABLE':'ANALYTICS_PREPARING',coverage},
+                {status:blocked?503:202,headers:{...headers,'retry-after':blocked?'30':'5'}});
+        }
         return NextResponse.json({
             window,
             granularity: plan.gran,
@@ -185,10 +194,14 @@ export async function GET(req: Request) {
             errorThreshold: 5,
             generatedAt: now.toISOString(),
             pricingMissingModels: [...missing],
-            kpi: { current: cur, previous: prev },
+            coverage,
+            kpi: { current: cur, previous: coverage && (!coverage.currentComplete || !coverage.previousComplete) ? null : prev },
             buckets,
-        });
+        },{headers});
     } catch (error) {
-        return analyticsFailure(error);
+        const response=analyticsFailure(error);
+        response.headers.set('x-request-id',requestId);
+        console.warn('[fleet/trends]',{requestId,phase,status:response.status,code:(error as {code?:string})?.code??'TRENDS_READ_FAILED',readMs,aggregateMs,elapsedMs:Date.now()-started});
+        return response;
     }
 }

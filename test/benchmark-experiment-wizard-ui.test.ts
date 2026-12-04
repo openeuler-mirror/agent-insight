@@ -29,7 +29,7 @@ test('Benchmark uses the shared Agent list and checks execution after cases are 
 
 test('Agent and client labels hide the internal Harbor execution platform', () => {
   const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8');
-  assert.match(wizard, /if \(isJiuwenEnterprise && agent\.label\) \{\s*return <option key=\{agent\.name\} value=\{agent\.name\}>\{agent\.label\}<\/option>/);
+  assert.match(wizard, /if \(isJiuwenEnterprise && agent\.label\) \{\s*return <option key=\{agent\.name\} value=\{agent\.name\}>\{agent\.label\}\{availabilityLabel\}<\/option>/);
   assert.match(wizard, /agentFrameworkLabel\(agent\.frameworks\)/);
   assert.match(wizard, /frameworks\.filter\(framework => framework !== 'harbor'\)/);
   assert.match(wizard, /\{frameworks && ` · \$\{frameworks\}`\}/);
@@ -77,7 +77,9 @@ test('Benchmark result UI keeps generic submissions, points, and trend contracts
   assert.match(detail, /benchmarkCaseColumns\.map/);
   assert.match(detail, /benchmarkMetricPresentation\?\.trueLabel/);
   assert.match(caseDetail, /评测结果<\/span>/);
-  assert.doesNotMatch(caseDetail, /原始指标/);
+  assert.match(caseDetail, /本题得分.*\/ 100/);
+  assert.match(caseDetail, /无百分制得分/);
+  assert.doesNotMatch(caseDetail, /原始指标|其他指标/);
   assert.match(caseDetail, /\['res', 'traj'\].*\.map/);
   assert.match(caseDetail, /!rows\.length && !isBenchmarkCase/);
   assert.match(caseDetail, /本次实验未选择轨迹评估器/);

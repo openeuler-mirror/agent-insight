@@ -57,6 +57,7 @@ import { TraceBackflowDialog } from '@/components/observe/TraceBackflowDialog';
 import type { FilterClause } from '@/lib/filters/types';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useLocale } from '@/lib/client/locale-context';
+import { refreshDelay } from '@/lib/client/trace-refresh';
 import { apiFetch } from '@/lib/client/api';
 import { TraceBatchImportDialog } from '@/components/trace/trace-batch-import-dialog';
 import { loadTraceFacetValues } from '@/lib/client/trace-facets';
@@ -534,6 +535,7 @@ function ResizeHandle({
 }
 
 export default function TracePage() {
+    const { user } = useAuth();
     return (
         <Suspense
             fallback={
@@ -544,7 +546,7 @@ export default function TracePage() {
                 </div>
             }
         >
-            <TracePageContent />
+            <TracePageContent key={user ?? ''} />
         </Suspense>
     );
 }
@@ -577,12 +579,35 @@ function TracePageContent() {
     const [batchImportSession, setBatchImportSession] = useState(0);
     const [traceUsers, setTraceUsers] = useState<string[]>([]);
     const [reloadKey, setReloadKey] = useState(0);
+    const [statsStale, setStatsStale] = useState(false);
+    const [staleSince, setStaleSince] = useState<number | null>(null);
+    const [accessError, setAccessError] = useState(0);
+    const poll = useRef({ next: 0, last: 0, failures: 0, unchanged: 0, signature: '' });
+    const clearPrivateData = useCallback((status: number) => {
+        poll.current.last = 0;
+        setAccessError(status);
+        setStaleSince(null);
+        setData([]);
+        setHasMore(false);
+        setStats(null);
+        setStatsRequest(null);
+        setSelectedExecution(null);
+        setSelectedTracesByKey(new Map());
+        setGlobalTraceViewer(null);
+        setAvailableTags([]);
+        setAgentNames([]);
+        setFrameworks([]);
+        setSourceKinds([]);
+        setTraceUsers([]);
+    }, []);
     const listRequestPendingRef = useRef(false);
 
     useEffect(() => {
         if (!user) return;
         const refreshWhenVisible = () => {
-            if (document.visibilityState === 'visible' && !listRequestPendingRef.current && !listRetryKeyRef.current) {
+            const state = poll.current;
+            if (state.failures && state.last && Date.now()-state.last >= 30_000) setStaleSince(state.last);
+            if (Date.now() >= state.next && document.visibilityState === 'visible' && !listRequestPendingRef.current && !listRetryKeyRef.current) {
                 setReloadKey(value => value + 1);
             }
         };
@@ -830,11 +855,11 @@ function TracePageContent() {
         pageSize,
     ]);
     const listRequestKey = useMemo(() => JSON.stringify([
-        user,
+        user, apiKey,
         listFilterKey,
         reliabilityAnomalyFilter,
         page,
-    ]), [listFilterKey, page, reliabilityAnomalyFilter, user]);
+    ]), [listFilterKey, page, reliabilityAnomalyFilter, user, apiKey]);
     const previousListFilterKeyRef = useRef(listFilterKey);
     const previousListRequestKeyRef = useRef<string | null>(null);
     const handleListRetry = () => {
@@ -894,7 +919,7 @@ function TracePageContent() {
             void setPage(1);
             return;
         }
-        if (!user) return;
+        if (!user) { clearPrivateData(401); return; }
         if (customTimeRange?.error) {
             // Invalid deep links must clear stale results without issuing an unbounded query.
             // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -912,6 +937,11 @@ function TracePageContent() {
         const silentRefresh = previousListRequestKeyRef.current === listRequestKey;
         previousListRequestKeyRef.current = listRequestKey;
         if (!silentRefresh) {
+            setStatsRequest(null);
+            setStats(null);
+            poll.current = { next: 0, last: 0, failures: 0, unchanged: 0, signature: '' };
+            setStaleSince(null);
+            setAccessError(0);
             setLoading(true);
             setData([]);
             setHasMore(false);
@@ -937,12 +967,22 @@ function TracePageContent() {
         const listUrl = `/api/observe/data?user=${encodeURIComponent(user)}&paginated=1&databasePagination=1&page=${page}&pageSize=${pageSize}&sort=${encodeURIComponent(sortKey)}&dir=${encodeURIComponent(sortDir)}&time=${encodeURIComponent(timeFilter)}&status=${encodeURIComponent(anomalyFilter)}&anomaly=${encodeURIComponent(reliabilityAnomalyFilter)}&includeEvaluations=0&fields=light&includeTags=1&skipAutoEvalReady=1&collapseGoalPlusWorkers=1${scopeParam}${skillParam}${searchParam}${filtersParam}${tagIdsParam}${frameworkParam}${sourceParam}${traceUserParam}${agentParam}${ownershipParam}`;
         apiFetch(listUrl + '&listPart=records', { cache: 'no-store', signal: controller.signal, headers: apiKey ? { 'x-witty-api-key': apiKey } : {} })
             .then(response => {
-                if (!response.ok) throw new Error('Trace list request failed');
+                if (!response.ok) throw Object.assign(new Error('Trace list request failed'), {status:response.status});
                 return response.json();
             })
             .then((response: TracePageResponse) => {
                 if (listRequestIdRef.current !== requestId) return;
                 if (!Array.isArray(response?.records)) throw new Error('Invalid Trace list response');
+                const state = poll.current;
+                const signature = JSON.stringify(response.records.map(r => [r.upload_id,r.timestamp,r.execution_status,r.trace_status]));
+                state.unchanged = signature === state.signature ? state.unchanged + 1 : 0;
+                state.signature = signature;
+                state.last = Date.now();
+                state.failures = 0;
+                const running = response.records.some(r => ['running','in_progress'].includes(r.execution_status ?? r.executionStatus ?? r.trace_status ?? ''));
+                state.next = state.last + refreshDelay(running,state.unchanged,0);
+                setStaleSince(null);
+                setAccessError(0);
                 setGlobalTraceViewer(response.canViewAllTraces ? user : null);
                 setListError(false);
                 setListRetryState('idle');
@@ -952,8 +992,16 @@ function TracePageContent() {
                 params.set('listPart', 'stats');
                 setStatsRequest('/api/observe/data?' + params.toString());
             })
-            .catch(() => {
+            .catch(error => {
                 if (listRequestIdRef.current !== requestId) return;
+                const state = poll.current;
+                state.next = Date.now() + refreshDelay(false,0,++state.failures);
+                if ([401,403].includes(error?.status)) clearPrivateData(error.status);
+                if (state.last && (!error?.status || [408,429,502,503,504].includes(error.status))) {
+                    if (Date.now()-state.last >= 30_000) setStaleSince(state.last);
+                    return;
+                }
+                if (error?.status === 413) setAccessError(413);
                 setListError(true);
                 if (manualRetry) setListRetryState('failed');
             })
@@ -993,7 +1041,7 @@ function TracePageContent() {
         pageSize,
         reloadKey,
         listFilterKey,
-        listRequestKey,
+        listRequestKey, clearPrivateData,
         setPage,
         filtersReady,
     ]);
@@ -1002,19 +1050,27 @@ function TracePageContent() {
         setStats(null);
         setStatsError(false);
         setStatsLoading(false);
+        setStatsStale(false);
         if (!statsRequest) return;
         const controller = new AbortController();
         let active = true;
+        let lastSuccess = 0;
         let pending = false;
         const refresh = async () => {
             if (pending || document.visibilityState !== 'visible') return;
             pending = true;
-            setStatsLoading(true);
+            if (!lastSuccess) setStatsLoading(true);
             try {
                 const response = await apiFetch(statsRequest, {
                     cache: 'no-store', signal: controller.signal,
                     headers: apiKey ? { 'x-witty-api-key': apiKey } : {},
                 });
+                if (!active) return;
+                if ([401,403].includes(response.status)) {
+                    clearPrivateData(response.status);
+                    setListError(true);
+                    return;
+                }
                 if (!response.ok) throw new Error('Trace statistics request failed');
                 const payload = await response.json();
                 if (!payload?.stats || !['total', 'failedCount', 'avgLatencyMs', 'toolErrorRate']
@@ -1022,10 +1078,15 @@ function TracePageContent() {
                     throw new Error('Invalid Trace statistics response');
                 }
                 if (!active) return;
+                lastSuccess = Date.now();
+                setStatsStale(false);
                 setStats(payload.stats);
                 setStatsError(false);
             } catch {
-                if (active) setStatsError(true);
+                if (active) {
+                    if (lastSuccess) setStatsStale(true);
+                    else setStatsError(true);
+                }
             } finally {
                 pending = false;
                 if (active) setStatsLoading(false);
@@ -1040,7 +1101,7 @@ function TracePageContent() {
             controller.abort();
             window.clearInterval(timer);
         };
-    }, [statsRequest, apiKey, statsRetry]);
+    }, [statsRequest, apiKey, statsRetry, clearPrivateData]);
 
 
     const handleSort = (key: SortKey) => {
@@ -1212,6 +1273,7 @@ function TracePageContent() {
                             />
                         </div>
 
+                        {statsStale && <span role="status" className="text-xs text-foreground-muted">{t('tracePage.statsDelayed')}</span>}
                         {(statsLoading || statsError) && (
                             <div role="status" className="mb-3 text-xs text-foreground-muted flex items-center gap-2">
                                 {t(statsError ? 'tracePage.statsError' : 'tracePage.statsLoading')}
@@ -1414,9 +1476,14 @@ function TracePageContent() {
                         </div>
 
                         <PageContent className="flex flex-col">
+                            {staleSince && !listError && (
+                                <div role="status" className="mb-3 text-sm text-foreground-muted">
+                                    {t('tracePage.delayed')} {new Date(staleSince).toLocaleTimeString()}
+                                </div>
+                            )}
                             {listError && (
                                 <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-foreground-muted">
-                                    <span aria-live="polite">{t(listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError')}</span>
+                                    <span aria-live="polite">{t(accessError === 401 ? 'tracePage.signInAgain' : accessError === 403 ? 'tracePage.noAccess' : accessError === 413 ? 'tracePage.smallerPage' : listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError')}</span>
                                     <Button type="button" variant="outline" size="sm"
                                         className="cursor-pointer border-foreground-secondary text-foreground"
                                         disabled={listRetryState === 'pending'} aria-busy={listRetryState === 'pending'}
@@ -1431,7 +1498,7 @@ function TracePageContent() {
                                     <div className="p-4 space-y-2">
                                         {[0, 1, 2, 3, 4].map(i => <Skeleton key={i} className="h-8 w-full" />)}
                                     </div>
-                                ) : pageItems.length === 0 ? (
+                                ) : pageItems.length === 0 && listError ? null : pageItems.length === 0 ? (
                                     <EmptyState
                                         title={t(listError ? (listRetryState === 'pending' ? 'tracePage.retrying' : listRetryState === 'failed' ? 'tracePage.retryFailed' : 'tracePage.listError') : 'tracePage.emptyTitle')}
                                         description={!listError && hasActiveFilters ? t('tracePage.emptyDescription') : undefined}

@@ -53,11 +53,11 @@ export function parseMetricDefinitions(value: unknown): MetricDefinitions {
 export function presentHarborMetrics(
   metrics: Record<string, unknown> | undefined,
   definitions: MetricDefinitions | undefined,
-  primary?: { key: string; value: unknown } | null,
+  options: { primary?: { key: string; value: unknown } | null; score?: number | null } = {},
 ) {
   const entries = Object.entries(metrics || {})
-  if (!entries.length && primary) entries.push([primary.key, primary.value])
-  return entries.map(([key, raw]) => {
+  if (!entries.length && options.primary) entries.push([options.primary.key, options.primary.value])
+  return entries.filter(([key]) => key !== 'reward' || options.score == null).map(([key, raw]) => {
     const d = definitions?.[key]
     let text: string
     if (d?.format === 'boolean' && raw === d.trueValue) text = d.trueLabel || '通过'
@@ -65,6 +65,6 @@ export function presentHarborMetrics(
     else text = benchmarkPresentationText(typeof raw === 'number' ? raw * (d?.scale ?? 1) : raw, {
       format: d?.format === 'percentage' ? 'percentage' : 'plain', unit: d?.unit, precision: d?.precision,
     })
-    return { key, label: d?.label || (key === 'reward' ? '评测值' : key), text, raw: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '—' }
+    return { key, label: d?.label || key, text, raw: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '—' }
   })
 }

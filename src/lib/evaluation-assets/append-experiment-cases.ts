@@ -19,6 +19,7 @@ import { requireCoreExperimentContext } from '@/lib/storage-core/experiments';
 import { findCoreTraceExecutions, findCoreTraceSession } from '@/lib/storage-core/collector-read-source';
 import { resolveFrameworkId } from '@/lib/ingest/adapters/registry';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
+import { resolveExperimentTraceAgent, type ExperimentTraceAgent } from '@/lib/engine/experiment/execution-targets';
 import { serializeEvaluatorCaseContext } from '@/lib/evaluators/evaluator-case-context';
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { assertVersionBackend } from './service';
@@ -62,7 +63,9 @@ type PreparedCase = {
   referenceOutput: string | null; evaluatorContextJson: string | null; caseValuesJson: string; faultInjectionType: string | null;
 };
 
-async function prepareVersionedCases(user: string, experiment: AppendExperiment, cases: CaseInput[], dataset: FrozenExperimentAsset): Promise<PreparedCase[]> {
+type TraceAgentResolver = (agent: string) => ExperimentTraceAgent;
+
+async function prepareVersionedCases(user: string, experiment: AppendExperiment, cases: CaseInput[], dataset: FrozenExperimentAsset, resolveAgent?: TraceAgentResolver): Promise<PreparedCase[]> {
   const source = dataset.definition.cases;
   if (!Array.isArray(source) || source.some(item => typeof object(item).id !== 'string' || !String(object(item).id).trim() || typeof object(item).input !== 'string' || !normalizedInput(object(item).input))) throw new EvaluationAssetError('实验冻结的 Case 列表不完整，请复用配置创建新实验', 409);
   const sourceCases = source.map(object);
@@ -71,7 +74,13 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
   let declared: unknown;
   try { declared = typeof agent.businessId === 'string' ? JSON.parse(agent.businessId) : undefined; } catch { /* Invalid declarations are rejected below when no platform can be confirmed. */ }
   const pair = Array.isArray(declared) && declared.length === 2 && declared.every(value => typeof value === 'string') ? declared as string[] : null;
+  const agentId = pair?.[1] || experiment.agentName;
+  const traceAgent = resolveAgent ? resolveAgent(agentId) : await resolveExperimentTraceAgent(user, agentId);
   let platform = resolveFrameworkId(pair?.[0] || String(target.platform || ''));
+  if (traceAgent.framework) {
+    if (platform && platform !== traceAgent.framework) throw new EvaluationAssetError('实验 Agent 与冻结的执行平台不一致', 422);
+    platform = traceAgent.framework;
+  }
   if (!platform) {
     const current=await requireCoreExperimentContext().rpc('read',{experiment_id:experiment.id}) as {experiment:{cases:Array<{executionId?:string;taskId?:string}>}};
     const ids=[...new Set(current.experiment.cases.map(item=>item.executionId||item.taskId).filter((id):id is string=>!!id))];
@@ -81,7 +90,7 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
     if (platforms.length !== 1) throw new EvaluationAssetError('无法确认原实验的执行平台，请复用配置创建新实验', 409);
     platform = platforms[0];
   }
-  const name = canonicalExperimentAgentName(platform, pair?.[1] || experiment.agentName);
+  const name = canonicalExperimentAgentName(platform, traceAgent.agentName);
   const prepared: Array<VersionedExperimentCase & { executionId: string; taskId: string; input: string; actualOutput: string; datasetCaseId: string }> = [];
   for (const raw of cases) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new EvaluationAssetError('数据项格式无效');
@@ -120,15 +129,15 @@ async function prepareVersionedCases(user: string, experiment: AppendExperiment,
   }));
 }
 
-export async function appendVersionedCases(user: string, experiment: AppendExperiment, cases: CaseInput[], dataset: FrozenExperimentAsset, autoRun: boolean, evaluatorIds: string[], watchEnabledAt?: Date) {
+export async function appendVersionedCases(user: string, experiment: AppendExperiment, cases: CaseInput[], dataset: FrozenExperimentAsset, autoRun: boolean, evaluatorIds: string[], watchEnabledAt?: Date, resolveAgent?: TraceAgentResolver) {
   assertVersionBackend();
-  const prepared = await prepareVersionedCases(user, experiment, cases, dataset);
+  const prepared = await prepareVersionedCases(user, experiment, cases, dataset, resolveAgent);
   if (autoRun && !evaluatorIds.length) throw new EvaluationAssetError('该实验未配置评估器，无法评测新增 Case',409);
   const context=requireCoreExperimentContext();
   const result=await context.rpc('case_upsert_many',{
     experiment_id:experiment.id, frozen_dataset_version:dataset.versionId,
     ...(watchEnabledAt?{watch_enabled_at:watchEnabledAt.toISOString()}:{}),
-    cases:prepared.map(item=>({...item,id:'trace-'+createHash('sha256').update(JSON.stringify([experiment.id,item.taskId])).digest('hex')})),
+    cases:prepared.map(item=>({...item,...(watchEnabledAt && {autoWatchSource:{version:1,watchEnabledAt:watchEnabledAt.toISOString()}}),id:'trace-'+createHash('sha256').update(JSON.stringify([experiment.id,item.taskId])).digest('hex')})),
   }) as {case_ids:string[];new_case_ids:string[]};
   const newCaseIds=result.new_case_ids;
   return {added:newCaseIds.length,reused:cases.length-newCaseIds.length,caseIds:[...new Set(result.case_ids)],newCaseIds,evaluating:autoRun&&newCaseIds.length>0};

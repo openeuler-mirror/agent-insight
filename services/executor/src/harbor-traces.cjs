@@ -62,7 +62,7 @@ function bindXiaooTrace(payload, sessionId, redactValue) {
   return { resourceSpans: [group] }
 }
 
-function jiuwenTraceId(payload) {
+function jiuwenNativeTraceId(payload) {
   const ids = new Set()
   for (const resource of payload.resourceSpans) {
     if (!resource.resource?.attributes?.some(({ key, value }) => key === 'service.name' && value?.stringValue === 'jiuwenswarm')) {
@@ -76,7 +76,7 @@ function jiuwenTraceId(payload) {
   if (ids.size !== 1 || typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) {
     throw new Error('JiuwenSwarm Trace must contain one native trace ID')
   }
-  return `jiuwen-${id}`
+  return id
 }
 
 class HarborTraceDelivery {
@@ -208,7 +208,7 @@ class HarborTraceDelivery {
         const options = { signal, timeoutMs: 60_000, killProcessGroup: true, maxOutputBytes: 4096 }
         if (isJiuwen) {
           const otlp = JSON.parse(await fs.readFile(source, 'utf8'))
-          jiuwenTraceId(otlp)
+          jiuwenNativeTraceId(otlp)
           await fs.writeFile(pending, JSON.stringify(redactValue(otlp)), { mode: 0o600 })
         } else if (isXiaoo) {
           const otlp = bindXiaooTrace(JSON.parse(await fs.readFile(source, 'utf8')), traceId, redactValue)
@@ -239,7 +239,8 @@ class HarborTraceDelivery {
       }
     }
     const body = await fs.readFile(payload)
-    if (isJiuwen) traceId = jiuwenTraceId(JSON.parse(body.toString('utf8')))
+    const nativeTraceId = isJiuwen ? jiuwenNativeTraceId(JSON.parse(body.toString('utf8'))) : null
+    if (nativeTraceId) traceId = `jiuwen-${nativeTraceId}`
     const response = await this.fetch(this.endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       headers: { 'content-type': native ? 'application/json' : 'application/x-protobuf', 'x-witty-api-key': key },
@@ -251,8 +252,10 @@ class HarborTraceDelivery {
     }
     const accepted = response.ok ? await response.json() : null
     if (!response.ok) await response.body?.cancel()
+    const sessions = Array.isArray(accepted?.sessions) ? accepted.sessions : []
     const stored = accepted?.status === 'accepted'
-      && (accepted.sessions?.includes(traceId) || (!isJiuwen && accepted.deduplicated > 0))
+      && (sessions.includes(traceId) || (nativeTraceId !== null && sessions.includes(nativeTraceId))
+        || (!isJiuwen && accepted.deduplicated > 0))
     if (isJiuwen && !stored && accepted?.framework === 'jiuwenswarm' && accepted.received > 0) {
       throw new Error('JiuwenSwarm Trace is awaiting persistence')
     }

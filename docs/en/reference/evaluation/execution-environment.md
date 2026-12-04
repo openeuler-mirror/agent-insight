@@ -36,6 +36,8 @@ JiuwenSwarm readiness uses the same Gateway model catalog probe for both capabil
 
 ## OpenCode and capabilities
 
+When rerunning an OpenCode Benchmark with the same configuration, both preparation and experiment creation treat a frozen empty `agentOptions.values` object as unspecified runtime parameters. Nonempty values follow standard validation.
+
 Model discovery follows the client's OpenCode version. V1 combines JSON model definitions with the CLI catalog and resolves its authentication file under `XDG_DATA_HOME`. V2 reports enabled `providerID/id` entries from `api --standalone model.list` and marks the default returned by `model.default`. The native API resolves JSON configuration and `/connect` credentials.
 
 OpenCode checks share version-aware logic. v1 retains `debug config`, authentication-source, and `models` checks. v2 uses `api --standalone model.list`, or `model.default` when no model was selected, and checks native `providerID/id` and `enabled`. It does not reuse v1 authentication-file parsing or infer availability from v2 config-source arrays. These checks do not perform model inference.
@@ -44,7 +46,9 @@ Errors distinguish `MODEL_CONFIGURATION_UNREADABLE`, `MODEL_UNAVAILABLE`, and `M
 
 ## Dispatch and recovery
 
-Preparation reuses `ReliabilityCommand` with the allowlisted `PREPARE_EXECUTION_ENVIRONMENT` action. Its deadline is 45 minutes; delivery ACK deadlines and other actions retain their own rules. Requests and receipts do not contain model secrets, arbitrary script paths, or Shell commands. `agentOptions` supplies execution context rather than installation commands.
+Preparation reuses `ReliabilityCommand` with the allowlisted `PREPARE_EXECUTION_ENVIRONMENT` action. Its deadline is 45 minutes, with a separate 30-second delivery ACK window. Other actions retain their existing deadlines. Requests and receipts do not contain model secrets, arbitrary script paths, or Shell commands. `agentOptions` supplies execution context rather than installation commands.
+
+Preparation queries, retry cleanup, and general command cleanup use the same ACK window. Timeout updates require the current record to remain `SENT`, have no `receivedAt`, and exceed that window. The server rereads the final state after the conditional update or a Core revision conflict instead of reporting timeout from a stale snapshot. Confirmed delivery failures include `ACK_TIMEOUT` in task `issues`. The client rechecks that failure once, advancing on readiness or continuing to poll an active task; execution failures and manual prerequisites are not retried automatically. Status GET requests retry network errors, HTTP 429, and 5xx responses at most twice with the same task ID. Other 4xx responses fail immediately. Changing the selection or leaving the page cancels polling and ignores late responses.
 
 Checks and recovery avoid a full capability scan. The executor merges verified platform/component/Profile facts through `PUT /api/reliability/client/v1/capabilities` with `partial: true`, retaining other Agents, models, and components. Changed Profile digests invalidate unchecked Runtime readiness. Reliability dataset Worker heartbeats similarly merge selected-platform inventory using `partial: true`. Incremental synchronization must succeed before `ready` is returned.
 
@@ -69,6 +73,8 @@ Before running the installation command, create `$AGENT_INSIGHT_HOME/client/jiuw
 Use an editor, `umask 077`, and file mode `600` on Unix; keep the file in a persistent user volume. Do not place passwords in URLs or command arguments. Optional `AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG` selects another local file; both installer and resident service must see it. HTTPS is required except for loopback testing. The file belongs in the actual AgentServer client environment, not the Agent Insight server.
 
 Configure enterprise Agents/models and grant the account access, then run the current Agent Insight account's curl installation command with JiuwenSwarm selected. Installation logs in and discovers authorized Agents and their own model catalogs. Restart AgentServer to load a newly installed Trace extension, and confirm that the resident client is online. In an ordinary experiment choose the Agent, client, model, dataset and evaluator, complete the environment check, then inspect the Case Trace and score. Agent labels include instance/group; stable identities distinguish duplicate names. No manual bot/user/group IDs or Gateway URL are needed, and browser selection does not control dispatch.
+
+Enterprise capabilities can include `agentCatalog[].traceAgentName` from the authorized directory's `agent_name`. Existing Trace selection, Case append and watch mode resolve the stable execution ID to this name and the `jiuwenswarm` framework. Environment checks and dispatch retain the stable ID. Stored mappings remain usable while a client is offline or models are unavailable. Update and restart older Insight resident clients to populate missing metadata. See [mapping errors and same-name scope](./experiments-api.md#candidate-traces-for-jiuwenswarm-enterprise-agents).
 
 The client logs in through `/idp/v1/auth/token`, reads `/api/v1/user-console/agent-contexts`, and authenticates to the manager's `/ws` proxy with the instance cookie. Dispatch retains #588 WebSocket `session.create` / `chat.send`; no HTTP/SSE task adapter is used. Tokens stay in client memory, refresh before expiry, and are reacquired after restart. Permissions and models are checked again before each execution. Authentication, permission, network and empty-model errors stop execution without choosing another Agent. Native session IDs correlate uploaded Traces. Credentials are never uploaded to Agent Insight.
 

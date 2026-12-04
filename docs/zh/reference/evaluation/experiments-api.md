@@ -16,11 +16,21 @@ changefreq: "monthly"
 | `GET /api/experiments/:id` | 返回实验详情，包含 Case、评估结果和阶段信息；返回字段会按实验类别变化，不应复用列表 item 类型解析所有详情 |
 | `GET /api/experiments/cancellations` | 返回当前用户最多 100 条 `pending` 取消记录：`{ cancellations }`，不是全部历史取消列表 |
 
-列表 item 的 `agentName` 保留原有 Agent 标识语义，新增可选展示字段 `agentLabel`，读取自 `configSnapshotJson.agentLabel`。通用实验向导创建 JiuwenSwarm 实验时通过 `configSnapshot.agentLabel` 保存完整名称与平台，供列表和详情展示；详情页面读取详情接口已有的 `configSnapshot.agentLabel`，详情和复用配置中的 `agentName` 仍为 Agent 标识。该名称不用于调度或 Trace 匹配，同配置实验保留该快照。缺少、为空或类型无效的名称快照不返回列表字段 `agentLabel`，列表和详情回退显示 `agentName`；查询不依赖当前客户端 Agent 目录。
+列表 item 的 `agentName` 保留原有 Agent 标识语义，新增可选展示字段 `agentLabel`，读取自 `configSnapshotJson.agentLabel`。通用实验向导创建 JiuwenSwarm 实验时通过 `configSnapshot.agentLabel` 保存完整名称与平台，供列表和详情展示；详情页面读取详情接口已有的 `configSnapshot.agentLabel`，详情和复用配置中的 `agentName` 仍为 Agent 标识。该名称不用于调度或 Trace 匹配，同配置实验保留该快照。缺少、为空或类型无效的名称快照不返回列表字段 `agentLabel`，列表和详情回退显示 `agentName`；实验列表与普通单组实验详情查询不依赖当前客户端 Agent 目录。
 
 调用时携带当前账号 Key，服务端由 Key 解析身份；`user` 参数仅用于核对，不能覆盖认证账号。普通列表和详情在身份缺失或不匹配时返回 `401`；创建、运行、追加 Case 和重试等分支沿用各自的身份错误响应。未指定资产版本的旧请求同样需要认证。
 
 实验详情中的执行进度通过只读事务获取一致性快照。单次事务最长 30 秒，两次尝试共享 35 秒等待预算；仅 `P1008/P2028/P2034` 最多重新读取一次，重读会记录错误码及耗时。读取仅选择必要字段，持续失败仍返回错误，不重跑 Agent 或评估任务，也不改写实验记录。
+
+### JiuwenSwarm 企业 Agent 的候选 Trace
+
+`GET /api/experiments/agents` 保留企业候选的 `jiuwen-ee-<hash>` 标识及独立执行目标，按映射名称统计历史主 Trace 数量。同一候选的多个客户端不会重复累加数量。
+
+`GET /api/experiments/traces?agent=jiuwen-ee-<hash>` 从当前用户未解绑客户端的能力目录中解析 `agentCatalog[].traceAgentName`，通过 Storage Core 按当前登录账号、映射名称及 `framework=jiuwenswarm` 读取主 Trace，再应用时间、搜索、模型、标签和分页条件。普通 Agent 继续按原标识匹配。追加 Case、监听和 LLM 对比配对复用该解析。对比实验创建、复用配置、详情和重扫均按当前用户、映射名称、JiuwenSwarm 平台及各组模型筛选主 Trace。客户端离线或模型未就绪时仍可读取已保存映射。映射缺失时，对比实验详情仍返回 `200` 和已保存的配对、输出与分数，`pairing.mappingWarning` 给出原因。创建、复用和重扫仍需有效映射。
+
+`traceAgentName` 是可选能力元数据，来源于 Manager 授权目录 `agent_name`，不从显示标签拆取。名称去除首尾空白后须为 1～128 个 Unicode 码点且不含控制字符，非法值视为缺失；按现有采集规范将 `default` 哨兵转为 `jiuwenswarm`。已有 Trace 的 `agentName` 和实验执行 ID 保留原值。
+
+同一企业 ID 有多个有效名称时，优先采用在线客户端的名称。多台在线时按客户端记录 ID 升序取第一台，避免因心跳先后切换名称。没有在线客户端时，采用最近联系过且有映射的客户端。Trace 列表、追加、配对和监听自动使用该名称。映射缺失返回 `409` 与 `{ error, code: "JIUWEN_TRACE_AGENT_NAME_MISSING" }`，监听等待能力更新后重试。同一用户、框架、名称下的 Trace 共享候选范围；当前元数据不提供实例或群组隔离，也不冻结改名、目录删除或解绑后的历史映射。
 
 ## 创建普通单组实验
 
@@ -50,6 +60,8 @@ Benchmark 数据集分支使用其绑定、Case 选择和执行配置，成功�
 多轮生成要求客户端明确上报 OpenCode v2 同会话续接能力。所有轮次和最终 Trace 完整后才开始评分；不支持的目标返回明确错误，不退化为首轮执行。旧请求无逐轮定义时保留单轮流程。
 
 固定数据集版本的实验仅能追加该版本已有 Case；同输入多题须显式选择 Case，重复 Trace 不覆盖原答案、规则或结果。显式 `referenceOverride` 记录本次最终答案覆盖及原版本来源，不能改变冻结逐轮规则。版本接口及草稿 CAS 约束见 [资产版本契约](../platform/api-and-contracts.md#sqlite-评测资产版本与逐轮-case)。
+
+Jiuwen 企业 Agent 手动追加和监听追加都会在写入前核对当前目录映射。映射缺失时，手动追加返回上述 `409` 错误码，监听保留该 Trace 供下一轮重试。映射有效时，Trace 仍须属于 JiuwenSwarm 并符合实验冻结的平台与数据集 Case。
 
 ## 启动与终态
 

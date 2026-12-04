@@ -770,7 +770,7 @@ def verified_dependency_timeout(request, archive, rewards):
         tail, re.MULTILINE | re.IGNORECASE,
     )
     if not dependency_error or not re.search(
-        r"\b(?:timed out|(?:request|operation|connection) timeout|deadline (?:has )?elapsed)\b",
+        r"\b(?:timed out|(?:request|operation|connection|network) timeout|deadline (?:has )?elapsed)\b",
         dependency_error[0], re.IGNORECASE,
     ):
         return None

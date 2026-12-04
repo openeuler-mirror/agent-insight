@@ -1,4 +1,7 @@
 """IAM-scoped, source-bound statistics projections; raw evidence is prepared separately."""
+from collections import OrderedDict
+import threading
+import time
 import datetime
 import base64
 import hashlib
@@ -19,6 +22,8 @@ MAX_RAS_EVENTS=10000
 MAX_RAS_SCAN=100000
 MAX_RAS_READ_TOKEN_BYTES=3*1024*1024
 PARSER_VERSION=1
+_sources=OrderedDict()
+_source_lock=threading.Lock()
 
 
 class AnalyticsUnavailable(StorageError):
@@ -51,8 +56,8 @@ def _digest(value):
 
 def _selection(value):
     if value is None:return {}
-    if not isinstance(value,dict) or set(value)-{'from_ms','to_ms','agent'}:raise ValueError('Invalid analytics selection')
-    for key in ('from_ms','to_ms'):
+    if not isinstance(value,dict) or set(value)-{'from_ms','to_ms','agent','split_ms'}:raise ValueError('Invalid analytics selection')
+    for key in ('from_ms','to_ms','split_ms'):
         if key in value and (type(value[key]) is not int or not 0<=value[key]<=2**53-1):raise ValueError('Invalid analytics time bound')
     if value.get('from_ms',0)>value.get('to_ms',2**53-1):raise ValueError('Invalid analytics time window')
     if 'agent' in value and (not isinstance(value['agent'],str) or not 1<=len(value['agent'])<=256 or value['agent']!=value['agent'].strip()):raise ValueError('Invalid analytics Agent selection')
@@ -138,23 +143,117 @@ class TraceAnalytics:
         aliases=[dict(row) for row in con.execute('SELECT alias_kind,alias_id FROM trace_legacy_ids WHERE workspace_id=? AND trace_id=? ORDER BY alias_kind,created_at_ms,alias_id',(workspace,trace))]
         annotation=con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id=?',(workspace,trace)).fetchone()
         head=con.execute("SELECT revision,source_revision,content_hash FROM obs_entity_heads WHERE workspace_id=? AND trace_id=? AND entity_kind='trace' AND entity_id=?",(workspace,trace,trace)).fetchone()
+        return self._source_parts(scope,trace,dict(route),dict(owner),aliases,dict(annotation) if annotation else None,dict(head) if head else None)
+
+    @staticmethod
+    def _source_parts(scope,trace,route,owner,aliases,annotation,head):
         # Ingest prepares every changed Span and advances this Trace head in the same control transaction.
         value={'route':dict(route),'owner':dict(owner),'aliases':aliases,'annotation':dict(annotation) if annotation else None,'trace_head':dict(head) if head else None,'parser_version':PARSER_VERSION}
+        source=TraceAnalytics._source_identity(scope,trace,route,owner,aliases,head)
+        source['has_reset']=bool(annotation and 'outcome_reset' in json.loads(annotation['extra_json']))
+        source['no_execution']=TraceAnalytics._without_execution(source,annotation)
+        return _hash(value),source
+
+    @staticmethod
+    def _source_identity(scope,trace,route,owner,aliases,head):
         task=next((row['alias_id'] for row in aliases if row['alias_kind']=='task'),trace)
-        return _hash(value),{'route':dict(route),'owner':dict(owner),'task_id':task,'trace_head_revision':head['revision'] if head else None,
-            'read_identity':{'scope':scope.fingerprint,'route':dict(route),'owner':dict(owner),'aliases':aliases,'barriers':[]}}
+        return {'route':route,'owner':owner,'task_id':task,'trace_head_revision':head['revision'] if head else None,
+                'read_identity':{'scope':scope.fingerprint,'route':route,'owner':owner,'aliases':aliases,'barriers':[]}}
+
+    def _page_sources(self,con,workspace,scope,traces):
+        if not traces:return {}
+        if len(traces)>200:
+            parts={}
+            for offset in range(0,len(traces),200):
+                parts.update(self._page_sources(con,workspace,scope,traces[offset:offset+200]))
+            return parts
+        marks=','.join('?' for _ in traces)
+        access,params=self.queries._selection(con,scope,workspace)
+        rows=con.execute("""SELECT t.*,a.owner_principal_id,p.normalized_login_name FROM trace_locators t
+            JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
+            JOIN iam_principals p ON p.principal_id=a.owner_principal_id
+            WHERE t.workspace_id=? AND t.state='active' """+access+' AND t.trace_id IN ('+marks+')',(*params,*traces))
+        routes={}
+        owners={}
+        for row in rows:
+            route=dict(row)
+            owners[row['trace_id']]={key:route.pop(key) for key in ('owner_principal_id','normalized_login_name')}
+            routes[row['trace_id']]=route
+        if set(routes)!=set(traces):raise Forbidden('Trace read scope changed')
+        args=(workspace,*traces)
+        if con.execute("""SELECT 1 FROM deletion_requests d JOIN trace_locators t ON t.workspace_id=d.workspace_id
+            AND t.trace_id=d.resource_id AND t.incarnation=d.incarnation WHERE d.workspace_id=? AND d.resource_kind='trace'
+            AND d.resource_id IN ("""+marks+') LIMIT 1',args).fetchone():raise Conflict('Trace deletion barrier')
+        aliases={trace:[] for trace in traces}
+        for row in con.execute('SELECT trace_id,alias_kind,alias_id FROM trace_legacy_ids WHERE workspace_id=? AND trace_id IN ('+marks+') ORDER BY alias_kind,created_at_ms,alias_id',args):
+            aliases[row['trace_id']].append({'alias_kind':row['alias_kind'],'alias_id':row['alias_id']})
+        heads={row['trace_id']:{key:row[key] for key in ('revision','source_revision','content_hash')} for row in con.execute(
+            "SELECT trace_id,revision,source_revision,content_hash FROM obs_entity_heads WHERE workspace_id=? AND entity_kind='trace' AND entity_id=trace_id AND trace_id IN ("+marks+')',args)}
+        versions={}
+        if getattr(self.control,'backend',None)=='postgresql':
+            versions={row['trace_id']:(row['version'],row['pos']) for row in con.execute(
+                'SELECT trace_id,xmin::text AS version,ctid::text AS pos FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+marks+')',args)}
+        parts={}
+        missing=[]
+        keys={}
+        for trace in traces:
+            if trace in versions:
+                keys[trace]=(self.control,workspace,trace,versions[trace],time.monotonic()//300,
+                             _hash([routes[trace],owners[trace],aliases[trace],heads.get(trace)]))
+                with _source_lock:cached=_sources.get(keys[trace])
+                if cached is not None:
+                    boundary,has_reset,no_execution=cached
+                    source=self._source_identity(scope,trace,routes[trace],owners[trace],aliases[trace],heads.get(trace))
+                    parts[trace]=(boundary,dict(source,has_reset=has_reset,no_execution=no_execution))
+                    continue
+            missing.append(trace)
+        if missing:
+            slots=','.join('?' for _ in missing)
+            annotations={row['trace_id']:dict(row) for row in con.execute('SELECT * FROM trace_annotations WHERE workspace_id=? AND trace_id IN ('+slots+')',(workspace,*missing))}
+            for trace in missing:
+                parts[trace]=self._source_parts(scope,trace,routes[trace],owners[trace],aliases[trace],annotations.get(trace),heads.get(trace))
+                boundary,source=parts[trace]
+                if trace in keys:
+                    with _source_lock:
+                        _sources[keys[trace]]=(boundary,source['has_reset'],source['no_execution'])
+                        if len(_sources)>4096:_sources.popitem(last=False)
+        return parts
+
+    @staticmethod
+    def _without_execution(source,annotation):
+        from .collector_sources import NAMESPACE, _source_state
+        if source['route']['source_namespace']!=NAMESPACE or source['trace_head_revision'] is not None:return False
+        state=_source_state(source['route'],annotation,source['owner']['owner_principal_id'])
+        ops=state.get('operations')
+        if (state.get('snapshot_ref') is not None or state.get('pending') is not None or state['entities']
+                or not isinstance(ops,dict) or not ops):return False
+        history=state.get('historical_import') or {}
+        for op in ops.values():
+            if not isinstance(op,dict) or op.get('stage')!='committed' or op.get('batch_refs')!=[] or op.get('prior_snapshot_ref') or op.get('snapshot_ref'):return False
+            if op.get('operation')=='complete':continue
+            key=op.get('operation_key','')
+            imported=(key.startswith('legacy:') and history.get('operation_key')==key
+                      and state.get('execution_id')=='legacy-session-'+key[7:]
+                      and key[7:] in history.get('entities',{}) and state.get('session_ref'))
+            if op.get('operation')!='snapshot' or not imported:return False
+        return True
 
     def _recheck(self,token,workspace,scope,boundaries,identities=None):
         with self.control.read_transaction() as con:
             current=self.iam._scope(con,token);self.iam._workspace(current,workspace,'read')
             if current.fingerprint!=scope.fingerprint:raise Forbidden('Authorization changed during analytics query')
-            for trace,boundary in boundaries.items():
-                actual,source=self._boundary(con,token,workspace,trace,current)
-                identity=(identities or {}).get(trace)
-                if identity is not None and source['read_identity']!=identity:raise Conflict('Trace read identity changed during analytics query')
-                if actual!=boundary:
-                    if identity is not None:raise TraceReadChanged('Trace source changed during analytics query')
-                    raise Conflict('Trace source changed during analytics query')
+            parts=self._page_sources(con,workspace,current,list(boundaries))
+            self._check_parts(parts,boundaries,identities)
+
+    @staticmethod
+    def _check_parts(parts,boundaries,identities=None):
+        for trace,boundary in boundaries.items():
+            actual,source=parts[trace]
+            identity=(identities or {}).get(trace)
+            if identity is not None and source['read_identity']!=identity:raise Conflict('Trace read identity changed during analytics query')
+            if actual!=boundary:
+                if identity is not None:raise TraceReadChanged('Trace source changed during analytics query')
+                raise Conflict('Trace source changed during analytics query')
 
     def prepare(self,token,workspace,trace):
         identifier(workspace);identifier(trace)
@@ -209,58 +308,98 @@ class TraceAnalytics:
         if type(include_ras) is not bool:raise ValueError('Invalid analytics RAS inclusion')
         selection_filter=_selection(selection)
         if type(limit) is not int or not 1<=limit<=200:raise ValueError('Analytics page size must be 1..200')
-        scope,_=self.queries._candidates(token,workspace,None,1)
         query=content_hash({'workspace_id':workspace,'domain':'trace-analytics','parser_version':PARSER_VERSION,'selection':selection_filter,**({'include_ras':False} if not include_ras else {})})
-        after=self.queries._decode(cursor,scope.fingerprint,query) if cursor else None
-        current,candidates=self.queries._candidates(token,workspace,after,limit+1)
-        if current.fingerprint!=scope.fingerprint:raise Forbidden('Authorization changed during analytics pagination')
-        more=len(candidates)>limit;candidates=candidates[:limit]
-        boundaries={};sources={};accepted=[];pending=[]
+        boundaries={};sources={};accepted=[];pending=[];unavailable=[]
         with self.control.read_transaction() as con:
-            current=self.iam._scope(con,token)
-            if current.fingerprint!=scope.fingerprint:raise Forbidden('Authorization changed during analytics query')
-            for row in candidates:
-                trace=row['trace_id'];boundary,source=self._boundary(con,token,workspace,trace,current)
+            scope=self.iam._scope(con,token)
+            after=self.queries._decode(cursor,scope.fingerprint,query) if cursor else None
+            candidates=self.queries._candidate_rows(con,scope,workspace,after,limit+1)
+            more=len(candidates)>limit;candidates=candidates[:limit]
+            traces=[row['trace_id'] for row in candidates]
+            parts=self._page_sources(con,workspace,scope,traces)
+            receipts={}
+            if traces:
+                marks=','.join('?' for _ in traces)
+                for row in con.execute('SELECT trace_id,boundary,projection_hash FROM trace_analytics_publications WHERE workspace_id=? AND parser_version=? AND trace_id IN ('+marks+')',(workspace,PARSER_VERSION,*traces)):
+                    receipts.setdefault(row['trace_id'],{})[row['boundary']]=row['projection_hash']
+            for trace,(boundary,source) in parts.items():
                 boundaries[trace]=boundary;sources[trace]=source
-                receipt=con.execute('SELECT * FROM trace_analytics_publications WHERE workspace_id=? AND trace_id=? AND boundary=? AND parser_version=?',(workspace,trace,boundary,PARSER_VERSION)).fetchone()
-                if receipt:accepted.append({'trace_id':trace,'trace_bucket':row['trace_bucket'],'boundary':boundary,'projection_hash':receipt['projection_hash']})
-                else:pending.append({'trace_id':trace,'boundary':boundary})
+                history=receipts.get(trace,{})
+                if boundary in history:
+                    accepted.append({'trace_id':trace,'trace_bucket':source['route']['trace_bucket'],'boundary':boundary,'projection_hash':history[boundary]})
+                elif history or not source['no_execution']:
+                    pending.append({'trace_id':trace,'boundary':boundary})
         if pending and any(key in selection_filter for key in ('from_ms','to_ms')):
-            summaries=self.queries._trace_rows(workspace,[sources[row['trace_id']]['route'] for row in pending],status=None,agent=None,search=None,credential=token,scope=scope)
-            pending=[row for row in pending if self._summary_might_match(summaries.get((sources[row['trace_id']]['route']['trace_bucket'],row['trace_id'])),sources[row['trace_id']],selection_filter)]
+            from .collector_sources import CollectorSourcePending
+            try:
+                summaries=self.queries._trace_rows(workspace,[sources[row['trace_id']]['route'] for row in pending],status=None,agent=None,search=None,credential=token,scope=scope)
+            except CollectorSourcePending:
+                if 'split_ms' not in selection_filter:raise
+                summaries={}
+            matching=[]
+            for row in pending:
+                source=sources[row['trace_id']]
+                summary=summaries.get((source['route']['trace_bucket'],row['trace_id']))
+                if not self._summary_might_match(summary,source,selection_filter):continue
+                if 'split_ms' in selection_filter:
+                    split=selection_filter['split_ms']
+                    row['current']=self._summary_might_match(summary,source,dict(selection_filter,from_ms=split))
+                    row['previous']=self._summary_might_match(summary,source,dict(selection_filter,to_ms=split-1))
+                matching.append(row)
+            pending=matching
         facts=self.facts.read_analytics(workspace,accepted) if accepted else []
         actual={(row['trace_id'],row['boundary'],row['projection_hash']):row for row in facts if row.get('workspace_id')==workspace}
         items=[];size=0
         for selection in accepted:
             row=actual.get((selection['trace_id'],selection['boundary'],selection['projection_hash']))
-            if row is None:raise AnalyticsUnavailable('Accepted analytics projection is not readable')
-            text=row.get('projection_json')
-            if not isinstance(text,str) or len(text.encode('utf-8'))>MAX_PROJECTION_BYTES or hashlib.sha256(text.encode('utf-8')).hexdigest()!=selection['projection_hash']:raise AnalyticsUnavailable('Analytics projection checksum differs')
-            try:projection=json.loads(text);_projection(projection)
-            except (ValueError,TypeError,KeyError,RecursionError):raise AnalyticsUnavailable('Analytics projection is invalid') from None
+            try:
+                if row is None:raise AnalyticsUnavailable('Accepted analytics projection is not readable')
+                text=row.get('projection_json')
+                if not isinstance(text,str) or len(text.encode('utf-8'))>MAX_PROJECTION_BYTES or hashlib.sha256(text.encode('utf-8')).hexdigest()!=selection['projection_hash']:raise AnalyticsUnavailable('Analytics projection checksum differs')
+                projection=json.loads(text);_projection(projection)
+            except (AnalyticsUnavailable,ValueError,TypeError,KeyError,RecursionError):
+                if 'split_ms' not in selection_filter:raise AnalyticsUnavailable('Accepted analytics projection is missing or invalid') from None
+                unavailable.append(selection['trace_id'])
+                continue
             size+=len(text.encode('utf-8'))
             if size>MAX_PAGE_BYTES:raise AnalyticsTooLarge('Analytics page exceeds 8MiB; request fewer traces')
             if _projection_matches(projection,selection_filter):items.append({'trace_id':selection['trace_id'],'boundary':selection['boundary'],'projection':projection})
         selected_ids={row['trace_id'] for row in items+pending}
-        with self.control.read_transaction() as con:outcome_snapshot=self._outcome_snapshot(con,token,workspace,sorted(row['trace_id'] for row in items))
         events,ras_snapshot=self._ras_read(workspace,{trace:source for trace,source in sources.items() if trace in selected_ids}) if include_ras else ([],None)
-        self._recheck(token,workspace,scope,boundaries,{trace:source['read_identity'] for trace,source in sources.items()})
+        with self.control.read_transaction() as con:
+            current=self.iam._scope(con,token);self.iam._workspace(current,workspace,'read')
+            if current.fingerprint!=scope.fingerprint:raise Forbidden('Authorization changed during analytics query')
+            parts=self._page_sources(con,workspace,current,list(boundaries))
+            self._check_parts(parts,boundaries,{trace:source['read_identity'] for trace,source in sources.items()})
+            outcome_snapshot=self._outcome_snapshot(con,token,workspace,sorted(row['trace_id'] for row in items),scope=current,parts=parts)
         position=candidates[-1] if candidates else None
         next_cursor=self.queries._encode({'version':1,'scope':scope.fingerprint,'query':query,'created_at_ms':position['created_at_ms'],'trace_id':position['trace_id']}) if more else None
         ras_token=self.queries._encode({'purpose':'analytics-ras/v1','workspace_id':workspace,'scope':scope.fingerprint,'trace_ids':sorted(selected_ids),'snapshot_hash':_hash(ras_snapshot)}) if include_ras else None
         outcome_token=self.queries._encode({'purpose':'analytics-outcome/v1','workspace_id':workspace,'scope':scope.fingerprint,'trace_ids':sorted(outcome_snapshot['outcomes']),'snapshot_hash':_hash(outcome_snapshot)})
-        return {'items':items,'pending':pending,'next_cursor':next_cursor,'scope_fingerprint':scope.fingerprint,'project_id':scope.project_id,'ras_events':events,'ras_read_token':ras_token,
+        return {'items':items,'pending':pending,'unavailable_count':len(unavailable),'next_cursor':next_cursor,'scope_fingerprint':scope.fingerprint,'project_id':scope.project_id,'ras_events':events,'ras_read_token':ras_token,
             'outcomes':outcome_snapshot['outcomes'],'outcome_read_token':outcome_token,
             'checked_sources':[{'trace_id':trace,'boundary':boundary} for trace,boundary in boundaries.items()]}
 
-    def _outcome_snapshot(self,con,token,workspace,traces):
+    def _outcome_snapshot(self,con,token,workspace,traces,*,scope=None,parts=None):
         from .experiments import ExperimentStore
-        from .trace_outcome import _lookup_tx
-        scope=self.iam._scope(con,token);self.iam._workspace(scope,workspace,'read');store=ExperimentStore(self.control)
+        from .trace_outcome import _lookup_tx, outcome_identity, empty_outcome
+        scope=scope or self.iam._scope(con,token);self.iam._workspace(scope,workspace,'read')
         outcomes={};size=0
-        for trace in traces:
-            self._boundary(con,token,workspace,trace,scope)
-            selected=_lookup_tx(store,con,token,workspace,{'trace_ref':trace});size+=len(_json(selected).encode('utf-8'))
+        if not traces:return {'scope':scope.fingerprint,'outcomes':outcomes}
+        if parts is None:parts=self._page_sources(con,workspace,scope,traces)
+        identities={trace:outcome_identity(workspace,parts[trace][1]['owner']['owner_principal_id'],parts[trace][1]['route']) for trace in traces}
+        marks=','.join('?' for _ in traces)
+        heads={row[0] for row in con.execute('SELECT experiment_id FROM experiment_heads WHERE workspace_id=? AND experiment_id IN ('+marks+')',(workspace,*identities.values()))}
+        collisions={row[0] for row in con.execute("SELECT alias_id FROM trace_legacy_ids WHERE workspace_id=? AND alias_kind IN ('execution','task') AND alias_id<>trace_id AND alias_id IN ("+marks+')',(workspace,*traces))}
+        store=ExperimentStore(self.control)
+        for trace,identity in identities.items():
+            source=parts[trace][1]
+            if identity in heads or trace in collisions or source['has_reset']:
+                selected=_lookup_tx(store,con,token,workspace,{'trace_ref':trace})
+            else:
+                result,boundary=empty_outcome(source['route'],identity)
+                selected={**result,'selection_hash':_hash(boundary)}
+            size+=len(_json(selected).encode('utf-8'))
             if size>MAX_PAGE_BYTES:raise AnalyticsTooLarge('Current Outcome page exceeds8MiB; request fewer traces')
             outcomes[trace]=selected
         return {'scope':scope.fingerprint,'outcomes':outcomes}
@@ -586,6 +725,23 @@ class TraceAnalytics:
             attributes=json.loads(attributes) if isinstance(attributes,str) else attributes or {}
             if attributes.get('legacy.transfer_has_session') is False:session=False
         return int(has_head and (capsule is None or bool(capsule.get('execution')))),bool(has_head and (capsule.get('session') is not None if capsule else session))
+
+    def validate_trend_pages(self,token,workspace,pages):
+        if not isinstance(pages,list) or not 1<=len(pages)<=8:raise ValueError('Expected 1..8 trend pages')
+        with self.control.read_transaction() as con:
+            scope=self.iam._scope(con,token);self.iam._workspace(scope,workspace,'read')
+            for page in pages:
+                items=page['items']
+                if not isinstance(items,list) or len(items)>200:raise ValueError('Invalid trend page size')
+                boundaries={identifier(item['trace_id']):_digest(item['boundary']) for item in items}
+                parts=self._page_sources(con,workspace,scope,list(boundaries))
+                self._check_parts(parts,boundaries)
+                saved=self._read_snapshot_token(page['outcome'],workspace,scope,'analytics-outcome/v1')
+                traces=saved['trace_ids']
+                if not set(traces)<=parts.keys():raise Conflict('Outcome coverage changed')
+                snapshot=self._outcome_snapshot(con,token,workspace,traces,scope=scope,parts=parts)
+                if _hash(snapshot)!=saved['snapshot_hash']:raise Conflict('Current Outcome selection changed')
+        return {'scope_fingerprint':scope.fingerprint}
 
     def validate(self,token,workspace,items):
         if not isinstance(items,list) or len(items)>200:raise ValueError('Analytics validation requires at most 200 sources')
@@ -973,5 +1129,6 @@ class TraceAnalytics:
         if action=='prepare_sources':return self.prepare_sources(token,workspace,value.get('experiment_id'),value.get('run_id'))
         if action=='validate_enrichment':return self.validate_enrichment(token,workspace,value.get('read_tokens'))
         if action=='validate_ras':return self.validate_ras(token,workspace,value.get('read_tokens'))
+        if action=='validate_trend_pages':return self.validate_trend_pages(token,workspace,value.get('pages'))
         if action=='validate_outcomes':return self.validate_outcomes(token,workspace,value.get('read_tokens'))
         raise ValueError('Unsupported analytics action')

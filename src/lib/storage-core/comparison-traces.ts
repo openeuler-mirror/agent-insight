@@ -3,9 +3,15 @@ import {requestCore} from './server';
 import {readTraceEvidence} from './evidence';
 import type {TraceCandidate} from '@/lib/engine/experiment/variable-dimension';
 
-export async function readCoreComparisonCandidates(agent:string,model:string):Promise<TraceCandidate[]>{
+export async function readCoreComparisonCandidates(agent:string,model:string,framework?:'jiuwenswarm'):Promise<TraceCandidate[]>{
  const context=requireCoreExperimentContext();
  const query=new URLSearchParams({workspace_id:context.actor.workspace,agentName:agent,includeSubagents:'true',sort:'timestamp',dir:'desc',filters:JSON.stringify([{column:'model',operator:'=',value:model}])});
+ if (framework) {
+  query.set('framework', framework);
+  query.set('traceUser', context.actor.principalUsername || context.actor.username);
+  query.set('ownership', 'user');
+  query.delete('includeSubagents');
+ }
  const {data}=await requestCore('/v1/compat/observe/data?'+query,{token:context.actor.token,responseLimit:64*1024*1024,timeoutMs:120_000},context.options.fetcher||fetch);
  if(!Array.isArray(data.value)||data.value.length>100000)throw Object.assign(new Error('Complete comparison Trace candidates unavailable'),{status:503});
  return data.value.map(raw=>{

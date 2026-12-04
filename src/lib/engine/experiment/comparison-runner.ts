@@ -1,3 +1,4 @@
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, resolveExperimentTraceAgent } from './execution-targets';
 import {experimentReadSource,requireCoreExperimentContext,createCoreExperimentRecord,lookupCoreExperimentOperation,coreExperimentOperationRequest} from '@/lib/storage-core/experiments';
 import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
 import {createHash,randomUUID} from 'node:crypto';
@@ -31,7 +32,7 @@ import { freezeCustomEvaluators, type CustomSnapshots } from '@/lib/evaluators/e
  * 独立 Symbol.for key（T004）；终态谓词同款逻辑自实现（T004）。
  */
 import { prisma } from '@/lib/storage/prisma';
-import { getDimension, type VariableDimension, type DimensionTrace, type TraceCandidate } from './variable-dimension';
+import { getDimension, LLM_DIMENSION, type VariableDimension, type DimensionTrace, type TraceCandidate } from './variable-dimension';
 import {
   deriveSettledExperimentStatus,
   normalizeTerminalExperimentStatus,
@@ -101,6 +102,7 @@ export interface PairingEntry {
 }
 
 export interface PairingData {
+  mappingWarning?: string;
   items: PairingEntry[];
   total: number;
   comparableCount: number;
@@ -209,11 +211,20 @@ export async function computePairs(
   }
 
   const groupByKey = new Map<string, { group: { id: string; key: string; variableValue: string }; dimension: VariableDimension }>();
+  for (const group of experiment.groups) groupByKey.set(group.key, { group, dimension });
+  const pairs = await findGroupPairs(requireCoreExperimentContext().actor.username, experiment.agentName, experiment.groups, dimension);
+  return { pairs, groupByKey };
+}
+
+async function findGroupPairs(
+  user: string, agentName: string, groups: Array<{ key: string; variableValue: string }>, dimension: VariableDimension,
+  requireCandidates = true,
+): Promise<RawPair[]> {
   const candidatesByKey = new Map<string, TraceCandidate[]>();
-  for (const g of experiment.groups) {
-    groupByKey.set(g.key, { group: g, dimension });
-    const traces = await dimension.queryCandidateTraces(experiment.agentName, g.variableValue, requireCoreExperimentContext().actor.username);
-    if (traces.length === 0) {
+  const agent = await resolveExperimentTraceAgent(user, agentName);
+  for (const g of groups) {
+    const traces = await dimension.queryCandidateTraces(agent.agentName, g.variableValue, user, agent.framework);
+    if (requireCandidates && traces.length === 0) {
       throw new Error(`${g.key} 组无任何匹配 trace`);
     }
     candidatesByKey.set(g.key, traces);
@@ -232,23 +243,33 @@ export async function computePairs(
   }
 
   // 取每组首个候选（queryCandidateTraces 已按 timestamp desc 排序 → 首个=最新）
-  const groupKeys = Array.from(groupByKey.keys());
-  const groupAKey = groupKeys[0];
-  const groupBKey = groupKeys[1] ?? groupKeys[0];
-  const groupA = groupByKey.get(groupAKey)!.group;
-  const groupB = groupByKey.get(groupBKey)!.group;
+  const [groupA, groupB = groupA] = groups;
 
   const pairs: RawPair[] = [];
   for (const [query, byGroup] of indexByQuery) {
-    const aList = byGroup.get(groupAKey) ?? [];
-    const bList = byGroup.get(groupBKey) ?? [];
+    const aList = byGroup.get(groupA.key) ?? [];
+    const bList = byGroup.get(groupB.key) ?? [];
     const a = aList[0] ?? null;
     const b = bList[0] ?? null;
     const result = judgeComparability(a, b, dimension, groupA.variableValue, groupB.variableValue);
     pairs.push({ taskInput: query, a, b, status: result.status, reason: result.reason });
   }
 
-  return { pairs, groupByKey };
+  return pairs;
+}
+
+type InitialGroup = {id: string; key: string; variableValue: string};
+
+export async function initialEnterpriseComparisonCases(experimentId: string, agent: string, groups: InitialGroup[]) {
+  const context = requireCoreExperimentContext();
+  const pairs = await findGroupPairs(context.actor.username, agent, groups, LLM_DIMENSION);
+  const cases = [];
+  for (const pair of pairs) {
+    if (pair.status !== '可比' || !pair.a || !pair.b) continue;
+    cases.push(comparisonCase(experimentId, groups[0].id, pair.a, pair.taskInput),
+      comparisonCase(experimentId, groups[1].id, pair.b, pair.taskInput));
+  }
+  return cases;
 }
 
 // ─── createComparisonExperiment ─────────────────────────────────────────────
@@ -287,7 +308,10 @@ export async function createComparisonExperiment(params: CreateComparisonParams)
 
   {
     const context=requireCoreExperimentContext();if(context.actor.username!==user)throw Object.assign(new Error('Comparison actor differs'),{status:403});
-    return createCoreExperimentRecord({user,name,agentName,type:'llm',scope:'',status:'draft',skillName:'',skillVersion:null,preset:null,skillContextJson:null,sourceExperimentId:null,optimizationRecordId:null,watchMode:false,watchEnabledAt:null,evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson:params.evaluatorConfigsJson??'{}',configSnapshotJson:JSON.stringify(params.configSnapshot||{}),groups:groups.map(group=>({id:randomUUID(),key:group.key,variableValue:group.value})),cases:[]});
+    const assigned = groups.map(group => ({id: randomUUID(), key: group.key, variableValue: group.value}));
+    const id = isJiuwenEnterpriseAgent(agentName) ? randomUUID() : undefined;
+    const cases = id ? await initialEnterpriseComparisonCases(id, agentName, assigned) : [];
+    return createCoreExperimentRecord({id,user,name,agentName,type:'llm',scope:'',status:'draft',skillName:'',skillVersion:null,preset:null,skillContextJson:null,sourceExperimentId:null,optimizationRecordId:null,watchMode:false,watchEnabledAt:null,evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson:params.evaluatorConfigsJson??'{}',configSnapshotJson:JSON.stringify(params.configSnapshot||{}),groups:assigned,cases});
   }
 }
 
@@ -408,7 +432,36 @@ export async function getComparisonDetail(
   const caseTotal = allCases.length;
   const casePages = Math.max(1, Math.ceil(caseTotal / casePageSize));
   const casePage = Math.min(casePageRaw, casePages);
-  const {pairs}=await computePairs(experimentId);
+  // 为可比配对关联 case + 算 per-case 得分
+  const casesByInputGroup: Map<string, Map<string, (typeof allCases)[number]>> = new Map();
+  for (const c of allCases) {
+    const input = c.input || '';
+    if (!casesByInputGroup.has(input)) casesByInputGroup.set(input, new Map());
+    if (c.groupId) casesByInputGroup.get(input)!.set(c.groupId, c);
+  }
+
+  const enterprise = isJiuwenEnterpriseAgent(experiment.agentName);
+  let mappingWarning: string | undefined;
+  let pairs: Array<Pick<RawPair, 'taskInput' | 'status' | 'reason'>> = [];
+  try {
+    const dimension = getDimension(experiment.type);
+    if (dimension && experiment.agentName) {
+      pairs = await findGroupPairs(requireCoreExperimentContext().actor.username, experiment.agentName, experiment.groups, dimension, !enterprise);
+    }
+  } catch (error) {
+    if (!(error instanceof ExperimentTraceAgentError)) throw error;
+    mappingWarning = error.message;
+  }
+  if (enterprise) {
+    const liveInputs = new Set(pairs.map(pair => pair.taskInput));
+    const [groupA, groupB] = experiment.groups;
+    for (const [taskInput, saved] of casesByInputGroup) {
+      if (liveInputs.has(taskInput)) continue;
+      const comparable = saved.has(groupA?.id) && saved.has(groupB?.id);
+      pairs.push({ taskInput, status: comparable ? '可比' : '未配对', reason: comparable ? null : '仅一组有已保存的 Case' });
+    }
+  }
+
   const visibleInputs=new Set([...pairs.filter(pair=>pair.status==='可比').slice((casePage-1)*casePageSize,casePage*casePageSize),...pairs.filter(pair=>pair.status!=='可比')].map(pair=>pair.taskInput));
   const coreExecutions=(await readCoreComparisonExecutions(allCases.flatMap(item=>item.executionId?[item.executionId]:[]),allCases.flatMap(item=>item.executionId&&!item.actualOutput&&visibleInputs.has(item.input||'')?[item.executionId]:[])));
 
@@ -476,14 +529,6 @@ export async function getComparisonDetail(
   }
 
 
-  // 为可比配对关联 case + 算 per-case 得分
-  const casesByInputGroup: Map<string, Map<string, (typeof allCases)[number]>> = new Map();
-  for (const c of allCases) {
-    const input = c.input || '';
-    if (!casesByInputGroup.has(input)) casesByInputGroup.set(input, new Map());
-    if (c.groupId) casesByInputGroup.get(input)!.set(c.groupId, c);
-  }
-
   const pairingItems: PairingEntry[] = pairs.map((p) => {
     let aSide: PairSide | null = null;
     let bSide: PairSide | null = null;
@@ -542,7 +587,7 @@ export async function getComparisonDetail(
     casePage,
     casePageSize,
     groups,
-    pairing: { items: pagedItems, total, comparableCount, comparableRate, degraded },
+    pairing: { items: pagedItems, total, comparableCount, comparableRate, degraded, ...(mappingWarning && { mappingWarning }) },
   };
 }
 
