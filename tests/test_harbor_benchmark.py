@@ -385,18 +385,28 @@ class HarborBenchmarkTest(unittest.TestCase):
     def test_verified_zero_distinguishes_dependency_timeout_from_scored_failure(self):
         version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
         key = "swe-bench/swe-bench-verified"
-        log = (
+        unzip_timeout = (
             "============================== 60 passed in 0.18s ==============================\n"
             "error: Failed to unzip wheel: pyarrow-26.0.1-cp311-cp311-manylinux_2_28_x86_64.whl\n"
             "  Caused by: an upstream reader returned an error\n"
             "  Caused by: operation timed out\n"
         )
-        for case, dataset, output, report, failed in (
-            ("timeout", key, log, None, True),
+        download_timeout = (
+            "============================== 60 passed in 0.27s ==============================\n"
+            "  × Failed to download `numpy==2.4.6`\n"
+            "  ├─▶ Failed to extract archive:\n"
+            "  │   numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl\n"
+            "  ╰─▶ Failed to download distribution due to network timeout. Try increasing\n"
+            "      UV_HTTP_TIMEOUT (current value: 30s).\n"
+            "  help: `numpy` (v2.4.6) was included because `datasets` depends on `numpy`\n"
+        )
+        for case, dataset, output, report, package in (
+            ("unzip-timeout", key, unzip_timeout, None, "pyarrow-26.0.1"),
+            ("download-timeout", key, download_timeout, None, "numpy==2.4.6"),
             ("unresolved", key, "SWEBench results starts here\nFAILED\nSWEBench results ends here\n",
-             {"task-a": {"resolved": False}}, False),
-            ("completed", key, log, {"task-a": {"resolved": False}}, False),
-            ("other-dataset", "swe-bench/swe-bench-lite", log, None, False),
+             {"task-a": {"resolved": False}}, None),
+            ("completed", key, download_timeout, {"task-a": {"resolved": False}}, None),
+            ("other-dataset", "swe-bench/swe-bench-lite", download_timeout, None, None),
         ):
             with self.subTest(case=case):
                 request = benchmark.dispatch(self.store, version, "task-a", "opencode", "model",
@@ -417,10 +427,10 @@ class HarborBenchmarkTest(unittest.TestCase):
                 benchmark.write_json(client / "run.json", receipt)
                 result = benchmark.receive(self.store, case, client)
                 self.assertEqual(benchmark.receive(self.store, case, client), result)
-                if failed:
+                if package:
                     self.assertNotIn("rewards", result)
                     self.assertEqual(result["failure"]["code"], "VERIFIER_DEPENDENCY_TIMEOUT")
-                    self.assertIn("pyarrow-26.0.1", result["failure"]["message"])
+                    self.assertIn(package, result["failure"]["message"])
                 else:
                     self.assertNotIn("failure", result)
                     self.assertEqual(result["rewards"], {"reward": 0})
