@@ -27,6 +27,7 @@ export type PlatformConfig = {
     }
     'zsoft-l1': { dataset: { autoImport: boolean; source: string | null; revision: string | null } }
     scheduling: SchedulingConfig
+    reliability: { maxSlots: number }
   }
 }
 export type ExecutorConfig = {

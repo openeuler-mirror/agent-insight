@@ -190,6 +190,34 @@ class BenchmarkStore:
         changed=con.execute("UPDATE iam_resource_access SET visibility='group',etag=etag+1,updated_at_ms=? WHERE workspace_id=? AND resource_kind='asset' AND resource_id=? AND visibility='private'",(self.control.clock(),ws,asset))
         if changed.rowcount:self.iam._touch_policy(con,ws)
 
+    @staticmethod
+    def _reliability_slots(config, adapter):
+        """Expand the controller-validated reliability selection into ordered Trial slots."""
+        if 'reliability' not in config:
+            return [(None, None)]
+        frozen = config['reliability']
+        if (adapter['key'] != 'harbor' or config.get('harborSnapshotJob')
+                or config.get('submissionSource') == 'imported' or not isinstance(frozen, dict)):
+            raise ValueError('Reliability requires individual Harbor execution')
+        conditions = frozen.get('conditions')
+        repeats = (frozen.get('baselineRepeats'), frozen.get('perturbedRepeats'))
+        if (not isinstance(conditions, dict) or not conditions or 'normal' in conditions
+                or any(type(count) is not int or count < 1 or count > 100 for count in repeats)):
+            raise ValueError('Invalid frozen reliability Trial slots')
+        return [(condition, repeat)
+                for condition, count in [('normal', repeats[0]), *((name, repeats[1]) for name in conditions)]
+                for repeat in range(1, count + 1)]
+
+    @staticmethod
+    def _reliability_request(config, case):
+        """Build the perturbation contract for exactly one frozen Harbor Trial."""
+        condition = case.get('reliabilityCondition')
+        if condition is None:
+            return None
+        frozen = config['reliability']
+        return {'condition': condition, 'perturbTools': frozen['perturbTools'],
+                'maxInjections': frozen['maxInjections'], 'catalogVersion': frozen['catalogVersion']}
+
     def _create_tx(self,con,token,ws,scope,body):
         self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id'])
         if 'expected_dataset_content_hash' in body and body['expected_dataset_content_hash'] != 'sha256:'+head['content_hash']:
@@ -200,8 +228,21 @@ class BenchmarkStore:
         cases=private['cases'];chosen=selection.get('caseIds') if selection.get('mode')=='explicit' else [row['id'] for row in cases] if selection.get('mode')=='all' else None
         if not isinstance(chosen,list) or not chosen or len(set(chosen))!=len(chosen) or not set(chosen)<={row['id'] for row in cases}:raise ValueError('Benchmark Case selection differs from Dataset')
         by_id={row['id']:row for row in cases};public_by_id={row['id']:row for row in private['public_dataset']['cases']};identity=identifier(value.get('id') or str(uuid.uuid4()));rows=[]
+        slots = self._reliability_slots(config, adapter)
         for case_id in chosen:
-            source=by_id[case_id];public=source['publicPayload'];rows.append({'id':_identity('benchmark-case',ws,identity,case_id),'input':public_by_id[case_id].get('input') or public.get('input') or _json(public),'actualOutput':'','datasetInput':_json(public),'caseValuesJson':_json(public),'benchmarkDatasetCaseId':case_id})
+            public = by_id[case_id]['publicPayload']
+            for condition, repeat in slots:
+                key = [ws, identity, case_id]
+                if condition is not None:
+                    key.extend([condition, str(repeat)])
+                row = {'id': _identity('benchmark-case', *key),
+                       'input': public_by_id[case_id].get('input') or public.get('input') or _json(public),
+                       'actualOutput': '', 'datasetInput': _json(public), 'caseValuesJson': _json(public),
+                       'benchmarkDatasetCaseId': case_id}
+                if condition is not None:
+                    row.update(id=f"ecase_{len(rows):06x}"+row['id'].replace('-', ''),
+                               reliabilityCondition=condition, reliabilityRepeat=repeat)
+                rows.append(row)
         value.update(id=identity,scope='benchmark',type='single',cases=rows,status='draft',user=self.experiments._owner(con,scope.principal_id))
         metadata=json.loads(value.get('configSnapshotJson') or '{}');metadata['coreBenchmark']={'dataset_id':head['dataset_id'],'public_release_id':head['public_release_id'],'private_release_id':head['private_release_id'],'adapter':adapter,'selection':selection,'run_config':config};value['configSnapshotJson']=_json(metadata)
         self.experiments._create(con,token,ws,{'experiment':value},scope)
@@ -351,8 +392,15 @@ class BenchmarkStore:
                     self._seal_harbor_job_members(con,row,binding,group,request['task']['agentConfig'],plan['config']['harbor_job_concurrency'])
                 elif group:
                     raise Conflict('Harbor Job is not enabled for this run plan')
-                elif binding['adapter']['key']=='harbor' and request.get('task',{}).get('agentConfig',{}).get('harborAgentTimeoutOverrideSeconds')!=binding['run_config'].get('harborAgentTimeoutOverrideSeconds'):
-                    raise Conflict('Harbor Task agent timeout differs from the frozen configuration')
+                elif binding['adapter']['key'] == 'harbor':
+                    agent = request.get('task', {}).get('agentConfig', {})
+                    frozen = binding['run_config']
+                    if agent.get('harborAgentTimeoutOverrideSeconds') != frozen.get('harborAgentTimeoutOverrideSeconds'):
+                        raise Conflict('Harbor Task agent timeout differs from the frozen configuration')
+                    if 'reliability' in frozen or 'reliability' in agent:
+                        case = next(value for value in binding['cases'] if value['id'] == row['case_id'])
+                        if agent.get('reliability') != self._reliability_request(frozen, case):
+                            raise Conflict('Harbor Trial perturbation differs from its frozen slot')
             request_hash,request_ref=self._put(request)
             if row['request_hash'] and row['request_hash']!=request_hash:raise Conflict('External dispatch request is immutable')
             row=self._issue_capability_tx(con,row,attempt,request_hash,request_ref)
@@ -1396,7 +1444,8 @@ class BenchmarkStore:
                 worker=identifier(body.get('worker_id'));limit=body.get('limit',10)
                 if type(limit) is not int or not 1<=limit<=100:raise ValueError('Benchmark intent claim limit must be 1..100')
                 self._retire_external_jobs(con,current,ws,limit)
-                events=con.execute("SELECT o.* FROM outbox_events o JOIN benchmark_jobs j ON j.workspace_id=o.workspace_id AND j.job_id=o.aggregate_id WHERE o.workspace_id=? AND j.actor_principal_id=? AND o.event_type IN ('benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1','benchmark.evaluation.raw.accepted.v1','benchmark.continuation.requested.v1','benchmark.failure.classification.requested.v1') AND ((o.state='pending' AND o.next_attempt_at_ms<=?) OR (o.state='dispatching' AND (o.lease_until_ms<=? OR o.lease_owner=?))) ORDER BY o.created_at_ms,o.event_id LIMIT ?",(ws,current.principal_id,now,now,worker,min(1000,limit*10))).fetchall();values=[];size=0
+                # Recover active jobs before scanning new preparations that may all be waiting for their slot.
+                events=con.execute("SELECT o.* FROM outbox_events o JOIN benchmark_jobs j ON j.workspace_id=o.workspace_id AND j.job_id=o.aggregate_id WHERE o.workspace_id=? AND j.actor_principal_id=? AND o.event_type IN ('benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1','benchmark.evaluation.raw.accepted.v1','benchmark.continuation.requested.v1','benchmark.failure.classification.requested.v1') AND ((o.state='pending' AND o.next_attempt_at_ms<=?) OR (o.state='dispatching' AND (o.lease_until_ms<=? OR o.lease_owner=?))) ORDER BY CASE WHEN o.event_type='benchmark.execution.prepare.requested.v1' THEN 1 ELSE 0 END,o.created_at_ms,o.event_id LIMIT ?",(ws,current.principal_id,now,now,worker,min(1000,limit*10))).fetchall();values=[];size=0
                 for event in events:
                     event=dict(event)
                     try:row,origin,attempt=self._intent_job(con,current,ws,event['aggregate_id'])
@@ -1512,8 +1561,12 @@ class BenchmarkStore:
         ws=head['workspace_id'];exp=head['experiment_id'];_,binding=self._binding(con,ws,exp);experiment=snapshot['experiment'];cases={case['id']:case for case in experiment['cases']};sources={case['id']:case for case in binding['cases']};runs=[]
         dataset_head=con.execute('SELECT * FROM benchmark_dataset_heads WHERE workspace_id=? AND dataset_id=?',(ws,binding['dataset_id'])).fetchone()
         dataset_name=self._private_dataset(con,dataset_head)['public_dataset']['name'] if dataset_head else binding['adapter'].get('displayName','Benchmark')
-        experiment['benchmarkBinding']={'adapterKey':binding['adapter']['key'],'expectedCaseCount':len(cases),'dataset':{'name':dataset_name}}
+        experiment['benchmarkBinding']={'adapterKey':binding['adapter']['key'],'expectedCaseCount':len(cases),'runConfigJson':_json({'reliability':binding['run_config'].get('reliability')}),'dataset':{'name':dataset_name}}
         config=json.loads(experiment.get('configSnapshotJson') or '{}');config.pop('coreBenchmark',None);experiment['configSnapshotJson']=_json(config)
+        for case_id, case in cases.items():
+            source = sources.get(case_id, {})
+            for key in ('reliabilityCondition', 'reliabilityRepeat'):
+                case[key] = source.get(key, case.get(key))
         owner=scope.principal_id==head['created_by']
         root_by_id={row['id']:row for row in snapshot.get('executions',[])}
         jobs_by_id={job['job_id']:job for job in jobs}
@@ -1551,9 +1604,15 @@ class BenchmarkStore:
                     normalized=self._load(receipt['content_hash'],receipt['artifact_ref'])['result'];normalized={key:value for key,value in normalized.items() if key!='metrics'}
                     if not owner:normalized={key:normalized[key] for key in ('status','score','verdict','primaryMetric') if key in normalized}
                 child_progress=self._load(child['progress_hash'],child['progress_ref']) if child['progress_hash'] else {}
-                evaluations.append({**runtime(child,raw,child_progress),'id':child['job_id'],'attemptNo':child['attempt_no'],'status':child['protocol_state'],'normalizedResultJson':_json(normalized) if normalized is not None else None,'runtimeFactsJson':_json(raw.get('runtimeFacts',{})) if owner else '{}','artifacts':artifacts(child) if owner else []})
+                evaluations.append({**runtime(child,raw,child_progress),'id':child['job_id'],'attemptNo':child['attempt_no'],'status':child['protocol_state'],'normalizedResultJson':_json(normalized) if normalized is not None else None,'runtimeFactsJson':_json(raw.get('runtimeFacts',{})) if owner else '{}','reliabilityFacts':raw.get('runtimeFacts') if isinstance(raw.get('runtimeFacts'),dict) else None,'artifacts':artifacts(child) if owner else []})
             evaluations.sort(key=lambda value:value['attemptNo'],reverse=True)
             state=job['protocol_state'];state='evaluated' if state=='completed' else state
+            reliability_evidence = None
+            if evaluations and case.get('reliabilityCondition') is not None:
+                facts_for_evaluation = evaluations[0].get('reliabilityFacts') or {}
+                reliability_evidence = facts_for_evaluation.get('reliabilityEvidence')
+            for evaluation in evaluations:
+                evaluation.pop('reliabilityFacts', None)
             if evaluations and evaluations[0]['status'] in {'queued','preparing','dispatching','dispatch_unknown','running_evaluator','normalizing','normalization_failed'}:state='submitted'
             if evaluations and evaluations[0]['status']=='submission_invalid':state='submission_invalid'
             request=self._load(job['request_hash'],job['request_ref']) if job['request_hash'] else {}
@@ -1568,13 +1627,13 @@ class BenchmarkStore:
                     trial_reporting[leader]=(leader_progress.get('progress') or {}).get('reportsHarborTrialStarts') is True
                 started=(diagnostic.get('progress') or {}).get('harborTrialStartedAt')
                 if started or trial_reporting[leader]:facts['harborTrialStartedAt']=started
-            runs.append({**runtime(job,completion,diagnostic),'taskEnvelopeJson':_json(request['task']) if owner and 'task'in request else None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':_json(completion['cleanup']) if owner and 'cleanup'in completion else None,'id':job['job_id'],'experimentId':exp,'experimentCaseId':job['case_id'],'retryOfRunId':job['retry_of_job_id'],'ordinal':list(sources).index(job['case_id']),'status':state,'runFactsJson':_json(facts),'submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':artifacts(job) if owner else [],'experimentCase':case,'evaluations':evaluations,'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms'])})
+            runs.append({**runtime(job,completion,diagnostic),'taskEnvelopeJson':_json(request['task']) if owner and 'task'in request else None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':_json(completion['cleanup']) if owner and 'cleanup'in completion else None,'id':job['job_id'],'experimentId':exp,'experimentCaseId':job['case_id'],'retryOfRunId':job['retry_of_job_id'],'ordinal':list(sources).index(job['case_id']),'status':state,'runFactsJson':_json(facts),'submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','datasetCaseId':source['benchmarkDatasetCaseId'],'reliabilityEvidenceJson':_json(reliability_evidence) if reliability_evidence is not None else None,'datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':artifacts(job) if owner else [],'experimentCase':case,'evaluations':evaluations,'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms'])})
         present={row['experimentCaseId'] for row in runs}
         for case_id,case in cases.items():
             if case_id in present:continue
             source=sources.get(case_id)
             if source is None:raise BenchmarkUnavailable('Benchmark Case lacks its frozen Dataset source')
-            runs.append({'id':'erun_'+_identity('benchmark-initial-execution',ws,exp,case_id).replace('-',''),'experimentId':exp,'experimentCaseId':case_id,'retryOfRunId':None,'ordinal':list(sources).index(case_id),'status':'pending','taskEnvelopeJson':None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':None,'progressJson':None,'startedAt':None,'finishedAt':None,'lastProgressAt':None,'runFactsJson':'{}','submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','failureCode':None,'failureMessage':None,'datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':[],'experimentCase':case,'evaluations':[],'createdAt':_iso(head['created_at_ms']),'updatedAt':_iso(head['updated_at_ms'])})
+            runs.append({'id':'erun_'+_identity('benchmark-initial-execution',ws,exp,case_id).replace('-',''),'experimentId':exp,'experimentCaseId':case_id,'retryOfRunId':None,'ordinal':list(sources).index(case_id),'status':'pending','taskEnvelopeJson':None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':None,'progressJson':None,'startedAt':None,'finishedAt':None,'lastProgressAt':None,'runFactsJson':'{}','submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','failureCode':None,'failureMessage':None,'datasetCaseId':source['benchmarkDatasetCaseId'],'reliabilityEvidenceJson':None,'datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':[],'experimentCase':case,'evaluations':[],'createdAt':_iso(head['created_at_ms']),'updatedAt':_iso(head['updated_at_ms'])})
         snapshot['executions']=list(root_by_id.values())
         snapshot['benchmark_runs']=runs
         from .legacy_import_experiments import enrich_benchmark_view

@@ -27,6 +27,8 @@ if __package__:
         jiuwen_task_image, mounted_jiuwen_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount,
     )
     from .opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from .reliability import catalog as reliability_catalog, requested_rules
+    from .reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
 else:
     from harness_cache import (
         CUSTOM_AGENTS, HARNESSES, JIUWEN_AGENT, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT,
@@ -34,6 +36,10 @@ else:
         jiuwen_task_image, mounted_jiuwen_arguments, mounted_opencode_arguments, mounted_xiaoo_arguments, read_only_mount,
     )
     from opencode_profile import COMMAND_PROMPT, stage_opencode_profile
+    from reliability import catalog as reliability_catalog, requested_rules
+    from reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
+
+RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
 
 
 def read_json(path):
@@ -153,6 +159,67 @@ def task_path(store, version, name, *, public_hash=None):
     return (root / task_directory(name)).resolve(strict=True)
 
 
+VERIFIER_DEFAULT_TIMEOUT_SEC = 600.0  # Harbor's VerifierConfig default
+
+
+def task_budgets(store, version, names):
+    """The agent and verifier budgets each task declares, in seconds.
+
+    The agent budget is None when the task sets none (Harbor then does not time the agent);
+    the verifier budget falls back to Harbor's default.
+    """
+    budgets = {}
+    for name in names:
+        config = tomllib.loads((task_path(store, version, name) / "task.toml").read_text())
+        agent = config.get("agent", {}).get("timeout_sec")
+        verifier = config.get("verifier", {}).get("timeout_sec", VERIFIER_DEFAULT_TIMEOUT_SEC)
+        budgets[name] = {"agent": float(agent) if agent is not None else None, "verifier": float(verifier)}
+    return budgets
+
+
+def graded_failure(result):
+    """Whether a trial's exception still left a valid reward, by Harbor's own error policy.
+
+    Harbor grades and keeps the reward after errors such as ``AgentTimeoutError`` or
+    ``NonZeroAgentExitCodeError`` (``policy.has_valid_reward``); result.json carries that policy.
+    """
+    problem = result.get("exception_info") or {}
+    return bool(problem) and (problem.get("policy") or {}).get("has_valid_reward") is True
+
+
+def watchdog_graded_failure(result, evidence_dir):
+    """Accept the verifier verdict when the answer watchdog ended a provider retry.
+
+    Harbor may report the provider error encountered before the watchdog stopped
+    OpenCode. Match the stop to this trial and the bridge PID before counting it.
+    The caller still requires a finite verifier reward and an intact submission.
+    """
+    problem = result.get("exception_info") or {}
+    policy = problem.get("policy") or {}
+    if not (policy.get("should_grade") is True and policy.get("should_retry") is True
+            and policy.get("has_valid_reward") is False):
+        return False
+    trial_name = result.get("trial_name")
+    if not trial_name:
+        return False
+    events = read_lines(evidence_dir / "hooks.jsonl")
+    if not events or events[0].get("hook") != "bridge.ready":
+        return False
+    ready = events[0]
+    pid = (ready.get("payload") or {}).get("pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    for event in events:
+        if event.get("contract") != CONTRACT or event.get("run_id") != trial_name:
+            return False
+    for event in events:
+        payload = event.get("payload") or {}
+        if (event.get("hook") == "watchdog.stopped" and payload.get("pid") == pid
+                and isinstance(payload.get("stopped"), list) and pid in payload["stopped"]):
+            return True
+    return False
+
+
 def dataset_task_specs(store, plan):
     version = plan["datasetVersion"]
     if not re.fullmatch(r"[a-f0-9]{64}", version):
@@ -199,9 +266,12 @@ def dataset_execution_budget(store, plan):
     return {"timeoutSeconds": math.ceil(longest_trial)}
 
 
-def completed_result(trial):
+def completed_result(trial, accept_graded_failures=False, *, evidence_directory="agent"):
+    """Read a finished trial and apply the reliability scoring rules to agent exceptions."""
     result = read_json(trial / "result.json")
-    if result.get("exception_info") or not result.get("finished_at"):
+    accepted = accept_graded_failures and (graded_failure(result)
+                                          or watchdog_graded_failure(result, trial / evidence_directory))
+    if (result.get("exception_info") and not accepted) or not result.get("finished_at"):
         problem = result.get("exception_info") or {}
         message = problem.get("exception_message") or ""
         if message.startswith(("OpenCode 挂载检查失败：", "挂载的 OpenCode 无法在题目沙箱运行",
@@ -211,7 +281,7 @@ def completed_result(trial):
     return result
 
 
-def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, *, public_hash=None):
+def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, benchmark_key=None, reliability=None, *, public_hash=None):
     task = task_path(store, version, name, public_hash=public_hash)
     run_id = identifier(run_id) if run_id else str(uuid.uuid4())
     request = {"runId": run_id, "datasetVersion": version, "taskId": name,
@@ -220,6 +290,9 @@ def dispatch(store, version, name, agent, model, outbox, run_id=None, hub=None, 
         request["hub"] = hub
     if benchmark_key:
         request["benchmarkKey"] = benchmark_key
+    if reliability is not None:
+        requested_rules(reliability)
+        request["reliability"] = reliability
     public = outbox / run_id / task_directory(name)
     shutil.copytree(task, public)
     request["publicHash"] = tree_digest(public)
@@ -411,10 +484,16 @@ def trial_mirror_arguments(settings, task, harness_args):
     return args
 
 
-def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, agent_config=None):
+def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, agent_config=None, public=None):
     agent = identifier(request["agent"])
     native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
+    reliability = request.get("reliability")
+    if reliability is not None:
+        if not native_agent:
+            raise ValueError("可靠性扰动目前只支持挂载运行的本机 OpenCode")
+        condition, rules = requested_rules(reliability)
+        agent_spec = RELIABLE_OPENCODE_MOUNTED_IMPORT
     if agent_config is None:
         args = ["-a", agent_spec, "-m", request["model"]]
     else:
@@ -436,6 +515,14 @@ def agent_run_options(request, api_key_name=None, base_url=None, model_env=None,
         if not model_env.get("INSIGHT_HARBOR_OPENCODE") or not config:
             raise ValueError("Local OpenCode runtime and model configuration are required")
         args.extend(["--ak", f"native_agent={native_agent}"])
+    if reliability is not None:
+        # The watchdog follows the same answer deadline as Harbor.
+        timeout = (agent_config or {}).get("override_timeout_sec")
+        if timeout is None and public:
+            timeout = tomllib.loads((public / "task.toml").read_text()).get("agent", {}).get("timeout_sec")
+        args.extend(["--ak", f"reliability_condition={condition}", "--ak", f"reliability_rules={json.dumps(rules)}"])
+        if timeout:
+            args.extend(["--ak", f"agent_timeout_sec={timeout}"])
     if api_key_name and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
         args.extend(["--api-key-name", api_key_name])
     if base_url and not native_agent and agent != JIUWEN_ENTERPRISE_AGENT:
@@ -471,7 +558,7 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     config = harbor_agent_timeout_config(agent_timeout_seconds) if agent_timeout_seconds is not None else None
     agent_options, env = agent_run_options(
         request, api_key_name, base_url, model_env, mounted,
-        agent_config=config["agents"][0] if config else None,
+        agent_config=config["agents"][0] if config else None, public=public,
     )
     args = [harbor_cli, "run", "-p", str(public.resolve()), *agent_options,
             "--jobs-dir", str(run), "--job-name", "job"]
@@ -504,14 +591,16 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     execution.check_returncode()
     if len(trials) != 1:
         raise ValueError(f"{run_id}: expected one completed trial")
-    return collect_trial_submission(request, run, trials[0].parent, mounted, harness_args)
+    return collect_trial_submission(request, run, trials[0].parent, mounted, harness_args, model_env)
 
 
-def collect_trial_submission(request, run, trial, mounted, harness_args):
+def collect_trial_submission(request, run, trial, mounted, harness_args, model_env=None):
     agent = request["agent"]
     name = request["taskId"]
     run_id = request["runId"]
-    result = completed_result(trial)
+    reliability = request.get("reliability")
+    condition, rules = requested_rules(reliability) if reliability is not None else (None, [])
+    result = completed_result(trial, accept_graded_failures=reliability is not None)
     if result["task_name"] != name or not (result.get("agent_execution") or {}).get("finished_at"):
         raise ValueError(f"{run_id}: missing completed agent execution for {name}")
     if agent == JIUWEN_ENTERPRISE_AGENT:
@@ -531,7 +620,20 @@ def collect_trial_submission(request, run, trial, mounted, harness_args):
     trajectory = trial / "agent/trajectory.json"
     if trajectory.is_file() and not trajectory.is_symlink():
         shutil.copy2(trajectory, archive / "trajectory.json")
+    keep_agent_output(trial / "agent", archive / "agent", secrets=secret_values(os.environ, model_env))
+    if reliability is not None:
+        evidence = archive / "reliability"
+        evidence.mkdir()
+        for name in EVIDENCE_FILES:
+            source = trial / "agent" / name
+            if source.is_file() and not source.is_symlink():
+                shutil.copy2(source, evidence / name)
+        summary = summarize(trial / "agent", condition, rules)
+        write_json(evidence / "summary.json", summary)
     receipt = {**request, "trialId": result["id"], "submissionHash": tree_digest(archive)}
+    if reliability is not None:
+        receipt["reliabilityEvidence"] = {key: summary[key] for key in (
+            "strict", "decided", "applied", "modelFeedbackConfirmed", "providerErrors")}
     if mounted:
         inventory = trial / "agent/opencode-runtime.json"
         if not inventory.is_file() or inventory.is_symlink() or inventory.stat().st_size > 64 * 1024:
@@ -560,6 +662,48 @@ def collect_trial_submission(request, run, trial, mounted, harness_args):
     return receipt
 
 
+# Agent files kept in the submission, each with the name used when only its tail is kept:
+# OpenCode's JSON output, and OpenCode's own log copied out of the sandbox session.
+AGENT_FILES = {"opencode.txt": "opencode.tail.txt", "opencode-server.log": "opencode-server.tail.log"}
+AGENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)
+
+
+def secret_values(*environments):
+    """Values of credential-like variables (name has KEY/TOKEN/SECRET/PASSWORD, 8+ characters)."""
+    return sorted({value for env in environments for name, value in (env or {}).items()
+                   if SECRET_NAME.search(name) and isinstance(value, str) and len(value) >= 8}, key=len, reverse=True)
+
+
+def keep_agent_output(agent_dir, destination, limit=AGENT_OUTPUT_LIMIT, secrets=()):
+    """Copy the agent's raw output and log into the submission, so a failure can be read afterwards.
+
+    Harbor keeps only the head and tail of a failed command's output, and OpenCode's own log is
+    discarded with the sandbox. Each file in ``AGENT_FILES`` is kept whole up to ``limit`` bytes; a
+    larger file keeps its last complete lines within the limit under its tail name. Every value in
+    ``secrets`` is replaced with ``[REDACTED]``. Returns the written paths; missing files are skipped.
+    """
+    written = []
+    for name, tail_name in AGENT_FILES.items():
+        source = Path(agent_dir) / name
+        if not source.is_file() or source.is_symlink():
+            continue
+        size = source.stat().st_size
+        with source.open("rb") as handle:
+            handle.seek(max(0, size - limit))
+            content = handle.read()
+        for secret in secrets:
+            content = content.replace(secret.encode(), b"[REDACTED]")
+        if size > limit:
+            content = content[content.find(b"\n") + 1:]
+        destination = Path(destination)
+        destination.mkdir(exist_ok=True)
+        target = destination / (name if size <= limit else tail_name)
+        target.write_bytes(content)
+        written.append(target)
+    return written
+
+
 def matches_agent(result, request):
     config = result["config"]["agent"]
     if config["model_name"] != request["model"]:
@@ -569,10 +713,11 @@ def matches_agent(result, request):
     if dispatched_agent.startswith("opencode-host."):
         native_agent = dispatched_agent.removeprefix("opencode-host.")
         identity = (result.get("agent_info") or {}).get("name")
-        return identity == "opencode-mounted" and config.get("kwargs", {}).get("native_agent") == native_agent and (
-            (name == OPENCODE_MOUNTED_IMPORT and not import_path)
-            or (import_path == OPENCODE_MOUNTED_IMPORT and name in (None, identity))
-        )
+        adapter = {"opencode-mounted": OPENCODE_MOUNTED_IMPORT,
+                   "reliable-opencode-mounted": RELIABLE_OPENCODE_MOUNTED_IMPORT}.get(identity)
+        return bool(adapter and config.get("kwargs", {}).get("native_agent") == native_agent and (
+            (name == adapter and not import_path) or (import_path == adapter and name in (None, identity))
+        ))
     if dispatched_agent == "jiuwenswarm":
         kwargs = config.get("kwargs", {})
         if "runtime_source" in kwargs and (kwargs["runtime_source"] not in {"linux-cache", "client-installation"}
@@ -646,9 +791,17 @@ def verify_trial_submission(request, client_run):
     archive = client_run / "submission"
     if tree_digest(archive) != receipt["submissionHash"]:
         raise ValueError("Submission checksum mismatch")
-    result = completed_result(archive)
-    if {p.name for p in archive.iterdir()} - {"result.json", "artifacts", "verifier", "trajectory.json"}:
+    reliable = "reliability" in request
+    result = completed_result(archive, accept_graded_failures=reliable, evidence_directory="reliability")
+    allowed = {"result.json", "artifacts", "verifier", "trajectory.json", "agent"}
+    if reliable:
+        allowed.add("reliability")
+    if {p.name for p in archive.iterdir()} - allowed:
         raise ValueError("Unexpected source trial file")
+    output = archive / "agent"
+    if output.exists() and (not output.is_dir() or any(
+            p.name not in {*AGENT_FILES, *AGENT_FILES.values()} or not p.is_file() for p in output.iterdir())):
+        raise ValueError("Unexpected agent output file")
     if (result["id"] != receipt["trialId"] or result["task_name"] != request["taskId"]
             or not matches_agent(result, request)
             or not (result.get("agent_execution") or {}).get("finished_at")):
@@ -678,6 +831,18 @@ def receive(store, run_id, client_run):
         shutil.copytree(client_run / "submission", archive, symlinks=True)
         write_json(staged / "run.json", receipt)
         receipt, rewards, failure = verify_trial_submission(request, staged)
+        evidence = None
+        if "reliability" in request:
+            summary = archive / "reliability" / "summary.json"
+            if not summary.is_file():
+                raise ValueError("客户端不支持可靠性扰动，请升级：提交中缺少可靠性证据")
+            if any(not entry.is_file() or entry.name not in {*EVIDENCE_FILES, "summary.json"}
+                   for entry in summary.parent.iterdir()):
+                raise ValueError("Unexpected reliability evidence file")
+            evidence = {key: value for key, value in read_json(summary).items() if key not in {"rules", "confidence"}}
+            # Older archived receipts may omit the condition; their request was verified above.
+            if "condition" in evidence and evidence["condition"] != request["reliability"]["condition"]:
+                raise ValueError("Reliability evidence differs from the dispatched condition")
         try:
             staged.rename(destination)
         except OSError:
@@ -685,7 +850,8 @@ def receive(store, run_id, client_run):
                 raise
             if read_json(destination / "run.json") != receipt:
                 raise ValueError("A different submission was already received for this run")
-    return {**receipt, "failure": failure} if failure else {**receipt, "rewards": rewards}
+    reliability = {"reliabilityEvidence": evidence} if evidence is not None else {}
+    return {**receipt, "failure": failure, **reliability} if failure else {**receipt, "rewards": rewards, **reliability}
 
 
 def archive_tree(directory, limit):
@@ -747,10 +913,10 @@ def restore_archive(payload, directory, limit, *, preserve_modes=False):
 TASK_BUNDLE_LIMIT = 640 * 1024
 
 
-def dispatch_bundle(store, version, task, agent, model, run_id, hub=None, benchmark_key=None, *, public_hash=None, binary=False):
+def dispatch_bundle(store, version, task, agent, model, run_id, hub=None, benchmark_key=None, reliability=None, *, public_hash=None, binary=False):
     with tempfile.TemporaryDirectory() as staging:
         outbox = Path(staging)
-        dispatch(store, version, task, agent, model, outbox, run_id, hub, benchmark_key, public_hash=public_hash)
+        dispatch(store, version, task, agent, model, outbox, run_id, hub, benchmark_key, reliability, public_hash=public_hash)
         data = archive_tree(outbox / run_id, 8 * 1024 * 1024)
         if len(data) > TASK_BUNDLE_LIMIT:
             raise ValueError("Task exceeds the client command size limit")
@@ -1146,6 +1312,10 @@ def main():
     cli.add_argument("--store", type=Path, help="Private platform data directory")
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("xiaoo-model")
+    commands.add_parser("reliability-catalog")
+    budgets = commands.add_parser("task-budgets")
+    budgets.add_argument("--dataset-version", required=True)
+    budgets.add_argument("--task", action="append", required=True)
     dataset_job = commands.add_parser("dataset-job")
     dataset_job.add_argument("plan", type=Path)
     dataset_job.add_argument("--harbor-cli", default="harbor")
@@ -1181,6 +1351,8 @@ def main():
     bundle.add_argument("--public-hash")
     for command in (runner, bundle):
         command.add_argument("--benchmark-key")
+        command.add_argument("--reliability", type=json.loads,
+                             help='JSON {"condition": ..., "perturbTools": [...], "maxInjections": n}')
     prepare_bundle = commands.add_parser("prepare-answer")
     client_bundle = commands.add_parser("answer-bundle")
     for command in (prepare_bundle, client_bundle):
@@ -1198,11 +1370,15 @@ def main():
     incoming.add_argument("bundle", type=Path)
     incoming.add_argument("run_id")
     args = cli.parse_args()
-    if args.command not in ("answer", "answer-bundle", "prepare-answer", "xiaoo-model", "dataset-job", "verify-dataset-trial") and not args.store:
+    if args.command not in ("answer", "answer-bundle", "prepare-answer", "xiaoo-model", "reliability-catalog", "dataset-job", "verify-dataset-trial") and not args.store:
         cli.error("--store is required for platform operations")
     store = args.store.resolve() if args.store else None
     if args.command == "xiaoo-model":
         outcome = {"model": xiaoo_model_config()[0]}
+    elif args.command == "reliability-catalog":
+        outcome = reliability_catalog()
+    elif args.command == "task-budgets":
+        outcome = task_budgets(store, args.dataset_version, args.task)
     elif args.command == "dataset-job":
         outcome = run_dataset_job(args.plan, args.harbor_cli)
     elif args.command == "verify-dataset-trial":
@@ -1214,9 +1390,9 @@ def main():
     elif args.command == "dataset-execution-budget":
         outcome = dataset_execution_budget(store, read_json(args.plan))
     elif args.command == "dispatch":
-        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key)
+        outcome = dispatch(store, args.dataset_version, args.task, args.agent, args.model, args.outbox, hub=args.hub, benchmark_key=args.benchmark_key, reliability=args.reliability)
     elif args.command == "dispatch-bundle":
-        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key, public_hash=args.public_hash)
+        outcome = dispatch_bundle(store, args.dataset_version, args.task, args.agent, args.model, args.run_id, args.hub, args.benchmark_key, reliability=args.reliability, public_hash=args.public_hash)
     elif args.command == "dispatch-job-bundle":
         dispatch_job_bundle(store, json.load(sys.stdin), sys.stdout.buffer)
         return

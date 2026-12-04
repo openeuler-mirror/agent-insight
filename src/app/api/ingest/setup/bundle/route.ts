@@ -73,6 +73,7 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/fi-worker.js',
     'services/executor/src',
     'services/harbor/benchmark.py',
+    'services/harbor/reliability',
     'services/harbor/swe_raw/sitecustomize.py',
 
     'services/harbor/atif_trace.py',

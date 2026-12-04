@@ -8,11 +8,13 @@ import type { BenchmarkEvaluationDispatchRequest } from '../../../packages/bench
 import type { BenchmarkEvaluationCompletion } from '../../../packages/benchmark-protocol/src/evaluator-contracts'
 import { resolveAgentInsightDataPath } from '@/lib/env'
 import { benchmarkCallbackRpc, type BenchmarkCallbackContext } from './core-store'
+import type { JsonValue, ReliabilityEvidence } from '../../../packages/benchmark-protocol/src/contracts'
 import { harborCommand } from './harbor-command'
 
 type Grade = {
   runId: string
   rewards?: Record<string, number>
+  reliabilityEvidence?: ReliabilityEvidence
   failure?: { code: string; message: string }
 }
 
@@ -54,28 +56,32 @@ export async function gradeHarborSubmission(
   }
   try {
     const evidenceArtifactIds: string[] = []
+    const submissionRoot = resolveAgentInsightDataPath('harbor', 'runs', executionId, 'received', 'submission')
     if (!grade.failure || grade.failure.code === 'VERIFIER_DEPENDENCY_TIMEOUT') {
-      const source = frozenCase ? path.join(directory, 'verifier')
-        : resolveAgentInsightDataPath('harbor', 'runs', executionId, 'received', 'submission', 'verifier')
-      const entries = await fs.readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      })
-      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-        if (!entry.isFile() || (grade.failure && entry.name !== 'test-stdout.txt')) continue
-        const bytes = await fs.readFile(path.join(source, entry.name))
-        const receipt = await benchmarkCallbackRpc<{ artifactId: string }>(context, 'artifact_put', {
-          job_id: jobId, name: entry.name, kind: 'verifier',
-          media_type: entry.name.endsWith('.json') ? 'application/json' : 'text/plain',
-          expected_sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
-          bytes_base64: bytes.toString('base64'),
+      const sources = [frozenCase ? path.join(directory, 'verifier') : path.join(submissionRoot, 'verifier')]
+      if (grade.reliabilityEvidence) sources.push(path.join(submissionRoot, 'reliability'))
+      for (const source of sources) {
+        const entries = await fs.readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return []
+          throw error
         })
-        evidenceArtifactIds.push(receipt.artifactId)
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+          if (!entry.isFile() || (grade.failure && source.endsWith('verifier') && entry.name !== 'test-stdout.txt')) continue
+          const bytes = await fs.readFile(path.join(source, entry.name))
+          const receipt = await benchmarkCallbackRpc<{ artifactId: string }>(context, 'artifact_put', {
+            job_id: jobId, name: entry.name, kind: 'verifier',
+            media_type: entry.name.endsWith('.json') ? 'application/json' : entry.name.endsWith('.jsonl') ? 'application/x-ndjson' : 'text/plain',
+            expected_sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+            bytes_base64: bytes.toString('base64'),
+          })
+          evidenceArtifactIds.push(receipt.artifactId)
+        }
       }
     }
+    const runtimeFacts: JsonValue = grade.reliabilityEvidence ? { reliabilityEvidence: grade.reliabilityEvidence } : {}
     return grade.failure
-      ? { status: 'failed', rawResult: null, evidenceArtifactIds, runtimeFacts: {}, cleanup, error: { ...grade.failure, retryable: true } }
-      : { status: 'completed', rawResult: grade.rewards!, evidenceArtifactIds, runtimeFacts: {}, cleanup }
+      ? { status: 'failed', rawResult: null, evidenceArtifactIds, runtimeFacts, cleanup, error: { ...grade.failure, retryable: true } }
+      : { status: 'completed', rawResult: grade.rewards!, evidenceArtifactIds, runtimeFacts, cleanup }
   } finally {
     await fs.rm(directory, { recursive: true, force: true })
   }

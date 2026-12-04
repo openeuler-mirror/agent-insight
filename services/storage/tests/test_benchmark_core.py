@@ -44,6 +44,42 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.save_dataset()
         return self.invoke('create',dataset_id='bench',experiment={'id':'bexp','name':'Benchmark experiment','scope':'benchmark','evaluatorIdsJson':json.dumps(['benchmark:fixture',*getattr(self,'supplemental_evaluators',[])]),'cases':[]},selection={'mode':'all'},run_config={'platform':'opencode','agent':'build','clientId':'client','legacyOwner':'alice','timeoutSeconds':30,**({'submissionSource':'imported'} if getattr(self,'imported_submission',False) else {})},adapter={'key':'fixture','evaluatorId':'benchmark:fixture','requiredArtifacts':[{'name':'answer.txt','mediaType':'text/plain','maxBytes':1024}],'evaluation':{'evaluatorKey':'fixture','defaultTimeoutSeconds':30}},operation_key='create')
 
+    def test_reliability_freezes_individual_trials_and_seals_their_conditions(self):
+        dataset = self.dataset()
+        dataset['adapter_key'] = 'harbor'
+        self.invoke('dataset_import', **dataset, operation_key='reliability-import')
+        frozen = {'catalogVersion':'sha256:test', 'conditions':{'tool-timeout':'FAULT','line-numbers':'STRUCT'},
+                  'baselineRepeats':2, 'perturbedRepeats':1, 'perturbTools':['*'], 'maxInjections':1}
+        created = self.invoke('create', dataset_id='bench', experiment={'id':'bexp','name':'Reliable',
+                              'evaluatorIdsJson':'["benchmark:harbor"]'}, selection={'mode':'all'},
+                              run_config={'platform':'harbor','agent':'opencode-host.build','clientId':'client',
+                                          'timeoutSeconds':1020,'executionConcurrency':2,'reliability':frozen},
+                              adapter={'key':'harbor','evaluatorId':'benchmark:harbor','requiredArtifacts':[],
+                                       'evaluation':{'evaluatorKey':'harbor','defaultTimeoutSeconds':30}},
+                              operation_key='reliability-create')
+        self.assertEqual(created['caseCount'], 4)
+        view = self.invoke('read_view', experiment_id='bexp')['snapshots'][0]
+        cases = view['experiment']['cases']
+        self.assertEqual([(row['reliabilityCondition'], row['reliabilityRepeat']) for row in cases],
+                         [('normal',1),('normal',2),('tool-timeout',1),('line-numbers',1)])
+        self.assertEqual({row['datasetCaseId'] for row in view['benchmark_runs']}, {'dc'})
+        started = self.invoke('start', experiment_id='bexp', public_callback_origin='http://localhost:3000',
+                              executor_callback_origin='http://localhost:3000', operation_key='reliability-start',
+                              case_ids=[cases[-1]['id']])
+        claim = self.invoke('claim', job_id=started['runId'], worker_id='controller')
+        work = self.invoke('load_work', **claim)
+        self.assertNotIn('harbor_group', work)
+        self.assertEqual(work['case']['reliabilityCondition'], 'line-numbers')
+        run_id = started['runId']
+        perturbation = {'condition':'tool-timeout','perturbTools':['*'],'maxInjections':1,'catalogVersion':'sha256:test'}
+        request = {'runId':run_id,'requestDigest':'sha256:'+'d'*64,'clientId':'client','timeoutSeconds':1020,
+                   'callbackBaseUrl':'http://localhost:3000/api/benchmark/v1/runs/'+run_id,
+                   'task':{'workspace':{'provider':'harbor'},'agentConfig':{'reliability':perturbation}}}
+        with self.assertRaisesRegex(Conflict, 'perturbation differs'):
+            self.invoke('checkpoint', **claim, request=request, operation_key='reliability-dispatch-invalid')
+        perturbation['condition'] = 'line-numbers'
+        self.invoke('checkpoint', **claim, request=request, operation_key='reliability-dispatch')
+
     def test_dataset_public_projection_never_contains_gold_and_exact_replay_does_not_prepare_new_release(self):
         value=self.save_dataset();self.assertEqual(value['id'],'bench')
         from services.storage.datasets import DatasetStore
@@ -96,6 +132,25 @@ class BenchmarkCoreTests(unittest.TestCase):
     def seal(self):
         claim=self.claim();request={'runId':claim['job_id'],'requestDigest':'sha256:'+'c'*64,'clientId':'client','timeoutSeconds':30,'callbackBaseUrl':'http://localhost:3000/api/benchmark/v1/runs/'+claim['job_id'],'task':{'submission':{'requiredArtifacts':[{'name':'answer.txt','mediaType':'text/plain','maxBytes':1024}]}}}
         return claim,self.invoke('checkpoint',**claim,request=request,operation_key='dispatch')
+
+    def test_unknown_dispatch_is_recovered_with_a_full_slot_and_a_long_queue(self):
+        """A one-item worker must recover the sealed job even behind ten waiting preparations."""
+        original = self.dataset()
+        from copy import deepcopy
+        for ordinal in range(1, 16):
+            case = deepcopy(original['cases'][0])
+            public = deepcopy(original['public_dataset']['cases'][0])
+            case['id'] = public['id'] = f'dc-{ordinal}'
+            case['ordinal'] = ordinal
+            case['externalCaseId'] = public['values']['externalCaseId'] = f'external-{ordinal}'
+            original['cases'].append(case)
+            original['public_dataset']['cases'].append(public)
+        self.dataset = lambda: original
+        claim, _ = self.seal()
+        self.invoke('dispatch_checkpoint', **claim, state='unknown', operation_key='uncertain-delivery')
+        events = self.invoke('claim_intents', worker_id='recovery', limit=1)
+        self.assertEqual([(e['event_type'], e['job']['job_id']) for e in events],
+                         [('benchmark.dispatch.requested.v1', claim['job_id'])])
 
     def test_start_freezes_one_runplan_and_external_work_is_not_claimed_by_the_ordinary_scorer(self):
         first=self.start();again=self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',executor_callback_origin='http://localhost:3000',operation_key='start');self.assertEqual(first,again)

@@ -436,6 +436,61 @@ class HarborBenchmarkTest(unittest.TestCase):
                     self.assertEqual(result["rewards"], {"reward": 0})
                 self.assertTrue((self.store / "runs" / case / "received/submission/verifier/test-stdout.txt").is_file())
 
+    def test_agent_output_is_kept_whole_or_as_a_marked_tail(self):
+        agent = self.root / "trial-agent"
+        agent.mkdir()
+        self.assertEqual(benchmark.keep_agent_output(agent, self.root / "none"), [])
+        self.assertFalse((self.root / "none").exists())
+        lines = "".join(f'{{"type":"text","n":{n}}}\n' for n in range(100))
+        (agent / "opencode.txt").write_text(lines)
+        [whole] = benchmark.keep_agent_output(agent, self.root / "whole")
+        self.assertEqual((whole.name, whole.read_text()), ("opencode.txt", lines))
+        [tail] = benchmark.keep_agent_output(agent, self.root / "tail", limit=100)
+        kept = tail.read_text()
+        self.assertEqual(tail.name, "opencode.tail.txt")
+        self.assertTrue(lines.endswith(kept) and kept.startswith('{"type"') and len(kept.encode()) <= 100)
+        self.assertEqual(sorted(p.name for p in (self.root / "tail").iterdir()), ["opencode.tail.txt"])
+
+    def test_opencode_log_is_kept_beside_the_output_with_credentials_redacted(self):
+        agent = self.root / "trial-agent"
+        agent.mkdir()
+        key = "sk-test-0123456789"
+        (agent / "opencode.txt").write_text('{"type":"text","text":"done"}\n')
+        (agent / "opencode-server.log").write_text(f'level=INFO message="shutdown started"\nlevel=ERROR auth={key}\n')
+        secrets = benchmark.secret_values({"INSIGHT_HARBOR_MODEL_API_KEY": key, "SHORT_TOKEN": "abc", "PATH": "/usr/bin:/bin"})
+        self.assertEqual(secrets, [key])
+        written = benchmark.keep_agent_output(agent, self.root / "kept", secrets=secrets)
+        self.assertEqual([p.name for p in written], ["opencode.txt", "opencode-server.log"])
+        log = (self.root / "kept" / "opencode-server.log").read_text()
+        self.assertNotIn(key, log)
+        self.assertIn("auth=[REDACTED]", log)
+
+    def test_receive_accepts_only_the_agent_output_files(self):
+        version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
+        for case, name, accepted in (("output", "opencode.txt", True), ("tail", "opencode.tail.txt", True),
+                                     ("log", "opencode-server.log", True), ("log-tail", "opencode-server.tail.log", True),
+                                     ("other", "secrets.env", False)):
+            with self.subTest(case=case):
+                request = benchmark.dispatch(self.store, version, "task-a", "opencode", "model",
+                                             self.root / "outbox", run_id=case)
+                client = self.root / case
+                submission = client / "submission"
+                (submission / "agent").mkdir(parents=True)
+                (submission / "agent" / name).write_text('{"type":"step_start"}\n')
+                trial = {"id": "trial-a", "task_name": "task-a", "finished_at": "finished",
+                         "verifier_result": {"rewards": {"reward": 1}},
+                         "agent_execution": {"finished_at": "finished"},
+                         "config": {"agent": {"name": "opencode", "model_name": "model"}}}
+                benchmark.write_json(submission / "result.json", trial)
+                receipt = {**request, "trialId": trial["id"], "submissionHash": benchmark.tree_digest(submission)}
+                benchmark.write_json(client / "run.json", receipt)
+                if accepted:
+                    self.assertEqual(benchmark.receive(self.store, case, client)["rewards"], {"reward": 1})
+                    self.assertTrue((self.store / "runs" / case / "received/submission/agent" / name).is_file())
+                else:
+                    with self.assertRaisesRegex(ValueError, "Unexpected agent output file"):
+                        benchmark.receive(self.store, case, client)
+
     def test_task_identifiers_reject_traversal_and_extra_segments(self):
         for name in ("../task", "org/../task", "org/..", "/task", "org//task", "org/task/extra", "org/", "org\\task"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Invalid Task"):

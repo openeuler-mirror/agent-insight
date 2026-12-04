@@ -23,6 +23,7 @@ import { ensureCoreExperimentReadView, experimentReadSource, requireCoreExperime
 import { findAgentDataset } from '@/server/agent_datasets_storage'
 import { readExperimentDatasetCaseBinding } from './dataset-case-binding'
 import { readSavedOptions } from './runtime-options'
+import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from './constants'
 import type { EnvironmentSelection } from '@/lib/client/use-execution-environment'
 
 function object(value: unknown): Record<string, unknown> {
@@ -51,10 +52,11 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
       const dataset = await benchmarkCoreRpc<{ agentEvalDatasetId: string; contentHash: string }>('dataset_read', { dataset_id: frozen.datasetId })
       if (dataset.agentEvalDatasetId !== frozen.agentEvalDatasetId) incomplete()
       assertBenchmarkReuseDataset(dataset.contentHash, frozen.datasetContentHash)
-      const { platform, agent, model, agentOptions, agentTimeoutSeconds, executionConcurrency } = frozen.runConfig
+      const { platform, agent, model, agentOptions, agentTimeoutSeconds, executionConcurrency, reliability } = frozen.runConfig
       return { datasetId: frozen.agentEvalDatasetId, clientId: frozen.clientId, platform, agent, model, agentOptions,
-        caseIds: frozen.caseIds, mode: 'generate', timeoutSeconds: Math.max(30, Math.min(3600, agentTimeoutSeconds ?? 600)),
-        concurrency: executionConcurrency }
+        caseIds: frozen.caseIds, mode: 'generate',
+        timeoutSeconds: Math.max(30, Math.min(3600, agentTimeoutSeconds ?? DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS)),
+        concurrency: executionConcurrency, ...(reliability ? { reliability: true } : {}) }
     }
     const binding = source.benchmarkBinding
     if (!binding) incomplete()
@@ -65,9 +67,14 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
     const selection = object(binding.selectionJson)
     const cases = selection.mode === 'explicit' ? strings(selection.caseIds)
       : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
+    // Benchmark 快照的 timeoutSeconds 是整条 Trial 的保护时限。
+    const answerBudget = config.harborAgentTimeoutOverrideSeconds
+      ?? (binding.adapterKey === 'harbor' ? undefined : config.timeoutSeconds)
     return { datasetId, clientId: String(snapshot.clientId || ''), platform: String(config.platform || ''),
       agent: String(config.agent || source.agentName), model: String(config.model || ''), agentOptions: readSavedOptions(config.agentOptions),
-      caseIds: cases, mode: 'generate', timeoutSeconds: Number(config.timeoutSeconds) || 600, concurrency: Number(config.executionConcurrency) || 1 }
+      caseIds: cases, mode: 'generate', timeoutSeconds: Number(answerBudget) || DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
+      concurrency: Number(config.executionConcurrency) || 1,
+      ...(config.reliability ? { reliability: true } : {}) }
   }
   const skillExecution = source.scope === 'skill-workbench' && Boolean(snapshot.grayscaleTaskId)
   const generates = snapshot.traceSource === 'generate' || source.cases.some((item: { traceGenerationCommandId: string | null }) => Boolean(item.traceGenerationCommandId))

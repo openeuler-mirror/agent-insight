@@ -19,10 +19,15 @@ const snapshotSchema = z.object({
     executionProfile: z.object({ definitionDigest: z.string().optional() }).optional(),
     harborAgentTimeoutOverrideSeconds: z.number().int().positive().optional(),
     executionConcurrency: z.number().int().positive().default(1),
+    reliability: z.object({
+      classes: z.array(z.string().min(1)).min(1),
+      conditions: object.optional(),
+    }).optional(),
   }),
   coreAssets: z.object({ schemaVersion: z.literal(1), evaluators: object, releases: object }),
 })
 
+/** Restore a frozen Benchmark selection, collapsing reliability trials to dataset cases. */
 export function readBenchmarkReuseConfig(snapshot: Record<string, unknown>, activeCases: unknown) {
   const incomplete = () => new ReliabilityError(
     'SOURCE_ENVIRONMENT_INCOMPLETE',
@@ -37,15 +42,19 @@ export function readBenchmarkReuseConfig(snapshot: Record<string, unknown>, acti
   if (!parsed.success || !Array.isArray(activeCases) || !activeCases.length) throw incomplete()
   const { caseIds, runConfig, ...frozen } = parsed.data
   const activeIds = activeCases.map(item => item?.benchmarkDatasetCaseId)
-  const hasLegacyCases = activeIds.every(id => id == null) && activeIds.length === caseIds.length
+  const hasLegacyCases = activeIds.every(id => id == null)
+    && (runConfig.reliability !== undefined || activeIds.length === caseIds.length)
   const selected = hasLegacyCases ? caseIds : activeIds.filter((id): id is string => typeof id === 'string')
+  const unique = [...new Set(selected)]
   const frozenIds = new Set(caseIds)
-  if (selected.length !== activeIds.length || new Set(selected).size !== selected.length || selected.some(id => !frozenIds.has(id))) throw incomplete()
+  if ((!hasLegacyCases && selected.length !== activeIds.length)
+    || (!runConfig.reliability && unique.length !== selected.length)
+    || unique.some(id => !frozenIds.has(id))) throw incomplete()
   const savedOptions = readSavedOptions(runConfig.agentOptions)
   const hasEmptyOpenCodeOptions = runConfig.platform === 'opencode' && savedOptions && Object.keys(savedOptions.values).length === 0
   return {
     ...frozen,
-    caseIds: selected,
+    caseIds: unique,
     runConfig: {
       platform: runConfig.platform,
       agent: runConfig.agent,
@@ -54,6 +63,12 @@ export function readBenchmarkReuseConfig(snapshot: Record<string, unknown>, acti
       executionProfileDigest: runConfig.executionProfile?.definitionDigest,
       agentTimeoutSeconds: runConfig.harborAgentTimeoutOverrideSeconds,
       executionConcurrency: runConfig.executionConcurrency,
+      ...(runConfig.reliability ? {
+        reliability: {
+          classes: runConfig.reliability.classes,
+          conditions: runConfig.reliability.conditions ? Object.keys(runConfig.reliability.conditions) : undefined,
+        },
+      } : {}),
     },
   }
 }

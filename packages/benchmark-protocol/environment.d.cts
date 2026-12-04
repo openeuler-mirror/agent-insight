@@ -25,7 +25,7 @@ export type EnvironmentContext = {
   agent: string
   model: string
   agentOptions?: Record<string, unknown>
-  experiment: { mode: 'generate' | 'skill-ab' | 'trigger'; timeoutSeconds: number; concurrency: number }
+  experiment: { mode: 'generate' | 'skill-ab' | 'trigger'; timeoutSeconds: number; concurrency: number; reliability?: { catalogVersion: string } }
 }
 export type EnvironmentState = 'checking' | 'preparing' | 'needs_action' | 'ready' | 'failed'
 export type EnvironmentTask = {

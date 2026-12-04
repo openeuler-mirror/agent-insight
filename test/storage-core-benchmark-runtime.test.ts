@@ -1,3 +1,4 @@
+import {runWithCoreControlActor} from '@/lib/storage-core/control-context';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {createHash} from 'node:crypto';
@@ -16,12 +17,12 @@ function base(){return {handle:{job_id:'erun',experiment_id:'exp',case_id:'case'
 
 test('raw completion is persisted before actual evidence decoding and adapter normalization selects its result',async()=>controller(async()=>{
  const completion={status:'completed',rawResult:{claimedScore:100},evidenceArtifactIds:['report'],runtimeFacts:{},cleanup:{controller:{status:'succeeded'}}} as unknown as BenchmarkEvaluationCompletion;const calls:string[]=[];
- const fetcher:typeof fetch=async(_url,options)=>{const body=JSON.parse(String(options?.body));calls.push(body.action);if(body.action==='claim_next_execution')return Response.json({value:null});
+ const fetcher:typeof fetch=async(_url,options)=>{const body=JSON.parse(String(options?.body));calls.push(body.action);
   if(body.action==='evaluation_complete')return Response.json({value:{completion_hash:'raw-hash'}});
   if(body.action==='load_normalization_work')return Response.json({value:{...base(),job:{...base().job,job_id:'veval'},request:{evaluationJob:{payload:{answer:'PRIVATE GOLD'}}},completion,completion_hash:'raw-hash',artifacts:[artifact('report','report.json','application/json',Buffer.from('{"actualScore":70}'))]}});
   assert.equal(body.action,'normalize_commit');assert.equal(body.raw_completion_hash,'raw-hash');assert.equal(body.normalized.score,70);assert.equal(JSON.stringify(body.normalized).includes('PRIVATE GOLD'),false);return Response.json({value:{accepted:true,normalizedResult:body.normalized}});
  };
- const result=await completeCoreBenchmarkEvaluation({capability:cap,fetcher},'veval',completion) as {normalizedResult:{score:number}};assert.equal(result.normalizedResult.score,70);assert.deepEqual(calls,['evaluation_complete','load_normalization_work','normalize_commit','claim_next_execution']);
+ const result=await completeCoreBenchmarkEvaluation({capability:cap,fetcher},'veval',completion) as {normalizedResult:{score:number}};assert.equal(result.normalizedResult.score,70);assert.deepEqual(calls,['evaluation_complete','load_normalization_work','normalize_commit']);
 }));
 
 test('retired evaluator dispatch closes without contacting the frozen external target',async()=>controller(async()=>{
@@ -43,6 +44,7 @@ test('callback refill refuses missing legacy alias and real device owner mismatc
  const {refillCoreBenchmarkExecutions}=await import('@/lib/benchmark/core-runtime');
  for(const [owner,device,status] of [[undefined,undefined,503],['legacy-owner','other-owner',403]] as const){
   const fetcher:typeof fetch=async(_url,options)=>{const body=JSON.parse(String(options?.body));assert.equal(body.action,'claim_next_execution');return Response.json({value:{...base(),actor_username:'iam-login',binding:{...base().binding,run_config:{legacyOwner:owner}}}});};
-  await assert.rejects(()=>refillCoreBenchmarkExecutions({capability:cap,verifiedDeviceOwner:device,fetcher},'parent'),error=>Boolean(error&&typeof error==='object'&&'status'in error&&error.status===status));
+  const actor = {token:'test',workspace:'w',principal:'p',username:'legacy-owner'};
+  await assert.rejects(()=>runWithCoreControlActor(actor,{},()=>refillCoreBenchmarkExecutions({capability:cap,verifiedDeviceOwner:device,fetcher},'parent')),error=>Boolean(error&&typeof error==='object'&&'status'in error&&error.status===status));
  }
 }));

@@ -300,6 +300,7 @@ export class SweBenchAdapter extends AbstractBenchmarkAdapter<
         workspaceRoot: '/testbed',
       },
     } : undefined
+    const { reliability: _reliability, ...agentConfig } = input.runConfig
     return {
       ...(execution ? { execution } : {}),
       schemaVersion: 'agent-task/v1',
@@ -328,7 +329,7 @@ export class SweBenchAdapter extends AbstractBenchmarkAdapter<
       submission: {
         requiredArtifacts: this.manifest.requiredArtifacts.map((item) => ({ ...item })),
       },
-      agentConfig: input.runConfig,
+      agentConfig,
     }
   }
 

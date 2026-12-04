@@ -4,6 +4,7 @@ const fs = require('node:fs/promises')
 const { existsSync } = require('node:fs')
 const { createHash } = require('node:crypto')
 const path = require('node:path')
+const os = require('node:os')
 
 const RETRY_INTERVAL_MS = 15_000
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000
@@ -115,8 +116,10 @@ class HarborTraceDelivery {
         await fs.writeFile(path.join(staging, 'leader'), leaderRunId, { mode: 0o600 })
       }
       if (!native) {
-        resultPath ||= path.join(path.dirname(trajectoryFile), 'result.json')
-        if (existsSync(resultPath)) {
+        // 作答包和批跑可以提供 result.json，拒收的作答从 Trial 上一级目录查找。
+        resultPath ||= [path.dirname(trajectoryFile), path.dirname(path.dirname(trajectoryFile))]
+          .map(directory => path.join(directory, 'result.json')).find(file => existsSync(file))
+        if (resultPath && existsSync(resultPath)) {
           const { agent_execution: timing } = JSON.parse(await fs.readFile(resultPath, 'utf8'))
           if (timing) await fs.writeFile(path.join(staging, 'agent-execution.json'), JSON.stringify({
             started_at: timing.started_at, finished_at: timing.finished_at,
@@ -219,11 +222,19 @@ class HarborTraceDelivery {
             'run', '--no-project', '--python', '>=3.12', '--with', 'harbor-atif2otel==0.1.1',
             'python', '-I', this.script, redacted, pending, traceId,
             ...(existsSync(timing) ? [timing] : []),
-          ], options)
+          ], {
+            ...options,
+            // Service launchers can omit uv's per-user installation directory.
+            env: { ...process.env, PATH: [process.env.PATH, path.join(os.homedir(), '.local', 'bin')].filter(Boolean).join(path.delimiter) },
+          })
         }
         await fs.rename(pending, payload)
-      } catch {
-        if (!signal.aborted) await report('conversion_failed')
+      } catch (error) {
+        if (!signal.aborted) {
+          // 记录原因：首次转换要下载 harbor-atif2otel，超时或网络失败时否则无从排查。
+          this.logError?.(`Harbor Trace 转换失败 · ${runId}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500))
+          await report('conversion_failed')
+        }
         return
       }
     }

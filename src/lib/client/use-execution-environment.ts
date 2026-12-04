@@ -32,6 +32,8 @@ export type EnvironmentSelection = {
   mode: 'generate' | 'skill-ab' | 'trigger'
   timeoutSeconds: number
   concurrency: number
+  /** Harbor 可靠性评测：检查客户端扰动组件与平台目录版本一致。 */
+  reliability?: boolean
 }
 const delay = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   const done = () => { signal.removeEventListener('abort', cancel); resolve() }

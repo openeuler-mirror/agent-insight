@@ -116,6 +116,48 @@ export type BenchmarkPresentation = {
   artifacts?: readonly BenchmarkArtifactPresentation[]
 }
 
+/**
+ * Robustness class of a reliability perturbation, as the client catalog declares it (FAULT, STRUCT, …).
+ * Validated against the catalog when an evaluation is created, so a new class needs no platform type change.
+ */
+export type ReliabilityClass = string
+
+/** Reliability configuration frozen when a Harbor reliability evaluation is created. */
+export type FrozenReliabilityConfig = {
+  catalogVersion: string
+  classes: ReliabilityClass[]
+  /** Expanded subtypes and the class each belongs to. */
+  conditions: Record<string, ReliabilityClass>
+  baselineRepeats: number
+  perturbedRepeats: number
+  perturbTools: string[]
+  maxInjections: number
+}
+
+/** What one reliability run asks the client for (``benchmark.py --reliability``). */
+export type ReliabilityRunRequest = {
+  condition: string
+  perturbTools: string[]
+  maxInjections: number
+}
+
+/** Evidence and metric inputs the client returns for one reliability run. */
+export type ReliabilityEvidence = {
+  contract: string
+  condition: string
+  strict: boolean
+  decided: number
+  applied: number
+  modelFeedbackConfirmed: number
+  providerErrors: number
+  failedChecks: { check: string; detail: string }[]
+  tools: string[] | null
+  complete: boolean
+  /** Harbor or its watchdog stopped the agent at the answer deadline. */
+  answerTimedOut?: boolean
+  agentSeconds: number | null
+}
+
 export interface BenchmarkDatasetPreparer {
   profileKey: string
   prepareSource(): Promise<{ sourcePath: string; name?: string }>
@@ -167,6 +209,7 @@ export type BenchmarkRunConfig = {
   agent: string
   model?: string
   timeoutSeconds: number
+  reliability?: FrozenReliabilityConfig
   agentOptions?: AgentOptions
 }
 
@@ -221,7 +264,10 @@ export type AgentTaskEnvelope = {
   submission: {
     requiredArtifacts: BenchmarkArtifactContract[]
   }
-  agentConfig: BenchmarkRunConfig & { nativeAgent?: string }
+  agentConfig: Omit<BenchmarkRunConfig, 'reliability'> & {
+    nativeAgent?: string
+    reliability?: ReliabilityRunRequest & { catalogVersion: string }
+  }
 }
 
 export type SplitCaseResult<TPublic extends JsonValue, TPrivate extends JsonValue> = {

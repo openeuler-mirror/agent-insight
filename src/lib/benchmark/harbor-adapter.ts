@@ -1,3 +1,4 @@
+import { reliabilityRunRequest } from './reliability-catalog'
 // Copyright (c) 2026 Huawei Technologies Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 import { fingerprintJson, type AgentTaskEnvelope, type BuildAgentTaskInput, type JsonValue } from '../../../packages/benchmark-protocol/src/contracts'
@@ -52,9 +53,10 @@ export async function harborExecutionBudget(cases: Record<string, JsonValue>[], 
   }
 }
 
-export async function buildHarborAgentTask(input: BuildAgentTaskInput<JsonValue>, rawCase: unknown, source: Record<string, unknown>, group?: { runId: string; rawCase: unknown }[]): Promise<AgentTaskEnvelope> {
+export async function buildHarborAgentTask(input: BuildAgentTaskInput<JsonValue>, rawCase: unknown, source: Record<string, unknown>, group?: { runId: string; rawCase: unknown }[], condition?: string): Promise<AgentTaskEnvelope> {
   const { reference, instruction } = caseReference(rawCase)
   const config = input.runConfig
+  const reliability = reliabilityRunRequest(config.reliability, condition ?? null)
   if (reference.datasetVersion !== source.datasetVersion) {
     throw new BenchmarkProtocolError('HARBOR_REFERENCE_INVALID', 'Case 与数据集的 Task 引用不一致')
   }
@@ -89,7 +91,8 @@ export async function buildHarborAgentTask(input: BuildAgentTaskInput<JsonValue>
     }
   } else {
     const result = await harborCommand(['dispatch-bundle', '--dataset-version', reference.datasetVersion,
-      ...mirrorArgs, '--task', reference.taskId, '--agent', agent, '--model', config.model, '--run-id', input.context.runId])
+      ...mirrorArgs, '--task', reference.taskId, '--agent', agent, '--model', config.model, '--run-id', input.context.runId,
+      ...(reliability ? ['--reliability', JSON.stringify(reliability)] : [])])
     workspace = { provider: 'harbor', bundle: result.bundle }
     opencodeCommand = result.opencodeCommand
   }
@@ -105,6 +108,7 @@ export async function buildHarborAgentTask(input: BuildAgentTaskInput<JsonValue>
       platform: 'harbor', agent, model: config.model, timeoutSeconds: config.timeoutSeconds,
       ...(!group && config.harborAgentTimeoutOverrideSeconds !== undefined
         ? { harborAgentTimeoutOverrideSeconds: config.harborAgentTimeoutOverrideSeconds } : {}),
+      ...(reliability && config.reliability ? { reliability: { ...reliability, catalogVersion: config.reliability.catalogVersion } } : {}),
       ...(agent === 'jiuwenswarm-enterprise' && config.platform !== 'harbor' ? { nativeAgent: config.agent } : {}),
     },
   }

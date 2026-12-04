@@ -80,6 +80,10 @@ function installRuntime() {
   for (const file of ['benchmark.py', 'atif_trace.py', 'harness_cache.py', 'opencode_v2.py', 'opencode_profile.py', 'jiuwen-runtime.Dockerfile', 'jiuwen-runtime.lock', 'jiuwen_agent.py', 'jiuwen_enterprise_agent.py', 'jiuwen_enterprise_ws.cjs', 'jiuwen_sandbox.py', 'xiaoo_agent.py']) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor', file), path.join(executorDest, 'harbor', file))
   }
+  fs.cpSync(path.join(PACKAGE_ROOT, 'services/harbor/reliability'), path.join(executorDest, 'harbor', 'reliability'), {
+    recursive: true,
+    filter: file => path.basename(file) !== '__pycache__',
+  })
   const rawMirror = path.join(executorDest, 'harbor', 'swe_raw')
   fs.mkdirSync(rawMirror, { recursive: true })
   fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/swe_raw/sitecustomize.py'), path.join(rawMirror, 'sitecustomize.py'))

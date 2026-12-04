@@ -27,6 +27,8 @@ changefreq: "monthly"
 
 执行客户端将 `executor.yaml` 中的 `mirrors.common` 配置传给下载工具。`pypiIndexUrl` 对应 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`，供 pip 和 uv 获取 Python 包；`uvReleaseBaseUrl` 对应 `UV_INSTALLER_GITHUB_BASE_URL`，供支持该设置的安装脚本获取 uv；`pythonInstallMirror` 对应 `UV_PYTHON_INSTALL_MIRROR`，供 uv 获取 CPython。
 
+如果执行机已经安装了所需版本的 Harbor，可以在启动执行客户端时设置 `AGENT_INSIGHT_BENCHMARK_RUNTIME` 为该 Python 虚拟环境的目录。客户端核对 CLI 与 Python 包版本后，在环境检查和任务执行中复用它。
+
 实验向导的执行并发控制单个实验同时运行的 Harbor Trial 数。每个 Trial 在客户端先运行 Agent 作答，再运行 Verifier 评分。不同 Case 的作答和评分可以同时进行。Storage Core 派发新 Case 前，会检查同一工作区内正在执行、已提交待评分等仍占用额度的 Case。`platform.local.yaml` 的 `benchmarks.scheduling.maxPendingEvaluations` 限制工作区总额度，默认 256。`benchmarks.scheduling.maxPendingEvaluationsPerUser` 限制单个用户在该工作区的额度，默认 128。达到上限时暂缓派发新 Case。
 
 Harbor 客户端上传 Trial 结果后，平台直接校验作答归档、换算 Verifier 给出的分数并保存证据。
@@ -71,13 +73,47 @@ Benchmark 使用客户端已上报的 xiaoO Agent，目前是 `defaultagent`。�
 
 客户端从 OpenCode 的已解析配置准备只读副本，包括 Agent、命令、权限、Skill、插件和本地 MCP。引用 `@opencode-ai/plugin` 的本地插件复用客户端已安装的包及其 SDK 依赖。插件入口仍须兼容所选 OpenCode 版本。沙箱原生运行这些工具。MCP 工作目录为本题，插件和 MCP 程序可以直接读写本题文件并启动命令。发送作答请求前，客户端在沙箱内确认所选 Agent 已注册、配置的本地插件已加载且启用的 MCP 已连接，也会检查 OpenCode 报告的其他插件加载失败。检查失败时结束本次作答并报告组件名称。作答日志记录实际工具清单，客户端将 Harbor 生成的 ATIF 转成 OTLP 并关联到该 Run。
 
+OpenCode 的显式 `websearch` 设置也会随配置进入沙箱。OpenCode 2.x 没有默认搜索服务：配置里不写 `websearch` 时，Agent 第一次调用网页搜索会弹出服务选择表单，无人值守运行会取消表单，这次搜索失败，答完后 CLI 仍以退出码 `1` 结束。交互式客户端曾经保存的服务选择留在它自己的本地状态中，每题的新会话目录无法复用。
+
+需要网页搜索的评测（如 GAIA）应在执行机的 OpenCode 配置中固定一个沙箱可用的服务：
+
+```json
+{ "websearch": { "provider": "exa" } }
+```
+
+OpenCode 2.2.0 内置的服务为 `exa`、`firecrawl`、`parallel` 和 `tavily`。`exa` 不配 `EXA_API_KEY` 时使用 Exa 公开的 MCP 接口（`https://mcp.exa.ai/mcp`），沙箱能访问外网即可；其余服务需要各自的 API Key（`FIRECRAWL_API_KEY`、`PARALLEL_API_KEY`、`TAVILY_API_KEY`），且须在沙箱中可用。题目无需网页搜索时，可设为 `"websearch": false`。OpenCode 1.x 用环境变量 `OPENCODE_ENABLE_EXA=true` 直接启用 Exa，2.x 不再读取该变量。
+
 题目以本机已配置的 `/命令名 参数` 开头时，客户端读取 Markdown 或 JSON 命令定义，展开纯文本模板，并按命令指定的主 Agent 作答。命令可用 `$ARGUMENTS` 接收参数。模板中的 Shell 展开、位置参数、后台子会话或切换模型会在作答前报错。
 
 准备题目环境时，客户端把指向同一 OpenCode 配置目录内普通 Markdown 文件的命令链接按原名复制到沙箱。失效或越出配置目录的链接会记录在客户端日志中。题面明确调用该命令且没有可用定义时，环境准备会显示命令名和失败原因。
 
+### 可靠性扰动
+
+派题时可以附带 `reliability` 请求：`{"condition": 条件, "perturbTools": [工具名], "maxInjections": 次数}`。其中 `condition` 必填，取 `normal` 或某个扰动名，例如 `tool-timeout`、`text-envelope`；`perturbTools` 默认 `["*"]`；`maxInjections` 默认 1。命令行通过 `dispatch` 或 `dispatch-bundle` 的 `--reliability '<JSON>'` 传入，请求原样写入 `request.json`。目前只支持挂载运行的本机 OpenCode v2，其他 Agent 带上该请求会在作答前报错。
+
+作答时，客户端改用 `reliability.agents:ReliableOpenCodeMounted`，通过 `--ak` 传入条件、规则和作答时限。配置 Agent 时限覆盖值时，看门狗和 Harbor 使用同一时限。配置阶段，Agent 在题目沙箱里启动 hook 服务。沙箱需要有 `python3`，缺少时由 Harbor 补装。扰动 bridge 作为最后一个插件加载，并和用户插件一样由清单检查确认已加载。扰动只作用于主会话：执行前拒绝时，工具不执行，模型读到注入的错误信息；执行后替换时，匹配模型可见的文本结果。OpenCode Code Mode 的内层工具回调保留调用记录，替换只匹配外层 `execute` 的结果。每个模型可见的工具结果在发给模型前按指纹上报一次。
+
+`benchmark.py reliability-catalog` 输出扰动目录：大类、各大类的默认小类、默认参数；其中 `version` 是全部内容的摘要。
+
+提交物增加 `submission/reliability/`，包括 `hooks.jsonl`、`reliability-hook-settings.json` 和 `summary.json`。`summary.json` 还包含计算指标所需的输入：`tools`、`complete` 和 `agentSeconds`。`run.json` 增加 `reliabilityEvidence`，字段有 `strict`、`decided`、`applied`、`modelFeedbackConfirmed` 和 `providerErrors`。`receive` 从 `summary.json` 返回当前证据，过滤 `rules` 和历史归档中的 `confidence` 字段；请求带 `reliability` 而提交中缺少证据时，`receive` 拒收。可靠性运行的 Trial 带有异常时，如果 `result.json` 中 `exception_info.policy.has_valid_reward` 为 true（Harbor 照常评分的错误，如 `AgentTimeoutError`、`NonZeroAgentExitCodeError`），作答和接收都照常进行，按 Verifier 的分数计入；可靠性看门狗在答题到期时终止了本次 Agent 进程，而 Harbor 记录为可重试的服务异常时，平台核验同一 Trial 的停止事件与进程号，保留 Verifier 已给出的分数。限时未作答的 0 分计入正确率，具有严格扰动证据的 0 分也计入鲁棒性。`benchmark.py task-budgets --dataset-version <版本> --task <题目>…` 输出各题 `task.toml` 声明的作答预算和评分预算。每次干预都已施加、改动确实进入了下一次模型请求、并且 bridge 没有丢失 hook 服务时，`strict` 为 true。替换类扰动的结果超过 1000 行或 32 KiB 时不施加：Agent 会在模型读取前截断过长的工具结果（OpenCode 2.2.0 为 2000 行或 50 KiB），改动无法原样进入模型请求。这次调用记为 `intervention.skipped`（写明扰动方法、实际行数和字节数、上限），不计入干预次数，扰动顺延到下一次符合条件的调用。这个上限是平台统一的默认值，不随 Agent 变化。设计见 [Harbor 评测链路的可靠性扰动](../../../../design/reliability/agent-ras/harbor-reliability-perturbation.md)。
+
+轨迹完整性要求有可解析的轨迹和最终回复，且看门狗未终止作答。工具使用一致性和操作顺序一致性也接纳达到作答时限的基准运行，使用截至停止时记录的工具序列。平台根据 Harbor 的作答超时类型或同一 Trial 的看门狗停机证据确认时限，无法取得工具记录的运行不参与比较。对于 OpenCode CLI 退出码为 1、日志输出正常且 Harbor 分类为普通非零退出的可靠性运行，可用 `reliability/opencode-completion.json` 确认同一主会话在作答期间成功结束，最终消息以 `stop` 收尾，且 CLI 没有报告错误。此时轨迹可参与 TRAJ_D 和 TRAJ_S。原始退出码和 Verifier 评分仍保存在原有记录中。
+
+**平台字段**
+
+- **创建**：`POST /api/experiments` 的请求体带 `reliability: { classes, conditions? }`。`conditions` 是所选小类名称的数组，每个所选大类至少包含一个小类。省略时使用大类的默认小类。平台按扰动目录校验后写入冻结配置 `runConfig.reliability`，包含 `catalogVersion`、`classes`、`conditions`（小类 → 大类）、重复次数、干预参数。每个"题 × 条件 × 重复"对应一个 ExperimentCase，记录在 `reliabilityCondition` 和 `reliabilityRepeat` 两个字段中。
+- **派题**：`agentConfig.reliability` 带上条件和 `catalogVersion`。
+- **环境检查**：执行上下文带 `experiment.reliability.catalogVersion`，客户端必须一致。
+- **接收**：证据写入 `BenchmarkCaseRun.reliabilityEvidenceJson`，`summary.json` 和 `hooks.jsonl` 登记为 `kind = reliability` 的评分证据。
+- **查询**：`GET /api/benchmark/v1/experiments/{id}` 和实验详情接口都返回 `reliability` 指标摘要以及每行的条件与证据，并支持 `condition`、`class` 筛选。`GET /api/benchmark/reliability/catalog` 返回扰动目录。指标口径见[平台侧设计](../../../../design/reliability/agent-ras/harbor-reliability-platform/phase1-requirements-analysis.md)。
+
+**Agent 原始输出**：OpenCode 运行的提交物带 `submission/agent/opencode.txt`（OpenCode 的完整 JSON 输出）和 `submission/agent/opencode-server.log`（OpenCode 自身日志，作答结束后从沙箱会话的数据目录复制出来，复制不改变 OpenCode 的退出码），均登记为 `kind = agent` 的评分证据。客户端收入时把名称含 KEY、TOKEN、SECRET、PASSWORD 的环境变量值替换为 `[REDACTED]`。超过 4 MiB 时只保留末尾的完整行，文件名分别为 `opencode.tail.txt`、`opencode-server.tail.log`。`receive` 只接受这四个文件名。OpenCode 以非零码退出时，错误信息开头写明它输出的最后一条 `error` 事件的类型和原因。
+
 ### Harbor Benchmark 链路跟踪
 
-选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
+选择 ATIF 上传的客户端在作答结束后上传链路。输出 ATIF 的 harness 从 Harbor 的 `agent/trajectory.json` 读取记录，脱敏后用官方 `harbor-atif2otel` 0.1.1 转成 OTLP Protobuf，需要 `uv` 和 Python 3.12 或以上。总耗时取自本次 Trial 的 Agent 作答起止时间，并覆盖所有带时间戳的步骤。缺少作答起止记录时，按已记录的步骤时间计算。xiaoO 在有 Python 3.10 或以上的任务沙箱中加载 Insight 的 xiaoO Collector。Collector 沿用既有 Hook 采集用户消息、模型调用和工具调用，从模型完成 Hook 读取实际输入、输出和总 Token 用量，在会话结束时将 OTLP JSON 写入 Trial 的 Agent 日志目录。Harbor 把文件交给客户端，客户端设置单题会话键、脱敏并放入上传队列。两条路径均由客户端使用实验所属用户的 `AGENT_INSIGHT_API_KEY` 向现有的 `POST /api/ingest/otel/v1/traces` 上传。作答被拒收、没有提交物时，客户端仍上传 Trial 中 `agent/trajectory.json` 的 ATIF 轨迹。链路晚于 Case 收尾才被平台接收时，平台在收到“已接收”状态时补上 Case 与执行的关联，不覆盖收尾时已写入的关联。 [Harbor 官方插件说明](https://docs.harborframework.com/plugins/existing-plugins#atif-to-opentelemetry)
+
+转换进程优先使用客户端 PATH 中的 uv，并在用户的 `~/.local/bin` 中继续查找。
 
 OpenCode v2 的任务正文取自原始用户输入。Trace 详情按模型轮次列出该步发起的工具调用；仅调用工具的轮次会显示工具名称。Agent 根节点单独展示。
 

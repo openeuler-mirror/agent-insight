@@ -94,6 +94,9 @@ const schemas = {
         maxPendingEvaluations: integer(256),
         maxPendingEvaluationsPerUser: integer(128),
       },
+      reliability: {
+        maxSlots: integer(2000),
+      },
     },
   },
   executor: {

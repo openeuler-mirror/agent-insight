@@ -1,3 +1,4 @@
+import {getCoreControlContext} from '@/lib/storage-core/control-context';
 import {createHash,randomUUID} from 'node:crypto';
 import {benchmarkCoreRpc,benchmarkCallbackRpc,type BenchmarkCallbackContext} from './core-store';
 import {getBenchmarkAdapter} from './adapter-registry';
@@ -13,7 +14,7 @@ interface CoreBenchmarkWork {
  harbor_case?: Record<string,JsonValue>;
  harbor_group?: {runId:string;caseId:string;rawCase:unknown}[];
  actor_username:string;handle:{job_id:string;case_id:string;experiment_id:string;[key:string]:unknown};job:{job_id:string;adapter_key:string;evaluator_key?:string;protocol_state:string};
- binding:{dataset_source?:Record<string,unknown>;dataset_content_hash:string;adapter:Record<string,unknown>;run_config:BenchmarkRunConfig&{legacyOwner?:string;submissionSource?:string}};case:{dataset_case:{publicPayload:JsonValue;privatePayload:JsonValue;rawCase:unknown}};
+ binding:{dataset_source?:Record<string,unknown>;dataset_content_hash:string;adapter:Record<string,unknown>;run_config:BenchmarkRunConfig&{legacyOwner?:string;submissionSource?:string}};case:{reliabilityCondition?:string;dataset_case:{publicPayload:JsonValue;privatePayload:JsonValue;rawCase:unknown}};
  runplan:{config:{public_callback_origin:string;executor_callback_origin:string;harbor_job_concurrency?:number}};request:({task:AgentTaskEnvelope}|{evaluationJob:EvaluationJob})&Record<string,unknown>;artifacts:StoredArtifact[];completion:BenchmarkEvaluationCompletion;completion_hash:string;
 }
 function frozenAdapter(work:CoreBenchmarkWork){
@@ -111,7 +112,7 @@ export async function dispatchCoreBenchmarkExecution(work:CoreBenchmarkWork,rpc:
   runId: work.handle.job_id, experimentId: work.handle.experiment_id, caseId: work.handle.case_id,
  }};
  const task = work.request ? null : work.job.adapter_key === 'harbor'
-  ? await buildHarborAgentTask(input, source.rawCase, work.binding.dataset_source || {}, work.harbor_group)
+  ? await buildHarborAgentTask(input, source.rawCase, work.binding.dataset_source || {}, work.harbor_group, work.case.reliabilityCondition)
   : adapter.buildAgentTask(input);
  const base={runId:work.handle.job_id,task:task!,callbackBaseUrl:work.runplan.config.executor_callback_origin.replace(/\/$/,'')+'/api/benchmark/v1/runs/'+work.handle.job_id,timeoutSeconds:config.timeoutSeconds};const request=work.request||{...base,requestDigest:benchmarkDispatchDigest(base),clientId:config.clientId};
  await rpc('checkpoint',{...work.handle,request,operation_key:'benchmark-seal:'+work.handle.job_id,operation_request:{job_id:work.handle.job_id,request}});const sealed=await rpc('load_dispatch',work.handle) as {request:Record<string,unknown>};const {clientId,...wire}=sealed.request;void clientId;
@@ -147,7 +148,10 @@ export async function startCoreBenchmarkExperiment(input:{experimentId:string;us
 async function failCoreBenchmarkPreparation(work:CoreBenchmarkWork,rpc:(action:string,payload:Record<string,unknown>)=>Promise<unknown>):Promise<void>{
  try{await rpc('dispatch_checkpoint',{...work.handle,state:'failed',preparation_failed:true,operation_key:'benchmark-preparation-failed:'+work.handle.job_id,operation_request:{job_id:work.handle.job_id,phase:'preparation'}});}catch{}
 }
+/** Refill inline only when the caller can dispatch; public callbacks leave the durable preparation event to the owner worker. */
 export async function refillCoreBenchmarkExecutions(context:BenchmarkCallbackContext,parentJobId:string):Promise<void>{
+ const control = getCoreControlContext();
+ if (!control || control.device || control.install) return;
  for(let index=0;index<1000;index++){
   const work=await benchmarkCallbackRpc<CoreBenchmarkWork|null>(context,'claim_next_execution',{job_id:parentJobId});if(!work)return;
   const rpc=async(action:string,payload:Record<string,unknown>)=>benchmarkCallbackRpc(context,'execution_stage',{...payload,execution_action:action,target_job_id:work.handle.job_id,job_id:parentJobId});

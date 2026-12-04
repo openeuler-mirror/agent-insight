@@ -96,6 +96,7 @@ export class ZsoftL1Adapter extends AbstractBenchmarkAdapter<ZsoftCase, ZsoftPub
     const payload = input.publicPayload
     const kernel = payload.tags.includes('kernel')
     if (kernel === payload.tags.includes('userspace') || (kernel && payload.submissionKind !== 'c')) throw new BenchmarkProtocolError('ZSOFT_TASK_TRACK_INVALID', 'ZSoft 题目轨道或提交类型不一致，内核题需提交 C 源码', 409)
+    const { reliability: _reliability, ...agentConfig } = input.runConfig
     return {
       schemaVersion: 'agent-task/v1', benchmark: { key: this.manifest.adapterKey }, context: input.context,
       task: {
@@ -105,7 +106,7 @@ export class ZsoftL1Adapter extends AbstractBenchmarkAdapter<ZsoftCase, ZsoftPub
       workspace: { provider: 'zsoft-tasks', taskId: payload.taskId },
       policy: { workspaceWrite: 'allow', hiddenDataAccess: 'deny', network: 'client-default' },
       submission: { requiredArtifacts: this.manifest.requiredArtifacts.map(item => ({ ...item })) },
-      agentConfig: input.runConfig,
+      agentConfig,
     }
   }
 

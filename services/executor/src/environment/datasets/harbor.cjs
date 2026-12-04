@@ -63,6 +63,22 @@ async function checkEnvironment(context, services) {
     } catch {
       return unavailable('所选 Agent 的 Benchmark 执行适配无法加载，请检查客户端组件版本。')
     }
+    const wanted = context.experiment?.reliability?.catalogVersion
+    if (wanted) {
+      if (!local) return unavailable('可靠性评测当前只支持本机 OpenCode。')
+      if (!existsSync(path.join(adapterDir, 'reliability', '__init__.py'))) return unavailable('客户端缺少可靠性扰动组件，请升级客户端。')
+      const version = await run(runtime.python, [path.join(adapterDir, 'benchmark.py'), 'reliability-catalog'], { timeout: 10_000, env })
+        .then(({ stdout }) => JSON.parse(stdout.trim().split('\n').at(-1)).version, () => '')
+      if (version !== wanted) return unavailable('客户端的可靠性扰动组件与平台版本不一致，请升级客户端。')
+    }
+    if (agent === 'jiuwenswarm-enterprise') {
+      const script = 'import sys; from enterprise_rail.bridge import RELAY_VERSION, post; from enterprise_rail.client_config import configuration; c=configuration(); assert (not sys.argv[1] or c["agentId"] == sys.argv[1]) and post(c["url"], c["clientToken"], "ready", {}, 3).get("version") == RELAY_VERSION'
+      try {
+        await run(runtime.python, ['-c', script, legacy ? '' : context.agent], { timeout: 4500, env })
+      } catch {
+        return unavailable('所选企业 Agent 未绑定到 Benchmark 工具桥，或工具桥不可用。')
+      }
+    }
   } else if (!['claude-code', 'opencode', 'codex'].includes(agent)) {
     return unavailable('所选 Agent 尚未接入 Benchmark 执行环境。')
   } else {

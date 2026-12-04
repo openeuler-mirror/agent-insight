@@ -46,12 +46,12 @@ function copyDirIfMissing(sourceDir, targetDir, label) {
 }
 
 function copyBenchmarkExecutionRuntime(packageRoot, standaloneDir) {
-  for (const directory of ['packages/project-config', 'packages/benchmark-protocol', 'packages/agent-runtime', 'services/executor/src', 'services/executor/runtimes', 'agent_fault_injection']) {
+  for (const directory of ['packages/project-config', 'packages/benchmark-protocol', 'packages/agent-runtime', 'services/executor/src', 'services/executor/runtimes', 'services/harbor/reliability', 'agent_fault_injection']) {
     const source = path.join(packageRoot, directory)
     if (!fs.existsSync(source)) continue
     const destination = path.join(standaloneDir, directory)
     fs.mkdirSync(path.dirname(destination), { recursive: true })
-    fs.cpSync(source, destination, { recursive: true })
+    fs.cpSync(source, destination, { recursive: true, filter: file => path.basename(file) !== '__pycache__' })
   }
   const collectorFiles = require('./xiaoo-trace-collector/manifest.js').RUNTIME_FILES
   const collectorPaths = ['manifest.js', 'hooks.json', ...collectorFiles].map(file => `scripts/xiaoo-trace-collector/${file}`)
