@@ -50,6 +50,10 @@ function validateContext(value) {
 }
 const isHostOpenCodeAgent = agent => /^opencode-host\.[A-Za-z0-9_.-]{1,114}$/.test(agent)
 
+function supportsHarborReliability(agent) {
+  return isHostOpenCodeAgent(agent) || agent === 'xiaoo'
+}
+
 function harborAgentForTarget(platform, agent) {
   if (platform === 'opencode' && /^[A-Za-z0-9_.-]{1,114}$/.test(agent)) return `opencode-host.${agent}`
   if (platform === 'xiaoo' && agent === 'defaultagent') return 'xiaoo'
@@ -68,4 +72,4 @@ function preparationMessage(state, durationHint) {
     : durationHint === 'minutes' ? '正在准备运行环境，可能需要几分钟。完成后将自动进入下一步。' : '正在准备运行环境…'
   return ''
 }
-module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget, isHostOpenCodeAgent }
+module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget, isHostOpenCodeAgent, supportsHarborReliability }

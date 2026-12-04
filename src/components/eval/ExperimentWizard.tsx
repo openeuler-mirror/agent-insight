@@ -852,7 +852,10 @@ export function ExperimentWizard({
   const targetOptions = useMemo(
     () => (selectedAgent?.targets || []).filter((target) => {
       if (skillContext && skillExecutionCapabilityIssue(target, skillPreset === 'trigger')) return false;
-      if (isBenchmarkDataset) return target.reportedByClient && (!reliabilityMode || target.platform === 'opencode');
+      if (isBenchmarkDataset) {
+        const reliabilityTarget = target.platform === 'opencode' || (target.platform === 'xiaoo' && target.agent === 'defaultagent');
+        return target.reportedByClient && (!reliabilityMode || reliabilityTarget);
+      }
       return isReliabilityDataset
         ? target.supportsFaultInjection || (target.supportsEnvironmentPreparation && ['opencode', 'xiaoo'].includes(target.platform))
         : target.supportsGenericTrace;

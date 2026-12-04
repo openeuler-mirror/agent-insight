@@ -30,7 +30,7 @@ import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src
 import { prisma } from '@/lib/storage/prisma'
 import { parseCapabilities } from '@/lib/reliability/client-registry'
 
-import { harborAgentForTarget } from '../../../packages/benchmark-protocol/environment.cjs'
+import { harborAgentForTarget, supportsHarborReliability } from '../../../packages/benchmark-protocol/environment.cjs'
 import { benchmarkDatasetOwners } from './dataset-ownership'
 import { assertBenchmarkExecutionTarget } from './execution-targets'
 import { platformBenchmarkConfig } from './project-config'
@@ -231,8 +231,9 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
     if (!request || typeof request !== 'object' || Array.isArray(request) || Object.keys(request).some(key => key !== 'classes' && key !== 'conditions')) {
       throw new BenchmarkProtocolError('RELIABILITY_CLASS_INVALID', '可靠性评测只接受扰动大类和小类选择', 400)
     }
-    if (imported || !(platform === 'harbor' ? agent : harborAgentForTarget(platform, agent) ?? '').startsWith('opencode-host.')) {
-      throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测当前只支持本机 OpenCode', 400)
+    const runtimeAgent = platform === 'harbor' ? agent : harborAgentForTarget(platform, agent)
+    if (imported || !supportsHarborReliability(runtimeAgent)) {
+      throw new BenchmarkProtocolError('RELIABILITY_AGENT_UNSUPPORTED', '可靠性评测支持本机 OpenCode 和 xiaoO', 400)
     }
     reliability = freezeReliabilityConfig(await (input.readReliabilityCatalog ?? loadReliabilityCatalog)(), request.classes, request.conditions)
     slots = reliabilitySlots(reliability, Object.keys(reliability.conditions))

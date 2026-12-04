@@ -153,6 +153,22 @@ def completed_despite_exit(agent_dir, trajectory, result):
             and type(at) is int and started <= at / 1000 <= finished)
 
 
+def xiaoo_has_final_response(agent_dir):
+    """Check the terminal xiaoO CLI event without loading the whole stream."""
+    try:
+        with (agent_dir / "xiaoo.jsonl").open(encoding="utf-8") as stream:
+            last = ""
+            for line in stream:
+                if line.strip():
+                    last = line
+        event = json.loads(last)
+    except (OSError, ValueError):
+        return False
+    data = event.get("data") if isinstance(event, dict) else None
+    reply = data.get("raw_reply") if isinstance(data, dict) and event.get("type") == "response" else None
+    return isinstance(reply, str) and bool(reply.strip())
+
+
 def summarize(agent_dir, condition, rules):
     """Summarize one trial's evidence for the platform.
 
@@ -170,7 +186,12 @@ def summarize(agent_dir, condition, rules):
     events = read_lines(agent_dir / "hooks.jsonl")
     result = read_json(agent_dir.parent / "result.json") or {}
     trajectory = read_json(agent_dir / "trajectory.json")
-    reply = final_reply(trajectory)
+    tools = tool_sequence(trajectory)
+    has_reply = bool(final_reply(trajectory))
+    # xiaoO reports native OTLP; its root hook events provide the tool order in the Trial.
+    if events and events[0].get("hook") == "bridge.ready" and (events[0].get("payload") or {}).get("host") == "xiaoo":
+        tools = [event["tool"] for event in events if event.get("hook") == "tool.before" and event.get("tool")]
+        has_reply = xiaoo_has_final_response(agent_dir)
     count = lambda hook: sum(e.get("hook") == hook for e in events)
     failed = [{"check": name, "detail": detail} for name, ok, detail in check_trial(agent_dir, rules) if not ok]
     applied = {(e.get("payload") or {}).get("intervention_id"): (e.get("tool"), e.get("call_id"),
@@ -181,7 +202,7 @@ def summarize(agent_dir, condition, rules):
             "decided": count("intervention.decided"), "applied": len(applied),
             "modelFeedbackConfirmed": sum(identity in seen for identity in applied.values()),
             "providerErrors": count("provider.error"), "failedChecks": failed,
-            "tools": tool_sequence(trajectory),
-            "complete": bool(reply) and not count("watchdog.stopped") and (
+            "tools": tools,
+            "complete": has_reply and not count("watchdog.stopped") and (
                 not result.get("exception_info") or completed_despite_exit(agent_dir, trajectory, result)),
             "agentSeconds": seconds(result.get("agent_execution"))}

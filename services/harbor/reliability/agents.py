@@ -12,12 +12,12 @@ import shlex
 from pydantic import Field
 
 from opencode_v2 import OpenCodeMounted, OpenCodeMountedOptions
+from xiaoo_agent import XiaoO, XiaoOOptions
 
-from . import DEFAULT_FEEDBACK_LIMIT
+from . import DEFAULT_FEEDBACK_LIMIT, REMOTE_ROOT
 from .hook.opencode_completion import FILENAME
 
 PACKAGE = Path(__file__).resolve().parent
-REMOTE_ROOT = "/opt/reliability"
 DISCOVERY = "/tmp/reliability-hook.json"
 OPENCODE_PLUGIN = f"{REMOTE_ROOT}/opencode"
 
@@ -99,3 +99,27 @@ class ReliableOpenCodeMounted(OpenCodeMounted):
         """Run the mounted agent's configure, then deploy and start this trial's hook service."""
         await super().configure(environment)
         await deploy_hook(self, environment, self.options.reliability_rules, self.options.agent_timeout_sec, "opencode")
+
+
+class ReliableXiaoOMountedOptions(XiaoOOptions):
+    """Reliability settings for a mounted xiaoO trial."""
+
+    reliability_condition: str
+    reliability_rules: list[dict] = Field(default_factory=list)
+    agent_timeout_sec: float | None = None
+
+
+class ReliableXiaoOMounted(XiaoO):
+    """Start the hook service for the xiaoO plugin registered in the staged profile."""
+
+    options_model = ReliableXiaoOMountedOptions
+
+    @staticmethod
+    def name():
+        """Identify the hooked adapter separately in the Harbor receipt."""
+        return "reliable-xiaoo-mounted"
+
+    async def configure(self, environment):
+        """Configure xiaoO normally before starting its per-trial hook service."""
+        await super().configure(environment)
+        await deploy_hook(self, environment, self.options.reliability_rules, self.options.agent_timeout_sec, "xiaoo")

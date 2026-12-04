@@ -299,12 +299,33 @@ class ReliabilityCommandTest(unittest.TestCase):
         self.assertIn("agent_timeout_sec=30", args)
         self.assertNotIn("agent_timeout_sec=600", args)
 
-    def test_reliability_needs_the_mounted_local_opencode(self):
+    def test_reliability_needs_a_supported_mounted_agent(self):
         # Other Agents cannot carry a reliability request; the local OpenCode itself always runs mounted.
         self.assertIsNone(self.answer("opencode-v2", {"condition": "normal"}, mounted=False,
-                                      error="挂载运行的本机 OpenCode"))
+                                      error="需要挂载执行机上的 OpenCode 或 xiaoO"))
         self.assertIsNone(self.answer("opencode-host.build", {"condition": "normal"}, mounted=False,
                                       error="本机 OpenCode 需要先准备沙箱挂载配置"))
+
+    def test_mounted_xiaoo_runs_the_reliable_agent_and_requires_its_receipt(self):
+        request = {"agent": "xiaoo", "model": "fixture/probe", "reliability": {"condition": "text-envelope"}}
+        config = {"override_timeout_sec": 75}
+        args, _ = benchmark.agent_run_options(request, model_env={}, xiaoo_mounted=True, agent_config=config)
+        self.assertEqual(config["import_path"], benchmark.RELIABLE_XIAOO_MOUNTED_IMPORT)
+        self.assertIn("reliability_condition=text-envelope", args)
+        self.assertIn("agent_timeout_sec=75", args)
+        with self.assertRaisesRegex(ValueError, "需要挂载"):
+            benchmark.agent_run_options(request, model_env={})
+
+        config["kwargs"] = {"native_agent": "defaultagent", "binary_source": "client-installation",
+                            "binary_sha256": "a" * 64, "version": "0.3.0"}
+        result = {"config": {"agent": config}, "agent_info": {"name": "reliable-xiaoo-mounted", "version": "0.3.0"}}
+        self.assertTrue(benchmark.matches_agent(result, request))
+        plain_request = {key: value for key, value in request.items() if key != "reliability"}
+        self.assertFalse(benchmark.matches_agent(result, plain_request))
+        config["import_path"] = benchmark.CUSTOM_AGENTS["xiaoo"]
+        result["agent_info"]["name"] = "xiaoo"
+        self.assertFalse(benchmark.matches_agent(result, request))
+        self.assertTrue(benchmark.matches_agent(result, plain_request))
 
     def receive(self, with_evidence, exception=None, reward=1, hooks=None, condition=None):
         request = benchmark.dispatch(self.store, self.version, "task-a", "opencode-host.build", "fixture/probe",

@@ -285,7 +285,7 @@ class HarborBenchmarkTest(unittest.TestCase):
         request = {"agent": "xiaoo", "model": "demo/model"}
         job = benchmark.HarborJobPreparation(work, {"env": {}, "dataset": {}})
 
-        def stage(local, *_):
+        def stage(local, *_, **_options):
             local.update(version="0.3.0", hook_mounts=[("/client/assets", "/assets")])
 
         with (
@@ -919,6 +919,29 @@ class HarborBenchmarkTest(unittest.TestCase):
         self.assertEqual(json.loads((profile / "hooks-0.json").read_text())[0]["command"],
                          "python3 '" + mounted[str(hook)] + "'")
 
+    def test_xiaoo_reliability_profile_keeps_user_hooks_and_activates_bridge_in_both_configs(self):
+        with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
+            import xiaoo_agent
+
+        config = self.root / "xiaoo.toml"
+        manifest = Path(xiaoo_agent.__file__).parent / "reliability/xiaoo/plugin.json"
+        bridge_ids = {entry["id"] for entry in json.loads(manifest.read_text())}
+        plugin = self.root / "user.json"
+        plugin.write_text(json.dumps([{"id": "user-hook", "command": "true"}]))
+        config.write_text('[llm]\nmodel="fixture"\n[hooker]\ndefault="none"\n'
+                          f'plugins=[{json.dumps(str(plugin))}]\nenabled=["user-hook"]\n'
+                          f'disabled={json.dumps(sorted(bridge_ids))}\n')
+        profile = self.root / "profile"
+        local = {"executable": "/fixture/xiaoo", "agent": "defaultagent"}
+        with patch.object(xiaoo_agent.subprocess, "run", return_value=SimpleNamespace(stdout="0.3.0")):
+            xiaoo_agent.stage_xiaoo_profile(local, profile, config, reliability=True)
+        for name in ("config.toml", "config-trace.toml"):
+            hooks = tomllib.loads((profile / name).read_text())["hooker"]
+            self.assertEqual(hooks["plugins"][:2],
+                             [f"{xiaoo_agent.PROFILE_MOUNT}/hooks-0.json", xiaoo_agent.XIAOO_PLUGIN])
+            self.assertTrue(bridge_ids | {"user-hook"} <= set(hooks["enabled"]))
+            self.assertFalse(bridge_ids & set(hooks["disabled"]))
+
     def test_xiaoo_receives_the_benchmark_instruction_as_a_single_prompt_argument(self):
         with patch.object(sys, "path", [str(Path(benchmark.__file__).parent), *sys.path]):
             import xiaoo_agent
@@ -934,6 +957,7 @@ class HarborBenchmarkTest(unittest.TestCase):
         profile = self.root / "mounted profile"
         profile.mkdir()
         (profile / "inventory.json").write_text("{}")
+        (profile / "config.toml").write_text("[llm]\n")
         environment = SimpleNamespace(task_env_config=SimpleNamespace(workdir=str(self.task)))
         instruction = '--题目\n保留 "引号"、\'单引号\'、$HOME 和 `printf expanded`。\n\n'
 

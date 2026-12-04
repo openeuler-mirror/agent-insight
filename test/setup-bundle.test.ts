@@ -87,6 +87,8 @@ const clientFiles = [
   'services/harbor/opencode_v2.py',
   'services/harbor/opencode_profile.py',
   'services/harbor/xiaoo_agent.py',
+  'services/harbor/reliability/xiaoo/bridge.py',
+  'services/harbor/reliability/xiaoo/plugin.json',
   ...['manifest.js', 'hooks.json', 'hooker_main.py', 'otel_trace.py', 'otel_spans.py', 'otlp_http.py', 'session_ids.py']
     .map(file => `scripts/xiaoo-trace-collector/${file}`),
 

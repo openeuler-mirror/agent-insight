@@ -11,6 +11,7 @@ model reads next. ``hooks.jsonl`` is the evidence, summarized per trial by
     hook/        hook service, rule runtime and perturbation catalog (standard library only;
                  uploaded into the task container)
     opencode/    OpenCode v2 plugin bridge
+    xiaoo/       xiaoO native hook bridge
     agents.py    Harbor agents with the hook service and bridge attached
     evidence.py  per-trial evidence checks and summary
 """
@@ -20,6 +21,9 @@ import hashlib
 import json
 
 from .hook.perturbations import CLASS_OF, CLASSES, REGISTRY
+
+REMOTE_ROOT = "/opt/reliability"
+XIAOO_PLUGIN = f"{REMOTE_ROOT}/xiaoo/plugin.json"
 
 CONDITIONS = frozenset(name for name, perturbation in REGISTRY.items() if perturbation.cli)
 # Robustness class (FAULT, STRUCT, ...) of every offered condition.
