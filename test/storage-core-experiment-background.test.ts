@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {frozenAppendDataset} from '@/lib/evaluation-assets/append-experiment-cases';
+import {EvaluationAssetError} from '@/lib/evaluation-assets/types';
 
 function load(file:string,dependencies:Record<string,unknown>){const module={exports:{}};const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;vm.runInNewContext(code,{module,exports:module.exports,require:(name:string)=>{if(!(name in dependencies))throw Error('Unexpected dependency '+name);return dependencies[name];},process,Request,Response,URL,URLSearchParams,Buffer,Map,Set,Date,JSON,Promise,structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,setImmediate,console:{warn:()=>{},error:()=>{},log:()=>{}}});return module.exports as Record<string,Function>;}
 
@@ -44,7 +46,7 @@ test('restart identity loading authenticates configured credentials and keeps th
  finally{if(previous.file===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE;else process.env.AGENT_INSIGHT_STORAGE_CORE_IDENTITY_FILE=previous.file;if(previous.url===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_URL;else process.env.AGENT_INSIGHT_STORAGE_CORE_URL=previous.url;if(previous.controller===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE;else process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE=previous.controller;rmSync(root,{recursive:true,force:true});}
 });
 
-function backgroundFixture(){
+function backgroundFixture(mappedName?: string){
  const actor={token:'api_'+'A'.repeat(43),workspace:'w',principal:'p',username:'old-model-owner',principalUsername:'core-owner'};const calls:Array<{action:string;payload?:Record<string,unknown>}>=[];
  const source={current_run_id:'original-run',experiment:{id:'watch',user:'core-owner',scope:'',type:'single',status:'draft',watchMode:true,watchEnabledAt:'2026-11-14T00:00:00Z',agentName:'agent',cases:[] as Array<Record<string,unknown>>,evaluatorIdsJson:'["preset-text-exact-match"]',configSnapshotJson:'{}'},revision:'1'};
  let denyOrdinary=false;let benchmarkCancellations:Array<{id:string}>=[];let startFailures=0;let rows:Record<string,unknown>[]=[];let enabled=true;let head:Record<string,unknown>=source;let heads:Record<string,unknown>[]=[head];let pending:Record<string,unknown>|null=null;let cancellations:Record<string,unknown>[]=[];
@@ -57,6 +59,18 @@ function backgroundFixture(){
  let current=context;let benchmarkGate:Promise<void>=Promise.resolve();
  const deps:Record<string,unknown>={
   'node:crypto':{createHash:require('node:crypto').createHash,randomUUID:()=> 'worker'},
+  '@/lib/engine/experiment/execution-targets':{
+   isJiuwenEnterpriseAgent:(name:string)=>name.startsWith('jiuwen-ee-'), ExperimentTraceAgentError:class extends Error {},
+   loadExperimentTraceAgentResolver:async(user:string)=>{assert.equal(user,actor.username);calls.push({action:'read-catalog'});return (name:string)=>name.startsWith('jiuwen-ee-')?{agentName:mappedName,framework:'jiuwenswarm'}:{agentName:name};},
+  },
+  '@/lib/evaluation-assets/types':{EvaluationAssetError},
+  '@/lib/evaluation-assets/append-experiment-cases':{
+   frozenAppendDataset,
+   appendVersionedCases:async(user:string,experiment:Record<string,unknown>,items:unknown[])=>{
+    assert.equal(user,actor.username);
+    calls.push({action:'versioned-append',payload:{agent:experiment.agentName,items}});return {newCaseIds:['frozen-case']};
+   },
+  },
   './compat':{configuredCoreBackgroundActors:async()=>({actors:[actor],failures:[]})},
   './experiments':{withCoreConfiguredExperiments:async(_actor:unknown,fn:Function)=>fn(),requireCoreExperimentContext:()=>current,runWithCoreExperimentContext:async(ctx:typeof context,fn:Function)=>{const previous=current;current=ctx;try{return await fn();}finally{current=previous;}}},
   './experiment-traces':{readCoreExperimentTraces:async()=>rows},
@@ -161,4 +175,28 @@ test('delete-only background actors resume their durable Benchmark cleanup befor
  await manager.scan();await manager.waitForIdle();assert.deepEqual(f.calls.filter(row=>row.action==='benchmark-cleanup').map(row=>row.payload?.id),['a','b']);
  await manager.scan();await manager.waitForIdle();const scans=f.calls.filter(row=>row.action==='benchmark-cancellation-scan');assert.equal(scans[1].payload?.afterId,'b');
  await manager.scan();await manager.waitForIdle();assert.equal(f.calls.filter(row=>row.action==='benchmark-cancellation-scan')[2].payload?.afterId,undefined);
+});
+
+
+test('enterprise watch matches the catalogue name and Jiuwen framework and preserves the frozen experiment ID',async()=>{
+ const f=backgroundFixture('template');
+ const agent='jiuwen-ee-'+'a'.repeat(32);
+ const dataset={versionId:'asset',businessId:'dataset',version:1,definition:{cases:[]}};
+ const setDataset=(value:unknown,evaluatorIdsJson='["judge"]')=>f.setHead({...f.source,experiment:{...f.source.experiment,agentName:agent,evaluatorIdsJson,configSnapshotJson:JSON.stringify({assetVersions:{schemaVersion:1,dataset:value}})}});
+ setDataset({versionId:'asset'});
+ f.setRows([{...observed,agentName:'template',framework:'opencode'}, {...observed,agentName:'old',framework:'jiuwenswarm'},
+   {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'eligible'},
+   {...observed,agentName:'template',framework:'jiuwenswarm',upload_id:'second',task_id:'second-task'}]);
+ const manager=f.api().createCoreExperimentBackground({pageSize:2});
+ await manager.scan();await manager.waitForIdle();
+ assert.equal(f.calls.filter(row=>row.action==='read'||row.action==='versioned-append').length,0);
+ setDataset(dataset,'invalid');
+ await manager.scan();await manager.waitForIdle();
+ assert.equal(f.calls.filter(row=>row.action==='read'||row.action==='versioned-append').length,0);
+ setDataset(dataset);
+ await manager.scan();await manager.waitForIdle();
+ const writes=f.calls.filter(row=>row.action==='versioned-append');
+ assert.deepEqual(writes.map(row=>row.payload?.agent),[agent,agent]);
+ assert.deepEqual(JSON.parse(JSON.stringify(writes.map(row=>row.payload?.items))),[[{executionId:'eligible',taskId:'late-task'}],[{executionId:'second',taskId:'second-task'}]]);
+ assert.equal(f.calls.filter(row=>row.action==='read-catalog').length,3);
 });

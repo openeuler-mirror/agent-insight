@@ -1,4 +1,7 @@
 import base64
+import time
+import uuid
+from .trace_refresh import metrics, measure
 import hashlib
 import hmac
 import json
@@ -66,16 +69,19 @@ class TraceQueries:
     def _candidates(self, credential, workspace_id, after, limit):
         with self.control.read_transaction() as con:
             scope=self.iam._scope(con,credential)
-            access,params=self._selection(con,scope,workspace_id)
-            if after is not None:
-                access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
-                params.extend([after[0],after[0],after[1]])
-            params.append(limit)
-            rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
-                JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
-                JOIN iam_principals p ON p.principal_id=a.owner_principal_id
-                WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
-            return scope,[dict(r) for r in rows]
+            return scope,self._candidate_rows(con,scope,workspace_id,after,limit)
+
+    def _candidate_rows(self,con,scope,workspace_id,after,limit):
+        access,params=self._selection(con,scope,workspace_id)
+        if after is not None:
+            access+=' AND (t.created_at_ms<? OR (t.created_at_ms=? AND t.trace_id<?))'
+            params.extend([after[0],after[0],after[1]])
+        params.append(limit)
+        rows=con.execute("""SELECT t.*,a.owner_principal_id,p.display_name AS owner_display_name FROM trace_locators t
+            JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id
+            JOIN iam_principals p ON p.principal_id=a.owner_principal_id
+            WHERE t.workspace_id=? AND t.state='active'"""+access+' ORDER BY t.created_at_ms DESC,t.trace_id DESC LIMIT ?',tuple(params)).fetchall()
+        return [dict(r) for r in rows]
 
     def _trace_rows(self, workspace_id, candidates, *, status, agent, search, credential=None, scope=None, read_boundaries=None):
         if not candidates:
@@ -388,6 +394,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
             if len(raw)>max_bytes:
                 status=413;raw=b'{"error":"Response exceeds bounded page size"}'
+            if metrics.get() is not None:
+                measure(status=status,bytes=len(raw),ms=round((time.monotonic()-self.list_started)*1000))
+                print(json.dumps(metrics.get()),flush=True)
             self.send_response(status)
             for name,value in [('Content-Type','application/json; charset=utf-8'),('Content-Length',str(len(raw))),('Cache-Control','no-store'),('Connection','close'),('X-Content-Type-Options','nosniff')]:self.send_header(name,value)
             self.end_headers();self.close_connection=True;self.wfile.write(raw)
@@ -409,6 +418,19 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             if not isinstance(value,dict):raise ValueError('JSON object required')
             return value,None
         def run_request(self):
+            if self.command!='GET' or self.path.split('?',1)[0]!='/v1/compat/observe/data':
+                return self.run_dispatch()
+            request_id = self.headers.get('x-trace-request-id','')
+            if not re.fullmatch('[a-f0-9]{32}',request_id):
+                request_id = uuid.uuid4().hex
+            self.list_started = time.monotonic()
+            context = metrics.set(dict(event='trace_read',id=request_id))
+            try:
+                self.run_dispatch()
+            finally:
+                metrics.reset(context)
+
+        def run_dispatch(self):
             try:
                 self.dispatch()
             except Unauthorized:self.reply(401,{'error':'Authentication required'})
@@ -550,7 +572,7 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             workspace=runtime.workspace(token,params.get('workspace_id'),None if compat_path in (['benchmarks'],['experiments'],['analytics']) and self.command=='POST' else 'read' if self.command=='GET' or dataset_path else 'delete' if deleting_root else 'execute' if report_path else 'write')
             metadata=TraceMetadata(runtime.control)
             from .trace_analytics import TraceAnalytics
-            listing=LegacyTraceList(runtime.queries,metadata,analytics=TraceAnalytics(runtime.queries,runtime.authorized))
+            listing=LegacyTraceList(runtime.queries,metadata,analytics=TraceAnalytics(runtime.queries,runtime.authorized),ingest=runtime.ingest)
             reads=LegacyTraceReads(runtime.queries,runtime.authorized)
             path=pieces[2:]
             def respond(value,status=200,limit=4*1024*1024):self.reply(status,{'value':value},max_bytes=limit)
@@ -778,7 +800,11 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 transfer=LegacyTraceTransfer(runtime.control,runtime.queries,runtime.authorized,metadata,runtime.ingest)
                 respond(transfer.export(token,workspace,params['executionId']),limit=128*1024*1024);return
             if path==['observe','data']:
-                if self.command=='GET':respond(listing.read(token,workspace,params));return
+                if self.command=='GET':
+                    size = str(params.get('pageSize',''))
+                    measure(size=int(size) if re.fullmatch('[0-9]{1,3}',size) else 0)
+                    respond(listing.read(token,workspace,params))
+                    return
                 value=body()
                 if value is None:return
                 ref=value.get('upload_id') or value.get('task_id')

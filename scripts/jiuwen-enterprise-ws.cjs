@@ -133,9 +133,11 @@ function createEnterpriseWs(options = {}) {
         entries.push(...await Promise.all(rows.slice(start, start + 4).map(async c => {
           const groupName = typeof c.group_name === 'string' ? c.group_name.trim() : ''
           const organization = groupName === '无组织' ? '' : groupName
+          const traceAgentName = safeString(c.agent_name) ? c.agent_name.trim() : ''
           const entry = {
             id: key(c, snapshot),
             label: [c.agent_name || 'Agent', organization].filter(Boolean).join(' · '),
+            ...(traceAgentName && Array.from(traceAgentName).length <= 128 ? { traceAgentName } : {}),
             models: [],
             ready: false,
           }

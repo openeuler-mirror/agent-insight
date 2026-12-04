@@ -372,6 +372,7 @@
     "test/experiment-start-entry.test.ts",
     "test/experiment-target-refresh.test.ts",
     "test/experiment-trace-filters.test.ts",
+    "test/experiment-trace-loading.test.ts",
     "test/experiment-versioned-append.test.ts",
     "test/experiment-versioned-backing-guard.test.ts",
     "test/experiment-watch.test.ts",

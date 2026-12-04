@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 const { WebSocketServer } = require('ws');
+const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
 
 type AgentContext = {
   user_id: string;
@@ -64,18 +65,19 @@ async function fixture(customContexts?: AgentContext[]) {
   const baseUrl = `http://127.0.0.1:${(server.address() as any).port}`;
   fs.writeFileSync(file, JSON.stringify({ baseUrl, username: 'alice', password: 'private-secret' }), { mode: 0o600 });
   return { file, dir, counters, baseUrl, setReject: () => { rejectDiscovery = true; }, revoke: () => { contexts = []; },
+    rename: (name: string) => { contexts = contexts.map(c => ({ ...c, agent_name: name })); },
     close: async () => { for (const ws of wss.clients) ws.terminate(); await new Promise<void>(r => server.close(() => r())); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('enterprise discovers identities, disambiguates names, isolates models and reports no secrets', async () => {
   const f = await fixture();
   try {
-    const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
     const client = createEnterpriseWs({ configFile: f.file });
     const cap = await client.refresh();
     assert.equal(cap.ready, true); assert.equal(cap.agents.length, 2);
     assert.notEqual(cap.agents[0], cap.agents[1]);
     assert.deepEqual(cap.agentCatalog.map((a: { label: string }) => a.label), ['test1 · A · JiuwenSwarm Enterprise', 'test1 · B · JiuwenSwarm Enterprise']);
+    assert.deepEqual(cap.agentCatalog.map((a: { traceAgentName?: string }) => a.traceAgentName), ['test1', 'test1']);
     assert.deepEqual(cap.agentCatalog.map((a: any) => a.models), [['model-a'], ['model-b']]);
     assert.doesNotMatch(JSON.stringify(cap), /private-secret|private-token|private-refresh/);
     const target = await client.resolve(cap.agents[0]);
@@ -102,7 +104,6 @@ test('enterprise labels include the harness name and omit missing organizations'
   ].map(context => ({ ...context, user_id: 'alice', group_id: 'group-a' }));
   const f = await fixture([...contexts, contexts[0]]);
   try {
-    const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
     const client = createEnterpriseWs({ configFile: f.file });
     const cap = await client.refresh();
     const [first, second, third, fourth, fifth] = cap.agentCatalog;
@@ -118,10 +119,29 @@ test('enterprise labels include the harness name and omit missing organizations'
   } finally { await f.close(); }
 });
 
+test('enterprise exports the explicit Trace name without changing bot identities or readiness', async () => {
+  const f = await fixture();
+  try {
+    const client = createEnterpriseWs({ configFile: f.file });
+    const ids = (await client.refresh()).agents;
+    f.rename('  授权 · Agent 名称  ');
+    const named = await client.refresh();
+    assert.deepEqual(named.agents, ids);
+    assert.deepEqual(named.agentCatalog.map((a: { traceAgentName?: string }) => a.traceAgentName), ['授权 · Agent 名称', '授权 · Agent 名称']);
+    for (const invalid of [' ', 'name\n', 'x'.repeat(129)]) {
+      f.rename(invalid);
+      const cap = await client.refresh();
+      assert.equal(cap.ready, true);
+      assert.deepEqual(cap.agents, ids);
+      assert.ok(cap.agentCatalog.every((a: object) => !Object.hasOwn(a, 'traceAgentName')));
+    }
+    assert.equal(new URL((await client.resolve(ids[1])).url).searchParams.get('bot_id'), 'bot-b');
+  } finally { await f.close(); }
+});
+
 test('enterprise rejects permissions, password errors and insecure entry without leaking responses', async () => {
   const f = await fixture();
   try {
-    const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
     const client = createEnterpriseWs({ configFile: f.file });
     fs.chmodSync(f.file, 0o644);
     await assert.rejects(client.refresh(), { code: 'JIUWEN_CONFIG_INVALID' });

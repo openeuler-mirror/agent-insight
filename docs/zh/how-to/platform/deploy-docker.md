@@ -7,6 +7,8 @@ changefreq: "monthly"
 
 从这里选择操作步骤：[脚本分两步启动](#split) · [用分步脚本逐个启动服务](#manual-compose) · [已有两库，只安装项目](#existing-databases)。
 
+项目提供的 ClickHouse Compose 配置将容器的打开文件数软、硬限制均设为 262144。使用自定义 Compose 文件时同步设置服务的 `ulimits.nofile`。修改后需重建 ClickHouse 容器才会生效，保留原数据卷。
+
 ## 三容器部署
 
 在仓库根目录执行。部署机需要 Python 3、Docker Engine 和 Compose v2（支持 `up --wait`）。首次从源码构建项目镜像，需能下载基础镜像及构建依赖。默认启动 PostgreSQL 16、ClickHouse 26.8 和项目三个容器，项目内运行 Web 和 Storage Core。数据库各自独占命名卷，Core 通过网络端口访问它们。

@@ -166,9 +166,9 @@ class ClickHouseStore:
             parts=[]
             for key in columns:
                 parameters[f'{key}_{i}']=row[key]
-                parts.append(key+'={'+key+'_'+str(i)+':'+('Date' if key.endswith('_bucket') else 'String')+'}')
-            clauses.append('('+' AND '.join(parts)+')')
-        sql='SELECT '+select+' FROM '+table+' FINAL WHERE workspace_id={workspace_id:String}'+(' AND parser_version=1' if table=='obs_trace_analytics' else '')+' AND ('+' OR '.join(clauses)+') FORMAT JSONEachRow'
+                parts.append('{'+key+'_'+str(i)+':'+('Date' if key.endswith('_bucket') else 'String')+'}')
+            clauses.append('('+','.join(parts)+')')
+        sql='SELECT '+select+' FROM '+table+' FINAL WHERE workspace_id={workspace_id:String}'+(' AND parser_version=1' if table=='obs_trace_analytics' else '')+' AND ('+','.join(columns)+') IN ('+','.join(clauses)+') FORMAT JSONEachRow'
         return [json.loads(line) for line in self._request(sql,parameters=parameters).splitlines() if line]
 
     def _read_analytics_facts(self,table,workspace,selections,columns,body_column,maximum):

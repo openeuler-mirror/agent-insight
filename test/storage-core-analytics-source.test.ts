@@ -67,7 +67,7 @@ test('concurrent pending reads share one preparation; a permanent byte failure d
     if(body.action==='prepare'){preparations++;return pending;}
     return Response.json({value:{items:[],pending:[{trace_id:'large-trace',boundary}],ras_events:[],scope_fingerprint:'s',next_cursor:null}});
   };
-  const request=new Request('http://localhost/api/fleet/trends',{headers:{authorization:'Bearer session_'+'A'.repeat(43)}});
+  const request=new Request('http://localhost/api/fleet/breakdowns',{headers:{authorization:'Bearer session_'+'A'.repeat(43)}});
   try {
     const results=await Promise.allSettled(Array.from({length:12},()=>readCoreAnalytics(request,{fetcher:fetcher as typeof fetch})));
     assert.ok(results.every(row=>row.status==='rejected'));

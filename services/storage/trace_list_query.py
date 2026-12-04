@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .collector_sources import NAMESPACE, CollectorSources, _source_state, check_receipts
 from .observations import ObservationIngest
+from .trace_refresh import SharedReads, measure, shared_reads
 
 from .contracts import identifier, canonical_json, content_hash
 from .control import Conflict
@@ -20,6 +21,7 @@ from .read_transitions import TraceReadChanged
 
 LOG = logging.getLogger(__name__)
 BATCH_SIZE = 200
+_execution_fields = SharedReads()
 
 
 class UseCompatibility(Exception):
@@ -51,7 +53,7 @@ class ListPlan:
             raise UseCompatibility('complex_filter')
         mode = params.get('listPart')
         facet = params.get('facet')
-        if facet == 'values' and params.get('column') in ('framework','sourceKind'):
+        if facet == 'values' and params.get('column') in ('framework','sourceKind','user'):
             mode = 'facet'
         elif params.get('summary') == 'agents':
             mode = 'agents'
@@ -126,7 +128,7 @@ def collector_states(snapshot, con, group):
         marks = ','.join('?' for _ in chunk)
         for row in con.execute('SELECT batch_id,state,principal_id,packet_hash,trace_ids_json FROM ingest_batches WHERE workspace_id=? AND batch_id IN ('+marks+')',(ws,*chunk)):
             batches[row['batch_id']] = row
-    sources = CollectorSources(control,ObservationIngest(control,None))
+    sources = CollectorSources(control, snapshot.api.ingest or ObservationIngest(control, None))
     for t in ids:check_receipts(sources,con,ws,t,snapshot.collectors[t],batches)
 
 
@@ -223,6 +225,16 @@ class BatchSnapshot:
         return [dict(self.routes[t],_head_revision=self.heads.get(t,{}).get('revision')) for t in sorted(selected)]
 
 
+def read_outcomes(api, token, workspace, traces):
+    if not traces:
+        return {}
+    from .experiments import ExperimentStore
+    from .trace_outcome import _lookup_tx
+    store = ExperimentStore(api.control)
+    with api.control.read_transaction() as con:
+        return {t:_lookup_tx(store,con,token,workspace,{'trace_ref':t}) for t in sorted(traces)}
+
+
 def optimized_read(api, token, workspace, params):
     from .compatibility_list import record_from_summary
     from .trace_metadata import TraceMetadata
@@ -236,7 +248,22 @@ def optimized_read(api, token, workspace, params):
         plan = ListPlan.parse(params,api.control.clock())
         snapshot = BatchSnapshot(api,token,workspace)
         selected = snapshot.select({} if plan.mode=='facet' else params)
-        result = facts.query_trace_list(workspace,selected,plan)
+        ready = time.monotonic()
+        measure(path='batch', mode=plan.mode, candidates=len(selected), snapshot_ms=round((ready-started)*1000))
+
+        def load():
+            return facts.query_trace_list(workspace,selected,plan)
+
+        if snapshot.pg_snapshot and all(r['source_namespace']==NAMESPACE for r in selected):
+            # Only share facts at the same MVCC version. Authorization, page
+            # enrichment and the final snapshot check still run for each caller.
+            key = (facts,workspace,snapshot.scope.principal_id,snapshot.scope.fingerprint,
+                   snapshot.pg_snapshot,json.dumps([params,dataclasses.asdict(plan)],sort_keys=True,allow_nan=False))
+            ttl = {'stats':5,'agents':30,'facet':30}.get(plan.mode,0)
+            result = shared_reads.read(key,ttl,load)
+        else:
+            result = load()
+        measure(facts_ms=round((time.monotonic()-ready)*1000))
         if plan.mode == 'records':
             rows = result['rows'][:plan.size]
             page = BatchSnapshot(api,token,workspace,[row['trace_id'] for row in rows],enrich=True)
@@ -246,21 +273,30 @@ def optimized_read(api, token, workspace, params):
             from .execution_metadata import select_execution
             from .trace_analytics import MAX_EXECUTION_SOURCE_BYTES, AnalyticsTooLarge
             budget = MAX_EXECUTION_SOURCE_BYTES
-            ingest = ObservationIngest(api.control,None)
+            ingest = api.ingest or ObservationIngest(api.control, None)
+            artifact_start = time.monotonic()
+            missing = set()
             for t,state in page.collectors.items():
                 if not api.analytics:continue
                 ref = state['snapshot_ref']
                 if not ref:
-                    page.projected.add(t)
+                    missing.add(t)
                     continue
                 budget -= Path(ref).stat().st_size
                 if budget<0:raise AnalyticsTooLarge('Collector page exceeds source budget')
-                executions[t] = select_execution(ingest._load(ref)['execution'])
+                # Revalidate the durable bytes even when the decoded projection is cached.
+                api.control._verify_artifact(Path(ref).name, ref)
+                key = (api.control, workspace, page.scope.principal_id, page.scope.fingerprint, t, ref)
+                executions[t] = _execution_fields.read(
+                    key, 30, lambda: select_execution(ingest._load(ref)['execution']))
+            measure(artifact_ms=round((time.monotonic()-artifact_start)*1000), projected=len(page.projected))
             overrides = {}
-            if page.projected:
-                special,_ = api._records(token,workspace,sorted(page.projected))
+            if missing:
+                special,_ = api._records(token,workspace,sorted(missing))
                 overrides = {r['_trace_id']:r for r in special}
-                if set(overrides)!=page.projected:raise TraceReadChanged('Trace projection changed')
+                if set(overrides)!=missing:raise TraceReadChanged('Trace projection changed')
+            projected = page.projected - missing
+            outcomes = read_outcomes(api,token,workspace,projected)
             records = []
             for row in rows:
                 trace = row['trace_id'];route = page.routes[trace]
@@ -270,7 +306,14 @@ def optimized_read(api, token, workspace, params):
                 aliases = {key:next((a['alias_id'] for a in page.aliases.get(trace,[]) if a['alias_kind']==kind),trace) for kind,key in [('task','task_id'),('execution','execution_id')]}
                 properties = TraceMetadata._properties(page.annotations.get(trace),workspace,trace) if api.metadata else {}
                 record = overrides.get(trace) or record_from_summary(dict(row,created_at_ms=route['created_at_ms'],owner_principal_id=route['owner_principal_id']),aliases,properties,page.tags[trace],route['owner_login'],executions.get(trace))
+                if trace in outcomes:
+                    from .trace_outcome_projection import overlay_record
+                    record = overlay_record(record,outcomes[trace])
                 records.append({key:value for key,value in record.items() if not key.startswith('_')})
+            if projected:
+                current = read_outcomes(api,token,workspace,projected)
+                if any(current[t]['selection_hash']!=outcomes[t]['selection_hash'] for t in projected):
+                    raise TraceReadChanged('Trace evaluation changed during pagination')
             page.recheck()
             output = dict(records=records,page=plan.page,pageSize=plan.size,hasMore=len(result['rows'])>plan.size,canViewAllTraces=snapshot.grant.role in ('owner','admin'))
         else:
@@ -279,5 +322,6 @@ def optimized_read(api, token, workspace, params):
         LOG.info('trace_list path=database mode=%s candidates=%d seconds=%.3f',plan.mode,len(selected),time.monotonic()-started)
         return output
     except UseCompatibility as error:
+        measure(path='compatibility', reason=str(error)[:48])
         LOG.info('trace_list path=compatibility reason=%s',str(error))
         return None
