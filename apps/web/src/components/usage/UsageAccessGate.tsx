@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { UsageOverview } from './UsageOverview';
 import { createUsageClient, type UsageAccessResponse } from '@/lib/api/usage';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 const api = createUsageClient();

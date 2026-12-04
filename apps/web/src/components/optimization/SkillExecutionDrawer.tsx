@@ -20,17 +20,19 @@ export function SkillExecutionDrawer({ projectId, skill, execution, onClose }: {
   const { t, localeTag } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [copyState, setCopyState] = useState<'copied' | 'failed'>();
-  const traceId = execution.traceId;
+  const { traceId, spanId, tokens, cost } = execution;
   const traceHref = traceId && '/trace/' + encodeURIComponent(traceId);
+  const executionTraceHref = traceHref && spanId ? traceHref + '?' + new URLSearchParams({ spanId }) : traceHref;
   const read = useCallback((signal: AbortSignal) => api.detail(projectId, traceId!, signal), [projectId, traceId]);
   const result = useInsightRead(read, !!traceId);
   const trace = result?.data;
   const index = useMemo(() => trace && indexTraceSpans(trace.spans, trace.rootSpanId), [trace]);
-  const fields = index?.byId.get(index.rootId ?? '')?.span.attributes;
+  const fields = index?.byId.get(spanId ?? index.rootId ?? '')?.span.attributes;
   const framework = fields && spanText(fields['agent_insight.framework'], fields['agent.framework'], fields.framework);
-  const model = fields && spanText(fields['gen_ai.request.model'], fields.model);
-  const taskId = fields && spanText(fields['task.id'], fields.taskId);
+  const model = execution.model ?? spanText(fields?.['gen_ai.request.model'], fields?.model);
+  const taskId = execution.taskId ?? spanText(fields?.['task.id'], fields?.taskId, fields?.task_id);
   const duration = formatDurationMs(execution.latencyMs, localeTag);
+  const scoreColor = execution.status === 'passed' ? 'text-success' : execution.status === 'failed' ? 'text-error' : 'text-foreground-muted';
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   async function copyQuery() {
@@ -48,7 +50,7 @@ export function SkillExecutionDrawer({ projectId, skill, execution, onClose }: {
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)', display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 4, alignItems: 'center' }}>
-              <span className="break-all font-mono">{execution.executionId}</span>
+              <span className="break-all font-mono">{taskId ?? execution.executionId}</span>
               <time dateTime={execution.timestamp}>· {new Date(execution.timestamp).toLocaleString(localeTag)}</time>
             </div>
             <div className="flex items-start gap-1.5">
@@ -63,29 +65,36 @@ export function SkillExecutionDrawer({ projectId, skill, execution, onClose }: {
             {copyState === 'failed' && <p role="alert" className="mt-1 text-xs text-error">{t('common.copyFailed')} · WEB_TRACE_COPY_FAILED</p>}
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
-            {taskId && <Link href={'/skill-eval?' + new URLSearchParams({ skill, taskId })} className="ai-btn-s text-[11px]">{t('nav.skillEval')} ↗</Link>}
-            {traceHref && <Link href={traceHref} className="ai-btn-s text-[11px]">{t('skills.skillLibrary.viewTrace')} ↗</Link>}
+            {taskId && <>
+              <Link href={'/metrics?' + new URLSearchParams({ taskId })} className="ai-btn-s text-[11px]">{t('optimization.skillHistory.metrics')} ↗</Link>
+              <Link href={'/skill-eval/trajectory?' + new URLSearchParams({ skill, taskId })} className="ai-btn-s text-[11px]">{t('evaluation.singleExecution.skillDiagnosis')} ↗</Link>
+            </>}
+            {executionTraceHref && <Link href={executionTraceHref} className="ai-btn-s text-[11px]">{t('skills.skillLibrary.viewTrace')} ↗</Link>}
             <button type="button" aria-label={t('common.close')} title={t('common.close')} onClick={() => dialog.current?.close()}
               className="inline-flex size-7 items-center justify-center rounded-md border border-border text-foreground-secondary">✕</button>
           </div>
         </div>
         <dl style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 11, color: 'var(--foreground-secondary)' }}>
           {execution.platform && <DrawerMetric label={t('dashboard.table.framework')} value={execution.platform} />}
-          {model && <DrawerMetric label={t('tracePage.columnModel')} value={model} />}
+          {model && <DrawerMetric label={t('evaluation.singleExecution.model')} value={model} />}
           {execution.latencyMs !== undefined && <DrawerMetric label={t('metrics.latency')} value={duration} />}
-          {execution.answerScore !== undefined && <DrawerMetric label={t('optimization.skillHistory.score')} value={Math.round(execution.answerScore * 100) + '%'} />}
+          {typeof tokens === 'number' && tokens > 0 && <DrawerMetric label={t('metrics.tokens')} value={tokens.toLocaleString(localeTag)} />}
+          {typeof cost === 'number' && cost > 0 && <DrawerMetric label={t('metrics.cost')} value={'$' + cost.toFixed(4)} />}
+          {execution.answerScore !== undefined && <DrawerMetric label={t('optimization.skillHistory.score')}
+            value={Math.round(execution.answerScore * 100) + '%'} valueClassName={scoreColor} />}
         </dl>
       </header>
       <div style={{ flex: 1, overflow: 'auto', padding: '14px 20px' }}>
         {traceId && <InsightReadState state={result} loading={t('optimization.skillHistory.loadingSkillExecutionHistory')} />}
         {index?.items.length && traceHref ? <SmartViewerConfigProvider jsonCollapsed={framework === 'langfuse-langgraph' ? false : 2}>
-          <TraceTimeline index={index} fullIndex={index} projectId={projectId} spanHref={spanId => traceHref + '?' + new URLSearchParams({ spanId })} />
+          <TraceTimeline index={index} fullIndex={index} projectId={projectId} initialSpanId={spanId}
+            spanHref={spanId => traceHref + '?' + new URLSearchParams({ spanId })} />
         </SmartViewerConfigProvider> : (!traceId || trace) && <p className="py-10 text-center text-xs text-foreground-muted">{t('observation.trace-timeline.no-matching-steps')}</p>}
       </div>
     </div>
   </dialog>;
 }
 
-function DrawerMetric({ label, value }: { label: string; value: string }) {
-  return <div className="flex items-center gap-1"><dt className="text-foreground-muted">{label}</dt><dd>{value}</dd></div>;
+function DrawerMetric({ label, value, valueClassName }: { label: string; value: string; valueClassName?: string }) {
+  return <div className="flex items-center gap-1"><dt className="text-foreground-muted">{label}</dt><dd className={valueClassName}>{value}</dd></div>;
 }

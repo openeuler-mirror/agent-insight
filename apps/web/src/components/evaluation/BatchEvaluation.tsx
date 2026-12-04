@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationBatchApi, type BatchConfig, type BatchRunAction, type BatchTaskDetail } from '@/lib/api/evaluation-batches';
 import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createObservationClient, localizedServiceError } from '@/lib/api/observation';
+import { createObservationClient } from '@/lib/api/observation';
+import { localizedServiceError } from '@/lib/errors/api-request';
 import { InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
@@ -191,7 +192,7 @@ export function BatchEvaluation({ projectId }: { projectId: string }) {
   function reload() { setRefresh(value => value + 1); }
 
   return <div className="space-y-4">
-    <Link className="text-sm text-primary hover:underline" href="/skill-eval">{t('evaluation.batchEvaluation.backToSkillEvaluation')}</Link>
+    <Link className="text-sm text-primary hover:underline" href="/skill-workbench">{t('optimization.skillGenerator.backToWorkbench')}</Link>
     <PageHeader title={t('evaluation.batchEvaluation.batchEvaluation')} actions={<>
       <Button type="button" size="sm" variant="outline" onClick={reload}>{t('evaluation.batchEvaluation.refresh')}</Button>
       <Button type="button" size="sm" onClick={() => setCreate(value => !value)}>{create ? t('evaluation.batchEvaluation.closeForm') : t('evaluation.batchEvaluation.newBatch')}</Button>

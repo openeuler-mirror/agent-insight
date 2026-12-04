@@ -62,7 +62,8 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
   const project = 'default';
   const token = randomUUID() + randomUUID();
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
-  const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
+  const composeProject = 'agent-insight-debug-st-' + randomBytes(4).toString('hex');
+  const compose = (...args) => execFileSync('docker', ['compose', '-p', composeProject, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
   t.after(() => compose('down', '-v', '--timeout', '3'));
   compose('up', '-d', '--wait', '--wait-timeout', '75', 'postgresql', 'clickhouse');
@@ -70,14 +71,23 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
   const traceId = 'be'.repeat(16);
   const spanId = 'be'.repeat(8);
   const toolSpanId = 'ce'.repeat(8);
+  const delegationTraceId = 'da'.repeat(16);
+  const [delegationRoot, delegatingTool, childAgent, childTool, parallelParentTool, nestedTask, nestedAgent, nestedTool] =
+    Array.from({ length: 8 }, (_, index) => String(index + 1).repeat(16));
   let requests = 0;
   let mode = 'normal';
+  let delegationPrompt;
+  let finishModelReview;
+  let finishCatalogFlow;
   const provider = createHttpServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const prompt = JSON.stringify(body.messages);
     ++requests;
+    if (mode === 'checkpoint' && prompt.includes('Agent Debug evidence review')) {
+      await new Promise(resolve => { finishModelReview = resolve; });
+    }
     if (mode === 'hold' && prompt.includes('Agent Debug evidence review')) await delay(1800);
     if (response.destroyed) return;
     let value;
@@ -85,9 +95,73 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
       findings: [{ spanId: mode === 'invalid' ? 'ef'.repeat(8) : toolSpanId, severity: 'medium',
         summary: 'The build read timed out', guidance: 'Check the build report service' }],
     });
-    else if (prompt.includes('Compare the exact Skill')) value = JSON.stringify([{ actionContent: 'Read build report',
-      coverage: 'covered', spanId: toolSpanId, guidance: 'Check the recorded tool result before proceeding.' }]);
-    else if (prompt.includes('Review the pinned Skill')) value = JSON.stringify({ problem: 'The Skill omits failure handling', suggestion: 'Add an error example' });
+    else if (prompt.includes('Compare the exact Skill')) value = JSON.stringify({
+      summary: 'The build report was requested but the tool did not return its contents.',
+      steps: [{ actionContent: 'Read build report', coverage: 'partial', spanId: toolSpanId,
+        guidance: 'Check the recorded tool result before proceeding.' }],
+      suggestions: [{ category: 'Failure handling', severity: 'medium', summary: 'Recover from a build service timeout',
+        improvementSuggestion: 'Retry the request before continuing.', steps: [1] }],
+    });
+    else if (mode.startsWith('catalog-') && prompt.includes('Extract the expected Skill workflow')) {
+      const requested = mode;
+      assert.match(prompt, /Build report catalog instructions/);
+      if (requested === 'catalog-slow') await new Promise(resolve => { finishCatalogFlow = resolve; });
+      const steps = [
+        { id: 'inspect', name: 'Inspect the build report', description: 'Determine whether the report is available.', type: 'decision' },
+        { id: 'continue', name: 'Continue the build review', description: 'Handle the report.', type: 'action' },
+        { id: 'notify', name: 'Notify the owner', description: 'Provide retry instructions.', type: 'output' },
+      ];
+      value = JSON.stringify({
+        summary: requested,
+        steps,
+        branches: [{ condition: 'Report available', trueStepId: 'continue', falseStepId: requested === 'catalog-invalid' ? 'unknown' : 'notify' }],
+        loopGroups: [{ id: 'retry', loopCondition: 'Retry the lookup', bodyStepIds: ['inspect'], expectedMinCount: 1, expectedMaxCount: 3 }],
+      });
+    } else if (prompt.includes('Extract the expected Skill workflow')) {
+      assert.match(prompt, mode === 'delegated-child' ? /Collect detailed logs outside the parent workflow/ : /Build report catalog instructions/);
+      value = JSON.stringify({ steps: [
+        { id: 'fetch', name: 'Fetch the artifact status', description: 'Read the build report', type: 'action' },
+        { id: 'escalate', name: 'Notify the incident owner', description: 'Send retry instructions when the report is unavailable', type: 'output' },
+        { id: 'attach', name: 'Attach more logs if available', description: 'Optional', type: 'action', isOptional: true },
+      ] });
+    } else if (mode === 'delegation' && prompt.includes('Align recorded execution evidence')) {
+      delegationPrompt = prompt;
+      value = JSON.stringify({ matches: [
+        { evaluationStepId: 'main-0', matchStatus: 'non_business', matchReason: 'Task input' },
+        { evaluationStepId: 'delegate-2-8', matchStatus: 'matched', expectedStepId: 'fetch', matchReason: 'The parent delegated collection.' },
+        { evaluationStepId: 'main-4', matchStatus: 'partial', expectedStepId: 'escalate', matchReason: 'The owner was identified only.' },
+      ] });
+    } else if (mode === 'delegated-child' && prompt.includes('Align recorded execution evidence')) {
+      value = JSON.stringify({ matches: [
+        { evaluationStepId: 'main-0', matchStatus: 'non_business', matchReason: 'Child request' },
+        { evaluationStepId: 'main-1', matchStatus: 'matched', expectedStepId: 'fetch', matchReason: 'The child collected the logs.' },
+        { evaluationStepId: 'delegate-3-5', matchStatus: 'matched', expectedStepId: 'escalate', matchReason: 'A further delegation was recorded.' },
+      ] });
+    } else if (prompt.includes('Align recorded execution evidence')) {
+      assert.ok(prompt.includes(toolSpanId));
+      assert.match(prompt, /build service timeout/);
+      value = JSON.stringify({
+        matches: [
+          { evaluationStepId: 'main-0', matchStatus: 'non_business', matchReason: 'Task input' },
+          { evaluationStepId: mode === 'bad-alignment' ? 'made-up-execution-step' : 'main-1',
+            matchStatus: 'partial', expectedStepId: 'fetch', matchReason: 'The report was requested but timed out.' },
+        ],
+        skippedExpectedSteps: [{ expectedStepId: 'escalate' }, { expectedStepId: 'attach' }],
+        summary: { overallScore: 1, orderViolations: 0 },
+        problemSteps: [{ evaluationStepId: 'main-1', problem: 'The external service timed out.', suggestion: 'Check the service.' }],
+      });
+    } else if (mode === 'delegation' && prompt.includes('Classify the verified alignment deviations')) {
+      value = JSON.stringify({ items: [{ candidateId: 'c1', is_skill_attributable: true,
+        attribution_reason: 'The parent did not complete the notification.', improvement_suggestion: 'Describe the notification step.' }] });
+    } else if (prompt.includes('Classify the verified alignment deviations')) {
+      assert.match(prompt, /External service timed out/i);
+      value = JSON.stringify({ items: [
+        { candidateId: 'c1', is_skill_attributable: false, attribution_reason: 'External service failure.' },
+        { candidateId: mode === 'bad-attribution' ? 'made-up-deviation' : 'c2', is_skill_attributable: true,
+          attribution_reason: 'Recovery needs an explicit fallback.',
+          improvement_suggestion: 'Add the owner notification to the timeout branch.', severity: 'medium', category: 'Recovery' },
+      ] });
+    } else if (prompt.includes('Review the pinned Skill')) value = JSON.stringify({ problem: 'The Skill omits failure handling', suggestion: 'Add an error example' });
     else value = prompt.includes('Build report catalog instructions') ? 'Candidate runtime output' : 'Baseline runtime output';
     if (body.stream) {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -143,12 +217,18 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
   }
 
   const skill = 'release-review';
-  const skillContent = '---\nname: release-review\ndescription: Exercise build evidence\n---\n\n## Read build report\n\nBuild report catalog instructions.';
+  const skillContent = '---\nname: release-review\ndescription: Exercise build evidence\n---\n\n## Read build report\n\nBuild report catalog instructions. Notify the incident owner with retry instructions when the report is unavailable. Attach more logs if available.';
   const form = new FormData();
   form.append('files', new File([skillContent], 'SKILL.md'));
   form.append('paths', skill + '/SKILL.md');
   const savedSkill = await call(first, base + '/optimization/skills/upload', 201, { method: 'POST', body: form, key: 'release-skill' });
   assert.equal(savedSkill.version, 1);
+  const childSkill = 'collect-release-logs';
+  const childForm = new FormData();
+  childForm.append('files', new File(['---\nname: collect-release-logs\ndescription: Collect detailed logs outside the parent workflow\n---\n\n## Read archived release logs'],
+    'SKILL.md'));
+  childForm.append('paths', childSkill + '/SKILL.md');
+  assert.equal((await call(first, base + '/optimization/skills/upload', 201, { method: 'POST', body: childForm, key: 'child-release-skill' })).version, 1);
   const text = (key, value) => ({ key, value: { stringValue: value } });
   const nanos = BigInt(Date.now() - 5000) * 1_000_000n;
   const span = (id, name, offset, attributes, parentSpanId) => ({ traceId, spanId: id, parentSpanId, name,
@@ -188,6 +268,9 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
   assert.equal(run.evidence[0].traceId, traceId);
   assert.equal(run.analyzer.key, 'indexed-agent-debug');
   assert.match(run.report.digest, /^sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(run.debugReport, report.report);
+  assert.deepEqual(run.debugProgress, report.progress);
+  assert.equal((await call(first, diagnosis + '/runs/' + imported.runId, 401, { auth: false })).code, 'AUTH_REQUIRED');
   assert.deepEqual(await call(first, diagnosis + '/runs/from-trace', 201, { method: 'POST',
     body: { executionId: traceId, generatedAt: report.report.generatedAt } }), imported);
   const compare = await call(first, execution + '/analyze-match', 200, { method: 'POST', body: { mode: 'compare' } });
@@ -199,12 +282,136 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
     action: 'saveModel', config: { name: 'Agent Debug local protocol', provider: 'custom',
       model: 'agent-debug-fixture', protocol: 'openai-compatible', baseUrl: providerOrigin + '/v1', testTimeoutMs: 10000 },
   } });
+  const savedFlowPath = base + '/optimization/skills/' + skill + '/versions/1/parse-flow';
+  assert.equal((await call(first, savedFlowPath)).parsed, false);
+  mode = 'catalog-first';
+  const firstFlow = await call(first, savedFlowPath, 200, { method: 'POST', body: {} });
+  assert.equal(firstFlow.flow.summary, 'catalog-first');
+  assert.equal(firstFlow.flow.steps[0].controlFlowType, 'loop');
+  assert.match(firstFlow.mermaidCode, /S1 -->\|否\| S3/);
+  assert.deepEqual(await call(second, savedFlowPath), firstFlow);
+
+  mode = 'catalog-slow';
+  const slowFlow = call(first, savedFlowPath, 200, { method: 'POST', body: {} });
+  void slowFlow.catch(() => {});
+  let newerFlow;
+  try {
+    await until(() => finishCatalogFlow);
+    assert.deepEqual(await call(second, savedFlowPath), firstFlow);
+    mode = 'catalog-fast';
+    newerFlow = await call(second, savedFlowPath, 200, { method: 'POST', body: {} });
+    assert.equal(newerFlow.flow.summary, 'catalog-fast');
+  } finally {
+    finishCatalogFlow?.();
+  }
+  assert.deepEqual(await slowFlow, newerFlow);
+  assert.deepEqual(await call(first, savedFlowPath), newerFlow);
+  mode = 'catalog-invalid';
+  try {
+    assert.equal((await call(second, savedFlowPath, 502, { method: 'POST', body: {} })).code, 'OPTIMIZATION_FLOW_MODEL_RESULT_INVALID');
+    assert.deepEqual(await call(first, savedFlowPath), newerFlow);
+  } finally {
+    mode = 'normal';
+  }
+  const matched = await call(first, execution + '/analyze-match', 200, { method: 'POST', body: { mode: 'compare' } });
+  assert.equal(matched.usedSkillVersion, 1);
+  assert.equal(matched.match.method, 'semantic-workflow-alignment');
+  assert.deepEqual(matched.match.alignment.mappings.map(row => [row.status, row.spanId, row.expectedStepId]),
+    [['non_business', spanId, undefined], ['partial', toolSpanId, 'fetch']]);
+  assert.deepEqual(matched.match.alignment.skippedExpectedSteps.map(step => step.expectedStepId), ['escalate']);
+  assert.equal(matched.match.summary.overallScore, 0.25);
+  assert.deepEqual(matched.attribution.findings.map(item => item.is_skill_attributable), [false, true]);
+  assert.deepEqual((await call(second, execution + '/analyze-match')).match, matched.match);
+  const delegated = (id, index, name, attributes, parent) => ({ ...span(id, name, BigInt(index) * 3_000_000n, attributes, parent), traceId: delegationTraceId });
+  const archivedDelegation = await call(second, base + '/observation/traces', 202, {
+    method: 'POST', body: { resourceSpans: [{ scopeSpans: [{ spans: [
+      delegated(delegationRoot, 0, 'Release parent', [text('kind', 'agent'), text('skill.name', skill), text('skill.version', '1')]),
+      delegated(delegatingTool, 1, 'Assign log collection', [text('gen_ai.operation.name', 'execute_tool'), text('gen_ai.tool.name', 'task'),
+        text('gen_ai.tool.call.arguments', JSON.stringify({ load_skills: [{ name: childSkill, version: 1 }] }))], delegationRoot),
+      delegated(childAgent, 2, 'Collector', [text('gen_ai.operation.name', 'invoke_agent'), text('agent.name', 'Collector')], delegatingTool),
+      delegated(childTool, 3, 'Child-only log contents', [text('gen_ai.operation.name', 'execute_tool'), text('gen_ai.tool.name', 'read')], childAgent),
+      delegated(parallelParentTool, 4, 'Resolve incident owner', [text('gen_ai.operation.name', 'execute_tool'), text('gen_ai.tool.name', 'lookup')], delegationRoot),
+      delegated(nestedTask, 5, 'Ask another reviewer', [text('gen_ai.operation.name', 'execute_tool'), text('gen_ai.tool.name', 'task')], childAgent),
+      delegated(nestedAgent, 6, 'Nested reviewer', [text('gen_ai.operation.name', 'invoke_agent'), text('agent.name', 'Nested reviewer'),
+        text('skill.name', 'review-release-notes'), text('skill.version', '2')], nestedTask),
+      delegated(nestedTool, 7, 'Nested internal read', [text('gen_ai.operation.name', 'execute_tool'), text('gen_ai.tool.name', 'read')], nestedAgent),
+    ] }] }] },
+  });
+  await until(async () => (await call(first, base + '/observation/trace-batches/' + archivedDelegation.receiptId)).state === 'indexed');
+  const delegatedMatchPath = diagnosis + '/executions/' + delegationTraceId;
+  mode = 'delegation';
+  const delegationReport = await call(first, delegatedMatchPath + '/analyze-match', 200, { method: 'POST', body: { mode: 'compare' } });
+  assert.match(delegationPrompt, /collect-release-logs/);
+  assert.match(delegationPrompt, /Resolve incident owner/);
+  assert.doesNotMatch(delegationPrompt, /Child-only log contents|Nested internal read/);
+  assert.deepEqual(delegationReport.match.alignment.mappings.map(item => [item.spanId, item.status]), [
+    [delegationRoot, 'non_business'], [delegatingTool, 'matched'], [childAgent, 'delegated'], [childTool, 'delegated'],
+    [parallelParentTool, 'partial'], [nestedTask, 'delegated'], [nestedAgent, 'delegated'], [nestedTool, 'delegated'],
+  ]);
+  assert.deepEqual(delegationReport.match.alignment.skillSpans.filter(item => item.trigger !== 'primary').map(item => [item.skillName, item.version]),
+    [[childSkill, 1], ['review-release-notes', 2]]);
+  assert.equal(delegationReport.match.summary.overallScore, 0.75);
+  assert.deepEqual(delegationReport.attribution.findings.map(item => item.spanId), [parallelParentTool]);
+  assert.deepEqual((await call(second, delegatedMatchPath + '/analyze-match')).match, delegationReport.match);
+  mode = 'delegated-child';
+  const childPath = delegatedMatchPath + ':' + childAgent + '/analyze-match';
+  const childReport = await call(second, childPath, 200, { method: 'POST', body: { mode: 'compare' } });
+  assert.equal(childReport.usedSkillName, childSkill);
+  assert.equal(childReport.usedSkillVersion, 1);
+  assert.ok(childReport.match.alignment.mappings.some(item => item.spanId === childTool && item.status === 'matched'));
+  assert.ok(childReport.match.alignment.mappings.every(item => item.spanId !== parallelParentTool && item.spanId !== delegatingTool));
+  mode = 'bad-alignment';
+  try {
+    assert.equal((await call(second, execution + '/analyze-match', 502, { method: 'POST', body: { mode: 'compare' } })).code,
+      'AGENT_DEBUG_ALIGNMENT_RESULT_INVALID');
+    assert.deepEqual((await call(first, execution + '/analyze-match')).match, matched.match);
+  } finally {
+    mode = 'normal';
+  }
+  mode = 'bad-attribution';
+  try {
+    const unclassified = await call(first, execution + '/analyze-match', 200, { method: 'POST', body: { mode: 'compare' } });
+    assert.deepEqual(unclassified.match, matched.match);
+    assert.equal(unclassified.attribution.state, 'unavailable');
+    assert.deepEqual(unclassified.attribution.findings, []);
+  } finally {
+    mode = 'normal';
+  }
+  mode = 'checkpoint';
   await queue(second, 'model-hypothesis', true);
+  await until(() => finishModelReview);
+  let recordedEvents;
+  try {
+    const [progressA, progressB] = await Promise.all([call(first, path), call(second, path)]);
+    assert.equal(progressA.row.status, 'running');
+    assert.equal(progressA.report, null);
+    assert.deepEqual(progressA.progress, progressB.progress);
+    recordedEvents = progressA.progress.events.filter(event => event.module);
+    assert.deepEqual(recordedEvents.map(event => [event.module, event.state]), [['system', 'update'], ['action', 'update']]);
+    assert.match(recordedEvents[0].summary, /0 reported errors/);
+    assert.match(recordedEvents[1].summary, /1 reported error/);
+    assert.ok(recordedEvents.every(event => event.kind === 'evidence' && event.refs.length > 0));
+    assert.ok(recordedEvents[1].refs.some(ref => ref.spanId === toolSpanId && ref.traceStepIndex > 0));
+  } finally {
+    mode = 'normal';
+    finishModelReview();
+  }
   const model = await until(async () => {
     const value = await call(first, path);
     return value.row?.status === 'done' && value;
   });
+  const moduleEvents = model.progress.events.filter(event => event.module);
+  assert.deepEqual(moduleEvents.slice(0, recordedEvents.length), recordedEvents);
+  const reviewed = moduleEvents.at(-1);
+  assert.equal(reviewed.kind, 'analysis');
+  assert.equal(reviewed.module, 'action');
+  assert.equal(reviewed.summary, 'The build read timed out');
+  assert.ok(reviewed.refs.some(ref => ref.spanId === toolSpanId));
+  assert.equal(model.progress.events.at(-1).state, 'done');
   assert.equal(model.report.stats.llmCallCount, 1);
+  const archived = await call(second, diagnosis + '/runs/' + imported.runId);
+  assert.deepEqual(archived.debugReport, report.report);
+  assert.deepEqual(archived.debugProgress, report.progress);
   assert.equal(model.report.findings.find(item => item.id.startsWith('model-hypothesis')).evidence, 'build service timeout');
   const skillsPath = path + '/skills-analysis';
   await call(first, skillsPath, 202, { method: 'POST', key: 'skill-trace-review', body: { force: false } });
@@ -212,26 +419,36 @@ test('native Agent Debug runs against indexed Trace evidence and owns persisted 
     const value = await call(second, skillsPath);
     return value.row?.status === 'done' && value.skillsAnalysis;
   });
-  assert.equal(review.keyActionResults[0].coverage, 'covered');
+  assert.equal(review.keyActionResults[0].coverage, 'partial');
   assert.match(review.keyActionResults[0].traceComparisonAnalysis, new RegExp(toolSpanId));
+  assert.equal(review.reasonText, 'The build report was requested but the tool did not return its contents.');
+  assert.equal(review.skillSuggestions[0].improvementSuggestion, 'Retry the request before continuing.');
+  assert.match(review.skillSuggestions[0].evidence, new RegExp(toolSpanId));
+  assert.deepEqual((await call(first, skillsPath)).skillsAnalysis, review);
 
   mode = 'invalid';
   await queue(first, 'invalid-model', true);
   const failure = await until(async () => {
     const value = await call(second, path);
-    return value.row?.status === 'failed' && value.row.error;
+    return value.row?.status === 'failed' && value;
   });
-  assert.equal(failure.code, 'AGENT_DEBUG_MODEL_RESULT_INVALID');
-  assert.ok(failure.error_id && failure.request_id);
+  assert.equal(failure.row.error.code, 'AGENT_DEBUG_MODEL_RESULT_INVALID');
+  assert.ok(failure.row.error.error_id && failure.row.error.request_id);
+  assert.deepEqual(failure.progress.events.filter(event => event.module).map(event => event.module), ['system', 'action']);
+  assert.equal(failure.progress.events.at(-1).state, 'failed');
 
   mode = 'hold';
   const prior = requests;
   await queue(first, 'cancel-diagnostic', true);
   await until(() => requests > prior);
+  const beforeCancel = await call(second, path);
   await call(second, path, 204, { method: 'DELETE' });
   await delay(1950);
-  assert.equal((await call(first, path)).row.status, 'skipped');
-  assert.equal((await call(second, path)).report, null);
+  const cancelled = await call(first, path);
+  assert.equal(cancelled.row.status, 'skipped');
+  assert.equal(cancelled.report, null);
+  assert.deepEqual(cancelled.progress.events.filter(event => event.module), beforeCancel.progress.events.filter(event => event.module));
+  assert.equal(cancelled.progress.events.at(-1).state, 'skipped');
   assert.equal((await call(second, diagnosis + '/runs/' + imported.runId)).report.digest, run.report.digest);
   mode = 'normal';
 

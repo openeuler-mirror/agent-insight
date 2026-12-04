@@ -96,8 +96,9 @@ flowchart TB
 
 | 开发时要判断什么 | 放置规则 |
 | --- | --- |
-| 页面跨模块 | 按主要操作归组。实验详情归评测；Trace 共用组件放 `apps/web/src/components/`。括号路由组保留原 URL。 |
+| 页面跨模块 | 业务页面入口放在 `apps/web/src/app/(main)/`，按主要操作归入对应路由组。实验详情归评测，Skill 管理入口归优化，Trace 共用组件放 `apps/web/src/components/`。主导航由 `(main)/layout.tsx` 提供。括号路由组保留原 URL。 |
 | 界面语言 | 登录页和主导航共用语言切换。前端 i18n 从 `apps/web/src/i18n/` 下的中英文 JSON 读取文案，并在浏览器中保留选择。词典随前端构建发布。 |
+| Web 错误处理 | 公共请求错误类型、错误码文案及请求编号的展示放在 `apps/web/src/lib/errors/`。各业务客户端直接引用公共模块。 |
 | UT 与 ST | 单元测试放在 `test/UT/<模块>/`。系统测试直接放在 `test/ST/`，每个用例验证一条完整流程，例如采集器上报 Trace 后用户能在页面查到。Benchmark 发布的 Case 随业务资产交付。 |
 | foundation 的依赖 | 业务模块按需引用 foundation；其子模块内部单向依赖。客户端按需引用 device-protocol 的共享代码，交付时核对依赖。 |
 | 谁启动评测 | 启动实验由 Controller 调用 ExperimentService.start；直接提交评测作业则调用 EvaluationRequestService.submit。服务启动时装配对应 worker，评测模块负责执行、记录进度和返回结果。 |

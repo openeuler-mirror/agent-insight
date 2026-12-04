@@ -1,7 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
 import { readServerEvents } from './event-stream';
 import { requestResponse } from './json-request';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export interface DiagnosisQuestion {
   executionId: string;

@@ -13,10 +13,13 @@ const builtInUrls: Record<string, string> = {
 function modelDeadline(timeoutMs: number, caller?: AbortSignal) {
   const deadline = new AbortController();
   // Keep the timeout's controller alive while a composed request is pending.
-  const timer = setTimeout(() => deadline.abort(new DOMException('Model request timed out.', 'TimeoutError')), timeoutMs);
+  const timeout = new DOMException('Model request timed out.', 'TimeoutError');
+  const timer = setTimeout(() => deadline.abort(timeout), timeoutMs);
   timer.unref();
+  const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
   return {
-    signal: caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal,
+    signal,
+    timedOut: () => signal.reason === timeout,
     clear: () => clearTimeout(timer),
   };
 }
@@ -69,6 +72,9 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
         chunks.push(value);
       }
       return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch (failure) {
+      if (deadline.timedOut()) throw deadline.signal.reason;
+      throw failure;
     } finally {
       deadline.clear();
     }
@@ -104,7 +110,10 @@ export function createModelConnectionProbe(allowedOrigins: readonly string[] = [
         if (config.protocol === 'anthropic' ? !Array.isArray(data?.content) || !data.content.length : !data?.choices?.[0]?.message) {
           throw new Error('Unrecognized model reply');
         }
-      } catch {
+      } catch (failure) {
+        if (!signal?.aborted && failure instanceof DOMException && failure.name === 'TimeoutError') {
+          throw modelConfigError('MODEL_CONNECTION_TIMEOUT', 'upstream-failure', 'The configured model exceeded the connection test timeout.');
+        }
         throw modelConfigError('MODEL_CONNECTION_FAILED', 'upstream-failure', 'The configured model did not return a valid response.');
       }
       return { success: true as const, elapsedMs: Math.round(performance.now() - begin), timeoutMs: config.testTimeoutMs };

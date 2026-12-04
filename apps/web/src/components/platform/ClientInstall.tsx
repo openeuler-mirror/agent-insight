@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { copyTraceText } from '@/lib/trace-copy';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks,
   type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,

@@ -10,15 +10,18 @@ import { PageHeader, PageToolbar } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { reportClientUsage } from '@/lib/api/client-usage';
-import { createEvaluationInsightsApi, type VersionCompare, type VersionFilters } from '@/lib/api/evaluation-insights';
-import { errorMessage } from '@/lib/api/observation';
+import { createEvaluationInsightsApi, type VersionCompare, type VersionFilters, type VersionTraces } from '@/lib/api/evaluation-insights';
+import { errorMessage } from '@/lib/errors/api-request';
 import { createTraceOperations } from '@/lib/api/trace-operations';
+import { createVersionManagementApi } from '@/lib/api/version-management';
 import { downloadBlob } from '@/lib/client/download-blob';
 import { cn } from '@/lib/utils';
+import type { MetricChartPoint } from '@/lib/observation/metric-chart';
 import { formatMetric, InsightReadState, useInsightRead } from './InsightReadState';
 
 const api = createEvaluationInsightsApi();
 const traceApi = createTraceOperations();
+const tagApi = createVersionManagementApi();
 const windows = [
   ['1h', 3_600_000, 'evaluation.versionAnalysis.lastHour'],
   ['1d', 86_400_000, 'evaluation.versionAnalysis.lastHours'],
@@ -35,7 +38,33 @@ const metrics = [
 type Metric = typeof metrics[number][0];
 type Window = typeof windows[number][0];
 type Version = VersionCompare['versions'][number];
+const chartColors = { taskCompletionScoreAvg: 'success', avgTokens: 'warning', p95LatencySec: 'primary', avgCost: 'foreground-muted' } as const;
+const traceMetricLabels = { taskCompletionScoreAvg: 'metrics.taskCompletion', avgTokens: 'metrics.tokens', p95LatencySec: 'metrics.latency', avgCost: 'metrics.cost' } as const;
+const exportMetric = { taskCompletionScoreAvg: 'taskCompletion', avgTokens: 'tokens', p95LatencySec: 'latency', avgCost: 'cost' } as const;
 const percentage = (value: number | null, locale: string) => formatMetric(value === null ? null : value * 100, '%', locale);
+
+function formatChartMetric(value: number | null | undefined, metric: Metric, locale: string, tick = false) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const number = (amount: number, decimals: number, fixed = true) => amount.toLocaleString(locale, {
+    minimumFractionDigits: fixed ? decimals : 0, maximumFractionDigits: decimals,
+  });
+  switch (metric) {
+    case 'taskCompletionScoreAvg': {
+      const suffix = locale.startsWith('zh') ? tick ? '分' : ' 分' : ' pts';
+      return number(value, tick ? 0 : 1) + suffix;
+    }
+    case 'avgTokens':
+      if (value >= 1_000_000) return number(value / 1_000_000, value >= 10_000_000 ? 0 : 1, false) + 'M';
+      if (value >= 1_000) return number(value / 1_000, value >= 100_000 ? 0 : 1, false) + 'k';
+      return number(value, 0);
+    case 'p95LatencySec':
+      if (value < 1) return number(value * 1000, 0) + 'ms';
+      if (value < 60) return number(value, value < 10 ? 1 : 0) + 's';
+      return number(value / 60, value < 600 ? 1 : 0) + 'm';
+    case 'avgCost':
+      return '$' + number(value, value < 0.01 ? 5 : 4);
+  }
+}
 
 function scopedOptions(initial: string, options: readonly string[], all: string) {
   return [{ value: '', label: all },
@@ -65,32 +94,81 @@ function SummaryCards({ data, currentWindow }: { data: VersionCompare; currentWi
 
 function MetricSelector({ value, onChange }: { value: Metric; onChange: (value: Metric) => void }) {
   const { t } = useI18n();
-  return <div className="flex flex-wrap gap-1">
-    {metrics.map(([metric, , label]) => <Button type="button" key={metric} size="sm"
-      variant={metric === value ? 'default' : 'outline'} className="h-7 px-2 text-xs"
-      aria-pressed={metric === value} onClick={() => onChange(metric)}>{t(label)}</Button>)}
+  return <div className="inline-flex flex-wrap gap-1 rounded-md border border-border bg-background p-1">
+    {metrics.map(([metric, , label]) => <button type="button" key={metric} aria-pressed={metric === value} onClick={() => onChange(metric)}
+      className="inline-flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs font-medium text-foreground-muted hover:bg-background-secondary hover:text-foreground aria-pressed:bg-primary-subtle aria-pressed:text-primary">
+      <span className="size-2 rounded-full" aria-hidden style={{ backgroundColor: 'var(--' + chartColors[metric] + ')' }} />
+      {t(label)}
+    </button>)}
   </div>;
 }
 
-function VersionTable({ data, select }: { data: VersionCompare; select: (tagId: string) => void }) {
+const chartDetailsClass = 'rounded-md border border-border bg-card p-3 text-xs text-foreground shadow-lg';
+
+function TracePointDetails({ trace, index, linked }: {
+  trace: VersionTraces['traces'][number]; index: number; linked: boolean;
+}) {
   const { t, localeTag } = useI18n();
-  const columns = ['common.version', 'evaluation.versionAnalysis.traces', 'evaluation.versionAnalysis.averageTaskCompletion',
+  const finished = trace.traceStatus === 'success';
+  return <div className={chartDetailsClass}>
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <div className="font-semibold">Trace #{(index + 1).toLocaleString(localeTag)}</div>
+        <div className="mt-0.5 text-[11px] text-foreground-muted">{new Date(trace.timestamp).toLocaleString(localeTag)}</div>
+      </div>
+      <span className={cn('shrink-0 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium', finished
+        ? 'border-success-border bg-success-subtle text-success' : 'border-error-border bg-error-subtle text-error')}>
+        {t(finished ? 'tracePage.statusSuccess' : 'tracePage.statusRunning')}
+      </span>
+    </div>
+    {trace.query && <p className="mt-2 line-clamp-2 break-words text-foreground-secondary">{trace.query}</p>}
+    <dl className="mt-3 grid gap-1.5">
+      {metrics.map(([metric, key]) => <div className="flex items-center justify-between gap-4" key={metric}>
+        <dt className="inline-flex items-center gap-1.5 text-foreground-muted">
+          <span className="size-2 rounded-full" aria-hidden style={{ backgroundColor: 'var(--' + chartColors[metric] + ')' }} />
+          {t(traceMetricLabels[metric])}
+        </dt>
+        <dd className="font-semibold tabular-nums">{formatChartMetric(trace[key], metric, localeTag)}</dd>
+      </div>)}
+    </dl>
+    {linked && <p className="mt-2 border-t border-border pt-2 text-[11px] font-medium text-primary">
+      {t('evaluation.versionAnalysis.openTraceHint')}
+    </p>}
+  </div>;
+}
+
+function VersionTable({ versions, selected, select, colors }: {
+  versions: readonly Version[];
+  selected: string;
+  select: (tagId: string) => void;
+  colors: ReadonlyMap<string, string>;
+}) {
+  const { t, localeTag } = useI18n();
+  const columns = ['evaluation.versionAnalysis.selectedVersion', 'observation.version-management.description',
+    'evaluation.versionAnalysis.traces', 'evaluation.versionAnalysis.averageTaskCompletion',
     'evaluation.versionAnalysis.scoreCoverage', 'evaluation.versionAnalysis.runSuccessRate', 'evaluation.versionAnalysis.averageTokens',
     'evaluation.versionAnalysis.p95Latency', 'evaluation.versionAnalysis.averageCost'];
   return <div className="overflow-x-auto">
-    <table className="w-full min-w-[720px] text-left text-sm">
+    <table className="w-full min-w-[760px] text-left text-sm">
       <thead className="bg-background-secondary text-xs text-foreground-muted"><tr>
         {columns.map(key => <th key={key} scope="col" className="whitespace-nowrap px-3 py-2.5">{t(key)}</th>)}
       </tr></thead>
       <tbody>
-        {data.versions.map(({ tag, ...item }) => <tr key={tag.id} className="border-t border-border tabular-nums hover:bg-background-secondary">
-          <th scope="row" className="max-w-56 truncate px-3 py-2 font-medium">
-            <button type="button" className="max-w-full cursor-pointer truncate text-primary hover:underline" onClick={() => select(tag.id)}>{tag.name}</button>
+        {versions.map(({ tag, ...item }) => <tr key={tag.id} onClick={() => select(tag.id)}
+          className={cn('cursor-pointer border-t border-border tabular-nums hover:bg-background-secondary', selected === tag.id && 'bg-primary-subtle')}>
+          <th scope="row" className="max-w-60 px-3 py-2 font-medium">
+            <button type="button" aria-pressed={selected === tag.id} className="inline-flex max-w-full cursor-pointer items-center gap-2 text-left">
+              {colors.has(tag.id) && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors.get(tag.id) }} />}
+              <span className="truncate">{tag.name}</span>
+            </button>
           </th>
+          <td className="px-3 py-2">
+            <span className="line-clamp-2 max-w-[260px]">{tag.description || t('evaluation.versionAnalysis.noDescription')}</span>
+          </td>
           {[item.traceCount.toLocaleString(localeTag), formatMetric(item.taskCompletionScoreAvg, '', localeTag),
             percentage(item.taskCompletionScoreCoverage, localeTag), percentage(item.runSuccessRate, localeTag),
             formatMetric(item.avgTokens, '', localeTag), formatMetric(item.p95LatencySec, ' s', localeTag),
-            formatMetric(item.avgCost, ' USD', localeTag)].map((value, index) => <td className="whitespace-nowrap px-3 py-2" key={columns[index + 1]}>{value}</td>)}
+            formatMetric(item.avgCost, ' USD', localeTag)].map((value, index) => <td className="whitespace-nowrap px-3 py-2" key={columns[index + 2]}>{value}</td>)}
         </tr>)}
       </tbody>
     </table>
@@ -113,9 +191,9 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
   const result = useInsightRead(read, !!tagId);
   const data = result?.data;
   const traces = [...(data?.traces ?? [])].reverse();
-  const [, traceKey, , suffix] = metrics.find(([key]) => key === metric) ?? metrics[0];
+  const [, traceKey, metricLabel] = metrics.find(([key]) => key === metric) ?? metrics[0];
   const points = traces.map((item, index) => ({
-    at: index, label: new Date(item.timestamp).toLocaleString(localeTag), values: { [metric]: item[traceKey] },
+    at: index, label: (index + 1).toLocaleString(localeTag), values: { [metric]: item[traceKey] },
   }));
   const compact = version ? [
     [t('evaluation.versionAnalysis.traces'), version.traceCount.toLocaleString(localeTag)],
@@ -123,6 +201,12 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
     [t('evaluation.versionAnalysis.runSuccessRate'), percentage(version.runSuccessRate, localeTag)],
   ] : [];
   const traceHref = (id: string) => '/trace/' + encodeURIComponent(id);
+  function markerLink(point: MetricChartPoint) {
+    const target = traces[point.at]?.traceId;
+    const value = point.values[metric];
+    return target && typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? { href: traceHref(target), label: `${t('evaluation.versionAnalysis.viewTrace')} #${point.label}` } : undefined;
+  }
   const headers = ['evaluation.versionAnalysis.traceTime', 'evaluation.versionAnalysis.traceStatus', 'evaluation.versionAnalysis.taskInput', 'evaluation.versionAnalysis.averageTaskCompletion',
     'evaluation.versionAnalysis.averageTokens', 'evaluation.versionAnalysis.p95Latency', 'evaluation.versionAnalysis.averageCost', 'evaluation.versionAnalysis.viewTrace'];
 
@@ -131,7 +215,12 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
       <h2 className="mb-3 text-sm font-semibold">{t('evaluation.versionAnalysis.detailOverview')}</h2>
       <div className="flex flex-wrap items-start gap-4">
         <VersionSelect label={t('evaluation.versionAnalysis.selectedVersion')} value={tagId} onChange={select}
-          options={options.map(item => ({ value: item.tag.id, label: item.tag.name + ' (' + item.traceCount.toLocaleString(localeTag) + ')' }))} />
+          options={options.map(item => ({
+            value: item.tag.id,
+            label: item.traceCount ? t('evaluation.versionAnalysis.message145', {
+              label: item.tag.name, traceCount: item.traceCount.toLocaleString(localeTag),
+            }) : item.tag.name,
+          }))} />
         {compact.length > 0 && <dl className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
           {compact.map(([label, value]) => <div key={label} className="rounded-md bg-background-secondary px-2.5 py-2 text-xs">
             <dt className="text-foreground-muted">{label}</dt><dd className="mt-1 font-medium tabular-nums">{value}</dd>
@@ -143,15 +232,21 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
     {data && <>
       <section className="rounded-md border border-border bg-card p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <h2 className="text-sm font-semibold">{data.tag.name} · {t('evaluation.versionAnalysis.detailChartTitle')}</h2>
+          <div>
+            <h2 className="text-sm font-semibold">{data.tag.name} · {t('evaluation.versionAnalysis.detailChartTitle')}</h2>
+            <p className="mt-1 text-xs text-foreground-muted">{t('evaluation.versionAnalysis.detailChartHint')}</p>
+          </div>
           <MetricSelector value={metric} onChange={setMetric} />
         </div>
         <ObservationMetricChart key={metric} title={t('evaluation.versionAnalysis.detailChartTitle')} points={points}
           ceiling={metric === 'taskCompletionScoreAvg' ? 100 : undefined}
-          series={[{ key: metric, label: t('evaluation.versionAnalysis.detailChartTitle'), color: 'primary' }]}
-          format={value => formatMetric(value, suffix, localeTag)} onPointSelect={point => {
-            const target = traces[point.at]?.traceId;
-            if (target) window.open(traceHref(target), '_blank', 'noopener,noreferrer');
+          series={[{ key: metric, label: t(metricLabel), color: chartColors[metric] }]}
+          format={value => formatChartMetric(value, metric, localeTag, true)}
+          pointPresentation={{
+            plotHeight: 192,
+            markerColor: point => traces[point.at].traceStatus === 'running' ? 'error' : chartColors[metric],
+            renderDetails: point => <TracePointDetails trace={traces[point.at]} index={point.at} linked={!!markerLink(point)} />,
+            markerLink,
           }} />
       </section>
       {questions.length > 0 && <section className="overflow-hidden rounded-md border border-border bg-card">
@@ -215,7 +310,7 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
   const [question, setQuestion] = useState('');
   const [selected, setSelected] = useState('');
   const [view, setView] = useState<'compare' | 'detail'>('compare');
-  const [metric, setMetric] = useState<Metric>('taskCompletionScoreAvg');
+  const [metric, setMetric] = useState<Metric>('avgTokens');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>();
   const exportRequest = useRef<AbortController | null>(null);
@@ -223,6 +318,9 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
 
   const readOptions = useCallback((signal: AbortSignal) => traceApi.filterOptions(projectId, signal), [projectId]);
   const options = useInsightRead(readOptions)?.data;
+  const readTags = useCallback((signal: AbortSignal) => tagApi.tags(projectId, signal), [projectId]);
+  const tags = useInsightRead(readTags)?.data;
+  const colors = new Map(tags?.filter(tag => tag.kind === 'version').map(tag => [tag.id, tag.color]));
   const windowEntry = windows.find(([key]) => key === windowKey) ?? windows[2];
   const baseFilters: VersionFilters = useMemo(() => {
     const now = Date.now();
@@ -239,17 +337,16 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
   const result = question ? filtered : base;
   const data = result?.data;
   const versions = data?.versions ?? [];
-  const version = versions.find(item => item.tag.id === selected) ?? versions[0];
+  const version = versions.find(item => item.tag.id === selected) ?? versions.find(item => item.traceCount > 0) ?? versions[0];
   const tagId = version?.tag.id ?? '';
+  if (data && tagId !== selected) setSelected(tagId);
   const questions = base?.data?.questions ?? [];
-  const [, , metricLabel, metricUnit] = metrics.find(([key]) => key === metric) ?? metrics[0];
+  const [, , metricLabel] = metrics.find(([key]) => key === metric) ?? metrics[0];
   const points = versions.map((item, index) => ({ at: index, label: item.tag.name, values: { [metric]: item[metric] } }));
 
   function changeScope(change: () => void) {
     exportRequest.current?.abort();
     setExportError(undefined);
-    setQuestion('');
-    setSelected('');
     change();
   }
 
@@ -260,7 +357,6 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
 
   function chooseQuestion(value: string) {
     setQuestion(value);
-    setSelected('');
     reportClientUsage('version-analysis', 'version.compare');
   }
 
@@ -270,12 +366,21 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
     setExporting(true);
     setExportError(undefined);
     try {
-      const selectedVersionDetails = tagId ? await api.versionTraces(projectId, tagId, filters, controller.signal) : null;
+      const selectedVersionDetails = tagId ? await api.versionTraces(projectId, tagId, baseFilters, controller.signal) : null;
       if (controller.signal.aborted) return;
       const exportedAt = new Date().toISOString();
       const report = {
-        exportedAt, filters, metric, versions: data.versions, questions: data.questions,
-        selectedVersion: tagId || null, selectedVersionDetails,
+        exportedAt,
+        filters: {
+          ...baseFilters,
+          agent: selectedAgent || 'all',
+          framework: selectedFramework || 'all',
+          window: windowKey,
+          questionKey: question || 'all',
+          metric: exportMetric[metric],
+        },
+        versions, questions: data.questions,
+        selectedVersion: version ?? null, selectedVersionDetails,
       };
       downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
         'version-analysis-' + exportedAt.replace(/[:.]/g, '-') + '.json');
@@ -349,26 +454,44 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
             {data && <>
               <section className="rounded-md border border-border bg-card p-4">
                 <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                  <h2 className="text-sm font-semibold">{t(question ? 'evaluation.versionAnalysis.trendSingle' : 'evaluation.versionAnalysis.trendAll')}</h2>
+                  <div>
+                    <h2 className="text-sm font-semibold">{t(question ? 'evaluation.versionAnalysis.trendSingle' : 'evaluation.versionAnalysis.trendAll')}</h2>
+                    <p className="mt-1 text-xs text-foreground-muted">
+                      {t('evaluation.versionAnalysis.traces')} · {versions.reduce((count, item) => count + item.traceCount, 0).toLocaleString(localeTag)}
+                    </p>
+                  </div>
                   <MetricSelector value={metric} onChange={setMetric} />
                 </div>
                 <ObservationMetricChart key={metric} title={t(metricLabel)} points={points}
                   ceiling={metric === 'taskCompletionScoreAvg' ? 100 : undefined}
-                  series={[{ key: metric, label: t(metricLabel), color: 'primary' }]}
-                  format={value => formatMetric(value, metricUnit, localeTag)}
+                  series={[{ key: metric, label: t(metricLabel), color: chartColors[metric] }]}
+                  format={value => formatChartMetric(value, metric, localeTag, true)}
+                  pointPresentation={{
+                    plotHeight: 288,
+                    markerColor: () => chartColors[metric],
+                    renderDetails: point => <div className={chartDetailsClass}>
+                      <div className="font-semibold">{point.label}</div>
+                      <div className="mt-1 tabular-nums text-foreground-muted">
+                        {t(metricLabel)} {formatChartMetric(point.values[metric], metric, localeTag)}
+                      </div>
+                    </div>,
+                  }}
                   onPointSelect={point => {
                     const id = versions[point.at]?.tag.id;
                     if (id) openVersion(id);
                   }} />
               </section>
               <section className="overflow-hidden rounded-md border border-border bg-card">
-                <h2 className="border-b border-border px-4 py-3 text-sm font-semibold">{t(question
-                  ? 'evaluation.versionAnalysis.comparisonTableSingle' : 'evaluation.versionAnalysis.comparisonTableAll')}</h2>
-                <VersionTable data={data} select={openVersion} />
+                <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+                  <h2 className="text-sm font-semibold">{t(question
+                    ? 'evaluation.versionAnalysis.comparisonTableSingle' : 'evaluation.versionAnalysis.comparisonTableAll')}</h2>
+                  <span className="text-xs text-foreground-muted">{t('evaluation.versionAnalysis.compareTableSort')}</span>
+                </header>
+                <VersionTable versions={versions} selected={tagId} select={setSelected} colors={colors} />
               </section>
             </>}
           </div>
-        </div> : data ? <TraceDetails projectId={projectId} tagId={tagId} filters={filters} version={version} options={versions}
+        </div> : data ? <TraceDetails projectId={projectId} tagId={tagId} filters={baseFilters} version={version} options={versions}
           select={setSelected} metric={metric} setMetric={setMetric} questions={questions} />
           : <InsightReadState state={result} loading={t('evaluation.versionAnalysis.comparingVersions')} />}
       </div>}

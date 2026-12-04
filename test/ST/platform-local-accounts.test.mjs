@@ -417,7 +417,10 @@ test('local accounts and evaluation configuration persist across platform instan
     const span = (traceId, number, name) => ({
       traceId, spanId: number.toString(16).repeat(16), name,
       startTimeUnixNano: String(start), endTimeUnixNano: String(start + 100_000_000n),
-      attributes: [{ key: 'agent_insight.framework', value: { stringValue: 'account-isolation' } }],
+      attributes: [
+        { key: 'agent_insight.framework', value: { stringValue: 'account-isolation' } },
+        { key: 'gen_ai.conversation.id', value: { stringValue: 'shared-isolation-task' } },
+      ],
     });
     const memberData = { resourceSpans: [{ scopeSpans: [{ spans: [
       span(first, 1, 'isolation-first-trace'), span(mixed, 2, 'isolation-first-mixed-span'),
@@ -442,6 +445,14 @@ test('local accounts and evaluation configuration persist across platform instan
     const [firstReceipt, secondReceipt] = await Promise.all([
       checkIndexed(0, user, memberData), checkIndexed(1, other, otherData),
     ]);
+    const rasEvents = base + '/ingest/ras-events';
+    for (const [testAccount, name] of [[user, 'first'], [other, 'second']]) {
+      const ras = await request(0, rasEvents, { method: 'POST', bearer: parseCookie(testAccount),
+        body: { type: 'anomaly', taskId: 'shared-isolation-task', deliveryId: 'fault-' + name,
+          anomalyKind: 'repeat_tool_call', summary: name + " account's tool evidence",
+          payload: { trace_anchor: { span_id: (name === 'first' ? '2' : '4').repeat(16) } } } });
+      assert.equal(ras.status, 200, JSON.stringify(ras.body));
+    }
     const cases = [
       [user, [first, mixed], ['isolation-first-mixed-span']],
       [other, [second, mixed], ['isolation-second-mixed-span']],
@@ -450,6 +461,10 @@ test('local accounts and evaluation configuration persist across platform instan
     for (const [index, data] of cases.entries()) {
       const [cookie, allowedTraces, mixedSpanNames] = data;
       const host = index % 2;
+      const reliability = await request(1 - host, base + '/executions/' + mixed + '/reliability', { cookie });
+      assert.equal(reliability.status, 200, JSON.stringify(reliability.body));
+      assert.deepEqual(reliability.body.markers.map(marker => marker.anchor.spanId).sort(),
+        index === 2 ? ['2'.repeat(16), '4'.repeat(16)] : [(index === 0 ? '2' : '4').repeat(16)]);
       const listed = await request(host, base + '/traces', { cookie });
       assert.equal(listed.status, 200, JSON.stringify(listed.body));
       assert.deepEqual(listed.body.items.map(item => item.traceId).filter(id => [first, second, mixed].includes(id)), allowedTraces);

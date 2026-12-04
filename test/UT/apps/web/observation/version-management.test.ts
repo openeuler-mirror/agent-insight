@@ -18,6 +18,15 @@ test('lists tags in the project and edits by encoded id without spoofing a usern
   assert.deepEqual(JSON.parse(String(calls[1][1]?.body)), draft);
 });
 
+test('reads the confirmed tag and its recorded binding count after a save', async () => {
+  const draft = { name: 'release-2', description: '', kind: 'version' as const, color: '#6366f1' };
+  const updated = { ...draft, id: 'release-id', description: null, usageCount: 3 };
+  const api = createVersionManagementApi(async () => Response.json(updated));
+
+  assert.deepEqual(await api.saveDetails('default', draft, updated.id), updated);
+  await assert.rejects(api.saveDetails('default', draft, 'another-tag'), /WEB_API_RESPONSE_ERROR/);
+});
+
 test('resolves a version for the legacy evaluation detail deep link', async () => {
   const version = await readEvaluationVersion('team', 'ref#1', undefined, async input => {
     assert.equal(input, '/v1/projects/team/evaluation/evaluations/ref%231');

@@ -1,8 +1,19 @@
 import { deepEqual, equal, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDatasetCases } from '../../../../../apps/web/src/lib/dataset-presentation';
+import { parseDatasetCases, readConversationPreview } from '../../../../../apps/web/src/lib/dataset-presentation';
 import { readRequiredTools } from '../../../../../apps/web/src/lib/dataset-tool-expectations';
 import { readCatalogForm, serializeCatalogForm } from '../../../../../apps/web/src/lib/tool-catalog-form';
+
+test('previews archived turns with stable fallback IDs and retains historical rules', () => {
+  const expectation = { outputMatch: 'exact', requiredTools: [{ name: 'lookup', arguments: { id: 3 } }], blocking: false };
+  deepEqual(readConversationPreview([{ input: 'Read order', expectedOutput: 'Ready', expectation }, { id: 'finish', input: 'Confirm' }]), [
+    { id: 'turn-1', input: 'Read order', expectedOutput: 'Ready', expectation },
+    { id: 'finish', input: 'Confirm', expectedOutput: '', expectation: {} },
+  ]);
+  equal(readConversationPreview([{ input: '   ' }]), undefined);
+  equal(readConversationPreview([{ input: 'Start' }, { id: 'turn-1', input: 'Duplicate' }]), undefined);
+  equal(readConversationPreview([{ input: 'Start', expectation: 'invalid' }]), undefined);
+});
 
 test('dataset imports accept the old CSV reference output and preserve quoted text and trajectories', () => {
   const csv = 'input,reference_output,trajectory\r\n"Check, please","Answer ""yes""","Step 1"\r\n"multiline\ninput",ok,';

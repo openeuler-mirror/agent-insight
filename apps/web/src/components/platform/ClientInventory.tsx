@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createPlatformClientsApi, type DeviceStatus } from '@/lib/api/platform-clients';
 
 import { ClientRasConfiguration } from './ClientRasConfiguration';
@@ -37,10 +37,10 @@ export function ClientInventory() {
   const selected = data?.items.find(item => item.id === selectedId) ?? data?.items[0];
   const labels = statusLabels(t);
 
-  return <div className="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-    <aside className="space-y-3 rounded-xl border border-border bg-card p-3">
+  return <div className="grid items-start gap-4 lg:h-[calc(100dvh-120px)] lg:min-h-[35rem] lg:grid-cols-[280px_minmax(0,1fr)] lg:items-stretch">
+    <aside className="flex min-h-0 flex-col gap-3 rounded-xl border border-border bg-card p-3">
       <h2 className="text-sm font-semibold">{t('platform.clientInventory.selectClient')}</h2>
-      <form className="space-y-2" onSubmit={event => {
+      <form className="shrink-0 space-y-2" onSubmit={event => {
         event.preventDefault();
         setQuery({ ...query, keyword: keyword.trim(), page: 1 });
       }}>
@@ -73,7 +73,7 @@ export function ClientInventory() {
         <p>{t('platform.clientInventory.installResident')}</p>
         <Link href="/accessconfig/install" className="text-primary underline">{t('nav.accessInstall')}</Link>
       </div>}
-      {data && <ul className="max-h-[55dvh] space-y-1.5 overflow-auto">
+      {data && <ul className="min-h-0 max-h-[55dvh] space-y-1.5 overflow-auto lg:max-h-none lg:flex-1">
         {data.items.map(device => <li key={device.id}>
           <button type="button" onClick={() => { setSelectedId(device.id); setClosedDeviceId(undefined); }} aria-pressed={device.id === selected?.id}
             className="block w-full rounded-lg border border-border px-3 py-2 text-left hover:bg-background-secondary aria-pressed:border-primary aria-pressed:bg-primary-subtle">
@@ -81,11 +81,13 @@ export function ClientInventory() {
               <span className={`size-2 shrink-0 rounded-full ${device.status === 'online' ? 'bg-success' : device.status === 'unbound' ? 'bg-warning' : 'bg-foreground-muted'}`} />
               <span className="truncate" title={device.name}>{device.name || device.hostname || device.id}</span>
             </span>
-            <span className="mt-1 block truncate text-xs text-foreground-muted">{device.hostname ?? '—'} · {labels[device.status]}</span>
+            <span className="mt-1 block truncate text-xs text-foreground-muted">
+              {device.hostname ?? '—'} · {t('platform.clientInventory.reportedPlatformCount', { count: device.platforms.length })} · {labels[device.status]}
+            </span>
           </button>
         </li>)}
       </ul>}
-      {data && (data.total > data.pageSize || data.page > 1) && <div className="flex flex-wrap items-center gap-2 text-xs">
+      {data && (data.total > data.pageSize || data.page > 1) && <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
         <Button type="button" size="sm" variant="outline" disabled={data.page <= 1}
           onClick={() => setQuery({ ...query, page: data.page - 1 })}>{t('dashboard.table.previous')}</Button>
         <span>{t('platform.clientInventory.pagination', { page: data.page, total: data.total })}</span>
@@ -93,9 +95,9 @@ export function ClientInventory() {
           onClick={() => setQuery({ ...query, page: data.page + 1 })}>{t('dashboard.table.next')}</Button>
       </div>}
     </aside>
-    <section className="min-h-96 min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+    <section className="flex min-h-96 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:min-h-0">
       {!selected ? <p className="p-6 text-sm text-foreground-muted">{t('platform.clientInventory.selectClient')}</p> : <>
-        <header className="space-y-2 border-b border-border p-4">
+        <header className="shrink-0 space-y-2 border-b border-border p-4">
           <h2 className="break-words text-lg font-semibold">{selected.name} · {selected.hostname || '—'}</h2>
           <p className="break-all text-xs text-foreground-muted">
             {selected.id} · {labels[selected.status]} · {t('platform.clientInventory.lastSeen')}{' '}
@@ -115,11 +117,11 @@ export function ClientInventory() {
             {t('platform.clientRasConfiguration.legacyNoCredential')}
           </p>}
         </header>
-        {!selected.legacy && selected.status !== 'unbound' && <div className="p-4">
-          {closedDeviceId === selected.id ? <Button type="button" size="sm" variant="outline" onClick={() => setClosedDeviceId(undefined)}>
+        {!selected.legacy && selected.status !== 'unbound' && (closedDeviceId === selected.id ? <div className="p-4">
+          <Button type="button" size="sm" variant="outline" onClick={() => setClosedDeviceId(undefined)}>
             {t('platform.clientInventory.rasConfiguration')}
-          </Button> : <ClientRasConfiguration key={selected.id} device={selected} close={() => setClosedDeviceId(selected.id)} />}
-        </div>}
+          </Button>
+        </div> : <ClientRasConfiguration key={selected.id} device={selected} close={() => setClosedDeviceId(selected.id)} />)}
       </>}
     </section>
   </div>;

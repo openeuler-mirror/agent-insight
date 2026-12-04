@@ -318,6 +318,8 @@ test('experiment execution and scores are reproducible across two platform insta
   const trajectoryPrompts = [];
   let rejectNextPairedTrajectory = false;
   let heldTrajectoryRequest;
+  let partialTrajectoryAttempts = 0;
+  let heldTrajectoryRetry;
   const trajectoryProvider = createHttpServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -333,11 +335,16 @@ test('experiment execution and scores are reproducible across two platform insta
       heldTrajectoryRequest = res;
       return;
     }
+    if (evidence.caseInput === 'Recover partial outcome' && ++partialTrajectoryAttempts === 2) {
+      heldTrajectoryRetry = res;
+      return;
+    }
     const rejectPaired = evidence.referenceTrajectory && rejectNextPairedTrajectory;
     if (rejectPaired) rejectNextPairedTrajectory = false;
     const value = prompt.includes('Published rubric fixture v2') ? { score: 0, reason: 'Recorded custom rubric result' }
       : evidence.caseInput === 'Malformed fixture' || rejectPaired
       ? { invalid: true }
+      : evidence.caseInput === 'Recover partial outcome' ? { resultEvaluationScore: 0, reasonText: 'Result score only' }
       : { dimensionScores: { completeness: evidence.referenceTrajectory ? 0.8 : null, toolChoice: 0.6, redundancy: 0.5 },
         resultEvaluationScore: 0, reasonText: 'Recorded fixture result', deviationSteps: [], rootCauseStep: null };
     res.setHeader('Content-Type', 'application/json');
@@ -668,12 +675,31 @@ test('experiment execution and scores are reproducible across two platform insta
     const resultsPath = path + '/eval-results?runId=' + created.experimentId;
     const [failed] = await terminal(b, resultsPath, 1);
     assert.equal(failed.status, 'failed');
+    const failedCasePath = experiment + '?caseId=' + encodeURIComponent(failed.caseId);
+    const failedCase = (await ok(a, failedCasePath, 200)).cases[0];
+    assert.equal(failedCase.state, 'failed');
+    assert.ok(failed.diagnostic.errorId);
+    assert.deepEqual(failedCase.failure, {
+      code: failed.diagnostic.errorCode, message: failed.diagnostic.userMessage, errorId: failed.diagnostic.errorId,
+    });
+    assert.deepEqual((await ok(b, failedCasePath, 200)).cases[0], failedCase);
     const retry = { method: 'POST', key: 'native-trajectory-case-retry' };
     const retryPath = experiment + '/cases/' + failed.caseId + '/retry';
     assert.deepEqual(await ok(b, retryPath, 202, retry), await ok(a, retryPath, 202, retry));
     const [evaluated] = await terminal(a, resultsPath, 1);
     assert.equal(evaluated.trajectoryScore, 0.67);
     assert.equal(evaluated.resultEvaluationScore, 0);
+    assert.equal(evaluated.executionId, selected.traceId);
+    const byExecution = path + '/eval-results?' + new URLSearchParams({ executionId: selected.traceId, limit: '1' });
+    assert.deepEqual((await ok(b, byExecution, 200)).results, [evaluated]);
+    const notEvaluated = path + '/eval-results?' + new URLSearchParams({ executionId: malformed.traceId, limit: '1' });
+    assert.deepEqual((await ok(b, notEvaluated, 200)).results, []);
+    const trajectoryPage = await ok(b, experiment + '?page=99&limit=1&focusCaseId=' + evaluated.caseId, 200);
+    assert.equal(trajectoryPage.caseTotal, 1);
+    assert.equal(trajectoryPage.casePage, 1);
+    assert.equal(trajectoryPage.cases[0].id, evaluated.caseId);
+    assert.ok(trajectoryPage.results.every(row => row.caseId === evaluated.caseId));
+    assert.equal((await ok(a, failedCasePath, 200)).cases[0].failure, undefined);
     assert.ok(trajectoryPrompts.some(prompt => prompt.includes('Read fulfillment record') && prompt.includes('Check the stated delivery status')));
     const report = await ok(b, experiment + '/report', 200);
     assert.equal(report.experiment.plan.evidence[0].revision, selected.revision);
@@ -682,6 +708,71 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(snap.cases[0].expectedOutput, 'Shipped');
     const blocked = await ok(b, retryPath, 409, { ...retry, key: retry.key + '-again' });
     assert.equal(blocked.code, 'TRAJECTORY_RETRY_NOT_ALLOWED');
+
+    const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+    await store.connect();
+    try {
+      const stored = await store.query('SELECT result_json FROM evaluation_trajectory_jobs WHERE result_id = $1', [evaluated.id]);
+      const historical = JSON.parse(stored.rows[0].result_json);
+      delete historical.executionId;
+      await store.query('UPDATE evaluation_trajectory_jobs SET execution_id = NULL, result_json = $2 WHERE result_id = $1',
+        [evaluated.id, JSON.stringify(historical)]);
+    } finally {
+      await store.end();
+    }
+    const [historical] = (await ok(b, byExecution, 200)).results;
+    assert.equal(historical?.id, evaluated.id);
+    assert.equal(historical.executionId, undefined);
+    await ok(b, path + '/eval-traces', 202, { method: 'POST', key: 'append-historical-trajectory', body: {
+      experimentId: created.experimentId, taskTitle: 'Recorded dataset experiment', evaluators, input: { mode: 'pairs',
+        dataset: { id: reference.id, revision: reference.revision, digest: reference.digest },
+        pairs: [{ caseId: 'order-reference', taskId: selected.traceId }] },
+    } });
+    assert.deepEqual((await ok(a, resultsPath, 200)).results, [historical]);
+
+    const partialTrace = await importTrace('Recover partial outcome', 'partial');
+    const partialBatch = await ok(a, path + '/eval-traces', 202, { method: 'POST', key: 'partial-trajectory', body: {
+      taskTitle: 'Partial trajectory results', evaluators, input: { mode: 'traces', taskIds: [partialTrace.traceId] },
+    } });
+    const partialExperiment = path + '/' + partialBatch.experimentId;
+    const partialResults = path + '/eval-results?runId=' + partialBatch.experimentId;
+    const [partial] = await terminal(b, partialResults, 1);
+    assert.equal(partial.status, 'done');
+    assert.equal(partial.resultEvaluationScore, 0);
+    assert.equal(partial.trajectoryScore, undefined);
+    assert.equal(partial.diagnostic.errorCode, 'TRAJECTORY_INVALID_JUDGE_RESULT');
+    const partialReport = await ok(b, partialExperiment + '/report', 200);
+    assert.equal(partialReport.results.find(row => row.evaluator.key === evaluators[1]).score, 0);
+    assert.equal(partialReport.results.find(row => row.evaluator.key === evaluators[0]).status, 'unscored');
+
+    const partialRetryRoute = partialExperiment + '/cases/' + partial.caseId + '/retry';
+    const partialRetry = { method: 'POST', key: 'same-partial-retry' };
+    const [retryReceipt, retryReplay] = await Promise.all([
+      ok(a, partialRetryRoute, 202, partialRetry), ok(b, partialRetryRoute, 202, partialRetry),
+    ]);
+    assert.deepEqual(retryReceipt, retryReplay);
+    assert.equal(retryReceipt.id, partial.id);
+    for (let attempt = 0; !heldTrajectoryRetry && attempt < 60; attempt++) await delay(100);
+    assert.ok(heldTrajectoryRetry);
+    const [retrying] = (await ok(b, partialResults, 200)).results;
+    assert.equal(retrying.status, 'running');
+    assert.equal(retrying.resultEvaluationScore, undefined);
+    assert.equal(retrying.diagnostic, undefined);
+    assert.equal((await ok(b, partialRetryRoute, 409, { ...partialRetry, key: 'another-partial-retry' })).code,
+      'TRAJECTORY_RETRY_NOT_ALLOWED');
+    heldTrajectoryRetry.setHeader('Content-Type', 'application/json');
+    heldTrajectoryRetry.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      dimensionScores: { completeness: null, toolChoice: .6, redundancy: .5 }, resultEvaluationScore: 0,
+      reasonText: 'Both builtins returned a valid score', deviationSteps: [], rootCauseStep: null,
+    }) } }] }));
+    const [recovered] = await terminal(b, partialResults, 1);
+    assert.equal(recovered.caseId, partial.caseId);
+    assert.equal(recovered.traceId, partialTrace.traceId);
+    assert.equal(recovered.resultEvaluationScore, 0);
+    assert.equal(recovered.trajectoryScore, .564);
+    assert.equal(recovered.diagnostic, undefined);
+    assert.equal(partialTrajectoryAttempts, 2);
+    assert.equal((await ok(a, partialRetryRoute, 409, { ...partialRetry, key: 'already-recovered' })).code, 'TRAJECTORY_RETRY_NOT_ALLOWED');
 
     const catalogueUrl = base + '/evaluation/user-evaluators';
     const catalogue = await ok(a, catalogueUrl, 200);
@@ -870,6 +961,30 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal((await complete(override.id)).results[0].score, 0);
     assert.equal((await ok(a, path + '/' + override.id, 200)).cases[0].expectedOutput, 'Experiment-only answer');
     assert.equal((await ok(a, datasetPath + '/' + dataset.id + '?revision=1', 200)).cases[0].expectedOutput, 'Shipped');
+
+    const manyCases = Array.from({ length: 22 }, (_, index) => ({
+      ...draft.plan.evidence[0], caseId: 'page-case-' + (index + 1), referenceOutput: 'Shipped',
+    }));
+    const pagedExperiment = await ok(a, path, 201, { method: 'POST', key: 'numbered-experiment-cases', body: {
+      name: 'Numbered experiment cases', plan: { mode: 'score_only', evidence: manyCases, evaluators: assets.evaluators },
+    } });
+    const pagedPath = path + '/' + pagedExperiment.id;
+    const page2 = await ok(b, pagedPath + '?page=2&limit=10', 200);
+    assert.equal(page2.caseTotal, 22);
+    assert.equal(page2.casePage, 2);
+    assert.deepEqual(page2.cases.map(row => row.id), manyCases.slice(10, 20).map(row => row.caseId));
+    const focused = await ok(a, pagedPath + '?page=1&limit=10&focusCaseId=page-case-21', 200);
+    assert.equal(focused.casePage, 3);
+    assert.deepEqual(focused.cases.map(row => row.id), ['page-case-21', 'page-case-22']);
+    assert.deepEqual((await ok(b, pagedPath + '?cursor=page-case-20&limit=10', 200)).cases, focused.cases);
+    assert.deepEqual(await ok(a, pagedPath + '?page=99&limit=10', 200), focused);
+    await ok(a, pagedPath + '?page=0&limit=10', 400);
+    await ok(a, pagedPath + '?page=2&cursor=page-case-20&limit=10', 400);
+    await ok(a, pagedPath + '/cases/page-case-22', 200, { method: 'DELETE' });
+    await ok(b, pagedPath + '/cases/page-case-21', 200, { method: 'DELETE' });
+    const shrunken = await ok(a, pagedPath + '?page=3&limit=10&focusCaseId=page-case-21', 200);
+    assert.equal(shrunken.casePage, 2);
+    assert.equal(shrunken.caseTotal, 20);
 
     const catalog = await ok(b, datasetPath, 201, { method: 'POST', key: 'dataset-catalog-source', body: {
       name: 'Tool and Skill catalog', fields: [
@@ -1568,14 +1683,33 @@ test('experiment execution and scores are reproducible across two platform insta
     const watched = await ingest(1, 'Delayed', 'Where is order A-1024?', 'fe'.repeat(16));
     const next = await scored(2);
     assert.equal(next.results.find(row => row.traceId === watched.traceId).score, 0);
+    const watchedCaseId = next.results.find(row => row.traceId === watched.traceId).caseId;
+    assert.notEqual(watchedCaseId, 'order');
+    const [watchedCase] = (await ok(a, target + '?caseId=' + watchedCaseId, 200)).cases;
+    assert.equal(watchedCase.datasetCaseId, 'order');
+    assert.equal(next.experiment.plan.evidence.find(row => row.caseId === watchedCaseId).spanId, watched.spanId);
     assert.ok(!next.results.some(row => [differentVersion.traceId, unmatched.traceId].includes(row.traceId)));
+    const watchedPage = await ok(b, target + '?page=1&limit=1&focusCaseId=' + watchedCaseId, 200);
+    assert.equal(watchedPage.casePage, 2);
+    assert.equal(watchedPage.caseTotal, 2);
+    assert.deepEqual(watchedPage.cases, [watchedCase]);
+    assert.deepEqual(watchedPage.results.map(row => row.caseId), [watchedCaseId]);
     assert.equal((await ok(a, target, 200)).watchMode, true);
     assert.deepEqual(await ok(b, target, 200, { method: 'PATCH', body: { watchMode: false } }), { watchMode: false });
-    await ingest(1, 'Shipped');
+    const manuallyAdded = await ingest(1, 'Shipped');
     await delay(3400);
     assert.equal((await ok(a, target + '/report', 200)).results.length, 2);
     assert.equal((await ok(b, target, 200)).watchMode, false);
     assert.equal((await request(a, target, { authorized: false }))[0], 401);
+    await ok(a, target + '/cases', 201, { method: 'POST', key: 'workbench-reference-override', body: {
+      cases: [{ ...manuallyAdded, caseId: 'order', referenceOutput: 'Experiment-only reference' }],
+    } });
+    const appended = (await scored(3)).results.find(row => row.traceId === manuallyAdded.traceId);
+    assert.equal(appended.score, 0);
+    const [appendedCase] = (await ok(b, target + '?caseId=' + appended.caseId, 200)).cases;
+    assert.equal(appendedCase.datasetCaseId, 'order');
+    assert.equal(appendedCase.expectedOutput, 'Experiment-only reference');
+    assert.equal((await ok(a, datasetPath + '/' + dataset.id + '?revision=1', 200)).cases[0].expectedOutput, 'Shipped');
 
     if (runtime) {
       const comparisonContent = skillContent.replace('Use the current order record.', 'Use the revised order record.');

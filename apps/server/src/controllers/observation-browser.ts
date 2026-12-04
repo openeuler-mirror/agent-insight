@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { observationError, observationQueryInvalid } from '../../../../packages/core/observation/observation-errors';
 import { parseObservedExecutionQuery, readDate, readOption } from '../http/observation-query';
-import type { ExecutionPatch, ExecutionSelector, ObservationBrowserService } from '../../../../packages/core/observation/observation-browser-service';
+import { traceFacetColumns, type ExecutionPatch, type ExecutionSelector, type ObservationBrowserService } from '../../../../packages/core/observation/observation-browser-service';
 import type { ObservationValue } from '../../../../packages/core/observation/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
@@ -51,7 +51,12 @@ export function createObservationBrowserController(service: ObservationBrowserSe
       case 'observation-data': {
         const query = parseObservedExecutionQuery(q);
         const summary = readOption(q.get('summary'), ['statistics']);
-        if (summary === 'statistics') {
+        const facet = readOption(q.get('facet'), ['values']);
+        if (facet) {
+          const column = readOption(q.get('column'), traceFacetColumns);
+          if (!column || summary) throw observationQueryInvalid();
+          json(res, 200, { values: await service.listTraceFacetValues(context, query, column) });
+        } else if (summary === 'statistics') {
           const withOptions = readOption(q.get('includeFilterOptions'), ['true', 'false']) === 'true';
           const result = await service.getTraceListStatistics(context, query, withOptions);
           const { filterOptions } = result;

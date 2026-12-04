@@ -61,6 +61,30 @@ test('OpenCode retains errors reported by the native task on its tool and child 
   assert.equal(child?.attributes['otel.status_code'], 'ERROR');
 });
 
+test('OpenCode keeps recorded reasoning and finish separate from the visible model answer', () => {
+  const [user, model, child] = run.interactions;
+  const details = {
+    ...model,
+    finish: 'stop',
+    parts: [
+      { id: 'prt_reason', type: 'reasoning', text: 'Recorded analysis', time: { start: start + 1, end: start + 3 } },
+      { id: 'prt_text', type: 'text', text: 'Checking' },
+      ...(model.parts ?? []).map(part => ({ ...part, id: 'prt_tool' })),
+    ],
+  };
+  const spans = parseOtlp(encodeOpenCodeRun({ ...run, interactions: [user, details, child] }));
+  const call = spans.find(span => span.attributes['gen_ai.request.model'] === 'test-model');
+  assert.equal(call?.attributes.output, 'Checking');
+  assert.equal(call?.attributes.reasoning, 'Recorded analysis');
+  assert.equal(call?.attributes['agent_insight.reasoning_duration_ms'], '2');
+  assert.equal(call?.attributes['gen_ai.response.finish_reason'], 'stop');
+  assert.equal(call?.attributes['gen_ai.message.id'], 'msg_main');
+  assert.deepEqual(JSON.parse(String(call?.attributes['agent_insight.message.part_ids'])), ['prt_reason', 'prt_text']);
+  const tool = spans.find(span => span.attributes['gen_ai.tool.call.id'] === 'call_1');
+  assert.equal(tool?.attributes['gen_ai.message.id'], 'msg_main');
+  assert.equal(tool?.attributes['agent_insight.message.part_id'], 'prt_tool');
+});
+
 test('an interrupted run without a model response still has a terminal root', () => {
   const spans = parseOtlp(encodeOpenCodeRun({ ...run, interactions: run.interactions.slice(0, 1),
     endedAt: start + 100, status: 'interrupted' }));

@@ -1,62 +1,210 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
-import { WandSparkles } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, CheckCircle2, ChevronDown, FileText, LockKeyhole, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import type { DiagnosisRun, DiagnosisSkillBaseline } from '@/lib/api/diagnosis';
-import { createOptimizationClient, type SkillVersionFiles } from '@/lib/api/optimization';
-import { errorMessage } from '@/lib/api/observation';
+import { createCandidateRequestKey, createOptimizationClient, type SkillVersionFiles } from '@/lib/api/optimization';
+import { errorMessage } from '@/lib/errors/api-request';
 
 const api = createOptimizationClient();
+const skillVersionKey = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version]);
 const baselineKey = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version, skill.digest]);
+const findingLimit = 30;
+type Finding = NonNullable<DiagnosisRun['findings']>[number] & { index: number };
+type BaselineCheck = { scope: string } & (
+  | { status: 'verified'; snapshot: SkillVersionFiles }
+  | { status: 'mismatch' | 'missing-files' }
+  | { status: 'unavailable'; message: string }
+);
+
+function recordedBaselines(run: DiagnosisRun) {
+  const recorded = [
+    ...(run.skills ?? []),
+    ...(run.findings?.flatMap(finding => finding.skill ? [finding.skill] : []) ?? []),
+  ];
+  const versionsWithDigest = new Set(recorded.filter(skill => skill.digest).map(skillVersionKey));
+  return [...new Map(recorded.filter(skill => skill.digest || !versionsWithDigest.has(skillVersionKey(skill)))
+    .map(skill => [baselineKey(skill), skill] as const)).entries()];
+}
+
+function FindingMultiSelect({ findings, eligible, selected, disabled, onChange, emptyReason }: {
+  findings: Finding[];
+  eligible: ReadonlySet<number>;
+  selected: number[];
+  emptyReason?: string;
+  disabled: boolean;
+  onChange(values: number[]): void;
+}) {
+  const { t, localeTag } = useI18n();
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const popup = panel.current;
+    if (!open || !button || !popup) return;
+    function position(anchor: HTMLButtonElement, content: HTMLDivElement) {
+      const { clientWidth, clientHeight } = document.documentElement;
+      const { left, top, bottom, width } = anchor.getBoundingClientRect();
+      const edge = 8;
+      const gap = 6;
+      const below = Math.max(0, clientHeight - bottom - gap - edge);
+      const above = Math.max(0, top - gap - edge);
+      const opensAbove = content.scrollHeight > below && above > below;
+      const panelWidth = Math.min(width, clientWidth - edge * 2);
+      Object.assign(content.style, {
+        width: panelWidth + 'px',
+        left: Math.max(edge, Math.min(left, clientWidth - panelWidth - edge)) + 'px',
+        top: opensAbove ? 'auto' : Math.max(edge, bottom + gap) + 'px',
+        bottom: opensAbove ? Math.max(edge, clientHeight - top + gap) + 'px' : 'auto',
+        maxHeight: (opensAbove ? above : below) + 'px',
+      });
+    }
+    const reposition = () => position(button, popup);
+    reposition();
+    popup.focus({ preventScroll: true });
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
+  }, [open]);
+
+  const bulk = [...eligible].slice(0, findingLimit);
+  const clear = selected.length > 0 && selected.length === bulk.length;
+  const preview = findings.filter(finding => selected.includes(finding.index)).map(finding => finding.explanation)
+    .join(localeTag.startsWith('zh') ? '；' : '; ');
+  const key = 'diagnosis.runParity.';
+
+  return <div>
+    <div className="mb-2 flex items-center justify-between gap-3">
+      <p id={id + '-label'} className="text-xs font-medium">{t(key + 'diagnosticFindings')}</p>
+      <span className="text-xs text-foreground-muted">{t(key + 'usedInOptimization')}</span>
+    </div>
+    <button type="button" ref={trigger} popoverTarget={id} aria-haspopup="dialog" aria-expanded={open}
+      aria-controls={id} disabled={disabled || !findings.length} onClick={event => event.currentTarget.focus({ preventScroll: true })}
+      className="flex min-h-14 w-full items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-left outline-none transition-colors hover:border-primary focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60">
+      <span className="min-w-0 flex-1">
+        <span className="block text-xs font-medium">{selected.length
+          ? t(key + 'selectedFindings', { count: selected.length }) : t(key + 'selectFindings')}</span>
+        <span className="mt-1 block truncate text-xs text-foreground-muted">{preview || (findings.length
+          ? t(key + 'availableFindings', { count: eligible.size }) : emptyReason || t(key + 'noOptimizationFindings'))}</span>
+      </span>
+      <span className="rounded-full bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary">{selected.length}</span>
+      <ChevronDown className="size-4 shrink-0 text-foreground-muted" aria-hidden />
+    </button>
+    <div ref={panel} id={id} popover="auto" role="dialog" aria-labelledby={id + '-label'} tabIndex={-1}
+      onToggle={event => setOpen(event.newState === 'open')}
+      className="fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-md border border-card-border bg-card text-card-foreground shadow-sm outline-none">
+      <div className="flex items-center justify-between gap-3 border-b border-border bg-background-secondary px-3 py-2">
+        <span className="text-xs text-foreground-secondary">{t(key + 'chooseFindings')}</span>
+        <button type="button" disabled={disabled || !bulk.length} onClick={() => onChange(clear ? [] : bulk)}
+          className="shrink-0 text-xs font-medium text-primary disabled:opacity-50">
+          {clear ? t(key + 'clearFindings') : eligible.size > findingLimit
+            ? t(key + 'selectFirstFindings', { count: findingLimit }) : t(key + 'selectAllFindings')}
+        </button>
+      </div>
+      <fieldset disabled={disabled} className="max-h-80 overflow-y-auto overscroll-contain">
+        {findings.map(finding => {
+          const checked = selected.includes(finding.index);
+          const reason = !finding.skill?.digest ? t(key + 'findingHasNoBaseline')
+            : !eligible.has(finding.index) ? t(key + 'findingRequiresBaseline') : undefined;
+          return <label key={finding.index} className="flex items-start gap-2.5 border-b border-border px-3 py-3 last:border-b-0 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 hover:bg-background-secondary">
+            <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={checked}
+              disabled={!!reason || (!checked && selected.length >= findingLimit)}
+              onChange={event => onChange(event.target.checked ? [...selected, finding.index] : selected.filter(index => index !== finding.index))} />
+            <span className="min-w-0 flex-1">
+              <strong className="block break-words text-xs font-medium leading-5 text-foreground">{finding.explanation}</strong>
+              {reason && <small className="block text-[11px] text-foreground-muted">{reason}</small>}
+            </span>
+          </label>;
+        })}
+      </fieldset>
+      <div className="flex items-center justify-between border-t border-border bg-background-secondary px-3 py-2 text-xs text-foreground-muted">
+        <span>{t(key + 'findingCount', { count: selected.length, total: findings.length })}</span>
+        <span>{t(key + 'multipleFindings')}</span>
+      </div>
+    </div>
+  </div>;
+}
 
 export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: string; run: DiagnosisRun }) {
   const { t } = useI18n();
-  const findings = (run.findings ?? []).flatMap((finding, index) =>
-    finding.skill?.digest ? [{ index, skill: finding.skill, explanation: finding.explanation }] : []);
-  const skills = [...new Map(findings.map(finding => [baselineKey(finding.skill), finding.skill])).entries()];
-  const [chosen, setChosen] = useState(skills[0]?.[0] ?? '');
-  const [version, setVersion] = useState<SkillVersionFiles>();
-  const [selected, setSelected] = useState<number[]>([]);
+  const findings = (run.findings ?? []).map((finding, index) => ({ ...finding, index }));
+  const skills = recordedBaselines(run);
+  const [chosen, setChosen] = useState('');
+  const [baselineCheck, setBaselineCheck] = useState<BaselineCheck>();
+  const [selectedFindings, setSelected] = useState<number[]>([]);
   const [constraints, setConstraints] = useState('');
   const [failure, setFailure] = useState('');
-  const [mismatch, setMismatch] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [candidateId, setCandidateId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const replay = useRef<{ input: string; key: string } | null>(null);
-  const baseline = skills.find(([key]) => key === chosen)?.[1];
+  const chosenKey = skills.length === 1 ? skills[0][0] : chosen;
+  const baseline = skills.find(([key]) => key === chosenKey)?.[1];
   const baselineName = baseline?.name;
   const baselineVersion = baseline?.version;
   const baselineDigest = baseline?.digest;
+  const scope = JSON.stringify([projectId, chosenKey]);
+  const check = baselineCheck?.scope === scope ? baselineCheck : undefined;
+  const version = check?.status === 'verified' ? check.snapshot : undefined;
+  const eligible = new Set(findings.filter(({ skill }) => skill?.digest && baselineKey(skill) === chosenKey).map(finding => finding.index));
+  const selected = selectedFindings.filter(index => eligible.has(index));
+  const key = 'diagnosis.runParity.';
+  const reason = !baselineDigest ? t(key + 'baselineDigestMissing')
+    : check?.status === 'mismatch' ? t(key + 'baselineMismatch')
+    : check?.status === 'missing-files' ? t(key + 'baselineContentsUnavailable')
+    : check?.status === 'unavailable' ? check.message
+    : !version ? t(key + 'verifyingSnapshot')
+    : !eligible.size ? t(key + 'noFindingsForBaseline') : !selected.length ? t(key + 'selectFindings') : '';
   useEffect(() => () => operation.current?.abort(), []);
 
   useEffect(() => {
-    if (!baselineName || !baselineVersion || !baselineDigest) return;
+    if (!baselineName || baselineVersion === undefined || !baselineDigest) return;
     const controller = new AbortController();
     api.getVersion(projectId, baselineName, baselineVersion, controller.signal, true).then(result => {
       if (controller.signal.aborted) return;
-      if (result.skill.digest !== baselineDigest) setMismatch(true);
-      else setVersion(result);
+      if (result.name !== baselineName || result.version !== baselineVersion || result.skill?.digest !== baselineDigest ||
+        result.skill.revision !== String(baselineVersion)) {
+        setBaselineCheck({ scope, status: 'mismatch' });
+      } else if (!result.fileContents || typeof result.fileContents['SKILL.md'] !== 'string' ||
+        !Object.values(result.fileContents).every(text => typeof text === 'string')) {
+        setBaselineCheck({ scope, status: 'missing-files' });
+      } else setBaselineCheck({ scope, status: 'verified', snapshot: result });
     }, error => {
-      if (!controller.signal.aborted) setFailure(errorMessage(error));
+      if (!controller.signal.aborted) setBaselineCheck({ scope, status: 'unavailable', message: errorMessage(error) });
     });
     return () => controller.abort();
-  }, [projectId, baselineName, baselineVersion, baselineDigest]);
+  }, [projectId, baselineName, baselineVersion, baselineDigest, scope, retry]);
+
+  function selectBaseline(value: string) {
+    setChosen(value);
+    setBaselineCheck(undefined);
+    setSelected([]);
+    setConstraints('');
+    setCandidateId(undefined);
+    setFailure('');
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!version || !selected.length || operation.current || candidateId) return;
+    if (!version || reason || operation.current || candidateId) return;
     const selection = { findings: [...selected].sort((left, right) => left - right), constraints: constraints.trim() || undefined };
     const input = JSON.stringify([version.skill, selection]);
-    if (replay.current?.input !== input) replay.current = { input, key: crypto.randomUUID() };
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
     setFailure('');
     try {
+      if (replay.current?.input !== input) replay.current = { input, key: createCandidateRequestKey() };
       const result = await api.proposeCandidate(projectId, run.id, version.skill, replay.current.key, selection, controller.signal);
       if (!controller.signal.aborted) setCandidateId(result.id);
     } catch (error) {
@@ -67,57 +215,92 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
     }
   }
 
-  return <section className="overflow-hidden rounded-lg border border-border text-sm">
-    <h2 className="flex items-center gap-2 border-b border-border px-4 py-3 font-medium">
-      <WandSparkles className="size-4 text-primary" aria-hidden />{t('diagnosis.runParity.optimizationDraft')}
-    </h2>
-    {!skills.length ? <p className="p-4 text-foreground-muted">{t('diagnosis.runParity.noVerifiedSkillFindings')}</p> :
-      <form className="space-y-3 bg-background-secondary p-4" onSubmit={submit}>
-        <label className="block">
-          <span className="mb-1 block font-medium">{t('diagnosis.runParity.pickSkill')}</span>
-          <select className="w-full rounded-md border border-border bg-background p-2 sm:max-w-md"
-            value={chosen} disabled={busy} onChange={event => {
-              setChosen(event.target.value);
-              setVersion(undefined);
-              setSelected([]);
-              setMismatch(false);
-              setCandidateId(undefined);
-              setFailure('');
-            }}>
-            {skills.map(([key, skill]) => <option key={key} value={key}>{skill.name} · v{skill.version}</option>)}
-          </select>
-        </label>
-        {!version && !mismatch && !failure && <p role="status" className="text-foreground-muted">{t('optimization.skillOptimization.loadingVersion')}</p>}
-        {mismatch && <p role="alert" className="text-error">{t('diagnosis.runParity.baselineMismatch')}</p>}
-        {version?.fileContents && <details className="space-y-2 rounded-md border border-border bg-card p-2">
-          <summary className="cursor-pointer">{t('diagnosis.runParity.confirmedBaseline')}</summary>
-          {Object.entries(version.fileContents).map(([file, content]) => <details key={file} className="pl-2">
-            <summary className="cursor-pointer break-all">{file}</summary>
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all text-xs">{content}</pre>
-          </details>)}
+  return <section className="overflow-hidden rounded-lg border border-border bg-card text-sm">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <div>
+        <h2 className="flex items-center gap-2 font-medium">
+          <WandSparkles className="size-4 text-foreground-secondary" aria-hidden />{t(key + 'optimizationDraft')}
+        </h2>
+        <p className="mt-1 text-xs text-foreground-muted">{t(key + 'draftInstructions')}</p>
+      </div>
+      {version && <span className="inline-flex items-center gap-1.5 rounded-md bg-success-subtle px-2 py-1 text-xs text-success">
+        <CheckCircle2 className="size-3.5" aria-hidden />{t(key + 'baselineReady')}
+      </span>}
+    </header>
+    <form className="space-y-4 bg-background-secondary p-5" onSubmit={submit}>
+      {skills.length ? <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <p className="mb-2 text-xs text-foreground-secondary">{t(key + 'targetSkill')}</p>
+          {skills.length === 1 ? <p className="break-all rounded-md border border-border bg-background px-3 py-2.5">{baselineName}</p> :
+            <div className="relative">
+              <select aria-label={t(key + 'targetSkill')} value={chosen} disabled={busy} onChange={event => selectBaseline(event.target.value)}
+                className="h-10 w-full appearance-none truncate rounded-md border border-border bg-card py-2 pl-3 pr-9 text-sm">
+                <option value="">{t(key + 'chooseTargetSkill')}</option>
+                {skills.map(([id, skill]) => {
+                  const sameName = skills.filter(([, other]) => other.name === skill.name);
+                  const sameVersion = sameName.filter(([, other]) => other.version === skill.version);
+                  const label = sameName.length > 1 ? skill.name + ' · v' + skill.version : skill.name;
+                  return <option value={id} key={id}>{label}{sameVersion.length > 1 && ' · ' + skill.digest?.slice(7, 15)}</option>;
+                })}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-3 size-4 text-foreground-muted" aria-hidden />
+            </div>}
+        </div>
+        <div>
+          <p className="mb-2 text-xs text-foreground-secondary">{t(key + 'executionVersion')}</p>
+          <div className="flex min-h-10 flex-wrap items-center gap-2 rounded-md border border-border bg-background-secondary px-3 py-2.5">
+            <LockKeyhole className="size-4 text-foreground-muted" aria-hidden />
+            <span>{baselineVersion === undefined ? '—' : 'v' + baselineVersion}</span>
+            {baseline && <span className="text-xs text-foreground-muted">{t(key + 'fixedAtExecution')}</span>}
+          </div>
+        </div>
+      </div> : <p className="rounded-md border border-border bg-card p-4 text-foreground-secondary">{t(key + 'noRecordedSkill')}</p>}
+      <FindingMultiSelect key={chosenKey} findings={findings} eligible={eligible} selected={selected} disabled={busy || !!candidateId}
+        emptyReason={run.debugReport?.skippedReason} onChange={setSelected} />
+      {!!skills.length && !baseline && <p className="p-5 text-xs text-foreground-muted">{t(key + 'selectSkillToInspect')}</p>}
+      {baseline && <>
+        {!baselineDigest && <p role="status" className="rounded-md bg-warning-subtle p-3 text-xs text-warning">{reason}</p>}
+        {baselineDigest && !check && <p role="status" className="text-xs text-foreground-muted">{reason}</p>}
+        {check?.status === 'mismatch' && <p role="alert" className="rounded-md bg-warning-subtle p-3 text-xs text-error">{reason}</p>}
+        {(check?.status === 'unavailable' || check?.status === 'missing-files') && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-error">
+          <span className="break-words">{reason}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setBaselineCheck(undefined); setRetry(value => value + 1); }}>
+            {t(key + 'retryBaseline')}
+          </Button>
+        </div>}
+        {version?.fileContents && <details className="rounded-md border border-border bg-background">
+          <summary className="cursor-pointer px-3 py-2 text-xs font-medium">
+            {t(key + 'confirmedBaseline')}{' · v' + baselineVersion}
+          </summary>
+          <div className="space-y-2 border-t border-border p-3">
+            {Object.entries(version.fileContents).map(([file, content]) => <details key={file}>
+              <summary className="cursor-pointer break-all text-xs"><FileText className="mr-1 inline size-3.5" aria-hidden />{file}</summary>
+              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background-secondary p-3 text-xs">{content}</pre>
+            </details>)}
+          </div>
         </details>}
-        <fieldset className="space-y-2" disabled={busy || !!candidateId}>
-          <legend className="mb-2 font-medium">{t('diagnosis.runParity.chooseFindings')}</legend>
-          {findings.filter(finding => baselineKey(finding.skill) === chosen).map(finding => <label key={finding.index} className="flex items-start gap-2">
-            <input type="checkbox" className="mt-1" checked={selected.includes(finding.index)}
-              disabled={selected.length >= 30 && !selected.includes(finding.index)}
-              onChange={event => setSelected(current => event.target.checked ? [...current, finding.index] : current.filter(index => index !== finding.index))} />
-            <span className="break-words">{finding.explanation}</span>
-          </label>)}
-        </fieldset>
         <label className="block">
-          <span className="mb-1 block font-medium">{t('diagnosis.runParity.constraints')}</span>
-          <textarea className="block w-full rounded-md border border-border bg-background p-2" rows={3} value={constraints}
-            maxLength={8000} disabled={busy || !!candidateId} onChange={event => setConstraints(event.target.value)} />
+          <span className="flex justify-between gap-2 text-xs font-medium">
+            {t(key + 'constraints')}<span className="font-normal text-foreground-muted">{t(key + 'constraintsOptional')}</span>
+          </span>
+          <textarea className="mt-2 min-h-24 w-full rounded-md border border-border bg-background p-3 text-sm" rows={3} value={constraints}
+            placeholder={t(key + 'constraintsExample')} maxLength={8000} disabled={busy || !!candidateId} onChange={event => setConstraints(event.target.value)} />
         </label>
-        {failure && <p role="alert" className="break-words text-error">{failure}</p>}
-        {candidateId && baselineName && <Link className="text-primary hover:underline"
-          href={'/skill-opt/' + encodeURIComponent(baselineName) + '/' + baselineVersion + '#' + encodeURIComponent(candidateId)}>
-          {t('diagnosis.runParity.openDraft')}
-        </Link>}
-        {!candidateId && <Button size="sm" type="submit" disabled={busy || !version || !selected.length}>
-          {busy ? t('platform.accountProvisioning.submitting') : t('diagnosis.runParity.optimizationDraft')}
-        </Button>}
-      </form>}
+        {failure && <p role="alert" className="break-words text-xs text-error">{failure}</p>}
+        <footer className="-mx-5 -mb-5 mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs">{t(key + 'findingsCount', { count: selected.length })}{' · '}{t(key + 'executionVersion')}{' v' + baselineVersion}</p>
+            {version && reason && <p className="mt-1 text-xs text-foreground-muted" aria-live="polite">{reason}</p>}
+          </div>
+          {candidateId ? <Button size="sm" asChild>
+            <Link href={'/skill-opt/' + encodeURIComponent(baseline.name) + '/' + baselineVersion + '#' + encodeURIComponent(candidateId)}>
+              {t(key + 'openDraft')}<ArrowRight className="size-4" aria-hidden />
+            </Link>
+          </Button> : <Button size="sm" type="submit" disabled={busy || !!reason}>
+            {busy ? t('platform.accountProvisioning.submitting') : t(key + 'optimizationDraft')}<ArrowRight className="size-4" aria-hidden />
+          </Button>}
+        </footer>
+      </>}
+    </form>
   </section>;
 }

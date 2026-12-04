@@ -21,6 +21,8 @@ import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import type { TraceModelEvent, TraceModelMessage } from '@/lib/observation/trace-model-event';
+import { TRACE_DISCLOSURE_PREVIEW_CHARS, truncateForPreview } from '@/lib/observation/trace-text-preview';
+import { formatDurationMs } from '@/lib/trace-duration';
 import { cn } from '@/lib/utils';
 import { TraceContentModal, TracePayload, TraceSectionTitle } from './TracePayload';
 import { SPAN_KIND_CLASSES } from './TraceLegacyRows';
@@ -43,12 +45,13 @@ function DisclosureBar({ icon, label, sub, meta, text, tone = 'normal', defaultO
     defaultOpen?: boolean;
     modalTitle: string;
 }) {
-    const { t } = useI18n();
+    const { t, localeTag } = useI18n();
     const [open, setOpen] = useState(!!defaultOpen);
     const [showModal, setShowModal] = useState(false);
     const trimmed = text.trim();
     if (!trimmed) return null;
     const isLong = trimmed.length > PREVIEW_CHARS;
+    const inline = truncateForPreview(trimmed, TRACE_DISCLOSURE_PREVIEW_CHARS);
 
     return (
         <div className="border-b border-border last:border-b-0">
@@ -68,8 +71,11 @@ function DisclosureBar({ icon, label, sub, meta, text, tone = 'normal', defaultO
                     {/* L5 "Block content" — indented further under its block header; bg
                      *  is transparent so it inherits the expanded message's tint. */}
                     <div className={cn('max-h-[260px] overflow-auto py-2 pl-10 pr-3 text-xs leading-6 whitespace-pre-wrap break-words', tone === 'muted' ? 'text-foreground-secondary' : 'text-foreground')}>
-                        {trimmed}
+                        {inline.text}
                     </div>
+                    {inline.truncated && <p className="px-3 pb-1.5 pl-10 text-[10px] text-foreground-muted">
+                        {t('traceTree.previewTruncated', { n: inline.totalChars.toLocaleString(localeTag) })}
+                    </p>}
                     {isLong && (
                         <div className="border-t border-border px-3 py-1.5 text-right">
                             <Button variant="ghost" size="sm" onClick={() => setShowModal(true)} className="h-6 px-2 text-xs">
@@ -192,6 +198,7 @@ function SnapshotMessageRow({
     const reasoning = (message.reasoning || '').trim();
     const toolCalls = message.toolCalls || [];
     const hasToolCalls = toolCalls.length > 0;
+    const toolsFirst = message.toolsFirst && hasToolCalls && !!trimmed;
     const hasBody = !!(trimmed || reasoning || hasToolCalls);
     const [expanded, setExpanded] = useState(!!defaultExpanded);
     const [showModal, setShowModal] = useState(false);
@@ -199,8 +206,9 @@ function SnapshotMessageRow({
     // never blank when the turn did something (a tool-only turn has empty content).
     const previewSource = trimmed || reasoning
         || (hasToolCalls ? `${t('traceLlm.toolCount', { n: toolCalls.length })}: ${toolCalls.slice(0, 3).map(c => c.name).join(', ')}` : '');
-    const firstLine = previewSource.split(/\n/).find(l => l.trim()) || '';
+    const firstLine = truncateForPreview(previewSource, PREVIEW_CHARS).text.split('\n', 1)[0];
     const isLong = trimmed.length > PREVIEW_CHARS;
+    const inline = truncateForPreview(trimmed, TRACE_DISCLOSURE_PREVIEW_CHARS);
     // Assistant turns render content as a "Response" disclosure bar matching the
     // "Thought" bar; system/user messages keep their plain inline content.
     const isAssistant = message.role === 'assistant';
@@ -250,10 +258,11 @@ function SnapshotMessageRow({
                             <ThinkingBlock
                                 text={reasoning}
                                 tokens={message.reasoningTokens}
-                                durationLabel={message.reasoningDurationLabel}
+                                durationLabel={message.reasoningDurationMs === undefined ? undefined : formatDurationMs(message.reasoningDurationMs, localeTag)}
                                 modalTitle={`${rowTitle} · thinking`}
                             />
                         )}
+                        {toolsFirst && <ToolCallList calls={toolCalls} modalTitle={rowTitle} />}
                         {trimmed ? (
                             isAssistant ? (
                                 <DisclosureBar
@@ -268,10 +277,13 @@ function SnapshotMessageRow({
                             ) : (
                                 <>
                                     <div className="border-t border-border first:border-t-0 max-h-[280px] overflow-auto px-3 py-2 text-xs leading-6 text-foreground whitespace-pre-wrap break-words">
-                                        {trimmed}
+                                        {inline.text}
                                     </div>
                                     {isLong && (
-                                        <div className="border-t border-border px-3 py-1.5 text-right">
+                                        <div className="border-t border-border px-3 py-1.5 text-right text-[10px] text-foreground-muted">
+                                            {inline.truncated && <span className="mr-2">
+                                                {t('traceLlm.messageTruncated', { n: inline.totalChars.toLocaleString(localeTag) })}
+                                            </span>}
                                             <Button variant="ghost" size="sm" onClick={() => setShowModal(true)} className="h-6 px-2 text-xs">
                                                 {t('traceTree.viewAll')}
                                             </Button>
@@ -280,7 +292,7 @@ function SnapshotMessageRow({
                                 </>
                             )
                         ) : null}
-                        {hasToolCalls && (
+                        {hasToolCalls && !toolsFirst && (
                             <ToolCallList calls={toolCalls} modalTitle={rowTitle} />
                         )}
                         {!trimmed && !hasToolCalls && reasoning ? (
@@ -319,9 +331,6 @@ function FoldedMessagesBlock({
     const { t } = useI18n();
     const [expanded, setExpanded] = useState(defaultOpen);
     const [showModal, setShowModal] = useState(false);
-    const raw = messages
-        .map(m => `#${m.position} [${m.role}]\n${m.content}`)
-        .join('\n\n---\n\n');
     // 弹窗标题只走「区块 · 分组 · 第几条」这条结构路径，不带正文首句 ——
     // 正文首句当标题会被读成「这个弹窗讲的是这句话」，而它其实是整组消息。
     const groupTitle = `${modalTitle} · ${label}`;
@@ -358,7 +367,9 @@ function FoldedMessagesBlock({
                 )}
             </div>
             {showModal && (
-                <TraceContentModal title={groupTitle} raw={raw} onClose={() => setShowModal(false)} />
+                <TraceContentModal title={groupTitle}
+                    raw={messages.map(m => `#${m.position} [${m.role}]\n${m.content}`).join('\n\n---\n\n')}
+                    onClose={() => setShowModal(false)} />
             )}
         </>
     );

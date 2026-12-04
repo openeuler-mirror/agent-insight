@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { observationError } from '../observation-errors';
 import { buildVersionComparison, matchingVersionTrace, versionQuestion, versionTrace } from '../application/observation-version-analysis';
 import type { VersionAnalysisQuery } from '../observation-version-service';
-import { compareExecutions, matchesExecution, matchesSelector, readObservationPage, summarizeTraceList } from '../application/observation-browser-query';
+import { compareExecutions, matchesExecution, matchesSelector, readObservationPage, summarizeTraceFacet, summarizeTraceList } from '../application/observation-browser-query';
 import {
   aggregateFleetCollaboration, buildAgents, buildBreakdowns, buildDashboard, buildFleetAgent, buildReliability, buildTrends, groupAgentRecords, hour, windowTime,
 } from '../application/observation-fleet';
@@ -140,6 +140,9 @@ export function createObservationBrowserMock({
     async getTraceListStatistics(context, query, includeFilterOptions) {
       return summarizeTraceList(await matchingExecutions(context, query), includeFilterOptions);
     },
+    async listTraceFacetValues(context, query, column) {
+      return summarizeTraceFacet(await matchingExecutions(context, query), column);
+    },
     async listExecutions(context, query) {
       const rows = await matchingExecutions(context, query);
       rows.sort((left, right) => compareExecutions(left, right, query));
@@ -181,7 +184,8 @@ export function createObservationBrowserMock({
       rows.sort((left, right) => {
         const asc = (left.lastExecutedAt ?? '').localeCompare(right.lastExecutedAt ?? '');
         const ordered = query.sort === 'nameAsc' ? left.name.localeCompare(right.name) :
-          query.sort === 'platformAsc' ? left.platform.localeCompare(right.platform) : query.sort === 'lastExecutedAsc' ? asc : -asc;
+          query.sort === 'platformAsc' ? left.platform.localeCompare(right.platform) || left.name.localeCompare(right.name) :
+          query.sort === 'lastExecutedAsc' ? asc : -asc;
         return ordered || left.id.localeCompare(right.id);
       });
       return readObservationPage(context, rows, query, row => row.id, 50);

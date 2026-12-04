@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-export type SkillWorkspaceTabKey = 'hub' | 'generate' | 'evaluate' | 'optimize';
+export type SkillWorkspaceTabKey = 'hub' | 'generate' | 'optimize';
 
 export interface SkillWorkspaceTab {
     key: SkillWorkspaceTabKey;
@@ -35,12 +35,6 @@ export const SKILL_WORKSPACE_TABS: SkillWorkspaceTab[] = [
         href: '/skill-generator',
         labelKey: 'nav.skillWorkspaceGenerate',
         matchPrefixes: ['/skill-generator'],
-    },
-    {
-        key: 'evaluate',
-        href: '/skill-eval',
-        labelKey: 'nav.skillWorkspaceEvaluate',
-        matchPrefixes: ['/skill-eval'],
     },
     {
         key: 'optimize',

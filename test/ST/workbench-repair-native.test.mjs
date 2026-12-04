@@ -178,7 +178,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal((await api(b, catalog + '/' + name + '/versions/2')).content, fixed);
   assert.equal((await api(a, catalog + '/' + name + '/activate', 409,
     { method: 'POST', payload: { version: 2 } })).code, 'OPTIMIZATION_VERIFICATION_REQUIRED');
-  assert.equal((await api(b, list.replace('/projects/workbench/', '/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
+  assert.equal((await api(b, list.replace(`${base}/`, '/v1/projects/foreign/'), 403)).code, 'PROJECT_FORBIDDEN');
   assert.equal((await api(a, list, 401, { anonymous: true })).code, 'AUTH_REQUIRED');
 
   modelDraft = { summary: 'Clarify how to report status',

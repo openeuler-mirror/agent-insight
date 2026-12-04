@@ -20,7 +20,7 @@ import { useEffect, useState } from 'react';
 
 import { UsageTrendChart } from './UsageTrendChart';
 import { createUsageClient, type UsageFeatureResponse, type UsageRange } from '@/lib/api/usage';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 

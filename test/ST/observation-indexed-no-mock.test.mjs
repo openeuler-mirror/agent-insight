@@ -212,10 +212,13 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const payload = { resourceSpans: [{ resource: { attributes: [
     attr('service.name', 'release-observer'), attr('agent_insight.framework', 'opencode'),
   ] }, scopeSpans: [{ spans: [
-    span(rootSpanId, 'Inspect release evidence', undefined, 900_000_000, [attr('gen_ai.conversation.id', 'release-42')]),
+    span(rootSpanId, 'Inspect release evidence', undefined, 900_000_000, [
+      attr('gen_ai.conversation.id', 'release-42'), attr('skill.name', 'release-review'),
+      { key: 'skills', value: { arrayValue: { values: [{ stringValue: 'release-review' }, { stringValue: 'release-review' }] } } },
+    ]),
     span('b2'.repeat(8), 'Summarize', rootSpanId, 200_000_000, [attr('gen_ai.operation.name', 'chat'),
       attr('gen_ai.response.model', 'recorded-model'), attr('gen_ai.usage.input_tokens', 12), attr('gen_ai.usage.output_tokens', 8)]),
-    span('b3'.repeat(8), 'Read build report', rootSpanId, 110_000_000, [attr('gen_ai.operation.name', 'execute_tool'), attr('gen_ai.tool.name', 'read-build-report')]),
+    span('b3'.repeat(8), 'Read build report', rootSpanId, 110_000_000, [attr('gen_ai.operation.name', 'execute_tool'), attr('gen_ai.tool.name', 'read-build-report'), attr('gen_ai.tool.call.id', 'release-read')]),
   ] }] }] };
   const [accepted, receipt] = await json(first, '/traces', 'POST', payload);
   assert.equal(accepted, 202, JSON.stringify(receipt));
@@ -236,6 +239,9 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.ok(filterOptions.frameworks.includes('opencode'), JSON.stringify(filterOptions));
   assert.ok(filterOptions.agents.length > 0);
   assert.ok(Array.isArray(filterOptions.users));
+  assert.deepEqual(await read(second, '/observation-data?facet=values&column=skill&query=release%20evidence&limit=1'),
+    { values: [{ value: 'release-review', count: 1 }] });
+  assert.deepEqual(await read(first, '/observation-data?facet=values&column=subagentType&query=release%20evidence'), { values: [] });
   const filteredStats = await read(second, '/observation-data?summary=statistics&scope=main&limit=1&query=release%20evidence');
   assert.deepEqual(filteredStats, { total: 1, failedCount: 0, avgLatencyMs: 900, toolErrorRate: 0 });
   assert.deepEqual(await read(first, '/observation-data?summary=statistics&query=absent-record'),
@@ -270,8 +276,11 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal((await read(second, '/session?executionId=' + traceId)).traceNodes.length, 3);
 
   const ras = '/ingest/ras-events';
+  const rasTime = Date.now();
+  const traceAnchor = { call_id: 'release-read', channel: 'tool_call' };
   const example = { taskId: 'release-42', deliveryId: 'tool-error', type: 'anomaly', anomalyKind: 'tool-timeout',
-    severity: 'high', summary: 'Build report request timed out', ts: new Date().toISOString() };
+    severity: 'high', summary: 'Build report request timed out', ts: new Date(rasTime).toISOString(),
+    payload: { trace_anchor: traceAnchor, actions: [{ type: 'retry', message: 'Read the report again' }] } };
   const [writeA, writeB] = await Promise.all([json(first, ras, 'POST', example), json(second, ras, 'POST', example)]);
   assert.equal(writeA[0], 200, JSON.stringify(writeA[1]));
   assert.equal(writeB[0], 200, JSON.stringify(writeB[1]));
@@ -280,7 +289,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal((await json(first, ras, 'POST', { ...example, summary: 'Conflicting delivery' }))[0], 409);
   assert.equal((await json(second, ras, 'POST', { events: [
     { taskId: 'release-42', deliveryId: 'restart', type: 'actions', actionTypes: 'retry' },
-    { taskId: 'release-42', deliveryId: 'restart-result', type: 'action_result', payload: { ok: true } },
+    { taskId: 'release-42', deliveryId: 'restart-result', type: 'action_result', ts: new Date(rasTime + 1).toISOString(),
+      payload: { trace_anchor: traceAnchor, action: 'retry', ok: true } },
   ] }))[0], 200);
   const summary = (await read(first, ras + '?summary=1&taskId=release-42')).byTask['release-42'];
   assert.equal(summary.count, 3);
@@ -290,6 +300,12 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(fault.anomalyCount, 1);
   assert.equal(fault.faults[0].faultType, 'tool-timeout');
   assert.equal(fault.summary.recovered, true);
+  assert.deepEqual(fault.markers, [{
+    id: writeA[1].ids[0], kind: 'tool-timeout', severity: 'high', summary: example.summary,
+    occurredAt: example.ts, anchor: { callId: 'release-read', channel: 'tool_call' },
+    actions: [{ type: 'retry', message: 'Read the report again' }],
+    results: [{ action: 'retry', occurredAt: new Date(rasTime + 1).toISOString(), ok: true }],
+  }]);
   const fleetRas = await read(first, '/fleet/reliability?window=1d');
   assert.equal(fleetRas.kpi.recoveredTraces, 1);
   assert.deepEqual(fleetRas.modes, [{ kind: 'tool-timeout', total: 1, recovered: 1, unrecovered: 0 }]);

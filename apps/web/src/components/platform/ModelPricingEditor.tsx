@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
 import { createModelConfigClient, type ModelPrice, type ModelPricing } from '@/lib/api/model-config';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 
 const api = createModelConfigClient();
 interface EditRow { id: number; key: string; input: string; output: string; cacheRead: string; cacheCreation: string; ctx: string }
@@ -84,7 +84,10 @@ export function ModelPricingManager() {
         if (!isAdmin || saving) return;
         setSaved(false);
         setError(undefined);
-        const custom = rows.map(row => ({
+        const filledRows = rows.filter(({ key, input, output, cacheRead, cacheCreation, ctx }) =>
+            [key, input, output, cacheRead, cacheCreation, ctx].some(value => value.trim()),
+        );
+        const custom = filledRows.map(row => ({
             key: row.key.trim(),
             inputTokenPrice: numeric(row.input),
             outputTokenPrice: numeric(row.output),
@@ -165,7 +168,7 @@ export function ModelPricingManager() {
 
                 {/* 自定义单价表 */}
                 {data && (
-                    <div style={{ overflowX: 'auto' }}>
+                    <div className="relative overflow-x-auto">
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                             <thead>
                                 <tr>

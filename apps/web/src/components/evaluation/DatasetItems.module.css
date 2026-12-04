@@ -723,6 +723,47 @@
   background: var(--background-secondary);
 }
 
+.caseBackdrop {
+  background: var(--overlay-bg);
+  backdrop-filter: none;
+  animation: none;
+}
+
+.casePanel {
+  display: block;
+  max-height: min(100%, 90dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 9px;
+  padding: 16px;
+  box-shadow: none;
+  animation: none;
+}
+
+.conversationPanel {
+  max-width: 840px;
+}
+
+.casePanel .modalHeader {
+  margin-bottom: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.casePanel .modalBody {
+  padding: 0;
+  overflow: visible;
+}
+
+.casePanel .modalFooter {
+  margin-top: 14px;
+  padding: 0;
+  gap: 8px;
+  border: 0;
+  background: none;
+}
+
 .btnGhost {
   height: 36px;
   padding: 0 18px;

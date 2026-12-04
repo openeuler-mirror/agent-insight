@@ -4,8 +4,9 @@ import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } fr
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFilterOptions, TraceSearchClause } from '../observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
+import { traceFacetLimit } from '../application/observation-browser-query';
 import type { TraceBrowserIndex } from '../application/trace-browser-index';
 import { observationError, observationQueryInvalid } from '../observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
@@ -296,6 +297,22 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     };
   });
 
+  const queryFacetValues = analytics.query('facet-values', async (context, query: ObservedExecutionQuery, column: TraceFacetColumn) => {
+    const { parameters, terms } = queryParameters(context, query);
+    const scope = await requestScope(context, query);
+    if (!scope.receipts.length) return [];
+    const [field] = clauseColumns[column];
+    const values = column === 'skill' ? 'arrayDistinct(skills)' : `[ifNull(${field},'')]`;
+    if (column !== 'skill') terms.push(column === 'subagentType' ? 'is_subagent' : 'NOT is_subagent');
+    const rows = await execute<{ value: string; count: string }>(
+      `SELECT value, count() AS count FROM (
+        SELECT arrayJoin(${values}) AS value FROM facts WHERE ${terms.join(' AND ') || '1'}
+      ) WHERE notEmpty(value) GROUP BY value ORDER BY count DESC, value ASC LIMIT ${traceFacetLimit}`,
+      parameters, scope.tables,
+    );
+    return rows.map(row => ({ value: row.value, count: Number(row.count) }));
+  });
+
   const queryDashboard = analytics.query('dashboard', async (context, query: Parameters<TraceBrowserIndex['dashboard']>[1], now: number): Promise<ObservationDashboard> => {
     const scope = await requestScope(context);
     const { parameters, param } = queryParameters(context,{});
@@ -393,5 +410,6 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     async find(context, query) { return (await queryExecutions(context,query)).map(item=>item.row); },
     dashboard: queryDashboard,
     statistics: queryStatistics,
+    facetValues: queryFacetValues,
   };
 }

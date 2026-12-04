@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { Download } from 'lucide-react';
 import { EmptyState } from '@/components/feedback/EmptyState';
+import { TraceBackflowNotice } from '@/components/evaluation/TraceDatasetBackflow';
 import { TraceListTable } from './TraceListTable';
+import { useTraceListSession } from './TraceListSession';
 import { TraceListPagination } from './TraceListPagination';
 import { TraceListBackflowDialog } from './TraceListBackflowDialog';
 import { PageContainer, PageFooter } from '@/components/shell/PageContainer';
@@ -12,11 +14,12 @@ import { TraceImportDialog } from './TraceImportDialog';
 import { TraceFilterBar, TraceFilterSidebar } from './TraceFilterBar';
 import { parseTraceClauses, type TraceClause } from '@/lib/api/trace-clauses';
 import { createClientInstallApi } from '@/lib/api/client-install';
+import type { BackflowResult } from '@/lib/api/dataset-backflow';
 import { createTrajectoryEvaluationApi } from '@/lib/api/trajectory-evaluation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { ApiRequestError, errorMessage, type TraceImportResult } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createTraceOperations, hasTracePageFilters, readTracePageFilters, resolveTracePageFilters, tracePageFilterParams, type TraceFilterOptions, type TracePageFilters, type TraceListStatistics, type TraceRun } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
 import { useI18n } from '@/i18n/provider';
@@ -37,14 +40,20 @@ export function TraceSearch({ projectId }: { projectId: string }) {
   const [choicesError, setChoicesError] = useState<unknown>();
 
   const [items, setItems] = useState<TraceRun[]>([]);
+  const evaluationRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => evaluationRequest.current?.abort(), [projectId, queryString]);
+  const tagRevision = useRef(0);
+  const refreshTaggedPage = useRef<(() => void) | undefined>(undefined);
   const { page, size, ...filterOptions } = filters;
   const pageNumber = Number(page ?? 1);
   const pageSize = Number(size ?? 20);
   const [hasMore, setHasMore] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const { selected, setSelected, filtersOpen, setFiltersOpen, bindAccount } = useTraceListSession();
   const [backflowSelection, setBackflowSelection] = useState<readonly string[]>();
+  const [backflowReceipt, setBackflowReceipt] = useState<BackflowResult>();
   const [showImport, setShowImport] = useState(false);
-  const [showFilters, setShowFilters] = useState(() => !!filters.filters);
+  const [defaultFiltersOpen] = useState(() => !!filters.filters);
+  const showFilters = filtersOpen ?? defaultFiltersOpen;
   const [loading, setLoading] = useState(true);
   const [tags, setTags] = useState<TraceTag[]>([]);
   const [tagError, setTagError] = useState<unknown>();
@@ -65,6 +74,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
     void identity.identity(projectId, active.signal).then(result => {
       if (active.signal.aborted) return;
       const key = `trace.filters.v2:${projectId}:${encodeURIComponent(result.principalId)}`;
+      bindAccount(key);
       try {
         const stored = sessionStorage.getItem(key);
         if (stored && !location.search) window.history.replaceState(null, '', location.pathname + '?' + stored);
@@ -72,7 +82,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
       setMemoryKey(key);
     }, () => {});
     return () => active.abort();
-  }, [projectId]);
+  }, [projectId, bindAccount]);
 
   useEffect(() => {
     if (!memoryKey) return;
@@ -105,30 +115,43 @@ export function TraceSearch({ projectId }: { projectId: string }) {
     async function load() {
       if (pending || active.signal.aborted) return;
       pending = true;
+      const tagSnapshot = tagRevision.current;
       try {
         const result = await api.page(projectId, resolveTracePageFilters(filter, Date.now()), pageNumber, pageSize, active.signal);
-        if (!active.signal.aborted) {
+        if (!active.signal.aborted && tagSnapshot === tagRevision.current) {
           setItems(result.items);
           setHasMore(Boolean(result.nextCursor));
           setError(undefined);
         }
       } catch (failure) {
-        if (!active.signal.aborted) setError(failure);
+        if (!active.signal.aborted) {
+          if (failure instanceof ApiRequestError && failure.status === 401) {
+            setSelected([]);
+            setBackflowSelection(undefined);
+            setBackflowReceipt(undefined);
+          }
+          setError(failure);
+        }
       } finally {
         pending = false;
-        if (!active.signal.aborted) setLoading(false);
+        if (!active.signal.aborted) {
+          if (tagSnapshot !== tagRevision.current) void load();
+          else setLoading(false);
+        }
       }
     }
+    refreshTaggedPage.current = () => { tagRevision.current++; void load(); };
     const refreshVisible = () => { if (document.visibilityState === 'visible') void load(); };
     void load();
     const timer = window.setInterval(refreshVisible, 5_000);
     document.addEventListener('visibilitychange', refreshVisible);
     return () => {
       active.abort();
+      refreshTaggedPage.current = undefined;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [projectId, filterKey, pageNumber, pageSize, revision]);
+  }, [projectId, filterKey, pageNumber, pageSize, revision, setSelected]);
 
   useEffect(() => {
     const active = new AbortController();
@@ -184,10 +207,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
       const params = tracePageFilterParams(next);
       if (current.size) params.set('size', current.size);
       const query = params.size ? '?' + params : '';
-      if (query !== location.search) {
-        setSelected([]);
-        window.history.replaceState(null, '', location.pathname + query);
-      }
+      if (query !== location.search) window.history.replaceState(null, '', location.pathname + query);
     } catch (failure) {
       setInputError(failure);
     }
@@ -195,14 +215,6 @@ export function TraceSearch({ projectId }: { projectId: string }) {
 
   function updateClauses(next: TraceClause[]) {
     changeFilters({ filters: next.length ? JSON.stringify(next) : undefined });
-  }
-
-  function afterImport(result?: TraceImportResult) {
-    refresh();
-    setSelected([]);
-    if (!result) return;
-    setShowImport(false);
-    router.push(`/trace/${encodeURIComponent(result.rootExecutionId)}`);
   }
 
   const returnFilters = new URLSearchParams(Object.entries(filters)).toString();
@@ -220,16 +232,28 @@ export function TraceSearch({ projectId }: { projectId: string }) {
   }
 
   async function openEvaluation(item: TraceRun) {
-    const fallback = traceHref(item);
+    evaluationRequest.current?.abort();
+    const controller = evaluationRequest.current = new AbortController();
+    const { signal } = controller;
+    let destination = traceHref(item);
     try {
-      const [result] = await trajectories.results(projectId, 'experiment', item.taskId
-        ? { taskId: item.taskId, limit: 1 } : { executionId: item.executionId, limit: 1 });
-      if (result?.evaluatorRunId && result.caseId) {
-        router.push(`/experiments/${encodeURIComponent(result.evaluatorRunId)}/cases/${encodeURIComponent(result.caseId)}`);
-        return;
+      const [exact] = await trajectories.results(projectId, 'experiment', { executionId: item.executionId, limit: 1 }, signal);
+      let result = (exact?.executionId ?? exact?.taskId) === item.executionId ? exact : undefined;
+      if (!result && item.taskId && item.taskId !== item.executionId && !signal.aborted) {
+        const [legacy] = await trajectories.results(projectId, 'experiment', { taskId: item.taskId, limit: 1 }, signal);
+        if (legacy?.taskId === item.taskId && (legacy.executionId === item.executionId || (!legacy.executionId && !item.isSubagent))) {
+          result = legacy;
+        }
       }
-    } catch {}
-    router.push(fallback);
+      if (result?.evaluatorRunId && result.caseId && (!result.traceId || !item.traceId || result.traceId === item.traceId)) {
+        destination = `/experiments/${encodeURIComponent(result.evaluatorRunId)}/cases/${encodeURIComponent(result.caseId)}`;
+      }
+    } catch {
+      // A failed result lookup can still open the Trace itself.
+    } finally {
+      if (evaluationRequest.current === controller) evaluationRequest.current = null;
+    }
+    if (!signal.aborted) router.push(destination);
   }
 
   function togglePage(ids: string[]) {
@@ -246,6 +270,7 @@ export function TraceSearch({ projectId }: { projectId: string }) {
     </>} />
     <PageContainer>
       <section aria-label={translate('nav.trace')} className="flex min-h-0 flex-1 flex-col">
+        {backflowReceipt && <TraceBackflowNotice result={backflowReceipt} onDismiss={() => setBackflowReceipt(undefined)} />}
         <dl className="mb-4 grid shrink-0 grid-cols-2 gap-3 md:grid-cols-4">
           {[
             ['statTotal', stats?.total.toLocaleString(localeTag)],
@@ -262,9 +287,9 @@ export function TraceSearch({ projectId }: { projectId: string }) {
           <Button size="sm" variant="ghost" onClick={() => setStatsRetry(value => value + 1)}>{translate('tracePage.retry')}</Button>
         </div>}
         <div className="mb-2 shrink-0">
-          <TraceFilterBar filters={filters} clauses={clauses} choices={choices} tags={tags} showFilters={showFilters}
-            onToggle={() => setShowFilters(value => !value)} onChange={changeFilters} onRefresh={refresh}
-            onReset={() => { setShowFilters(false); changeFilters({ ownership: 'all' }, true); }}
+          <TraceFilterBar projectId={projectId} filters={filters} clauses={clauses} choices={choices} tags={tags} showFilters={showFilters}
+            onToggle={() => setFiltersOpen(!showFilters)} onChange={changeFilters} onRefresh={refresh}
+            onReset={() => { setFiltersOpen(false); changeFilters({ ownership: 'all' }, true); }}
             onAdd={clause => updateClauses([...clauses, clause])} onRemove={index => updateClauses(clauses.filter((_, i) => i !== index))} />
         </div>
         {[inputError, choicesError, tagError].filter(failure => failure !== undefined).map((failure, index) =>
@@ -272,13 +297,14 @@ export function TraceSearch({ projectId }: { projectId: string }) {
         <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
           {showFilters && <aside id="trace-filters" className="max-h-48 shrink-0 overflow-auto rounded-md border border-card-border bg-card lg:max-h-none lg:w-60">
             <h2 className="border-b border-card-border px-3 py-2 text-sm font-semibold">{translate('traceFilter.panel')}</h2>
-            <div className="p-3"><TraceFilterSidebar clauses={clauses} choices={choices} onChange={updateClauses} /></div>
+            <div className="p-3"><TraceFilterSidebar projectId={projectId} clauses={clauses} onChange={updateClauses} /></div>
           </aside>}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <TraceListTable projectId={projectId} items={items} loading={loading} total={stats?.total} selection={selected}
               showTraceUser={choices?.users !== undefined}
               availableTags={tags} onTagsChanged={(id, value) => {
                 setItems(current => current.map(item => item.executionId === id ? { ...item, tags: value } : item));
+                refreshTaggedPage.current?.();
                 void catalog.tags(projectId).then(setTags, setTagError);
               }}
               onTagCreated={created => setTags(current => [...current.filter(tag => tag.id !== created.id), created])}
@@ -310,8 +336,8 @@ export function TraceSearch({ projectId }: { projectId: string }) {
           </div>
         </div>
         {backflowSelection && <TraceListBackflowDialog projectId={projectId} selection={backflowSelection}
-          onClose={() => setBackflowSelection(undefined)} onSaved={() => setSelected([])} />}
-        {showImport && <TraceImportDialog projectId={projectId} onClose={() => setShowImport(false)} onImported={afterImport} />}
+          onClose={() => setBackflowSelection(undefined)} onSaved={result => { setSelected([]); setBackflowReceipt(result); }} />}
+        {showImport && <TraceImportDialog projectId={projectId} onClose={() => setShowImport(false)} onImported={refresh} />}
       </section>
     </PageContainer>
   </>;

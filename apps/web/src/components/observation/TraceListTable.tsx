@@ -1,21 +1,23 @@
 'use client';
 
 import Link from 'next/link';
-import { Check, Columns3, Copy, Database, RotateCcw, Wrench } from 'lucide-react';
+import { Check, Columns3, Copy, Database, Layers, RotateCcw, Users, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { ColumnResize } from '@/components/ui/ColumnResize';
 import { StatusBadge, type StatusKind } from '@/components/feedback/StatusBadge';
 import { PageContent } from '@/components/shell/PageContainer';
 import { traceListSelectionId, traceProductSourceLabel, type ExecutionTag, type TraceRun } from '@/lib/api/trace-operations';
 import type { TraceTag } from '@/lib/api/version-management';
 import { TraceListTagCell } from './TraceListTagCell';
+import { TraceFrameworkTag, TraceSystemTag } from './TraceSystemTag';
 import { useI18n } from '@/i18n/provider';
 import { cn } from '@/lib/utils';
 import { copyTraceText } from '@/lib/trace-copy';
 
 const columns = {
   traceId: { label: 'TraceId', width: 130, min: 90 },
-  user: { label: 'User', width: 130, min: 90 },
+  user: { label: 'User', width: 180, min: 100 },
   task: { label: 'Task', width: 280, min: 280 },
   agent: { label: 'Agent', width: 170, min: 100, sort: 'agent' },
   ip: { label: 'Ip', width: 160, min: 120, hidden: true },
@@ -53,7 +55,7 @@ function storedSetting(key: string): Record<string, unknown> {
   return {};
 }
 
-function saveSetting(key: string, value: Visibility | Widths) {
+function saveSetting(key: string, value: Record<string, unknown>) {
   try {
     if (Object.keys(value).length) localStorage.setItem(key, JSON.stringify(value));
     else localStorage.removeItem(key);
@@ -63,28 +65,37 @@ function saveSetting(key: string, value: Visibility | Widths) {
 function useTraceColumns() {
   const [visibility, setVisibility] = useState<Visibility>({});
   const [widths, setWidths] = useState<Widths>({});
+  const [tableWidth, setTableWidth] = useState<number>();
   useEffect(() => {
     const visible = storedSetting(visibilityKey);
     const sizes = storedSetting(widthKey);
     setVisibility(Object.fromEntries(tableOrder.flatMap(key => typeof visible[key] === 'boolean' ? [[key, visible[key]]] : [])));
-    setWidths(Object.fromEntries(tableOrder.flatMap(key =>
-      typeof sizes[key] === 'number' && Number.isFinite(sizes[key]) ? [[key, clampWidth(key, sizes[key])]] : [])));
+    setWidths(Object.fromEntries(tableOrder.flatMap(key => {
+      const value = sizes[key] ?? (key === 'systemTags' ? sizes.tags : undefined);
+      return typeof value === 'number' && Number.isFinite(value) ? [[key, clampWidth(key, value)]] : [];
+    })));
+    if (typeof sizes.tableWidth === 'number' && Number.isFinite(sizes.tableWidth)) {
+      setTableWidth(Math.max(0, Math.round(sizes.tableWidth)));
+    }
   }, []);
   return {
-    visibility, widths,
+    visibility, widths, tableWidth,
     show(column: Column, visible: boolean) {
       const next = { ...visibility, [column]: visible };
       setVisibility(next);
       saveSetting(visibilityKey, next);
     },
-    resize(column: Column, width: number) {
+    resize(column: Column, width: number, nextTableWidth?: number) {
       const next = { ...widths, [column]: clampWidth(column, width) };
+      const measuredWidth = nextTableWidth === undefined ? tableWidth : Math.max(0, Math.round(nextTableWidth));
       setWidths(next);
-      saveSetting(widthKey, next);
+      setTableWidth(measuredWidth);
+      saveSetting(widthKey, { ...next, ...(measuredWidth !== undefined && { tableWidth: measuredWidth }) });
     },
     reset() {
       setVisibility({});
       setWidths({});
+      setTableWidth(undefined);
       saveSetting(visibilityKey, {});
       saveSetting(widthKey, {});
     },
@@ -98,28 +109,6 @@ function SelectionCheckbox({ checked, partial = false, label, onChange }: {
   useEffect(() => { if (input.current) input.current.indeterminate = partial; }, [partial]);
   return <input ref={input} type="checkbox" checked={checked} aria-label={label} onChange={onChange}
     className="size-4 cursor-pointer align-middle accent-primary" />;
-}
-
-function ColumnResize({ label, width, min, max, onResize }: {
-  label: string; width: number; min: number; max: number; onResize(value: number): void;
-}) {
-  const drag = useRef<{ x: number; width: number }>(undefined);
-  return <span role="separator" aria-orientation="vertical" aria-label={label} aria-valuemin={min} aria-valuemax={max}
-    aria-valuenow={width} tabIndex={0}
-    className="absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize touch-none border-r-2 border-transparent hover:border-primary focus-visible:border-primary"
-    onPointerDown={event => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      drag.current = { x: event.clientX, width: event.currentTarget.parentElement?.offsetWidth ?? width };
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }}
-    onPointerMove={event => { if (drag.current) onResize(drag.current.width + event.clientX - drag.current.x); }}
-    onLostPointerCapture={() => { drag.current = undefined; }}
-    onKeyDown={event => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-      event.preventDefault();
-      onResize(width + (event.key === 'ArrowRight' ? 16 : -16));
-    }} />;
 }
 
 const interactive = (target: EventTarget | null) => target instanceof Element &&
@@ -188,13 +177,14 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
   }
   const allowedColumns = settingsOrder.filter(key => key !== 'user' || showTraceUser);
   const displayed = tableOrder.filter(key => allowedColumns.includes(key) && isVisible(key, preferences.visibility));
-  const adjusted = allowedColumns.some(key => isVisible(key, preferences.visibility) !== isVisible(key, {}) ||
+  const adjusted = preferences.tableWidth !== undefined || allowedColumns.some(key => isVisible(key, preferences.visibility) !== isVisible(key, {}) ||
     (preferences.widths[key] !== undefined && preferences.widths[key] !== columns[key].width));
   const pageIds = [...new Set(items.flatMap(item => traceListSelectionId(item) ?? []))];
   const pageSelected = pageIds.filter(id => selection.includes(id)).length;
   const allSelected = pageSelected > 0 && pageSelected === pageIds.length;
   const label = (key: Column) => t('tracePage.column' + columns[key].label);
   const width = (key: Column) => preferences.widths[key] ?? columns[key].width;
+  const tableMinWidth = 44 + displayed.reduce((sum, key) => sum + width(key), 0);
   const statusLabels: Record<string, string> = {
     running: t('tracePage.statusRunning'), success: t('tracePage.statusSuccess'), failed: t('tracePage.statusFailed'),
     timed_out: t('tracePage.statusTimedOut'), interrupted: t('observation.trace-search.interrupted'),
@@ -247,9 +237,14 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
             availableTags={availableTags} onTagsChanged={onTagsChanged} onTagCreated={onTagCreated} />
         : <span className="text-xs text-foreground-muted">—</span>;
       case 'systemTags': {
-        const tags = [item.isSubagent ? 'SUB' : new Set(item.agents).size > 1 ? 'Multi-Agent' : '',
-          item.skills?.length ? 'Skills' : '', item.framework ?? ''].filter(Boolean);
-        return <div className="flex flex-wrap gap-1">{tags.map(tag => <span key={tag} className="rounded border border-border px-1.5 text-xs">{tag}</span>)}</div>;
+        const multiAgent = new Set(item.agents?.filter(Boolean)).size > 1;
+        return <div className="flex flex-wrap gap-1">
+          {item.isSubagent ? <span title={item.subagentName || item.subagentType}
+            className="rounded-sm border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary">SUB</span>
+            : multiAgent && <TraceSystemTag icon={Users} accent>Multi-Agent</TraceSystemTag>}
+          {!!item.skills?.some(Boolean) && <TraceSystemTag icon={Layers} accent>Skills</TraceSystemTag>}
+          <TraceFrameworkTag framework={item.framework} />
+        </div>;
       }
       case 'tokens': return <span className="font-mono text-xs tabular-nums">{item.tokens?.toLocaleString(localeTag) ?? '—'}</span>;
       case 'time': return <time dateTime={item.timestamp} className="whitespace-nowrap font-mono text-xs">
@@ -312,7 +307,10 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
     <PageContent className="flex flex-col">
       {listError}
       <div className="min-h-0 flex-1 overflow-auto rounded-md border border-card-border bg-card">
-      {items.length > 0 ? <table className="w-full table-fixed text-sm" style={{ minWidth: 44 + displayed.reduce((sum, key) => sum + width(key), 0) }} aria-busy={loading}>
+      {items.length > 0 ? <table className="w-full table-fixed text-sm" style={{
+        minWidth: tableMinWidth,
+        width: preferences.tableWidth === undefined ? undefined : `max(100%, ${Math.max(preferences.tableWidth, tableMinWidth)}px)`,
+      }} aria-busy={loading}>
         <colgroup><col className="w-11" />{displayed.map(key => <col key={key}
           style={{ width: key === 'task' && preferences.widths.task === undefined ? undefined : width(key) }} />)}</colgroup>
         <thead className="sticky top-0 z-10">
@@ -338,7 +336,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
                   </svg>
                 </button> : label(key)}
                 <ColumnResize label={t('tracePage.resizeColumn', { name: label(key) })} width={width(key)} min={spec.min}
-                  max={key === 'task' ? 1600 : 640} onResize={value => preferences.resize(key, value)} />
+                  max={key === 'task' ? 1600 : 640} onResize={(value, tableWidth) => preferences.resize(key, value, tableWidth)} />
               </th>;
             })}
           </tr>

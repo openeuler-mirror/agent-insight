@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clearSession, exchangeSession, traceLoginRedirect } from '../../../../../apps/web/src/lib/api/session';
+import { clearSession, exchangeSession, pageLoginRedirect } from '../../../../../apps/web/src/lib/api/session';
 
 const request = (origin = 'http://localhost:4311') => new Request('http://localhost:4311/session', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ token: 'onboarding-token-private' }) });
 
-test('redirects signed-out Trace visits to login while preserving the link and query', async () => {
+test('redirects signed-out page visits to login while preserving the original link and query', async () => {
   const options = { apiUrl: 'http://127.0.0.1:4310', projectId: 'default', transport: async () => assert.fail('No session to check') };
-  const target = new URL('http://localhost:43953/trace/abc?spanId=0123456789abcdef');
-  const redirect = await traceLoginRedirect(target, undefined, options);
-  const login = new URL(redirect!, target);
-  assert.equal(login.pathname, '/login');
-  assert.equal(login.searchParams.get('returnTo'), '/trace/abc?spanId=0123456789abcdef');
+  for (const href of [
+    '/trace/abc?spanId=0123456789abcdef',
+    '/experiments?page=2',
+    '/diagnosis-runs/debug?returnTo=%2Ffault%3Fstatus%3Dfailed',
+  ]) {
+    const target = new URL(href, 'http://localhost:43953');
+    const login = new URL((await pageLoginRedirect(target, undefined, options))!, target);
+    assert.equal(login.pathname, '/login');
+    assert.equal(login.searchParams.get('returnTo'), href);
+  }
 });
 
-test('requests sign-in for an expired Trace session and allows valid sessions', async () => {
-  const target = new URL('http://localhost:43953/trace');
+test('requests sign-in for an expired session and leaves permission or service errors to the page', async () => {
+  const target = new URL('http://localhost:43953/experiments');
   const options = (status: number) => ({
     apiUrl: 'http://127.0.0.1:4310', projectId: 'default', transport: async (url: RequestInfo | URL, init?: RequestInit) => {
       assert.equal(url, 'http://127.0.0.1:4310/v1/projects/default/access/identity');
@@ -23,9 +28,10 @@ test('requests sign-in for an expired Trace session and allows valid sessions', 
       return new Response(null, { status });
     },
   });
-  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(401)), '/login?returnTo=%2Ftrace');
-  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(200)), undefined);
-  assert.equal(await traceLoginRedirect(target, 'fixture-session', options(503)), undefined);
+  assert.equal(await pageLoginRedirect(target, 'fixture-session', options(401)), '/login?returnTo=%2Fexperiments');
+  assert.equal(await pageLoginRedirect(target, 'fixture-session', options(200)), undefined);
+  assert.equal(await pageLoginRedirect(target, 'fixture-session', options(403)), undefined);
+  assert.equal(await pageLoginRedirect(target, 'fixture-session', options(503)), undefined);
 });
 
 test('rejects cross-origin session exchange before checking a token', async () => {

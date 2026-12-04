@@ -1,6 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from './observation';
+import type { ApiError } from '../errors/api-request';
+import { isDraftVerification, type OptimizationDraftVerification } from './skill-optimization-session';
 
 export type SkillCandidateStatus = 'optimizing' | 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' |
   'retest_cancelled' | 'published' | 'abandoned' | 'optimization_failed' | 'optimization_cancelled';
@@ -11,8 +12,11 @@ export interface SkillCandidate {
   candidateVersionLabel: string;
   status: SkillCandidateStatus;
   summary: string;
+  sourceDiagnosisId?: string;
+  verification?: OptimizationDraftVerification;
   sourceExperimentId?: string | null;
   retestExperimentId?: string | null;
+  retest?: CandidateRetest;
   publishedVersion?: number | null;
   hasRetestableSource: boolean;
   diff?: { path: string; before?: string | null; after?: string | null }[];
@@ -24,6 +28,13 @@ export interface CandidateRetest {
   sourceScore: number;
   candidateScore: number;
   passed: boolean;
+}
+
+function isRetestOutcome(value: unknown): value is CandidateRetest {
+  const outcome = value as Partial<CandidateRetest> | null | undefined;
+  return Boolean(outcome && (typeof outcome.experimentId === 'string' || outcome.experimentId === null) &&
+    typeof outcome.passed === 'boolean' && typeof outcome.sourceScore === 'number' && Number.isFinite(outcome.sourceScore) &&
+    typeof outcome.candidateScore === 'number' && Number.isFinite(outcome.candidateScore));
 }
 
 function segment(value: string) {
@@ -48,15 +59,16 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
       const query = new URLSearchParams({ version: String(version), ...(sessionId && { sessionId }) });
       const body = await requestJson(transport, path(projectId, name) + '?' + query, signal) as { records?: SkillCandidate[] } | null;
       if (!Array.isArray(body?.records) || body.records.some(record => typeof record?.id !== 'string' ||
-          record.baseVersion !== version || typeof record.hasRetestableSource !== 'boolean')) throw responseError();
+          record.baseVersion !== version || typeof record.hasRetestableSource !== 'boolean' ||
+          (record.sourceDiagnosisId !== undefined && (typeof record.sourceDiagnosisId !== 'string' || !record.sourceDiagnosisId.trim())) ||
+          (record.verification !== undefined && !isDraftVerification(record.verification)) ||
+          (record.retest !== undefined && !isRetestOutcome(record.retest)))) throw responseError();
       return body.records;
     },
     async retest(projectId: string, name: string, recordId: string, signal?: AbortSignal): Promise<CandidateRetest> {
-      const result = await post(projectId, name, recordId, 'retest', {}, signal) as Partial<CandidateRetest> | null;
-      if (!result || (typeof result.experimentId !== 'string' && result.experimentId !== null) ||
-          typeof result.passed !== 'boolean' || typeof result.sourceScore !== 'number' ||
-          typeof result.candidateScore !== 'number') throw responseError();
-      return result as CandidateRetest;
+      const result = await post(projectId, name, recordId, 'retest', {}, signal);
+      if (!isRetestOutcome(result)) throw responseError();
+      return result;
     },
     async publish(projectId: string, name: string, recordId: string, signal?: AbortSignal): Promise<number> {
       const body = await post(projectId, name, recordId, 'publish',

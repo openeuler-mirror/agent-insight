@@ -131,7 +131,6 @@ export function DebugWorkbench({ projectId, initialSkill, initialVersion, backHr
   return <div className="space-y-4">
     <div className="flex flex-wrap gap-3 text-sm">
       <Link className="text-primary hover:underline" href={backHref}>{translate('diagnosis.debug-workbench.back-to-execution-diagnosis')}</Link>
-      <Link className="text-primary hover:underline" href="/skill-eval">{translate('diagnosis.debug-workbench.back-to-skill-evaluation')}</Link>
     </div>
     <form className="space-y-3 rounded-md border border-border p-4" onSubmit={submit}>
       <label className="grid gap-1 text-sm">{translate('diagnosis.debug-workbench.debug-input')}<textarea className="min-h-24 rounded-md border border-border bg-background p-2"

@@ -1,3 +1,4 @@
+import type { ExperimentCasePageInfo, ExperimentCaseQuery } from './experiment-management-service';
 import type { GrayscaleTaskService, WorkbenchExecutionDetails } from './grayscale-task-service';
 import type { ExperimentCaseManagement } from './experiment-management-service';
 import type { ObservationTraceDetail } from '../observation/trace-service';
@@ -159,7 +160,7 @@ type WorkbenchManagedResult = EvaluatorResult & {
   readonly traceId?: string;
 };
 
-export interface WorkbenchExperimentCases {
+export interface WorkbenchExperimentCases extends ExperimentCasePageInfo {
   readonly id: string;
   readonly name: string;
   readonly watchMode: boolean;
@@ -173,6 +174,7 @@ export interface WorkbenchExperimentCases {
     comparisonSide?: 'a' | 'b';
     comparisonVersion?: number;
     comparisonCaseId?: string;
+    datasetCaseId?: string;
   }[];
   readonly results: readonly WorkbenchManagedResult[];
 }
@@ -280,7 +282,7 @@ export interface WorkbenchService extends WorkbenchEvaluationService, Experiment
     fileContents?: Readonly<Record<string, string>>;
   }>;
   reportExperiment(context: CallContext, id: string): Promise<ExperimentReport>;
-  experimentCases(context: CallContext, id: string, caseId?: string): Promise<WorkbenchExperimentCases>;
+  experimentCases(context: CallContext, id: string, caseId?: string, page?: ExperimentCaseQuery): Promise<WorkbenchExperimentCases>;
   startExperiment(context: CallContext, id: string, key: string): Promise<{ id: string }>;
   cancelExperiment(context: CallContext, id: string): Promise<ExperimentReport>;
   copyExperiment(context: CallContext, id: string, key: string): Promise<{ id: string; runId: string }>;

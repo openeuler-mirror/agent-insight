@@ -164,6 +164,7 @@ import { createNativeWorkbench, workbenchNativeIds } from '../../../../packages/
 import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
 import { createAgentDebugRecords } from '../../../../packages/core/diagnosis/adapters/agent-debug-records';
 import { agentDebugDiagnosisPrefix, createNativeAgentDebug } from '../../../../packages/core/diagnosis/application/native-agent-debug';
+import { analyzeModelSkillFlow } from '../../../../packages/core/optimization/application/skill-model-flow';
 import { createNativeDebugWorkbench } from '../../../../packages/core/diagnosis/application/native-debug-workbench';
 import { createDiagnosisMock } from '../../../../packages/core/diagnosis/adapters/diagnosis-mock';
 import { createTraceDiagnostics } from '../../../../packages/core/diagnosis/application/analyze-trace';
@@ -707,7 +708,10 @@ const skillOptimization = process.env.OPTIMIZATION_WORKSPACE_MOCK === '1' ? crea
   additionalSkills: workbenchMockEnabled ? [workbenchMockSkillVersions] : [],
   readDiagnosis: diagnosis ? (context, id) => diagnosis.getRun({ ...context, workspaceId: context.projectId }, id) : undefined,
 }) : undefined;
-const skillRecords = createSkillCatalogRecords(runner, projectId, createSkillUsage(service));
+const skillRecords = createSkillCatalogRecords(runner, projectId, createSkillUsage(service), async (context, content) => {
+  const model = await resolveWorkspaceCompletion(context);
+  return model && analyzeModelSkillFlow(context, content, model);
+});
 const enterpriseJournal = createSettingDocument<EnterpriseSyncJournal>(runner, 'enterprise-skill-sync', 'principal', () => ({}));
 const enterpriseSync = createEnterpriseSkillSync({
   source: process.env.ORG_SKILL_LIST_URL ? createEnterpriseSkillHttp({
@@ -807,14 +811,21 @@ const skillOptimizationController = createSkillOptimizationController(skillOptim
 function workspaceContext(context: CallContext): WorkspaceContext {
   return { ...context, workspaceId: 'workspaceId' in context && typeof context.workspaceId === 'string' ? context.workspaceId : context.projectId };
 }
-async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string) {
-  if (storedModelConfiguration) {
-    const settings = await storedModelConfiguration.readSettings(context);
+async function resolveWorkspaceCompletion(context: WorkspaceContext, configId?: string) {
+  const configuration = storedModelConfiguration;
+  if (configuration) {
+    const settings = await configuration.readSettings(context);
     const config = settings.configs.find(item => item.id === (configId ?? settings.activeConfigId));
-    if (config) return { text: await storedModelConfiguration.completeText(context, config.id, prompt), modelLabel: config.model };
+    if (config) return async (scope: WorkspaceContext, prompt: string) => ({
+      text: await configuration.completeText(scope, config.id, prompt), modelLabel: config.model,
+    });
   }
   if (configId) throw new ApplicationError({ code: 'MODEL_CONFIGURATION_NOT_FOUND', category: 'not-found',
     safeMessage: 'The selected model configuration was not found.', retryable: false });
+}
+async function completeWorkspaceText(context: WorkspaceContext, prompt: string, configId?: string) {
+  const completion = await resolveWorkspaceCompletion(context, configId);
+  if (completion) return completion(context, prompt);
   if (!runtime) return undefined;
   const { text } = await runtime.run(context, { agentKey: runtime.key, prompt, timeoutMs: 120_000 });
   return { text, modelLabel: process.env.EVALUATION_OPENCODE_MODEL ?? runtime.key };
@@ -1002,7 +1013,7 @@ const traceTags = process.env.OBSERVATION_TRACE_TAG_MOCK === '1'
 const traceTagController = createTraceTagController(traceTags, authorize, maxEvaluationBodyBytes);
 const observationRelationshipsMock = process.env.OBSERVATION_RELATIONSHIPS_MOCK === '1'
   ? createObservationRelationshipsMock({ observation: service }) : undefined;
-const rasRecords = createRasEventRecords(runner, (context, ids) => indexedBrowser.findByTaskIds(context, ids));
+const rasRecords = createRasEventRecords(runner, (context, ids) => indexedBrowser.findByTaskIds(context, ids), traceReadPrincipal);
 const traceDeletion = createObservationDeletionRecords(runner, projector, traceSummaries);
 const corrections = registerTransactions(runner, 'workspace', 'observation.corrections');
 const persistFinalResult = corrections.transaction('save-final-result', async (db, context, executionId: string, output: string,
@@ -1036,7 +1047,8 @@ const debugReportError = (error: unknown, context: WorkspaceContext) =>
 const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefined : createNativeAgentDebug({
   executionProjection,
   records: debugRecords, observation: service, archive: indexedArchive, artifacts, readSkill: readSkillForWorkflow,
-  readSkillDigest: readDiagnosisSkillDigest, complete: completeWorkspaceText, reportError: debugReportError,
+  readSkillDigest: readDiagnosisSkillDigest, complete: completeWorkspaceText,
+  alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
 const agentDebugController = nativeAgentDebug
   ? createAgentDebugController(nativeAgentDebug, authorize, maxEvaluationBodyBytes, { acceptsDiagnosisId: nativeAgentDebug.acceptsDiagnosisId })

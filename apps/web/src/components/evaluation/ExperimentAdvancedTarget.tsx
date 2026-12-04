@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from 'react';
 import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
 import type { DeviceSelection, ExperimentAgents } from '@/lib/api/evaluation-requests';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 const api = createEvaluationRequests();

@@ -5,6 +5,10 @@ import type { EvaluatorRef, ExperimentEvidence } from './evaluation';
 import { requestJson, requestResponse } from './json-request';
 import type { WorkbenchTask } from './skill-workbench';
 
+export function isNativeWorkbenchExperiment(id: string) {
+  return id.startsWith('wb-native-exp-');
+}
+
 export interface WorkbenchAsset {
   name: string;
   version: number;

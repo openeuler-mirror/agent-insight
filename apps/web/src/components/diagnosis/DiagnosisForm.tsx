@@ -1,11 +1,13 @@
 'use client';
 
+import { safeUUID } from '@/lib/safe-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { createDiagnosisClient } from '@/lib/api/diagnosis';
-import { ApiRequestError, createObservationClient, errorMessage, type TraceSummary } from '@/lib/api/observation';
+import { createObservationClient, type TraceSummary } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { diagnosisFormHref, diagnosisReportHref } from '@/lib/diagnosis-navigation';
 
@@ -81,7 +83,7 @@ export function DiagnosisForm({ projectId, initialTraceId, backHref }: {
     if (!selected || submission.current) return;
     const { revision } = selected;
     if (replay.current?.traceId !== traceId || replay.current.revision !== revision) {
-      replay.current = { traceId, revision, key: crypto.randomUUID() };
+      replay.current = { traceId, revision, key: safeUUID() };
     }
     const active = new AbortController();
     submission.current = active;

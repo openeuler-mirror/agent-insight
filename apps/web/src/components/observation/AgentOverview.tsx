@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { CircleHelp, Database, Network, RefreshCw, Trash2, Users, X } from 'lucide-react';
+import { CircleHelp, Database, Loader2, Network, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createAgentOverviewApi, type AgentQuery, type AgentSummary } from '@/lib/api/agent-overview';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { AgentEvaluationVersions } from './AgentEvaluationVersions';
 
@@ -61,6 +61,20 @@ function initialFilters(search: Record<string, string | string[] | undefined>): 
   };
 }
 
+function agentOverviewPath(selected: SelectedAgentFilters) {
+  const params = new URLSearchParams();
+  if (selected.platform !== defaults.platform) params.set('platform', selected.platform);
+  if (selected.time !== defaults.time) params.set('executionTime', selected.time);
+  if (selected.agentType !== defaults.agentType) params.set('agentLayer', selected.agentType);
+  if (selected.ownership !== defaults.ownership) params.set('ownership', selected.ownership);
+  if (selected.sort !== defaults.sort) params.set('sortBy', selected.sort);
+  if (selected.time === 'exact') {
+    if (selected.from) params.set('exactStartAt', selected.from);
+    if (selected.to) params.set('exactEndAt', selected.to);
+  }
+  return params.size ? '/agents?' + params : '/agents';
+}
+
 export function AgentOverview({ projectId, search }: { projectId: string; search: Record<string, string | string[] | undefined> }) {
   const { t: translate, localeTag } = useI18n();
   const ownershipSelectId = useId();
@@ -78,10 +92,16 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
   const [deleteError, setDeleteError] = useState<unknown>();
   const [deleted, setDeleted] = useState('');
   const deletion = useRef<AbortController>(undefined);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
   const rangeDialog = useRef<HTMLDialogElement>(null);
+  const pressedRangeBackdrop = useRef(false);
   const rangeOpen = draftRange !== undefined;
 
   useEffect(() => () => deletion.current?.abort(), []);
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (target && dialog && !dialog.open) dialog.showModal();
+  }, [target]);
   useEffect(() => {
     const dialog = rangeDialog.current;
     if (rangeOpen && dialog && !dialog.open) dialog.showModal();
@@ -92,7 +112,9 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     const from = filters.time === 'all' ? undefined :
       filters.time === 'exact' ? filters.from ? new Date(filters.from).toISOString() : undefined :
       new Date(time - hours[filters.time] * 3_600_000).toISOString();
-    const to = filters.time === 'exact' && filters.to ? new Date(filters.to).toISOString() : undefined;
+    // The last instant selected in the dialog is included, while the REST upper bound is exclusive.
+    const end = new Date(filters.time === 'exact' && filters.to ? Date.parse(filters.to) + 1 : NaN);
+    const to = Number.isFinite(end.getTime()) ? end.toISOString() : undefined;
     void api.list(projectId, {
       platform: filters.platform === 'all' ? undefined : filters.platform,
       from, to,
@@ -125,25 +147,15 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     clearPage();
     setCursors([]);
     setFilters(next);
-    const params = new URLSearchParams();
-    if (next.platform !== defaults.platform) params.set('platform', next.platform);
-    if (next.time !== defaults.time) params.set('executionTime', next.time);
-    if (next.agentType !== defaults.agentType) params.set('agentLayer', next.agentType);
-    if (next.ownership !== defaults.ownership) params.set('ownership', next.ownership);
-    if (next.sort !== defaults.sort) params.set('sortBy', next.sort);
-    if (next.time === 'exact') {
-      if (next.from) params.set('exactStartAt', next.from);
-      if (next.to) params.set('exactEndAt', next.to);
-    }
-    window.history.replaceState(null, '', params.size ? '/agents?' + params : '/agents');
+    window.history.replaceState(null, '', agentOverviewPath(next));
   }
 
   function showRange() {
     const now = Date.now();
     const duration = filters.time in hours ? hours[filters.time as keyof typeof hours] : 1;
-    setDraftRange({
-      from: filters.from || exactValue(new Date(now - duration * 3_600_000)),
-      to: filters.to || exactValue(new Date(now)),
+    setDraftRange(filters.time === 'exact' ? { from: filters.from, to: filters.to } : {
+      from: exactValue(new Date(now - duration * 3_600_000)),
+      to: exactValue(new Date(now)),
     });
     setInputError('');
   }
@@ -154,7 +166,9 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     const form = new FormData(event.currentTarget);
     const from = String(form.get('from') ?? '');
     const to = String(form.get('to') ?? '');
-    if (!Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(to)) || Date.parse(from) >= Date.parse(to)) {
+    const start = Date.parse(from);
+    const end = Date.parse(to);
+    if ((from && !Number.isFinite(start)) || (to && !Number.isFinite(end)) || start > end) {
       setInputError(translate('observation.agent-overview.start-time-must-be-before-end-time-web'));
       return;
     }
@@ -163,18 +177,27 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
     changeFilters({ time: 'exact', from, to });
   }
 
+  function dismissDelete() {
+    if (deletion.current) return;
+    deleteDialog.current?.close();
+    setTarget(undefined);
+  }
+
   async function removeAgent() {
     if (!target || deletion.current) return;
     const request = new AbortController();
     deletion.current = request;
+    deleteDialog.current?.setAttribute('closedby', 'none');
     setDeleting(true);
     setDeleteError(undefined);
     setDeleted('');
     try {
       const result = await api.remove(projectId, target.id, request.signal);
       if (request.signal.aborted) return;
+      deleteDialog.current?.close();
       setTarget(undefined);
-      setDeleted(translate('observation.agent-overview.deleted') + target.name + translate('observation.agent-overview.involving') + result.deletedTraces + translate('observation.agent-overview.traces'));
+      setDeleted(translate(target.agentType === 'subagent' ? 'observation.agent-overview.deleted-subagent' : 'observation.agent-overview.deleted-agent',
+        { name: target.name, count: result.deletedTraces }));
       clearPage();
       setCursors([]);
       setRefresh(count => count + 1);
@@ -182,7 +205,10 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
       if (!request.signal.aborted) setDeleteError(error);
     } finally {
       deletion.current = undefined;
-      if (!request.signal.aborted) setDeleting(false);
+      if (!request.signal.aborted) {
+        deleteDialog.current?.setAttribute('closedby', 'any');
+        setDeleting(false);
+      }
     }
   }
 
@@ -283,26 +309,35 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
       {listError !== undefined && <div role="alert" className="mb-3 space-y-2 rounded-md border border-border p-4">
         <p className="break-words text-sm text-error">{errorMessage(listError)}</p>
         {listError instanceof ApiRequestError && listError.status === 401 &&
-          <Link href={'/login?' + new URLSearchParams({ returnTo: '/agents' })} className="text-sm text-primary hover:underline">{translate('observation.agent-overview.connect-to-project')}</Link>}
+          <Link href={'/login?' + new URLSearchParams({ returnTo: agentOverviewPath(filters) })} className="text-sm text-primary hover:underline">{translate('observation.agent-overview.connect-to-project')}</Link>}
       </div>}
       {deleted && <p role="status" className="mb-3 text-sm">{deleted}</p>}
       {!page && listError === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('observation.agent-overview.loading-agents')}</p>}
       {page?.items.length === 0 && <p className="rounded-lg border border-dashed border-border bg-background-secondary p-6 text-center text-xs text-foreground-secondary">{translate('nav.noAgentsFiltered')}</p>}
-      {target && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/20 p-4">
-        <section role="alertdialog" aria-modal="true" className="w-full max-w-sm space-y-3 rounded-md border border-border bg-card p-4 text-sm shadow-lg"
-          aria-label={translate('observation.agent-overview.delete-agent')}>
-          <p>{translate('observation.agent-overview.confirm-delete')}{" "}<strong>{target.name}</strong>{" "}{translate('observation.agent-overview.its-linked-traces-will-also-be-permanently')}</p>
-          {deleteError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(deleteError)}</p>}
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" disabled={deleting} onClick={() => setTarget(undefined)}>{translate('observation.agent-overview.cancel')}</Button>
-            <Button variant="destructive" size="sm" disabled={deleting} onClick={() => void removeAgent()}>
-              {deleting ? translate('observation.agent-overview.deleting') : translate('observation.agent-overview.confirm-delete-2')}
-            </Button>
-          </div>
-        </section>
+      {target && <dialog ref={deleteDialog} role="alertdialog" closedby={deleting ? 'none' : 'any'}
+        aria-labelledby="agent-delete-title" aria-describedby="agent-delete-description" aria-busy={deleting || undefined}
+        onCancel={event => {
+          event.preventDefault();
+          dismissDelete();
+        }}
+        onClose={event => { if (!event.currentTarget.open) setTarget(undefined); }}
+        className="m-auto max-h-[calc(100dvh-40px)] w-[calc(100%-40px)] max-w-[400px] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-background p-6 text-foreground shadow-2xl backdrop:bg-black/45">
+        <h2 id="agent-delete-title" className="mb-4 text-lg font-semibold">{translate('observation.agent-overview.delete-agent')}</h2>
+        <p id="agent-delete-description" className="mb-5 break-words text-sm text-foreground-secondary">
+          {translate('observation.agent-overview.confirm-delete')} <strong className="text-foreground">{target.name}</strong>
+          {translate(target.agentType === 'subagent' ? 'observation.agent-overview.delete-subagent-branches' : 'observation.agent-overview.its-linked-traces-will-also-be-permanently')}
+        </p>
+        {deleteError !== undefined && <p role="alert" className="mb-4 break-words rounded-lg bg-error-subtle p-2.5 text-[13px] text-error">{errorMessage(deleteError)}</p>}
+        <div className="flex justify-end gap-2.5">
+          <Button type="button" variant="outline" autoFocus disabled={deleting} onClick={dismissDelete}>
+            {translate('observation.agent-overview.cancel')}
+          </Button>
+          <Button type="button" variant="destructive" disabled={deleting} onClick={() => void removeAgent()}>
+            {deleting && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+            {translate(deleting ? 'observation.agent-overview.deleting' : 'observation.agent-overview.confirm-delete-2')}
+          </Button>
         </div>
-      )}
+      </dialog>}
       {page && page.items.length > 0 && <ul className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))' }}>
         {page.items.map(item => {
           const Icon = item.agentType === 'subagent' ? Network : item.agentOwnership === 'system' ? Users : Database;
@@ -342,7 +377,9 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
                 })}`}>{translate('nav.agentTrace')}</Link>
               </Button>
               <Button size="sm" variant={item.agentType === 'subagent' ? 'outline' : 'secondary'} className="flex-1" asChild>
-                <Link href={`/fault?${new URLSearchParams({ agent: item.name })}`}>{translate(item.agentType === 'subagent' ? 'nav.details' : 'nav.diagnosis')}</Link>
+                <Link href={`/fault?${new URLSearchParams({ agent: item.name, platform: item.platform, ownership: item.agentOwnership })}`}>
+                  {translate(item.agentType === 'subagent' ? 'nav.details' : 'nav.diagnosis')}
+                </Link>
               </Button>
             </div>
           </li>;
@@ -359,18 +396,28 @@ export function AgentOverview({ projectId, search }: { projectId: string; search
       </div>}
       </section>
     </div>
-    <dialog ref={rangeDialog} aria-labelledby="agent-time-heading" onClose={() => setDraftRange(undefined)}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-foreground/20">
-      {draftRange && <form onSubmit={applyRange} className="space-y-4">
-        <div>
-          <h2 className="font-semibold" id="agent-time-heading">{translate('nav.exactTimeDialogTitle')}</h2>
-          <p className="mt-1 text-xs text-foreground-muted">{translate('nav.exactTimeDialogDescription')}</p>
+    <dialog ref={rangeDialog} aria-labelledby="agent-time-heading" aria-describedby="agent-time-description"
+      onClose={() => setDraftRange(undefined)}
+      onPointerDown={event => { pressedRangeBackdrop.current = event.target === event.currentTarget; }}
+      onClick={event => {
+        if (pressedRangeBackdrop.current && event.target === event.currentTarget) event.currentTarget.close();
+        pressedRangeBackdrop.current = false;
+      }}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-lg backdrop:bg-foreground/20">
+      {draftRange && <form onSubmit={applyRange} className="space-y-4 p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-semibold" id="agent-time-heading">{translate('nav.exactTimeDialogTitle')}</h2>
+            <p className="mt-1 text-xs text-foreground-muted" id="agent-time-description">{translate('nav.exactTimeDialogDescription')}</p>
+          </div>
+          <Button size="icon" variant="outline" type="button" className="size-7 shrink-0 rounded-full"
+            aria-label={translate('common.close')} onClick={() => rangeDialog.current?.close()}><X size={14} aria-hidden /></Button>
         </div>
         <label className="grid gap-1 text-sm">{translate('nav.filterExactStartTime')}
-          <Input type="datetime-local" step={1} name="from" required defaultValue={draftRange.from} />
+          <Input type="datetime-local" step={1} name="from" defaultValue={draftRange.from} />
         </label>
         <label className="grid gap-1 text-sm">{translate('nav.filterExactEndTime')}
-          <Input type="datetime-local" step={1} name="to" required defaultValue={draftRange.to} />
+          <Input type="datetime-local" step={1} name="to" defaultValue={draftRange.to} />
         </label>
         {inputError && <p role="alert" className="text-xs text-error">{inputError}</p>}
         <div className="flex justify-end gap-2">

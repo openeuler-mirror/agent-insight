@@ -47,6 +47,7 @@ export type DiagnosisModule = 'evaluation' | 'trace' | 'benchmark' | 'report';
 export interface DiagnosisModuleProgress {
   readonly module: DiagnosisModule;
   readonly state: 'running' | 'completed' | 'failed';
+  readonly updatedAt?: string;
 }
 
 export interface DiagnosisSkillBaseline {
@@ -57,6 +58,7 @@ export interface DiagnosisSkillBaseline {
 
 export interface DiagnosisRun {
   readonly id: string;
+  readonly createdAt?: string;
   readonly state: 'queued' | 'running' | 'completed' | 'failed';
   readonly analyzer?: DiagnosisAnalyzerRef;
   readonly evidence?: readonly DiagnosisEvidence[];
@@ -80,9 +82,14 @@ export interface DiagnosisSession {
   readonly updatedAt: string;
 }
 
+export interface DiagnosisSessionSummary extends DiagnosisSession {
+  readonly title?: string;
+  readonly messageCount?: number;
+}
+
 export interface DiagnosisConversation {
   readonly session: DiagnosisSession | null;
-  readonly sessions?: readonly DiagnosisSession[];
+  readonly sessions?: readonly DiagnosisSessionSummary[];
   readonly messages: readonly {
     readonly id: string;
     readonly role: 'user' | 'assistant';
@@ -95,6 +102,7 @@ export interface DiagnosisConversation {
 export interface DiagnosisConversationSelection {
   readonly sessionId?: string;
   readonly includeHistory?: boolean;
+  readonly includeSummaries?: boolean;
 }
 
 export interface DiagnosisQuestion {

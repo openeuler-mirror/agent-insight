@@ -817,6 +817,9 @@
                         "optional",
                         "handoff"
                       ]
+                    },
+                    "isOptional": {
+                      "type": "boolean"
                     }
                   }
                 }
@@ -842,6 +845,42 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  }
+                }
+              },
+              "conditionalGroups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "condition", "branches"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "condition": { "type": "string" },
+                    "branches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["label", "stepIds"],
+                        "properties": {
+                          "label": { "type": "string" },
+                          "stepIds": { "type": "array", "items": { "type": "string" } }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "loopGroups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "loopCondition", "bodyStepIds"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "loopCondition": { "type": "string" },
+                    "bodyStepIds": { "type": "array", "items": { "type": "string" } },
+                    "expectedMinCount": { "type": "integer", "minimum": 0 },
+                    "expectedMaxCount": { "type": "integer", "minimum": 0 }
                   }
                 }
               },

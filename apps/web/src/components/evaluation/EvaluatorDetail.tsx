@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { createEvaluationClient, type EvaluatorDescriptor } from '@/lib/api/evaluation';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { PresetEvaluatorContent } from './PresetEvaluatorPresentation';

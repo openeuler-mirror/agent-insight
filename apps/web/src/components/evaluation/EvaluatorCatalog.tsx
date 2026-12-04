@@ -6,7 +6,7 @@ import { EmptyState } from '@/components/feedback/EmptyState';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient, type EvaluatorDescriptor } from '@/lib/api/evaluation';
 import { createModelConfigClient, type ModelSummary } from '@/lib/api/model-config';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { EVALUATORS_PER_PAGE, EvaluatorPagination } from './EvaluatorPagination';
@@ -189,6 +189,7 @@ export function EvaluatorCatalog({ projectId, refreshVersion = 0 }: { projectId:
   });
   const current = Math.min(page, Math.max(1, Math.ceil(visible.length / EVALUATORS_PER_PAGE)));
   const activeModel = model?.projectId === projectId ? model.active : undefined;
+  const inspectedMetadata = inspected && metadataFor(inspected);
 
   return <div className={styles.catalog}>
     <aside className={styles.filters} aria-label={t('evaluation.evaluatorLibrary.filters')}>
@@ -223,6 +224,9 @@ export function EvaluatorCatalog({ projectId, refreshVersion = 0 }: { projectId:
       <EvaluatorPagination total={visible.length} page={current} setPage={goToPage} className={styles.pagination} />
     </section>
     {inspected && <PresetEvaluatorModal item={inspected} name={localized[inspected.key]?.name ?? inspected.key}
-      description={localized[inspected.key]?.description} onClose={() => setInspected(undefined)} />}
+      versions={result.items.filter(item => item.key === inspected.key)}
+      tags={evaluatorFilters(inspected).tags.filter(tag => inspectedMetadata || tag === 'benchmark' || tag === 'reference')
+        .map(tag => filterLabel(t, 'tags', tag))}
+      description={localized[inspected.key]?.description} onVersionChange={setInspected} onClose={() => setInspected(undefined)} />}
   </div>;
 }

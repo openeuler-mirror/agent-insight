@@ -1395,6 +1395,10 @@ input:focus, textarea:focus, select:focus {
   box-shadow: 0 0 0 2px var(--ring);
 }
 
+.login-input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
 .login-btn {
   background: var(--primary);
   color: var(--primary-foreground);

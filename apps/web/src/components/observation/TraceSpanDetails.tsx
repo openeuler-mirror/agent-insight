@@ -8,14 +8,16 @@ import type { TraceModelEvent } from '@/lib/observation/trace-model-event';
 import { useState } from 'react';
 import { useI18n } from '@/i18n/provider';
 import type { ObservationSpan } from '@/lib/api/observation';
+import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import {
-  spanText, traceSpanFailed, traceSpanKind, traceSpanName, traceSpanUsage,
+  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage,
 } from '@/lib/observation/trace-detail';
 import { traceEventDetail, traceEventTitle, type TraceSpawnedChild } from '@/lib/observation/trace-event-detail';
 import { cn } from '@/lib/utils';
 import { SPAN_KIND_CLASSES } from './TraceLegacyRows';
 import { TracePayload } from './TracePayload';
 import { TraceLlmEventBody } from './TraceLlmEventBody';
+import { TraceRasDetails } from './TraceRasDetails';
 
 export { TraceCopy, TracePayload, TraceSectionTitle, tracePayloadDialogClass } from './TracePayload';
 
@@ -27,12 +29,23 @@ export function traceSpanVisualKind(span: ObservationSpan) {
   return kind;
 }
 
+export function traceSpanIsChain(span: ObservationSpan) {
+  return span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain';
+}
+
+function messageBadgeLabel(span: ObservationSpan, t: ReturnType<typeof useI18n>['t']) {
+  if (traceSpanIsUserMessage(span)) return 'USER';
+  if (span.attributes.role === 'assistant') return t('observation.trace-timeline.kind-assistant');
+  if (span.attributes.role === 'system') return t('observation.trace-timeline.kind-system');
+  return t('observation.trace-timeline.kind-message');
+}
+
 export function TraceSpanBadge({ span, size = 'xs', className }: { span: ObservationSpan; size?: 'xs' | 'sm'; className?: string }) {
   const { t } = useI18n();
   const kind = traceSpanKind(span);
-  const label = kind === 'message' && span.attributes.role === 'user' ? 'USER' : ({
-    agent: 'AGENT', task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', message: t('observation.trace-timeline.kind-message'),
-    span: span.attributes.kind === 'chain' || span.attributes.trace_kind === 'chain' ? 'CHAIN' : 'SPAN',
+  const label = kind === 'message' ? messageBadgeLabel(span, t) : ({
+    agent: 'AGENT', task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', ras: 'RAS',
+    span: traceSpanIsChain(span) ? 'CHAIN' : 'SPAN',
   })[kind];
   return <span className={cn('inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-sm border font-bold uppercase tracking-wider',
     size === 'sm' ? 'h-5 px-1.5 text-xs' : 'h-4 px-1 text-[10px]', SPAN_KIND_CLASSES[traceSpanVisualKind(span)].chip, className)}>{label}</span>;
@@ -45,7 +58,7 @@ function formatClockMs(nanoseconds?: string) {
   return date.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + String(date.getMilliseconds()).padStart(3, '0');
 }
 
-export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedChild, spanHref, select }: {
+export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedChild, spanHref, select, reliabilityMarkers }: {
   span: ObservationSpan;
   duration: string;
   source?: ObservationSpan;
@@ -53,9 +66,11 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
   spawnedChild?: TraceSpawnedChild;
   spanHref?(id: string): string;
   select?(id: string): void;
+  reliabilityMarkers?: readonly ReliabilityMarker[];
 }) {
   const { t, localeTag } = useI18n();
   const event = traceEventDetail(span);
+  const projectedRecovery = reliabilityMarkers?.length && span.spanId.startsWith('ras:');
   const usage = traceSpanUsage(span);
   const title = traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span');
   const startClock = formatClockMs(span.startTimeUnixNano);
@@ -77,10 +92,11 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
         {event.status && !event.failure && <span className="inline-flex items-center gap-1 text-success font-semibold">
           <span className="size-1.5 rounded-full bg-success" />{event.status}
         </span>}
-        <TraceSpanIdentifier label={event.callId ? 'Tool Call ID' : 'Span ID'} value={event.callId ?? span.spanId} />
+        {!projectedRecovery && <TraceSpanIdentifier label={event.callId ? 'Tool Call ID' : 'Span ID'} value={event.callId ?? span.spanId} />}
       </div>
     </header>
     <div className="min-h-0 overscroll-contain" style={{ flex: 1, overflowY: 'scroll', padding: '0.875rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+      <TraceRasDetails markers={reliabilityMarkers} />
       {modelEvent && traceSpanFailed(span) && <div className="overflow-hidden rounded-md border border-error-border bg-error-subtle">
         <div className="flex items-center gap-2 border-b border-error-border px-2.5 py-1.5">
           <span className="size-1.5 shrink-0 rounded-full bg-error" />
@@ -89,8 +105,8 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
         {spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage) &&
           <pre className="whitespace-pre-wrap break-words p-2.5 text-xs text-error">{spanText(span.attributes['exception.message'], span.attributes.error, span.attributes.errorMessage)}</pre>}
       </div>}
-      {modelEvent ? <TraceLlmEventBody event={modelEvent} /> :
-        <TraceEventBody span={span} title={title} event={event} spawnedChild={spawnedChild} spanHref={spanHref} select={select} />}
+      {!projectedRecovery && (modelEvent ? <TraceLlmEventBody event={modelEvent} /> :
+        <TraceEventBody span={span} title={title} event={event} spawnedChild={spawnedChild} spanHref={spanHref} select={select} />)}
     </div>
   </section>;
 }

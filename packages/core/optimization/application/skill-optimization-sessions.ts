@@ -5,6 +5,7 @@ import type { SettingDocument } from '../../foundation/settings/setting-service'
 import type { OptimizationPlan, OptimizationPoint, OptimizationSession, OptimizationSessionSummary, SkillCatalogService,
   SkillDraft, SkillFiles, SkillOptimizationSessions, SkillPublication, SkillReference } from '../skill-optimization-service';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
 export const nativeOptimizationSessionPrefix = 'skill-opt-session-';
 export const nativeOptimizationItemPrefix = 'skill-opt-item-';
@@ -44,17 +45,17 @@ function visible(row: StoredOptimizationSession): OptimizationSession {
   return { id, title, skillName, baseVersion, updatedAt, messages, iterations };
 }
 
-function modelDraft(text: string, base: SkillFiles, pending: ReadonlySet<string>): SkillDraft {
+function modelDraft(text: string, base: SkillFiles, pending: ReadonlySet<string>) {
   try {
     const fenced = /^\s*```(?:json)?\s+([\s\S]*?)\s*```\s*$/i.exec(text);
     const draft = JSON.parse(fenced?.[1] ?? text) as SkillDraft;
     if (typeof draft.summary !== 'string' || !draft.summary.trim() || draft.summary.length > 1024 ||
       !draft.files || Array.isArray(draft.files)) throw invalid('model draft');
-    const files = skillFiles(draft.files);
+    const { files, restoredPaths } = restoreDraftFiles(draft.files, base);
     const applied = draft.appliedPlanItemIds ?? [];
     if (!Array.isArray(applied) || new Set(applied).size !== applied.length || applied.some(id => !pending.has(id)) ||
       filesDigest(files) === filesDigest(base)) throw invalid('model draft');
-    return { summary: draft.summary.trim(), files, appliedPlanItemIds: applied };
+    return { summary: draft.summary.trim(), files, appliedPlanItemIds: applied, restoredPaths };
   } catch {
     throw new ApplicationError({ code: 'OPTIMIZATION_MODEL_OUTPUT_INVALID', category: 'upstream-failure',
       safeMessage: 'The model did not return a valid changed Skill draft.', retryable: true });
@@ -172,14 +173,19 @@ export function createSkillOptimizationSessions(options: {
         'Return only JSON with summary, files (the complete map of relative paths to text including SKILL.md), and appliedPlanItemIds.',
         'Preserve unrelated content and list only pending plan items actually handled by the change.', data,
       ].join('\n'));
+      context.signal?.throwIfAborted();
       if (!response) throw new ApplicationError({ code: 'OPTIMIZATION_MODEL_REQUIRED', category: 'unavailable',
         safeMessage: 'Configure a model before starting Skill optimization.', retryable: false });
-      const draft = modelDraft(response.text, files, new Set(pending.map(item => item.id)));
+      const { restoredPaths, ...draft } = modelDraft(response.text, files, new Set(pending.map(item => item.id)));
+      const verification = verifyDraftFiles(draft.files, options.inspect(draft.files).highIssueCount, restoredPaths);
       await records.update(context, row.id, current => {
         if (current.revision !== row.revision) throw conflict('The optimization session changed while the model was running. Retry the request.');
-        current.messages.push({ id: randomUUID(), role: 'user', content: feedback }, { id: randomUUID(), role: 'agent', content: draft.summary });
+        current.messages.push(
+          { id: randomUUID(), role: 'user', content: feedback },
+          { id: randomUUID(), role: 'agent', content: draft.summary, verification },
+        );
       });
-      return { text: draft.summary, draft };
+      return { text: draft.summary, draft: { ...draft, verification } };
     },
     saveIteration(input, id, draft) {
       const files = skillFiles(draft.files);
@@ -200,8 +206,8 @@ export function createSkillOptimizationSessions(options: {
         if (row.applied[draftNumber]) return row.applied[draftNumber];
         const draft = row.iterations.find(value => value.draftNumber === draftNumber);
         if (!draft) throw missing();
-        const refs = Array.from(draft.files['SKILL.md'].matchAll(/(?:scripts|references|assets)\/[A-Za-z0-9_.\/-]+\.[A-Za-z0-9_]+/g), match => match[0]);
-        if (refs.some(ref => !Object.hasOwn(draft.files, ref)) || options.inspect(draft.files).highIssueCount) {
+        const checks = verifyDraftFiles(draft.files, options.inspect(draft.files).highIssueCount);
+        if (checks.missingReferences.length || checks.blockingFindings) {
           throw skillWorkspaceError('DRAFT_CHECK_FAILED', 'invalid-input', 'The draft has missing file references or blocking static findings.');
         }
         const result = await publish(draft.files, draft.summary);

@@ -96,6 +96,14 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
     assert.deepEqual(latest.messages, []);
     assert.deepEqual(latest.sessions?.map(item => item.id), [created.id, session.id]);
     await conversation.ask(projectId, { ...question, sessionId: created.id, message: 'Independent second conversation' }, 'ask', () => {});
+    const withSummaries = await history.session(projectId, executionId, undefined, {
+      includeHistory: true, includeSummaries: true, sessionId: created.id,
+    });
+    assert.deepEqual(withSummaries.sessions?.map(({ id, title, messageCount }) => ({ id, title, messageCount })), [
+      { id: created.id, title: 'Independent second conversation', messageCount: 2 },
+      { id: session.id, title: 'What happened?', messageCount: 4 },
+    ]);
+    assert.ok(latest.sessions?.every(item => !Object.hasOwn(item, 'messageCount')));
     const historical = await history.session(projectId, executionId, undefined, { sessionId: session.id });
     assert.deepEqual(historical.messages, stored.messages);
     assert.equal((await history.session(projectId, executionId)).session?.id, session.id);

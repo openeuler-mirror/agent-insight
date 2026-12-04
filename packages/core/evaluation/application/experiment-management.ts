@@ -7,6 +7,7 @@ import type { ExperimentRetryService } from '../experiment-retry-service';
 import type { ExperimentWatchService } from '../experiment-watch-service';
 import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../experiment-service';
 import { experimentError } from '../experiment-input';
+import { selectExperimentCasePage } from './experiment-case-page';
 
 export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'caseId' | 'evaluator'>) {
   return createHash('sha256').update(JSON.stringify([id, row.caseId, row.evaluator.key, row.evaluator.version])).digest('hex');
@@ -41,10 +42,8 @@ export function createExperimentManagementReader({
       const inScope = sourceCases.filter(row => (!frozenCases || frozenCases.has(row.id)) &&
         (!selection || selection.has(row.id)) && (!caseId || row.id === caseId));
       if (caseId && !inScope.length) throw experimentError('EXPERIMENT_CASE_NOT_FOUND', 'not-found', '未找到该实验的用例。');
-      const offset = page?.cursor ? inScope.findIndex(row => row.id === page.cursor) + 1 : 0;
-      if (page?.cursor && offset === 0) throw experimentError('EXPERIMENT_CASE_CURSOR_INVALID', 'invalid-input', '无效的实验用例分页游标。');
-      const pageRows = page ? inScope.slice(offset, offset + page.limit) : inScope;
-      const cases = await Promise.all(pageRows.map(async row => {
+      const { rows, pagination } = selectExperimentCasePage(inScope, caseId ? undefined : page);
+      const cases = await Promise.all(rows.map(async row => {
         const statuses = results.filter(result => result.caseId === row.id);
         const retry = retryStates?.get(row.id);
         const state = retry?.state === 'queued' || retry?.state === 'running' ? retry.state :
@@ -79,8 +78,7 @@ export function createExperimentManagementReader({
       }));
       const managed = target.map(row => ({ ...row, humanScore: null, humanReason: null, humanBy: null, humanAt: null }));
       const watchMode = plan.mode === 'score_only' && plan.watch !== undefined && await watch?.isEnabled(context, id) === true;
-      return { id, name: experiment.name, watchMode, cases, results: managed,
-        ...(offset + pageRows.length < inScope.length && { nextCursor: pageRows.at(-1)?.id }) };
+      return { id, name: experiment.name, watchMode, cases, results: managed, ...pagination };
     },
   };
 }

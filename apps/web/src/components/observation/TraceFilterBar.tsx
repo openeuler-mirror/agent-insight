@@ -6,13 +6,13 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
 import { hasTracePageFilters, tracePageFilterParams, traceProductSourceLabel, type TraceFilterOptions, type TracePageFilters } from '@/lib/api/trace-operations';
 import type { TraceTag } from '@/lib/api/version-management';
 import { clusterTraceTagsByPrefix } from '@/lib/observation/trace-tag-clustering';
 import { cn } from '@/lib/utils';
-import { TraceClauseEditor } from './TraceClauseEditor';
+import { TraceClauseEditor, TraceFacetReadState, useTraceFacetValues } from './TraceClauseEditor';
 
 type Choice = readonly [string, string];
 const choices = (values: string[] = []): Choice[] => values.map(value => [value, value]);
@@ -217,10 +217,41 @@ function TraceTagFilter({ tags, tagIds, onChange }: { tags: TraceTag[]; tagIds?:
 
 const sidebarColumns = ['skill', 'subagentType', 'model', 'latency', 'tokens', 'cost', 'answerScore', 'isAnswerCorrect'];
 
-export function TraceFilterSidebar({ clauses, choices, onChange }: {
-  clauses: TraceClause[]; choices?: TraceFilterOptions; onChange: (clauses: TraceClause[]) => void;
+function SidebarFacet({ projectId, column, current, onSet }: {
+  projectId: string; column: 'skill' | 'subagentType'; current: TraceClause[]; onSet: (clauses: TraceClause[]) => void;
 }) {
   const { t } = useI18n();
+  const facet = useTraceFacetValues(projectId, column);
+  const applied = current.find(clause => clause.operator === 'any of')?.value;
+  const selected = Array.isArray(applied) ? applied : [];
+  const choices = new Map<string, number | undefined>(facet.result?.data?.map(item => [item.value, item.count]));
+  for (const value of selected) {
+    if (!choices.has(value)) choices.set(value, undefined);
+  }
+  return <>
+    <TraceFacetReadState {...facet} />
+    {choices.size > 0 ? <ul className="max-h-48 overflow-auto">
+      {[...choices].map(([value, count]) => <li key={value}>
+        <label className="flex w-full cursor-pointer items-center justify-between gap-2 rounded px-1 py-1 text-left text-sm hover:bg-background-secondary">
+          <span className="flex min-w-0 items-center gap-2">
+            <input type="checkbox" className="shrink-0 accent-primary" checked={selected.includes(value)} onChange={event => {
+              const values = event.target.checked ? [...selected, value] : selected.filter(item => item !== value);
+              onSet(values.length ? [{ column, operator: 'any of', value: values }] : []);
+            }} />
+            <span className="truncate">{value}</span>
+          </span>
+          {count !== undefined && <span className="shrink-0 text-xs tabular-nums text-foreground-muted">{count}</span>}
+        </label>
+      </li>)}
+    </ul> : facet.result?.data && <p className="text-xs text-foreground-muted">{t('traceFilter.noCandidates')}</p>}
+  </>;
+}
+
+export function TraceFilterSidebar({ projectId, clauses, onChange }: {
+  projectId: string; clauses: TraceClause[]; onChange: (clauses: TraceClause[]) => void;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(() => new Set(['skill', 'model', 'latency']));
   return <div className="divide-y divide-card-border">
     {sidebarColumns.map(column => {
       const field = traceColumns.find(entry => entry[0] === column)!;
@@ -228,6 +259,7 @@ export function TraceFilterSidebar({ clauses, choices, onChange }: {
       const current = clauses.filter(clause => clause.column === column);
       const otherFields = clauses.filter(clause => clause.column !== column);
       const labelText = t(label);
+      const unit = column === 'latency' ? 'ms' : column === 'cost' ? '$' : undefined;
       const inputFor = (operator: string, description: string, numeric = false) => {
         const clause = current.find(item => item.operator === operator);
         const value = String(clause?.value ?? '');
@@ -237,12 +269,23 @@ export function TraceFilterSidebar({ clauses, choices, onChange }: {
           onBlur={event => {
             const next = event.currentTarget.value.trim();
             if (next === value || !event.currentTarget.validity.valid) return;
-            const replaced = clauses.filter(item => item.column !== column || item.operator !== operator);
-            if (next) replaced.push({ column, operator, value: numeric ? Number(next) : next });
-            onChange(replaced);
+            const updated = next ? { column, operator, value: numeric ? Number(next) : next } : undefined;
+            const replacement = numeric ? ['>=', '<='].flatMap(bound => {
+              const clause = bound === operator ? updated : current.find(item => item.operator === bound);
+              return clause ? [clause] : [];
+            }) : updated ? [updated] : [];
+            onChange([...otherFields, ...replacement]);
           }} />;
       };
-      return <details key={column} open={column === 'skill' || column === 'model' || column === 'latency' || undefined} className="group py-2">
+      return <details key={column} open={expanded.has(column)} className="group py-2" onToggle={event => {
+        const open = event.currentTarget.open;
+        setExpanded(current => {
+          if (current.has(column) === open) return current;
+          const next = new Set(current);
+          if (open) next.add(column); else next.delete(column);
+          return next;
+        });
+      }}>
         <summary className="flex cursor-pointer list-none items-center gap-1.5 px-1 text-left [&::-webkit-details-marker]:hidden">
           <ChevronRight className="size-3.5 shrink-0 text-foreground-muted group-open:rotate-90" aria-hidden />
           <span className="shrink-0 text-sm font-medium">{labelText}</span>
@@ -251,28 +294,29 @@ export function TraceFilterSidebar({ clauses, choices, onChange }: {
         </summary>
         <div className="mt-1.5 px-1">
           {type === 'number' ? <div className="flex items-center gap-1.5">
-            {inputFor('>=', t('traceFilter.minimum'), true)}
+            {inputFor('>=', unit ? t('traceFilter.minimumWithUnit', { unit }) : t('traceFilter.minimum'), true)}
             <span className="text-foreground-muted" aria-hidden>–</span>
-            {inputFor('<=', t('traceFilter.maximum'), true)}
+            {inputFor('<=', unit ? t('traceFilter.maximumWithUnit', { unit }) : t('traceFilter.maximum'), true)}
           </div> : type === 'text' ? inputFor('contains', t('traceFilter.operator.contains'))
             : type === 'boolean' ? <div className="flex gap-1 rounded border border-input p-0.5">
               {[undefined, true, false].map(value => {
-                const selected = current[0]?.value === value;
-                return <Button key={String(value)} type="button" size="sm" variant={selected ? 'secondary' : 'ghost'}
+                const selected = current.find(item => item.operator === '=')?.value === value;
+                return <Button key={String(value)} type="button" size="sm" variant={selected ? 'default' : 'ghost'}
                   className="h-6 flex-1 px-1 text-xs" aria-pressed={selected}
                   onClick={() => onChange(value === undefined ? otherFields : [...otherFields, { column, operator: '=', value }])}>
                   {t(value === undefined ? 'common.all' : 'observation.trace-clause-editor.' + (value ? 'yes' : 'no'))}
                 </Button>;
               })}
-            </div> : <TraceClauseEditor field={field} options={choices} onAdd={clause => onChange([...otherFields, clause])} />}
+            </div> : expanded.has(column) && (column === 'skill' || column === 'subagentType') &&
+              <SidebarFacet projectId={projectId} column={column} current={current} onSet={next => onChange([...otherFields, ...next])} />}
         </div>
       </details>;
     })}
   </div>;
 }
 
-export function TraceFilterBar({ filters, clauses, choices: available, tags, showFilters, onToggle, onChange, onAdd, onRemove, onRefresh, onReset }: {
-  filters: TracePageFilters; clauses: TraceClause[]; choices?: TraceFilterOptions; tags: TraceTag[]; showFilters: boolean;
+export function TraceFilterBar({ projectId, filters, clauses, choices: available, tags, showFilters, onToggle, onChange, onAdd, onRemove, onRefresh, onReset }: {
+  projectId: string; filters: TracePageFilters; clauses: TraceClause[]; choices?: TraceFilterOptions; tags: TraceTag[]; showFilters: boolean;
   onToggle: () => void; onChange: (change: TracePageFilters) => void; onAdd: (clause: TraceClause) => void;
   onRemove: (index: number) => void; onRefresh: () => void; onReset: () => void;
 }) {
@@ -344,7 +388,7 @@ export function TraceFilterBar({ filters, clauses, choices: available, tags, sho
               onClick={() => setField(undefined)}><ChevronLeft size={16} aria-hidden /></button>
             <span className="text-sm font-medium">{t(field[1])}</span>
           </div>
-          <div className="p-2"><TraceClauseEditor key={field[0]} field={field} options={available}
+          <div className="p-2"><TraceClauseEditor key={field[0]} projectId={projectId} field={field} options={available}
             onAdd={clause => { onAdd(clause); setField(undefined); input.current?.focus(); }} /></div>
         </> : <div className="py-1">
           {fieldQuery && <button type="button" className="flex w-full items-center gap-2 border-b border-card-border px-3 py-2 text-left text-xs text-foreground-muted hover:bg-background-secondary"

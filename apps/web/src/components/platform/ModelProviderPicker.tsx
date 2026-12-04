@@ -20,6 +20,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import { CATEGORY_ORDER, LLM_PROVIDERS, type LlmProvider, type LlmProviderCategory } from '@/lib/model-provider-catalog';
+import { ModelProviderLogo } from './ModelProviderLogo';
 
 export function ProviderPicker({
     onPick, onCancel,
@@ -127,7 +128,7 @@ export function ProviderPicker({
                                             style={providerCard}
                                             className="provider-pick-card"
                                         >
-                                            <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-primary-subtle text-xs font-semibold text-primary">{p.initials}</span>
+                                            <ModelProviderLogo slug={p.logoSlug} initials={p.initials} size={36} radius={9} />
                                             <div style={{ minWidth: 0, flex: 1 }}>
                                                 <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                     {p.label}

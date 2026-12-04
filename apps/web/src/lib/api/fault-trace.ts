@@ -11,7 +11,9 @@ export interface FaultTraceNode {
   kind: FaultNodeKind;
   parentId?: string;
   failed: boolean;
+  status?: string;
   durationMs?: number;
+  startTimeUnixNano?: bigint;
   attributes: Record<string, unknown>;
   input?: string;
   output?: string;
@@ -30,6 +32,7 @@ function timing(value: unknown) {
 function kindOf(span: ObservationSpan, recorded: string | undefined): FaultNodeKind {
   if (recorded === 'flow' || recorded === 'system') return recorded;
   const kind = traceSpanKind(span);
+  if (kind === 'ras') return 'span';
   return kind === 'model' ? 'llm' : kind;
 }
 
@@ -54,6 +57,8 @@ export function buildFaultTrace(rows: readonly Record<string, unknown>[]) {
     const node: FaultTraceNode = {
       id, name: traceSpanName(span) ?? span.name, kind, parentId: span.parentSpanId, attributes,
       failed: Boolean(event.failure || text(attributes['error.type'])),
+      status: event.status?.toLowerCase(),
+      startTimeUnixNano: start,
       durationMs: start !== undefined && end !== undefined && end >= start ? Number(end - start) / 1e6 : undefined,
       input: text(spanPayloadText(payload.input ?? event.input)),
       output: text(spanPayloadText(payload.output ?? event.output)),
@@ -80,24 +85,25 @@ export function buildFaultTrace(rows: readonly Record<string, unknown>[]) {
       children.set(parent.id, siblings);
     }
   }
-  const reachable = new Set<string>();
+  const stepById = new Map<string, number>();
   function visit(root: FaultTraceNode) {
     const pending = [root];
     while (pending.length) {
       const node = pending.pop()!;
-      if (reachable.has(node.id)) continue;
-      reachable.add(node.id);
-      pending.push(...children.get(node.id) ?? []);
+      if (stepById.has(node.id)) continue;
+      stepById.set(node.id, stepById.size + 1);
+      const branch = children.get(node.id) ?? [];
+      for (let index = branch.length - 1; index >= 0; index--) pending.push(branch[index]);
     }
   }
   roots.forEach(visit);
   for (const node of nodes) {
-    if (!reachable.has(node.id)) {
+    if (!stepById.has(node.id)) {
       roots.push(node);
       visit(node);
     }
   }
-  return { nodes, roots, children, byId };
+  return { nodes, roots, children, byId, stepById };
 }
 
 export function createFaultTraceClient(transport: typeof fetch = fetch) {

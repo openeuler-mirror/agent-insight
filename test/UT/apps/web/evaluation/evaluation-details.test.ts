@@ -48,6 +48,21 @@ test('the case reader rejects an unselected case in a score-only experiment', as
     /WEB_EXPERIMENT_CASE_NOT_FOUND/);
 });
 
+test('the case reader opens a saved failure before Trace evidence is available', async () => {
+  const dataset = { id: 'dataset', revision: '1', digest: 'sha256:failed' };
+  const testCase = { id: 'failure', input: 'missing archive', expectedOutput: '' };
+  const transport: typeof fetch = async url => Response.json(String(url).endsWith('/report')
+    ? { experiment: { plan: { dataset, mode: 'score_only', evidence: [] } }, results: [] }
+    : { ...dataset, cases: [testCase] });
+
+  const row = { ...testCase, state: 'failed' as const };
+  const detail = await readExperimentCase('project', 'experiment', testCase.id, undefined, transport, Promise.resolve(row));
+  assert.equal(detail.item.input, testCase.input);
+  assert.equal(detail.selectedTrace, undefined);
+  await assert.rejects(() => readExperimentCase('project', 'experiment', testCase.id, undefined,
+    transport, Promise.resolve({ ...row, state: 'completed' })), /WEB_EXPERIMENT_CASE_NOT_FOUND/);
+});
+
 test('the case reader uses pinned Trace evidence when the experiment has no dataset', async () => {
   const evidence = { caseId: 'a', traceId: 'pinned', revision: 'original', spanId: 'span-a', referenceOutput: 'answer' };
   const result = { caseId: 'a', traceId: 'pinned' };

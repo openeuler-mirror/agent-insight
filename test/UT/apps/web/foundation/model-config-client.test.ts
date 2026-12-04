@@ -10,13 +10,30 @@ test('reads project model settings without forwarding or retaining credential va
     assert.equal(init?.credentials, 'same-origin');
     assert.equal(new Headers(init?.headers).has('authorization'), false);
     return Response.json({
-      configs: [{ ...config, apiKey: 'opaque', headers: { secret: 'opaque' }, baseUrl: 'https://user:opaque@example.test' }],
+      configs: [{ ...config, apiKey: 'opaque', headers: { secret: 'opaque' }, baseUrl: 'https://user:opaque@example.test',
+        apiKeyConfigured: true, customHeaderCount: 1 }],
       activeConfigId: config.id, searchProvider: 'tavily', searchCredentialConfigured: true, searchApiKey: 'opaque',
     });
   });
   assert.deepEqual(await client.getSettings('p/1'), {
     configs: [config], activeConfigId: config.id, searchProvider: 'tavily', searchCredentialConfigured: true,
   });
+});
+
+test('reads separate registry credential indicators while dropping secret material', async () => {
+  const base = { name: 'Model', provider: 'custom', model: 'test', credentialConfigured: true };
+  const client = createModelConfigClient(async () => Response.json({
+    configs: [
+      { ...base, id: 'header-only', apiKeyConfigured: false, customHeaderCount: 2, headers: { fake: 'secret-fixture' } },
+      { ...base, id: 'empty', credentialConfigured: false, apiKeyConfigured: false, customHeaderCount: 0 },
+      { ...base, id: 'legacy', customHeaderCount: -1, apiKey: 'secret-fixture' },
+    ],
+    activeConfigId: 'header-only', searchProvider: 'none', searchCredentialConfigured: false,
+  }));
+  const registry = await client.getRegistry('default');
+  assert.deepEqual(registry.configs.map(model => [model.apiKeyConfigured, model.customHeaderCount]),
+    [[false, 2], [false, 0], [undefined, undefined]]);
+  assert.doesNotMatch(JSON.stringify(registry), /secret-fixture/);
 });
 
 test('shows only valid uncredentialed service URLs in the model registry', async () => {

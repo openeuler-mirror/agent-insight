@@ -6,13 +6,15 @@ import type {
   SkillReference, SkillRetestPlan,
 } from '../skill-optimization-service';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
 export const candidatePrefix = 'skill-candidate-';
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const conflict = (message: string) => skillWorkspaceError('CANDIDATE_STATE_CONFLICT', 'conflict', message);
 const closed = (entry: StoredCandidate) => entry.status === 'abandoned' || entry.status === 'published';
 
-export type StoredCandidate = Omit<SkillCandidate, 'diff'> & {
+export type StoredCandidate = Omit<SkillCandidate, 'diff' | 'status'> & {
+  status: Exclude<SkillCandidate['status'], 'retesting'>;
   fingerprint: string;
   name: string;
   base: SkillReference;
@@ -21,7 +23,6 @@ export type StoredCandidate = Omit<SkillCandidate, 'diff'> & {
   sessionId?: string;
   staticEvaluationId?: string;
   diagnosisId?: string;
-  retest?: CandidateRetest;
   retestProofId?: string;
   retestError?: ApiError;
   lease?: { token: string; expiresAt: number };
@@ -80,7 +81,8 @@ export function createSkillCandidates(options: {
   };
   getSession: SkillOptimizationService['getSession'];
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
-  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string }>;
+  generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string; restoredPaths: string[] }>;
+  inspect(files: SkillFiles): { highIssueCount: number };
   inspectSource(context: WorkspaceContext, name: string, input: CandidateInput): Promise<boolean>;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
 }): SkillCandidateService {
@@ -93,32 +95,41 @@ export function createSkillCandidates(options: {
     return entry;
   }
   function make(input: Pick<StoredCandidate, 'id' | 'name' | 'base' | 'baseVersion' | 'summary' | 'original' | 'files' |
-    'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId'>): StoredCandidate {
+    'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId' | 'verification'>): StoredCandidate {
     if (filesDigest(input.original) === filesDigest(input.files)) throw conflict('The candidate is identical to the base Skill.');
     return { ...input, status: 'pending_retest', candidateVersionLabel: 'v' + input.baseVersion + '-candidate' };
   }
   async function effective(context: WorkspaceContext, entry: StoredCandidate) {
-    if (closed(entry) || !entry.retestProofId) return entry;
+    if (!closed(entry) && (entry.lease?.expiresAt ?? 0) > Date.now()) {
+      return { ...entry, retest: undefined, retestError: undefined, status: 'retesting' as const };
+    }
+    if (!entry.retestProofId || entry.status === 'abandoned' || (entry.status === 'published' && entry.retest)) return entry;
     const proof = await queue.read(context, entry.id, entry.retestProofId);
     if (proof?.state === 'succeeded' && proof.result) return {
-      ...entry, retest: proof.result, status: proof.result.passed ? 'retest_passed' as const : 'retest_failed' as const,
+      ...entry, retest: proof.result, retestError: undefined, status: entry.status === 'published' ? entry.status :
+        proof.result.passed ? 'retest_passed' as const : 'retest_failed' as const,
     };
+    if (entry.status === 'published') return entry;
     if (proof?.state === 'failed') return { ...entry, retest: undefined, retestError: proof.error, status: 'retest_failed' as const };
-    if (proof && ['running', 'queued'].includes(proof.state)) return { ...entry, retest: undefined, status: 'pending_retest' as const };
+    if (proof?.state === 'running' || proof?.state === 'queued') {
+      return { ...entry, retest: undefined, retestError: undefined, status: 'retesting' as const };
+    }
     return entry;
   }
-  function visible(entry: StoredCandidate): SkillCandidate {
-    const { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion } = entry;
+  function visible(entry: Omit<StoredCandidate, 'status'> & Pick<SkillCandidate, 'status'>): SkillCandidate {
+    const { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId,
+      diagnosisId, retest, publishedVersion, verification } = entry;
     const paths = [...new Set([...Object.keys(entry.original), ...Object.keys(entry.files)])].sort();
     const diff = paths.filter(path => entry.original[path] !== entry.files[path]).map(path =>
       ({ path, before: entry.original[path], after: entry.files[path] }));
     return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion,
-      error: entry.retestError, diff };
+      ...(diagnosisId && { sourceDiagnosisId: diagnosisId }), ...(retest && { retest }),
+      ...(verification && { verification }), error: entry.retestError, diff };
   }
   function assertFingerprint(entry: StoredCandidate, expected: string) {
     if (entry.fingerprint !== expected) throw conflict('The operation key was already used for another candidate.');
   }
-  function publishable(entry: StoredCandidate) {
+  function publishable(entry: Pick<SkillCandidate, 'status' | 'retest'>) {
     if (!entry.retest?.passed || entry.status !== 'retest_passed') throw conflict('The candidate must pass retest before publication.');
   }
   return {
@@ -135,8 +146,9 @@ export function createSkillCandidates(options: {
       const findings = selectedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
       if (!findings.length) throw conflict('The diagnosis has no findings to address.');
       const proposal = await options.generate(context, { original: base.files, findings, ...(selection?.constraints && { constraints: selection.constraints }) });
+      const verification = verifyDraftFiles(proposal.files, options.inspect(proposal.files).highIssueCount, proposal.restoredPaths);
       const stored = await records.put(context, make({ id, name: base.name, base: asset, baseVersion: base.version,
-        original: base.files, files: skillFiles(proposal.files), summary: proposal.summary, fingerprint: expected,
+        original: base.files, files: proposal.files, summary: proposal.summary, fingerprint: expected, verification,
         hasRetestableSource: !!diagnosis.sourceExperimentId, diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
       assertFingerprint(stored, expected);
       return { id: stored.id };
@@ -202,6 +214,7 @@ export function createSkillCandidates(options: {
           if (row.lease?.token !== lease || closed(row)) throw conflict('The candidate changed before the retest finished.');
           row.status = result.passed ? 'retest_passed' : 'retest_failed';
           row.retest = result;
+          row.retestError = undefined;
           row.retestProofId = undefined;
           row.lease = undefined;
         });
@@ -223,6 +236,7 @@ export function createSkillCandidates(options: {
         if (!row.retestProofId) publishable(row);
         const receipt = await publish();
         row.status = 'published';
+        row.retest = entry.retest;
         row.publishedVersion = receipt.version.version;
         return row.publication = receipt;
       });
@@ -242,12 +256,12 @@ export function createSkillCandidates(options: {
   };
 }
 
-export function proposedDraft(value: string): { files: SkillFiles; summary: string } {
+export function proposedDraft(value: string, original: SkillFiles) {
   try {
     const fenced = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i.exec(value);
     const body = JSON.parse(fenced?.[1] ?? value) as { files: SkillFiles; summary: string };
     if (!body || typeof body.summary !== 'string' || !body.summary.trim() || body.summary.length > 1024) throw invalid('summary');
-    return { files: skillFiles(body.files), summary: body.summary.trim() };
+    return { ...restoreDraftFiles(body.files, original), summary: body.summary.trim() };
   } catch {
     throw skillWorkspaceError('CANDIDATE_OUTPUT_INVALID', 'invalid-input', 'The model did not return a complete Skill candidate.');
   }

@@ -8,12 +8,27 @@ export interface ExecutionSession {
   thread?: { id: string; previousExecutionId?: string; nextExecutionId?: string; events: Record<string, unknown>[] };
 }
 
+export interface ReliabilityMarker {
+  id: string;
+  kind: string;
+  severity: string;
+  summary?: string;
+  occurredAt: string;
+  anchor?: { spanId?: string; messageId?: string; partId?: string; callId?: string; channel?: string };
+  actions: readonly { type: string; message?: string }[];
+  results: readonly {
+    action: string; occurredAt: string; ok: boolean; phase?: 'terminating' | 'failed'; channel?: string; error?: string;
+    deliveryMessageId?: string; message?: string;
+  }[];
+}
+
 export interface ExecutionReliability {
   executionId: string;
   lifecycleStatus: string;
   anomalyStatus: string;
   anomalyCount: number;
   summary: { faultDetected: boolean; mitigationTriggered: boolean; recovered: boolean; finalOutcome: string };
+  markers?: readonly ReliabilityMarker[];
   faults: {
     faultType: string;
     severity: string;

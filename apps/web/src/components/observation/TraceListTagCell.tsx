@@ -21,9 +21,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
-import { createVersionManagementApi, type TagKind, type TraceTag } from '@/lib/api/version-management';
+import { createVersionManagementApi, type TagKind, type TraceTag, type TraceTagDraft } from '@/lib/api/version-management';
 import { clusterTraceTagsByPrefix, fitTraceTagCount } from '@/lib/observation/trace-tag-clustering';
 import { cn } from '@/lib/utils';
 
@@ -66,6 +66,7 @@ export function TraceListTagCell({
     onTagsChanged,
     onTagCreated,
     mode = 'cell',
+    disabledReason,
 }: {
     projectId: string;
     executionId: string;
@@ -74,6 +75,7 @@ export function TraceListTagCell({
     onTagsChanged: (executionId: string, tags: ExecutionTag[]) => void;
     onTagCreated: (tag: TraceTag) => void;
     mode?: 'cell' | 'button';
+    disabledReason?: string;
 }) {
     const { t, localeTag } = useI18n();
     const selectedIds = useMemo(() => new Set(selectedTags.map(tag => tag.id)), [selectedTags]);
@@ -91,6 +93,7 @@ export function TraceListTagCell({
     const popoverId = useId();
     const headingId = useId();
     const mutation = useRef<AbortController | null>(null);
+    const createdTag = useRef<{ draft: TraceTagDraft; id: string } | undefined>(undefined);
 
     useEffect(() => () => mutation.current?.abort(), []);
 
@@ -156,11 +159,18 @@ export function TraceListTagCell({
         if (!name) return;
         void change(async signal => {
             const draft = { name, kind: newKind, color: newColor, description: '' };
-            const id = await catalog.save(projectId, draft, undefined, signal);
-            signal.throwIfAborted();
-            onTagCreated({ ...draft, id, usageCount: 0 });
+            let created = createdTag.current;
+            if (!created || created.draft.name !== draft.name || created.draft.kind !== draft.kind || created.draft.color !== draft.color) {
+                const id = await catalog.save(projectId, draft, undefined, signal);
+                signal.throwIfAborted();
+                created = { draft, id };
+                createdTag.current = created;
+                onTagCreated({ ...draft, id, usageCount: 0 });
+            }
+            const id = created.id;
             const updated = await api.addTags(projectId, executionId, [id], signal);
             signal.throwIfAborted();
+            createdTag.current = undefined;
             setNewName('');
             setNewKind('business');
             setNewColor('#6366f1');
@@ -219,13 +229,14 @@ export function TraceListTagCell({
         'aria-label': t('tracePage.editTags'),
         'aria-expanded': open,
         'aria-haspopup': 'dialog',
+        disabled: Boolean(disabledReason),
     } as const;
 
     const trigger = mode === 'button' ? (
         <button
             {...triggerAttributes}
             type="button"
-            title={selectedTags.length > 0 ? allTagNames : t('tracePage.editTags')}
+            title={disabledReason ?? (selectedTags.length > 0 ? allTagNames : t('tracePage.editTags'))}
             onClick={ev => ev.stopPropagation()}
             className="group/tag inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border-dark bg-card px-2 py-0.5 text-xs hover:bg-background-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

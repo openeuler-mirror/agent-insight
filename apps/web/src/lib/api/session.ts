@@ -15,7 +15,7 @@ function fetchSessionIdentity(token: string, options: SessionOptions) {
   });
 }
 
-export async function traceLoginRedirect(url: Pick<URL, 'pathname' | 'search'>, token: string | undefined, options: SessionOptions) {
+export async function pageLoginRedirect(url: Pick<URL, 'pathname' | 'search'>, token: string | undefined, options: SessionOptions) {
   if (validSessionToken(token)) {
     const status = await fetchSessionIdentity(token, options).then(response => response.status, () => undefined);
     if (status !== 401) return;

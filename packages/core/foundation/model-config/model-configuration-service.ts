@@ -22,6 +22,8 @@ export interface ModelSummary extends Pick<ModelConnection, 'model' | 'provider'
   id: string;
   name: string;
   credentialConfigured: boolean;
+  apiKeyConfigured?: boolean;
+  customHeaderCount?: number;
 }
 
 export interface ModelSettings {

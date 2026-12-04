@@ -1,3 +1,4 @@
+import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ObservationTraceDetail, ObservationTraceSummary } from '../../observation/trace-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
@@ -843,13 +844,15 @@ export function createWorkbenchEvaluationMock(options: {
       const state = workspace(context);
       return structuredClone(report(state, findExperiment(state, id)));
     },
-    async experimentCases(context, id, caseId) {
+    async experimentCases(context, id, caseId, page) {
       const state = workspace(context);
       const record = findExperiment(state, id);
       const view = report(state, record);
-      const inputs = record.inputs.filter(item => !caseId || caseId === item.id);
+      const matching = record.inputs.filter(item => !caseId || caseId === item.id);
+      const { rows: inputs, pagination } = selectExperimentCasePage(matching, caseId ? undefined : page);
+      const ids = new Set(inputs.map(item => item.id));
       return {
-        id, name: record.experiment.name, watchMode: record.watch?.enabled === true,
+        id, name: record.experiment.name, watchMode: record.watch?.enabled === true, ...pagination,
         cases: inputs.map(item => {
           const current = record.run?.caseIds.includes(item.id) && view.job?.state;
           const state = current === 'running' ? 'running' : record.finishedCases.has(item.id) ? 'completed' :
@@ -858,7 +861,7 @@ export function createWorkbenchEvaluationMock(options: {
             actualOutput: state === 'completed' ? record.caseOutputs.get(item.id) ?? (item.expectedOutput || 'Mock output') : undefined,
             traceId: view.results.find(result => result.caseId === item.id)?.traceId, state };
         }),
-        results: resultRows(state, record).filter(item => !caseId || caseId === item.caseId)
+        results: resultRows(state, record).filter(item => ids.has(item.caseId))
           .map(item => ({ ...item, humanScore: null, humanReason: null, humanBy: null, humanAt: null })),
       };
     },

@@ -3,6 +3,8 @@ import type { ErrorCategory } from '../foundation/common/errors/error-code';
 import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchView } from './workbench-evaluation-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
 
+export const workbenchCaseFieldLimit = 16 * 1024;
+
 export function workbenchError(code: string, safeMessage: string, category: ErrorCategory = 'invalid-input') {
   return new ApplicationError({ code, category, safeMessage, retryable: false });
 }
@@ -98,8 +100,15 @@ export function workbenchExperimentCommand(name: string, value: unknown): { asse
   if (traceSource === 'existing' && preset === 'use-case') {
     const evidence = list(data.evidence, item => {
       const row = workbenchObject(item);
+      const { referenceOutput } = row;
+      if (referenceOutput !== undefined &&
+          (typeof referenceOutput !== 'string' || !referenceOutput.trim() ||
+            Buffer.byteLength(referenceOutput) > workbenchCaseFieldLimit || referenceOutput.includes('\0'))) {
+        throw invalidWorkbench();
+      }
       return { caseId: workbenchText(row.caseId), traceId: workbenchText(row.traceId),
-        revision: workbenchText(row.revision), spanId: workbenchText(row.spanId) };
+        revision: workbenchText(row.revision), spanId: workbenchText(row.spanId),
+        ...(referenceOutput !== undefined && { referenceOutput }) };
     });
     if (new Set(evidence.map(item => item.caseId)).size !== evidence.length) throw invalidWorkbench();
     return { asset, draft: { ...common, preset, traceSource, evidence,

@@ -1,7 +1,9 @@
 import { createUiError } from '../../i18n/client-message';
 import { readServerEvents } from './event-stream';
 import { requestResponse } from './json-request';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
+
+export const skillOptimizationFeedbackLimit = 8192;
 
 export interface OptimizationSessionSummary {
   id: string;
@@ -18,12 +20,30 @@ export interface OptimizationDraft {
   appliedPlanItemIds?: string[];
 }
 
+export interface OptimizationDraftVerification {
+  restoredPaths: string[];
+  missingReferences: string[];
+  blockingFindings: number;
+}
+
+export interface GeneratedOptimizationDraft extends OptimizationDraft {
+  verification?: OptimizationDraftVerification;
+}
+
+export function isDraftVerification(value: unknown): value is OptimizationDraftVerification {
+  const verification = value as Partial<OptimizationDraftVerification> | null;
+  return Boolean(verification && typeof verification.blockingFindings === 'number' &&
+    Number.isSafeInteger(verification.blockingFindings) && verification.blockingFindings >= 0 &&
+    Array.isArray(verification.restoredPaths) && verification.restoredPaths.every(path => typeof path === 'string') &&
+    Array.isArray(verification.missingReferences) && verification.missingReferences.every(path => typeof path === 'string'));
+}
+
 export interface OptimizationIteration extends OptimizationDraft {
   draftNumber: number;
 }
 
 export interface OptimizationSession extends OptimizationSessionSummary {
-  messages: { id: string; role: 'user' | 'agent'; content: string }[];
+  messages: { id: string; role: 'user' | 'agent'; content: string; verification?: OptimizationDraftVerification }[];
   iterations: OptimizationIteration[];
 }
 
@@ -59,10 +79,11 @@ function invalid() {
   return createUiError("web.errors.skillOptimizationSession.apiResponseError", "WEB_API_RESPONSE_ERROR");
 }
 
-function draftValue(value: unknown): OptimizationDraft {
-  const draft = value as OptimizationDraft | null;
+function draftValue(value: unknown): GeneratedOptimizationDraft {
+  const draft = value as GeneratedOptimizationDraft | null;
   if (!draft || typeof draft.summary !== 'string' || !draft.files || Array.isArray(draft.files) ||
-      typeof draft.files !== 'object' || !Object.values(draft.files).every(item => typeof item === 'string')) throw invalid();
+      typeof draft.files !== 'object' || !Object.values(draft.files).every(item => typeof item === 'string') ||
+      (draft.verification !== undefined && !isDraftVerification(draft.verification))) throw invalid();
   return draft;
 }
 
@@ -115,7 +136,7 @@ export function createSkillOptimizationSessionApi(transport: typeof fetch = fetc
     },
     async chat(projectId: string, input: {
       threadId: string; skillName: string; baseVersion: number; userFeedback: string; planId?: string;
-    }, onText: (delta: string) => void, signal?: AbortSignal): Promise<OptimizationDraft | undefined> {
+    }, onText: (delta: string) => void, signal?: AbortSignal): Promise<GeneratedOptimizationDraft | undefined> {
       const response = await requestResponse(transport, opt(projectId) + '/chat', signal, payload('POST', input));
       const interruption = () => createUiError('web.errors.skill-optimization-session.streamInterrupted', 'WEB_SKILL_OPT_STREAM_INTERRUPTED');
       for await (const event of readServerEvents(response, interruption().message, signal)) {
@@ -145,7 +166,9 @@ export function createSkillOptimizationSessionApi(transport: typeof fetch = fetc
     },
     saveDraft(projectId: string, id: string, draft: OptimizationDraft, signal?: AbortSignal) {
       return read<{ iteration: OptimizationIteration }>(
-        sessionPath(projectId, id) + '/iterations', signal, payload('POST', draft),
+        sessionPath(projectId, id) + '/iterations', signal, payload('POST', {
+          summary: draft.summary, files: draft.files, resolvedIssueIds: draft.resolvedIssueIds, appliedPlanItemIds: draft.appliedPlanItemIds,
+        }),
       );
     },
     applyDraft(projectId: string, id: string, draftNumber: number, signal?: AbortSignal) {

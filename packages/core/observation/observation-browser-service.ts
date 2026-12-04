@@ -93,6 +93,13 @@ export interface TraceFilterOptions {
   readonly users?: readonly string[];
 }
 
+export const traceFacetColumns = ['skill', 'subagentType', 'framework', 'sourceKind', 'agentName', 'model'] as const;
+export type TraceFacetColumn = typeof traceFacetColumns[number];
+export interface TraceFacetValue {
+  readonly value: string;
+  readonly count: number;
+}
+
 export interface TraceListStatistics {
   readonly filterOptions?: TraceFilterOptions;
   readonly total: number;
@@ -281,6 +288,7 @@ export interface ObservationBrowserService {
   compareVersions(context: WorkspaceContext, query: VersionAnalysisQuery): Promise<VersionCompare>;
   listVersionTraces(context: WorkspaceContext, tagId: string, query: VersionAnalysisQuery, limit: number): Promise<VersionTraces>;
   getTraceListStatistics(context: WorkspaceContext, query: ObservedExecutionQuery, includeFilterOptions?: boolean): Promise<TraceListStatistics>;
+  listTraceFacetValues(context: WorkspaceContext, query: ObservedExecutionQuery, column: TraceFacetColumn): Promise<readonly TraceFacetValue[]>;
   listExecutions(context: WorkspaceContext, query: ObservedExecutionQuery): Promise<Page<ObservedExecution>>;
   updateExecution(context: WorkspaceContext, selector: ExecutionSelector, patch: ExecutionPatch): Promise<ObservedExecution>;
   deleteExecutions(context: WorkspaceContext, selector: ExecutionSelector): Promise<number>;

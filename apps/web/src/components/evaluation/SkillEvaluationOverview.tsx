@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useI18n } from '@/i18n/provider';
 import { createSpecializedEvaluationApi } from '@/lib/api/specialized-evaluation';
 import { createTrajectoryEvaluationApi } from '@/lib/api/trajectory-evaluation';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 
 const evaluation = createSpecializedEvaluationApi();
 const trajectory = createTrajectoryEvaluationApi();

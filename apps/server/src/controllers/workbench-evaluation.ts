@@ -1,3 +1,4 @@
+import { experimentCaseQuery } from './experiment-management';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   invalidWorkbench, workbenchCaseIds, workbenchError, workbenchExperimentCommand, workbenchObject,
@@ -284,7 +285,7 @@ export function createWorkbenchEvaluationController(
       throw invalidWorkbench();
     } },
     { method: 'GET', path: new RegExp(experimentPath + '$'), async handle(context, [id], _req, query) {
-      const management = await service.experimentCases(context, id, workbenchOptionalText(query.get('caseId') ?? undefined));
+      const management = await service.experimentCases(context, id, workbenchOptionalText(query.get('caseId') ?? undefined), experimentCaseQuery(query));
       return [200, feedback ? { ...management, results: await feedback.withScoreAdjustments(context, id, management.results) } : management];
     } },
     { method: 'GET', path: /^\/evaluation\/experiments\/cancellations$/, async handle(context, [], _req, query) {

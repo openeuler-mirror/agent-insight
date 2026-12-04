@@ -57,16 +57,28 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
   assert.equal(draft.values.output, 'world');
   await assert.rejects(service.prepareTraceDraft(caller, { traceId, revision: 'd'.repeat(64) }), { name: 'ApplicationError' });
 
-  const fields = [{ key: 'custom_output', label: 'Output', type: 'text' as const }];
-  const cases = [{ source: draft.source, values: {} }];
-  const fieldMappings = [{ key: 'custom_output', source: 'output' as const }];
+  const fields = [
+    { key: 'custom_output', label: 'Output', type: 'text' as const },
+    { key: 'custom_trace', label: 'Flow', type: 'json' as const },
+    { key: 'custom_input', label: 'Question', type: 'text' as const },
+  ];
+  const editedTrace = [{ name: 'Reviewed step' }];
+  const cases = [{ source: draft.source, values: { custom_output: 'reviewed answer', custom_trace: editedTrace, custom_input: 'reviewed question' } }];
+  const fieldMappings = [
+    { key: 'custom_output', source: 'output' as const },
+    { key: 'custom_trace', source: 'trace' as const },
+    { key: 'custom_input', source: 'input' as const },
+  ];
   const request = { target: { mode: 'new' as const, name: 'Backflow', fields }, cases, fieldMappings };
   const saved = await service.saveBackflow(caller, request, 'backflow-key');
   assert.deepEqual(await service.saveBackflow(caller, request, 'backflow-key'), saved);
   await assert.rejects(service.saveBackflow(caller, { ...request, cases: [...cases, ...cases] }, 'backflow-key'), { name: 'ApplicationError' });
   const dataset = await datasetService.get(caller, saved.datasetId, saved.revision);
   assert.equal(dataset.cases[0].id, saved.caseIds[0]);
-  assert.deepEqual(dataset.cases[0].values, { custom_output: 'world' });
+  assert.deepEqual(dataset.cases[0].values, cases[0].values);
+  assert.equal(dataset.cases[0].input, 'reviewed question');
+  assert.equal(dataset.cases[0].expectedOutput, 'reviewed answer');
+  assert.equal(dataset.cases[0].trajectory, JSON.stringify(editedTrace));
   const reused = await service.saveBackflow(caller, { cases, fieldMappings,
     target: { mode: 'existing', datasetId: saved.datasetId, revision: saved.revision } }, 'backflow-more');
   assert.equal(reused.inserted, 0);
@@ -95,7 +107,7 @@ test('evaluation requests pin Trace revisions, read back backflow cases and isol
   const updated = await datasetService.get(caller, childSaved.datasetId, childSaved.revision);
   const originalId = 'trace-' + createHash('sha256').update(JSON.stringify({ traceId, revision })).digest('hex').slice(0, 32);
   assert.deepEqual(updated.cases.map(row => [row.id, row.expectedOutput]), [
-    [originalId, 'world'], [childSaved.caseIds[0], 'child answer'],
+    [originalId, 'reviewed answer'], [childSaved.caseIds[0], 'child answer'],
   ]);
   assert.notEqual(childSaved.caseIds[0], originalId);
 

@@ -10,7 +10,7 @@ import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { createQuickstartGuideApi, type QuickstartGuideState } from '@/lib/api/quickstart-guide';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 
 const guide = createQuickstartGuideApi();
 
@@ -59,6 +59,7 @@ export function QuickstartGuide() {
   const [state, setState] = useState<QuickstartGuideState>();
   const [selected, setSelected] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(true);
   const [error, setError] = useState<unknown>();
   const [status, setStatus] = useState('');
   const [reload, setReload] = useState(0);
@@ -68,9 +69,15 @@ export function QuickstartGuide() {
     const read = new AbortController();
     setError(undefined);
     guide.read(read.signal).then(next => {
-      if (!read.signal.aborted) setState(next);
+      if (read.signal.aborted) return;
+      setState(next);
+      setSelected(undefined);
     }, failure => {
-      if (!read.signal.aborted) setError(failure);
+      if (read.signal.aborted) return;
+      setState(undefined);
+      setError(failure);
+    }).finally(() => {
+      if (!read.signal.aborted) setReading(false);
     });
     return () => read.abort();
   }, [reload]);
@@ -83,11 +90,13 @@ export function QuickstartGuide() {
   const stage = stages[index];
   const deferredToday = sameDay(state?.dismissedAt);
   const tracking = !!state && !state.guideDisabled && !deferredToday;
-  const marked = state?.completedSteps.includes(stage.id) ? t('tracePage.statusSuccess') :
+  const controlsDisabled = busy || reading;
+  const needsLogin = error instanceof ApiRequestError && error.status === 401;
+  const marked = state?.completedSteps.includes(stage.id) ? t('evaluation.experimentWorkspace.completed') :
     state?.skippedSteps.includes(stage.id) ? t('platform.quickstartGuide.skipped') : t('platform.quickstartGuide.incomplete');
 
   async function update(change: Partial<QuickstartGuideState>, message: string) {
-    if (!state || operation.current) return;
+    if (!state || reading || operation.current) return;
     const request = new AbortController();
     operation.current = request;
     setBusy(true);
@@ -97,10 +106,11 @@ export function QuickstartGuide() {
       const next = await guide.update(change, request.signal);
       if (request.signal.aborted) return;
       setState(next);
-      if (change.currentStep !== undefined) setSelected(undefined);
+      setSelected(undefined);
       setStatus(message);
     } catch (failure) {
       if (!request.signal.aborted) {
+        if (failure instanceof ApiRequestError && failure.status === 401) setState(undefined);
         if (change.currentStep !== undefined) setSelected(undefined);
         setError(failure);
       }
@@ -113,7 +123,7 @@ export function QuickstartGuide() {
   function select(next: number) {
     if (operation.current) return;
     setSelected(next);
-    if (tracking && next !== index) {
+    if (tracking && !reading && next !== index) {
       void update({ currentStep: next, lastShownAt: new Date().toISOString() }, t('platform.quickstartGuide.guidePositionSaved'));
     }
   }
@@ -244,36 +254,45 @@ export function QuickstartGuide() {
             </div>
           </div>
         </section>
-        {state && <p className="text-sm text-foreground-muted">{marked}</p>}
-        {tracking && <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={busy || index === 0} onClick={() => select(index - 1)}>{t('guide.buttons.prev')}</Button>
-          <Button type="button" size="sm" disabled={busy} onClick={() => mark('completedSteps')}>{t('platform.quickstartGuide.markComplete')}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => mark('skippedSteps')}>{t('platform.quickstartGuide.skipThisStage')}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy || index === stages.length - 1} onClick={() => select(index + 1)}>{t('guide.buttons.next')}</Button>
-        </div>}
-      {error !== undefined && <div role="alert" className="space-y-2 text-sm">
-        <p className="break-words text-error">{errorMessage(error)}</p>
-        {error instanceof ApiRequestError && error.status === 401 &&
-          <Link href="/login" className="text-primary hover:underline">{t('platform.quickstartGuide.connectToAProjectToSyncProgress')}</Link>}
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setReload(value => value + 1)}>{t('platform.quickstartGuide.reloadProgress')}</Button>
-      </div>}
-      {status && <p role="status" className="text-sm text-foreground-muted">{status}</p>}
-      {state && <div className="flex flex-wrap gap-2">
-        {tracking ? <>
-          <Button type="button" size="sm" variant="outline" disabled={busy}
-            onClick={() => void update({ dismissedAt: new Date().toISOString() }, t('platform.quickstartGuide.guidePausedForToday'))}>{t('platform.quickstartGuide.hideForToday')}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy}
-            onClick={() => void update({ guideDisabled: true }, t('platform.quickstartGuide.guideTurnedOff'))}>{t('platform.quickstartGuide.turnOffGuide')}</Button>
-        </> :
-          <Button type="button" size="sm" variant="outline" disabled={busy}
-            onClick={() => void update({ guideDisabled: false, dismissedAt: null }, t('platform.quickstartGuide.guideResumed'))}>{t('platform.quickstartGuide.resumeGuide')}</Button>}
-        <Button type="button" size="sm" variant="outline" disabled={busy}
-          onClick={() => {
-            if (window.confirm(t('platform.quickstartGuide.resetGuideProgressCompletedAndSkippedMarkersWill'))) {
-              void update({ currentStep: 0, completedSteps: [], skippedSteps: [], guideDisabled: false, dismissedAt: null }, t('platform.quickstartGuide.guideProgressReset'));
-            }
-          }}>{t('platform.quickstartGuide.resetProgress')}</Button>
-      </div>}
+        <section aria-label={t('platform.quickstartGuide.quickStartStages')} className="space-y-3">
+          {state && <div className="flex flex-wrap items-center gap-2">
+            <p className="mr-1 text-sm text-foreground-muted">{marked}</p>
+            {tracking && <>
+              <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || index === 0} onClick={() => select(index - 1)}>{t('guide.buttons.prev')}</Button>
+              <Button type="button" size="sm" disabled={controlsDisabled} onClick={() => mark('completedSteps')}>{t('platform.quickstartGuide.markComplete')}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={controlsDisabled} onClick={() => mark('skippedSteps')}>{t('platform.quickstartGuide.skipThisStage')}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={controlsDisabled || index === stages.length - 1} onClick={() => select(index + 1)}>{t('guide.buttons.next')}</Button>
+            </>}
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              {tracking ? <>
+                <Button type="button" size="sm" variant="outline" disabled={controlsDisabled}
+                  onClick={() => void update({ dismissedAt: new Date().toISOString() }, t('platform.quickstartGuide.guidePausedForToday'))}>{t('platform.quickstartGuide.hideForToday')}</Button>
+                <Button type="button" size="sm" variant="outline" disabled={controlsDisabled}
+                  onClick={() => void update({ guideDisabled: true }, t('platform.quickstartGuide.guideTurnedOff'))}>{t('platform.quickstartGuide.turnOffGuide')}</Button>
+              </> :
+                <Button type="button" size="sm" variant="outline" disabled={controlsDisabled}
+                  onClick={() => void update({ guideDisabled: false, dismissedAt: null }, t('platform.quickstartGuide.guideResumed'))}>{t('platform.quickstartGuide.resumeGuide')}</Button>}
+              <Button type="button" size="sm" variant="outline" disabled={controlsDisabled}
+                onClick={() => {
+                  if (window.confirm(t('platform.quickstartGuide.resetGuideProgressCompletedAndSkippedMarkersWill'))) {
+                    void update({ currentStep: 0, completedSteps: [], skippedSteps: [], guideDisabled: false, dismissedAt: null }, t('platform.quickstartGuide.guideProgressReset'));
+                  }
+                }}>{t('platform.quickstartGuide.resetProgress')}</Button>
+            </div>
+          </div>}
+          {error !== undefined && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            <p className="break-words text-error">{errorMessage(error)}</p>
+            {needsLogin
+              ? <Link href="/login?returnTo=%2Fquickstart" className="text-primary hover:underline">{t('observation.session-login.sign-in')}</Link>
+              : <Button type="button" variant="outline" size="sm" disabled={controlsDisabled} onClick={() => {
+                setReading(true);
+                setStatus('');
+                setReload(value => value + 1);
+              }}>{t('platform.quickstartGuide.reloadProgress')}</Button>}
+          </div>}
+          {reading && <p role="status" className="text-sm text-foreground-muted">{t('common.loading')}</p>}
+          {!reading && status && <p role="status" className="text-sm text-foreground-muted">{status}</p>}
+        </section>
       </PageContainer>
     </>
   );

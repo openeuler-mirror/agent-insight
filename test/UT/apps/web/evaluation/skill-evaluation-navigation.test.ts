@@ -15,5 +15,9 @@ test('Skill evaluation locations retain exact names and version zero', () => {
   const url = new URL(skillEvaluationHref('含空格 Skill', 0, true), 'http://example.test');
   assert.equal(url.pathname, '/skill-eval');
   assert.deepEqual(Object.fromEntries(url.searchParams), { skill: '含空格 Skill', version: '0', view: 'static' });
-  assert.equal(skillEvaluationHref('', undefined, false), '/skill-eval');
+});
+
+test('a legacy evaluation link without a specific Skill goes to the workbench', () => {
+  assert.equal(skillEvaluationHref('', undefined, false), '/skill-workbench');
+  assert.equal(skillEvaluationHref('', 2, true), '/skill-workbench');
 });

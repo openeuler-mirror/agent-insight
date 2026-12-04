@@ -1,3 +1,4 @@
+import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import { trajectoryError } from '../trajectory-evaluation-input';
@@ -102,13 +103,14 @@ export function createTrajectoryExperimentMock(options: TrajectoryEvaluationMock
       if (!version) throw trajectoryError('TRAJECTORY_DATASET_NOT_FOUND', 'not-found', '未找到该模拟评测集版本。');
       return structuredClone(version);
     },
-    async readCases(context, id, caseId) {
+    async readCases(context, id, caseId, page) {
       const { run, results } = await simulator.readRun(context, id);
-      const rows = caseId ? results.filter(row => row.id === caseId) : results;
-      if (caseId && !rows.length) {
+      const matching = caseId ? results.filter(row => row.id === caseId) : results;
+      if (caseId && !matching.length) {
         throw trajectoryError('TRAJECTORY_RESULT_NOT_FOUND', 'not-found', '未找到该轨迹评分结果。');
       }
-      return { id, name: run.taskTitle, watchMode: false,
+      const { rows, pagination } = selectExperimentCasePage(matching, caseId ? undefined : page);
+      return { id, name: run.taskTitle, watchMode: false, ...pagination,
         cases: rows.map(row => ({ id: row.id, input: row.traceInput ?? '', actualOutput: row.traceOutput ?? undefined,
           traceId: row.traceId ?? undefined, state: caseState(row.status) })),
         results: rows.flatMap(row => scores(run, row).map(score => ({ ...score, id: row.id + '-' + score.evaluator.key,

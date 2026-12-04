@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Page } from '../../foundation/common/shared-interfaces/pagination';
-import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceListStatistics, TraceSearchClause } from '../observation-browser-service';
+import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFacetValue, TraceListStatistics, TraceSearchClause } from '../observation-browser-service';
 import { observationError } from '../observation-errors';
 
 function clauseValue(row: ObservedExecution, column: string) {
@@ -128,4 +128,20 @@ export function summarizeTraceList(rows: readonly ObservedExecution[], includeFi
     avgLatencyMs: rows.length ? latencyMs / rows.length : 0,
     toolErrorRate: tools ? Math.round(failures * 1000 / tools) / 10 : 0,
   };
+}
+
+export const traceFacetLimit = 200;
+
+export function summarizeTraceFacet(rows: readonly ObservedExecution[], column: TraceFacetColumn): TraceFacetValue[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (column !== 'skill' && row.isSubagent !== (column === 'subagentType')) continue;
+    const values = column === 'skill' ? new Set(row.skills) : [row[column]];
+    for (const value of values) {
+      if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([value, count]) => ({ value, count }))
+    .sort((left, right) => right.count - left.count || Buffer.compare(Buffer.from(left.value), Buffer.from(right.value)))
+    .slice(0, traceFacetLimit);
 }

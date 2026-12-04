@@ -9,7 +9,7 @@ import { readMarkdownSkillFlow } from '../application/skill-markdown-flow';
 import type { SkillUsageReader } from '../application/skill-usage';
 import { filePath, filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError } from '../skill-workspace-input';
 import type {
-  ExternalVerificationResult, SkillCatalogQuery, SkillCatalogService, SkillFiles, SkillFlow, SkillSummary,
+  ExternalVerificationResult, SkillCatalogQuery, SkillCatalogService, SkillFiles, SkillFlow, SkillFlowAnalyzer, SkillSummary,
   SkillPublication, SkillReference, SkillVersionReceipt, SkillVersionSummary,
 } from '../skill-optimization-service';
 import { archiveSkill } from './skill-archive';
@@ -194,7 +194,8 @@ async function versionById(session: ReadSession, id: string, version: number) {
   return row;
 }
 
-export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string, usage?: SkillUsageReader): SkillCatalogService & {
+export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string, usage?: SkillUsageReader,
+  analyzeFlow?: SkillFlowAnalyzer): SkillCatalogService & {
   storeEnterpriseSkill(context: CallContext, name: string, files: SkillFiles, operationKey: string,
     guard: (db: WriteSession) => Promise<void>): Promise<SkillVersionReceipt>;
   publishFilesForExternalVerification(context: CallContext, name: string, files: SkillFiles, operationKey?: string): Promise<SkillVersionSummary>;
@@ -392,11 +393,17 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     const row = await versionById(db, skill.skill_id, version);
     return row.flow_json ? JSON.parse(row.flow_json) as SkillFlow : { parsed: false as const };
   });
-  const runParseFlow = operations.transaction('parse-flow', async (db, context, name: string, version: number) => {
+  const readFlowSource = operations.snapshot('read-flow-source', async (db, context, name: string, version: number) => {
+    const skill = await findSkill(db, context, name);
+    const row = await versionById(db, skill.skill_id, version);
+    return { id: skill.skill_id, digest: row.content_digest, savedFlow: row.flow_json, content: filesOf(row)['SKILL.md'] };
+  });
+  const saveParsedFlow = operations.transaction('parse-flow', async (db, context, name: string, version: number,
+    baseline: { id: string; digest: string; savedFlow: string | null }, flow: SkillFlow) => {
     const skill = await lockSkillForUpdate(db, context, name);
     const row = await versionById(db, skill.skill_id, version);
-    if (row.flow_json) return JSON.parse(row.flow_json) as SkillFlow;
-    const flow = readMarkdownSkillFlow(filesOf(row)['SKILL.md'], timestamp());
+    if (skill.skill_id !== baseline.id || row.content_digest !== baseline.digest) throw conflict('The Skill version changed while the workflow was being parsed.');
+    if (row.flow_json && row.flow_json !== baseline.savedFlow) return JSON.parse(row.flow_json) as SkillFlow;
     await db.execute(saveFlow, { id: skill.skill_id, version, flow });
     return flow;
   });
@@ -468,7 +475,13 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
     deleteVersion: (input, name, version) => runDeleteVersion(contextOf(input), name, version),
     downloadVersion: (input, name, version) => runDownloadVersion(contextOf(input), name, version),
     getFlow: (input, name, version) => runGetFlow(contextOf(input), name, version),
-    parseFlow: (input, name, version) => runParseFlow(contextOf(input), name, version),
+    async parseFlow(input, name, version) {
+      const context = contextOf(input);
+      const baseline = await readFlowSource(context, name, version);
+      const flow = await analyzeFlow?.(context, baseline.content) ?? readMarkdownSkillFlow(baseline.content, timestamp());
+      context.signal?.throwIfAborted();
+      return saveParsedFlow(context, name, version, baseline, flow);
+    },
     storeEnterpriseSkill(input, name, files, operationKey, guard) {
       return saveAsset(input, name, { files, origin: 'uploaded', activate: true, operationKey, guard });
     },

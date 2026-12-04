@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createTraceOperations, type TraceRun } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { experimentTraceCandidates, experimentTracePageNumbers, experimentTracePageSize, experimentTraceSelectionLimit, type ExperimentTraceFilters } from '@/lib/experiment-trace-source';
 import { formatDurationMs } from '@/lib/trace-duration';
 import { ExperimentTraceFilter } from './ExperimentTraceFilter';

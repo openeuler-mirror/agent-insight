@@ -1,13 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import { ArrowRight, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { FleetWindow } from '@/lib/api/agent-overview';
 import { createFleetDrilldown, type FleetAgent, type FleetBreakdowns, type FleetReliability } from '@/lib/api/fleet-drilldown';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
-import { ObservationMetricChart, type ObservationChartSeries } from './ObservationMetricChart';
+import { ObservationMetricChart, type ObservationChartSeries, type ObservationCategoryMark } from './ObservationMetricChart';
 import { FleetCollaborationNetwork } from './FleetCollaborationNetwork';
 
 const api = createFleetDrilldown();
@@ -15,20 +16,25 @@ const count = (localeTag: string, value: number | null) => value === null ? '—
 const pct = (localeTag: string, value: number) => count(localeTag, value) + '%';
 export type FleetTab = 'reliability' | 'performance' | 'model' | 'tool' | 'agent' | 'orchestration';
 
-function FleetChart<Row>({ title, rows, label, series, ceiling, format }: {
+function FleetChart<Row>({ title, rows, label, series, ceiling, format, formatRight, integerLeftTicks, description, categoryMarks }: {
   title: string;
   rows: readonly Row[];
   label: (row: Row) => string;
   series: readonly (ObservationChartSeries & { key: keyof Row & string })[];
   ceiling?: number;
   format?: (value: number) => string;
+  formatRight?: (value: number) => string;
+  integerLeftTicks?: boolean;
+  description?: string;
+  categoryMarks?: readonly ObservationCategoryMark[];
 }) {
   const points = rows.map((row, at) => ({
     at,
     label: label(row),
     values: Object.fromEntries(series.map(({ key }) => [key, typeof row[key] === 'number' ? row[key] : null])),
   }));
-  return <ObservationMetricChart title={title} points={points} series={series} ceiling={ceiling} format={format} />;
+  return <ObservationMetricChart title={title} points={points} series={series} ceiling={ceiling} format={format} formatRight={formatRight}
+    integerLeftTicks={integerLeftTicks} description={description} categoryMarks={categoryMarks} />;
 }
 
 function ranked<Row>(rows: readonly Row[], value: (row: Row) => number) {
@@ -82,11 +88,12 @@ function ModelLatencyBoxPlot({ rows }: { rows: FleetBreakdowns['model']['box'] }
   </section>;
 }
 
-function MetricsTable({ title, headers, rows }: { title: string; headers: string[]; rows: ReactNode[][] }) {
+function MetricsTable({ title, headers, rows, hint, empty }: { title: string; headers: string[]; rows: ReactNode[][]; hint?: string; empty?: string }) {
   const { t: translate } = useI18n();
   return <section className="min-w-0 space-y-2">
     <h2 className="font-medium">{title}</h2>
-    {!rows.length ? <p className="text-sm text-foreground-muted">{translate('observation.fleet-drilldown.data-not-available')}</p> :
+    {hint && <p className="text-xs text-foreground-muted">{hint}</p>}
+    {!rows.length ? <p className="text-sm text-foreground-muted">{empty ?? translate('observation.fleet-drilldown.data-not-available')}</p> :
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full whitespace-nowrap text-left text-sm">
           <thead className="bg-background-secondary"><tr>{headers.map(header => <th key={header} className="p-2">{header}</th>)}</tr></thead>
@@ -112,9 +119,168 @@ function runLink(run: { taskId: string; traceId?: string; executionId?: string }
 }
 
 function SlowRuns({ runs }: { runs: FleetAgent['slowTraces'] }) {
-  const { t: translate, localeTag } = useI18n();
-  return <MetricsTable title={translate('observation.fleet-drilldown.slow-traces')} headers={[translate('observation.fleet-drilldown.tasks'), translate('observation.fleet-drilldown.duration-s'), translate('observation.fleet-drilldown.average-model-latency-ms'), translate('observation.fleet-drilldown.status')]}
-    rows={runs.map(row => [runLink(row, row.query), count(localeTag, row.latency), count(localeTag, row.avgLlmMs), row.ok ? translate('observation.fleet-drilldown.success') : translate('observation.fleet-drilldown.failed')])} />;
+  const { t, localeTag } = useI18n();
+  return <div className="rounded-md border border-border bg-card p-4">
+    <MetricsTable title={t('observation.fleet-drilldown.slow-traces')} hint={t('observation.fleet-drilldown.performance-slow-traces-description')}
+      headers={['Trace', t('observation.fleet-drilldown.tasks'), t('observation.fleet-drilldown.duration-s'),
+        t('observation.fleet-drilldown.drawer-average-model-time'), t('observation.fleet-drilldown.status')]}
+      rows={runs.map(row => {
+        const id = row.taskId || row.traceId || row.executionId || '';
+        const traceHref = row.traceId ? '/trace/' + encodeURIComponent(row.traceId) :
+          '/trace?' + new URLSearchParams(row.executionId ? { executionId: row.executionId } : { taskId: row.taskId });
+        return [
+          <Link href={traceHref} className="font-mono text-primary hover:underline" title={id} aria-label={id}>
+            {id.length > 12 ? id.slice(0, 12) + '…' : id}
+          </Link>,
+          <span className="block max-w-64 truncate" title={row.query}>{row.query || '—'}</span>,
+          <span className="font-mono text-warning">{count(localeTag, row.latency)}</span>,
+          row.avgLlmMs === null ? '—' : <span className={row.avgLlmMs >= 5000 ? 'font-mono font-semibold text-error' : 'font-mono text-foreground-muted'}>
+            {t('observation.fleet-drilldown.drawer-seconds-per-call', { seconds: (row.avgLlmMs / 1000).toLocaleString(localeTag,
+              { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
+          </span>,
+          t(row.ok ? 'observation.fleet-drilldown.success' : 'observation.fleet-drilldown.failed'),
+        ];
+      })} />
+  </div>;
+}
+
+function FleetPerformance({ data }: { data: FleetBreakdowns['performance'] }) {
+  const { t, localeTag } = useI18n();
+  const latencyBuckets = data.latHist.some(bucket => bucket.count > 0) ? data.latHist : [];
+  const inputBuckets = data.ctxHist.some(bucket => bucket.count > 0) ? data.ctxHist : [];
+  const marks = new Map<number, ObservationCategoryMark>();
+  for (const percentile of [{ label: 'P50', value: data.latP50, color: 'primary' },
+    { label: 'P95', value: data.latP95, color: 'error' }] as const) {
+    const bucket = percentile.value < 1 ? '<1s' : '1s+';
+    const at = latencyBuckets.findIndex(item => item.label === bucket);
+    if (at < 0 || !Number.isFinite(percentile.value)) continue;
+    const previous = marks.get(at);
+    marks.set(at, previous ? { ...previous, label: `${previous.label} / ${percentile.label}` }
+      : { at, label: percentile.label, color: percentile.color });
+  }
+  return <>
+    <div className="grid gap-3 lg:grid-cols-2">
+      <FleetChart title={t('observation.fleet-drilldown.latency-distribution')} rows={latencyBuckets} label={row => row.label}
+        description={latencyBuckets.length ? t('observation.fleet-drilldown.performance-latency-description', {
+          p50: count(localeTag, data.latP50) + 's', p95: count(localeTag, data.latP95) + 's',
+        }) : t('observation.fleet-drilldown.performance-latency-missing')}
+        series={[{ key: 'count', label: 'Trace', color: 'warning', bar: true }]} categoryMarks={[...marks.values()]} integerLeftTicks />
+      <FleetChart title={t('observation.fleet-drilldown.performance-input-token-distribution')} rows={inputBuckets} label={row => row.label}
+        description={t('observation.fleet-drilldown.performance-input-token-description')}
+        series={[{ key: 'count', label: 'Trace', color: 'success', bar: true }]} integerLeftTicks />
+    </div>
+    <SlowRuns runs={data.slowTraces} />
+  </>;
+}
+
+function FleetTools({ data }: { data: FleetBreakdowns['tool'] }) {
+  const { t, localeTag } = useI18n();
+  const toolLabel = (key: string) => t('observation.fleet-drilldown.' + key);
+  const hasCalls = data.trend.some(row => row.calls > 0);
+  const outcomeTrend = data.trend.map(row => ({ ...row, successRate: row.calls > 0 ? row.successRate : null }));
+  const rate = (value: number) => pct(localeTag, value);
+  const milliseconds = (value: number) => count(localeTag, value) + 'ms';
+  const duration = (value: number | null) => value === null ? '—' : value < 1000 ? milliseconds(value)
+    : (value / 1000).toLocaleString(localeTag, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + 's';
+
+  return <>
+    <div className="grid gap-3 lg:grid-cols-2">
+      <FleetChart title={toolLabel('tool-call-trends')} description={toolLabel('tool-call-description')}
+        rows={hasCalls ? data.trend : []} label={row => row.label} integerLeftTicks
+        series={[{ key: 'calls', label: toolLabel('call'), color: 'primary' }]} />
+      <FleetChart title={toolLabel('success-rate-2')} description={toolLabel('tool-success-description')}
+        rows={outcomeTrend} label={row => row.label} ceiling={100} format={rate}
+        series={[{ key: 'successRate', label: toolLabel('success-rate-2'), color: 'success' }]} />
+      <FleetChart title={toolLabel('average-latency-ms')} description={toolLabel('tool-latency-description')}
+        rows={data.trend} label={row => row.label} format={milliseconds}
+        series={[{ key: 'avgMs', label: toolLabel('average'), color: 'warning' }]} />
+    </div>
+    <div className="rounded-md border border-border bg-card p-4">
+      <MetricsTable title={toolLabel('top-tools')} hint={toolLabel('tool-rank-description')} empty={toolLabel('tool-no-summary')}
+        headers={[toolLabel('tool'), toolLabel('call'), toolLabel('success-rate-2'), toolLabel('tool-latency-coverage'),
+          toolLabel('avg-latency'), 'P50', 'P95', 'P99']}
+        rows={ranked(data.rank, row => row.calls).map(row => [
+          row.tool, count(localeTag, row.calls),
+          row.calls > 0 ? <span className={row.successRate < 95 ? 'font-semibold text-error' : 'text-success'}>{rate(row.successRate)}</span> : '—',
+          row.calls > 0 ? <span className="text-foreground-muted" title={t('observation.fleet-drilldown.tool-latency-samples', {
+            covered: count(localeTag, row.coveredN), calls: count(localeTag, row.calls),
+          })}>{(row.coveredN / row.calls).toLocaleString(localeTag, { style: 'percent', maximumFractionDigits: 0 })}</span> : '—',
+          duration(row.avgMs), duration(row.p50Ms), duration(row.p95Ms), duration(row.p99Ms),
+        ])} />
+    </div>
+  </>;
+}
+
+const windowLabels = {
+  '1d': 'observation.fleet-trends.last-24-hours',
+  '1w': 'observation.fleet-trends.last-7-days',
+  '1m': 'observation.fleet-trends.last-30-days',
+} as const;
+
+function DrawerMetrics({ stats, currency }: Pick<FleetAgent, 'stats' | 'currency'>) {
+  const { t, localeTag } = useI18n();
+  const average = (value: number) => stats.traces
+    ? (value / stats.traces).toLocaleString(localeTag, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
+  const decimals = stats.cost < 1 ? 4 : 2;
+  const cost = stats.cost.toLocaleString(localeTag, { style: 'currency', currency, currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  const items = [
+    { label: 'drawer-traces', value: count(localeTag, stats.traces) },
+    { label: 'drawer-success-rate', value: pct(localeTag, stats.successRate), tone: 'text-success' },
+    { label: 'drawer-p95', value: count(localeTag, stats.p95Latency) + ' ' + t('observation.fleet-drilldown.sec'), tone: 'text-warning' },
+    { label: 'drawer-tokens', value: count(localeTag, stats.totalTokens) },
+    { label: 'cost', value: cost, tone: 'text-warning' },
+    { label: 'drawer-tool-calls', value: count(localeTag, stats.toolCalls) },
+    { label: 'model-call', value: count(localeTag, stats.llmCalls) },
+    { label: 'drawer-average-tools', value: average(stats.toolCalls) },
+    { label: 'drawer-average-models', value: average(stats.llmCalls) },
+  ];
+  return <dl className="grid grid-cols-[repeat(auto-fit,minmax(120px,1fr))] gap-2">
+    {items.map(({ label, value, tone }) => <div key={label} className="rounded-lg border border-border bg-card px-3 py-2">
+      <dt className="text-[11px] text-foreground-muted">{t('observation.fleet-drilldown.' + label)}</dt>
+      <dd className={'mt-0.5 font-mono text-base font-bold tabular-nums ' + (tone ?? 'text-foreground')}>{value}</dd>
+    </div>)}
+  </dl>;
+}
+
+function DrawerRank({ title, color, items }: {
+  title: string; color: 'success' | 'primary' | 'error'; items: { label: string; value: number }[];
+}) {
+  const { localeTag } = useI18n();
+  if (!items.length) return null;
+  const maximum = Math.max(1, ...items.map(item => item.value));
+  return <section className="space-y-2 rounded-md border border-border p-4">
+    <h3 className="text-sm font-semibold">{title}</h3>
+    <ol className="space-y-1.5">
+      {items.map(({ label, value }) => <li key={label} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_auto] items-center gap-2 text-xs">
+        <span className="truncate" title={label}>{label}</span>
+        <span aria-hidden className="h-2 rounded-sm bg-background-secondary">
+          <span className="block h-full rounded-sm" style={{ width: value / maximum * 100 + '%', background: 'var(--' + color + ')' }} />
+        </span>
+        <span className="font-mono tabular-nums">{count(localeTag, value)}</span>
+      </li>)}
+    </ol>
+  </section>;
+}
+
+function DrawerSlowRuns({ runs }: { runs: FleetAgent['slowTraces'] }) {
+  const { t, localeTag } = useI18n();
+  if (!runs.length) return null;
+  return <MetricsTable title={t('observation.fleet-drilldown.slow-traces')} headers={[
+    'Trace', t('observation.fleet-drilldown.tasks'), t('observation.fleet-drilldown.duration-s'), t('observation.fleet-drilldown.drawer-average-model-time'),
+  ]} rows={runs.map(row => {
+    const id = row.taskId || row.traceId || row.executionId || '';
+    const name = id.length > 10 ? id.slice(0, 10) + '…' : id;
+    return [
+      <span title={id} className="font-mono">{runLink(row, name)}</span>,
+      <span className="block max-w-44 truncate" title={row.query}>{row.query || '—'}</span>,
+      <span className="font-mono text-warning">{count(localeTag, row.latency)}</span>,
+      row.avgLlmMs === null ? '—' : <span className={row.avgLlmMs >= 5000 ? 'font-mono font-semibold text-error' : 'font-mono text-foreground-muted'}>
+        {t('observation.fleet-drilldown.drawer-seconds-per-call', { seconds: (row.avgLlmMs / 1000).toLocaleString(localeTag,
+          { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
+      </span>,
+    ];
+  })} />;
 }
 
 function AgentDrilldown({ projectId, window, name, platform, onClose }: {
@@ -143,42 +309,137 @@ function AgentDrilldown({ projectId, window, name, platform, onClose }: {
     onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
     className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(560px,92vw)] max-w-none overflow-y-auto overscroll-contain border-l border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-foreground/25">
     <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-background px-4 py-3">
-      <h2 id={title} className="min-w-0 break-all font-semibold">{name}{" "}{translate('observation.fleet-drilldown.agent-details')}</h2>
+      <h2 id={title} className="min-w-0">
+        <span className="block text-[11px] text-foreground-muted">{translate('observation.fleet-drilldown.drawer-agent-details')} · {translate(windowLabels[window])}</span>
+        <span className="block break-all font-semibold">{name}</span>
+      </h2>
       <div className="flex shrink-0 gap-2">
-        <Button variant="outline" size="sm" asChild><Link href={`/trace?${traceFilters}`}>{translate('observation.fleet-drilldown.view-trace')}</Link></Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => dialog.current?.close()}>{translate('observation.fleet-drilldown.close')}</Button>
+        <Button variant="outline" size="sm" asChild><Link href={`/trace?${traceFilters}`}>
+          {translate('observation.fleet-drilldown.view-trace')}<ArrowRight size={13} aria-hidden />
+        </Link></Button>
+        <Button type="button" variant="ghost" size="icon" aria-label={translate('observation.fleet-drilldown.close')}
+          onClick={() => dialog.current?.close()}><X size={16} aria-hidden /></Button>
       </div>
     </header>
     <section className="space-y-4 p-4">
     {platform && <p className="text-xs text-foreground-muted">{translate('observation.fleet-drilldown.combined-agent-details')}</p>}
     <Report error={error} loading={!data} />
     {data && (data.found ? <>
-      <p className="text-sm">Trace {count(localeTag, data.stats.traces)}{" "}{translate('observation.fleet-drilldown.success-rate')}{" "}{pct(localeTag, data.stats.successRate)} · Token {count(localeTag, data.stats.totalTokens)}
-        {' · '}{translate('observation.fleet-drilldown.cost')}{" "}{count(localeTag, data.stats.cost)} {data.currency} · P95 {count(localeTag, data.stats.p95Latency)}{" "}{translate('observation.fleet-drilldown.sec')}</p>
-      <div className="grid gap-3 md:grid-cols-2">
-        <FleetChart title={translate('observation.fleet-drilldown.call')} rows={data.trend} label={row => row.label}
-          series={[{ key: 'calls', label: 'Trace', color: 'primary' }]} />
-        <FleetChart title={translate('observation.fleet-drilldown.p95-s')} rows={data.trend} label={row => row.label}
-          series={[{ key: 'latencyP95', label: 'P95', color: 'warning' }]} />
-        <FleetChart title={translate('observation.fleet-drilldown.token-usage')} rows={data.trend} label={row => row.label}
-          series={[{ key: 'tokens', label: 'Token', color: 'primary' }]} />
-        <FleetChart title={translate('observation.fleet-drilldown.cost') + ' (' + data.currency + ')'} rows={data.trend} label={row => row.label}
-          series={[{ key: 'cost', label: translate('observation.fleet-drilldown.cost'), color: 'warning' }]} />
-        <FleetChart title={translate('observation.fleet-drilldown.agent-trends')} rows={data.trend} label={row => row.label} series={[
-          { key: 'avgTools', label: translate('observation.fleet-drilldown.average-tools'), color: 'primary' },
-          { key: 'avgModels', label: translate('observation.fleet-drilldown.average-models'), color: 'success' },
-          { key: 'avgSteps', label: translate('observation.fleet-drilldown.average-steps'), color: 'warning' },
-        ]} />
-      </div>
-      <MetricsTable title={translate('observation.fleet-drilldown.agent-trends')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.call'), 'Token', translate('observation.fleet-drilldown.p95-s'), translate('observation.fleet-drilldown.cost'), translate('observation.fleet-drilldown.average-tools'), translate('observation.fleet-drilldown.average-models'), translate('observation.fleet-drilldown.average-steps')]}
-        rows={data.trend.map(row => [row.label, row.calls, row.tokens, count(localeTag, row.latencyP95), count(localeTag, row.cost), count(localeTag, row.avgTools), count(localeTag, row.avgModels), count(localeTag, row.avgSteps)])} />
-      <MetricsTable title={translate('observation.fleet-drilldown.common-models')} headers={[translate('observation.fleet-drilldown.model'), translate('observation.fleet-drilldown.call'), 'Token']} rows={data.topModels.map(row => [row.model, row.calls, row.tokens])} />
-      <MetricsTable title={translate('observation.fleet-drilldown.use-of-tools')} headers={[translate('observation.fleet-drilldown.tool'), translate('observation.fleet-drilldown.call'), translate('observation.fleet-drilldown.error')]} rows={data.toolMix.map(row => [row.tool, row.calls, row.errN])} />
-      <MetricsTable title={translate('observation.fleet-drilldown.failure-details')} headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]} rows={[...data.errTypes.tool, ...data.errTypes.judge].map(row => [row.label, row.count])} />
-      <SlowRuns runs={data.slowTraces} />
+      <DrawerMetrics stats={data.stats} currency={data.currency} />
+      <FleetChart title={translate('observation.fleet-drilldown.drawer-trend')} rows={data.trend} label={row => row.label} series={[
+        { key: 'calls', label: translate('observation.fleet-drilldown.drawer-calls-axis'), color: 'primary', bar: true },
+        { key: 'latencyP95', label: translate('observation.fleet-drilldown.drawer-p95-axis'), color: 'warning', axis: 'right' },
+      ]} integerLeftTicks formatRight={value => count(localeTag, value) + ' ' + translate('observation.fleet-drilldown.sec')} />
+      <FleetChart title={translate('observation.fleet-drilldown.drawer-call-rate-trend')} rows={data.trend} label={row => row.label} series={[
+        { key: 'avgTools', label: translate('observation.fleet-drilldown.average-tools'), color: 'primary' },
+        { key: 'avgModels', label: translate('observation.fleet-drilldown.average-models'), color: 'success' },
+      ]} />
+      <FleetChart title={translate('observation.fleet-drilldown.drawer-step-trend')} rows={data.trend} label={row => row.label} series={[
+        { key: 'avgSteps', label: translate('observation.fleet-drilldown.average-steps'), color: 'primary' },
+      ]} />
+      <DrawerRank title={translate('observation.fleet-drilldown.common-models')} color="success"
+        items={ranked(data.topModels, row => row.tokens).slice(0, 6).map(row => ({ label: row.model, value: row.tokens }))} />
+      <DrawerRank title={translate('observation.fleet-drilldown.drawer-tool-distribution')} color="primary"
+        items={ranked(data.toolMix, row => row.calls).map(row => ({ label: row.tool, value: row.calls }))} />
+      <DrawerRank title={translate('observation.fleet-drilldown.failure-details')} color="error"
+        items={[...data.errTypes.tool.map(row => ({ label: row.label, value: row.count })),
+          ...data.errTypes.judge.map(row => ({ label: translate('observation.fleet-drilldown.drawer-judged-error', { label: row.label }), value: row.count }))]} />
+      <DrawerSlowRuns runs={data.slowTraces} />
     </> : <p className="text-sm text-foreground-muted">{translate('observation.fleet-drilldown.no-execution-data-for-this-agent-in-the')}</p>)}
     </section>
   </dialog>;
+}
+
+function ReliabilityKpis({ kpi }: { kpi: FleetReliability['kpi'] }) {
+  const { t, localeTag } = useI18n();
+  const cards = [
+    { key: 'totalTraces', label: 'total-traces', value: count(localeTag, kpi.totalTraces), tone: 'text-foreground' },
+    { key: 'faultTraces', label: 'anomalies-2', value: count(localeTag, kpi.faultTraces), tone: 'text-error' },
+    { key: 'faultRate', label: 'anomaly-rate-2', value: pct(localeTag, kpi.faultRate), tone: 'text-error' },
+    { key: 'recoveredTraces', label: 'recovered', value: count(localeTag, kpi.recoveredTraces), tone: 'text-success' },
+    { key: 'recoveryRate', label: 'recovery-rate-2', value: pct(localeTag, kpi.recoveryRate), tone: 'text-success' },
+    { key: 'unrecoveredTraces', label: 'not-recovered-2', value: count(localeTag, kpi.unrecoveredTraces), tone: 'text-warning' },
+  ];
+  return <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2.5">
+    {cards.map(card => <div key={card.key} data-reliability-kpi={card.key} className="rounded-lg border border-border bg-card px-3.5 py-3">
+      <dt className="text-xs text-foreground-muted">{t(`observation.fleet-drilldown.${card.label}`)}</dt>
+      <dd className={'mt-1 font-mono text-[22px] leading-7 font-bold tabular-nums ' + card.tone}>{card.value}</dd>
+    </div>)}
+  </dl>;
+}
+
+const severityPresentation = new Map([
+  ['critical', { label: 'observation.fleet-drilldown.severity-critical', color: 'bg-error' }],
+  ['high', { label: 'evaluation.qualityInsights.high', color: 'bg-warning' }],
+  ['medium', { label: 'evaluation.qualityInsights.medium', color: 'bg-primary' }],
+  ['low', { label: 'evaluation.qualityInsights.low', color: 'bg-success' }],
+]);
+
+function SeverityShare({ severity, kpi }: Pick<FleetReliability, 'severity' | 'kpi'>) {
+  const { t, localeTag } = useI18n();
+  const labeled = severity.reduce((sum, row) => sum + row.count, 0);
+  const reported = severity.map(({ label: level, count }) => {
+    const meta = severityPresentation.get(level.toLowerCase());
+    return { key: `reported:${level}`, level, label: meta ? t(meta.label) : level, color: meta?.color ?? 'bg-foreground-muted/60', count };
+  });
+  const buckets = [
+    ...reported,
+    { key: 'unlabeled', level: 'unlabeled', label: t('observation.fleet-drilldown.severity-unlabeled'), color: 'bg-foreground-muted/35', count: kpi.faultTraces - labeled },
+    { key: 'no-anomaly', level: 'no-anomaly', label: t('observation.fleet-drilldown.severity-no-anomaly'), color: 'bg-foreground-muted', count: kpi.totalTraces - kpi.faultTraces },
+  ].filter(bucket => bucket.count > 0).map(bucket => ({ ...bucket, share: bucket.count / kpi.totalTraces }));
+  const percent = (value: number) => value.toLocaleString(localeTag, { style: 'percent', maximumFractionDigits: 1 });
+  return <section data-reliability-severity="" className="min-w-0 space-y-2 rounded-md border border-border bg-card p-4">
+    <h3 className="text-sm font-semibold">{t('observation.fleet-drilldown.severity-share')}</h3>
+    <p className="text-xs text-foreground-muted">{t('observation.fleet-drilldown.severity-share-description')}</p>
+    {buckets.length ? <>
+      <div aria-hidden className="flex h-6 overflow-hidden rounded-md bg-background-secondary">
+        {buckets.map(bucket => <span key={bucket.key} data-reliability-severity-segment="" className={bucket.color}
+          style={{ width: `${bucket.share * 100}%` }} title={`${bucket.label} · ${count(localeTag, bucket.count)} · ${percent(bucket.share)}`} />)}
+      </div>
+      <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+        {buckets.map(bucket => <li key={bucket.key} data-reliability-severity-bucket={bucket.level} data-count={bucket.count} className="flex items-center gap-1.5">
+          <span aria-hidden className={'size-2 shrink-0 rounded-sm ' + bucket.color} />
+          <span className="text-foreground-secondary">{bucket.label}</span>
+          <span className="font-mono tabular-nums text-foreground-muted">{count(localeTag, bucket.count)} · {percent(bucket.share)}</span>
+        </li>)}
+      </ul>
+    </> : <p className="text-sm text-foreground-muted">{t('observation.fleet-drilldown.data-not-available')}</p>}
+  </section>;
+}
+
+function ReliabilityModes({ rows }: { rows: FleetReliability['modes'] }) {
+  const { t, localeTag } = useI18n();
+  const maxTotal = rows.reduce((maximum, row) => Math.max(maximum, row.total), 1);
+  const segments = [
+    { key: 'recovered', label: t('observation.fleet-drilldown.recovered'), color: 'bg-success' },
+    { key: 'unrecovered', label: t('observation.fleet-drilldown.not-recovered-2'), color: 'bg-error' },
+  ] as const;
+  return <section className="min-w-0 space-y-2 rounded-md border border-border bg-card p-4">
+    <h3 className="text-sm font-semibold">{t('observation.fleet-drilldown.fault-mode')}</h3>
+    <p className="text-xs text-foreground-muted">{t('observation.fleet-drilldown.fault-mode-description')}</p>
+    {rows.length ? <>
+      <ul className="flex flex-wrap gap-3 text-xs text-foreground-secondary">
+        {segments.map(segment => <li key={segment.key} className="flex items-center gap-1.5">
+          <span aria-hidden className={'size-2 shrink-0 rounded-sm ' + segment.color} />{segment.label}
+        </li>)}
+      </ul>
+      <ul className="space-y-3 py-1 text-xs">
+        {rows.map(row => <li key={row.kind} data-reliability-mode={row.kind} data-recovered={row.recovered} data-unrecovered={row.unrecovered}
+          className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] items-center gap-2">
+          <span className="break-words font-medium">{row.kind}</span>
+          <div className="min-w-0 space-y-1">
+            <div className="flex h-4 overflow-hidden rounded-sm bg-background-secondary" aria-hidden>
+              {segments.filter(segment => row[segment.key] > 0).map(segment => <span key={segment.key} data-reliability-mode-segment=""
+                className={segment.color} style={{ width: `${100 * row[segment.key] / maxTotal}%` }} title={`${segment.label} · ${count(localeTag, row[segment.key])}`} />)}
+            </div>
+            <p className="break-words font-mono tabular-nums text-foreground-muted">
+              {segments.map(segment => `${segment.label} ${count(localeTag, row[segment.key])}`).join(' · ')}
+            </p>
+          </div>
+        </li>)}
+      </ul>
+    </> : <p className="text-sm text-foreground-muted">{t('observation.fleet-drilldown.no-recorded-fault-modes')}</p>}
+  </section>;
 }
 
 function RecoveryShare({ recoveredTraces, unrecoveredTraces }: Pick<FleetReliability['kpi'], 'recoveredTraces' | 'unrecoveredTraces'>) {
@@ -217,8 +478,32 @@ function RecoveryShare({ recoveredTraces, unrecoveredTraces }: Pick<FleetReliabi
           </dd>
         </div>)}
       </dl>
-    </div> : <p className="grid min-h-40 place-items-center text-center text-sm text-foreground-muted">{t('observation.fleet-drilldown.no-ras-faults')}</p>}
+    </div> : <p className="grid min-h-40 place-items-center text-center text-sm text-foreground-muted">{t('observation.fleet-drilldown.no-recorded-anomalies')}</p>}
   </section>;
+}
+
+function RecentFaultTable({ rows }: { rows: FleetReliability['recentFaultTraces'] }) {
+  const { t, localeTag } = useI18n();
+  const recent = [...rows].sort((left, right) => Date.parse(right.ts) - Date.parse(left.ts)).slice(0, 20);
+  return <div data-reliability-recent="" className="rounded-md border border-border bg-card p-4">
+    <MetricsTable title={t('observation.fleet-drilldown.recent-anomalous-traces')}
+      hint={t('observation.fleet-drilldown.recent-traces-description')} empty={t('observation.fleet-drilldown.no-recorded-anomalies')}
+      headers={['Trace', 'Agent', t('observation.fleet-drilldown.platform'), t('observation.fleet-drilldown.fault-mode'),
+        t('observation.fleet-drilldown.recovery-status'), t('observation.fleet-drilldown.timestamp'), t('tracePage.columnActions')]}
+      rows={recent.map(row => {
+        const recovered = row.recoveryStatus === 'recovered';
+        const id = row.taskId || row.executionId;
+        return [
+          <span className="block max-w-36 truncate font-mono" title={id}>{id}</span>, row.agent || '—', row.platform || '—',
+          row.faultMode && row.faultMode !== '-' ? row.faultMode : t('observation.fleet-drilldown.severity-unlabeled'),
+          <span className={recovered ? 'font-medium text-success' : 'font-medium text-warning'}>
+            {t(recovered ? 'observation.fleet-drilldown.recovered' : 'observation.fleet-drilldown.not-recovered-2')}
+          </span>,
+          <time dateTime={row.ts} className="text-foreground-muted">{new Date(row.ts).toLocaleString(localeTag)}</time>,
+          runLink(row, t(row.traceId ? 'observation.agent-overview.view-trace' : 'nav.details') + ' →'),
+        ];
+      })} />
+  </div>;
 }
 
 function Reliability({ projectId, window, refresh, selectAgent }: {
@@ -243,46 +528,57 @@ function Reliability({ projectId, window, refresh, selectAgent }: {
   return <div className="space-y-4">
     <Report error={error} loading={loading} />
     {data && <>
-      <div className="flex flex-wrap gap-3 text-sm">
-        <label>{translate('observation.fleet-drilldown.platform')}{" "}<select className="rounded-md border border-input bg-background p-1" value={platform} onChange={event => setPlatform(event.target.value)}>
+      <section data-reliability-filters="" className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-semibold">{translate('observation.fleet-trends.reliability')}</h2>
+          <p className="mt-0.5 text-xs text-foreground-muted">{translate('observation.fleet-drilldown.reliability-data-description')}</p>
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-foreground-muted">{translate('observation.fleet-drilldown.platform')}
+          <select className="min-w-32 rounded-md border border-border bg-background px-2 py-1.5 text-foreground" value={platform} onChange={event => setPlatform(event.target.value)}>
           <option value="">{translate('observation.fleet-drilldown.all')}</option>{[...new Set([platform, ...data.filters.platforms])].filter(Boolean).map(value => <option value={value} key={value}>{value}</option>)}
         </select></label>
-        <label>Agent <select className="rounded-md border border-input bg-background p-1" value={agent} onChange={event => setAgent(event.target.value)}>
+        <label className="flex items-center gap-1.5 text-xs text-foreground-muted">Agent
+          <select className="min-w-32 rounded-md border border-border bg-background px-2 py-1.5 text-foreground" value={agent} onChange={event => setAgent(event.target.value)}>
           <option value="">{translate('observation.fleet-drilldown.all')}</option>{[...new Set([agent, ...data.filters.agents])].filter(Boolean).map(value => <option value={value} key={value}>{value}</option>)}
         </select></label>
-      </div>
+      </section>
       {!loading && error === undefined && <>
-        <p className="text-sm">Trace {data.kpi.totalTraces}{" "}{translate('observation.fleet-drilldown.anomalies')}{" "}{data.kpi.faultTraces}{" "}{translate('observation.fleet-drilldown.anomaly-rate')}{" "}{pct(localeTag, data.kpi.faultRate)}
-          {' · '}{translate('observation.fleet-drilldown.recovered')}{" "}{data.kpi.recoveredTraces}{" "}{translate('observation.fleet-drilldown.recovery-rate')}{" "}{pct(localeTag, data.kpi.recoveryRate)}{" "}{translate('observation.fleet-drilldown.not-recovered')}{" "}{data.kpi.unrecoveredTraces}</p>
+        <ReliabilityKpis kpi={data.kpi} />
         <div className="grid gap-3 lg:grid-cols-2">
           <FleetChart title={translate('observation.fleet-drilldown.anomaly-trend')} rows={data.trend} label={row => row.label} series={[
             { key: 'faults', label: translate('observation.fleet-drilldown.anomalies-2'), color: 'error' },
             { key: 'recovered', label: translate('observation.fleet-drilldown.recovered'), color: 'success' },
-          ]} />
+          ]} integerLeftTicks />
           <RecoveryShare recoveredTraces={data.kpi.recoveredTraces} unrecoveredTraces={data.kpi.unrecoveredTraces} />
         </div>
-        <MetricsTable title={translate('observation.fleet-drilldown.anomaly-trend')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.anomalies-2'), translate('observation.fleet-drilldown.recovered')]} rows={data.trend.map(row => [row.label, row.faults, row.recovered])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.severity')} headers={[translate('observation.fleet-drilldown.level'), translate('observation.fleet-drilldown.anomalies-2')]} rows={data.severity.map(row => [row.label, row.count])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.fault-mode')} headers={[translate('observation.fleet-drilldown.mode'), translate('observation.fleet-drilldown.total'), translate('observation.fleet-drilldown.recovered'), translate('observation.fleet-drilldown.not-recovered-2')]}
-          rows={data.modes.map(row => [row.kind, row.total, row.recovered, row.unrecovered])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={['Agent',
-          translate('observation.fleet-drilldown.platform'), 'Trace', translate('observation.fleet-drilldown.anomalies-2'),
-          translate('observation.fleet-drilldown.anomaly-rate-2'), translate('observation.fleet-drilldown.recovery-rate-2'),
-          translate('tracePage.columnActions')]}
-          rows={data.agents.map(row => [row.name, row.platform, row.traces, row.faults, pct(localeTag, row.faultRate),
-            row.faults ? pct(localeTag, row.recoveryRate) : '—',
-            <Button type="button" variant="ghost" size="sm" aria-label={row.name + ' ' + translate('observation.fleet-drilldown.view-agent')}
-              onClick={() => selectAgent(row.name, row.platform)}>{translate('observation.fleet-drilldown.view-agent')}</Button>,
-          ])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.execution-failures')} headers={['Agent', 'Trace', translate('observation.fleet-drilldown.failed'), translate('observation.fleet-drilldown.error-rate')]}
-          rows={data.failureSupplement.failAgents.map(row => [row.name, row.total, row.fail, pct(localeTag, row.errorRate)])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.failure-details')} headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]}
-          rows={[...data.failureSupplement.errTypes.tool, ...data.failureSupplement.errTypes.judge].map(row => [row.label, row.count])} />
-        <MetricsTable title={translate('observation.fleet-drilldown.recent-anomalous-traces')} headers={[translate('observation.fleet-drilldown.tasks'), 'Agent', translate('observation.fleet-drilldown.platform'), translate('observation.fleet-drilldown.mode'), translate('observation.fleet-drilldown.recovery-status'), translate('observation.fleet-drilldown.timestamp')]}
-          rows={data.recentFaultTraces.map(row => [
-            runLink(row), row.agent, row.platform, row.faultMode, row.recoveryStatus === 'recovered' ? translate('observation.fleet-drilldown.recovered') : translate('observation.fleet-drilldown.not-recovered-2'),
-            new Date(row.ts).toLocaleString(localeTag),
-          ])} />
+        <SeverityShare severity={data.severity} kpi={data.kpi} />
+        <div className="grid gap-3 lg:grid-cols-2">
+          <ReliabilityModes rows={data.modes} />
+          <div className="min-w-0 rounded-md border border-border bg-card p-4">
+            <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={['Agent',
+              translate('observation.fleet-drilldown.platform'), 'Trace', translate('observation.fleet-drilldown.anomalies-2'),
+              translate('observation.fleet-drilldown.anomaly-rate-2'), translate('observation.fleet-drilldown.recovery-rate-2'),
+              translate('tracePage.columnActions')]}
+              rows={[...data.agents].sort((left, right) => right.faultRate - left.faultRate).map(row => [
+                row.name, row.platform, count(localeTag, row.traces), count(localeTag, row.faults),
+                <span className={row.faultRate > 0 ? 'text-error' : 'text-success'}>{pct(localeTag, row.faultRate)}</span>,
+                row.faults ? <span className={row.recoveryRate === 100 ? 'text-success' : 'text-warning'}>{pct(localeTag, row.recoveryRate)}</span> : '—',
+                <Button type="button" variant="ghost" size="sm" aria-label={row.name + ' ' + translate('observation.fleet-drilldown.view-agent')}
+                  onClick={() => selectAgent(row.name, row.platform)}>{translate('observation.fleet-drilldown.view-agent')}</Button>,
+              ])} />
+          </div>
+        </div>
+        <section data-reliability-failures="" className="grid gap-3 rounded-md border border-border bg-card p-4 lg:grid-cols-2">
+          <MetricsTable title={translate('observation.fleet-drilldown.execution-failures')}
+            hint={translate('observation.fleet-drilldown.execution-failure-description')}
+            headers={['Agent', 'Trace', translate('observation.fleet-drilldown.failed'), translate('observation.fleet-drilldown.error-rate')]}
+            rows={data.failureSupplement.failAgents.map(row => [row.name, row.total, row.fail, pct(localeTag, row.errorRate)])} />
+          <MetricsTable title={translate('observation.fleet-drilldown.failure-details')}
+            headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]}
+            rows={[...data.failureSupplement.errTypes.tool.map(row => [row.label, row.count]),
+              ...data.failureSupplement.errTypes.judge.map(row => [translate('observation.fleet-drilldown.drawer-judged-error', { label: row.label }), row.count])]} />
+        </section>
+        <RecentFaultTable rows={data.recentFaultTraces} />
       </>}
     </>}
   </div>;
@@ -291,18 +587,7 @@ function Reliability({ projectId, window, refresh, selectAgent }: {
 function BreakdownContent({ tab, data, selectAgent }: { tab: Exclude<FleetTab,'reliability'>; data: FleetBreakdowns; selectAgent: (name: string) => void }) {
   const { t: translate, localeTag } = useI18n();
   const agent = (name: string) => <Button onClick={() => selectAgent(name)} size="sm" variant="outline">{name}</Button>;
-  if (tab === 'performance') return <>
-    <p className="text-sm">P50 {count(localeTag, data.performance.latP50)}{" "}{translate('observation.fleet-drilldown.seconds-p95')}{" "}{count(localeTag, data.performance.latP95)}{" "}{translate('observation.fleet-drilldown.sec')}</p>
-    <div className="grid gap-3 md:grid-cols-2">
-      <FleetChart title={translate('observation.fleet-drilldown.latency-distribution')} rows={data.performance.latHist} label={row => row.label}
-        series={[{ key: 'count', label: 'Trace', color: 'warning', bar: true }]} />
-      <FleetChart title={translate('observation.fleet-drilldown.context-length-distribution')} rows={data.performance.ctxHist} label={row => row.label}
-        series={[{ key: 'count', label: 'Trace', color: 'success', bar: true }]} />
-    </div>
-    <MetricsTable title={translate('observation.fleet-drilldown.latency-distribution')} headers={[translate('observation.fleet-drilldown.latency'), 'Trace']} rows={data.performance.latHist.map(row => [row.label,row.count])} />
-    <MetricsTable title={translate('observation.fleet-drilldown.context-length-distribution')} headers={['Token', 'Trace']} rows={data.performance.ctxHist.map(row => [row.label,row.count])} />
-    <SlowRuns runs={data.performance.slowTraces} />
-  </>;
+  if (tab === 'performance') return <FleetPerformance data={data.performance} />;
   if (tab === 'model') return <>
     <div className="grid gap-3 md:grid-cols-2">
       <FleetChart title={translate('observation.fleet-drilldown.model-call')} rows={ranked(data.model.callRank, row => row.calls)} label={row => row.model}
@@ -335,23 +620,7 @@ function BreakdownContent({ tab, data, selectAgent }: { tab: Exclude<FleetTab,'r
     <MetricsTable title={translate('observation.fleet-drilldown.model-trends')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.average-latency-ms'), translate('observation.fleet-drilldown.token-s')]}
       rows={data.model.trend.map(row => [row.label,count(localeTag, row.avgMs),count(localeTag, row.tokPerSec)])} />
   </>;
-  if (tab === 'tool') return <>
-    <div className="grid gap-3 md:grid-cols-2">
-      <FleetChart title={translate('observation.fleet-drilldown.tool-call-trends')} rows={data.tool.trend} label={row => row.label}
-        series={[{ key: 'calls', label: translate('observation.fleet-drilldown.call'), color: 'primary' }]} />
-      <FleetChart title={translate('observation.fleet-drilldown.success-rate-2')} rows={data.tool.trend} label={row => row.label} ceiling={100}
-        format={value => pct(localeTag, value)}
-        series={[{ key: 'successRate', label: translate('observation.fleet-drilldown.success-rate-2'), color: 'success' }]} />
-      <FleetChart title={translate('observation.fleet-drilldown.average-latency-ms')} rows={data.tool.trend} label={row => row.label}
-        series={[{ key: 'avgMs', label: translate('observation.fleet-drilldown.average'), color: 'warning' }]} />
-      <FleetChart title={translate('observation.fleet-drilldown.top-tools')} rows={ranked(data.tool.rank, row => row.calls)} label={row => row.tool}
-        series={[{ key: 'calls', label: translate('observation.fleet-drilldown.call'), color: 'primary', bar: true }]} />
-    </div>
-    <MetricsTable title={translate('observation.fleet-drilldown.tool-call-trends')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.call'), translate('observation.fleet-drilldown.success-rate-2'), translate('observation.fleet-drilldown.average-latency-ms')]}
-      rows={data.tool.trend.map(row => [row.label,row.calls,pct(localeTag, row.successRate),count(localeTag, row.avgMs)])} />
-    <MetricsTable title={translate('observation.fleet-drilldown.top-tools')} headers={[translate('observation.fleet-drilldown.tool'), translate('observation.fleet-drilldown.call'), translate('observation.fleet-drilldown.valid-sample'), translate('observation.fleet-drilldown.success-rate-2'), translate('observation.fleet-drilldown.avg-latency'), 'P50', 'P95', 'P99']}
-      rows={data.tool.rank.map(row => [row.tool,row.calls,row.coveredN,pct(localeTag, row.successRate),count(localeTag, row.avgMs),count(localeTag, row.p50Ms),count(localeTag, row.p95Ms),count(localeTag, row.p99Ms)])} />
-  </>;
+  if (tab === 'tool') return <FleetTools data={data.tool} />;
   if (tab === 'agent') return <>
     <div className="grid gap-3 md:grid-cols-2">
       <FleetChart title={translate('observation.fleet-drilldown.agent-trends')} rows={data.agent.trend} label={row => row.label} series={[

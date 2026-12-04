@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type { ModelConfigurationService, ModelConnection, ModelPrice, ModelSettings, ModelSummary, SearchProvider } from '../model-configuration-service';
+import { modelPricingView } from '../model-pricing-view';
 
 interface StoredModel {
   summary: ModelSummary;
   baseUrl?: string;
   hasKey: boolean;
-  hasHeaders: boolean;
+  headerCount: number;
 }
 
 interface Settings {
@@ -21,7 +22,8 @@ function view(state: Settings, registry = false): ModelSettings {
   return structuredClone({
     configs: [...state.models.values()].map(row => {
       const endpoint = registry ? registryBaseUrl(row.baseUrl) : undefined;
-      return { ...row.summary, ...(endpoint && { baseUrl: endpoint }) };
+      return { ...row.summary, ...(registry && { apiKeyConfigured: row.hasKey, customHeaderCount: row.headerCount }),
+        ...(endpoint && { baseUrl: endpoint }) };
     }), activeConfigId: state.active,
     searchProvider: state.searchProvider, searchCredentialConfigured: state.hasSearchKey,
   });
@@ -75,10 +77,10 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
         testTarget({ ...change.config, baseUrl: target });
         const keep = sameProvider && target === before?.baseUrl;
         const hasKey = apiKey === undefined ? Boolean(keep && before?.hasKey) : Boolean(apiKey);
-        const hasHeaders = headers === undefined ? Boolean(keep && before?.hasHeaders) : Boolean(headers && Object.keys(headers).length);
+        const headerCount = headers === undefined && keep ? before?.headerCount ?? 0 : Object.keys(headers ?? {}).length;
         const id = change.configId ?? randomUUID();
-        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: hasKey || hasHeaders };
-        state.models.set(id, { summary, baseUrl: target, hasKey, hasHeaders });
+        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: hasKey || headerCount > 0 };
+        state.models.set(id, { summary, baseUrl: target, hasKey, headerCount });
         state.active ??= id;
       } else if (change.action === 'activateModel') {
         state.active = change.configId;
@@ -99,14 +101,8 @@ export function createModelConfigurationMock(canWritePrices: (context: CallConte
     },
     async readPricing(context) {
       const custom = projectPrices.get(context.projectId) ?? [];
-      const models = [...new Set([...settings(context).models.values()].map(row => row.summary.model))];
-      return {
-        currency: 'USD', isAdmin: canWritePrices(context), builtin: [], custom: structuredClone(custom),
-        observed: models.map(model => {
-          const configured = custom.some(item => item.key.toLowerCase() === model.toLowerCase());
-          return { model, hasPricing: configured, source: configured ? 'custom' : null };
-        }),
-      };
+      const models = [...settings(context).models.values()].map(row => row.summary.model);
+      return modelPricingView(canWritePrices(context), structuredClone(custom), models);
     },
     async replacePricing(context, custom) {
       if (!canWritePrices(context)) {

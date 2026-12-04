@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ExperimentAdvancedTarget } from './ExperimentAdvancedTarget';
 import { experimentTracePeriod, type ExperimentTraceFilters } from '@/lib/experiment-trace-source';
@@ -13,9 +13,11 @@ import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 import { BenchmarkExperimentForm } from './BenchmarkExperimentForm';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
+import { useInsightRead } from './InsightReadState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient } from '@/lib/api/evaluation';
+import { createBenchmarkClient } from '@/lib/api/benchmark';
 import {
   createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
 } from '@/lib/api/agent-evaluation-versions';
@@ -23,7 +25,8 @@ import type {
   DatasetSummary, DatasetVersion, EvaluatorDescriptor, EvaluatorRef,
   ExecutionTarget, Experiment, ExperimentDraft, ExperimentEvidence, ExperimentPlan,
 } from '@/lib/api/evaluation';
-import { createObservationClient, errorMessage } from '@/lib/api/observation';
+import { createObservationClient } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import type { TraceDetail } from '@/lib/api/observation';
 import { automaticTraceSource, formatExperimentTimestamp, type AutomaticExperimentMode } from '@/lib/experiment-automatic';
 import { evaluatorSelectionContext, selectedEvaluatorIssue } from '@/lib/experiment-evaluator-selection';
@@ -31,6 +34,7 @@ import { experimentSpanOutput as outputOf } from '@/lib/experiment-reference-imp
 import { useI18n } from '@/i18n/provider';
 
 const api = createEvaluationClient();
+const benchmark = createBenchmarkClient();
 const observation = createObservationClient();
 const requests = createEvaluationRequests();
 const agentVersionsApi = createAgentEvaluationVersionApi();
@@ -228,6 +232,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const selectedRefs = automatic ? refs.filter(ref => eligibleEvaluators.some(item =>
     item.key === ref.key && item.version === ref.version)) : refs;
   const datasetKey = dataset ? dataset.id + '@' + dataset.revision : '';
+  const reliability = dataset?.datasetKind === 'reliability';
+  const readFaultModes = useCallback((signal: AbortSignal) => benchmark.faultModes(projectId, undefined, signal), [projectId]);
+  const faultModes = useInsightRead(readFaultModes, reliability)?.data?.items;
   const savedCaseIds = datasetKey === (plan?.dataset ? plan.dataset.id + '@' + plan.dataset.revision : '') ? initialCaseIds : undefined;
   const selectedExecutionCaseIds = useMemo<ReadonlySet<string>>(() => executionCaseSelection?.datasetKey === datasetKey
     ? executionCaseSelection.ids : new Set(savedCaseIds ?? dataset?.cases.map(item => item.id)), [datasetKey, dataset, executionCaseSelection, savedCaseIds]);
@@ -724,7 +731,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             </> : !availableVersions?.error && <p role="status" className="text-xs text-foreground-muted">{t('common.loading')}</p>}
           </div>}
         </>}
-        {mode === 'execute_then_score' && dataset && <ExperimentExecutionCases cases={dataset.cases}
+        {mode === 'execute_then_score' && dataset && <ExperimentExecutionCases cases={dataset.cases} reliability={reliability} faultModes={faultModes}
           selected={selectedExecutionCaseIds} onChange={setSelectedExecutionCaseIds} />}
         {manualTraceSelection && (mode !== 'watch' || agentName) && <ExperimentTraceSelection
           projectId={projectId} agentName={agentName} watch={mode === 'watch'} filters={traceFilters} onFiltersChange={setTraceFilters}
@@ -751,7 +758,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
             <h2 className="text-sm font-semibold">{t('evaluation.experimentWizard.expectedAnswers')}</h2>
             <p className="text-sm text-foreground-muted">{t('evaluation.experimentAnswers.comparisonNoDataset')}</p>
           </section>
-          : <DatasetExpectedAnswers cases={referenceCases} dataset={dataset} comparison={mode === 'comparison'} />)}
+          : <DatasetExpectedAnswers cases={referenceCases} dataset={dataset} comparison={mode === 'comparison'} faultModes={faultModes} />)}
       {step === 4 && <ExperimentEvaluatorPicker evaluators={step4Evaluators} selected={selectedRefs} onChange={setRefs}
         context={step4Context} summary={[
           [t('evaluation.experimentForm.experimentName'), experimentNameText || '—'],
@@ -781,7 +788,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         {step < 4 ? <Button key="advance" type="button" size="sm" onClick={event => {
           event.preventDefault();
           nextStep();
-        }} disabled={selectingTraces > 0 || (step === 1 && Boolean(designIssue || (mode === 'comparison' && automatic?.error)))}>
+        }} disabled={selectingTraces > 0 ||
+          (step === 1 && Boolean(designIssue || (mode === 'comparison' && automatic?.error))) ||
+          (step === 2 && mode === 'execute_then_score' && selectedExecutionCaseIds.size === 0)}>
           {t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) })} →
         </Button> : <Button key="submit" type="submit" size="sm" disabled={(mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || !selectedRefs.length || saving || selectingTraces > 0}>
           {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWorkspace.startExperiment')}

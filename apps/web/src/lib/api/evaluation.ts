@@ -1,6 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError } from './observation';
-import type { ApiError } from './observation';
+import { ApiRequestError } from '../errors/api-request';
+import type { ApiError } from '../errors/api-request';
 import type { DeviceSelection } from './evaluation-requests';
 import type { BenchmarkDataset, BenchmarkPlan } from './benchmark';
 import type { AgentEvaluationVersionRef } from './agent-evaluation-versions';

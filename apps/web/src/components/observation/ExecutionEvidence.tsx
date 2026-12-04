@@ -6,9 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { createExecutionEvidence } from '@/lib/api/execution-evidence';
 import { createTraceOperations } from '@/lib/api/trace-operations';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
+import { TraceRasDetails } from './TraceRasDetails';
 
 const api = createExecutionEvidence();
 const traceApi = createTraceOperations();
@@ -79,19 +80,22 @@ function Reliability({ projectId, executionId }: { projectId: string; executionI
       <p>{translate('observation.execution-evidence.anomaly-events')}{" "}{data.anomalyCount}{" "}{translate('observation.execution-evidence.records')}{" "}{data.anomalyStatus} · {data.summary.finalOutcome}
         {data.summary.mitigationTriggered && translate('observation.execution-evidence.mitigation-triggered')}
         {data.summary.recovered && translate('observation.execution-evidence.recovered')}</p>
-      <ul className="space-y-2">{data.faults.map((fault, index) => <li className="rounded-md border border-border p-2" key={index}>
+      {data.markers?.length ? <TraceRasDetails markers={data.markers} heading={translate('observation.execution-evidence.reliability-events')} />
+        : <ul className="space-y-2">{data.faults.map((fault, index) => <li className="rounded-md border border-border p-2" key={index}>
         <p className="font-medium">{fault.faultType} · {fault.severity}</p>
         <p>{fault.summary ?? translate('observation.execution-evidence.no-anomaly-summary')}</p>
         <ol className="text-foreground-muted">{fault.timeline.map(event => <li key={event.eventId + event.phase}>
           {new Date(event.occurredAt).toLocaleString(localeTag)} · {event.phase}
           {event.actions?.length ? ` · ${event.actions.join('、')}` : ''}
         </li>)}</ol>
-      </li>)}</ul>
+      </li>)}</ul>}
     </>}
   </div>;
 }
 
-export function ExecutionEvidence({ projectId, executionId, traceId }: { projectId: string; executionId?: string; traceId?: string }) {
+export function ExecutionEvidence({ projectId, executionId, traceId, hideAgentDebug }: {
+  projectId: string; executionId?: string; traceId?: string; hideAgentDebug?: boolean;
+}) {
   const { t: translate } = useI18n();
   const [tab, setTab] = useState<EvidenceTab>();
   const [lookup, setLookup] = useState<string>();
@@ -109,12 +113,12 @@ export function ExecutionEvidence({ projectId, executionId, traceId }: { project
   const id = executionId ?? lookup;
   return <section className="space-y-3 rounded-md border border-border p-3">
     <div className="flex flex-wrap gap-2">
-      {Object.entries(tabs(translate)).map(([key, text]) => <Button key={key} size="sm" aria-pressed={key === tab}
+      {Object.entries(tabs(translate)).filter(([key]) => !hideAgentDebug || key !== 'debug').map(([key, text]) => <Button key={key} size="sm" aria-pressed={key === tab}
         variant={key === tab ? 'default' : 'outline'} onClick={() => setTab(key === tab ? undefined : key as EvidenceTab)}>{text}</Button>)}
     </div>
     {tab && !id && <Feedback error={error} loading />}
     {id && tab === 'session' && <Session projectId={projectId} executionId={id} />}
     {id && tab === 'reliability' && <Reliability projectId={projectId} executionId={id} />}
-    {id && tab === 'debug' && <AgentDebugPanel key={id} projectId={projectId} executionId={id} traceId={traceId} />}
+    {id && tab === 'debug' && !hideAgentDebug && <AgentDebugPanel key={id} projectId={projectId} executionId={id} traceId={traceId} />}
   </section>;
 }

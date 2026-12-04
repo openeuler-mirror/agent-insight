@@ -98,7 +98,7 @@ test('submits offline fixture credentials only over HTTPS and accepts only platf
 });
 
 
-test('project login errors follow the active language and retain identifiers', () => {
+test('login errors follow the selected mode and language and retain identifiers', () => {
   const error = new ApiRequestError(401, {
     code: 'AUTH_REQUIRED', message: '访问凭据无效，请重新连接项目。', error_id: 'login-error-1',
     request_id: 'login-request-1', retryable: false,
@@ -108,4 +108,10 @@ test('project login errors follow the active language and retain identifiers', (
   assert.match(english, /AUTH_REQUIRED.*login-error-1.*login-request-1/);
   assert.doesNotMatch(english, /访问凭据/);
   assert.match(formatLoginError(error, createTranslator('zh')), /凭据无效或登录会话已过期/);
+  const account = formatLoginError(error, createTranslator('zh'), 'standalone');
+  assert.match(account, /^用户名或密码错误/);
+  assert.match(account, /AUTH_REQUIRED.*login-error-1.*login-request-1/);
+  assert.match(formatLoginError(error, createTranslator('en'), 'standalone'), /^Invalid username or password/);
+  const limited = new ApiRequestError(429, { ...error.details, code: 'RATE_LIMITED' });
+  assert.match(formatLoginError(limited, createTranslator('zh'), 'standalone'), /^登录失败次数过多/);
 });

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
+import { ApplicationError } from '../../common/errors/runtime';
 import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
 import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
+import { modelPricingView } from '../model-pricing-view';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
 
@@ -22,16 +24,6 @@ interface Configuration {
   searchKey?: string;
 }
 
-
-function publicSettings(state: Configuration, registry = false): ModelSettings {
-  return {
-    configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, baseUrl, key, headerValues }) => {
-      const endpoint = registry ? registryBaseUrl(baseUrl) : undefined;
-      return { id, name, provider, model, protocol, testTimeoutMs, ...(endpoint && { baseUrl: endpoint }), credentialConfigured: Boolean(key || headerValues) };
-    }),
-    activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
-  };
-}
 
 function requireModel(state: Configuration, id: string) {
   const model = state.models.find(item => item.id === id);
@@ -57,6 +49,28 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     'unavailable', 'Model credential storage is unavailable.'));
   const probe = createModelConnectionProbe(options.allowedOrigins, options.modelTransport);
   const search = createTavilySearch(options.searchTransport);
+  function countHeaders(context: CallContext, id: string, encrypted?: string) {
+    try {
+      const headers = cipher.reveal<Record<string, string>>(context, id + '/headers', encrypted);
+      return headers ? Object.keys(headers).length : 0;
+    } catch (error) {
+      if (!(error instanceof ApplicationError) || error.definition.code !== 'MODEL_CREDENTIAL_STORAGE_UNAVAILABLE') throw error;
+      return undefined;
+    }
+  }
+  function publicSettings(state: Configuration, registryContext?: CallContext): ModelSettings {
+    return {
+      configs: state.models.map(({ id, name, provider, model, protocol, testTimeoutMs, baseUrl, key, headerValues }) => {
+        const endpoint = registryContext ? registryBaseUrl(baseUrl) : undefined;
+        const summary = { id, name, provider, model, protocol, testTimeoutMs, credentialConfigured: Boolean(key || headerValues) };
+        if (!registryContext) return summary;
+        const customHeaderCount = countHeaders(registryContext, id, headerValues);
+        return { ...summary, ...(endpoint && { baseUrl: endpoint }), apiKeyConfigured: Boolean(key),
+          ...(customHeaderCount !== undefined && { customHeaderCount }) };
+      }),
+      activeConfigId: state.active, searchProvider: state.searchProvider, searchCredentialConfigured: Boolean(state.searchKey),
+    };
+  }
   async function configured(context: CallContext, configId: string) {
     const model = requireModel(await state.read(context), configId);
     return {
@@ -77,7 +91,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       if (!key) throw modelConfigError('MODEL_WEB_SEARCH_UNAVAILABLE', 'unavailable', 'Configure Tavily before enabling web search.');
       return search(context, query, key);
     },
-    async readSettings(context, view) { return publicSettings(await state.read(context), view === 'registry'); },
+    async readSettings(context, view) { return publicSettings(await state.read(context), view === 'registry' ? context : undefined); },
     async updateSettings(context, change) {
       return publicSettings(await state.update(context, current => {
         if (change.action === 'setSearch') {
@@ -121,13 +135,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
     },
     async readPricing(context) {
       const [current, custom] = await Promise.all([state.read(context), prices.read(context)]);
-      const configured = new Set(custom.map(item => item.key.toLowerCase()));
-      return {
-        currency: 'USD', isAdmin: options.canWritePrices(context), builtin: [], custom,
-        observed: [...new Set(current.models.map(item => item.model))].map(model => ({
-          model, hasPricing: configured.has(model.toLowerCase()), source: configured.has(model.toLowerCase()) ? 'custom' : null,
-        })),
-      };
+      return modelPricingView(options.canWritePrices(context), custom, current.models.map(item => item.model));
     },
     async replacePricing(context, custom) {
       if (!options.canWritePrices(context)) {

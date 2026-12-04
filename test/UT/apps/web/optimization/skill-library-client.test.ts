@@ -16,9 +16,11 @@ test('uses the project which owns the Skill and the name-selected log cursor', a
   });
   assert.equal((await client.getSkill('enabled/project', 'platform/ops', controller.signal)).activeVersion, 2);
   assert.equal((await client.listLogs('enabled/project', 'platform/ops', controller.signal, 'cursor:2')).nextCursor, 'later');
+  await client.listLogs('enabled/project', 'platform/ops', controller.signal, 'cursor:200', 2, 200);
   assert.deepEqual(calls, [
     '/v1/projects/enabled%2Fproject/optimization/skills/by-name?name=platform%2Fops',
     '/v1/projects/enabled%2Fproject/optimization/skills/logs?skill=platform%2Fops&limit=50&cursor=cursor%3A2',
+    '/v1/projects/enabled%2Fproject/optimization/skills/logs?skill=platform%2Fops&limit=200&cursor=cursor%3A200&version=2',
   ]);
 });
 

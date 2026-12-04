@@ -37,5 +37,7 @@ test('keeps platform diagnostics and identifies unavailable migration routes', a
   await assert.rejects(forbidden.getRun('project', 'diagnosis/1'), (error: unknown) =>
     error instanceof ApiRequestError && error.status === 403 && error.details.error_id === 'error');
   const unavailable = createDiagnosisClient(async () => Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
-  await assert.rejects(unavailable.getRun('project', 'diagnosis'), /WEB_API_RESPONSE_ERROR/);
+  await assert.rejects(unavailable.getRun('project', 'diagnosis'), { status: 404, message: /WEB_API_RESPONSE_ERROR/ });
+  const wrongRun = createDiagnosisClient(async () => Response.json({ id: 'another-run', state: 'running' }));
+  await assert.rejects(wrongRun.getRun('project', 'diagnosis'), /WEB_API_RESPONSE_ERROR/);
 });

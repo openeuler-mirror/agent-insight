@@ -6,8 +6,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createUiError } from '@/i18n/client-message';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import type { OptimizationSkill } from '@/lib/api/optimization';
+import type { ReliabilityMarker } from '@/lib/api/execution-evidence';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { useTheme } from '@/lib/client/theme-context';
 import { traceAgentProfile, traceAgentTimelineTree, type ObservedSkill, type TraceAgentContext, type TraceAgentTimelineNode } from '@/lib/observation/trace-agent-detail';
@@ -22,26 +23,29 @@ import { TraceLlmEventBody } from './TraceLlmEventBody';
 import { TracePayload, TraceSectionTitle, tracePayloadDialogClass } from './TracePayload';
 import { SPAN_KIND_CLASSES } from './TraceLegacyRows';
 import { SmartViewer } from './SmartViewer';
+import { TraceRasBadge, TraceRasDetails } from './TraceRasDetails';
 
 const skillLibrary = createSkillLibraryClient();
 const slowMs = 60000;
 const typeLabel = {
-  agent: 'Agent', task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', span: 'Span',
+  agent: 'Agent', task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', ras: 'RAS', span: 'Span',
 } as const;
 type SpanIndex = ReturnType<typeof indexTraceSpans>;
 type SpanRow = SpanIndex['items'][number];
+type NodeMarkers = ReadonlyMap<string, readonly ReliabilityMarker[]>;
+export type TraceAgentTab = 'overview' | 'timeline' | 'skills' | 'prompt' | 'hooks' | 'evidence';
 
 function durationMs(row: SpanRow) {
   return row.end === undefined ? undefined : Number(row.end - row.start) / 1000000;
 }
 
 function countKinds(rows: readonly SpanRow[]) {
-  const counts = { agent: 0, task: 0, model: 0, tool: 0, skill: 0, message: 0, span: 0 };
+  const counts = { agent: 0, task: 0, model: 0, tool: 0, skill: 0, message: 0, ras: 0, span: 0 };
   for (const row of rows) counts[row.kind]++;
   return counts;
 }
 
-export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, evidence }: {
+export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, evidence, preferredTab, onTabChange, nodeMarkers }: {
   row: SpanRow;
   index: SpanIndex;
   fullIndex: SpanIndex;
@@ -49,23 +53,26 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
   onSelect(id: string): void;
   spanHref(id: string): string;
   evidence?: ReactNode;
+  preferredTab: TraceAgentTab;
+  onTabChange(tab: TraceAgentTab): void;
+  nodeMarkers: NodeMarkers;
 }) {
   const { t, localeTag } = useI18n();
-  const [tab, setTab] = useState('overview');
   const descendants = useMemo(() => traceDescendants(index, row.span.spanId), [index, row.span.spanId]);
   const counts = countKinds(descendants);
   const ownUsage = traceUsage(descendants.map(item => item.span), row.span);
   const payload = traceSpanPayload(row.span);
   const profile = useMemo(() => traceAgentProfile(fullIndex, row.span.spanId), [fullIndex, row.span.spanId]);
   const { children: childAgents, parent, depth, events, prompts, hooks, skills, childrenByEvent } = profile;
-  const tabs: { id: string; label: string; count?: number }[] = [
+  const tabs: { id: TraceAgentTab; label: string; count?: number }[] = [
     { id: 'overview', label: t('traceDetail.overview') },
     { id: 'timeline', label: t('observation.trace-timeline.chronological'), count: events.length },
     { id: 'skills', label: 'Skills', count: skills.length },
-    ...(prompts.length ? [{ id: 'prompt', label: t('traceAgent.systemPrompt'), count: prompts.length }] : []),
-    ...(hooks.length ? [{ id: 'hooks', label: t('traceDetail.hookContext'), count: hooks.length }] : []),
-    ...(evidence ? [{ id: 'evidence', label: t('traceDetail.evidence') }] : []),
+    ...(prompts.length ? [{ id: 'prompt' as const, label: t('traceAgent.systemPrompt'), count: prompts.length }] : []),
+    ...(hooks.length ? [{ id: 'hooks' as const, label: t('traceDetail.hookContext'), count: hooks.length }] : []),
+    ...(evidence ? [{ id: 'evidence' as const, label: t('traceDetail.evidence') }] : []),
   ];
+  const tab = tabs.some(item => item.id === preferredTab) ? preferredTab : 'overview';
   const duration = durationMs(row);
   const share = index.duration > 0n && duration !== undefined ? Math.min(100, duration * 100000000 / Number(index.duration)) : undefined;
   const fields = row.span.attributes;
@@ -99,7 +106,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
         </div>
       </div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 0, borderBottom: '1px solid var(--border)', marginTop: '0.25rem' }}>
-        {tabs.map(({ id, label, count }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)} style={{
+        {tabs.map(({ id, label, count }) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => onTabChange(id)} style={{
           padding: '0.4rem 0.75rem', fontSize: '0.75rem', border: 'none',
           borderBottom: tab === id ? '2px solid var(--primary)' : '2px solid transparent',
           background: 'transparent', color: tab === id ? 'var(--primary)' : 'var(--foreground-muted)',
@@ -115,6 +122,21 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
     </div>
     <div className="min-h-0 overscroll-contain" style={{ flex: 1, overflowY: 'scroll', padding: '0.75rem 1rem' }}>
       {tab === 'overview' && <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <section aria-label={t('traceDetail.parentAgent')}>
+          <h4 className="mb-2 text-xs font-semibold text-foreground-muted">{t('traceDetail.parentAgent')}</h4>
+          {parent ? <AgentRelationCard row={parent} index={fullIndex} href={spanHref(parent.span.spanId)} label={t('traceAgent.openParent')} />
+            : <div className="rounded-md border border-border bg-background-secondary p-2">
+              <span role="status" className="text-sm text-foreground-muted">{t('traceDetail.noParent')}</span>
+            </div>}
+        </section>
+        <section aria-label={t('traceDetail.childAgents')}>
+          <h4 className="mb-2 text-xs font-semibold text-foreground-muted">{t('traceDetail.childAgents')} ({childAgents.length})</h4>
+          <div className="flex flex-col gap-1.5">
+            {childAgents.map(item => <AgentRelationCard key={item.span.spanId} row={item} index={fullIndex}
+              durationBasisMs={duration} href={spanHref(item.span.spanId)} label={t('traceAgent.openChild')} />)}
+            {!childAgents.length && <p className="text-sm text-foreground-muted">{t('traceDetail.noChildren')}</p>}
+          </div>
+        </section>
         <section>
           <TraceSectionTitle>{t('traceDetail.calls')}</TraceSectionTitle>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.5rem' }}>
@@ -145,24 +167,10 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
               </div>)}
           </div>
         </section>
-        <section aria-label={t('traceDetail.parentAgent')}>
-          <h4 className="mb-2 text-xs font-semibold text-foreground-muted">{t('traceDetail.parentAgent')}</h4>
-          {parent ? <AgentRelationCard row={parent} index={fullIndex} href={spanHref(parent.span.spanId)} label={t('traceAgent.openParent')} />
-            : <div className="rounded-md border border-border bg-background-secondary p-2">
-              <span role="status" className="text-sm text-foreground-muted">{t('traceDetail.noParent')}</span>
-            </div>}
-        </section>
-        <section aria-label={t('traceDetail.childAgents')}>
-          <h4 className="mb-2 text-xs font-semibold text-foreground-muted">{t('traceDetail.childAgents')} ({childAgents.length})</h4>
-          <div className="flex flex-col gap-1.5">
-            {childAgents.map(item => <AgentRelationCard key={item.span.spanId} row={item} index={fullIndex}
-              durationBasisMs={duration} href={spanHref(item.span.spanId)} label={t('traceAgent.openChild')} />)}
-            {!childAgents.length && <p className="text-sm text-foreground-muted">{t('traceDetail.noChildren')}</p>}
-          </div>
-        </section>
-        <TraceTopNodes rows={descendants} onSelect={onSelect} />
+        <TraceTopNodes rows={descendants} onSelect={onSelect} nodeMarkers={nodeMarkers} />
       </div>}
-      {tab === 'timeline' && <AgentTimeline events={events} childrenByEvent={childrenByEvent} spanHref={spanHref} index={fullIndex} onSelect={onSelect} />}
+      {tab === 'timeline' && <AgentTimeline events={events} childrenByEvent={childrenByEvent} spanHref={spanHref} index={fullIndex}
+        onSelect={onSelect} nodeMarkers={nodeMarkers} />}
       {tab === 'skills' && <SkillsTab key={JSON.stringify(skills)} projectId={projectId} skills={skills} />}
       {tab === 'prompt' && <ContextBlock entries={prompts} />}
       {tab === 'hooks' && <ContextBlock entries={hooks} hook />}
@@ -175,7 +183,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
   </section>;
 }
 
-function TraceTopNodes({ rows, onSelect }: { rows: SpanRow[]; onSelect(id: string): void }) {
+function TraceTopNodes({ rows, onSelect, nodeMarkers }: { rows: SpanRow[]; onSelect(id: string): void; nodeMarkers: NodeMarkers }) {
   const { t, localeTag } = useI18n();
   const [tab, setTab] = useState<'duration' | 'tokens' | 'slow' | 'ras'>('duration');
   const longest = rows.filter(row => (durationMs(row) ?? 0) > 0).sort((a, b) => durationMs(b)! - durationMs(a)!);
@@ -183,7 +191,7 @@ function TraceTopNodes({ rows, onSelect }: { rows: SpanRow[]; onSelect(id: strin
     { id: 'duration', icon: '⏱', label: t('traceDetail.topDuration'), rows: longest.slice(0, 5) },
     { id: 'tokens', icon: '💬', label: t('traceDetail.topTokens'), rows: rows.filter(row => (row.tokens ?? 0) > 0).sort((a, b) => b.tokens! - a.tokens!).slice(0, 5) },
     { id: 'slow', icon: '⚠', label: t('traceDetail.slowNodes'), rows: longest.filter(row => durationMs(row)! > slowMs) },
-    { id: 'ras', icon: '🛡', label: t('traceDetail.faultNodes'), rows: rows.filter(row => traceSpanFailed(row.span)) },
+    { id: 'ras', icon: '🛡', label: t('traceDetail.faultNodes'), rows: rows.filter(row => nodeMarkers.has(row.span.spanId) || traceSpanFailed(row.span)) },
   ] as const;
   if (tabs.every(item => item.rows.length === 0)) return null;
   const items = tabs.find(item => item.id === tab)!.rows;
@@ -208,6 +216,7 @@ function TraceTopNodes({ rows, onSelect }: { rows: SpanRow[]; onSelect(id: strin
             i < items.length - 1 && 'border-b border-border')}>
           <span className="w-3 shrink-0 text-right text-xs tabular-nums text-foreground-muted">{i + 1}</span>
           <TraceSpanBadge span={item.span} />
+          {tab === 'ras' && nodeMarkers.has(item.span.spanId) && <TraceRasBadge markers={nodeMarkers.get(item.span.spanId)!} compact />}
           <span className="min-w-0 flex-1 truncate text-xs text-foreground">{traceSpanName(item.span)}</span>
           <span className={cn('shrink-0 text-xs font-semibold tabular-nums', (durationMs(item) ?? 0) > slowMs ? 'text-warning' : 'text-foreground-muted')}>
             {tab === 'tokens' ? item.tokens?.toLocaleString(localeTag) : formatDurationMs(durationMs(item), localeTag)}
@@ -244,10 +253,11 @@ function AgentRelationCard({ row, index, href, label, durationBasisMs }: {
   </Link>;
 }
 
-const eventKinds = ['model', 'tool', 'task', 'span', 'skill', 'message'] as const;
+const eventKinds = ['model', 'tool', 'task', 'span', 'skill', 'message', 'ras'] as const;
 
-function AgentTimeline({ events, childrenByEvent, spanHref, index, onSelect }: {
+function AgentTimeline({ events, childrenByEvent, spanHref, index, onSelect, nodeMarkers }: {
   events: SpanRow[]; childrenByEvent: Map<string, SpanRow[]>; spanHref(id: string): string; index: SpanIndex; onSelect(id: string): void;
+  nodeMarkers: NodeMarkers;
 }) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<TraceKind | 'all'>('all');
@@ -281,17 +291,18 @@ function AgentTimeline({ events, childrenByEvent, spanHref, index, onSelect }: {
     {tree.length === 0 ? <div className="py-3 text-sm text-foreground-muted">{t('traceAgent.noEvents')}</div>
       : <div style={{ display: 'flex', flexDirection: 'column' }}>
         {tree.map(node => <AgentTimelineBranch key={node.row.span.spanId} node={node} indented={false} last={false}
-          collapsed={collapsed} onToggle={toggle} onShow={setSelected} spanHref={spanHref} childrenByEvent={childrenByEvent} />)}
+          collapsed={collapsed} onToggle={toggle} onShow={setSelected} spanHref={spanHref} childrenByEvent={childrenByEvent} nodeMarkers={nodeMarkers} />)}
       </div>}
     {selected && <AgentTimelineDialog key={selected.span.spanId} row={selected} index={index} spanHref={spanHref} onSelect={onSelect}
-      onClose={() => setSelected(undefined)} />}
+      onClose={() => setSelected(undefined)} markers={nodeMarkers.get(selected.span.spanId)} />}
   </div>;
 }
 
-function AgentTimelineBranch({ node, indented, last, collapsed, onToggle, onShow, spanHref, childrenByEvent }: {
+function AgentTimelineBranch({ node, indented, last, collapsed, onToggle, onShow, spanHref, childrenByEvent, nodeMarkers }: {
   node: TraceAgentTimelineNode; indented: boolean; last: boolean; collapsed: Record<string, boolean>;
   onToggle(id: string): void; onShow(row: SpanRow): void; spanHref(id: string): string;
   childrenByEvent: Map<string, SpanRow[]>;
+  nodeMarkers: NodeMarkers;
 }) {
   const { t, localeTag } = useI18n();
   const { row, children } = node;
@@ -314,6 +325,7 @@ function AgentTimelineBranch({ node, indented, last, collapsed, onToggle, onShow
         {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
       </button> : <span className="mt-0.5 size-4 shrink-0" />}
       <TraceSpanBadge span={row.span} className="mt-0.5" />
+      {nodeMarkers.has(id) && <TraceRasBadge markers={nodeMarkers.get(id)!} compact />}
       {(traceSpanFailed(row.span) || traceEventDetail(row.span).failure) && <span className="shrink-0 text-xs text-error">{t('traceAgent.eventFailed')}</span>}
       <div className="min-w-0 flex-1">
         <button type="button" onClick={() => onShow(row)} className="block w-full cursor-pointer text-left">
@@ -337,13 +349,14 @@ function AgentTimelineBranch({ node, indented, last, collapsed, onToggle, onShow
     </div>
     {expanded && <div style={{ borderLeft: '1px solid var(--border)', marginLeft: 18 }}>
       {children.map((child, i) => <AgentTimelineBranch key={child.row.span.spanId} node={child} indented last={i === children.length - 1}
-        collapsed={collapsed} onToggle={onToggle} onShow={onShow} spanHref={spanHref} childrenByEvent={childrenByEvent} />)}
+        collapsed={collapsed} onToggle={onToggle} onShow={onShow} spanHref={spanHref} childrenByEvent={childrenByEvent} nodeMarkers={nodeMarkers} />)}
     </div>}
   </div>;
 }
 
-function AgentTimelineDialog({ row, index, onClose, spanHref, onSelect }: {
+function AgentTimelineDialog({ row, index, onClose, spanHref, onSelect, markers }: {
   row: SpanRow; index: SpanIndex; onClose(): void; spanHref(id: string): string; onSelect(id: string): void;
+  markers?: readonly ReliabilityMarker[];
 }) {
   const { t, localeTag } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -366,9 +379,10 @@ function AgentTimelineDialog({ row, index, onClose, spanHref, onSelect }: {
       </Button>
     </header>
     <div className="flex flex-col gap-4 overflow-auto p-4">
-      {row.kind === 'model' ? <TraceLlmEventBody event={traceModelEvent(row.span, index.items.map(item => item.span))} />
+      <TraceRasDetails markers={markers} />
+      {!markers?.length && (row.kind === 'model' ? <TraceLlmEventBody event={traceModelEvent(row.span, index.items.map(item => item.span))} />
         : <TraceEventBody span={row.span} spawnedChild={traceSpawnedChild(index, row.span)} spanHref={spanHref}
-          select={id => { dialog.current?.close(); onSelect(id); }} />}
+          select={id => { dialog.current?.close(); onSelect(id); }} />)}
     </div>
   </dialog>;
 }
@@ -434,11 +448,12 @@ function SkillUsageCard({ skill, asset }: { skill: ObservedSkill; asset?: Optimi
   const reportedNumber = reported && /^v?\d+$/i.test(reported) ? Number(reported.replace(/^v/i, '')) : undefined;
   const matchedVersion = reported ? asset?.versions.find(item => item.version === reportedNumber || item.semanticVersion === reported)?.version
     : asset?.activeVersion;
+  const targetVersion = matchedVersion ?? (Number.isSafeInteger(reportedNumber) ? reportedNumber : undefined);
   const versionLabel = version === undefined ? t('traceAgent.versionUnknown') : /^v/i.test(version) ? version : 'v' + version;
   const versionHint = reported ? t('traceAgent.versionReported') : managed ? t('traceAgent.versionActive')
     : asset === null ? t('traceAgent.versionUnmatched') : '';
-  const href = '/skill-detail?' + new URLSearchParams({ name: skill.name,
-    ...(matchedVersion !== undefined ? { version: String(matchedVersion) } : {}) });
+  const href = '/config/skills?' + new URLSearchParams({ openSkill: asset?.name ?? skill.name,
+    ...(targetVersion !== undefined ? { openVersion: String(targetVersion) } : {}) });
   const color = managed ? 'var(--success, #16a34a)' : 'var(--warning, #d97706)';
   return <div style={{
     display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.625rem 0.75rem',
@@ -448,8 +463,8 @@ function SkillUsageCard({ skill, asset }: { skill: ObservedSkill; asset?: Optimi
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--foreground)' }}>
-          {managed ? <Link href={href} className="text-primary hover:underline">{skill.name}</Link>
-            : <span className="text-foreground-muted">{skill.name}</span>}
+          {managed ? <Link href={href} prefetch={false} className="text-primary hover:underline">{skill.name}</Link>
+            : <span title={asset === null ? t('traceAgent.unregisteredSkillHelp') : undefined} className="text-foreground-muted">{skill.name}</span>}
         </span>
         {asset !== undefined && <span style={{
           fontSize: '0.5625rem', fontWeight: 700, padding: '0.1rem 0.4rem', borderRadius: 999, border: '1px solid ' + color, color,
@@ -459,6 +474,7 @@ function SkillUsageCard({ skill, asset }: { skill: ObservedSkill; asset?: Optimi
       <div style={{ marginTop: 3, display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.6875rem', color: 'var(--foreground-muted)' }}>
         <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--foreground-secondary)' }}>{versionLabel}</span>
         {versionHint && <span>{versionHint}</span>}
+        {reported && managed && targetVersion === undefined && <span>{t('traceAgent.unmatchedReportedVersion')}</span>}
         {reported && managed && matchedVersion !== asset.activeVersion &&
           <span>{t('traceAgent.currentActive', { version: asset.activeVersion })}</span>}
       </div>
@@ -536,7 +552,7 @@ function ContextDialog({ entry, index, total, title, onClose }: {
     </header>
     {copyError && <p role="alert" className="px-4 py-2 text-xs text-error">{errorMessage(copyError)}</p>}
     <div tabIndex={0} className="min-h-0 flex-1 overflow-auto p-6">
-      <SmartViewer text={entry.text} type="markdown" toolbar={false} maxHeight="none" theme={theme} fullContent />
+      <SmartViewer text={entry.text} type="markdown" toolbar={false} maxHeight="none" theme={theme} unescape={false} fullContent />
     </div>
   </dialog>;
 }

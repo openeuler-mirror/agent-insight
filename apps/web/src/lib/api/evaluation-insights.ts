@@ -1,5 +1,5 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export type QualityWindow = '1d' | '1w' | '1m';
 type QualityStatus = '达标' | '关注' | '异常';
@@ -9,7 +9,18 @@ interface QualityDimension {
   coverage: number;
   n: number;
   signal?: string;
-  metrics?: { key: string; label: string; priority: string; score: number | null; coverage: number; n: number; naReason?: string }[];
+  metrics?: QualityMetric[];
+}
+
+export interface QualityMetric {
+  key: string;
+  label: string;
+  priority: string;
+  score: number | null;
+  coverage: number;
+  n: number;
+  note?: string;
+  naReason?: string;
 }
 
 export interface TimeRange { from: string; to: string }
@@ -21,23 +32,34 @@ export interface QualityTrendBucket {
   errorCount: number;
   lowConfidence?: boolean;
   anomaly?: boolean;
-  ratios?: { completion?: number; toolCorrect?: number; cost?: number };
-  percentiles?: { latency?: { p95: number } };
+  ratios?: { completion?: number; toolCorrect?: number | null; cost?: number | null };
+  percentiles?: { latency?: { p50?: number; p90?: number; p95: number } };
+}
+
+export type QualityErrorNode = 'tool' | 'model' | 'skill' | 'planning' | 'retrieval' | 'system' | 'input' | 'other';
+
+export interface QualityProblem {
+  key: string;
+  desc: string;
+  source: '错误' | '评测';
+  frequency: number;
+  severity: 'high' | 'medium' | 'low';
+  attribution: string;
+  suggestedFix?: string;
+  exampleExecutionId?: string;
+  relatedTraceCount?: number;
+  node?: QualityErrorNode;
+  impact?: number;
+  cumulativePct?: number;
+  affectedDimensions?: ('process' | 'cost' | 'error')[];
 }
 
 export interface QualityReport {
-  composite: { score: number; status: QualityStatus; capped: boolean; cappedReason?: string };
+  composite: { score: number; status: QualityStatus; capped: boolean; cappedReason?: string; p0?: number | null; p1?: number | null; p2?: number | null };
   dimensions: { process: QualityDimension; cost: QualityDimension; error: QualityDimension };
-  problems: {
-    key: string;
-    desc: string;
-    source: '错误' | '评测';
-    frequency: number;
-    severity: 'high' | 'medium' | 'low';
-    attribution: string;
-    suggestedFix?: string;
-  }[];
-  problemCounts: { total: number; error: number; eval: number };
+  problems: QualityProblem[];
+  errorNodeDistribution?: { node: QualityErrorNode; count: number; pct: number }[];
+  problemCounts: { total: number; error: number; eval: number; errorEvents?: number };
   trend: {
     granularity: 'hour' | 'day' | 'week';
     buckets: QualityTrendBucket[];
@@ -53,6 +75,7 @@ export interface QualityExecution {
   tool_call_count: number;
   llm_call_count: number;
   tool_call_error_count: number;
+  securityHit?: boolean;
   quality_score: number | null;
   tokens: number | null;
   latency: number | null;
@@ -106,7 +129,7 @@ export interface VersionTraces {
   }[];
 }
 
-interface InsightOptions {
+export interface InsightOptions {
   agents: { name: string; traceCount?: number; platform?: string | null }[];
   skills: string[];
 }

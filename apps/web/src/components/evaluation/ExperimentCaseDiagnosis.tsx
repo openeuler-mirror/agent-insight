@@ -1,141 +1,203 @@
 'use client';
 
+import { safeUUID } from '@/lib/safe-uuid';
+import { ArrowRight, CheckCircle2, Sparkles, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { createCaseDiagnosisApi, type CaseDiagnosisPreview } from '@/lib/api/case-diagnosis';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun } from '@/lib/api/case-diagnosis';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
+import { effectiveExperimentScore } from '@/lib/experiment-score';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
+import { evaluatorLabels } from './EvaluatorCatalog';
+import type { DiagnosableCaseScore } from './ExperimentCaseScoreCard';
 
 const api = createCaseDiagnosisApi();
-const statuses = (t: Translate) => ({ queued: t('evaluation.experimentCaseDiagnosis.queued'), running: t('evaluation.experimentCaseDiagnosis.running'), completed: t('evaluation.experimentCaseDiagnosis.completed'), failed: t('evaluation.experimentCaseDiagnosis.failed'), cancelled: t('evaluation.experimentCaseDiagnosis.canceled') });
+const label = 'evaluation.experimentCaseDiagnosis.';
+const runColors: Record<CaseDiagnosisRun['state'], string> = {
+  queued: 'bg-warning-subtle text-warning',
+  running: 'bg-warning-subtle text-warning',
+  completed: 'bg-success-subtle text-success',
+  failed: 'bg-error-subtle text-error',
+  cancelled: 'bg-background-secondary text-foreground-muted',
+};
 
-export function ExperimentCaseDiagnosis({ projectId, id, caseId, open }: {
+function runLabel(state: CaseDiagnosisRun['state'], t: Translate) {
+  return t(label + (state === 'cancelled' ? 'canceled' : state));
+}
+
+type TaggedPreview = CaseDiagnosisPreview & { selectionKey: string; requestKey: string };
+type TaggedError = { selectionKey: string; message: string };
+
+export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, completedCount, evidenceAvailable, evidenceKey, onBusyChange }: {
   projectId: string;
   id: string;
   caseId: string;
-  open: boolean;
+  selected: readonly DiagnosableCaseScore[];
+  completedCount: number;
+  evidenceAvailable: boolean;
+  evidenceKey: string;
+  onBusyChange(busy: boolean): void;
 }) {
   const { t, localeTag } = useI18n();
   const router = useRouter();
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof api.list>>>();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [preview, setPreview] = useState<(CaseDiagnosisPreview & { key: string })>();
-  const [readError, setReadError] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [refresh, setRefresh] = useState(0);
+  const [runs, setRuns] = useState<CaseDiagnosisRun[]>();
+  const [historyError, setHistoryError] = useState('');
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [previewRetry, setPreviewRetry] = useState(0);
+  const [preview, setPreview] = useState<TaggedPreview>();
+  const [error, setError] = useState<TaggedError>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const eligible = history?.candidates ?? [];
-  useEffect(() => () => pending.current?.abort(), []);
+  const selectionKey = selected.length && evidenceAvailable
+    ? JSON.stringify({ resultIds: selected.map(result => result.id), selected, evidenceKey, previewRetry })
+    : undefined;
+  const activePreview = selectionKey && preview?.selectionKey === selectionKey ? preview : undefined;
+  const actionError = selectionKey && error?.selectionKey === selectionKey ? error.message : '';
+  const preparing = Boolean(selectionKey && !activePreview && !actionError);
+  const readableEvidence = Boolean(activePreview &&
+    ((activePreview.snapshot.traceId && activePreview.snapshot.traceRevision) || activePreview.snapshot.artifacts?.length));
 
+  useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
-    setReadError('');
     api.list(projectId, id, caseId, controller.signal).then(data => {
-      if (!controller.signal.aborted) {
-        setHistory(data);
-        setSelected(previous => previous.filter(id => data.candidates.some(candidate => candidate.id === id)));
-      }
-    }).catch(failure => {
-      if (!controller.signal.aborted) setReadError(errorMessage(failure));
+      if (controller.signal.aborted) return;
+      setRuns(data.runs);
+      setHistoryError('');
+    }, failure => {
+      if (!controller.signal.aborted) setHistoryError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [projectId, id, caseId, open, refresh]);
+  }, [projectId, id, caseId, historyRetry]);
 
-  async function perform(action: 'preview' | 'start') {
-    if (pending.current || selected.length < 1 || selected.length > 30) return;
+  useEffect(() => {
+    if (!selectionKey) return;
+    const controller = new AbortController();
+    const { resultIds } = JSON.parse(selectionKey) as { resultIds: string[] };
+    const timer = setTimeout(() => {
+      void api.preview(projectId, id, caseId, resultIds, controller.signal).then(data => {
+        if (controller.signal.aborted) return;
+        setPreview({ ...data, selectionKey, requestKey: safeUUID() });
+        setError(undefined);
+      }, failure => {
+        if (!controller.signal.aborted) setError({ selectionKey, message: errorMessage(failure) });
+      });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [projectId, id, caseId, selectionKey]);
+
+  async function start() {
+    if (pending.current || !activePreview || !readableEvidence) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setActionError('');
+    onBusyChange(true);
+    setError(undefined);
     try {
-      if (action === 'preview') {
-        const data = await api.preview(projectId, id, caseId, selected, controller.signal);
-        if (!controller.signal.aborted) setPreview({ ...data, key: crypto.randomUUID() });
-      } else if (preview) {
-        const { id: runId } = await api.start(projectId, id, caseId, selected, preview.inputHash, preview.key, controller.signal);
-        if (!controller.signal.aborted) {
-          setPreview(undefined);
-          setRefresh(value => value + 1);
-          router.push('/diagnosis-runs/' + encodeURIComponent(runId));
-        }
-      }
+      const { id: runId } = await api.start(projectId, id, caseId, selected.map(result => result.id),
+        activePreview.inputHash, activePreview.requestKey, controller.signal);
+      if (!controller.signal.aborted) router.push('/diagnosis-runs/' + encodeURIComponent(runId));
     } catch (failure) {
-      if (!controller.signal.aborted) {
-        if (failure instanceof ApiRequestError && failure.status === 409) setPreview(undefined);
-        setActionError(errorMessage(failure));
-      }
+      if (controller.signal.aborted) return;
+      if (failure instanceof ApiRequestError && failure.status === 409) setPreview(undefined);
+      setError({ selectionKey: activePreview.selectionKey, message: errorMessage(failure) });
     } finally {
       pending.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        setBusy(false);
+        onBusyChange(false);
+      }
     }
   }
 
-  if (!open) return null;
+  const feedback = !evidenceAvailable || (activePreview && !readableEvidence) ? 'noLinkedEvidence'
+    : !selected.length ? 'chooseForAutoPreview'
+    : actionError ? 'snapshotNotReady' : preparing ? 'preparingSnapshot' : 'snapshotReady';
+  const latest = runs?.[0];
+  const presetLabels = evaluatorLabels(t);
+
   return <section id="experiment-case-diagnosis" aria-labelledby="experiment-case-diagnosis-title"
-    className="mb-3.5 min-w-0 overflow-hidden rounded-[10px] border border-card-border bg-card text-xs">
-    <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-[11px]">
-      <h2 id="experiment-case-diagnosis-title" className="flex-1 text-[12.5px] font-semibold">{t('evaluation.experimentCaseDiagnosis.caseDiagnosis')}</h2>
-      <Button variant="outline" type="button" size="sm" onClick={() => setRefresh(value => value + 1)} disabled={busy}
-        className="h-7 text-[11px]">{t('evaluation.experimentCaseDiagnosis.refresh')}</Button>
+    className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
+    <div className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Sparkles className="size-4 text-primary" aria-hidden />
+          <h2 id="experiment-case-diagnosis-title" className="text-sm font-medium">{t(label + 'intelligentDiagnosis')}</h2>
+          <span className="text-xs text-foreground-muted" aria-live="polite">{t(label + 'selectedResultsCount', { count: selected.length })}</span>
+        </div>
+        {selected.length > 0 ? <div className="mt-2 flex flex-wrap gap-2">
+          {selected.map(result => <span key={result.id}
+            className="inline-flex max-w-full items-center gap-2 break-words rounded-md bg-primary-subtle px-2 py-1 text-xs text-primary">
+            {presetLabels[result.evaluator.key]?.name ?? result.evaluator.key}
+            <span className="tabular-nums text-foreground-secondary">{effectiveExperimentScore(result)?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</span>
+          </span>)}
+        </div> : <p className="mt-2 text-xs text-foreground-muted">{t(label + (completedCount ? 'selectAtLeastOneAbove' : 'availableAfterScoring'))}</p>}
+        <p className={`mt-2 flex items-center gap-2 text-xs ${feedback === 'noLinkedEvidence' ? 'text-error' : 'text-foreground-secondary'}`} role="status">
+          {feedback === 'snapshotReady' ? <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden />
+            : <Workflow className="size-3.5 shrink-0" aria-hidden />}
+          {t(label + feedback)}
+        </p>
+      </div>
+      <Button size="sm" type="button" className="w-full shrink-0 lg:w-auto"
+        disabled={busy || !activePreview || !readableEvidence} onClick={() => void start()}>
+        {t(label + (busy ? 'startingDiagnosis' : preparing ? 'preparing' : 'startDiagnosis'))}
+        {!busy && !preparing && <ArrowRight className="size-4" aria-hidden />}
+      </Button>
     </div>
-    <div className="space-y-2.5 px-4 py-3">
-      {(readError || actionError) && <p className="break-words text-error" role="alert">{readError || actionError}</p>}
-      {!history && !readError && <p role="status">{t('evaluation.experimentCaseDiagnosis.loadingDiagnosisHistory')}</p>}
-      {history && <div className="space-y-1.5">
-        <h3 className="font-semibold">{t('evaluation.experimentCaseDiagnosis.recentDiagnoses')}</h3>
-        {history.runs.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.noDiagnosesYet')}</p>}
-        <ul className="space-y-1">{history.runs.map(run => <li key={run.id}>
-          <Link href={'/diagnosis-runs/' + encodeURIComponent(run.id)} className="text-primary hover:underline">
-            {statuses(t)[run.state]} · {new Date(run.createdAt).toLocaleString(localeTag)}
-          </Link>
-        </li>)}</ul>
-      </div>}
-      {history && (eligible.length === 0
-        ? <p className="text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.noScoredResults')}</p>
-        : <fieldset disabled={busy} className="space-y-2 rounded-lg border border-border bg-background-secondary px-3 py-2">
-        <legend className="px-1 font-semibold">{t('evaluation.experimentCaseDiagnosis.selectTheScoresToDiagnose')}</legend>
-        {eligible.map(result => <label key={result.id} className="flex flex-wrap items-center gap-2">
-          <input type="checkbox" checked={selected.includes(result.id)} disabled={selected.length >= 30 && !selected.includes(result.id)}
-            onChange={event => {
-              setSelected(current => event.target.checked ? [...current, result.id] : current.filter(item => item !== result.id));
-              setPreview(undefined);
-            }} />
-          {[result.evaluator, result.version, result.score?.toLocaleString(localeTag)].filter(Boolean).join(' · ')}
-        </label>)}
-        <Button variant="outline" type="button" size="sm" disabled={!selected.length || busy}
-          onClick={() => void perform('preview')}>{t('evaluation.experimentCaseDiagnosis.previewDiagnosisInput')}</Button>
-      </fieldset>)}
-      {preview && <div className="space-y-2 rounded-md border border-border p-3">
-        <h3 className="font-medium">{t('evaluation.experimentCaseDiagnosis.diagnosisSnapshot')}</h3>
-        <dl className="space-y-2">
-          <div><dt className="font-medium">{t('evaluation.experimentCaseDiagnosis.executionInput')}</dt><dd className="whitespace-pre-wrap break-words">{preview.snapshot.input}</dd></div>
-          <div><dt className="font-medium">{t('evaluation.experimentCaseDiagnosis.actualOutput')}</dt><dd className="whitespace-pre-wrap break-words">{preview.snapshot.actualOutput || '—'}</dd></div>
-          <div><dt className="font-medium">{t('evaluation.experimentCaseDiagnosis.referenceAnswer')}</dt><dd className="whitespace-pre-wrap break-words">{preview.snapshot.referenceOutput ?? '—'}</dd></div>
-          <div><dt className="font-medium">{t('evaluation.experimentCaseDiagnosis.trajectory')}</dt><dd>{preview.snapshot.traceId ? <>
-            {t('evaluation.experimentCaseDiagnosis.interactions', { interactionCount: preview.snapshot.interactionCount })}
-            <Link className="ml-2 text-primary hover:underline"
-              href={'/trace/' + encodeURIComponent(preview.snapshot.traceId)}>{t('evaluation.experimentCaseDiagnosis.openTrace')}</Link>
-          </> : t('evaluation.experimentCaseDiagnosis.noLinkedTrace')}</dd></div>
-          {!!preview.snapshot.artifacts?.length && <div>
-            <dt className="font-medium">{t('evaluation.experimentCaseDiagnosis.artifacts')}</dt>
-            {preview.snapshot.artifacts.map(artifact => {
-              const benchmarkPath = '/v1/projects/' + encodeURIComponent(projectId) + '/evaluation/benchmark';
-              const ownerPath = artifact.evaluationId ? '/evaluations/' + encodeURIComponent(artifact.evaluationId) : '';
-              return <dd key={artifact.id}><a className="text-primary hover:underline" download
-                href={benchmarkPath + ownerPath + '/artifacts/' + encodeURIComponent(artifact.id) + '/content'}>{artifact.name}</a></dd>;
-            })}
-          </div>}
-        </dl>
-        <ul className="space-y-1">{preview.snapshot.results.map(result => <li key={result.id}>
-          {result.evaluator} · {result.score ?? t('evaluation.experimentCaseDiagnosis.unscored')} {result.summary}
-        </li>)}</ul>
-        <Button type="button" size="sm" disabled={busy} onClick={() => void perform('start')}>{t('evaluation.experimentCaseDiagnosis.confirmAndStartDiagnosis')}</Button>
-      </div>}
-    </div>
+    {actionError && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-error-border bg-error-subtle px-4 py-3 text-xs text-error">
+      <span className="break-words" role="alert">{actionError}</span>
+      {!activePreview && <Button type="button" variant="outline" size="sm" onClick={() => setPreviewRetry(value => value + 1)}>
+        {t('evaluation.experimentCaseDetail.refresh')}
+      </Button>}
+    </div>}
+    {activePreview && <SnapshotDetails projectId={projectId} snapshot={activePreview.snapshot} />}
+    {historyError && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-error-border px-4 py-3 text-xs text-error">
+      <span className="break-words" role="alert">{historyError}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => setHistoryRetry(value => value + 1)}>{t(label + 'refresh')}</Button>
+    </div>}
+    {latest && <details className="border-t border-border px-4 py-3 text-xs">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-foreground-secondary">
+        <span>{t(label + 'historyCount', { count: runs?.length ?? 0 })}</span>
+        <span className={`rounded-md px-2 py-1 ${runColors[latest.state]}`}>{t(label + 'latestRun', { state: runLabel(latest.state, t) })}</span>
+      </summary>
+      <div className="mt-3 divide-y divide-border rounded-md border border-border">
+        {runs?.map(run => <Link key={run.id} href={'/diagnosis-runs/' + encodeURIComponent(run.id)}
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-foreground hover:bg-background-secondary">
+          <span>{t(label + 'caseDiagnosis')} · {new Date(run.createdAt).toLocaleString(localeTag, { hour12: false })}</span>
+          <span className={`rounded-md px-2 py-1 ${runColors[run.state]}`}>{runLabel(run.state, t)}</span>
+        </Link>)}
+      </div>
+    </details>}
   </section>;
+}
+
+function SnapshotDetails({ projectId, snapshot }: { projectId: string; snapshot: CaseDiagnosisPreview['snapshot'] }) {
+  const { t } = useI18n();
+  return <details className="border-t border-border px-4 py-3 text-xs">
+    <summary className="cursor-pointer text-foreground-secondary">{t(label + 'diagnosisSnapshot')}</summary>
+    <dl className="mt-3 space-y-2">
+      <div><dt className="font-medium">{t(label + 'executionInput')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.input}</dd></div>
+      <div><dt className="font-medium">{t(label + 'actualOutput')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.actualOutput || '—'}</dd></div>
+      <div><dt className="font-medium">{t(label + 'referenceAnswer')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.referenceOutput ?? '—'}</dd></div>
+      <div><dt className="font-medium">{t(label + 'trajectory')}</dt><dd>{snapshot.traceId ? <>
+        {t(label + 'interactions', { interactionCount: snapshot.interactionCount })}
+        <Link className="ml-2 text-primary hover:underline" href={'/trace/' + encodeURIComponent(snapshot.traceId)}>{t(label + 'openTrace')}</Link>
+      </> : t(label + 'noLinkedTrace')}</dd></div>
+      {!!snapshot.artifacts?.length && <div>
+        <dt className="font-medium">{t(label + 'artifacts')}</dt>
+        {snapshot.artifacts.map(artifact => {
+          const benchmarkPath = '/v1/projects/' + encodeURIComponent(projectId) + '/evaluation/benchmark';
+          const ownerPath = artifact.evaluationId ? '/evaluations/' + encodeURIComponent(artifact.evaluationId) : '';
+          return <dd key={artifact.id}><a className="text-primary hover:underline" download
+            href={benchmarkPath + ownerPath + '/artifacts/' + encodeURIComponent(artifact.id) + '/content'}>{artifact.name}</a></dd>;
+        })}
+      </div>}
+    </dl>
+    <ul className="mt-3 space-y-1">{snapshot.results.map(result => <li key={result.id}>
+      {result.evaluator} · {result.humanScore ?? result.score ?? t(label + 'unscored')} {result.summary}
+    </li>)}</ul>
+  </details>;
 }

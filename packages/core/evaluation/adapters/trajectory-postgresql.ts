@@ -4,6 +4,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../trajectory-evaluation-input';
+import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import { trajectoryDatasetVersion } from '../application/trajectory-views';
 import type { DatasetVersion } from '../dataset-service';
 import type { TrajectoryResult, TrajectoryResultQuery, TrajectoryRunQuery } from '../trajectory-evaluation-service';
@@ -48,7 +49,8 @@ const runList = statement<'read', Scope & TrajectoryRunQuery, Metadata>('read', 
     s.autoWatchOnly ?? false, (s.limit ?? 50) + 1, s.offset ?? 0]);
 const listEntries = statement<'read', Scope & TrajectoryResultQuery & { id?: string }, StoredJob>('read', 'trajectory.list-results',
   'SELECT * FROM evaluation_trajectory_jobs WHERE ' + owned +
-  ' AND ($5::text IS NULL OR run_id=$5) AND ($6::text IS NULL OR task_id=$6) AND ($7::text IS NULL OR execution_id=$7)' +
+  ' AND ($5::text IS NULL OR run_id=$5) AND ($6::text IS NULL OR task_id=$6)' +
+  ' AND ($7::text IS NULL OR execution_id=$7 OR (execution_id IS NULL AND task_id=$7))' +
   ' AND ($8::text IS NULL OR dataset_id=$8) AND ($9::text IS NULL OR result_id=$9)' +
   ' ORDER BY created_at DESC,result_id DESC LIMIT $10',
   s => [...scopeValues(s), s.runId ?? null, s.taskId ?? null, s.executionId ?? null, s.datasetId ?? null, s.id ?? null, s.limit ?? 500]);
@@ -88,9 +90,9 @@ const lockSelectedJobs = statement<'lock', ResultSelector, StoredJob>('lock', 't
   'SELECT * FROM evaluation_trajectory_jobs WHERE ' + selectedJobs + ' ORDER BY result_id', selectorValues);
 const removeEntries = statement<'write', ResultSelector, never>('write', 'trajectory.delete-results',
   'DELETE FROM evaluation_trajectory_jobs WHERE ' + selectedJobs + " AND status NOT IN ('pending','running')", selectorValues);
-const resetEntry = statement<'write', Run & { resultId: string }, never>('write', 'trajectory.retry-result',
+const resetEntry = statement<'write', Run & { resultId: string; status: TrajectoryResult['status'] }, never>('write', 'trajectory.retry-result',
   "UPDATE evaluation_trajectory_jobs SET status='pending',lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE " +
-  keyed + " AND result_id=$6 AND status IN ('failed','cancelled')", s => [...runValues(s), s.resultId]);
+  keyed + ' AND result_id=$6 AND status=$7', s => [...runValues(s), s.resultId, s.status]);
 const watcherList = statement<'read', Pick<Scope, 'projectId' | 'workspaceId'> & { offset: number }, Metadata & { owner_id: string }>('read', 'trajectory.watchers',
   "SELECT owner_id,metadata_json FROM evaluation_trajectory_runs WHERE project_id=$1 AND workspace_id=$2 AND run_kind='standalone'" +
   " AND metadata_json::json->>'autoWatch'='true' ORDER BY created_at,run_id LIMIT 10 OFFSET $3", s => [s.projectId, s.workspaceId, s.offset]);
@@ -118,7 +120,8 @@ function entry(row: StoredJob): TrajectoryEntry {
   const active = row.status === 'pending' || row.status === 'running';
   return { ...JSON.parse(row.input_json), row: { ...value, status: row.status, updatedAt: new Date(row.updated_at).toISOString(),
     ...(active && { trajectoryScore: undefined, resultEvaluationScore: undefined, diagnostic: undefined, reasonText: undefined,
-      errorMessage: undefined, rootCauseStep: undefined, deviationSteps: undefined, dimensionScores: undefined, rawAnalysis: undefined }) } };
+      errorMessage: undefined, rootCauseStep: undefined, deviationSteps: undefined, dimensionScores: undefined, rawAnalysis: undefined,
+      customEvaluations: undefined, customEvaluationScore: undefined }) } };
 }
 
 async function replay(session: ReadSession, key: Operation) {
@@ -173,9 +176,12 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
       if (JSON.stringify(current.evaluatorIds) !== JSON.stringify(run.evaluatorIds)) {
         throw trajectoryError('TRAJECTORY_EVALUATORS_CHANGED', 'conflict', '追加 Trace 时必须沿用原评估器。');
       }
+      // Task submissions keep their original key when the resolved execution ID is added.
+      const targetKey = ({ row }: TrajectoryEntry) =>
+        JSON.stringify([row.taskId, row.taskId ? undefined : row.executionId, row.datasetId, row.caseId]);
       const existing = (await session.query(listRunEntries, target)).map(entry);
-      const activeTargets = new Set(existing.filter(({ row }) => row.status !== 'failed').map(({ row }) => JSON.stringify([row.taskId, row.executionId, row.datasetId, row.caseId])));
-      const unseen = entries.filter(({ row }) => !activeTargets.has(JSON.stringify([row.taskId, row.executionId, row.datasetId, row.caseId])));
+      const activeTargets = new Set(existing.filter(({ row }) => row.status !== 'failed').map(targetKey));
+      const unseen = entries.filter(value => !activeTargets.has(targetKey(value)));
       if (existing.length + unseen.length > 500) throw trajectoryError('TRAJECTORY_CASE_LIMIT', 'capacity', '每次轨迹评测最多保存 500 项结果。');
       await session.executeMany(createEntry, unseen.map(value => ({ ...target, ...value })));
       await saveExperimentDataset(session, target, current);
@@ -248,13 +254,15 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
       const target = { ...scope(context, kind), id, resultId };
       const prior = await reserve(session, { ...target, key, digest }, resultId);
       if (prior) return prior;
-      await requireLockedRun(session, target);
-      const [job] = await session.query(listEntries, { ...target, id: resultId, runId: id, limit: 1 });
+      const run = await requireLockedRun(session, target);
+      const [job] = await session.lockRows(lockSelectedJobs, { ...target, runId: id }, 'exclusive');
       if (!job) throw trajectoryResultMissing();
-      if (!entry(job).evidence) throw trajectoryError('TRAJECTORY_EVIDENCE_REQUIRED', 'conflict', '请先补齐 Trace 和参考用例证据。');
-      if (!(await session.execute(resetEntry, target)).affectedRows) {
-        throw trajectoryError('TRAJECTORY_RETRY_NOT_ALLOWED', 'conflict', '只有失败或取消的用例可以重评。');
+      const { row, evidence } = entry(job);
+      if (!evidence) throw trajectoryError('TRAJECTORY_EVIDENCE_REQUIRED', 'conflict', '请先补齐 Trace 和参考用例证据。');
+      if (!canRetryTrajectoryCase(run.evaluatorIds, row)) {
+        throw trajectoryError('TRAJECTORY_RETRY_NOT_ALLOWED', 'conflict', '只有部分评测、失败或取消的用例可以重评。');
       }
+      await session.execute(resetEntry, { ...target, status: job.status });
       return resultId;
     });
   const updateWatchOperation = storage.transaction('update-watch',

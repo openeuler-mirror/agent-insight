@@ -52,7 +52,7 @@ function contextEntries(value: unknown, mergeParts = false): TraceAgentContext[]
   });
 }
 
-function contextKind(row: SpanRow) {
+export function traceAgentContextKind(row: SpanRow) {
   const fields = row.span.attributes;
   const kinds = [fields['gen_ai.operation.name'], fields.kind, row.span.name];
   if (fields.role === 'system' || kinds.includes('system.prompt') || kinds.includes('system_prompt')) return 'prompt';
@@ -77,7 +77,7 @@ function contextFor(rows: SpanRow[]) {
     const { span, kind } = row;
     const fields = span.attributes;
     const payload = traceSpanPayload(span);
-    const context = contextKind(row);
+    const context = traceAgentContextKind(row);
     add(prompts, contextEntries(fields.systemPrompts));
     add(prompts, contextEntries(payload.prompt, true));
     add(hooks, contextEntries(payload.hooks));
@@ -146,7 +146,7 @@ export function traceAgentProfile(index: SpanIndex, agentId: string) {
   events.sort(chronological);
   children.sort(chronological);
   const details = contextFor(root ? [root, ...events] : events);
-  return { parent, depth, children, childrenByEvent, events: events.filter(row => !contextKind(row)), ...details };
+  return { parent, depth, children, childrenByEvent, events: events.filter(row => !traceAgentContextKind(row)), ...details };
 }
 
 export interface TraceAgentTimelineNode {

@@ -280,6 +280,12 @@
                 "timeline"
               ]
             }
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionReliabilityMarker"
+            }
           }
         },
         "required": [
@@ -289,6 +295,123 @@
           "anomalyCount",
           "summary",
           "faults"
+        ]
+      },
+      "ExecutionReliabilityMarker": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/ExecutionReliabilityAnchor"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionRecoveryAction"
+            }
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionRecoveryResult"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "occurredAt",
+          "actions",
+          "results"
+        ]
+      },
+      "ExecutionReliabilityAnchor": {
+        "type": "object",
+        "properties": {
+          "spanId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "partId": {
+            "type": "string"
+          },
+          "callId": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          }
+        }
+      },
+      "ExecutionRecoveryAction": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "ExecutionRecoveryResult": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "terminating",
+              "failed"
+            ]
+          },
+          "deliveryMessageId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "occurredAt",
+          "ok"
         ]
       }
     }

@@ -61,25 +61,35 @@ export const SPAN_KIND_CLASSES: Record<string, { chip: string; bar: string; text
   },
 };
 
-export function FilterPill({ label, value, options, onChange, disabled = false }: {
+export function FilterPill(props: {
     label: string;
-    value: string;
     options: { value: string; label: string; accentClass?: string }[];
-    onChange: (v: string) => void;
     disabled?: boolean;
-}) {
+} & ({ multiple: true; value: readonly string[]; onChange: (value: string[]) => void }
+    | { multiple?: false; value: string; onChange: (value: string) => void })) {
+    const { label, options, disabled = false } = props;
     return (
         <div className="flex items-center gap-1.5">
             <span className="text-xs text-foreground-muted font-medium shrink-0">{label}:</span>
             <div className="flex border border-border rounded-md overflow-hidden">
                 {options.map((o, idx) => {
-                    const isActive = o.value === value;
+                    const isActive = props.multiple
+                        ? o.value === 'all' ? props.value.length === 0 : props.value.includes(o.value)
+                        : o.value === props.value;
                     return (
                         <button
+                            type="button"
                             key={o.value}
                             disabled={disabled}
                             aria-pressed={isActive}
-                            onClick={() => onChange(o.value)}
+                            onClick={() => {
+                                if (props.multiple) {
+                                    props.onChange(o.value === 'all' ? []
+                                        : isActive ? props.value.filter(value => value !== o.value) : [...props.value, o.value]);
+                                } else {
+                                    props.onChange(o.value);
+                                }
+                            }}
                             className={cn(
                                 'px-2 py-0.5 text-xs whitespace-nowrap transition-colors',
                                 idx < options.length - 1 && 'border-r border-border',
@@ -111,6 +121,7 @@ export function StatChip({ label, value, isActive, accentClass, onClick, hint }:
             onClick={onClick}
             title={hint}
             role={onClick ? 'button' : undefined}
+            aria-pressed={onClick ? Boolean(isActive) : undefined}
             tabIndex={onClick ? 0 : undefined}
             onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
             className={cn(

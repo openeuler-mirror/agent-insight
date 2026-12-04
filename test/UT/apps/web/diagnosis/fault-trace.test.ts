@@ -18,6 +18,7 @@ test('builds ordered Trace nodes for diagnosis from the new execution-session re
   assert.equal(tool.failed, true);
   assert.deepEqual(trace.children.get('root')?.map(node => node.id), ['tool']);
   assert.deepEqual(trace.roots.map(node => node.id), ['root', 'message']);
+  assert.deepEqual([...trace.stepById], [['root', 1], ['tool', 2], ['message', 3]]);
 });
 
 test('renders good Trace nodes when optional timing or metadata is absent', () => {

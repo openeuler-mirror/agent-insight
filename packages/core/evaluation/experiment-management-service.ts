@@ -3,7 +3,26 @@ import type { ExperimentManagedResult } from './experiment-feedback-service';
 import type { ExperimentRetryState } from './experiment-retry-service';
 import type { ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from './experiment-service';
 
-export interface ManagedExperiment {
+export interface ExperimentCaseQuery {
+  readonly limit: number;
+  readonly cursor?: string;
+  readonly page?: number;
+  readonly focusCaseId?: string;
+}
+
+export interface ExperimentCasePageInfo {
+  readonly caseTotal?: number;
+  readonly casePage?: number;
+  readonly nextCursor?: string;
+}
+
+export interface ExperimentCaseFailure {
+  readonly code: string;
+  readonly message?: string;
+  readonly errorId?: string;
+}
+
+export interface ManagedExperiment extends ExperimentCasePageInfo {
   readonly id: string;
   readonly name: string;
   readonly watchMode: boolean;
@@ -18,13 +37,13 @@ export interface ManagedExperiment {
     readonly comparisonCaseId?: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
     readonly retry?: ExperimentRetryState;
+    readonly failure?: ExperimentCaseFailure;
   }[];
   readonly results: readonly ExperimentManagedResult[];
-  readonly nextCursor?: string;
 }
 
 export interface ExperimentManagementReader {
-  readCases(context: WorkspaceContext, id: string, caseId?: string, page?: { limit: number; cursor?: string }): Promise<ManagedExperiment>;
+  readCases(context: WorkspaceContext, id: string, caseId?: string, page?: ExperimentCaseQuery): Promise<ManagedExperiment>;
 }
 
 export type AppendExperimentCase = ScoreExperimentCase;

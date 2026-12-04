@@ -34,6 +34,27 @@ test('native judges reject malformed or invented model evidence', async () => {
     JSON.stringify({ ...response, deviationSteps: [{ stepIndex: 9, severity: 'low', deviation: 'phantom' }] })), (error: unknown) => (error as { definition?: { code?: string } }).definition?.code === 'TRAJECTORY_INVALID_JUDGE_RESULT');
 });
 
+test('retains either valid builtin score for experiment retries while strict callers still reject partial results', async () => {
+  const evaluators = [trajectoryQuality, taskCompletion];
+  const attempts = { retainPartial: true };
+  const judge = (data: unknown) => async () => JSON.stringify(data);
+  const withoutTrajectory = { ...response, dimensionScores: null };
+  const withoutResult = { ...response, resultEvaluationScore: null };
+  const resultOnly = await evaluateNativeTrajectory(context, evaluators, evidence, judge(withoutTrajectory), attempts);
+  assert.equal(resultOnly.resultEvaluationScore, 0);
+  assert.equal(resultOnly.trajectoryScore, undefined);
+  assert.equal(resultOnly.invalidPart?.dimension, 'trajectory');
+  const trajectoryOnly = await evaluateNativeTrajectory(context, evaluators, evidence, judge(withoutResult), attempts);
+  assert.equal(trajectoryOnly.trajectoryScore, .67);
+  assert.equal(trajectoryOnly.resultEvaluationScore, undefined);
+  assert.equal(trajectoryOnly.invalidPart?.dimension, 'result');
+  const invalidJudge = (error: unknown) => (error as { definition?: { code?: string } }).definition?.code === 'TRAJECTORY_INVALID_JUDGE_RESULT';
+  await assert.rejects(evaluateNativeTrajectory(context, evaluators, evidence, judge(withoutTrajectory)), invalidJudge);
+  await assert.rejects(evaluateNativeTrajectory(context, [trajectoryQuality], evidence, judge(withoutTrajectory), attempts), invalidJudge);
+  await assert.rejects(evaluateNativeTrajectory(context, evaluators, evidence,
+    judge({ ...withoutResult, dimensionScores: null }), attempts), invalidJudge);
+});
+
 test('pins a published custom evaluator across instances, append, and report without leaking its prompt', async () => {
   const traceId = 'a'.repeat(32);
   const spanId = 'b'.repeat(16);

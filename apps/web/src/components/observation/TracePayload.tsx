@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { useTheme } from '@/lib/client/theme-context';
 import { spanPayloadText } from '@/lib/observation/trace-detail';
+import { TRACE_INLINE_PREVIEW_CHARS, truncateForPreview } from '@/lib/observation/trace-text-preview';
 import { copyTraceText } from '@/lib/trace-copy';
 import { cn } from '@/lib/utils';
 import { SmartViewer } from './SmartViewer';
@@ -39,13 +40,19 @@ export function TraceSectionTitle({ children }: { children: ReactNode }) {
   }}>{children}</div>;
 }
 
-export function TracePayload({ title, value, modalTitle }: { title: string; value: unknown; modalTitle?: string }) {
-  const { t } = useI18n();
+export function TracePayload({ title, value, modalTitle, previewHeight = 180 }: {
+  title: string;
+  value: unknown;
+  modalTitle?: string;
+  previewHeight?: number;
+}) {
+  const { t, localeTag } = useI18n();
   const [opened, setOpened] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const raw = spanPayloadText(value);
   const trimmed = raw.trim();
+  const preview = truncateForPreview(trimmed, TRACE_INLINE_PREVIEW_CHARS);
 
   async function copy(text: string) {
     try {
@@ -72,10 +79,13 @@ export function TracePayload({ title, value, modalTitle }: { title: string; valu
     </div>
     {copyFailed && <span role="alert" className="text-xs text-error">{t('common.copyFailed')} · WEB_TRACE_COPY_FAILED</span>}
     {trimmed ? <div tabIndex={0} className="overscroll-contain" style={{
-      background: 'var(--background-secondary)', border: '1px solid var(--border)', borderRadius: 6, maxHeight: 180, overflow: 'auto', position: 'relative',
+      background: 'var(--background-secondary)', border: '1px solid var(--border)', borderRadius: 6, maxHeight: previewHeight, overflow: 'auto', position: 'relative',
     }}>
-      <SmartViewer text={trimmed} toolbar={false} maxHeight="none" theme="light" unescape={false} className="sv-inline sv-compact" />
+      <SmartViewer text={preview.text} toolbar={false} maxHeight="none" theme="light" unescape={false} className="sv-inline sv-compact" />
     </div> : <p className="text-xs italic text-foreground-muted">{t('traceTree.empty')}</p>}
+    {preview.truncated && <p className="mt-1 text-[9px] text-foreground-muted">
+      {t('traceTree.previewTruncatedViewAll', { n: preview.totalChars.toLocaleString(localeTag) })}
+    </p>}
     {opened && <TraceContentModal title={modalTitle ?? title} raw={raw} onClose={() => { setOpened(false); setCopyFailed(false); }} />}
   </section>;
 }

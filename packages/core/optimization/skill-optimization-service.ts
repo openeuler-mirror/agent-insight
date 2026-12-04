@@ -1,4 +1,4 @@
-import type { CallContext } from '../foundation/common/context/call-context';
+import type { CallContext, WorkspaceContext } from '../foundation/common/context/call-context';
 
 export type ExternalVerificationResult = 'passed' | 'failed';
 
@@ -50,12 +50,23 @@ export interface SkillCatalogQuery {
   pageSize?: number;
 }
 
+export interface SkillWorkflowDefinition {
+  summary: string;
+  steps: { id: string; name: string; description: string; type: 'action' | 'decision' | 'output'; isOptional?: boolean;
+    controlFlowType?: 'required' | 'conditional' | 'loop' | 'optional' | 'handoff' }[];
+  branches?: { condition: string; trueStepId: string; falseStepId: string }[];
+  conditionalGroups?: { id: string; condition: string; branches: { label: string; stepIds: string[] }[] }[];
+  loopGroups?: { id: string; loopCondition: string; bodyStepIds: string[]; expectedMinCount?: number; expectedMaxCount?: number }[];
+}
+
 export type SkillFlow = { parsed: false } | {
   parsed: true;
   parsedAt: string;
-  flow: { summary: string; steps: { id: string; name: string; description: string; type: 'action' }[] };
+  flow: SkillWorkflowDefinition;
   mermaidCode: string;
 };
+
+export type SkillFlowAnalyzer = (context: WorkspaceContext, content: string) => Promise<Extract<SkillFlow, { parsed: true }> | undefined>;
 
 export interface SkillVersionReceipt { name: string; version: number; isUploaded: boolean }
 
@@ -112,6 +123,11 @@ export interface SkillDraft {
   appliedPlanItemIds?: string[];
 }
 
+export interface SkillDraftVerification {
+  restoredPaths: string[];
+  missingReferences: string[];
+  blockingFindings: number;
+}
 export interface SkillIteration extends SkillDraft { draftNumber: number }
 export interface OptimizationSessionSummary {
   id: string;
@@ -121,7 +137,7 @@ export interface OptimizationSessionSummary {
   updatedAt: string;
 }
 export interface OptimizationSession extends OptimizationSessionSummary {
-  messages: { id: string; role: 'user' | 'agent'; content: string }[];
+  messages: { id: string; role: 'user' | 'agent'; content: string; verification?: SkillDraftVerification }[];
   iterations: SkillIteration[];
 }
 export type PlanItemUpdate = {
@@ -143,9 +159,12 @@ export interface CandidateInput {
 }
 export interface SkillCandidate {
   id: string; baseVersion: number; candidateVersionLabel: string; summary: string;
-  status: 'pending_retest' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned';
+  status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned';
   hasRetestableSource: boolean;
+  sourceDiagnosisId?: string;
+  verification?: SkillDraftVerification;
   sourceExperimentId?: string;
+  retest?: CandidateRetest;
   publishedVersion?: number;
   error?: import('../foundation/common/errors/safe-error').ApiError;
   diff: { path: string; before?: string; after?: string }[];
@@ -179,7 +198,7 @@ export interface SkillOptimizationService {
   createPlan(context: CallContext, id: string, name: string, version: number): Promise<OptimizationPlan>;
   editPlanItem(context: CallContext, id: string, change: PlanItemUpdate): Promise<PlanItem>;
   chat(context: CallContext, input: { threadId: string; skillName: string; baseVersion: number; userFeedback: string; planId?: string }):
-    Promise<{ text: string; draft: SkillDraft }>;
+    Promise<{ text: string; draft: SkillDraft & { verification?: SkillDraftVerification } }>;
   saveIteration(context: CallContext, id: string, draft: SkillDraft): Promise<SkillIteration>;
   applyIteration(context: CallContext, id: string, draftNumber: number): Promise<SkillPublication>;
   listPoints(context: CallContext, name: string, version: number, includeResolved: boolean): Promise<OptimizationPoint[]>;

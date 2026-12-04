@@ -514,6 +514,22 @@
                 },
                 "module": {
                   "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["task", "tool", "evidence", "analysis", "stage"]
+                },
+                "refs": {
+                  "type": "array",
+                  "maxItems": 12,
+                  "items": {
+                    "type": "object",
+                    "required": ["traceStepIndex", "spanId"],
+                    "properties": {
+                      "traceStepIndex": { "type": "integer", "minimum": 1 },
+                      "spanId": { "type": "string", "pattern": "^[0-9a-fA-F]{16}$" }
+                    }
+                  }
                 }
               },
               "required": [
@@ -1048,10 +1064,12 @@
               },
               "match": {
                 "type": "object",
+                "description": "Comparison of the recorded Skill workflow with the archived execution. Semantic results include evidence-linked mappings, delegated child spans, skipped steps and a coverage score. A parent delegation is scored as one step. With no configured model, the result reports exact normalized label matches.",
                 "additionalProperties": true
               },
               "attribution": {
                 "type": "object",
+                "description": "Trace revision and bounded evidence scope. In a semantic comparison, includes classified workflow deviations and the classification state. If classification is unavailable, verified alignment is still returned.",
                 "additionalProperties": true
               },
               "flowJson": {

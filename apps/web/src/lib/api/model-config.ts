@@ -1,6 +1,6 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
 import { requestResponse } from './json-request';
-import { ApiRequestError } from './observation';
+import { ApiRequestError } from '../errors/api-request';
 
 export type ModelProtocol = 'openai-compatible' | 'anthropic';
 export interface ModelConnectionInput {
@@ -24,6 +24,8 @@ export interface ModelSummary {
   model?: string;
   baseUrl?: string;
   credentialConfigured: boolean;
+  apiKeyConfigured?: boolean;
+  customHeaderCount?: number;
   protocol?: ModelProtocol;
   testTimeoutMs?: number;
 }
@@ -61,7 +63,7 @@ function parseModel(value: Partial<ModelSummary> | null, registry: boolean): Mod
       typeof value.credentialConfigured !== 'boolean' || (value.model !== undefined && typeof value.model !== 'string')) {
     throw responseError();
   }
-  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs, baseUrl } = value;
+  const { id, name, provider, model, credentialConfigured, protocol, testTimeoutMs, baseUrl, apiKeyConfigured, customHeaderCount } = value;
   const address = registry && typeof baseUrl === 'string' && URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
   const endpoint = address && ['http:', 'https:'].includes(address.protocol) &&
     !address.username && !address.password && !address.search && !address.hash ? address.toString() : undefined;
@@ -69,6 +71,8 @@ function parseModel(value: Partial<ModelSummary> | null, registry: boolean): Mod
     id, name, provider, credentialConfigured,
     ...(model === undefined ? {} : { model }),
     ...(endpoint ? { baseUrl: endpoint } : {}),
+    ...(registry && typeof apiKeyConfigured === 'boolean' ? { apiKeyConfigured } : {}),
+    ...(registry && typeof customHeaderCount === 'number' && Number.isSafeInteger(customHeaderCount) && customHeaderCount >= 0 ? { customHeaderCount } : {}),
     ...(protocol === 'openai-compatible' || protocol === 'anthropic' ? { protocol } : {}),
     ...(typeof testTimeoutMs === 'number' ? { testTimeoutMs } : {}),
   };
@@ -94,7 +98,10 @@ export function createModelConfigClient(transport: typeof fetch = fetch) {
       } : undefined);
     } catch (error) {
       if (method === 'POST' && error instanceof ApiRequestError) {
-        const message = path.endsWith('/test') ? clientMessage('web.errors.model-config.connectionFailed') : clientMessage('web.errors.model-config.settingsFailed');
+        const message = path.endsWith('/test')
+          ? clientMessage(error.details.code === 'MODEL_CONNECTION_TIMEOUT'
+            ? 'web.errors.model-config.connectionTimedOut' : 'web.errors.model-config.connectionFailed')
+          : clientMessage('web.errors.model-config.settingsFailed');
         throw new ApiRequestError(error.status, { ...error.details, message });
       }
       throw error;

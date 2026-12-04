@@ -25,6 +25,8 @@ export interface LlmProvider {
     suggestedModels: readonly string[];
     docsUrl?: string;
     initials: string;
+    logoSlug?: string;
+    note?: string;
 }
 
 export const CATEGORY_ORDER: readonly LlmProviderCategory[] = ['frontier', 'aggregator', 'china', 'selfhost'];
@@ -36,25 +38,30 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         label: 'OpenAI',
         category: 'frontier',
         baseUrl: 'https://api.openai.com/v1',
-        defaultModel: 'gpt-4o-mini',
-        suggestedModels: ['gpt-5', 'gpt-5-mini', 'gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'o3', 'o3-mini', 'o4-mini'],
-        docsUrl: 'https://platform.openai.com/docs/models',
+        defaultModel: 'gpt-6-luna',
+        suggestedModels: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.4-mini'],
+        docsUrl: 'https://developers.openai.com/api/docs/models',
         initials: 'OA',
+        logoSlug: 'openai',
     },
     {
         id: 'anthropic',
         label: 'Anthropic',
         category: 'frontier',
         baseUrl: 'https://api.anthropic.com/v1',
-        defaultModel: 'claude-sonnet-4-6',
+        defaultModel: 'claude-sonnet-5-5',
         suggestedModels: [
-            'claude-opus-4-7',
+            'claude-sonnet-5-5',
+            'claude-opus-5-5',
+            'claude-haiku-5-5',
+            'claude-opus-4-8',
             'claude-sonnet-4-6',
             'claude-haiku-4-5',
-            'claude-3-5-sonnet-latest',
         ],
-        docsUrl: 'https://docs.anthropic.com/en/docs/models-overview',
+        docsUrl: 'https://platform.claude.com/docs/en/models/overview',
         initials: 'AN',
+        logoSlug: 'anthropic',
+        note: '按网关支持情况选择 Anthropic Messages 或 OpenAI Compatible 协议。',
 
     },
     {
@@ -62,21 +69,25 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         label: 'Google Gemini',
         category: 'frontier',
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-        defaultModel: 'gemini-2.5-flash',
-        suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'],
+        defaultModel: 'gemini-3.8-flash',
+        suggestedModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-2.5-flash'],
         docsUrl: 'https://ai.google.dev/gemini-api/docs/openai',
         initials: 'GM',
+        logoSlug: 'gemini',
+        note: '走 Gemini OpenAI 兼容层（generativelanguage.googleapis.com）。',
 
     },
     {
         id: 'azure-openai',
         label: 'Azure OpenAI',
         category: 'frontier',
-        baseUrl: 'https://YOUR-RESOURCE.openai.azure.com/openai',
-        defaultModel: 'gpt-4o',
-        suggestedModels: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'o1-mini'],
+        baseUrl: 'https://YOUR-RESOURCE.openai.azure.com/openai/v1',
+        defaultModel: '',
+        suggestedModels: [],
         docsUrl: 'https://learn.microsoft.com/azure/ai-services/openai/reference',
         initials: 'AZ',
+        logoSlug: 'azure',
+        note: 'Base URL 使用 https://<resource>.openai.azure.com/openai/v1，Model 填 Azure 部署名称。',
 
     },
     {
@@ -84,10 +95,11 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         label: 'xAI Grok',
         category: 'frontier',
         baseUrl: 'https://api.x.ai/v1',
-        defaultModel: 'grok-3',
-        suggestedModels: ['grok-4', 'grok-3', 'grok-3-mini', 'grok-2-1212', 'grok-2-vision-1212'],
-        docsUrl: 'https://docs.x.ai/api',
+        defaultModel: 'grok-4.7',
+        suggestedModels: ['grok-4.7'],
+        docsUrl: 'https://docs.x.ai/developers/models',
         initials: 'GR',
+        logoSlug: 'grok',
     },
     {
         id: 'mistral',
@@ -98,16 +110,18 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['mistral-large-latest', 'mistral-large-2411', 'mistral-small-latest', 'codestral-2501', 'open-mistral-nemo'],
         docsUrl: 'https://docs.mistral.ai/getting-started/models/models_overview/',
         initials: 'MI',
+        logoSlug: 'mistral',
     },
     {
         id: 'cohere',
         label: 'Cohere',
         category: 'frontier',
         baseUrl: 'https://api.cohere.ai/compatibility/v1',
-        defaultModel: 'command-r-plus',
-        suggestedModels: ['command-r-plus', 'command-r', 'command-r7b'],
+        defaultModel: 'command-a-plus-05-2026',
+        suggestedModels: ['command-a-plus-05-2026', 'command-a-03-2025', 'command-r-plus-08-2024'],
         docsUrl: 'https://docs.cohere.com/docs/compatibility-api',
         initials: 'CO',
+        logoSlug: 'cohere',
     },
 
     // ─────────────── Inference Aggregators ───────────────
@@ -125,6 +139,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://openrouter.ai/docs',
         initials: 'OR',
+        logoSlug: 'openrouter',
     },
     {
         id: 'together',
@@ -139,6 +154,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://docs.together.ai/docs/quickstart',
         initials: 'TG',
+        logoSlug: 'together',
     },
     {
         id: 'fireworks',
@@ -153,6 +169,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://docs.fireworks.ai',
         initials: 'FW',
+        logoSlug: 'fireworks',
     },
     {
         id: 'groq',
@@ -163,6 +180,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
         docsUrl: 'https://console.groq.com/docs/models',
         initials: 'GQ',
+        logoSlug: 'groq',
     },
     {
         id: 'deepinfra',
@@ -177,6 +195,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://deepinfra.com/docs',
         initials: 'DI',
+        logoSlug: 'deepinfra',
     },
     {
         id: 'perplexity',
@@ -187,6 +206,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['sonar', 'sonar-pro', 'sonar-reasoning', 'sonar-reasoning-pro'],
         docsUrl: 'https://docs.perplexity.ai',
         initials: 'PX',
+        logoSlug: 'perplexity',
     },
     {
         id: 'nvidia',
@@ -201,6 +221,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://docs.api.nvidia.com',
         initials: 'NV',
+        logoSlug: 'nvidia',
     },
     {
         id: 'databricks',
@@ -211,6 +232,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['databricks-meta-llama-3-3-70b-instruct', 'databricks-dbrx-instruct'],
         docsUrl: 'https://docs.databricks.com/aws/en/machine-learning/foundation-models/api-reference',
         initials: 'DB',
+        logoSlug: 'databricks',
+        note: 'Base URL 形如 https://<workspace>.cloud.databricks.com/serving-endpoints',
 
     },
     {
@@ -222,6 +245,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['meta-llama/llama-3.3-70b-instruct', 'qwen/qwen-2.5-72b-instruct'],
         docsUrl: 'https://novita.ai/docs/api-reference',
         initials: 'NV',
+        logoSlug: 'novita',
     },
     {
         id: 'hyperbolic',
@@ -232,6 +256,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['meta-llama/Meta-Llama-3.1-70B-Instruct', 'Qwen/Qwen2.5-Coder-32B-Instruct'],
         docsUrl: 'https://docs.hyperbolic.xyz',
         initials: 'HY',
+        logoSlug: 'hyperbolic',
     },
 
     // ─────────────── China / 国内厂商 ───────────────
@@ -244,6 +269,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['deepseek-v4-flash', 'deepseek-v4-pro'],
         docsUrl: 'https://api-docs.deepseek.com',
         initials: 'DS',
+        logoSlug: 'deepseek',
     },
     {
         id: 'siliconflow',
@@ -259,6 +285,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://docs.siliconflow.cn',
         initials: 'SF',
+        logoSlug: 'siliconcloud',
     },
     {
         id: 'moonshot',
@@ -269,16 +296,18 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['kimi-k2', 'kimi-latest', 'moonshot-v1-128k', 'moonshot-v1-32k', 'moonshot-v1-8k'],
         docsUrl: 'https://platform.moonshot.cn/docs',
         initials: 'MK',
+        logoSlug: 'moonshot',
     },
     {
         id: 'zhipu',
         label: 'Zhipu GLM / 智谱',
         category: 'china',
         baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-        defaultModel: 'glm-4.5',
-        suggestedModels: ['glm-4.5', 'glm-4-plus', 'glm-4-air', 'glm-4-long', 'glm-4-flash'],
-        docsUrl: 'https://bigmodel.cn/dev/api',
+        defaultModel: 'glm-5.2',
+        suggestedModels: ['glm-5.2', 'glm-4.5', 'glm-4-flash'],
+        docsUrl: 'https://docs.bigmodel.cn/cn/guide/models/text/glm-5.2',
         initials: 'ZP',
+        logoSlug: 'zhipu',
     },
     {
         id: 'doubao',
@@ -289,6 +318,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['doubao-1.5-pro-32k', 'doubao-1.5-pro-256k', 'doubao-pro-32k', 'doubao-lite-32k'],
         docsUrl: 'https://www.volcengine.com/docs/82379',
         initials: 'DB',
+        logoSlug: 'doubao',
+        note: '模型名通常是火山方舟"接入点 ID"，不是发布的模型名。',
 
     },
     {
@@ -300,6 +331,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['qwen3-max', 'qwen3-plus', 'qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen2.5-72b-instruct'],
         docsUrl: 'https://help.aliyun.com/zh/model-studio/developer-reference/use-qwen-by-calling-api',
         initials: 'QW',
+        logoSlug: 'qwen',
     },
     {
         id: 'hunyuan',
@@ -310,6 +342,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['hunyuan-turbo', 'hunyuan-pro', 'hunyuan-standard', 'hunyuan-lite'],
         docsUrl: 'https://cloud.tencent.com/document/product/1729/97732',
         initials: 'HY',
+        logoSlug: 'hunyuan',
     },
     {
         id: 'yi',
@@ -320,6 +353,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['yi-large', 'yi-large-turbo', 'yi-medium', 'yi-vision'],
         docsUrl: 'https://platform.lingyiwanwu.com/docs',
         initials: 'YI',
+        logoSlug: 'yi',
     },
     {
         id: 'modelscope',
@@ -334,6 +368,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://modelscope.cn/docs/model-service/API-Inference',
         initials: 'MS',
+        logoSlug: 'modelscope',
     },
     {
         id: 'ppio',
@@ -349,6 +384,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         ],
         docsUrl: 'https://ppinfra.com/docs',
         initials: 'PP',
+        logoSlug: 'ppio',
     },
     {
         id: 'baidu',
@@ -359,26 +395,29 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['ernie-4.0-8k', 'ernie-4.0-turbo-8k', 'ernie-3.5-8k'],
         docsUrl: 'https://cloud.baidu.com/doc/qianfan-api/index.html',
         initials: 'BD',
+        logoSlug: 'wenxin',
     },
     {
         id: 'minimax',
         label: 'MiniMax',
         category: 'china',
-        baseUrl: 'https://api.minimax.chat/v1',
-        defaultModel: 'abab6.5s-chat',
-        suggestedModels: ['abab6.5s-chat', 'abab6.5-chat', 'minimax-text-01'],
-        docsUrl: 'https://platform.minimaxi.com/document/algorithm-concept',
+        baseUrl: 'https://api.minimax.io/v1',
+        defaultModel: 'MiniMax-M3.1-Flash',
+        suggestedModels: ['MiniMax-M3.1-Flash', 'MiniMax-M3'],
+        docsUrl: 'https://platform.minimax.io/docs/api-reference/text-openai-api',
         initials: 'MM',
+        logoSlug: 'minimax',
     },
     {
         id: 'stepfun',
         label: 'Stepfun / 阶跃星辰',
         category: 'china',
         baseUrl: 'https://api.stepfun.com/v1',
-        defaultModel: 'step-1-8k',
-        suggestedModels: ['step-1-8k', 'step-1-32k', 'step-2-16k'],
+        defaultModel: 'step-3.7-flash',
+        suggestedModels: ['step-3.7-flash', 'step-3.5-flash'],
         docsUrl: 'https://platform.stepfun.com/docs',
         initials: 'ST',
+        logoSlug: 'stepfun',
     },
 
     // ─────────────── Self-hosted ───────────────
@@ -391,6 +430,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['llama3.3', 'qwen2.5', 'deepseek-r1', 'mistral'],
         docsUrl: 'https://ollama.com/library',
         initials: 'OL',
+        logoSlug: 'ollama',
+        note: '本地 Ollama 通常无需 API Key，留空即可。',
 
     },
     {
@@ -402,6 +443,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['meta-llama/Meta-Llama-3-8B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
         docsUrl: 'https://docs.vllm.ai/en/stable/serving/openai_compatible_server.html',
         initials: 'VL',
+        logoSlug: 'vllm',
+        note: 'vLLM 默认使用 OpenAI 兼容协议；服务未启用鉴权时 API Key 留空即可。',
 
     },
     {
@@ -413,6 +456,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['local-model'],
         docsUrl: 'https://lmstudio.ai/docs/local-server',
         initials: 'LM',
+        logoSlug: 'lmstudio',
+        note: '在 LM Studio 中开启 "Local Inference Server"，端口默认 1234。',
 
     },
     {
@@ -424,6 +469,7 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['tgi'],
         docsUrl: 'https://huggingface.co/docs/text-generation-inference/messages_api',
         initials: 'TG',
+        logoSlug: 'huggingface',
     },
     {
         id: 'xinference',
@@ -434,6 +480,8 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['qwen2.5-instruct', 'llama-3.3-instruct', 'deepseek-r1-distill-qwen'],
         docsUrl: 'https://inference.readthedocs.io/en/latest/models/builtin/llm.html',
         initials: 'XI',
+        logoSlug: 'xinference',
+        note: '通过模型 UID 接入 Xinference 本地实例。',
 
     },
     {
@@ -445,15 +493,33 @@ export const LLM_PROVIDERS: LlmProvider[] = [
         suggestedModels: ['gpt-3.5-turbo'],
         docsUrl: 'https://localai.io',
         initials: 'LA',
+        logoSlug: 'localai',
+        note: 'OpenAI 兼容的本地推理网关，模型名按本地配置填写。',
 
     },
     {
         id: 'custom',
-        label: 'Custom (OpenAI Compatible)',
+        label: 'Custom',
         category: 'selfhost',
         baseUrl: '',
         defaultModel: '',
         suggestedModels: [],
         initials: 'CU',
+        note: '自定义端点，可在高级设置中选择 OpenAI Compatible 或 Anthropic Messages 协议。',
     },
 ];
+
+export function resolveCatalogProvider(provider: string, baseUrl?: string) {
+    const direct = LLM_PROVIDERS.find(item => item.id === provider);
+    if ((direct && direct.id !== 'custom') || !baseUrl) return direct;
+    if (provider === 'custom' && URL.canParse(baseUrl) && new URL(baseUrl).hostname.endsWith('.openai.azure.com')) {
+        return LLM_PROVIDERS.find(item => item.id === 'azure-openai');
+    }
+    const normalize = (url: string) => url.replace(/\/+$/, '').toLowerCase();
+    const normalized = normalize(baseUrl);
+    return LLM_PROVIDERS.find(item => {
+        if (!item.baseUrl) return false;
+        const prefix = normalize(item.baseUrl);
+        return normalized === prefix || normalized.startsWith(prefix + '/');
+    }) ?? direct;
+}

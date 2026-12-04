@@ -217,7 +217,7 @@ export function createAgentDebugMock({ now = Date.now, pendingMs = 400, runningM
       const state = scope(context);
       const task = state.tasks.debug.get(executionId);
       if (!task) throw debugError('AGENT_DEBUG_REPORT_NOT_FOUND', 'not-found', 'The requested debug report was not found.');
-      const report = debugResult(executionId, task).report;
+      const { report, progress } = debugResult(executionId, task);
       if (report?.generatedAt !== generatedAt) {
         throw debugError('AGENT_DEBUG_REPORT_VERSION_CONFLICT', 'conflict', 'The requested report version is unavailable. Refresh the report and try again.');
       }
@@ -229,6 +229,7 @@ export function createAgentDebugMock({ now = Date.now, pendingMs = 400, runningM
       const evidence = [{ artifact }];
       state.diagnoses.set(runId, {
         id: runId, state: 'completed', analyzer: { key: 'agent-debug-mock', version: '1' }, report: artifact, evidence,
+        debugReport: report, debugProgress: progress ?? undefined,
         findings: report.findings.map(finding => ({
           code: finding.id, explanation: finding.summary + ' ' + finding.correctionGuidance, evidence,
         })),

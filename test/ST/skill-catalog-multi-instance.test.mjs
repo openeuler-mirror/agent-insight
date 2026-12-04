@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -87,6 +88,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   };
   const providerRequests = [];
   let enterpriseArchive;
+  let heldComparison;
   if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
     const provider = createHttpServer(async (request, response) => {
       if (request.method === 'GET' && request.url?.startsWith('/enterprise/')) {
@@ -113,16 +115,24 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
         response.writeHead(200, { 'Content-Type': 'application/json' });
         const prompt = JSON.stringify(body.messages);
         const optimized = prompt.includes('Prepare an edited Agent Skill') ? '```json\n' + JSON.stringify({
-          summary: 'Clarify records', files: { 'SKILL.md': '---\nname: order-status\ndescription: Verify order records\n---\n\nCheck source records.' },
+          summary: 'Clarify records', files: { 'SKILL.md': '---\nname: order-status\ndescription: Verify order records\n---\n\nCheck source records.\nRead references/order-source.md.' },
         }) + '\n```' : prompt.includes('Propose a revised Agent Skill') ? JSON.stringify({
-          summary: 'Record validation', files: { 'SKILL.md': '---\nname: order-status\ndescription: Validate the order before completion\n---\n\nCheck the source.' },
+          summary: 'Record validation', files: { 'SKILL.md':
+            '---\nname: order-status\ndescription: Validate the order before completion\n---\n\nCheck the source.' +
+            (prompt.includes('Keep the order status format.') ? '\nCandidate sends shipped results' : '') },
         }) : prompt.includes('Analyze the recorded Agent execution') ? 'The recorded span reported ERROR.' : '# Saved model result';
         response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: optimized } }] }));
         return;
       }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const fixturePrompt = JSON.stringify(body.messages);
-      const generated = fixturePrompt.includes('Use the following fixed Skill snapshot to answer this case.')
+      const comparing = fixturePrompt.includes('Use the following fixed Skill snapshot to answer this case.');
+      if (comparing && heldComparison) {
+        const release = heldComparison;
+        heldComparison = undefined;
+        await release;
+      }
+      const generated = comparing
         ? (fixturePrompt.includes('Candidate sends shipped results') ? 'Shipped' : 'Delayed')
         : fixturePrompt.includes('Return only the complete SKILL.md')
         ? '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n'
@@ -361,7 +371,14 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const answer = await optimize(a, '/skill-opt/chat', 'POST',
       { threadId: optimization.id, skillName: name, baseVersion: 1, userFeedback: 'Clarify records' });
     assert.match(answer, /Clarify records/);
-    assert.equal((await optimize(b, optimizationPath)).session.messages.length, 2);
+    const optimizationDraft = answer.split('\n').filter(line => line.startsWith('data: '))
+      .map(line => JSON.parse(line.slice(6))).find(event => event.mode === 'done').payload.draft;
+    assert.equal(optimizationDraft.files['references/evidence.md'], auxiliary);
+    assert.deepEqual(optimizationDraft.verification.restoredPaths, ['references/evidence.md']);
+    assert.deepEqual(optimizationDraft.verification.missingReferences, ['references/order-source.md']);
+    const { messages } = (await optimize(b, optimizationPath)).session;
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages[1].verification, optimizationDraft.verification);
     const selected = await generatorRequest(b, generation + '/chat', { method: 'POST', key: 'generate-with-personal-model',
       payload: { ...draft, modelConfigId } });
     assert.match(selected, /"mode":"done"/);
@@ -483,6 +500,10 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     optimize(origin, candidatePath + '/' + candidate.id + '/publish', 'POST', confirm)));
   assert.deepEqual(releasedA, releasedB);
   assert.equal(releasedA.version.externalVerification.status, 'pending');
+  const [publishedStatic] = (await optimize(b, candidatePath + '?version=2&sessionId=' + review.id)).records;
+  assert.equal(publishedStatic.status, 'published');
+  assert.deepEqual(publishedStatic.retest, retest);
+  assert.equal(publishedStatic.sourceDiagnosisId, undefined);
   const { record: alternative } = await optimize(a, candidatePath, 'POST', { ...candidateInput, summary: 'Alternate candidate' }, 201);
   assert.equal((await optimize(b, candidatePath + '/' + alternative.id + '/abandon', 'POST')).record.status, 'abandoned');
 
@@ -516,7 +537,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.deepEqual(await optimize(b, proofPath, 'POST', proofPlan, 202, 'candidate-retest-score-only'), proof);
   for (let n = 0; n < 30; n++) {
     const read = (await optimize(b, candidatePath + '?version=2&sessionId=' + optSessionId)).records[0];
-    if (read.status !== 'pending_retest') {
+    if (read.status !== 'pending_retest' && read.status !== 'retesting') {
       assert.equal(read.status, 'retest_passed', JSON.stringify(read.error));
       break;
     }
@@ -527,7 +548,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.notEqual(newerProof.id, proof.id);
   for (let n = 0; n < 30; n++) {
     const read = (await optimize(b, candidatePath + '?version=2&sessionId=' + optSessionId)).records[0];
-    if (read.status !== 'pending_retest') {
+    if (read.status !== 'pending_retest' && read.status !== 'retesting') {
       assert.equal(read.status, 'retest_passed', JSON.stringify(read.error));
       break;
     }
@@ -541,25 +562,47 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   assert.equal((await optimize(a, proofPath, 'POST', { plan: { ...proofPlan.plan,
     dataset: { id: unrelated.id, revision: unrelated.revision, digest: unrelated.digest } } }, 409,
   'candidate-retest-unrelated')).code, 'OPTIMIZATION_CANDIDATE_EVIDENCE_REQUIRED');
+  const runtimeRetest = { plan: { mode: 'execute_then_score', dataset: proofPlan.plan.dataset,
+    evaluators: proofPlan.plan.evaluators, executionTarget: 'opencode' } };
+  async function waitForCandidateRetest(origin, path, id) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const read = (await optimize(origin, path)).records.find(item => item.id === id);
+      assert.ok(read, 'Candidate report must remain readable during retest');
+      if (read.status !== 'pending_retest' && read.status !== 'retesting') return read;
+      await delay(100);
+    }
+    assert.fail('Candidate runtime comparison did not complete');
+  }
   if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
     const { record: executable } = await optimize(a, candidatePath, 'POST', { ...candidateInput,
       summary: 'Runtime comparison', candidateFiles: { 'SKILL.md': content + '\nCandidate sends shipped results' } }, 201);
-    await optimize(b, '/candidates/' + executable.id + '/retests', 'POST',
-      { plan: { mode: 'execute_then_score', dataset: proofPlan.plan.dataset, evaluators: proofPlan.plan.evaluators, executionTarget: 'opencode' } },
-      202, 'candidate-retest-run');
-    for (let n = 0; n < 100; n++) {
-      const read = (await optimize(a, candidatePath + '?version=2&sessionId=' + review.id)).records.find(item => item.id === executable.id);
-      if (read.status !== 'pending_retest') {
-        assert.equal(read.status, 'retest_passed', JSON.stringify(read.error));
-        break;
-      }
-      if (n === 99) assert.fail('Candidate runtime comparison did not complete');
-      await delay(100);
-    }
+    await optimize(b, '/candidates/' + executable.id + '/retests', 'POST', runtimeRetest, 202, 'candidate-retest-run');
+    const report = await waitForCandidateRetest(a, candidatePath + '?version=2&sessionId=' + review.id, executable.id);
+    assert.equal(report.status, 'retest_passed', JSON.stringify(report.error));
     const runtimeProofs = providerRequests.filter(request => JSON.stringify(request.body.messages).includes('Use the following fixed Skill snapshot'));
     assert.equal(runtimeProofs.length, 2);
     assert.match(JSON.stringify(runtimeProofs[1].body.messages), /Candidate sends shipped results/);
   }
+  await optimize(a, candidatePath + '/' + synced.record.id + '/publish', 'POST', confirm);
+  const [publishedProof] = (await optimize(b, candidatePath + '?version=2&sessionId=' + optSessionId)).records;
+  assert.equal(publishedProof.status, 'published');
+  assert.deepEqual(publishedProof.retest, { experimentId: null, sourceScore: 0, candidateScore: 100, passed: true });
+  const stored = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  await stored.connect();
+  try {
+    const old = await stored.query('SELECT payload_json FROM optimization_candidates WHERE candidate_id = $1', [publishedProof.id]);
+    const historical = JSON.parse(old.rows[0].payload_json);
+    assert.equal(historical.retestProofId, newerProof.id);
+    assert.deepEqual(historical.retest, publishedProof.retest);
+    delete historical.retest;
+    await stored.query('UPDATE optimization_candidates SET payload_json = $2 WHERE candidate_id = $1',
+      [publishedProof.id, JSON.stringify(historical)]);
+  } finally {
+    await stored.end();
+  }
+  const [historicalProof] = (await optimize(a, candidatePath + '?version=2&sessionId=' + optSessionId)).records;
+  assert.equal(historicalProof.status, 'published');
+  assert.deepEqual(historicalProof.retest, publishedProof.retest);
   const { plan: reviewPlan } = await optimize(b, '/skill-opt/plan', 'POST', { sessionId: review.id, skillName: name, baseVersion: 2 });
   assert.ok(reviewPlan.items.length > 0);
   const { item } = await optimize(a, '/skill-opt/plan/items/' + reviewPlan.items[0].id, 'PATCH', { route: 'reference' });
@@ -626,11 +669,48 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     await optimize(b, '/candidates', 'POST', { ...direct, selection: { findings: [0] } }, 409, 'unsupported-diagnosis-finding');
     const selectedCandidate = await optimize(a, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal');
     assert.deepEqual(await optimize(b, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal'), selectedCandidate);
-    assert.ok((await optimize(b, candidatePath + '?version=2')).records.some(item => item.id === selectedCandidate.id));
+    const selectedReport = (await optimize(b, candidatePath + '?version=2')).records.find(item => item.id === selectedCandidate.id);
+    assert.equal(selectedReport?.sourceDiagnosisId, skillDiagnosis.id);
+    assert.ok(!selectedReport.diff.some(file => file.path === 'references/evidence.md'));
+    assert.deepEqual(selectedReport.verification.restoredPaths, ['references/evidence.md']);
+    assert.deepEqual(selectedReport.verification.missingReferences, []);
+    assert.ok((await optimize(a, candidatePath + '?version=' + applied[0].version.version)).records
+      .every(item => item.id !== selectedCandidate.id));
     const prompt = JSON.stringify(providerRequests.at(-1).body.messages);
     assert.match(prompt, /Keep the order status format/);
     assert.match(prompt, /recorded Skill execution spans failed/);
     assert.doesNotMatch(prompt, /Snapshot contains/);
+
+    const requestsBeforeRetest = providerRequests.length;
+    const retestPath = '/candidates/' + selectedCandidate.id + '/retests';
+    const retestKey = 'selected-diagnosis-opencode-retest';
+    let releaseComparison;
+    heldComparison = new Promise(resolve => { releaseComparison = resolve; });
+    try {
+      const accepted = await optimize(a, retestPath, 'POST', runtimeRetest, 202, retestKey);
+      assert.deepEqual(await optimize(b, retestPath, 'POST', runtimeRetest, 202, retestKey), accepted);
+      const visible = await Promise.all([a, b].map(async origin => {
+        const { records } = await optimize(origin, candidatePath + '?version=2');
+        return records.find(item => item.id === selectedCandidate.id);
+      }));
+      assert.deepEqual(visible.map(item => item?.status), ['retesting', 'retesting']);
+      assert.ok(visible.every(item => item.retest === undefined));
+    } finally {
+      releaseComparison();
+    }
+    const retested = await waitForCandidateRetest(b, candidatePath + '?version=2', selectedCandidate.id);
+    assert.equal(retested.status, 'retest_passed', JSON.stringify(retested.error));
+    assert.equal(retested.sourceDiagnosisId, skillDiagnosis.id);
+    assert.equal(retested.retest.sourceScore, 0);
+    assert.equal(retested.retest.candidateScore, 100);
+    assert.equal(retested.retest.passed, true);
+    const executedPrompts = providerRequests.slice(requestsBeforeRetest)
+      .map(request => JSON.stringify(request.body.messages))
+      .filter(input => input.includes('Use the following fixed Skill snapshot'));
+    assert.equal(executedPrompts.length, 2);
+    assert.doesNotMatch(executedPrompts[0], /Candidate sends shipped results/);
+    assert.match(executedPrompts[1], /Candidate sends shipped results/);
+    assert.ok(executedPrompts.every(input => input.includes('Where is this order?')));
   }
   await call(a, '?name=' + name, { method: 'DELETE', expected: 204 });
   assert.deepEqual((await call(b)).items, []);

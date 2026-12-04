@@ -2,7 +2,7 @@ import { clientMessage, createUiError } from '../../i18n/client-message';
 import { allowsHttpLoopbackAccount, readLoginMode } from './account-transport';
 import { requestResponse } from './json-request';
 import type { Translate } from '../../i18n/messages';
-import { ApiRequestError, errorMessage } from './observation';
+import { ApiRequestError, errorMessage } from '../errors/api-request';
 
 export type LoginMode = 'project' | 'standalone' | 'organization' | 'idaas_oauth';
 type LoginState = 'authenticated' | 'password_setup';
@@ -69,11 +69,14 @@ function loginFailure(error: ApiRequestError): Error {
   return new ApiRequestError(error.status, { code: safeCode, message, error_id, request_id, retryable });
 }
 
-export function formatLoginError(failure: unknown, translate: Translate): string {
+export function formatLoginError(failure: unknown, translate: Translate, mode?: LoginMode): string {
   if (!(failure instanceof ApiRequestError)) return errorMessage(failure);
   const { code, error_id, request_id } = failure.details;
-  const message = code === 'AUTH_REQUIRED' ? translate('web.errors.login.invalidCredential') :
-    code === 'PROJECT_FORBIDDEN' ? translate('web.errors.login.projectForbidden') : failure.message;
+  const accountMessage = mode === 'standalone' && (failure.status === 401 ? 'login.invalidCredentials'
+    : failure.status === 429 ? 'login.tooManyAttempts' : undefined);
+  const message = accountMessage ? translate(accountMessage)
+    : code === 'AUTH_REQUIRED' ? translate('web.errors.login.invalidCredential')
+      : code === 'PROJECT_FORBIDDEN' ? translate('web.errors.login.projectForbidden') : failure.message;
   return translate('web.errors.request.details', { message, code, errorId: error_id, requestId: request_id });
 }
 

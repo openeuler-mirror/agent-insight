@@ -5,7 +5,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react
 import { Button } from '@/components/ui/button';
 import { benchmarkCaseStates, createBenchmarkClient } from '@/lib/api/benchmark';
 import type { BenchmarkArtifact, BenchmarkCaseState, BenchmarkReport, BenchmarkVerdict } from '@/lib/api/benchmark';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { downloadBlob } from '@/lib/client/download-blob';
 import { benchmarkArtifactPreview, benchmarkHtmlPreview, benchmarkPreviewLimit } from '@/lib/client/benchmark-artifact-preview';
 import { useI18n } from '@/i18n/provider';

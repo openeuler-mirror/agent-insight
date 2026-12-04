@@ -35,7 +35,6 @@ interface StoredCandidate {
   sessionId: string;
   value: SkillCandidate;
   files: SkillFiles;
-  retest?: CandidateRetest;
   publication?: SkillPublication;
 }
 interface Scope {
@@ -202,9 +201,10 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
     const sourceScore = Math.min(100, Math.floor(base['SKILL.md'].trim().length / 2));
     const candidateScore = Math.min(100, Math.floor(entry.files['SKILL.md'].trim().length / 2));
     const passed = candidateScore >= sourceScore;
-    entry.retest = { experimentId: null, sourceScore, candidateScore, passed };
+    const outcome: CandidateRetest = { experimentId: null, sourceScore, candidateScore, passed };
     entry.value.status = passed ? 'retest_passed' : 'retest_failed';
-    return entry.retest;
+    entry.value.retest = outcome;
+    return outcome;
   }
 
   return {
@@ -248,7 +248,7 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
         notes.map(note => '- ' + note).join('\n') + '\n' });
       const candidateId = id('candidate');
       const candidate: SkillCandidate = { id: candidateId, baseVersion: number, candidateVersionLabel: 'v' + number + '-candidate',
-        status: 'pending_retest', summary: notes[0].slice(0, 256), hasRetestableSource: true,
+        status: 'pending_retest', summary: notes[0].slice(0, 256), hasRetestableSource: true, sourceDiagnosisId: diagnosisId,
         diff: [{ path: 'SKILL.md', before: base.files['SKILL.md'], after: files['SKILL.md'] }] };
       state.candidates.set(candidateId, { skillName: skill.name, sessionId: '', value: candidate, files });
       state.operations.set(op, { input, id: candidateId });
@@ -546,7 +546,7 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const state = scope(context);
       const entry = getCandidate(state, name, id);
       if (entry.value.status === 'abandoned' || entry.value.status === 'published') throw conflict('The candidate is closed.');
-      return structuredClone(entry.retest ?? retest(state, entry));
+      return structuredClone(entry.value.retest ?? retest(state, entry));
     },
     async publishCandidate(context, name, id) {
       const state = scope(context);

@@ -2,19 +2,17 @@
 
 import { useI18n } from '@/i18n/provider';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createAccountSettingsClient, type AccountSummary } from '@/lib/api/account-settings';
-import { getSafeLoginReturnTo } from '@/lib/api/login';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 
 import { AccountProvisioning } from './AccountProvisioning';
 
 const api = createAccountSettingsClient();
-type Result<T> = { data: T } | { error: unknown };
+type Result<T> = { data: T; error?: unknown } | { error: unknown };
 const cell = 'whitespace-nowrap px-3 py-2';
 const passwordLength = { minLength: 8, maxLength: 128 };
 
@@ -43,11 +41,10 @@ function RequestError({ error }: { error: unknown }) {
   );
 }
 
-function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel, onBusyChange }: {
+function ResetPasswordForm({ submitLabel, onSubmit, onCancel, onBusyChange }: {
   submitLabel: string;
-  currentRequired?: boolean;
-  onSubmit: (password: string, currentPassword?: string) => Promise<void>;
-  onCancel?: () => void;
+  onSubmit: (password: string) => Promise<void>;
+  onCancel: () => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -64,13 +61,12 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel, onBusy
       setError({ details: new Error(t('platform.accountSettings.thePasswordsDoNotMatch')) });
       return;
     }
-    const current = currentRequired ? String(fields.get('current-password') ?? '') : undefined;
     form.reset();
     setBusy(true);
     onBusyChange?.(true);
     setError(undefined);
     try {
-      await onSubmit(password, current);
+      await onSubmit(password);
     } catch (failure) {
       setError({ details: failure });
     } finally {
@@ -81,12 +77,6 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel, onBusy
 
   return (
     <form method="post" onSubmit={submit} className="max-w-md space-y-4">
-      {currentRequired && (
-        <label className="block space-y-1 text-sm">
-          <span>{t('changePassword.current')}</span>
-          <Input name="current-password" type="password" autoComplete="current-password" required disabled={busy} />
-        </label>
-      )}
       <label className="block space-y-1 text-sm">
         <span>{t('changePassword.newPassword')}</span>
         <Input name="new-password" type="password" autoComplete="new-password" required disabled={busy} {...passwordLength} />
@@ -97,43 +87,12 @@ function PasswordForm({ submitLabel, currentRequired, onSubmit, onCancel, onBusy
         <Input name="confirmation" type="password" autoComplete="new-password" required disabled={busy} {...passwordLength} />
       </label>
       {error && <RequestError error={error.details} />}
-      <div className={onCancel ? 'flex justify-end gap-2' : 'flex gap-2'}>
-        {onCancel && <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>
         <Button type="submit" disabled={busy}>{busy ? t('platform.accountProvisioning.submitting') : submitLabel}</Button>
       </div>
     </form>
   );
-}
-
-export function PasswordSettings() {
-  const { t } = useI18n();
-  const router = useRouter();
-  const [result, setResult] = useState<Result<'change' | 'setup'>>();
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getPasswordMode(controller.signal).then(
-      data => { if (!controller.signal.aborted) setResult({ data }); },
-      error => { if (!controller.signal.aborted) setResult({ error }); },
-    );
-    return () => controller.abort();
-  }, []);
-
-  const mode = result && 'data' in result ? result.data : undefined;
-
-  return <>
-    <PageHeader title={mode === 'setup' ? t('changePassword.setupTitle') : t('changePassword.title')}
-      description={mode ? t(mode === 'setup' ? 'changePassword.setupDescription' : 'changePassword.description') : undefined} />
-    <SettingsTabs active="password" />
-    {!result && <p role="status" className="text-sm text-foreground-muted">{t('platform.accountSettings.checkingSignInStatus')}</p>}
-    {result && 'error' in result && <RequestError error={result.error} />}
-    {mode && <PasswordForm submitLabel={mode === 'setup' ? t('changePassword.setupTitle') : t('platform.accountSettings.saveNewPassword')} currentRequired={mode === 'change'}
-      onSubmit={async (password, currentPassword) => {
-        await api.changePassword(password, currentPassword);
-        router.replace(getSafeLoginReturnTo(new URLSearchParams(window.location.search).get('returnTo')));
-        router.refresh();
-      }} />}
-  </>;
 }
 
 function accountDate(value: string | null, localeTag: string): string {
@@ -160,7 +119,11 @@ export function AccountManagement() {
     const controller = new AbortController();
     api.listAccounts(controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ data }); },
-      error => { if (!controller.signal.aborted) setResult({ error }); },
+      error => {
+        if (controller.signal.aborted) return;
+        const accessLost = error instanceof ApiRequestError && (error.status === 401 || error.status === 403);
+        setResult(previous => !accessLost && previous && 'data' in previous ? { data: previous.data, error } : { error });
+      },
     );
     return () => controller.abort();
   }, [revision]);
@@ -205,14 +168,19 @@ export function AccountManagement() {
   }
 
   const accounts = result && 'data' in result ? result.data : undefined;
+  const denied = result && 'error' in result && result.error instanceof ApiRequestError && result.error.status === 403;
 
   return <>
     <PageHeader title={t('nav.accounts')} />
     <SettingsTabs active="accounts" />
     {success && <p role="status" className="mb-3 text-sm text-foreground">{success}</p>}
     {!result && <p role="status" className="text-sm text-foreground-muted">{t('platform.accountSettings.loadingAccounts')}</p>}
-    {result && 'error' in result && <RequestError error={result.error} />}
-    <AccountProvisioning enabled={!!accounts && !action} activity={setProvisioning} changed={() => setRevision(value => value + 1)} />
+    {result && 'error' in result && (denied ? <p className="text-sm text-foreground-muted">{t('accounts.adminOnly')}</p>
+      : <RequestError error={result.error} />)}
+    {accounts && <>
+      <p className="mb-3 text-sm text-foreground-muted">{t('accounts.description')}</p>
+      <AccountProvisioning enabled={!action} activity={setProvisioning} changed={() => setRevision(value => value + 1)} />
+    </>}
     {accounts && !accounts.accounts.length && <p className="text-sm text-foreground-muted">{t('platform.accountSettings.noAccountsYet')}</p>}
     {accounts && accounts.accounts.length > 0 && (
       <div className="overflow-x-auto rounded-md border border-border">
@@ -253,7 +221,7 @@ export function AccountManagement() {
       {action?.type === 'reset' && <div className="space-y-3 p-5">
         <h2 id="account-action-title" className="break-words font-medium">{t('platform.accountSettings.resetPasswordFor', { username: action.username })}</h2>
         <p id="account-action-description" className="text-sm text-foreground-muted">{t('platform.accountSettings.theOldPasswordBecomesInvalidImmediatelyTheUser')}</p>
-        <PasswordForm key={action.username} submitLabel={t('platform.accountSettings.confirmReset')} onCancel={closeAction}
+        <ResetPasswordForm key={action.username} submitLabel={t('platform.accountSettings.confirmReset')} onCancel={closeAction}
           onBusyChange={setActionBusy} onSubmit={async password => {
             await api.resetPassword(action.username, password);
             refresh(t('platform.accountSettings.resetThePasswordFor', { username: action.username }));

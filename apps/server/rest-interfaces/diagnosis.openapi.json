@@ -421,6 +421,19 @@
             },
             "description": "提交时记录的输入证据。"
           },
+          "debugReport": {
+            "allOf": [
+              { "$ref": "./execution-agent-debug.openapi.json#/components/schemas/AgentDebugReport" }
+            ],
+            "description": "导入 Trace 调试报告时读取归档产物中的完整报告。旧报告或产物不可用时仍可读取已保存的发现摘要。"
+          },
+          "debugProgress": {
+            "allOf": [
+              { "$ref": "./execution-agent-debug.openapi.json#/components/schemas/DebugProgress" }
+            ],
+            "description": "导入时保存的真实调试任务进展。历史归档可能缺少此字段。"
+          },
+          "createdAt": { "type": "string", "format": "date-time", "description": "后台用例诊断任务的实际入队时间。" },
           "caseSnapshot": {
             "description": "提交用例诊断时保存的输入、输出、评分、Trace 版本及产物引用。",
             "allOf": [
@@ -445,7 +458,8 @@
               "required": ["module", "state"],
               "properties": {
                 "module": { "type": "string", "enum": ["evaluation", "trace", "benchmark", "report"] },
-                "state": { "type": "string", "enum": ["running", "completed", "failed"] }
+                "state": { "type": "string", "enum": ["running", "completed", "failed"] },
+                "updatedAt": { "type": "string", "format": "date-time", "description": "后台持久化该阶段最近一次状态的时间。" }
               }
             }
           },

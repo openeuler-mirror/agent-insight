@@ -126,6 +126,18 @@ test('keeps ingestion protocols out of the product filter while preserving REST 
   assert.equal(traceFilterParams({ sourceKind: 'otlp' }).get('sourceKind'), 'otlp');
 });
 
+test('reads counted candidates from the current project and hides protocol-only sources', async () => {
+  const signal = new AbortController().signal;
+  const api = createTraceOperations(async (input, init) => {
+    const url = new URL(String(input), 'https://frontend.test');
+    assert.equal(url.pathname, '/v1/projects/team/observation/observation-data');
+    assert.deepEqual(Object.fromEntries(url.searchParams), { scope: 'all', facet: 'values', column: 'sourceKind' });
+    assert.equal(init?.signal, signal);
+    return Response.json({ values: [{ value: 'otlp', count: 7 }, { value: 'ide', count: 3 }] });
+  });
+  assert.deepEqual(await api.facetValues('team', 'sourceKind', signal), [{ value: 'ide', count: 3 }]);
+});
+
 test('uses the legacy product source names for trace rows and hides transport-only values', () => {
   assert.equal(traceProductSourceLabel('cli'), 'CLI');
   assert.equal(traceProductSourceLabel(' IDE '), 'IDE');

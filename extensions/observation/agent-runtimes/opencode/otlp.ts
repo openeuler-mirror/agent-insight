@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { extractTaskChildSessionId } from './spool-records.mjs';
 
 type Status = 'success' | 'failed' | 'interrupted';
-interface Tool {
+interface MessagePart {
   type?: string;
+  text?: string;
+  time?: { start?: number; end?: number };
   tool?: string;
   callID?: string;
   id?: string;
@@ -19,7 +21,8 @@ interface Message {
   system_prompt_sha256?: string; system_prompt_length?: number;
   system_prompt_modelID?: string; system_prompt_providerID?: string;
   usage?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
-  parts?: Tool[];
+  finish?: string;
+  parts?: MessagePart[];
 }
 export interface OpenCodeRun {
   sessionId: string;
@@ -150,10 +153,21 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
       const input = tokenCount(message.usage?.input);
       const reasoning = tokenCount(message.usage?.reasoning);
       const outputTokens = tokenCount(message.usage?.output);
+      const thoughts = (message.parts ?? []).filter(part => part.type === 'reasoning' && typeof part.text === 'string' && part.text.trim());
+      const thoughtTiming = thoughts.length === 1 ? thoughts[0].time : undefined;
+      const thoughtDuration = time(thoughtTiming?.start) && time(thoughtTiming.end) && thoughtTiming.end > thoughtTiming.start
+        ? thoughtTiming.end - thoughtTiming.start : undefined;
+      const partIds = (message.parts ?? []).flatMap(part =>
+        (part.type === 'text' || part.type === 'reasoning') && part.id ? [part.id] : []);
       add(call, 'chat ' + (message.modelID || 'opencode'), start, end, {
         ...task, 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': message.modelID,
+        'gen_ai.message.id': message.messageID,
+        'agent_insight.message.part_ids': partIds.length ? json(partIds) : undefined,
         'gen_ai.provider.name': message.providerID, input: inputs.get(sid), output: message.content,
         role: 'assistant', content: message.content,
+        reasoning: thoughts.map(part => part.text).join('\n') || undefined,
+        'agent_insight.reasoning_duration_ms': thoughtDuration,
+        'gen_ai.response.finish_reason': message.finish,
         'gen_ai.usage.input_tokens': input === undefined ? undefined : input + (cacheRead ?? 0) + (cacheWrite ?? 0),
         'gen_ai.usage.output_tokens': outputTokens !== undefined && reasoning && outputTokens < reasoning ? outputTokens + reasoning : outputTokens,
         'gen_ai.usage.cache_read.input_tokens': cacheRead, 'gen_ai.usage.cache_creation.input_tokens': cacheWrite,
@@ -169,6 +183,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
       const failed = state.status === 'error' || state.status === 'failed';
       add(id('tool', [sid, message.messageID, callId]), part.tool || 'tool', state.time.start, state.time.end, {
         ...task, 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': part.tool, 'gen_ai.tool.call.id': callId,
+        'gen_ai.message.id': message.messageID, 'agent_insight.message.part_id': part.id,
         'gen_ai.tool.call.arguments': json(state.input), 'gen_ai.tool.call.result': json(state.output ?? state.error),
         role: 'tool', content: json(state.output ?? state.error), 'tool.status': state.status,
         'agent.insight.tool.child.session.id': child,

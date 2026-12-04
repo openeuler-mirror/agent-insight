@@ -3,7 +3,7 @@ import { Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createEvaluationClient, type DatasetSummary, type ExperimentEvidence } from '@/lib/api/evaluation';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { applyDatasetReferences, type ReferenceTarget } from '@/lib/experiment-reference-import';
 
 const datasetsApi = createEvaluationClient();

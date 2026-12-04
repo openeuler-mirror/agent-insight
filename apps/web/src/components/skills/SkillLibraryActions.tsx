@@ -1,28 +1,40 @@
 'use client';
 
 import { useI18n } from '@/i18n/provider';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { FolderUp, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { verificationStatusLabel, type OptimizationSkill } from '@/lib/api/optimization';
 import { createSkillLibraryClient, type EnterpriseSyncResult, type EnterpriseSyncStatus, type SkillDirectoryFile } from '@/lib/api/skill-library';
+import { downloadSkillZip } from '@/lib/optimization/download-skill-zip';
+import { cn } from '@/lib/utils';
 
 const api = createSkillLibraryClient();
 
-export function SkillDirectoryUpload({ label, submit, disabled }: {
+function takeDirectoryFiles(input: HTMLInputElement) {
+  const files = Array.from(input.files ?? [], file => ({ file, path: file.webkitRelativePath }));
+  input.value = '';
+  return files;
+}
+
+export function SkillDirectoryUpload({ label, submit, disabled, renderTrigger }: {
   label: string;
   submit: (files: readonly SkillDirectoryFile[]) => void;
   disabled: boolean;
+  renderTrigger?: (open: () => void) => ReactNode;
 }) {
   const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="text-sm font-medium" htmlFor={inputId}>{label}</label>
-      <Input id={inputId} type="file" multiple webkitdirectory="" className="max-w-xs" disabled={disabled}
+    <div className={renderTrigger ? undefined : 'flex flex-wrap items-center gap-2'}>
+      {renderTrigger ? renderTrigger(() => input.current?.click()) :
+        <label className="text-sm font-medium" htmlFor={inputId}>{label}</label>}
+      <Input ref={input} id={inputId} type="file" multiple webkitdirectory="" hidden={Boolean(renderTrigger)}
+        className={renderTrigger ? 'hidden' : 'max-w-xs'} disabled={disabled}
         onChange={event => {
-          const files = Array.from(event.currentTarget.files ?? [], file => ({ file, path: file.webkitRelativePath }));
-          event.currentTarget.value = '';
+          const files = takeDirectoryFiles(event.currentTarget);
           if (files.length) submit(files);
         }} />
     </div>
@@ -32,7 +44,9 @@ export function SkillDirectoryUpload({ label, submit, disabled }: {
 export function SkillImport({ projectId, onUploaded }: { projectId: string; onUploaded: (name: string, version: number) => void }) {
   const { t } = useI18n();
   const [uploading, setUploading] = useState(false);
+  const [fileCount, setFileCount] = useState(0);
   const [failure, setFailure] = useState<{ error: unknown }>();
+  const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
@@ -41,6 +55,7 @@ export function SkillImport({ projectId, onUploaded }: { projectId: string; onUp
     const controller = new AbortController();
     active.current = controller;
     setUploading(true);
+    setFileCount(files.length);
     setFailure(undefined);
     try {
       const created = await api.upload(projectId, files, undefined, controller.signal);
@@ -54,18 +69,56 @@ export function SkillImport({ projectId, onUploaded }: { projectId: string; onUp
   }
 
   return (
-    <section className="space-y-2 rounded-md border border-border p-3">
-      <SkillDirectoryUpload label={t('skills.skillLibraryActions.uploadSkillFolder')} submit={files => void upload(files)} disabled={uploading} />
-      {uploading && <p role="status" className="text-sm text-foreground-muted">{t('skills.skillLibraryActions.uploadingSkill')}</p>}
-      {failure && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
+    <section className="space-y-3">
+      <ul className="list-inside list-disc space-y-0.5 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-foreground-secondary">
+        <li>{t('skills.skillLibraryActions.uploadFolderRequirement')}</li>
+        <li>{t('skills.skillLibraryActions.uploadFolderName')}</li>
+      </ul>
+      <Button type="button" size="lg" className="w-full" disabled={uploading} onClick={() => input.current?.click()}>
+        <FolderUp className="size-4" aria-hidden />
+        {t(uploading ? 'skills.skillLibraryActions.uploadingSkill' : 'skills.skillLibraryActions.chooseFolderAndUpload')}
+      </Button>
+      <p className="-mt-2 text-center text-[11px] text-foreground-muted">{t('skills.skillLibraryActions.uploadStartsImmediately')}</p>
+      <input ref={input} type="file" hidden multiple webkitdirectory="" disabled={uploading} onChange={event => {
+        const files = takeDirectoryFiles(event.currentTarget);
+        if (files.length) void upload(files);
+      }} />
+      {fileCount > 0 && <div className="max-h-[150px] space-y-1 overflow-auto break-words rounded-md border border-border p-3 font-mono text-[11px]">
+        <p>{t('skill.preparingUpload')}</p>
+        <p role={uploading ? 'status' : undefined}>{t('skill.uploadingFiles', { count: fileCount })}</p>
+        {failure && <p role="alert" className="text-error">{errorMessage(failure.error)}</p>}
+      </div>}
     </section>
   );
 }
 
-export function SkillEnterpriseSync({ projectId, onSynchronized }: { projectId: string; onSynchronized: () => void }) {
+export function SkillEnterpriseSyncReport({ report }: { report: EnterpriseSyncResult }) {
+  const { t, localeTag } = useI18n();
+  const failed = report.results.filter(item => !item.success);
+  return <div className="space-y-1 rounded-md border border-border bg-card p-3 text-xs text-foreground-secondary">
+    <div role="status" className="space-y-1">
+      <p className="font-semibold text-foreground">{t('skill.syncResult')}</p>
+      <p>{t('skill.totalSkillsCount')} · {report.totalSkills.toLocaleString(localeTag)}</p>
+      <p className="text-success">{t('skill.successCount')} · {report.successCount.toLocaleString(localeTag)}</p>
+      <p className="text-error">{t('skill.failedCount')} · {report.failedCount.toLocaleString(localeTag)}</p>
+    </div>
+    {!!failed.length && <details>
+      <summary className="cursor-pointer text-primary">{t('skills.skillLibraryActions.syncFailureDetails')}</summary>
+      <ul className="mt-1 list-inside list-disc space-y-1 break-words">
+        {failed.map(item => <li className="text-error" key={item.skillName}>
+          {item.skillName}{item.version === undefined ? '' : ' · v' + item.version}
+          {item.error && <span className="ml-2">{t('web.errors.request.details', {
+            message: item.error.message, code: item.error.code, errorId: item.error.error_id, requestId: item.error.request_id,
+          })}</span>}
+        </li>)}
+      </ul>
+    </details>}
+  </div>;
+}
+
+export function SkillEnterpriseSync({ projectId, onSynchronized }: { projectId: string; onSynchronized: (report: EnterpriseSyncResult) => void }) {
   const { t } = useI18n();
   const [status, setStatus] = useState<EnterpriseSyncStatus>();
-  const [result, setResult] = useState<EnterpriseSyncResult>();
   const [failure, setFailure] = useState<{ error: unknown }>();
   const [refresh, setRefresh] = useState(0);
   const [pending, setPending] = useState(false);
@@ -88,10 +141,7 @@ export function SkillEnterpriseSync({ projectId, onSynchronized }: { projectId: 
     setFailure(undefined);
     try {
       const report = await api.syncEnterprise(projectId, controller.signal);
-      if (!controller.signal.aborted) {
-        setResult(report);
-        onSynchronized();
-      }
+      if (!controller.signal.aborted) onSynchronized(report);
     } catch (error) {
       if (!controller.signal.aborted) setFailure({ error });
     } finally {
@@ -103,36 +153,63 @@ export function SkillEnterpriseSync({ projectId, onSynchronized }: { projectId: 
     }
   }
 
-  if (!status?.enabled && !failure) return null;
-  const report = result ?? status?.lastResult;
-  return <section className="space-y-2 rounded-md border border-border p-3 text-sm">
-    <div className="flex flex-wrap items-center gap-2">
-      {status?.enabled && <Button size="sm" variant="outline" disabled={pending || status.isSyncing} onClick={() => void synchronize()}>
-        {pending || status.isSyncing ? t('skills.skillLibraryActions.syncingEnterpriseSkills') : t('skills.skillLibraryActions.syncEnterpriseSkills')}
-      </Button>}
-      <Button size="sm" variant="outline" disabled={pending} onClick={() => {
+  const syncing = pending || Boolean(status?.isSyncing);
+  return <section className="space-y-3 text-sm">
+    <Button type="button" size="lg" className="w-full" disabled={!status?.enabled || syncing} onClick={() => void synchronize()}>
+      <RefreshCw className={cn('size-4', syncing && 'animate-spin')} aria-hidden />
+      {t(syncing ? 'skill.syncing' : 'skill.syncStart')}
+    </Button>
+    <p className="-mt-2 text-center text-[11px] text-foreground-muted">{t('skills.skillLibraryActions.enterpriseSyncHelp')}</p>
+    {syncing && <p role="status" className="text-xs text-foreground-secondary">{t('skill.syncingProgress')}</p>}
+    {!pending && (!status?.enabled || status.isSyncing) &&
+      <Button type="button" size="sm" variant="outline" onClick={() => {
         setFailure(undefined);
         setRefresh(value => value + 1);
-      }}>{t('skills.skillLibraryActions.refreshSyncStatus')}</Button>
-    </div>
+      }}>{t('skills.skillLibraryActions.refreshSyncStatus')}</Button>}
     {failure && <p role="alert" className="break-words text-error">{errorMessage(failure.error)}</p>}
-    {report && <>
-      <p role="status">{t('skills.skillLibraryActions.total') + ' '}{report.totalSkills}{' ' + t('skills.skillLibraryActions.succeeded') + ' '}{report.successCount}{' ' + t('skills.skillLibraryActions.failed') + ' '}{report.failedCount}</p>
-      {!!report.results.length && <ul className="space-y-1">{report.results.map(item => <li key={item.skillName}>
-        {item.skillName} · {item.success ? (item.version === undefined ? t('skills.skillLibraryActions.synced') : `v${item.version}`) : t('skills.skillLibraryActions.notSynced')}
-        {item.error && <span className="ml-2 break-words text-error">
-          {item.error.message} · {item.error.code}{' ' + t('optimization.skillCandidateRecords.errorId') + ' '}{item.error.error_id}{' ' + t('optimization.skillCandidateRecords.requestId') + ' '}{item.error.request_id}
-        </span>}
-      </li>)}</ul>}
-    </>}
+    {status?.lastResult && <SkillEnterpriseSyncReport report={status.lastResult} />}
   </section>;
 }
 
-export function SkillVersionActions({ projectId, skill, version, content, onChanged, onVersionCreated, onVersionRemoved, onSkillRemoved }: {
+export function SkillDeleteDialog({ name, busy, failure, close, confirm }: {
+  name: string;
+  busy: boolean;
+  failure: unknown;
+  close: () => void;
+  confirm: () => void;
+}) {
+  const { t } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const description = useId();
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  return <dialog ref={dialog} aria-labelledby={title} aria-describedby={description} onClose={close}
+    onCancel={event => { if (busy) event.preventDefault(); }}
+    onClick={event => { if (!busy && event.target === event.currentTarget) dialog.current?.close(); }}
+    className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-auto rounded-xl border border-border bg-card text-foreground shadow-xl backdrop:bg-black/30">
+    <section className="space-y-4 p-5">
+      <h2 id={title} className="font-semibold">{t('skills.skillLibrary.deleteSkillTitle')}</h2>
+      <p id={description} className="break-words text-sm text-foreground-muted">
+        {t('skills.skillLibraryActions.deleteSkillAndAllItsVersions', { name })}
+      </p>
+      {failure !== undefined && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure)}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={busy} autoFocus onClick={() => dialog.current?.close()}>{t('common.cancel')}</Button>
+        <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={confirm}>
+          {t(busy ? 'optimization.skillOptimizationSessions.processing' : 'skills.skillLibraryActions.deleteSkill')}
+        </Button>
+      </div>
+    </section>
+  </dialog>;
+}
+
+export function SkillVersionActions({ projectId, skill, version, content, view, onChanged, onVersionCreated, onVersionRemoved, onSkillRemoved }: {
   projectId: string;
   skill: OptimizationSkill;
   version: number;
   content: string;
+  view?: 'files' | 'versions';
   onChanged: () => void;
   onVersionCreated: (version: number) => void;
   onVersionRemoved: () => void;
@@ -146,6 +223,7 @@ export function SkillVersionActions({ projectId, skill, version, content, onChan
   const [changeLog, setChangeLog] = useState('');
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<{ error: unknown }>();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
@@ -166,26 +244,19 @@ export function SkillVersionActions({ projectId, skill, version, content, onChan
   }
 
   async function download(signal: AbortSignal) {
-    const archive = await api.download(projectId, skill.name, version, signal);
-    if (signal.aborted) return;
-    const url = URL.createObjectURL(archive);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${skill.name.replace(/[^\p{L}\p{N}._-]/gu, '_')}-v${version}.zip`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await downloadSkillZip(projectId, skill.name, version, signal);
   }
 
   return (
-    <div className="space-y-3 rounded-md border border-border p-3">
-      {verification && <p role="status" className="text-sm">{t(verificationStatusLabel[verification.status])}</p>}
+    <div className={view === 'files' ? 'shrink-0 space-y-2' : 'space-y-3 rounded-md border border-border p-3'}>
+      {view !== 'files' && verification && <p role="status" className="text-sm">{t(verificationStatusLabel[verification.status])}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={pending} onClick={() => void perform(download)}>{t('skills.skillLibraryActions.downloadZip')}</Button>
-        {skill.canManage && <>
-          <Button size="sm" variant="outline" disabled={pending || skill.activeVersion === version || !canActivate} onClick={() => void perform(async signal => {
+        {view !== 'versions' && <Button size="sm" variant="outline" disabled={pending} onClick={() => void perform(download)}>{t('skills.skillLibraryActions.downloadZip')}</Button>}
+        {view !== 'files' && skill.canManage && <>
+          {view !== 'versions' && <Button size="sm" variant="outline" disabled={pending || skill.activeVersion === version || !canActivate} onClick={() => void perform(async signal => {
             await api.activate(projectId, skill.name, version, signal);
             if (!signal.aborted) onChanged();
-          })}>{t('skills.skillLibraryActions.activateThisVersion')}</Button>
+          })}>{t('skills.skillLibraryActions.activateThisVersion')}</Button>}
           <Button size="sm" variant="outline" disabled={pending} onClick={() => setEditing(value => !value)}>{t('skills.skillLibraryActions.editAsANewVersion')}</Button>
           {typeof skill.isUploaded === 'boolean' && (
             <Button size="sm" variant="outline" disabled={pending} onClick={() => void perform(async signal => {
@@ -193,27 +264,24 @@ export function SkillVersionActions({ projectId, skill, version, content, onChan
               if (!signal.aborted) onChanged();
             })}>{skill.isUploaded ? t('skills.skillLibraryActions.clearEnabledMarker') : t('skills.skillLibraryActions.markAsEnabled')}</Button>
           )}
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => {
+          {view !== 'versions' && skill.activeVersion !== version && <Button size="sm" variant="outline" disabled={pending} onClick={() => {
             if (!window.confirm(t('skills.skillLibraryActions.deleteV', { name: skill.name, version }))) return;
             void perform(async signal => {
               await api.deleteVersion(projectId, skill.name, version, signal);
               if (!signal.aborted) onVersionRemoved();
             });
-          }}>{t('skills.skillLibraryActions.deleteThisVersion')}</Button>
+          }}>{t('skills.skillLibraryActions.deleteThisVersion')}</Button>}
           <Button size="sm" variant="destructive" disabled={pending} onClick={() => {
-            if (!window.confirm(t('skills.skillLibraryActions.deleteSkillAndAllItsVersions', { name: skill.name }))) return;
-            void perform(async signal => {
-              await api.deleteSkill(projectId, skill.name, signal);
-              if (!signal.aborted) onSkillRemoved();
-            });
+            setFailure(undefined);
+            setConfirmDelete(true);
           }}>{t('skills.skillLibraryActions.deleteSkill')}</Button>
         </>}
       </div>
-      {skill.canManage && <SkillDirectoryUpload label={t('skills.skillLibraryActions.uploadNewVersionFolder')} disabled={pending} submit={files => void perform(async signal => {
+      {view !== 'files' && skill.canManage && <SkillDirectoryUpload label={t('skills.skillLibraryActions.uploadNewVersionFolder')} disabled={pending} submit={files => void perform(async signal => {
         const saved = await api.upload(projectId, files, skill.name, signal);
         if (!signal.aborted) onVersionCreated(saved.version);
       })} />}
-      {editing && skill.canManage && (
+      {view !== 'files' && editing && skill.canManage && (
         <form className="space-y-2" onSubmit={event => {
           event.preventDefault();
           if (!editedContent.trim()) return;
@@ -234,8 +302,17 @@ export function SkillVersionActions({ projectId, skill, version, content, onChan
           <Button size="sm" type="submit" disabled={pending || !editedContent.trim()}>{t('skills.skillLibraryActions.saveNewVersion')}</Button>
         </form>
       )}
-      {pending && <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillOptimizationSessions.processing')}</p>}
-      {failure && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
+      {confirmDelete && <SkillDeleteDialog name={skill.name} busy={pending} failure={failure?.error}
+        close={() => { setConfirmDelete(false); setFailure(undefined); }}
+        confirm={() => void perform(async signal => {
+          await api.deleteSkill(projectId, skill.name, signal);
+          if (!signal.aborted) {
+            setConfirmDelete(false);
+            onSkillRemoved();
+          }
+        })} />}
+      {pending && !confirmDelete && <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillOptimizationSessions.processing')}</p>}
+      {failure && !confirmDelete && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
     </div>
   );
 }

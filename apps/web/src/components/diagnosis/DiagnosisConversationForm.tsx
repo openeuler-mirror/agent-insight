@@ -1,42 +1,83 @@
 'use client';
 
-import { AtSign, Loader2, MessageSquare, Send, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { safeUUID } from '@/lib/safe-uuid';
+import { AtSign, Loader2, MessageSquare, Send } from 'lucide-react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { createDiagnosisConversationApi, type DiagnosisQuestion } from '@/lib/api/diagnosis-conversation';
 import { createFaultHistoryClient } from '@/lib/api/fault-history';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import type { FaultTraceNode } from '@/lib/api/fault-trace';
 import { useI18n } from '@/i18n/provider';
+import { formatTraceOffset } from '@/lib/trace-duration';
+import { DiagnosisNodeReference } from './DiagnosisNodeReference';
+import { DiagnosisChatMessage } from './DiagnosisChatMessage';
 
 const api = createDiagnosisConversationApi();
 const sessions = createFaultHistoryClient();
 
-export function DiagnosisConversationForm({ projectId, executionId, sessionId, nodes, spanIds,
-  onSpanIdsChange, openNode, showSuggestions, locked, onBusyChange, onSaved }: {
+export interface DiagnosisComposerHandle {
+  focusForReference(): void;
+}
+
+type SubmittedQuestion = { content: string; createdAt: string; spanIds: readonly string[] };
+
+export type SavedDiagnosisExchange = SubmittedQuestion & { reply: string };
+
+export function DiagnosisConversationForm({ projectId, executionId, sessionId, nodes, nodeMap, executionStartedAt, spanIds,
+  onSpanIdsChange, locateNode, chatTail, showSuggestions, locked, onBusyChange, onSaved, ref }: {
   projectId: string;
   executionId: string;
   sessionId?: string;
   nodes: readonly FaultTraceNode[];
+  nodeMap: ReadonlyMap<string, FaultTraceNode>;
+  executionStartedAt: string;
   spanIds: string[];
   onSpanIdsChange(ids: string[]): void;
-  openNode(id: string): void;
+  locateNode(id: string): void;
+  chatTail: HTMLDivElement | null;
   showSuggestions: boolean;
   locked?: boolean;
   onBusyChange(busy: boolean): void;
-  onSaved: (sessionId: string) => void;
+  onSaved: (sessionId: string, exchange: SavedDiagnosisExchange) => void;
+  ref?: Ref<DiagnosisComposerHandle>;
 }) {
   const { t, localeTag } = useI18n();
   const [message, setMessage] = useState('');
   const [mention, setMention] = useState<string>();
   const [partial, setPartial] = useState('');
+  const [submitted, setSubmitted] = useState<SubmittedQuestion>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const composer = useRef<HTMLTextAreaElement>(null);
   const current = useRef<AbortController | null>(null);
   const confirmedSession = useRef<string | undefined>(undefined);
   const replay = useRef<{ fingerprint: string; key: string } | undefined>(undefined);
+  const followLatest = useRef(true);
   useEffect(() => () => current.current?.abort(), []);
+
+  useEffect(() => {
+    const viewport = chatTail?.parentElement;
+    if (!viewport) return;
+    const measure = () => {
+      followLatest.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 64;
+    };
+    viewport.addEventListener('scroll', measure, { passive: true });
+    return () => viewport.removeEventListener('scroll', measure);
+  }, [chatTail]);
+
+  useLayoutEffect(() => {
+    const viewport = chatTail?.parentElement;
+    if (viewport && busy && followLatest.current) viewport.scrollTop = viewport.scrollHeight;
+  }, [chatTail, busy, submitted, partial]);
+
+  useImperativeHandle(ref, () => ({
+    focusForReference() {
+      setMention(undefined);
+      composer.current?.focus();
+    },
+  }), []);
 
   function chooseNode(id: string) {
     if (!spanIds.includes(id) && spanIds.length < 100) onSpanIdsChange([...spanIds, id]);
@@ -51,6 +92,9 @@ export function DiagnosisConversationForm({ projectId, executionId, sessionId, n
     if (locked || !text || current.current) return;
     setMention(undefined);
     const controller = current.current = new AbortController();
+    followLatest.current = true;
+    const questionMessage = { content: text, createdAt: new Date().toISOString(), spanIds: [...spanIds] };
+    setSubmitted(questionMessage);
     setBusy(true);
     onBusyChange(true);
     setError(undefined);
@@ -67,17 +111,21 @@ export function DiagnosisConversationForm({ projectId, executionId, sessionId, n
         executionId, sessionId: readySession, message: text, ...(spanIds.length && { spanIds }),
       };
       const fingerprint = JSON.stringify(question);
-      if (replay.current?.fingerprint !== fingerprint) replay.current = { fingerprint, key: crypto.randomUUID() };
+      if (replay.current?.fingerprint !== fingerprint) replay.current = { fingerprint, key: safeUUID() };
+      let reply = '';
       const savedSessionId = await api.ask(projectId, question, replay.current.key, delta => {
-        if (!controller.signal.aborted) setPartial(previous => previous + delta);
+        if (controller.signal.aborted) return;
+        reply += delta;
+        setPartial(reply);
       }, controller.signal);
       if (controller.signal.aborted) return;
       confirmedSession.current = savedSessionId;
       replay.current = undefined;
       setMessage('');
+      setSubmitted(undefined);
       onSpanIdsChange([]);
       setPartial('');
-      onSaved(savedSessionId);
+      onSaved(savedSessionId, { ...questionMessage, reply });
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure);
     } finally {
@@ -90,35 +138,41 @@ export function DiagnosisConversationForm({ projectId, executionId, sessionId, n
   const candidates = mention === undefined ? [] : nodes.filter(node => !spanIds.includes(node.id) &&
     `${node.name} ${node.kind} ${node.id}`.toLocaleLowerCase(localeTag).includes(mention.toLocaleLowerCase(localeTag))).slice(0, 12);
 
-  return <div className="shrink-0 space-y-2 px-4 pb-4 sm:px-5">
-    {showSuggestions && !busy && !partial && <div className="flex flex-wrap gap-2 text-[11px]">
+  const executionMs = Date.parse(executionStartedAt);
+  const executionStart = Number.isFinite(executionMs) ? BigInt(executionMs) * 1_000_000n : undefined;
+
+  const chatStatus = <>
+    {showSuggestions && !busy && !partial && <div className="flex flex-wrap gap-2 text-[11px] sm:pl-10">
       {['root-cause-question', 'fix-plan-question', 'slowest-node-question'].map(key => <button key={key}
-        type="button" className="ai-btn-s inline-flex items-center gap-1.5" onClick={() => {
+        type="button" className="ai-btn-s inline-flex items-center gap-1.5" disabled={locked} onClick={() => {
           setMessage(t('diagnosis.fault-history.' + key)); composer.current?.focus();
         }}><MessageSquare size={11} aria-hidden="true" />{t('diagnosis.fault-history.' + key)}</button>)}
     </div>}
-    {busy && message.trim() && <p className="ml-auto max-h-36 max-w-[85%] overflow-auto rounded-lg border border-border bg-primary-subtle p-2 text-sm whitespace-pre-wrap break-words">{message.trim()}</p>}
-    {partial && <div className="max-h-44 overflow-auto rounded-md border border-border bg-card p-3 text-sm">
-      <p className="mb-1 text-foreground-muted">{t(busy ? 'diagnosis.diagnosis-conversation-form.the-diagnosis-agent-is-replying'
-        : 'diagnosis.diagnosis-conversation-form.diagnosis-response-received-so-far')}</p>
-      <p className="whitespace-pre-wrap break-words">{partial}</p>
-    </div>}
+    {submitted && (busy || partial) && <>
+      <DiagnosisChatMessage role="user" {...submitted} nodes={nodeMap} locate={locateNode} />
+      <DiagnosisChatMessage role="assistant" content={partial} createdAt={submitted.createdAt}
+        nodes={nodeMap} locate={locateNode} waiting={busy && !partial} />
+    </>}
+  </>;
+
+  return <div className="shrink-0 space-y-2 px-4 pb-4 sm:px-5">
+    {chatTail ? createPortal(chatStatus, chatTail) : chatStatus}
     {error !== undefined && <p role="alert" className="break-words text-sm text-error">{errorMessage(error)}</p>}
     <form className="relative rounded-[14px] border border-border bg-card px-3 pt-2.5 pb-2 shadow-sm" onSubmit={submit}>
-      {spanIds.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5 border-b border-dashed border-border pb-2">
-        {spanIds.map(id => <span key={id} className="inline-flex min-w-0 items-center gap-1 rounded-md border border-primary-border px-1.5 py-0.5 text-xs">
-          <button type="button" className="flex min-w-0 items-center gap-1 text-primary" onClick={() => openNode(id)}>
-            <AtSign size={11} aria-hidden="true" /><span className="max-w-40 truncate">{nodes.find(node => node.id === id)?.name ?? id}</span>
-          </button>
-          <button type="button" className="text-foreground-muted" disabled={busy || locked} aria-label={t('diagnosis.fault-history.remove-reference')}
-            onClick={() => onSpanIdsChange(spanIds.filter(span => span !== id))}><X size={11} /></button>
-        </span>)}
+      {!busy && spanIds.length > 0 && <div className="mb-2 flex flex-wrap gap-1.5 border-b border-dashed border-border pb-2">
+        {spanIds.map(id => {
+          const node = nodeMap.get(id);
+          return <DiagnosisNodeReference key={id} label={node?.name ?? id} kind={node?.kind}
+            locate={node ? () => locateNode(id) : undefined}
+            remove={() => onSpanIdsChange(spanIds.filter(span => span !== id))}
+            removeLabel={t('diagnosis.fault-history.remove-reference')} disabled={busy || locked} />;
+        })}
       </div>}
-      <textarea ref={composer} value={message} maxLength={20000} rows={2}
+      <textarea ref={composer} value={busy ? '' : message} maxLength={20000} rows={2}
         aria-label={t(sessionId ? 'diagnosis.diagnosis-conversation-form.keep-asking'
           : 'diagnosis.diagnosis-conversation-form.start-a-diagnostic-conversation')}
         placeholder={t('diagnosis.fault-history.ask-with-reference')} disabled={busy || locked}
-        className="w-full resize-none border-0! bg-transparent! px-0! py-0! shadow-none! text-[13.5px] leading-relaxed outline-none"
+        className="min-h-11 max-h-40 w-full resize-none border-0! bg-transparent! px-0! py-0! shadow-none! text-[13.5px] leading-[1.6] outline-none"
         onChange={event => {
           setMessage(event.target.value);
           setMention(/(?:^|\s)@([^\s@]*)$/.exec(event.target.value)?.[1]);
@@ -150,7 +204,8 @@ export function DiagnosisConversationForm({ projectId, executionId, sessionId, n
         {candidates.length ? candidates.map(node => <button key={node.id} disabled={busy || locked || spanIds.length >= 100} type="button"
           onClick={() => chooseNode(node.id)} className="flex w-full items-center gap-2 border-b border-border px-3 py-2 text-left text-xs hover:bg-primary-subtle">
           <span className="ai-badge ai-badge-b shrink-0 font-mono text-[9px]">{node.kind.toUpperCase()}</span>
-          <span className="truncate">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          <span className="shrink-0 font-mono text-[10px] text-foreground-muted">{formatTraceOffset(node.startTimeUnixNano, executionStart) ?? '—'}</span>
         </button>) : <p className="px-3 py-4 text-center text-xs text-foreground-muted">{t('observation.trace-timeline.no-matching-steps')}</p>}
       </section>}
     </form>

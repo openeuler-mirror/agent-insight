@@ -599,6 +599,9 @@
                         },
                         "content": {
                           "type": "string"
+                        },
+                        "verification": {
+                          "$ref": "#/components/schemas/DraftVerification"
                         }
                       }
                     }
@@ -871,7 +874,7 @@
                 "type": "object",
                 "properties": {
                   "draft": {
-                    "$ref": "#/components/schemas/Draft"
+                    "$ref": "#/components/schemas/GeneratedDraft"
                   }
                 }
               }
@@ -910,6 +913,29 @@
             }
           }
         ]
+      },
+      "DraftVerification": {
+        "type": "object",
+        "description": "生成时保留的原文件及结构检查结果。行为复测另行记录。",
+        "required": ["restoredPaths", "missingReferences", "blockingFindings"],
+        "properties": {
+          "restoredPaths": { "type": "array", "items": { "type": "string" } },
+          "missingReferences": { "type": "array", "items": { "type": "string" } },
+          "blockingFindings": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "GeneratedDraft": {
+        "type": "object",
+        "required": ["summary", "files"],
+        "properties": {
+          "summary": { "type": "string" },
+          "files": { "type": "object", "additionalProperties": { "type": "string" } },
+          "resolvedIssueIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "appliedPlanItemIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "verification": { "$ref": "#/components/schemas/DraftVerification" }
+        },
+        "additionalProperties": false
       },
       "Draft": {
         "type": "object",

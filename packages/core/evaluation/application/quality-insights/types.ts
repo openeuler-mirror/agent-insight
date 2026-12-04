@@ -1,3 +1,4 @@
+import type { QualityErrorNode } from '../../quality-insight-service';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -34,7 +35,7 @@ export interface TraceLite {
     query?: string;
 
     toolCallErrorCount?: number;
-    failures?: { failure_type?: string; description?: string; context?: string }[];          // 解析自 Execution.failures(JSON)
+    failures?: { failure_type?: string; description?: string; context?: string; node?: QualityErrorNode; object?: string }[];          // 解析自 Execution.failures(JSON)
 
     // 过程维（确定性 + join 轨迹）
     toolCallCount?: number;

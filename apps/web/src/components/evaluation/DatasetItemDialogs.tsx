@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { Input } from '@/components/ui/input';
-import { parseDatasetCases, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
+import { evaluatorCatalogFieldKeyFromLabel, parseDatasetCases, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { conversationFromForm, DatasetConversationFields, newConversationTurn, type ConversationTurn } from './DatasetConversationFields';
 import { DatasetToolCatalog } from './DatasetToolCatalog';
@@ -13,9 +13,9 @@ import styles from './DatasetItems.module.css';
 
 const control = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
-function ItemDialog({ title, subtitle, busy, error, children, onClose, onSubmit, submitLabel }: {
+function ItemDialog({ title, subtitle, busy, error, children, onClose, onSubmit, submitLabel, caseLayout }: {
   title: string; subtitle?: string; busy: boolean; error?: string; children: ReactNode; onClose: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void; submitLabel?: string;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void; submitLabel?: string; caseLayout?: 'single' | 'conversation';
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -27,16 +27,18 @@ function ItemDialog({ title, subtitle, busy, error, children, onClose, onSubmit,
     return () => dialog.close();
   }, []);
 
-  return <dialog ref={dialogRef} className={styles.modalBackdrop} aria-labelledby="dataset-item-dialog-title"
-    onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}
+  const backdrop = [styles.modalBackdrop, caseLayout && styles.caseBackdrop].filter(Boolean).join(' ');
+  const panel = [styles.modalPanel, caseLayout && styles.casePanel, caseLayout === 'conversation' && styles.conversationPanel].filter(Boolean).join(' ');
+  return <dialog ref={dialogRef} className={backdrop} aria-labelledby="dataset-item-dialog-title"
+    onMouseDown={event => { if (event.button === 0 && event.target === event.currentTarget && !busy) onClose(); }}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <form className={styles.modalPanel} onSubmit={onSubmit}>
+    <form className={panel} onSubmit={onSubmit}>
       <div className={styles.modalHeader}>
         <div className={styles.modalTitleWrap}>
           <h2 className={styles.modalTitle} id="dataset-item-dialog-title">{title}</h2>
           {subtitle && <p className={styles.modalSubtitle}>{subtitle}</p>}
         </div>
-        <button type="button" className={styles.modalClose} aria-label={t('common.close')} disabled={busy} onClick={onClose}>×</button>
+        {!caseLayout && <button type="button" className={styles.modalClose} aria-label={t('common.close')} disabled={busy} onClick={onClose}>×</button>}
       </div>
       <div className={styles.modalBody}>
         <fieldset className="min-w-0 space-y-3" disabled={busy}>
@@ -45,8 +47,10 @@ function ItemDialog({ title, subtitle, busy, error, children, onClose, onSubmit,
         </fieldset>
       </div>
       <div className={styles.modalFooter}>
-        <button type="button" className={styles.btnGhost} disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
-        <button type="submit" className={styles.btnPrimary} disabled={busy}>{busy ? t('evaluation.datasetWorkspace.saving') : submitLabel ?? t('common.save')}</button>
+        <button type="button" className={caseLayout ? 'ai-btn-s' : styles.btnGhost} disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
+        <button type="submit" className={caseLayout ? 'ai-btn-p' : styles.btnPrimary} disabled={busy}>
+          {busy ? t('evaluation.datasetWorkspace.saving') : submitLabel ?? t('common.save')}
+        </button>
       </div>
     </form>
   </dialog>;
@@ -58,8 +62,12 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
 }) {
   const { locale, t } = useI18n();
   const [localError, setLocalError] = useState('');
+  const [caseText, setCaseText] = useState(() => ({ input: row.input, output: row.expectedOutput }));
   const [turns, setTurns] = useState<ConversationTurn[]>(() =>
     kind !== 'reliability' && Array.isArray(row.values.turns) ? row.values.turns as ConversationTurn[] : []);
+  const conversationEnabled = turns.length > 0;
+  const projectedInput = turns[0]?.input ?? caseText.input;
+  const projectedOutput = turns.at(-1)?.expectedOutput ?? caseText.output;
   const [faultId, setFaultId] = useState(typeof row.values.fault_injection_type === 'string' ? row.values.fault_injection_type : '');
   const mode = modes.find(option => option.id === faultId);
   const faultFields = new Set(['fault_injection_type', 'submode', ...modes.flatMap(option => option.parameters.map(parameter => parameter.key))]);
@@ -86,8 +94,9 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
           valueField(form, parameter.key, parameter.type === 'integer' ? 'number' : parameter.type === 'string' ? 'text' : parameter.type, values);
         }
       }
-      const conversation = turns.length ? conversationFromForm(turns, form) : undefined;
+      const conversation = conversationEnabled ? conversationFromForm(turns, form) : undefined;
       if (conversation) values.turns = conversation;
+      else if (kind !== 'reliability') delete values.turns;
       const input = conversation?.[0].input ?? String(form.get('input') ?? '').trim();
       const expectedOutput = conversation?.at(-1)?.expectedOutput ?? String(form.get('output') ?? '');
       if (!input.trim() && !expectedOutput.trim()) {
@@ -122,30 +131,29 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
   }
 
   return <ItemDialog title={t(editing ? 'evaluation.datasetParity.editCase' : 'evaluation.datasetParity.addCase')}
-    busy={busy} error={localError || error} onSubmit={save} onClose={onClose}>
-    {turns.length ? <DatasetConversationFields turns={turns} onChange={setTurns} /> : <>
-      <label className="block text-sm">{t('evaluation.datasetWorkspace.input')}{kind === 'reliability' ? ' *' : ''}
-        <textarea name="input" className={control} defaultValue={row.input} rows={3} data-initial-focus required={kind === 'reliability'} />
-      </label>
-      <label className="block text-sm">{t('evaluation.datasetWorkspace.referenceOutput')}
-        <textarea name="output" className={control} defaultValue={row.expectedOutput} rows={3} />
-      </label>
-      {kind !== 'reliability' && <button type="button" className="ai-btn-s" onClick={event => {
-        const form = event.currentTarget.form;
-        if (!form) return;
-        const current = new FormData(form);
-        setTurns([newConversationTurn(String(current.get('input') ?? ''), String(current.get('output') ?? '')), newConversationTurn()]);
-      }}>{t('evaluation.datasetParity.configureTurns')}</button>}
-    </>}
+    caseLayout={conversationEnabled ? 'conversation' : 'single'}
+    busy={busy} error={localError || error} onSubmit={save} onClose={onClose} submitLabel={t('evaluation.datasetParity.saveDraft')}>
+    <label className="block text-sm">{t('evaluation.datasetWorkspace.input')}{kind === 'reliability' ? ' *' : ''}
+      <textarea name="input" className={control} rows={3} disabled={conversationEnabled} required={kind === 'reliability'}
+        data-initial-focus={conversationEnabled ? undefined : ''} value={projectedInput}
+        onChange={event => setCaseText({ ...caseText, input: event.target.value })} />
+    </label>
+    <label className="block text-sm">{t('evaluation.datasetWorkspace.referenceOutput')}
+      <textarea name="output" className={control} rows={3} disabled={conversationEnabled} value={projectedOutput}
+        onChange={event => setCaseText({ ...caseText, output: event.target.value })} />
+    </label>
     {kind === 'trajectory' && <label className="block text-sm">{t('evaluation.datasetWorkspace.referenceTrajectory')}
       <textarea name="trajectory" className={control + ' font-mono'} defaultValue={row.trajectory} rows={5} />
     </label>}
     {kind === 'reliability' && <>
       <label className="block text-sm">{t('evaluation.datasetWorkspace.faultMode')} *
         <select className={control} value={faultId} required onChange={event => setFaultId(event.target.value)}>
-          <option value="">{t('common.none')}</option>
+        <option value="">{t('evaluation.datasetParity.chooseFaultMode')}</option>
           {faultId && !mode && <option value={faultId}>{faultId}</option>}
-          {modes.map(option => <option key={option.id} value={option.id}>{locale === 'en' ? option.nameEn ?? option.name : option.name}</option>)}
+        {modes.map(option => <option key={option.id} value={option.id}>
+          {locale === 'en' ? option.nameEn ?? option.name : option.name}
+          {option.injectionMethodLabel ? ' · ' + option.injectionMethodLabel : ''}
+        </option>)}
         </select>
       </label>
       {!!mode?.submodes.length && <label key={faultId} className="block text-sm">{t('evaluation.datasetParity.submode')}
@@ -160,6 +168,20 @@ export function CaseEditor({ row, fields, kind, modes, editing, busy, error, onC
       </div>
     </>}
     {custom.map(field => controlFor(field.key, field.label, field.type))}
+    {kind !== 'reliability' && <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" className="accent-primary" checked={conversationEnabled} data-initial-focus={conversationEnabled ? '' : undefined}
+        onChange={event => {
+          if (event.target.checked) {
+            setTurns([newConversationTurn(projectedInput, projectedOutput)]);
+          } else {
+            setCaseText({ input: projectedInput, output: projectedOutput });
+            setTurns([]);
+          }
+          setLocalError('');
+        }} />
+      {t('evaluation.datasetParity.configureTurns')}
+    </label>}
+    {conversationEnabled && <DatasetConversationFields turns={turns} onChange={setTurns} />}
   </ItemDialog>;
 }
 
@@ -168,22 +190,36 @@ export function FieldEditor({ existing, busy, error, onClose, onSave }: {
 }) {
   const { t } = useI18n();
   const [localError, setLocalError] = useState('');
+  const [label, setLabel] = useState('');
+  const [type, setType] = useState<DatasetField['type']>('text');
+  const catalogKey = evaluatorCatalogFieldKeyFromLabel(label);
   return <ItemDialog title={t('evaluation.datasetParity.addField')} busy={busy} error={localError || error} onClose={onClose}
+    submitLabel={t('evaluation.datasetParity.addFieldConfirm')}
     onSubmit={event => {
       event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      const label = String(data.get('label') ?? '').trim();
-      if (!label || existing.some(field => field.label === label)) {
+      const cleanLabel = label.trim();
+      if (!cleanLabel || existing.some(field => field.label.trim().toLowerCase() === cleanLabel.toLowerCase())) {
         setLocalError(t('evaluation.datasetParity.uniqueFieldLabel') + ' · WEB_DATASET_FIELD_LABEL');
         return;
       }
-      const type = data.get('type') as DatasetField['type'];
-      onSave({ key: 'field_' + crypto.randomUUID().replaceAll('-', ''), label, type });
+      if (catalogKey && existing.some(field => field.key === catalogKey)) {
+        setLocalError(t('evaluation.datasetParity.catalogFieldExists', { key: catalogKey }) + ' · WEB_DATASET_FIELD_KEY');
+        return;
+      }
+      onSave({ key: catalogKey ?? 'field_' + crypto.randomUUID().replaceAll('-', ''), label: cleanLabel,
+        type: catalogKey ? 'json' : type });
     }}>
-    <label className="block text-sm">{t('evaluation.datasetParity.fieldName')}<Input name="label" data-initial-focus required maxLength={80} /></label>
-    <label className="block text-sm">{t('evaluation.datasetParity.fieldType')}<select className={control} name="type">
+    <label className="block text-sm">{t('evaluation.datasetParity.fieldName')}
+      <Input name="label" data-initial-focus required maxLength={80} value={label}
+        placeholder={t('evaluation.datasetParity.catalogFieldExample')}
+        onChange={event => { setLabel(event.target.value); setLocalError(''); }} />
+    </label>
+    <label className="block text-sm">{t('evaluation.datasetParity.fieldType')}
+      <select className={control} name="type" value={catalogKey ? 'json' : type} disabled={Boolean(catalogKey)}
+        onChange={event => setType(event.target.value as DatasetField['type'])}>
       {(['text', 'number', 'boolean', 'json'] as const).map(type => <option key={type} value={type}>{t('evaluation.datasetParity.fieldType.' + type)}</option>)}
     </select></label>
+    {catalogKey && <p className="text-xs text-foreground-secondary">{t('evaluation.datasetParity.catalogFieldRecognition', { key: catalogKey })}</p>}
   </ItemDialog>;
 }
 

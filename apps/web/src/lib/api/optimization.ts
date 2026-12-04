@@ -1,10 +1,16 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export interface SkillRevision {
   id: string;
   revision: string;
   digest: string;
+}
+
+export function createCandidateRequestKey() {
+  const bytes = globalThis.crypto?.getRandomValues(new Uint8Array(16));
+  if (!bytes) throw createUiError('optimization.skillOptimization.yourBrowserCannotGenerateASubmissionId', 'WEB_CANDIDATE_KEY_UNAVAILABLE');
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export type ExternalVerificationResult = 'passed' | 'failed';

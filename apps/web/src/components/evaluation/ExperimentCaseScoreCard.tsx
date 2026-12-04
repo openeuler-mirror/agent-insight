@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import type { EvaluatorDescriptor, ExperimentResult } from '@/lib/api/evaluation';
 import { createExperimentManagementApi, type ExperimentManagedResult } from '@/lib/api/experiment-management';
+import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import { automatedExperimentScore, effectiveExperimentScore } from '@/lib/experiment-score';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { ExperimentComments } from './ExperimentManagement';
 import { ScoringEvidence } from './ScoringEvidence';
@@ -16,6 +18,11 @@ const action = 'rounded-md border border-border bg-background-secondary px-[11px
 const field = 'rounded-md border border-input bg-card px-2 text-xs';
 
 export type CaseScore = ExperimentResult & Partial<Pick<ExperimentManagedResult, 'id' | 'humanBy' | 'humanAt' | 'humanReason'>>;
+export type DiagnosableCaseScore = Extract<CaseScore, { status: 'scored' }> & { id: string };
+
+export function isDiagnosableCaseScore(result: CaseScore): result is DiagnosableCaseScore {
+  return result.status === 'scored' && Boolean(result.id);
+}
 
 function TagChip({ text }: { text: string }) {
   return <span className="rounded-lg bg-background-secondary px-[7px] py-px text-[10.5px] text-foreground-muted">{text}</span>;
@@ -45,7 +52,9 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
   const [editing, setEditing] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const numeric = Number(score);
+  const machineScore = result.status === 'scored' ? automatedExperimentScore(result) : undefined;
   const adjusted = typeof result.humanScore === 'number';
+  const manualAdjustmentAvailable = !isNativeWorkbenchExperiment(id);
   const canSave = score.trim() !== '' && Number.isFinite(numeric) && numeric >= 0 && numeric <= 100 && Boolean(reason.trim());
 
   function save(clear: boolean) {
@@ -71,8 +80,9 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
           }
         });
       }}>↻ {t('evaluation.experimentManagement.reEvaluateThisResult')}</button>
-      {result.status === 'scored' && !editing && <button className={action} type="button" disabled={operation.busy} onClick={() => {
-        setScore(String(result.humanScore ?? result.score));
+      {manualAdjustmentAvailable && result.status === 'scored' && !editing && <button className={action} type="button" disabled={operation.busy} onClick={() => {
+        const score = effectiveExperimentScore(result);
+        setScore(score === undefined ? '' : String(Math.round(score * 10) / 10));
         setReason(result.humanReason ?? '');
         operation.clearError();
         setEditing(true);
@@ -86,7 +96,9 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
     {editing && result.status === 'scored' && <form className="mt-[9px] rounded-lg border border-border bg-background-secondary px-[11px] py-[9px]"
       onSubmit={event => { event.preventDefault(); save(false); }}>
       <label className="mb-[7px] flex flex-wrap items-center gap-[9px] text-[11.5px] text-foreground-muted">
-        <span>{t('evaluation.experimentManagement.automatedScore', { score: result.score })} →</span>
+        <span>{t('evaluation.experimentManagement.automatedScore', {
+          score: machineScore?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—',
+        })} →</span>
         <input aria-label={t('evaluation.experimentManagement.manualScore2')} type="number" min="0" max="100" step="0.1"
           required className={field + ' h-7 w-[74px]'} value={score} onChange={event => setScore(event.target.value)} disabled={operation.busy} />
         <span>{t('evaluation.experimentManagement.manualScore2')}</span>
@@ -111,7 +123,7 @@ function ScoreAdjuster({ projectId, id, resultId, result, onChanged }: {
   </>;
 }
 
-export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, trajectory, traceId, onChanged }: {
+export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, trajectory, traceId, onChanged, diagnosis }: {
   projectId: string;
   id: string;
   result: CaseScore;
@@ -119,41 +131,44 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
   trajectory: boolean;
   traceId?: string;
   onChanged: () => void;
+  diagnosis?: { checked: boolean; disabled: boolean; select(checked: boolean): void };
 }) {
   const { t, localeTag } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const { key, version } = result.evaluator;
-  const score = result.status === 'scored' ? result.humanScore ?? result.score : undefined;
+  const score = effectiveExperimentScore(result);
   const adjusted = typeof result.humanScore === 'number' && result.status === 'scored';
   const rawSummary = result.evidence?.summary ?? result.evidence?.md;
   const summary = typeof rawSummary === 'string' ? rawSummary.trim().split(/\n\s*\n/u, 1)[0]?.slice(0, 200) : undefined;
   const label = evaluatorLabels(t)[key]?.name ?? key;
-  const number = (value: number) => value.toLocaleString(localeTag, { maximumFractionDigits: 1 });
+  const number = (value: number | undefined) => value?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—';
   const labelType = key.startsWith('preset-') ? t('evaluation.experimentParity.source.preset') :
     key.startsWith('custom-') ? t('evaluation.experimentParity.source.custom') : undefined;
-  const percentage = result.status === 'scored' && score !== undefined
-    ? adjusted ? score : result.maximum > result.minimum ? (score - result.minimum) * 100 / (result.maximum - result.minimum) : undefined
-    : undefined;
-
-  return <li className="min-w-0 overflow-hidden rounded-[9px] border border-border px-[13px] py-[11px]">
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
-      className="flex w-full flex-wrap items-center gap-[7px] text-left">
+  return <li className={`min-w-0 overflow-hidden rounded-[9px] border px-[13px] py-[11px] ${diagnosis?.checked
+    ? 'border-primary shadow-[inset_3px_0_0_var(--primary)]' : 'border-border'}`}>
+    <div className="flex items-start gap-[7px]">
+      {diagnosis && <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary"
+        aria-label={t('evaluation.experimentCaseDiagnosis.includeEvaluator', { name: label })}
+        checked={diagnosis.checked} disabled={diagnosis.disabled} onChange={event => diagnosis.select(event.target.checked)} />}
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-[7px] text-left">
       <span aria-hidden="true" className={`text-xs leading-none text-foreground-muted transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>
       <span className="break-words text-[12.5px] font-semibold">{label}</span>
       {labelType && <TagChip text={labelType} />}
       <TagChip text={t(trajectory ? 'evaluation.evaluatorLibrary.trajectory' : 'evaluation.evaluatorLibrary.result')} />
       {descriptor?.required.includes('reference') && <TagChip text={t('evaluation.evaluatorLibrary.reference')} />}
       <span className="flex-1" />
-      {percentage !== undefined && <VerdictChip score={percentage} />}
+      {score !== undefined && <VerdictChip score={score} />}
       {score !== undefined ? <>
         <span className={`text-xs font-bold ${adjusted ? 'text-warning' : 'text-primary'}`}>
           {t('evaluation.caseStyle.totalScore')}{' '}<strong className="text-[15px]">{number(score)}</strong>
         </span>
         {adjusted && result.status === 'scored' && <span className="text-[10.5px] text-foreground-muted">
-          {t('evaluation.caseStyle.adjustedFrom', { score: number(result.score) })}
+          {t('evaluation.caseStyle.adjustedFrom', { score: number(automatedExperimentScore(result)) })}
         </span>}
       </> : <span className="break-words text-[11px] text-foreground-muted">{t('evaluation.experimentCaseDiagnosis.unscored')}</span>}
-    </button>
+      </button>
+    </div>
     {summary && result.status === 'scored' &&
       <p className="mt-1.5 break-words text-[12.5px] leading-[1.7]">{summary}</p>}
     {result.status === 'unscored' && <p className="mt-1.5 break-words text-xs text-foreground-secondary">
@@ -166,10 +181,10 @@ export function ExperimentCaseScoreCard({ projectId, id, result, descriptor, tra
       })} className="mt-2 inline-block text-[11px] text-primary hover:underline">{label} · {version}</Link>
       {result.id && <>
         <ScoreAdjuster projectId={projectId} id={id} resultId={result.id} result={result} onChanged={onChanged} />
-        <div className="mt-[11px] border-t border-border pt-2.5">
+        {!isNativeWorkbenchExperiment(id) && <div className="mt-[11px] border-t border-border pt-2.5">
           <ExperimentComments projectId={projectId} id={id} scope={{ resultId: result.id }}
             title={t('evaluation.experimentManagement.resultComments')} inline />
-        </div>
+        </div>}
       </>}
     </div>}
   </li>;

@@ -2,17 +2,22 @@ import { createUiError } from '../../i18n/client-message';
 import { decodeAgentInteraction, type AgentInteraction } from './agent-runtime';
 import { readServerEvents } from './event-stream';
 import { requestResponse } from './json-request';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export interface SkillExecution {
   traceId?: string;
+  spanId?: string;
   executionId: string;
+  taskId?: string;
   timestamp: string;
   agentName?: string;
   platform?: string;
+  model?: string;
   input?: string;
   status: 'evaluating' | 'passed' | 'failed' | 'unscored';
   latencyMs?: number;
+  tokens?: number;
+  cost?: number;
   answerScore?: number;
 }
 export type SkillExecutionSelector = { executionId: string; taskId?: never } | { taskId: string; executionId?: never };
@@ -119,7 +124,7 @@ export function createSkillWorkflowApi(transport: typeof fetch = fetch) {
 
   return {
     history(projectId: string, skill: string, cursor?: string, signal?: AbortSignal) {
-      return historyPage(projectId, skill, cursor ? { cursor } : {}, signal);
+      return historyPage(projectId, skill, { sort: 'timestamp', dir: 'desc', limit: '200', ...(cursor ? { cursor } : {}) }, signal);
     },
     async historyExecution(projectId: string, skill: string, selector: SkillExecutionSelector, signal?: AbortSignal) {
       const filter: Record<string, string> = { limit: '1' };

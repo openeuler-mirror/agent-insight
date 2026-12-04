@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
 import { createObservationRasMock } from '../../../../packages/core/observation/adapters/observation-ras-mock';
 
 test('RAS deduplicates scoped deliveries, forbids conflicts atomically and computes lifecycle summaries', async () => {
@@ -25,4 +26,44 @@ test('RAS deduplicates scoped deliveries, forbids conflicts atomically and compu
   assert.equal((await app.listEvents({ ...context, principalId: 'other' }, { taskIds: [first.taskId], limit: 20 })).events.length, 0);
   assert.equal((await app.deleteTasks(context, [first.taskId])).deleted.ras, 3);
   assert.equal((await app.listEvents(context, { taskIds: [first.taskId], limit: 20 })).events.length, 0);
+});
+
+test('the execution readback keeps recorded anchors and links only results for the same anomaly window', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'owner', requestId: 'ras-test' };
+  const traceId = 'ab'.repeat(16);
+  const taskId = 'trace-test';
+  const time = (seconds: number) => new Date(Date.UTC(2026, 11, 1, 10, 0, seconds)).toISOString();
+  const traceAnchor = { call_id: 'read-1', channel: 'tool_call' };
+  const app = createObservationRasMock();
+  const archive = createIndexedExecutionArchive(
+    { async getTraceDetail() { throw new Error('Reliability readback must not load Trace spans'); } },
+    { async listExecutions() {
+      return { items: [{ id: traceId, executionId: traceId, taskId, timestamp: time(0),
+        traceStatus: 'success', status: 'unscored', ownership: 'user', isSubagent: false, anomaly: 'abnormal' }] };
+    } }, app);
+  await app.recordEvents(context, [
+    { taskId, deliveryId: 'terminating', type: 'action_result', ts: time(0), payload: { trace_anchor: traceAnchor, phase: 'terminating', action: 'abort_stream' } },
+    { taskId, deliveryId: 'first', type: 'anomaly', ts: time(1), anomalyKind: 'repeat_tool_call', severity: 'high',
+      payload: { trace_anchor: traceAnchor, actions: [{ type: 'abort_stream', message: 'Stop repeating.' }] } },
+    { taskId, deliveryId: 'same-anchor', type: 'action_result', ts: time(2),
+      payload: { trace_anchor: traceAnchor, action: 'abort_stream', ok: true, channel: 'session.abort', message: 'Recorded action result.', delivery_anchor: { message_id: 'notice-1' } } },
+    { taskId, deliveryId: 'other-call', type: 'action_result', ts: time(3),
+      payload: { trace_anchor: { call_id: 'read-2', channel: 'tool_call' }, action: 'abort_stream', ok: true } },
+    { taskId, deliveryId: 'second', type: 'anomaly', ts: time(4), anomalyKind: 'repeat_tool_call', severity: 'medium',
+      payload: { trace_anchor: traceAnchor } },
+    { taskId, deliveryId: 'failed', type: 'action_result', ts: time(5),
+      payload: { trace_anchor: traceAnchor, action: 'abort_stream', phase: 'failed', error: 'Local runtime closed' } },
+    { taskId, deliveryId: 'execution-only', type: 'anomaly', ts: time(6), anomalyKind: 'system' },
+  ]);
+  const result = await archive.reliability(context, traceId);
+  assert.equal(result.anomalyCount, 3);
+  assert.equal(result.markers?.[0].results[1].deliveryMessageId, 'notice-1');
+  assert.equal(result.markers?.[0].results[1].message, 'Recorded action result.');
+  assert.deepEqual(result.markers?.map(marker => [
+    marker.anchor?.callId, marker.actions, marker.results.map(item => [item.phase, item.ok, item.channel, item.error]),
+  ]), [
+    ['read-1', [{ type: 'abort_stream', message: 'Stop repeating.' }], [['terminating', false, undefined, undefined], [undefined, true, 'session.abort', undefined]]],
+    ['read-1', [], [['failed', false, undefined, 'Local runtime closed']]],
+    [undefined, [], []],
+  ]);
 });

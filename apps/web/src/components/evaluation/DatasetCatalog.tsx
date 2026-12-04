@@ -21,7 +21,7 @@ import { useRouter } from 'next/navigation';
 import { ClipboardList, Pencil, PlayCircle, Sparkles, Trash2 } from 'lucide-react';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetGenerationApi, type GenerationConfig } from '@/lib/api/dataset-generation';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { getUiErrorMessage } from '@/i18n/client-message';
 import { parseDatasetCases, uploadedDatasetFields } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';

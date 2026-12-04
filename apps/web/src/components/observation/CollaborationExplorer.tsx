@@ -1,13 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { PageContainer } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createCollaborationsClient, type CollaborationEvent, type CollaborationPage, type CollaborationSummary } from '@/lib/api/collaborations';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createExecutionEvidence } from '@/lib/api/execution-evidence';
+import { collaborationEvidenceBody, type CollaborationEvidenceLocation } from '@/lib/observation/collaboration-evidence';
 import { CollaborationGraph } from './CollaborationGraph';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -46,6 +47,7 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
   const [graph, setGraph] = useState<CollaborationPage>();
   const [filter, setFilter] = useState('');
   const [selection, setSelection] = useState<Selection>();
+  const [evidenceRevision, clearOriginal] = useReducer((value: number) => value + 1, 0);
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(true);
   const request = useRef<AbortController | null>(null);
@@ -61,6 +63,7 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
     setError(undefined);
     try {
       if (nativeTraceId !== undefined || collaborationId !== undefined) {
+        clearOriginal();
         const offset = typeof more === 'number' ? more : 0;
         const next = nativeTraceId
           ? await api.native(projectId, nativeTraceId, offset, active.signal)
@@ -97,7 +100,16 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
   const selectedEvent = selection?.kind === 'event' ? events.find(event => event.eventId === selection.id) : undefined;
   const selectedNode = selection?.kind === 'node' ? nodes.get(selection.id) : undefined;
   const sourceNode = selectedEvent ? nodes.get(selectedEvent.fromSessionId) : selectedNode;
-  const sourceTraceId = sourceNode?.traceId ?? (selection ? nativeTraceId : undefined);
+  const sourceTraceId = sourceNode?.traceId;
+  const anchor = selectedEvent?.fromAnchor;
+  const location: CollaborationEvidenceLocation = anchor?.spanId ? { kind: 'span', spanId: anchor.spanId }
+    : anchor?.position ? { kind: 'interaction', index: anchor.position.interactionIndex }
+    : { kind: 'execution', rootSpanId: sourceNode?.spanId };
+
+  function select(next: Selection) {
+    clearOriginal();
+    setSelection(next);
+  }
   const relatedNodes = selectedEvent
     ? [...new Set([selectedEvent.fromSessionId, selectedEvent.toSessionId])].flatMap(id => nodes.get(id) ?? [])
     : selectedNode ? [selectedNode] : [];
@@ -157,11 +169,11 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
                 <span className="text-foreground-muted">{translate('observation.collaboration-explorer.unknown-outcome')}</span></p>
               {!graph.resolutionComplete && <p role="status" className="text-sm text-warning">{translate('observation.collaboration-explorer.some-traces-or-steps-are-not-linked-yet')}</p>}
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-                <CollaborationGraph nodes={graph.nodes} events={events} selection={selection} onSelect={setSelection} />
+                <CollaborationGraph nodes={graph.nodes} events={events} selection={selection} onSelect={select} />
                 <aside className="max-h-[640px] min-w-0 space-y-3 overflow-auto rounded-md border border-[var(--card-border)] bg-card p-4">
                   {selection && <h2 className="font-medium">{translate('observation.collaboration-explorer.related-evidence')}</h2>}
                   {!selection && <p className="text-sm text-foreground-muted">{translate('observation.collaboration-explorer.select-the-node-or-relationship-event-look-at')}</p>}
-                  {selectedEvent && <EventEvidence event={selectedEvent} nativeTraceId={nodes.get(selectedEvent.fromSessionId)?.traceId ?? nativeTraceId} />}
+                  {selectedEvent && <EventEvidence event={selectedEvent} traceId={sourceTraceId} />}
                   {relatedNodes.map(node => <section key={node.sessionId} className="space-y-1 border-t border-border pt-3 text-sm">
                     <h3 className="break-words font-medium">{node.name}</h3>
                     <p className="break-all text-foreground-muted">{node.sessionId}</p>
@@ -169,9 +181,8 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
                       ? <Link className="text-primary hover:underline" href={traceHref(node.traceId, node.spanId)}>{translate('observation.collaboration-explorer.view-original-trace')}</Link>
                       : <p className="break-words text-foreground-muted">{node.message || (node.traceResolution === 'resolved' ? translate('observation.collaboration-explorer.no-trace-id-is-available') : translate('observation.collaboration-explorer.execution-details-are-not-linked-yet'))}</p>}
                   </section>)}
-                  {sourceTraceId && selection && <OriginalEvidence key={JSON.stringify([selection.kind, selection.id])}
-                    projectId={projectId} traceId={sourceTraceId} spanId={selectedEvent?.fromAnchor.spanId ?? selectedNode?.spanId}
-                    index={selectedEvent?.fromAnchor.position?.interactionIndex} />}
+                  {sourceTraceId && selection && <OriginalEvidence key={JSON.stringify([selection.kind, selection.id, sourceTraceId, evidenceRevision])}
+                    projectId={projectId} traceId={sourceTraceId} location={location} />}
                 </aside>
               </div>
               <section className="space-y-2 rounded-md border border-[var(--card-border)] bg-card p-4">
@@ -181,7 +192,7 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
                 {events.map(event => <button type="button" key={event.eventId}
                   aria-pressed={selectedEvent?.eventId === event.eventId}
                   className="block w-full rounded-md border border-border p-3 text-left hover:bg-background-secondary aria-pressed:border-primary"
-                  onClick={() => setSelection({ kind: 'event', id: event.eventId })}>
+                  onClick={() => select({ kind: 'event', id: event.eventId })}>
                   <span className="block break-all text-sm">{nativeTraceId ? nodes.get(event.fromSessionId)?.name ?? event.fromSessionId : event.fromSessionId}
                     {" → "}{nativeTraceId ? nodes.get(event.toSessionId)?.name ?? event.toSessionId : event.toSessionId} · {event.description}</span>
                   <span className="text-xs text-foreground-muted">{anchorLabels(translate)[event.fromAnchor.status] ?? event.fromAnchor.status} · {event.sources.map(source => sourceLabel(translate, source)).join(' + ')}</span>
@@ -199,7 +210,7 @@ export function CollaborationExplorer({ projectId, collaborationId, nativeTraceI
   );
 }
 
-function EventEvidence({ event, nativeTraceId }: { event: CollaborationEvent; nativeTraceId?: string }) {
+function EventEvidence({ event, traceId }: { event: CollaborationEvent; traceId?: string }) {
   const { t: translate } = useI18n();
   const { fromAnchor: anchor } = event;
   return (
@@ -208,7 +219,7 @@ function EventEvidence({ event, nativeTraceId }: { event: CollaborationEvent; na
       <p className="break-all">{event.fromSessionId} → {event.toSessionId}</p>
       <p>{translate('observation.collaboration-explorer.event-sources', { sources: event.sources.map(source => sourceLabel(translate, source)).join('、') })}</p>
       <p className="text-foreground-muted">{anchorLabels(translate)[anchor.status] ?? anchor.status}{anchor.message ? ' · ' + anchor.message : ''}</p>
-      {nativeTraceId && anchor.spanId && <Link className="text-primary hover:underline" href={traceHref(nativeTraceId, anchor.spanId)}>
+      {traceId && anchor.spanId && <Link className="text-primary hover:underline" href={traceHref(traceId, anchor.spanId)}>
         {translate('observation.collaboration-explorer.view-source-step')}
       </Link>}
       {anchor.position && <p>{translate('observation.collaboration-explorer.related-steps')}{" "}{anchor.position.interactionIndex + 1}</p>}
@@ -232,18 +243,17 @@ function EventEvidence({ event, nativeTraceId }: { event: CollaborationEvent; na
   );
 }
 
-function OriginalEvidence({ projectId, traceId, spanId, index }: {
+function OriginalEvidence({ projectId, traceId, location }: {
   projectId: string;
   traceId: string;
-  spanId?: string;
-  index?: number;
+  location: CollaborationEvidenceLocation;
 }) {
   const { t } = useI18n();
   const [body, setBody] = useState<unknown>();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
-  const isStep = spanId !== undefined || index !== undefined;
+  const isStep = location.kind !== 'execution';
   useEffect(() => () => request.current?.abort(), []);
 
   async function load() {
@@ -254,9 +264,7 @@ function OriginalEvidence({ projectId, traceId, spanId, index }: {
     try {
       const data = await evidence.session(projectId, traceId, controller.signal);
       if (controller.signal.aborted) return;
-      const original = spanId ? data.traceNodes.find(row => row.id === spanId)
-        : index !== undefined ? data.interactions[index] : data.interactions;
-      setBody(original ?? null);
+      setBody(collaborationEvidenceBody(data, location) ?? null);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure);
     } finally {

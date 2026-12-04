@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import {
   invalidTrajectoryInput, parseTrajectoryDraft, parseTrajectoryWatch, trajectoryError, trajectoryIdentifier,
@@ -98,7 +99,7 @@ function selectAgent(results: readonly TrajectoryResult[]) {
 function matchesResult(row: TrajectoryResult, query: TrajectoryResultQuery) {
   return (!query.runId || row.evaluatorRunId === query.runId)
     && (!query.taskId || row.taskId === query.taskId)
-    && (!query.executionId || row.executionId === query.executionId)
+    && (!query.executionId || (row.executionId ?? row.taskId) === query.executionId)
     && (!query.datasetId || row.datasetId === query.datasetId);
 }
 
@@ -322,9 +323,8 @@ export function createTrajectoryEvaluationSimulator(options: TrajectoryEvaluatio
         throw trajectoryError('TRAJECTORY_RESULT_NOT_FOUND', 'not-found', '未找到该轨迹评分结果。');
       }
       const time = now();
-      const status = view(record, run, time).status;
-      if (status !== 'cancelled' && status !== 'failed') {
-        throw trajectoryError('TRAJECTORY_RETRY_NOT_ALLOWED', 'conflict', '只有失败或取消的用例可以重评。');
+      if (!canRetryTrajectoryCase(run.evaluatorIds, view(record, run, time))) {
+        throw trajectoryError('TRAJECTORY_RETRY_NOT_ALLOWED', 'conflict', '只有部分评测、失败或取消的用例可以重评。');
       }
       const id = randomUUID();
       owned.results.set(caseId, { ...record, createdAt: time, cancelledAt: undefined, failure: undefined,

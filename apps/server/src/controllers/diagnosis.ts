@@ -66,12 +66,14 @@ export function createDiagnosisController(
       const context = await authorize(req, projectId, requestId);
       const requestedSession = url.searchParams.get('sessionId');
       const history = url.searchParams.get('includeHistory');
-      if (history !== null && history !== 'true' && history !== 'false') {
-        throw diagnosisError('DIAGNOSIS_INVALID_INPUT', 'invalid-input', 'Set includeHistory to true or false.');
+      const summaries = url.searchParams.get('includeSummaries');
+      if ([history, summaries].some(value => value !== null && value !== 'true' && value !== 'false')) {
+        throw diagnosisError('DIAGNOSIS_INVALID_INPUT', 'invalid-input', 'Set includeHistory and includeSummaries to true or false.');
       }
       json(res, 200, await service.getConversation(context, diagnosisIdentifier(query, 'execution ID'), {
         sessionId: requestedSession === null ? undefined : diagnosisIdentifier(requestedSession, 'session ID'),
         includeHistory: history === 'true',
+        includeSummaries: summaries === 'true',
       }));
       return true;
     }

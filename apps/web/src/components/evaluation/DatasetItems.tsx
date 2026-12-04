@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/dataset-drafts';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';

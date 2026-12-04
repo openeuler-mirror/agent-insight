@@ -1,3 +1,4 @@
+import type { ExperimentCaseFailure, ExperimentCasePageInfo, ExperimentCaseQuery } from './experiment-management-service';
 import type { CallContext } from '../foundation/common/context/call-context';
 import type { EvaluationAsset, EvaluatorResult } from './evaluation-service';
 import type { ExperimentReport, ExperimentState } from './experiment-service';
@@ -14,9 +15,9 @@ export interface TrajectoryExperimentDraft extends Omit<TrajectoryDraft, 'evalua
 }
 
 export type TrajectoryExperimentResult = TrajectoryResult & { readonly caseId: string };
-export type TrajectoryExperimentQuery = Pick<TrajectoryResultQuery, 'runId' | 'taskId' | 'limit'>;
+export type TrajectoryExperimentQuery = Pick<TrajectoryResultQuery, 'runId' | 'taskId' | 'executionId' | 'limit'>;
 
-export interface TrajectoryExperimentCases {
+export interface TrajectoryExperimentCases extends ExperimentCasePageInfo {
   readonly id: string;
   readonly name: string;
   readonly watchMode: false;
@@ -26,6 +27,7 @@ export interface TrajectoryExperimentCases {
     readonly actualOutput?: string;
     readonly traceId?: string;
     readonly state: Exclude<ExperimentState, 'draft'>;
+    readonly failure?: ExperimentCaseFailure;
   }[];
   readonly results: readonly (EvaluatorResult & {
     readonly id: string;
@@ -42,7 +44,7 @@ export interface TrajectoryExperimentService extends OwnedEvaluationStopService 
   listResults(context: CallContext, query: TrajectoryExperimentQuery): Promise<{ readonly results: readonly TrajectoryExperimentResult[] }>;
   submit(context: CallContext, input: TrajectoryExperimentDraft, key: string): Promise<{ readonly success: true; readonly experimentId: string }>;
   report(context: CallContext, id: string): Promise<ExperimentReport>;
-  readCases(context: CallContext, id: string, caseId?: string): Promise<TrajectoryExperimentCases>;
+  readCases(context: CallContext, id: string, caseId?: string, page?: ExperimentCaseQuery): Promise<TrajectoryExperimentCases>;
   cancel(context: CallContext, id: string): Promise<ExperimentReport>;
   retryCase(context: CallContext, id: string, caseId: string, key: string): Promise<{ readonly id: string; readonly state: 'queued' }>;
   deleteCase(context: CallContext, id: string, caseId: string): Promise<{ readonly deleted: true; readonly experimentDeleted: boolean }>;

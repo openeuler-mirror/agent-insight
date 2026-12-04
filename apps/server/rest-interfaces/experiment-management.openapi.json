@@ -74,14 +74,28 @@
           {
             "name": "cursor",
             "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
+            "description": "继续读取此游标之后的用例。与 page、focusCaseId 互斥。",
+            "schema": { "type": "string", "minLength": 1 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "从 1 开始的页码。超过尾页时返回尾页。",
+            "schema": { "type": "integer", "minimum": 1 }
+          },
+          {
+            "name": "focusCaseId",
+            "in": "query",
+            "description": "实验内存在该用例时，返回包含该用例的页。",
+            "schema": { "type": "string", "minLength": 1 }
           }
         ],
-        "description": "读取固定资产和历史状态；指定 caseId 时精确返回这个用例及其结果，不受列表分页限制。",
+        "description": "读取固定资产和历史状态；指定 caseId 时精确返回这个用例及其结果，不受列表分页限制。页码查询返回已定位的 casePage 和实际 caseTotal。",
         "x-native-scope": "wb-native-exp- 工作台实验支持真实结果查询、重命名、停止 Watch Mode、追加和补扫 Trace 等操作。"
       },
       "patch": {
@@ -636,7 +650,7 @@
       ],
       "post": {
         "operationId": "retryExperimentCase",
-        "x-native-scope": "普通实验结束后按原计划重试未评分项，或用原执行器版本重新执行用例。已取消的普通实验须新建运行。实验式轨迹支持重试失败或已取消的用例。工作台 A/B 使用固定的 Skill 版本和输入重新运行指定组。",
+        "x-native-scope": "普通实验结束后按原计划重试未评分项，或用原执行器版本重新执行用例。已取消的普通实验须新建运行。实验式轨迹在原批次和 Case 下按已固定的 Trace、参考用例及评估器重新评分，适用于失败、已取消或两项内置评分只完成一项的用例。工作台 A/B 使用固定的 Skill 版本和输入重新运行指定组。",
         "x-implementation-status": "implemented",
         "x-mock-scope": "EVALUATION_EXPERIMENT_TRAJECTORY_MOCK=1；仅重试实验式轨迹 Mock 的用例。",
         "summary": "按原配置重跑用例或重试失败评分",
@@ -1123,6 +1137,14 @@
           },
           "nextCursor": {
             "type": "string"
+          },
+          "caseTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "casePage": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
@@ -1172,6 +1194,10 @@
             "type": "string",
             "description": "A/B 两组共用的输入用例编号。"
           },
+          "datasetCaseId": {
+            "type": "string",
+            "description": "工作台用例在实验固定的评测集版本中的原始编号。监听及追加用例的实验用例编号可以与之不同。"
+          },
           "traceId": {
             "type": "string"
           },
@@ -1183,6 +1209,16 @@
               "id": { "type": "string", "format": "uuid" },
               "state": { "type": "string", "enum": ["queued", "running", "completed", "failed"] },
               "error": { "$ref": "./evaluation.openapi.json#/components/schemas/ApiError" }
+            }
+          },
+          "failure": {
+            "type": "object",
+            "description": "该用例已保存的失败原因。部分评分仍可用时继续从对应评估器结果读取。",
+            "required": ["code"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "errorId": { "type": "string" }
             }
           },
           "traceRevision": {

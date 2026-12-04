@@ -1,28 +1,32 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MenuSelect } from '@/components/ui/menu-select';
 import { useI18n } from '@/i18n/provider';
 import { createAgentEvaluationVersionApi, type AgentEvaluationVersion } from '@/lib/api/agent-evaluation-versions';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 
 const api = createAgentEvaluationVersionApi();
-const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm';
+const dialogClass = 'm-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto overscroll-contain rounded-lg border border-card-border bg-card p-6 text-foreground shadow-lg backdrop:bg-black/40';
+const closeClass = 'absolute top-4 right-4 rounded-sm opacity-70 outline-none hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40';
 
 export function AgentEvaluationVersions({ projectId, platform, name }: { projectId: string; platform: string; name: string }) {
-  const { t, localeTag } = useI18n();
+  const { t } = useI18n();
   const title = useId();
   const panel = useRef<HTMLDialogElement>(null);
+  const registration = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController>(undefined);
   const receipt = useRef<{ content: string; key: string }>(undefined);
   const [versions, setVersions] = useState<AgentEvaluationVersion[]>();
   const [revision, setRevision] = useState<string>();
-  const [adding, setAdding] = useState(false);
   const [pending, setPending] = useState(false);
   const [note, setNote] = useState('');
   const [externalVersion, setExternalVersion] = useState('');
-  const [error, setError] = useState<unknown>();
+  const [readError, setReadError] = useState<unknown>();
+  const [registrationError, setRegistrationError] = useState<unknown>();
   const selected = versions?.find(item => item.revision === revision);
 
   useEffect(() => () => request.current?.abort(), []);
@@ -32,21 +36,20 @@ export function AgentEvaluationVersions({ projectId, platform, name }: { project
     const active = new AbortController();
     request.current = active;
     setVersions(undefined);
-    setError(undefined);
+    setReadError(undefined);
     try {
       const result = await api.list(projectId, { platform, agentName: name }, active.signal);
       if (active.signal.aborted) return;
       setVersions(result.versions);
       setRevision(result.versions[0]?.revision);
     } catch (failure) {
-      if (!active.signal.aborted) setError(failure);
+      if (!active.signal.aborted) setReadError(failure);
     } finally {
       if (request.current === active) request.current = undefined;
     }
   }
 
   function open() {
-    setAdding(false);
     panel.current?.showModal();
     void load();
   }
@@ -57,7 +60,7 @@ export function AgentEvaluationVersions({ projectId, platform, name }: { project
     const active = new AbortController();
     request.current = active;
     setPending(true);
-    setError(undefined);
+    setRegistrationError(undefined);
     try {
       const draft = { platform, agentName: name, note: note.trim(), externalVersion: externalVersion.trim() || undefined };
       const content = JSON.stringify(draft);
@@ -68,15 +71,16 @@ export function AgentEvaluationVersions({ projectId, platform, name }: { project
       }
       const version = await api.register(projectId, draft, receipt.current.key, active.signal);
       if (active.signal.aborted) return;
-      setVersions(current => [version, ...(current ?? []).filter(item => item.revision !== version.revision)]);
+      setVersions(current => [version, ...(current ?? []).filter(item => item.revision !== version.revision)]
+        .sort((a, b) => Number(b.revision) - Number(a.revision)));
       setRevision(version.revision);
       receipt.current = undefined;
       setNote('');
       setExternalVersion('');
-      setAdding(false);
+      registration.current?.close();
     } catch (failure) {
       if (failure instanceof ApiRequestError && failure.details.code === 'AGENT_EVALUATION_VERSION_KEY_CONFLICT') receipt.current = undefined;
-      if (!active.signal.aborted) setError(failure);
+      if (!active.signal.aborted) setRegistrationError(failure);
     } finally {
       if (request.current === active) request.current = undefined;
       if (!active.signal.aborted) setPending(false);
@@ -85,51 +89,61 @@ export function AgentEvaluationVersions({ projectId, platform, name }: { project
 
   return <>
     <Button type="button" size="sm" variant="outline" onClick={open}>{t('evaluation.agentVersions.title')}</Button>
-    <dialog ref={panel} aria-labelledby={title} onClose={() => request.current?.abort()}
-      onCancel={event => { if (pending) event.preventDefault(); }}
-      className="m-auto w-11/12 max-w-lg rounded-xl border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-foreground/25">
-      <h2 id={title} className="text-base font-semibold">{adding ? t('evaluation.agentVersions.registerTitle') : name + ' · ' + t('evaluation.agentVersions.title')}</h2>
-      <p className="mb-4 mt-1 text-xs text-foreground-muted">{t('evaluation.agentVersions.description', { platform })}</p>
-      {error !== undefined && <p role="alert" className="mb-3 break-words text-sm text-error">{errorMessage(error)}</p>}
-      {adding ? <form className="space-y-3" onSubmit={register}>
-        <label className="block text-sm">{t('evaluation.agentVersions.externalVersionOptional')}
-          <Input className="mt-1" value={externalVersion} maxLength={200} disabled={pending} onChange={event => setExternalVersion(event.target.value)} />
+    <dialog ref={panel} closedby="any" aria-labelledby={title} aria-describedby={title + '-description'}
+      onClose={event => {
+        if (!event.currentTarget.open) request.current?.abort();
+      }} className={dialogClass}>
+      <div className="space-y-1.5 pr-6">
+        <h2 id={title} className="text-base font-semibold">{name} · {t('evaluation.agentVersions.title')}</h2>
+        <p id={title + '-description'} className="text-sm text-foreground-secondary">{t('evaluation.agentVersions.description', { platform })}</p>
+      </div>
+      <button type="button" className={closeClass} aria-label={t('common.close')} onClick={() => panel.current?.close()}>
+        <X className="size-4" aria-hidden />
+      </button>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {versions && selected && <MenuSelect title={t('evaluation.agentVersions.version')} value={selected.revision} change={setRevision}
+          choices={versions.map((item, index) => ({
+            value: item.revision, label: index === 0 ? t('evaluation.agentVersions.latest', { version: item.revision }) : 'v' + item.revision,
+          }))} />}
+        {versions ? <>
+          {!selected && <p className="text-xs text-foreground-muted">{t('evaluation.agentVersions.noVersions')}</p>}
+          <Button type="button" size="sm" variant="outline" onClick={() => {
+            setRegistrationError(undefined);
+            registration.current?.showModal();
+          }}>{t('evaluation.agentVersions.newVersion')}</Button>
+          {selected?.note && <span className="min-w-0 max-w-xs truncate text-xs text-foreground-muted" title={selected.note}>{selected.note}</span>}
+        </> : readError === undefined && <p role="status" className="text-xs text-foreground-muted">{t('common.loading')}</p>}
+        {readError !== undefined && <>
+          <p role="alert" className="break-words text-xs text-error">{errorMessage(readError)}</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load()}>{t('evaluation.agentVersions.reload')}</Button>
+        </>}
+      </div>
+    </dialog>
+    <dialog ref={registration} closedby={pending ? 'none' : 'any'} aria-labelledby={title + '-register'}
+      aria-describedby={title + '-register-description'} className={dialogClass}
+      onCancel={event => { if (pending) event.preventDefault(); }}>
+      <div className="space-y-1.5 pr-6">
+        <h2 id={title + '-register'} className="text-base font-semibold">{t('evaluation.agentVersions.registerTitle')}</h2>
+        <p id={title + '-register-description'} className="text-sm text-foreground-secondary">{t('evaluation.agentVersions.registerDescription')}</p>
+      </div>
+      <button type="button" className={closeClass} disabled={pending} aria-label={t('common.close')}
+        onClick={() => registration.current?.close()}><X className="size-4" aria-hidden /></button>
+      <form className="mt-4 space-y-4" onSubmit={register}>
+        <label className="grid gap-2 text-sm">{t('evaluation.agentVersions.externalVersionOptional')}
+          <Input value={externalVersion} maxLength={200} disabled={pending} onChange={event => setExternalVersion(event.target.value)} />
         </label>
-        <label className="block text-sm">{t('evaluation.agentVersions.changeNote')}
-          <textarea className={field + ' mt-1'} value={note} maxLength={2000} rows={3} required disabled={pending}
-            placeholder={t('evaluation.agentVersions.changePlaceholder')} onChange={event => setNote(event.target.value)} />
+        <label className="grid gap-2 text-sm">{t('evaluation.agentVersions.changeNote')}
+          <textarea className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={note} maxLength={2000} rows={3} required
+            disabled={pending} placeholder={t('evaluation.agentVersions.changePlaceholder')} onChange={event => setNote(event.target.value)} />
         </label>
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => {
-            setAdding(false);
-            setError(undefined);
-          }}>{t('common.cancel')}</Button>
+        {registrationError !== undefined && <p role="alert" className="break-words text-sm text-error">{errorMessage(registrationError)}</p>}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => registration.current?.close()}>{t('common.cancel')}</Button>
           <Button type="submit" size="sm" disabled={pending || !note.trim()}>
             {t(pending ? 'evaluation.agentVersions.registering' : 'evaluation.agentVersions.register')}
           </Button>
         </div>
-      </form> : <>
-        {versions ? <div className="space-y-3">
-          <label className="block text-sm">{t('evaluation.agentVersions.version')}
-            <select className={field + ' mt-1'} value={revision} onChange={event => setRevision(event.target.value)}>
-              {versions.map((item, index) => <option key={item.revision} value={item.revision}>
-                {index === 0 ? t('evaluation.agentVersions.latest', { version: item.revision }) : 'v' + item.revision}
-              </option>)}
-            </select>
-          </label>
-          {selected?.source === 'baseline' && <p className="text-xs text-foreground-muted">{t('evaluation.agentVersions.baseline')}</p>}
-          {selected?.source === 'declaration' && <dl className="space-y-2 rounded-md border border-border p-3 text-sm">
-            {selected.externalVersion && <div><dt className="text-foreground-muted">{t('evaluation.agentVersions.externalVersion')}</dt><dd>{selected.externalVersion}</dd></div>}
-            <div><dt className="text-foreground-muted">{t('evaluation.agentVersions.changeNote')}</dt><dd className="whitespace-pre-wrap break-words">{selected.note}</dd></div>
-            {selected.registeredAt && <div><dt className="text-foreground-muted">{t('evaluation.agentVersions.registeredAt')}</dt><dd>{new Date(selected.registeredAt).toLocaleString(localeTag)}</dd></div>}
-          </dl>}
-        </div> : error === undefined && <p role="status" className="text-sm text-foreground-muted">{t('common.loading')}</p>}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => panel.current?.close()}>{t('common.close')}</Button>
-          {error !== undefined && <Button type="button" size="sm" variant="outline" onClick={() => void load()}>{t('evaluation.agentVersions.reload')}</Button>}
-          {versions && <Button type="button" size="sm" onClick={() => setAdding(true)}>{t('evaluation.agentVersions.newVersion')}</Button>}
-        </div>
-      </>}
+      </form>
     </dialog>
   </>;
 }

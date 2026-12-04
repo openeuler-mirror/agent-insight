@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createAgentRuntimeApi, type BackgroundTasks } from '@/lib/api/agent-runtime';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 const api = createAgentRuntimeApi();

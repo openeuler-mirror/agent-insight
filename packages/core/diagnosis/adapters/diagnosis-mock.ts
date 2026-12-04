@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { diagnosisError } from '../diagnosis-input';
+import { diagnosisHistorySummaryLimit, summarizeDiagnosisSession } from '../application/conversation-summary';
 import type {
   DiagnosisAnalyzerRef, DiagnosisAnswer, DiagnosisConversation, DiagnosisInput, DiagnosisRun, DiagnosisSession,
   ScopedDiagnosisService,
@@ -123,11 +124,13 @@ export function createDiagnosisMock({
       const scope = scopes.get(keyOf(context));
       const registered = [...scope?.newConversations.values() ?? []].reverse();
       const conversation = selectedConversation(scope, selection?.sessionId ?? (selection?.includeHistory ? registered[0]?.session.id : undefined));
-      return structuredClone({
-        session: conversation?.session ?? null, messages: conversation?.messages ?? [],
-        ...(selection?.includeHistory && { sessions: [...registered.map(item => item.session),
-          ...(scope?.conversation ? [scope.conversation.session] : [])] }),
-      });
+      const result = { session: conversation?.session ?? null, messages: conversation?.messages ?? [] };
+      if (!selection?.includeHistory) return structuredClone(result);
+      const list = [...registered, ...(scope?.conversation ? [scope.conversation] : [])];
+      const recent = new Set(list.filter(item => item !== conversation).slice(0, diagnosisHistorySummaryLimit));
+      return structuredClone({ ...result, sessions: list.map(item =>
+        selection.includeSummaries && (item === conversation || recent.has(item))
+          ? summarizeDiagnosisSession(item.session, item.messages) : item.session) });
     },
     async ensureSession(context, id) {
       requireExecution(id);

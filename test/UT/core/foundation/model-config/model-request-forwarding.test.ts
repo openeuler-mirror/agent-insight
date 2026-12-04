@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createModelConnectionProbe } from '../../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
 import { parseOfflineModelRequest } from '../../../../../packages/core/foundation/task-model/task-model-input';
 
@@ -64,6 +66,25 @@ test('Anthropic forwarding preserves system input, provider usage and configured
   assert.equal(reply.kind, 'json');
   assert.deepEqual(captured, { text: 'Delivered.', inputTokens: 8, outputTokens: 2, totalTokens: 10 });
   assert.equal(calls, 1);
+});
+
+test('model connection probes distinguish their deadline after headers from an invalid provider reply', async () => {
+  const stalled = createModelConnectionProbe(['https://supplier.test'], async (_url, init) => new Response(
+    new ReadableStream({
+      start(controller) {
+        init?.signal?.addEventListener('abort', () => {
+          controller.error(new DOMException('Body read aborted', 'AbortError'));
+        }, { once: true });
+      },
+    }),
+  ));
+  await Promise.all([
+    assert.rejects(stalled.test({ ...config, testTimeoutMs: 20 }),
+      error => error instanceof ApplicationError && error.definition.code === 'MODEL_CONNECTION_TIMEOUT'),
+    delay(50),
+  ]);
+  const invalid = createModelConnectionProbe(['https://supplier.test'], async () => new Response(null, { status: 401 }));
+  await assert.rejects(invalid.test(config), error => error instanceof ApplicationError && error.definition.code === 'MODEL_CONNECTION_FAILED');
 });
 
 test('a model deadline survives garbage collection when the caller supplies a cancellation signal', () => {

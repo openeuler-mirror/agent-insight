@@ -1,3 +1,4 @@
+import { experimentCaseQuery } from './experiment-management';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
 import type { DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
@@ -176,7 +177,7 @@ export function createTrajectoryExperimentController(
       if (operation === 'GET eval-results') {
         const context = await authorize(req, projectId, requestId);
         json(res, 200, await service.listResults(context, {
-          runId: get('runId'), taskId: get('taskId'), limit: integerParam(query, 'limit', 1, 500),
+          runId: get('runId'), taskId: get('taskId'), executionId: get('executionId'), limit: integerParam(query, 'limit', 1, 500),
         }));
         return true;
       }
@@ -201,7 +202,7 @@ export function createTrajectoryExperimentController(
     }
 
     if (!subresource && req.method === 'GET') {
-      const management = await service.readCases(context, id, get('caseId'));
+      const management = await service.readCases(context, id, get('caseId'), experimentCaseQuery(query));
       json(res, 200, feedback ? { ...management, results: await feedback.withScoreAdjustments(context, id, management.results) } : management);
     } else if (!subresource && req.method === 'DELETE') {
       json(res, 200, await service.deleteRun(context, id));

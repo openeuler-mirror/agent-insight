@@ -16,6 +16,7 @@ export interface QualityExecution {
   readonly tool_call_count: number;
   readonly llm_call_count: number;
   readonly tool_call_error_count: number;
+  readonly securityHit?: boolean;
   readonly quality_score: number | null;
   readonly tokens: number | null;
   readonly latency: number | null;
@@ -30,14 +31,36 @@ export interface QualityDimension {
   readonly signal?: string;
 }
 
+export type QualityErrorNode = 'tool' | 'model' | 'skill' | 'planning' | 'retrieval' | 'system' | 'input' | 'other';
+
+export interface QualityProblem {
+  readonly key: string;
+  readonly desc: string;
+  readonly source: '错误' | '评测';
+  readonly frequency: number;
+  readonly severity: 'high' | 'medium' | 'low';
+  readonly attribution: string;
+  readonly exampleExecutionId?: string;
+  readonly relatedTraceCount?: number;
+  readonly node?: QualityErrorNode;
+  readonly object?: string;
+  readonly impact?: number;
+  readonly cumulativePct?: number;
+  readonly affectedDimensions?: readonly ('process' | 'cost' | 'error')[];
+}
+
 export interface QualityReport {
-  readonly composite: { readonly score: number; readonly status: QualityStatus; readonly capped: boolean };
+  readonly composite: { readonly score: number; readonly status: QualityStatus; readonly capped: boolean;
+    readonly cappedReason?: string; readonly p0?: number | null; readonly p1?: number | null; readonly p2?: number | null };
   readonly dimensions: { readonly process: QualityDimension; readonly cost: QualityDimension; readonly error: QualityDimension };
-  readonly problems: readonly { readonly key: string; readonly desc: string; readonly source: '错误' | '评测';
-    readonly frequency: number; readonly severity: 'high' | 'medium' | 'low'; readonly attribution: string }[];
-  readonly problemCounts: { readonly total: number; readonly error: number; readonly eval: number };
+  readonly problems: readonly QualityProblem[];
+  readonly errorNodeDistribution?: readonly { readonly node: QualityErrorNode; readonly count: number; readonly pct: number }[];
+  readonly problemCounts: { readonly total: number; readonly error: number; readonly eval: number; readonly errorEvents?: number };
   readonly trend: { readonly granularity: 'hour' | 'day' | 'week'; readonly buckets: readonly {
     readonly bucket_ts: string; readonly n_traces: number; readonly composite: number; readonly errorCount: number; readonly lowConfidence: boolean;
+    readonly ratios?: Readonly<Record<string, number | null>>;
+    readonly percentiles?: Readonly<Record<string, { readonly p50: number; readonly p90: number; readonly p95: number }>>;
+    readonly anomaly?: boolean;
   }[] };
   readonly meta: { readonly from: string; readonly to: string; readonly n: number; readonly empty: boolean; readonly lowSample: boolean; readonly truncated: boolean };
 }

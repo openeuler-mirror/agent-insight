@@ -1,6 +1,6 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from './observation';
+import type { ApiError } from '../errors/api-request';
 
 export interface AgentQuestion {
   header?: string;

@@ -171,7 +171,7 @@
       "post": {
         "operationId": "testProjectModelConnection",
         "summary": "测试已保存的模型或表单中的连接参数",
-        "description": "仅从认证账号的项目配置查找 configId。表单传的参数覆盖已保存值，当目标地址、供应商和协议均保持一致时，省略密钥和请求头则沿用存量。目标变化时只使用新请求提供的凭据。错误响应不含密钥、请求头值或原始上游响应。",
+        "description": "仅从认证账号的项目配置查找 configId。表单传的参数覆盖已保存值，当目标地址、供应商和协议均保持一致时，省略密钥和请求头则沿用存量。目标变化时只使用新请求提供的凭据。达到连接测试时限时，返回 MODEL_CONNECTION_TIMEOUT；其他无效上游响应使用 MODEL_CONNECTION_FAILED。错误响应不含密钥、请求头值或原始上游响应。",
         "parameters": [
           {
             "in": "path",
@@ -331,6 +331,15 @@
           "credentialConfigured": {
             "type": "boolean",
             "description": "已保存凭据。连通性由单独的连接测试提供。"
+          },
+          "apiKeyConfigured": {
+            "type": "boolean",
+            "description": "仅在当前用户的 registry 视图提供 API Key 是否已保存。"
+          },
+          "customHeaderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "仅在当前用户的 registry 视图提供自定义请求头条数。保存的请求头无法读取时省略。"
           },
           "protocol": {
             "type": "string",

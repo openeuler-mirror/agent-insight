@@ -103,7 +103,10 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     clock += 300;
     assert.equal((await call(experimentPath + '/report')).results.length, 2);
 
-    const selectedTrace = { caseId: 'trace-1', traceId: 'trace-1', revision: 'rev-1', spanId: 'span-1' };
+    const selectedTrace = {
+      caseId: 'trace-1', traceId: 'trace-1', revision: 'rev-1', spanId: 'span-1',
+      referenceOutput: 'Expected order status\nsecond line',
+    };
     const existing = await call(experimentsPath, 'POST', {
       version: session.workVersion, sessionId: session.id, preset: 'use-case', traceSource: 'existing',
       evidence: [selectedTrace], watchMode: true,
@@ -115,6 +118,11 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     const scored = await call(scorePath + '/report');
     assert.equal(scored.results[0].traceId, selectedTrace.traceId);
     assert.equal(scored.experiment.plan.evidence[0].revision, selectedTrace.revision);
+    assert.equal(scored.experiment.plan.evidence[0].referenceOutput, selectedTrace.referenceOutput);
+    await call(experimentsPath, 'POST', {
+      version: session.workVersion, sessionId: session.id, preset: 'use-case', traceSource: 'existing',
+      evidence: [{ ...selectedTrace, referenceOutput: 'not\0text' }],
+    }, 'invalid-reference', 400);
     assert.equal((await call(scorePath)).watchMode, true);
     assert.equal((await call('/evaluation/datasets/' + scored.experiment.plan.dataset.id)).caseCount, 1);
 

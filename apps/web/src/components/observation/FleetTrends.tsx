@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { createAgentOverviewApi, type FleetMetrics, type FleetTrends as TrendResponse, type FleetWindow } from '@/lib/api/agent-overview';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 

@@ -36,13 +36,15 @@ export function createCaseDiagnosisJobs(records: AgentDebugRecords, previous: Ca
   const kind = 'case-diagnosis';
   const workOnce = createNativeDebugWorker(records, [kind], reportError, async (context, job) => {
     const input = job.input as StoredCaseInput;
-    const progress = new Map<DiagnosisModuleProgress['module'], DiagnosisModuleProgress>();
-    return analyze(context, job.id, input.diagnosis, input.snapshot, async (module, stage) => {
-      progress.set(module, { module, state: stage });
+    const saved = job.result as { progress?: readonly DiagnosisModuleProgress[] } | undefined;
+    const progress = new Map(saved?.progress?.map(stage => [stage.module, stage]));
+    const report = await analyze(context, job.id, input.diagnosis, input.snapshot, async (module, stage) => {
+      progress.set(module, { module, state: stage, updatedAt: new Date().toISOString() });
       if (!await records.progress(context, job, { progress: [...progress.values()] })) {
         throw diagnosisError('CASE_DIAGNOSIS_LEASE_EXPIRED', 'conflict', 'The diagnosis is being recovered by another worker.');
       }
     });
+    return { ...report, progress: [...progress.values()] };
   });
   return {
     workOnce,
@@ -50,12 +52,12 @@ export function createCaseDiagnosisJobs(records: AgentDebugRecords, previous: Ca
     async getRun(context: WorkspaceContext, id: string): Promise<DiagnosisRun> {
       const job = await records.job(context, kind, id);
       if (!job) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', 'The diagnosis run was not found.');
-      if (job.status === 'done') return job.result as DiagnosisRun;
+      if (job.status === 'done') return { ...(job.result as DiagnosisRun), createdAt: job.createdAt };
       const { diagnosis, snapshot } = job.input as StoredCaseInput;
       const partial = job.result as { progress?: DiagnosisModuleProgress[] } | undefined;
       const progress = partial?.progress?.map(step => job.status === 'failed' && step.state === 'running'
-        ? { ...step, state: 'failed' as const } : step);
-      return { id, state: state(job.status), analyzer: diagnosis.analyzer ?? traceDiagnosticsAnalyzer,
+        ? { ...step, state: 'failed' as const, updatedAt: job.finishedAt ?? step.updatedAt } : step);
+      return { id, createdAt: job.createdAt, state: state(job.status), analyzer: diagnosis.analyzer ?? traceDiagnosticsAnalyzer,
         caseSnapshot: snapshot, evidence: diagnosis.evidence, progress, failure: job.error };
     },
     startCaseRun: previous.startCaseRun,

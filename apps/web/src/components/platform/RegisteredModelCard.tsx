@@ -20,36 +20,39 @@ import type { CSSProperties } from 'react';
 import { BadgeCheck, Check, CircleCheck, KeyRound, Loader2, Pencil, Trash2, XCircle } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
 import type { ModelSummary } from '@/lib/api/model-config';
+import { resolveCatalogProvider } from '@/lib/model-provider-catalog';
+import { ModelProviderLogo } from './ModelProviderLogo';
 
-export function RegisteredModelCard({ model, active, provider, initials, disabled, health, feedback, activate, edit, remove }: {
+export function RegisteredModelCard({ model, active, provider, initials, disabled, health, activate, edit, remove }: {
     model: ModelSummary;
     active: boolean;
     provider: string;
     initials: string;
     disabled: boolean;
-    health?: 'checking' | 'cancelled' | 'success' | 'failed';
-    feedback?: string;
+    health?: 'checking' | 'cancelled' | 'success' | 'failed' | 'timeout';
     activate(): void;
     edit(): void;
     remove(): void;
 }) {
     const { t } = useI18n();
+    const logo = resolveCatalogProvider(model.provider, model.baseUrl)?.logoSlug;
     return (
-        <article className="grid-cols-[auto_minmax(0,1fr)] lg:grid-cols-[auto_minmax(0,1fr)_auto]" style={{
+        <article className="grid-cols-[auto_minmax(0,1fr)] @min-[590px]/model-card:grid-cols-[auto_minmax(0,1fr)_auto]" style={{
             ...modelCard,
             borderColor: active ? 'var(--primary-subtle-border)' : 'var(--card-border)',
             background: active ? 'linear-gradient(180deg, var(--primary-subtle) 0%, var(--card-bg) 56px)' : 'var(--card-bg)',
         }}>
             {active && <span aria-hidden style={activeStripe} />}
-            <span aria-hidden style={providerIcon}>{initials}</span>
+            <ModelProviderLogo key={logo} slug={logo} initials={initials} size={48} radius={12} />
             <div className="min-w-0">
                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     <span style={modelName}>{model.name}</span>
                     {active && <span style={badgeDefault}><BadgeCheck size={11} aria-hidden />{t('platform.modelRegistry.currentDefault')}</span>}
-                    {health === 'success' && <span style={badgeHealthy}><span style={dotPulse} />{feedback}</span>}
-                    {health === 'checking' && <span style={badgeChecking}><Loader2 className="animate-spin" size={11} aria-hidden />{feedback}</span>}
-                    {(health === 'failed' || health === 'cancelled') && <span role={health === 'failed' ? 'alert' : 'status'}
-                        className="break-words" style={badgeFailed}><XCircle size={11} aria-hidden />{feedback}</span>}
+                    {health === 'success' && <span style={badgeHealthy}><span style={dotPulse} />{t('platform.modelRegistry.connectionHealthy')}</span>}
+                    {health === 'checking' && <span style={badgeChecking}><Loader2 className="animate-spin" size={11} aria-hidden />{t('platform.modelRegistry.connectionChecking')}</span>}
+                    {(health === 'failed' || health === 'timeout' || health === 'cancelled') && <span role={health === 'cancelled' ? 'status' : 'alert'}
+                        className="break-words" style={badgeFailed}><XCircle size={11} aria-hidden />
+                        {t(health === 'timeout' ? 'platform.modelRegistry.connectionTimedOut' : health === 'failed' ? 'platform.modelRegistry.connectionFailed' : 'platform.modelConfiguration.cancelled')}</span>}
                     {!health && !model.credentialConfigured && <span style={badgeWarn}>{t('platform.modelConfiguration.unconfigured')}</span>}
                 </div>
                 <div style={metaRow}>
@@ -66,14 +69,23 @@ export function RegisteredModelCard({ model, active, provider, initials, disable
                     </>}
                 </div>
                 <div style={apiKeyRow}><KeyRound size={12} aria-hidden style={{ color: 'var(--primary)' }} />
-                    <span className="text-xs">{t(model.credentialConfigured ? 'platform.modelConfiguration.configured' : 'platform.modelConfiguration.unconfigured')}</span>
+                    {model.apiKeyConfigured === undefined
+                        ? <span className="text-xs">{t(model.credentialConfigured ? 'platform.modelConfiguration.configured' : 'platform.modelConfiguration.unconfigured')}</span>
+                        : model.apiKeyConfigured
+                            ? <span className="text-xs font-mono"><span aria-hidden>••••••••</span>
+                                <span className="sr-only">{t('platform.modelRegistry.apiKeyConfigured')}</span></span>
+                            : <span className="text-xs font-mono text-foreground-muted">{t('platform.modelRegistry.apiKeyNotSet')}</span>}
+                    {typeof model.customHeaderCount === 'number' && model.customHeaderCount > 0 && <span className="text-xs text-foreground-muted">
+                        · {t('platform.modelRegistry.customHeaderCount', { count: model.customHeaderCount })}
+                    </span>}
                 </div>
             </div>
-            <div className="col-start-2 flex-wrap lg:col-start-auto lg:flex-nowrap lg:border-l lg:border-dashed lg:border-border lg:pl-4" style={cardActions}>
+            <div className="col-start-2 flex-wrap @min-[590px]/model-card:col-start-auto @min-[590px]/model-card:flex-nowrap
+                @min-[590px]/model-card:border-l @min-[590px]/model-card:border-dashed @min-[590px]/model-card:border-border @min-[590px]/model-card:pl-4" style={cardActions}>
                 {active ? <button type="button" style={inUseBtn} disabled><CircleCheck size={13} aria-hidden />{t('platform.modelConfiguration.current')}</button>
                     : <button type="button" style={ghostBtn} disabled={disabled} onClick={activate}><Check size={13} aria-hidden />{t('platform.modelConfiguration.setAsDefault')}</button>}
                 <button type="button" style={ghostBtn} disabled={disabled} onClick={edit}><Pencil size={13} aria-hidden />{t('common.edit')}</button>
-                <button type="button" style={dangerBtn} disabled={disabled} onClick={remove}><Trash2 size={13} aria-hidden />{t('platform.modelConfiguration.remove')}</button>
+                <button type="button" style={dangerBtn} disabled={disabled} onClick={remove}><Trash2 size={13} aria-hidden />{t('common.delete')}</button>
             </div>
         </article>
     );
@@ -99,21 +111,6 @@ const activeStripe: CSSProperties = {
     bottom: 0,
     width: 3,
     background: 'var(--primary)',
-};
-
-const providerIcon: CSSProperties = {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    background: 'var(--background-secondary)',
-    border: '1px solid var(--card-border)',
-    display: 'grid',
-    placeItems: 'center',
-    fontWeight: 600,
-    fontSize: 14,
-    color: 'var(--foreground-secondary)',
-    letterSpacing: '0.02em',
-    flexShrink: 0,
 };
 
 const modelName: CSSProperties = {

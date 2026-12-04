@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { PageHeader } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
   createCustomEvaluatorApi, evaluatorVariables,
   type CustomEvaluator, type EvaluatorSkill, type EvaluatorVersionView,

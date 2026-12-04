@@ -6,7 +6,8 @@ import { Input } from '@/components/ui/input';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import { createEvaluationClient, type DatasetSummary } from '@/lib/api/evaluation';
 import { createFaultHistoryClient } from '@/lib/api/fault-history';
-import type { TrajectoryBackend, TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryRun } from '@/lib/api/trajectory-evaluation';
+import { caseAnalysisDefaults } from '@/lib/trajectory-analysis';
+import type { TrajectoryBackend, TrajectoryDatasetRef, TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryRun } from '@/lib/api/trajectory-evaluation';
 import { InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -14,14 +15,16 @@ import type { Translate } from '@/i18n/messages';
 const datasets = createEvaluationClient();
 const evaluators = createCustomEvaluatorApi();
 const executions = createFaultHistoryClient();
+const trajectoryQuality = 'preset-agent-trace-quality';
+const taskCompletion = 'preset-agent-task-completion';
 const builtIns = (t: Translate) => [
-  { id: 'preset-agent-trace-quality', name: t('evaluation.trajectoryRunForm.agentTrajectoryQuality') },
-  { id: 'preset-agent-task-completion', name: t('evaluation.trajectoryRunForm.agentTaskCompletion') },
+  { id: trajectoryQuality, name: t('evaluation.trajectoryRunForm.agentTrajectoryQuality') },
+  { id: taskCompletion, name: t('evaluation.trajectoryRunForm.agentTaskCompletion') },
 ];
 type Pair = { caseId: string; identifier: string; key: 'taskId' | 'executionId' };
 const emptyPair: Pair = { caseId: '', identifier: '', key: 'taskId' };
 
-function reference(dataset: DatasetSummary) {
+function reference(dataset: TrajectoryDatasetRef) {
   return { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
 }
 
@@ -30,7 +33,7 @@ function parseTaskIds(value: string) {
 }
 
 export function TrajectoryRunForm({
-  projectId, backend, skill, version, activeRun, repeatTaskId, busy, submit,
+  projectId, backend, skill, version, activeRun, repeatTaskId, busy, submit, configuredEvaluators, referenceDatasets,
 }: {
   projectId: string;
   backend: TrajectoryBackend;
@@ -39,15 +42,20 @@ export function TrajectoryRunForm({
   activeRun?: TrajectoryRun;
   repeatTaskId?: string;
   busy: boolean;
+  configuredEvaluators?: string[];
+  referenceDatasets?: readonly TrajectoryDatasetRef[];
   submit: (draft: TrajectoryDraft, appendRunId?: string) => void;
 }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<TrajectoryInput['mode']>('traces');
-  const [append, setAppend] = useState(false);
+  const scoped = backend === 'experiment' && !!skill;
+  const [appendRequested, setAppend] = useState(false);
+  const append = scoped ? !!activeRun : appendRequested;
   const [taskIds, setTaskIds] = useState(repeatTaskId ?? '');
   const [datasetId, setDatasetId] = useState('');
   const [selectedDatasets, setSelectedDatasets] = useState<DatasetSummary[]>([]);
-  const [evaluationIds, setEvaluationIds] = useState<string[]>([builtIns(t)[0].id]);
+  const [formEvaluators, setFormEvaluators] = useState<string[]>(scoped ? [...caseAnalysisDefaults] : [trajectoryQuality]);
+  const evaluationIds = configuredEvaluators ?? formEvaluators;
   const [datasetCursor, setDatasetCursor] = useState<string>();
   const [traceCursor, setTraceCursor] = useState<string>();
   const [loadingTraces, setLoadingTraces] = useState(false);
@@ -56,8 +64,8 @@ export function TrajectoryRunForm({
   const readDatasetPage = useCallback((signal: AbortSignal) => datasets.list(projectId, datasetCursor, signal), [projectId, datasetCursor]);
   const readEvaluators = useCallback((signal: AbortSignal) => evaluators.list(projectId, signal), [projectId]);
   const readExecutions = useCallback((signal: AbortSignal) => executions.list(projectId, traceCursor, signal), [projectId, traceCursor]);
-  const datasetPage = useInsightRead(readDatasetPage, mode !== 'empty');
-  const custom = useInsightRead(readEvaluators, !append);
+  const datasetPage = useInsightRead(readDatasetPage, mode !== 'empty' && (!scoped || mode === 'pairs'));
+  const custom = useInsightRead(readEvaluators, !scoped && !append);
   const tracePage = useInsightRead(readExecutions, loadingTraces);
   const dataset = datasetPage?.data?.items.find(item => item.id === datasetId);
   const readCases = useCallback((signal: AbortSignal) =>
@@ -95,7 +103,8 @@ export function TrajectoryRunForm({
         setError(t('evaluation.trajectoryRunForm.enterAtLeastOneArchivedExecution') + ' · WEB_TRAJECTORY_TASK_REQUIRED');
         return;
       }
-      input = { mode, taskIds: ids, ...(selectedDatasets.length ? { referenceDatasets: selectedDatasets.map(reference) } : {}) };
+      const references = referenceDatasets ?? selectedDatasets;
+      input = { mode, taskIds: ids, ...(references.length ? { referenceDatasets: references.map(reference) } : {}) };
     } else {
       if (!dataset || !cases?.data || cases.data.digest !== dataset.digest || cases.data.revision !== dataset.revision) {
         setError(t('evaluation.trajectoryRunForm.selectAndLoadTheSameDataset') + ' · WEB_TRAJECTORY_DATASET_REQUIRED');
@@ -120,7 +129,7 @@ export function TrajectoryRunForm({
   return <form className="space-y-4 rounded-md border border-border p-4" onSubmit={handleSubmit}>
     <h2 className="font-semibold">{t('evaluation.trajectoryRunForm.createOrAppendEvaluation')}</h2>
     <fieldset disabled={busy} className="space-y-4">
-      {!!activeRun && <label className="flex items-center gap-2 text-sm">
+      {!scoped && !!activeRun && <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={append} onChange={event => {
           const selected = event.target.checked;
           setAppend(selected);
@@ -138,7 +147,7 @@ export function TrajectoryRunForm({
           }}>
             <option value="traces">{t('evaluation.trajectoryRunForm.evaluateCompletedTasks')}</option>
             <option value="pairs">{t('evaluation.trajectoryRunForm.pairTracesWithDatasetCases')}</option>
-            {!chosenRun && <option value="empty">{t('evaluation.trajectoryRunForm.createBatchOnly')}</option>}
+            {!scoped && !chosenRun && <option value="empty">{t('evaluation.trajectoryRunForm.createBatchOnly')}</option>}
           </select>
         </label>
         {mode === 'traces' && <label className="grid gap-1">{t('evaluation.trajectoryRunForm.taskIdsOnePerLine')}
@@ -183,7 +192,7 @@ export function TrajectoryRunForm({
         </label>}
       </div>
 
-      {mode !== 'empty' && <div className="space-y-2">
+      {mode !== 'empty' && (!scoped || mode === 'pairs') && <div className="space-y-2">
         <InsightReadState state={datasetPage} loading={t('evaluation.trajectoryRunForm.loadingDatasets')} />
         {mode === 'traces' && datasetPage?.data && <>
           <p className="text-sm font-medium">{t('evaluation.trajectoryRunForm.referenceDatasetsOptional')}</p>
@@ -234,14 +243,14 @@ export function TrajectoryRunForm({
         </div>
       </div>}
 
-      {chosenRun ? <p className="break-words text-sm text-foreground-muted">{t('evaluation.trajectoryRunForm.reuseBatchEvaluators', { value1: chosenRun.evaluatorIds.join(t('evaluation.shared.listSeparator')) })}</p> :
-        <fieldset className="space-y-2 rounded-md border border-border p-3">
+      {chosenRun ? <p className="break-words text-sm text-foreground-muted">{t('evaluation.trajectoryRunForm.reuseBatchEvaluators', { value1: chosenRun.evaluatorIds.map(id => available.find(item => item.id === id)?.name ?? id).join(t('evaluation.shared.listSeparator')) })}</p> : !scoped && <fieldset className="space-y-2 rounded-md border border-border p-3">
           <legend className="px-1 text-sm font-medium">{t('evaluation.trajectoryRunForm.evaluators')}</legend>
           <InsightReadState state={custom} loading={t('evaluation.trajectoryRunForm.loadingCustomEvaluators')} />
           {available.map(item => <label key={item.id} className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={evaluationIds.includes(item.id)} onChange={event => {
               const checked = event.target.checked;
-              setEvaluationIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
+              const ids = checked ? [...evaluationIds, item.id] : evaluationIds.filter(id => id !== item.id);
+              setFormEvaluators(ids);
             }} />{item.name}
           </label>)}
         </fieldset>}

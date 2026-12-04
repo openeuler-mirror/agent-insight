@@ -1,8 +1,61 @@
 import type { DatasetDraft, DatasetVersion } from './api/evaluation';
+import type { FaultMode } from './api/benchmark';
 import { createUiError } from '../i18n/client-message';
 
 export type DatasetCase = DatasetVersion['cases'][number];
 export type DatasetField = DatasetVersion['fields'][number];
+
+interface ConversationPreviewTurn {
+  id: string;
+  input: string;
+  expectedOutput: string;
+  expectation: Record<string, unknown>;
+}
+
+export function readConversationPreview(value: unknown): ConversationPreviewTurn[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > 20) return;
+  const turns: ConversationPreviewTurn[] = [];
+  const ids = new Set<string>();
+  for (const [index, entry] of value.entries()) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+    const { id = 'turn-' + (index + 1), input, expectedOutput = '', expectation = {} } = entry as Record<string, unknown>;
+    if (typeof id !== 'string' || !id.trim() || ids.has(id) || typeof input !== 'string' || !input.trim() ||
+      typeof expectedOutput !== 'string' || !expectation || typeof expectation !== 'object' || Array.isArray(expectation)) return;
+    ids.add(id);
+    turns.push({ id, input, expectedOutput, expectation: expectation as Record<string, unknown> });
+  }
+  return turns;
+}
+
+export function truncateCasePreview(input: string, max: number): string {
+  const text = input.replace(/\s+/g, ' ').trim();
+  if (!text) return '—';
+  return text.length > max ? text.slice(0, max) + '…' : text;
+}
+
+export function reliabilityCaseFaultLabel(
+  values: Record<string, unknown> | undefined, faultModes: readonly FaultMode[] | undefined, locale: string,
+): string {
+  const text = (key: string) => {
+    const value = values?.[key];
+    return typeof value === 'string' ? value.trim() : '';
+  };
+  const faultId = text('fault_injection_type');
+  const fault = faultModes?.find(item => item.id === faultId);
+  const submodeId = text('submode');
+  const faultName = locale === 'en' ? fault?.nameEn || fault?.name : fault?.name;
+  return [
+    text('fault_label') || faultName || faultId,
+    text('submode_label') || fault?.submodes.find(item => item.id === submodeId)?.name || submodeId,
+    text('injection_method_label') || fault?.injectionMethodLabel,
+  ].filter(Boolean).join(' · ');
+}
+
+export function evaluatorCatalogFieldKeyFromLabel(label: string): 'available_tools' | 'available_skills' | undefined {
+  const normalized = label.trim().toLowerCase().replace(/[\s_-]/gu, '');
+  if (['availabletools', '可用tool', '可用工具'].includes(normalized)) return 'available_tools';
+  if (['availableskills', '可用skill', '可用技能'].includes(normalized)) return 'available_skills';
+}
 
 const inputKeys = ['input', 'question', 'prompt', '用户输入', '输入', 'query'];
 const outputKeys = ['expected_output', 'expectedOutput', 'reference_output', 'output', 'answer', 'expected', '参考答案', '预期输出'];

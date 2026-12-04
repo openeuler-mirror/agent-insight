@@ -1,5 +1,5 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export async function requestResponse(
   transport: typeof fetch, path: string, signal?: AbortSignal, init?: RequestInit,

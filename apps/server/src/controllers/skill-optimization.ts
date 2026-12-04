@@ -272,7 +272,7 @@ export function createSkillOptimizationController(service: SkillCatalogService |
       return [200, await service.listLogs(context, skillName(query.get('skill')),
         query.has('version') ? positive(query.get('version'), 'version') : undefined, {
           cursor: optionalText(query.get('cursor'), 'cursor', 512),
-          limit: query.has('limit') ? positive(query.get('limit'), 'limit', 50) : 50,
+          limit: query.has('limit') ? positive(query.get('limit'), 'limit', 200) : 50,
         })];
     } },
     { method: 'POST', path: exact('/skills/upload'), async handle(context, _, req) {
@@ -524,19 +524,32 @@ export function createSkillOptimizationController(service: SkillCatalogService |
       if (route.method !== req.method || route.accepts && !route.accepts(url.searchParams)) continue;
       const parts = route.path.exec(path);
       if (!parts) continue;
-      const context = await authorize(req, projectId, requestId);
-      const [status, body, mediaType] = await route.handle(context, parts.slice(1).map(decode), req, url.searchParams);
-      if (status === 204) {
-        res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
-      } else if (mediaType === 'text/event-stream') {
-        await streamReply(res, body as { text: string; draft: SkillDraft } | GeneratorChat, error =>
-          reportError?.(error, context) ?? { code: 'OPTIMIZATION_GENERATION_FAILED', error_id: randomUUID(),
-            request_id: context.requestId, message: 'The Skill generation request did not complete.', retryable: false });
-      } else if (mediaType) {
-        res.writeHead(status, { 'Content-Type': mediaType, 'Content-Disposition': mediaType === 'application/zip' ? 'attachment; filename="skill.zip"' : 'attachment', 'Cache-Control': 'no-store' });
-        res.end(body as Uint8Array);
-      } else {
-        json(res, status, body);
+      const caller = await authorize(req, projectId, requestId);
+      const cancellation = path === '/skill-opt/chat' ? new AbortController() : undefined;
+      if (cancellation && res.destroyed) return true;
+      const onClose = () => { if (!res.writableEnded) cancellation?.abort(); };
+      if (cancellation) res.once('close', onClose);
+      const context = cancellation ? { ...caller, signal: caller.signal
+        ? AbortSignal.any([caller.signal, cancellation.signal]) : cancellation.signal } : caller;
+      try {
+        const [status, body, mediaType] = await route.handle(context, parts.slice(1).map(decode), req, url.searchParams);
+        if (cancellation?.signal.aborted) return true;
+        if (status === 204) {
+          res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
+        } else if (mediaType === 'text/event-stream') {
+          await streamReply(res, body as { text: string; draft: SkillDraft } | GeneratorChat, error =>
+            reportError?.(error, context) ?? { code: 'OPTIMIZATION_GENERATION_FAILED', error_id: randomUUID(),
+              request_id: context.requestId, message: 'The Skill generation request did not complete.', retryable: false });
+        } else if (mediaType) {
+          res.writeHead(status, { 'Content-Type': mediaType, 'Content-Disposition': mediaType === 'application/zip' ? 'attachment; filename="skill.zip"' : 'attachment', 'Cache-Control': 'no-store' });
+          res.end(body as Uint8Array);
+        } else {
+          json(res, status, body);
+        }
+      } catch (error) {
+        if (!cancellation?.signal.aborted) throw error;
+      } finally {
+        if (cancellation) res.off('close', onClose);
       }
       return true;
     }

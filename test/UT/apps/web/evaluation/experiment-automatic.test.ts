@@ -28,3 +28,18 @@ test('comparison metrics count complete pairs and retain valid zero scores', () 
   assert.deepEqual(report.scores, { a: 0, b: 75 });
   assert.deepEqual(report.byCase.get('b'), 75);
 });
+
+test('comparison metrics combine percentage scores with explicitly scaled and reviewed results', () => {
+  const report = experiment.comparisonScores([
+    { id: 'pair', input: 'question', status: 'paired', caseA: 'a', caseB: 'b' },
+  ], [
+    { caseId: 'a', evaluator: { key: 'trajectory', version: '1' }, status: 'scored', score: 0.72, minimum: 0, maximum: 1 },
+    { caseId: 'a', evaluator: { key: 'result', version: '1' }, status: 'scored', score: 6, minimum: 2, maximum: 10, humanScore: 80 },
+    { caseId: 'a', evaluator: { key: 'missing', version: '1' }, status: 'unscored', reason: 'no output' },
+    { caseId: 'b', evaluator: { key: 'result', version: '1' }, status: 'scored', score: 6, minimum: 2, maximum: 10 },
+    { caseId: 'b', evaluator: { key: 'another', version: '1' }, status: 'scored', score: 0.99, minimum: 0, maximum: 1, humanScore: 0 },
+  ]);
+  assert.equal(report.byCase.get('a'), 76);
+  assert.equal(report.byCase.get('b'), 25);
+  assert.deepEqual(report.scores, { a: 76, b: 25 });
+});

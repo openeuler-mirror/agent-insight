@@ -1,13 +1,29 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from './observation';
+import type { ApiError } from '../errors/api-request';
 
 export type DebugStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 export type Severity = 'low' | 'medium' | 'high';
 interface DebugRun { id: string; status: DebugStatus; ranAt?: string; error?: ApiError }
-interface DebugProgress {
+export interface DebugProgressRef {
+  traceStepIndex: number;
+  spanId: string;
+}
+
+export interface DebugProgressEvent {
+  seq: number;
+  at: string;
+  title: string;
+  summary: string;
+  state: string;
+  module?: string;
+  kind?: string;
+  refs?: DebugProgressRef[];
+}
+
+export interface DebugProgress {
   runId: string;
-  events: { seq: number; at: string; title: string; summary: string; state: string; module?: string }[];
+  events: DebugProgressEvent[];
 }
 interface DebugSupplementalEvidence {
   summary: string;

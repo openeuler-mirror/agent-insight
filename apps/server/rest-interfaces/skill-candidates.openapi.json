@@ -387,6 +387,14 @@
           "summary": {
             "type": "string"
           },
+          "verification": {
+            "$ref": "./skill-optimization-session.openapi.json#/components/schemas/DraftVerification"
+          },
+          "sourceDiagnosisId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "生成此候选的诊断报告 ID。仅诊断来源的候选返回。"
+          },
           "sourceExperimentId": {
             "type": "string",
             "nullable": true
@@ -394,6 +402,10 @@
           "retestExperimentId": {
             "type": "string",
             "nullable": true
+          },
+          "retest": {
+            "description": "该候选最近一次已完成的复测结果。通过外部验证发布后仍可读取。",
+            "allOf": [{ "$ref": "#/components/schemas/RetestOutcome" }]
           },
           "publishedVersion": {
             "type": "integer",

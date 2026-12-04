@@ -609,7 +609,7 @@
         "operationId": "listTrajectoryExperimentResults",
         "x-implementation-status": "implemented",
         "summary": "读取实验轨迹结果",
-        "description": "至少提供 runId 或 taskId。按用例聚合多个评估器的结果，生效分使用人工改分优先。只传 taskId 时读最近一条结果。各评估器的明细通过实验用例详情查看。",
+        "description": "可按 runId、taskId 或 executionId 筛选。按用例聚合多个评估器的结果，生效分使用人工改分优先。定位某次执行时可以传 executionId 和 limit=1。各评估器的明细通过实验用例详情查看。",
         "x-legacy-operation": "GET /api/experiments/eval-results",
         "parameters": [
           {
@@ -625,6 +625,15 @@
             "name": "taskId",
             "in": "query",
             "description": "已归档的 Agent 执行任务 ID。",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "executionId",
+            "in": "query",
+            "description": "已归档的主执行或子执行 ID。旧记录仅以同一个执行编号作为任务 ID 时也可匹配。",
             "schema": {
               "type": "string",
               "minLength": 1

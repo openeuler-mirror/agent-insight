@@ -89,7 +89,7 @@ const updateJobProgress = statement<'write', Key & { token: string; progress: un
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
   s => [...keyed(s), s.token, JSON.stringify(s.progress)]);
 const settleJob = statement<'write', Key & { token: string; status: Status; result?: unknown; error?: ApiError }, never>('write', 'native-debug.settle',
-  "UPDATE diagnosis_native_jobs SET status=$7,result_json=COALESCE($8, CASE WHEN kind='case-diagnosis' THEN result_json END)," +
+  "UPDATE diagnosis_native_jobs SET status=$7,result_json=COALESCE($8, CASE WHEN kind IN ('case-diagnosis','debug') THEN result_json END)," +
   'error_json=$9,finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE ' +
   owned + " AND job_id=$5 AND status='running' AND lease_token=$6 AND lease_until>clock_timestamp()",
   s => [...keyed(s), s.token, s.status, s.result === undefined ? null : JSON.stringify(s.result), s.error ? JSON.stringify(s.error) : null]);

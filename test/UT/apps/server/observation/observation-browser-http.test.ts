@@ -70,6 +70,13 @@ test('routes filter, paginate, edit and remove sample records; fleet reads refle
     assert.equal((await request('/observation-data?view=experiment&traceId=' + traceId)).items[0].traceRevision, 'latest');
     assert.equal((await request('/observation-data?timeFrom=2027-01-01T00:00:00Z')).items.length, 0);
 
+    const facet = '/observation-data?facet=values&column=';
+    assert.deepEqual(await request(facet + 'skill&scope=all&limit=1'), { values: [{ value: 'sample-review', count: 3 }] });
+    assert.deepEqual(await request(facet + 'subagentType&scope=all'), { values: [{ value: 'worker', count: 1 }] });
+    assert.deepEqual(await request(facet + 'model&scope=all'), { values: [{ value: 'mock-observation-model', count: 2 }] });
+    assert.deepEqual(await request(facet + 'subagentType&scope=main'), { values: [] });
+    assert.equal((await request(facet + 'user', 400)).code, 'OBSERVATION_FILTER_INVALID');
+
     await request('/data', 200, 'PATCH', { executionId: badRun.executionId, label: 'Needs review' });
     assert.equal((await request('/observation-data?executionId=' + badRun.executionId)).items[0].label, 'Needs review');
     assert.equal((await request('/data', 200, 'DELETE', { executionId: badRun.executionId })).count, 1);

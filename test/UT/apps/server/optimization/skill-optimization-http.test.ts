@@ -13,6 +13,7 @@ import { createWorkbenchWorkspace } from '../../../../../packages/core/optimizat
 import { createSkillGeneratorMock } from '../../../../../packages/core/optimization/adapters/skill-generator-mock';
 import { missing } from '../../../../../packages/core/optimization/skill-workspace-input';
 import { createSkillOptimizationMock } from '../../../../../packages/core/optimization/adapters/skill-optimization-mock';
+import { createSkillOptimizationSessions, type StoredOptimizationSession } from '../../../../../packages/core/optimization/application/skill-optimization-sessions';
 
 test('the skill library supports upload, versioning, file reads, Flow and archive download', async t => {
   const call = await harness(t);
@@ -82,6 +83,83 @@ test('executing a confirmed optimization plan does not require additional feedba
   assert.equal(saved.iteration.draftNumber, 1);
 });
 
+test('disconnecting an optimization request aborts its work and keeps the session reusable', async t => {
+  const entered = Promise.withResolvers<AbortSignal | undefined>();
+  const stopped = Promise.withResolvers<void>();
+  let hold = true;
+  const call = await harness(t, { async beforeOptimizationChat(signal) {
+    if (!hold) return;
+    entered.resolve(signal);
+    if (signal && !signal.aborted) await once(signal, 'abort', { signal: AbortSignal.timeout(2000) });
+    stopped.resolve();
+    signal?.throwIfAborted();
+  } });
+  const skillName = 'optimization-mock-example';
+  const { session } = await call('/skill-opt/sessions', 'POST', { skillName, baseVersion: 1 }, 201);
+  const input = { threadId: session.id, skillName, baseVersion: 1, userFeedback: 'Handle missing identifiers.' };
+  const disconnect = new AbortController();
+  t.after(() => disconnect.abort());
+  const request = assert.rejects(call('/skill-opt/chat', 'POST', input, 200, 'owner', { signal: disconnect.signal }), { name: 'AbortError' });
+  const workerSignal = await entered.promise;
+  disconnect.abort();
+  await request;
+  try {
+    assert.ok(workerSignal, 'optimization receives the connection cancellation signal');
+    await stopped.promise;
+    assert.equal(workerSignal.aborted, true);
+  } finally {
+    hold = false;
+  }
+  const path = '/skill-opt/sessions/' + session.id;
+  const after = (await call(path)).session;
+  assert.deepEqual(after.messages, []);
+  assert.deepEqual(after.iterations, []);
+  assert.match(await call('/skill-opt/chat', 'POST', input), /"mode":"done"/);
+  assert.equal((await call(path)).session.messages.length, 2);
+});
+
+test('an optimization model that completes after cancellation cannot append a late reply', async () => {
+  const catalog = createSkillOptimizationMock({});
+  let saved: StoredOptimizationSession;
+  let updates = 0;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const skillName = 'optimization-mock-example';
+  const service = createSkillOptimizationSessions({
+    projectId: 'example',
+    catalog,
+    records: {
+      async list() { return []; },
+      async insert(_, value) { saved = value; },
+      async read() { return saved; },
+      async update(_, __, change) {
+        updates++;
+        return change(saved, async () => { throw new Error('Unexpected publication'); });
+      },
+      async remove() { throw new Error('Unexpected removal'); },
+    },
+    inspect: () => ({ issues: [], redacted: new Map(), highIssueCount: 0 }),
+    resolution: () => { throw new Error('Unexpected resolution'); },
+    async complete() {
+      entered.resolve();
+      await release.promise;
+      return { text: JSON.stringify({ summary: 'Clearer output.', files: { 'SKILL.md': '# Revised\n\nReturn the order identifier.' } }) };
+    },
+  });
+  const context = { projectId: 'example', workspaceId: 'example', principalId: 'owner', requestId: 'test' };
+  const session = await service.openSession(context, skillName, 1);
+  const disconnect = new AbortController();
+  const settled = assert.rejects(service.chat({ ...context, signal: disconnect.signal }, {
+    threadId: session.id, skillName, baseVersion: 1, userFeedback: 'Describe the output.',
+  }), { name: 'AbortError' });
+  await entered.promise;
+  disconnect.abort();
+  release.resolve();
+  await settled;
+  assert.equal(updates, 0);
+  assert.deepEqual((await service.getSession(context, session.id)).messages, []);
+});
+
 test('a workbench static repair publishes a catalog version without activating it', async t => {
   const call = await harness(t, { immediateWorkbench: true });
   const name = workbenchMockSkillName;
@@ -133,7 +211,10 @@ test('a workbench static repair publishes a catalog version without activating i
   await call(path, 'POST', confirmation, 404, 'other');
 });
 
-async function harness(t: Parameters<Parameters<typeof test>[1]>[0], { immediateWorkbench = false } = {}) {
+async function harness(t: Parameters<Parameters<typeof test>[1]>[0], { immediateWorkbench = false, beforeOptimizationChat }: {
+  immediateWorkbench?: boolean;
+  beforeOptimizationChat?: (signal?: AbortSignal) => Promise<void>;
+} = {}) {
   const catalog = createSkillOptimizationMock({ additionalSkills: [workbenchMockSkillVersions], async readDiagnosis(context, id) {
     if (id !== 'diag-owned' || context.principalId !== 'owner') throw missing();
     return { state: 'completed', findings: [{ explanation: 'Ask for the order ID when it is unavailable.' }] };
@@ -147,7 +228,13 @@ async function harness(t: Parameters<Parameters<typeof test>[1]>[0], { immediate
   const authorize: ProjectRequest = async (req, projectId, requestId) => ({
     projectId, requestId, workspaceId: projectId, principalId: req.headers['x-test-user'] === 'other' ? 'other' : 'owner',
   });
-  const controller = createSkillOptimizationController(catalog, authorize, 512 * 1024, generator);
+  const controller = createSkillOptimizationController(beforeOptimizationChat ? {
+    ...catalog,
+    async chat(context, command) {
+      await beforeOptimizationChat(context.signal);
+      return catalog.chat(context, command);
+    },
+  } : catalog, authorize, 512 * 1024, generator);
   const workbenchService = createWorkbenchEvaluationMock({
     ...(immediateWorkbench && { delayMs: 0 }),
     readCatalogVersion: catalog.getVersion,
@@ -175,10 +262,10 @@ async function harness(t: Parameters<Parameters<typeof test>[1]>[0], { immediate
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const origin = 'http://127.0.0.1:' + address.port + '/v1/projects/example/';
-  return async (path: string, method = 'GET', body?: unknown, expected = 200, principal = 'owner', { module = 'optimization', platform = false, raw = false, key = 'test-' + path.replace(/[^a-z0-9-]/gi, '-') } = {}) => {
+  return async (path: string, method = 'GET', body?: unknown, expected = 200, principal = 'owner', { module = 'optimization', platform = false, raw = false, key = 'test-' + path.replace(/[^a-z0-9-]/gi, '-'), signal = undefined as AbortSignal | undefined } = {}) => {
     const form = body instanceof FormData;
     const res = await fetch(platform ? 'http://127.0.0.1:' + address.port + '/v1/platform' + path : origin + module + path, {
-      method, body: form ? body : body === undefined ? undefined : JSON.stringify(body),
+      method, signal, body: form ? body : body === undefined ? undefined : JSON.stringify(body),
       headers: { 'x-test-user': principal, 'Idempotency-Key': key, ...(body !== undefined && !form && { 'content-type': 'application/json' }) },
     });
     assert.equal(res.status, expected, method + ' ' + path + ' ' + (res.status === expected ? '' : await res.text()));

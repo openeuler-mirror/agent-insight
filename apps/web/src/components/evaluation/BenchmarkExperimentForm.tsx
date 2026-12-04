@@ -10,7 +10,7 @@ import { benchmarkColumnText, benchmarkPreparationReference, buildBenchmarkPlan,
 import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
 import { createEvaluationClient } from '@/lib/api/evaluation';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 

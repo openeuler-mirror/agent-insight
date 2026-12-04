@@ -1,6 +1,16 @@
 import { createUiError } from '../../i18n/client-message';
 import { createEvaluationClient } from './evaluation';
+import type { ExperimentCaseRow } from './experiment-management';
 import { requestJson } from './json-request';
+
+export async function readExperimentDatasetCase(projectId: string, asset: { id: string; revision: string; digest: string },
+  caseId: string, signal?: AbortSignal, transport?: typeof fetch) {
+  const dataset = await createEvaluationClient(transport).get(projectId, asset.id, asset.revision, signal);
+  if (!dataset || dataset.id !== asset.id || dataset.revision !== asset.revision || dataset.digest !== asset.digest) {
+    throw createUiError("web.errors.evaluationDetails.caseDatasetMismatch", "WEB_CASE_DATASET_MISMATCH");
+  }
+  return dataset.cases.find(entry => entry.id === caseId);
+}
 
 export async function readExperimentCase(
   projectId: string,
@@ -8,25 +18,23 @@ export async function readExperimentCase(
   caseId: string,
   signal?: AbortSignal,
   transport?: typeof fetch,
+  managedCase?: Promise<Pick<ExperimentCaseRow, 'id' | 'state'> | undefined>,
 ) {
   const api = createEvaluationClient(transport);
   const report = await api.getExperimentReport(projectId, experimentId, signal);
-  const { experiment, results } = report;
+  const { experiment, job, results } = report;
   const { plan } = experiment;
   const comparison = plan.mode === 'score_only' ? plan.comparisonPairs : undefined;
   const asset = comparison ? undefined : plan.dataset;
-  const dataset = asset && await api.get(projectId, asset.id, asset.revision, signal);
-  if (asset && (!dataset || dataset.id !== asset.id || dataset.revision !== asset.revision || dataset.digest !== asset.digest)) {
-    throw createUiError("web.errors.evaluationDetails.caseDatasetMismatch", "WEB_CASE_DATASET_MISMATCH");
-  }
   const selectedTrace = plan.mode === 'score_only' ? plan.evidence.find(entry => entry.caseId === caseId) : undefined;
-  const item = dataset ? dataset.cases.find(entry => entry.id === caseId)
+  const item = asset ? await readExperimentDatasetCase(projectId, asset, caseId, signal, transport)
     : selectedTrace && { id: caseId, input: comparison?.find(pair => pair.id === selectedTrace.comparisonCaseId)?.input ?? '',
       expectedOutput: selectedTrace.referenceOutput ?? '' };
-  if (!item || (plan.mode === 'score_only' && !selectedTrace)) {
+  const caseBeforeTrace = plan.mode === 'score_only' && !selectedTrace ? await managedCase : undefined;
+  if (!item || (plan.mode === 'score_only' && !selectedTrace && (caseBeforeTrace?.id !== caseId || caseBeforeTrace.state !== 'failed'))) {
     throw createUiError("web.errors.evaluationDetails.experimentCaseNotFound", "WEB_EXPERIMENT_CASE_NOT_FOUND");
   }
-  return { experiment, item, selectedTrace, results: results.filter(result => result.caseId === caseId) };
+  return { experiment, job, item, selectedTrace, results: results.filter(result => result.caseId === caseId) };
 }
 
 export async function readEvaluationVersion(

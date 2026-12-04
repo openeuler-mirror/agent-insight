@@ -11,7 +11,8 @@ import type { ObservationRasService, RasEvent, RasEventInput } from '../observat
 
 type Scope = Pick<WorkspaceContext,'projectId'|'workspaceId'>;
 type EventKey = Scope & { taskId: string; deliveryId: string };
-type Query = Scope & { taskIds: readonly string[]; limit: number };
+type ReadScope = Scope & { owner?: string };
+type Query = ReadScope & { taskIds: readonly string[]; limit: number };
 type StoredRow = { event_json: string; fingerprint: string };
 const parts = ({ projectId, workspaceId }: Scope) => [projectId, workspaceId];
 const where = 'project_id=$1 AND workspace_id=$2';
@@ -24,12 +25,13 @@ const insert = stmt<'write', EventKey & { principalId: string; row: RasEvent; fi
   input => [...parts(input),input.taskId,input.deliveryId,input.principalId,input.row.ts,input.fingerprint,JSON.stringify(input.row)]);
 const list = stmt<'read', Query, StoredRow>('read', 'observation.ras.list',
   `SELECT event_json,fingerprint FROM observation_ras_events WHERE ${where}
-    AND ($3 OR task_id=ANY($4::varchar[])) ORDER BY event_at DESC,task_id,delivery_id LIMIT $5`,
-  input => [...parts(input),!input.taskIds.length,[...input.taskIds],input.limit]);
-const recentTasks = stmt<'read', Scope & { limit: number }, { task_id: string }>('read', 'observation.ras.recent-tasks',
+    AND ($3::varchar IS NULL OR principal_id=$3) AND ($4 OR task_id=ANY($5::varchar[]))
+    ORDER BY event_at DESC,task_id,delivery_id LIMIT $6`,
+  input => [...parts(input),input.owner ?? null,!input.taskIds.length,[...input.taskIds],input.limit]);
+const recentTasks = stmt<'read', ReadScope & { limit: number }, { task_id: string }>('read', 'observation.ras.recent-tasks',
   `SELECT task_id FROM observation_ras_events WHERE ${where}
-    GROUP BY task_id ORDER BY MAX(event_at) DESC,task_id LIMIT $3`,
-  input => [...parts(input),input.limit]);
+    AND ($3::varchar IS NULL OR principal_id=$3) GROUP BY task_id ORDER BY MAX(event_at) DESC,task_id LIMIT $4`,
+  input => [...parts(input),input.owner ?? null,input.limit]);
 const remove = stmt<'write', Scope & { taskIds: readonly string[] }, never>('write', 'observation.ras.delete',
   `DELETE FROM observation_ras_events WHERE ${where} AND task_id=ANY($3::varchar[])`,
   input => [...parts(input),[...input.taskIds]]);
@@ -50,6 +52,7 @@ function grouped(items: readonly RasEvent[]) {
 export function createRasEventRecords(
   db: TransactionRunner<WorkspaceContext>,
   findExecutions: (context: WorkspaceContext, ids: readonly string[]) => Promise<ReadonlyMap<string, ObservedExecution>>,
+  readPrincipal: (context: WorkspaceContext) => string | undefined,
   now = Date.now,
 ): ObservationRasService {
   const operations = registerTransactions(db, 'workspace', 'observation.ras');
@@ -76,13 +79,13 @@ export function createRasEventRecords(
     return { written, ids };
   });
   const runListRecentTraces = operations.snapshot('list-recent-traces', async (session, context, limit: number) => {
-    const candidates = (await session.query(recentTasks, { ...context, limit: Math.min(limit, 200) })).map(row => row.task_id);
+    const candidates = (await session.query(recentTasks, { ...context, owner: readPrincipal(context), limit: Math.min(limit, 200) })).map(row => row.task_id);
     return candidates.length ? grouped(await events(session, context, candidates, 20_001)) : new Map<string,RasEventWithPayload[]>();
   });
   const runDeleteTasks = operations.transaction('delete-tasks', async (session, context, taskIds: readonly string[]) => (await session.execute(remove, { ...context, taskIds })).affectedRows);
 
   async function events(session: ReadSession, context: WorkspaceContext, taskIds: readonly string[], limit: number) {
-    return (await session.query(list, { ...context, taskIds, limit })).map(rowFrom);
+    return (await session.query(list, { ...context, owner: readPrincipal(context), taskIds, limit })).map(rowFrom);
   }
   function readEvents(context: WorkspaceContext, taskIds: readonly string[], limit: number) {
     return runReadEvents(context, taskIds, limit);

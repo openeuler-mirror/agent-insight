@@ -13,7 +13,7 @@ import { useI18n } from '@/i18n/provider';
 import { createBenchmarkClient, type PreparationReference } from '@/lib/api/benchmark';
 import { createEvaluationClient, type Experiment } from '@/lib/api/evaluation';
 import { createExperimentManagementApi } from '@/lib/api/experiment-management';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { ExperimentRenameButton } from './ExperimentRenameButton';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { useEvaluationMutation } from './useEvaluationMutation';

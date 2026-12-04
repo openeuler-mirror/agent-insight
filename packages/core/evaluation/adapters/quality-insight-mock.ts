@@ -1,5 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/trace-service';
+import { detectSecurityHit } from '../application/quality-insights/dimension-scorer';
 import { traceValues } from '../application/evaluation-requests';
 import type { QualityExecution, QualityInsightService, QualitySelection } from '../quality-insight-service';
 
@@ -8,6 +9,7 @@ const status = (score: number) => score >= 90 ? '达标' as const : score >= 60 
 const isError = (span: ObservationSpan) => span.attributes.error === true ||
   span.attributes['status.code'] === 'ERROR' || span.attributes['otel.status_code'] === 'ERROR';
 const avg = (numbers: readonly number[]) => numbers.length ? numbers.reduce((total, row) => total + row, 0) / numbers.length : 0;
+const evidenceText = (value: unknown) => typeof value === 'string' ? value : undefined;
 const positiveNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const agent = (trace: { readonly agentName?: string }) => trace.agentName || 'observed-agent';
 
@@ -36,11 +38,16 @@ function executionFor(trace: ObservationTraceDetail): QualityExecution {
   const quality_score = numberFrom(root, ['evaluation.score', 'quality.score']) ??
     (trace.status === 'success' && !errors && !trace.spans.some(isError) ? 100 : 0);
   const { input } = traceValues(trace);
+  const errorsWithEvidence = trace.spans.filter(isError).map(({ attributes }) => ({
+    failure_type: evidenceText(attributes['exception.type'] ?? attributes['error.type']),
+    description: evidenceText(attributes['exception.message'] ?? attributes['error.message']),
+  }));
+  const securityHit = detectSecurityHit({ safety: root?.attributes.safety === 0 ? 0 : undefined, failures: errorsWithEvidence });
   const duration = root?.endTimeUnixNano === undefined ? null : Number(BigInt(root.endTimeUnixNano) - BigInt(root.startTimeUnixNano)) / 1_000_000;
   return {
     id: trace.traceId, traceId: trace.traceId, timestamp: trace.startedAt,
     query: typeof input === 'string' ? input : JSON.stringify(input), tool_call_count: tools.length, llm_call_count: models.length,
-    tool_call_error_count: errors, quality_score: Math.min(100, quality_score),
+    tool_call_error_count: errors, securityHit, quality_score: Math.min(100, quality_score),
     tokens: numberFrom(root, ['gen_ai.usage.total_tokens', 'tokens']), latency: positiveNumber(duration),
     cost: numberFrom(root, ['gen_ai.usage.cost_usd', 'cost.usd']),
   };
@@ -106,8 +113,8 @@ export function createQualityInsightMock({
           error: { score: errorScore, status: status(errorScore), coverage: n ? 1 : 0, n },
         },
         problems: bad.length ? [{ key: 'TRACE_EXECUTION_ERRORS', desc: '执行存在错误或未获得满分', source: '错误',
-          frequency: bad.length, severity: 'medium', attribution: 'Trace' }] : [],
-        problemCounts: { total: bad.length, error: bad.length, eval: 0 }, trend: { granularity,
+          frequency: bad.length, severity: 'medium', attribution: 'Trace', exampleExecutionId: bad[0].id }] : [],
+        problemCounts: { total: bad.length, error: bad.length, eval: 0, errorEvents: details.reduce((count, detail) => count + detail.spans.filter(isError).length, 0) }, trend: { granularity,
           buckets: [...buckets].sort(([left], [right]) => left.localeCompare(right)).map(([key, items]) => ({
             bucket_ts: key, n_traces: items.length, composite: avg(items.flatMap(item => item.quality_score ?? [])),
             errorCount: items.filter(item => item.quality_score !== 100 || item.tool_call_error_count > 0).length,

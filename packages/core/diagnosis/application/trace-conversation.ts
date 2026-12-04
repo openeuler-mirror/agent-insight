@@ -5,6 +5,7 @@ import type { SettingDocument } from '../../foundation/settings/setting-service'
 import type { ObservationTraceDetail } from '../../observation/trace-service';
 import type { DiagnosisConversation, DiagnosisQuestion, DiagnosisSession, ScopedDiagnosisService } from '../diagnosis-service';
 import { diagnosisError } from '../diagnosis-input';
+import { diagnosisHistorySummaryLimit, summarizeDiagnosisSession } from './conversation-summary';
 
 type Turn = { fingerprint: string; token?: string; expiresAt?: number; answer?: string };
 type SessionRegistration = { readonly session: DiagnosisSession; readonly request: string };
@@ -80,13 +81,22 @@ export function createTraceConversation(options: {
       const requested = selection?.sessionId ?? (selection?.includeHistory ? state.registered?.at(-1)?.session.id : undefined);
       const selected = registration(state, requested);
       const conversation = selected ? await options.journal(id, selected.session.id).read(context) : state;
-      return {
-        session: conversation.session ?? selected?.session ?? null,
-        messages: conversation.messages,
-        ...(selection?.includeHistory && { sessions: [
-          ...(state.registered ?? []).map(item => item.session).reverse(), ...(state.session ? [state.session] : []),
-        ] }),
-      };
+      const result = { session: conversation.session ?? selected?.session ?? null, messages: conversation.messages };
+      if (!selection?.includeHistory) return result;
+      const registered = (state.registered ?? []).map(item => item.session).reverse();
+      const sessions = [...registered, ...(state.session ? [state.session] : [])];
+      if (!selection.includeSummaries) return { ...result, sessions };
+
+      const history = sessions.filter(session => session.id !== result.session?.id).slice(0, diagnosisHistorySummaryLimit);
+      const summaries = new Map<string, ReturnType<typeof summarizeDiagnosisSession>>();
+      if (result.session) summaries.set(result.session.id, summarizeDiagnosisSession(result.session, result.messages));
+      for (let offset = 0; offset < history.length; offset += 4) {
+        await Promise.all(history.slice(offset, offset + 4).map(async session => {
+          const saved = state.session?.id === session.id ? state : await options.journal(id, session.id).read(context);
+          summaries.set(session.id, summarizeDiagnosisSession(saved.session ?? session, saved.messages));
+        }));
+      }
+      return { ...result, sessions: sessions.map(session => summaries.get(session.id) ?? session) };
     },
     async ensureSession(context, id) {
       await readTrace(context, id);

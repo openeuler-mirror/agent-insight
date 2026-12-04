@@ -80,6 +80,24 @@ test('keeps tool-only turns and plain captured input while leaving unreported bo
   ]);
 });
 
+test('shows tool activity in recorded order and only uses supplied reasoning timing', () => {
+  const record = { kind: 'llm', reasoning: 'Recorded model analysis', output: 'Visible response',
+    'agent_insight.reasoning_duration_ms': 30 };
+  const model = span(firstCall, 100, record);
+  const early = span('4000000000000000', 190, { kind: 'tool', 'gen_ai.tool.name': 'read' }, firstCall);
+  const late = span('5000000000000000', 250, { kind: 'tool', 'gen_ai.tool.name': 'write' }, firstCall);
+  const observed = traceModelEvent(model, [model, early]);
+  assert.equal(observed.output?.toolsFirst, true);
+  assert.equal(observed.output?.reasoningDurationMs, 30);
+  assert.equal(traceModelEvent(model, [model, late]).output?.toolsFirst, undefined);
+  const structured = { ...model, attributes: { ...record, 'gen_ai.output.messages': [{ role: 'assistant', parts: [
+    { type: 'text', content: 'Prelude' }, { type: 'tool_call', id: 'call-one', name: 'read' },
+  ] }] } };
+  assert.equal(traceModelEvent(structured, [structured, early]).output?.toolsFirst, false);
+  const untimed = span(firstCall, 100, { kind: 'llm', reasoning: 'Reasoning recorded without its timing' });
+  assert.equal(traceModelEvent(untimed).output?.reasoningDurationMs, undefined);
+});
+
 
 test('keeps native OpenCode Skill and Task in both the tree and the model tool-call list', () => {
   const model = span(firstCall, 100, { 'gen_ai.operation.name': 'chat' });

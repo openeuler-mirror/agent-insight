@@ -98,6 +98,8 @@ test('Agent debug REST supports progress, report reuse, forced reruns, skills, w
     const diagnosis = await (await get(detailUrl)).json();
     assert.equal(diagnosis.state, 'completed');
     assert.ok(diagnosis.report.digest && diagnosis.findings.length);
+    assert.deepEqual(diagnosis.debugReport, completed.report);
+    assert.deepEqual(diagnosis.debugProgress, completed.progress);
     assert.equal((await (await send(importReport, { executionId: subject, generatedAt: completed.report.generatedAt })).json()).runId, runId);
 
     const forced = await send(debug, { force: true }, 'replace');
@@ -108,7 +110,12 @@ test('Agent debug REST supports progress, report reuse, forced reruns, skills, w
     now += 400;
     assert.equal((await remove()).status, 204);
     assert.deepEqual(await (await get(debug)).json(), { row: null, report: null });
-    assert.equal((await get(detailUrl)).status, 200);
+    const afterDelete = await get(detailUrl);
+    assert.equal(afterDelete.status, 200);
+    const frozen = await afterDelete.json();
+    assert.deepEqual(frozen.debugReport, completed.report);
+    assert.deepEqual(frozen.debugProgress, completed.progress);
+    assert.equal((await get(detailUrl, 'other-project')).status, 403);
     assert.equal((await send(debug, { force: false }, 'submit')).status, 409);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

@@ -20,6 +20,17 @@ export function newConversationTurn(input = '', expectedOutput = ''): Conversati
 function stringValue(value: unknown) { return typeof value === 'string' ? value : ''; }
 const control = 'mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm';
 
+function simplifyTurn(turn: ConversationTurn): ConversationTurn {
+  const rules = turn.expectation;
+  return {
+    ...turn,
+    expectedOutput: typeof rules?.contains === 'string' ? rules.contains : turn.expectedOutput,
+    expectation: { outputMatch: 'contains', expectedSkill: rules?.expectedSkill,
+      requiredTools: rules?.requiredTools ?? [], forbiddenTools: rules?.forbiddenTools ?? [],
+      toolOrder: [], fields: [], blocking: true },
+  };
+}
+
 export function conversationFromForm(turns: ConversationTurn[], form: FormData): ConversationTurn[] {
   return turns.map(turn => {
     const input = String(form.get(turn.id + ':input') ?? '');
@@ -28,6 +39,7 @@ export function conversationFromForm(turns: ConversationTurn[], form: FormData):
     const expectation = { ...turn.expectation };
     const match = form.get(turn.id + ':match');
     if (match === 'exact' || match === 'contains') expectation.outputMatch = match;
+    else if (match === '') delete expectation.outputMatch;
     const skill = String(form.get(turn.id + ':skill') ?? '').trim();
     if (skill) expectation.expectedSkill = skill;
     else delete expectation.expectedSkill;
@@ -60,21 +72,37 @@ export function DatasetConversationFields({ turns, onChange }: { turns: Conversa
           </div>
         </div>
         <label className="block text-xs">{t('evaluation.datasetWorkspace.input')} *
-          <textarea name={turn.id + ':input'} className={control} defaultValue={turn.input} maxLength={20000} rows={2} required />
+          <textarea name={turn.id + ':input'} className={control} value={turn.input} maxLength={20000} rows={2} required
+            onChange={event => onChange(turns.map(item => item.id === turn.id ? { ...item, input: event.target.value } : item))} />
         </label>
         <label className="block text-xs">{t('evaluation.datasetWorkspace.referenceOutput')}
-          <textarea name={turn.id + ':output'} className={control} defaultValue={turn.expectedOutput} maxLength={20000} rows={2} />
+          <textarea name={turn.id + ':output'} className={control} value={turn.expectedOutput} maxLength={20000} rows={2}
+            onChange={event => onChange(turns.map(item => item.id === turn.id ? { ...item, expectedOutput: event.target.value } : item))} />
         </label>
-        {legacy ? <details className="rounded border border-border p-2 text-xs">
-          <summary className="cursor-pointer">{t('evaluation.datasetParity.legacyRules')}</summary>
-          <pre className="m-2 whitespace-pre-wrap break-words">{JSON.stringify(expected, null, 2)}</pre>
-        </details> : <label className="block text-xs">{t('evaluation.datasetParity.outputMatch')}
-          <select className={control} name={turn.id + ':match'} defaultValue={stringValue(expected?.outputMatch)}>
-            <option value="">{t('common.none')}</option>
+        {legacy ? <div className="grid gap-2 rounded border border-border p-3 text-xs">
+          <p>{t('evaluation.datasetParity.legacyConversionHelp')}</p>
+          <details>
+            <summary className="cursor-pointer">{t('evaluation.datasetParity.legacyRules')}</summary>
+            <pre className="m-2 whitespace-pre-wrap break-words">{JSON.stringify(expected, null, 2)}</pre>
+          </details>
+          <button type="button" className="ai-btn-s w-fit"
+            onClick={() => onChange(turns.map(item => item.id === turn.id ? simplifyTurn(item) : item))}>
+            {t('evaluation.datasetParity.simplifyLegacyRules')}
+          </button>
+        </div> : <label className="block text-xs">{t('evaluation.datasetParity.outputMatch')}
+          <select className={control} name={turn.id + ':match'} value={stringValue(expected?.outputMatch)}
+            onChange={event => {
+              const match = event.target.value;
+              if (match === 'exact' || match === 'contains') {
+                onChange(turns.map(item => item.id === turn.id ? { ...item, expectation: { ...expected, outputMatch: match } } : item));
+              }
+            }}>
+            {!expected?.outputMatch && <option value="">{t('evaluation.datasetParity.historicalOutputMatch')}</option>}
             <option value="exact">{t('evaluation.datasetParity.exactMatch')}</option>
             <option value="contains">{t('evaluation.datasetParity.containsMatch')}</option>
           </select>
         </label>}
+        <p className="text-xs text-foreground-muted">{t('evaluation.datasetParity.outputMatchHelp')}</p>
         <label className="block text-xs">{t('evaluation.datasetParity.expectedSkill')}
           <Input name={turn.id + ':skill'} maxLength={200} defaultValue={stringValue(expected?.expectedSkill)} />
         </label>

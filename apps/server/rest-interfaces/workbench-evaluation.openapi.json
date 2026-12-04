@@ -661,6 +661,12 @@
           "spanId": {
             "type": "string",
             "minLength": 1
+          },
+          "referenceOutput": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Expected answer for this experiment case. The value is limited to 16 KiB in UTF-8 and preserves line breaks."
           }
         },
         "required": [

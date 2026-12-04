@@ -4,17 +4,20 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useI18n } from '@/i18n/provider';
+import { cn } from '@/lib/utils';
 import { WorkspaceNavigation } from './WorkspaceNavigation';
 
 const preference = 'sidebar_collapsed';
 
 const SidebarToggle = createContext<ReactNode>(null);
 
-export function WorkspaceTopBar({ title, actions, fallback = false }: { title?: ReactNode; actions?: ReactNode; fallback?: boolean }) {
+export function WorkspaceTopBar({ title, actions, titleClassName, fallback = false }: {
+  title?: ReactNode; actions?: ReactNode; titleClassName?: string; fallback?: boolean;
+}) {
   const toggle = useContext(SidebarToggle);
   return <header data-workspace-topbar={fallback ? 'fallback' : 'page'} className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-card px-6 py-2">
     {toggle}
-    {title && <h1 className="mr-auto text-sm font-semibold">{title}</h1>}
+    {title && <h1 className={cn('mr-auto text-sm font-semibold', titleClassName)}>{title}</h1>}
     {actions}
   </header>;
 }
@@ -30,8 +33,6 @@ export function WorkspaceShell({ children, projectId }: { children: ReactNode; p
   }, []);
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
-
-  if (pathname === '/login') return children;
 
   const desktopLabel = t(collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
   const mobileLabel = t(mobileOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar');

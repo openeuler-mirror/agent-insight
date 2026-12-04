@@ -1,6 +1,23 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createExperimentManagementApi } from '../../../../../apps/web/src/lib/api/experiment-management';
+import { appendCaseEvidence, frozenAppendCandidates } from '../../../../../apps/web/src/lib/experiment-append-cases';
+
+test('batch append uses pinned identities and keeps an explicit blank reference override', () => {
+  const cases = [{ id: 'pinned-one', input: 'Order 1', expectedOutput: 'Expected' }];
+  deepEqual(frozenAppendCandidates(cases, ' Order １ '), cases);
+  deepEqual(frozenAppendCandidates(cases, 'Order  1'), []);
+  const trace = { traceId: 'trace-a', revision: '9', rootSpanId: 'root', status: 'success' as const, spans: [{
+    traceId: 'trace-a', spanId: 'root', name: 'complete', startTimeUnixNano: '0', attributes: { input: 'Order １', output: 'complete' },
+  }] };
+  const selection = { traceId: 'trace-a', detail: trace, spanId: 'root', caseId: 'pinned-one', reference: '' };
+  deepEqual(appendCaseEvidence([selection], cases), [
+    { caseId: 'pinned-one', traceId: 'trace-a', revision: '9', spanId: 'root', referenceOutput: '' },
+  ]);
+  equal(appendCaseEvidence([selection, selection], cases), undefined);
+  equal(appendCaseEvidence([{ ...selection, caseId: 'wrong' }], cases), undefined);
+  equal(appendCaseEvidence([{ ...selection, spanId: 'missing' }], cases), undefined);
+});
 
 test('experiment mutations keep exact project, experiment, case and result scopes', async () => {
   const requests: [string, string | undefined, string | null, unknown][] = [];

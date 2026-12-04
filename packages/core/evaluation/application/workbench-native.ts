@@ -1,3 +1,4 @@
+import { selectExperimentCasePage } from './experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -13,7 +14,7 @@ import type { WorkbenchAsset, WorkbenchComparisonService, WorkbenchCreatedExperi
   WorkbenchSession, WorkbenchTask } from '../workbench-evaluation-service';
 import type { ExperimentEvidence } from './experiments';
 import { traceJobOutput } from './evaluation-jobs';
-import { workbenchError } from '../workbench-evaluation-input';
+import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../workbench-evaluation-input';
 import type { NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords } from './workbench-native-records';
 
 export const workbenchNativeIds = {
@@ -27,7 +28,6 @@ const op = (scope: string, key: string, input: unknown) => ({ key: hash([scope, 
 const caseLimit = 100;
 const triggerTarget = 'model-trigger';
 const triggerEvaluator = { key: 'preset-skill-trigger', version: '1.0.0' } as const;
-const fieldLimit = 16 * 1024;
 const pollInterval = 3_000;
 const deferred = () => new Date(Date.now() + pollInterval).toISOString();
 const workspace = (context: CallContext): WorkspaceContext => ({
@@ -494,14 +494,16 @@ export function createNativeWorkbench(options: {
       return receipt(saved ?? await records.createExperiment(ctx, await createRecord(ctx, asset, draft, operation.key), operation));
     },
     async reportExperiment(context, id) { return report(await records.getExperiment(workspace(context), id)); },
-    async experimentCases(context, id, caseId) {
+    async experimentCases(context, id, caseId, page) {
       const record = await records.getExperiment(workspace(context), id);
-      const selected = record.cases.filter(item => !caseId || item.id === caseId);
-      if (caseId && selected.length === 0) throw missing();
-      return { id, name: record.name, watchMode: Boolean(record.watch), cases: selected.map(item => ({
+      const matching = record.cases.filter(item => !caseId || item.id === caseId);
+      if (caseId && matching.length === 0) throw missing();
+      const { rows: selected, pagination } = selectExperimentCasePage(matching, caseId ? undefined : page);
+      return { id, name: record.name, watchMode: Boolean(record.watch), ...pagination, cases: selected.map(item => ({
         id: item.id, input: item.input, expectedOutput: item.expectedOutput,
         actualOutput: item.output === undefined ? undefined : text(item.output), traceId: item.selection?.traceId ?? item.runtimeTraceId,
         state: item.state === 'pending' ? 'queued' : item.state,
+        ...(record.dataset && item.templateId && { datasetCaseId: item.templateId }),
         ...(item.comparisonSide && { comparisonSide: item.comparisonSide, comparisonVersion: item.comparisonVersion,
           comparisonCaseId: item.templateId }),
       })), results: selected.flatMap(item => item.results.map(result => ({

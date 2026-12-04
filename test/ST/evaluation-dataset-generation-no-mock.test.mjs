@@ -160,6 +160,9 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     }
     const report = await response(second, quality + '/report?window=1d&agent=release-observer', 200);
     assert.equal(report.meta.n, 1);
+    const populatedBucket = report.trend.buckets.find(bucket => bucket.n_traces === 1);
+    assert.equal(populatedBucket.ratios.toolCorrect, null);
+    assert.ok(report.trend.buckets.filter(bucket => bucket.n_traces === 0).every(bucket => !bucket.percentiles.latency));
     assert.equal(report.problemCounts.eval, 2);
     assert.ok(report.problems.some(item => item.key === 'LOW_RESULT_EVALUATION'));
     assert.ok(report.dimensions.process.n > 0);
@@ -230,4 +233,85 @@ test('Trace datasets, Skill score imports and quality reporting use real storage
     assert.equal(deletion.status, 'deleted');
     assert.deepEqual(await response(first, datasets + '/deletions/' + deletion.deletionId, 200), deletion);
     await response(second, entry, 404);
+    assert.equal(executionList.records[0].securityHit, false);
+    const traceId = 'e3'.repeat(16);
+    const rootSpanId = 'e4'.repeat(8);
+    const qualityStart = Date.now() - 10_000;
+    const startedAt = new Date(qualityStart).toISOString();
+    const str = (key, stringValue) => ({ key, value: { stringValue } });
+    const span = (spanId, name, offset, duration, attributes, parentSpanId) => ({
+      traceId, spanId, parentSpanId, name, attributes,
+      ...(parentSpanId && { status: { code: 2 } }),
+      startTimeUnixNano: String(BigInt(qualityStart + offset) * 1_000_000n),
+      endTimeUnixNano: String(BigInt(qualityStart + offset + duration) * 1_000_000n),
+    });
+    const packet = { resourceSpans: [{ resource: { attributes: [str('service.name', 'opencode')] }, scopeSpans: [{ spans: [
+      span(rootSpanId, 'quality-observer', 0, 3000, [
+        str('gen_ai.operation.name', 'invoke_agent'), str('gen_ai.agent.name', 'quality-observer'), str('agent.name', 'quality-observer'),
+        str('input', 'Inspect permission evidence'), str('executionStatus', 'completed'),
+      ]),
+      span('e5'.repeat(8), 'permission check', 1000, 1000, [
+        str('gen_ai.operation.name', 'execute_tool'), str('gen_ai.tool.name', 'check-permission'),
+        str('exception.type', 'Unauthorized'), str('exception.message', 'Access request was rejected'),
+      ], rootSpanId),
+      span('e6'.repeat(8), 'permission check retry', 2000, 200, [
+        str('gen_ai.operation.name', 'execute_tool'), str('gen_ai.tool.name', 'check-permission'), str('exception.type', 'Unauthorized'),
+      ], rootSpanId),
+      span('e7'.repeat(8), 'read audit', 2300, 200, [
+        str('gen_ai.operation.name', 'execute_tool'), str('gen_ai.tool.name', 'read-audit'), str('exception.type', 'Unauthorized'),
+      ], rootSpanId),
+    ] }] }] };
+    await response(first, '/observation/otlp/v1/traces', 200, { method: 'POST', body: packet });
+    const executionQuery = {
+      agent: 'quality-observer', from: startedAt, to: new Date(qualityStart + 1).toISOString(),
+    };
+    const path = params => quality + '/executions?' + new URLSearchParams(params);
+    const evidence = await waitFor(() => response(second, path(executionQuery), 200), result => result.total === 1);
+    assert.equal(evidence.records[0].traceId, traceId);
+    assert.equal(evidence.records[0].securityHit, true);
+    assert.ok(!Object.hasOwn(evidence.records[0], 'failures'));
+    const secondTraceId = 'f3'.repeat(16);
+    const secondSpans = packet.resourceSpans[0].scopeSpans[0].spans.slice(0, 2).map(item => ({
+      ...item, traceId: secondTraceId,
+      startTimeUnixNano: String(BigInt(item.startTimeUnixNano) - 2_000_000n),
+      endTimeUnixNano: String(BigInt(item.endTimeUnixNano) - 2_000_000n),
+    }));
+    await response(first, '/observation/otlp/v1/traces', 200, { method: 'POST', body: {
+      resourceSpans: [{ resource: packet.resourceSpans[0].resource, scopeSpans: [{ spans: secondSpans }] }],
+    } });
+    const reportPath = quality + '/report?window=1d&agent=quality-observer';
+    const overview = await waitFor(() => response(second, reportPath, 200), value => value.meta.n === 2);
+    assert.equal(overview.problemCounts.errorEvents, 4);
+    const sourceBucket = overview.trend.buckets.find(bucket => bucket.n_traces === 2);
+    assert.equal(sourceBucket.ratios.toolCorrect, 0);
+    assert.deepEqual(sourceBucket.percentiles.latency, { p50: 3000, p90: 3000, p95: 3000 });
+    assert.equal(overview.problemCounts.error, 2);
+    assert.equal(overview.problems[0].exampleExecutionId, evidence.records[0].id);
+    assert.deepEqual(overview.problems.map(row => ({
+      object: row.object, node: row.node, frequency: row.frequency, relatedTraceCount: row.relatedTraceCount,
+      severity: row.severity, impact: row.impact, cumulativePct: row.cumulativePct,
+    })), [
+      { object: 'check-permission', node: 'tool', frequency: 3, relatedTraceCount: 2, severity: 'medium', impact: 6, cumulativePct: 75 },
+      { object: 'read-audit', node: 'tool', frequency: 1, relatedTraceCount: 1, severity: 'low', impact: 1, cumulativePct: 100 },
+    ]);
+    assert.deepEqual(overview.errorNodeDistribution, [{ node: 'tool', count: 4, pct: 100 }]);
+    assert.equal(overview.composite.capped, true);
+    assert.equal(overview.composite.status, '异常');
+    assert.equal(typeof overview.composite.p0, 'number');
+    assert.equal(overview.composite.p2, null);
+    assert.deepEqual(await response(first, reportPath, 200)
+      .then(result => [result.problemCounts.errorEvents, result.problems[0].exampleExecutionId]), [4, evidence.records[0].id]);
+    const diagnosticPath = '/diagnosis/executions/' + encodeURIComponent(overview.problems[0].exampleExecutionId) + '/agent-debug';
+    const submitted = await response(first, diagnosticPath, 202,
+      { method: 'POST', key: 'diagnose-top-quality-cluster', body: { force: false } });
+    const completed = await waitFor(() => response(second, diagnosticPath, 200), value => value.row?.status === 'done');
+    assert.equal(completed.row.id, submitted.row.id);
+    assert.equal(completed.report.executionId, evidence.records[0].id);
+    assert.deepEqual(completed.report.issues.map(issue => issue.spanId).sort(),
+      ['e5'.repeat(8), 'e6'.repeat(8), 'e7'.repeat(8)]);
+    assert.deepEqual(await response(first, path(executionQuery), 200), evidence);
+    assert.deepEqual(await response(first, path({
+      ...executionQuery, from: new Date(qualityStart - 1).toISOString(), to: startedAt,
+    }), 200), { records: [], total: 0 });
+
   });

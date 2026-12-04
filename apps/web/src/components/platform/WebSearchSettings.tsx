@@ -16,7 +16,8 @@
 
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useRouter } from 'next/navigation';
 import {
     Globe,
     Save,
@@ -33,10 +34,12 @@ import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { createModelConfigClient, type ModelSettings } from '@/lib/api/model-config';
-import { errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 
 const api = createModelConfigClient();
 type Provider = ModelSettings['searchProvider'];
+type Status = { type: 'info' | 'success' | 'error'; msg: string };
+const loginPath = '/login?' + new URLSearchParams({ returnTo: '/modelconfig/web-search' });
 
 export function WebSearchSettings({ projectId }: { projectId: string }) {
     const { t } = useI18n();
@@ -48,12 +51,14 @@ export function WebSearchSettings({ projectId }: { projectId: string }) {
 
 function WebSearchConfig({ projectId }: { projectId: string }) {
     const { t } = useI18n();
+    const router = useRouter();
     const [snapshot, setSnapshot] = useState<ModelSettings>();
     const [provider, setProvider] = useState<Provider>('none');
     const [apiKey, setApiKey] = useState('');
-    const [isSaving, setIsSaving] = useState(false);
-    const [saved, setSaved] = useState(false);
-    const [error, setError] = useState<unknown>();
+    const [status, setStatus] = useState<Status>();
+    const [revision, retryRead] = useState(0);
+    const write = useRef<AbortController>(undefined);
+    const isSaving = status?.type === 'info';
 
     useEffect(() => {
         const controller = new AbortController();
@@ -62,46 +67,60 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
             setSnapshot(data);
             setProvider(data.searchProvider);
         }, failure => {
-            if (!controller.signal.aborted) setError(failure);
+            if (controller.signal.aborted) return;
+            if (failure instanceof ApiRequestError && failure.status === 401) router.replace(loginPath);
+            else setStatus({ type: 'error', msg: errorMessage(failure) });
         });
         return () => controller.abort();
-    }, [projectId]);
+    }, [projectId, revision, router]);
+
+    useEffect(() => () => write.current?.abort(), []);
+
+    useEffect(() => {
+        if (status?.type !== 'success') return;
+        const timer = window.setTimeout(() => setStatus(undefined), 3000);
+        return () => window.clearTimeout(timer);
+    }, [status]);
 
     async function onSave() {
-        if (!snapshot || isSaving) return;
-        setIsSaving(true);
-        setError(undefined);
-        setSaved(false);
+        if (!snapshot || write.current) return;
+        const request = new AbortController();
+        write.current = request;
+        setStatus({ type: 'info', msg: t('platform.webSearch.saving') });
         try {
             const key = apiKey.trim();
             const next = await api.updateSettings(projectId, {
                 action: 'setSearch', provider,
                 ...(provider === 'none' ? { apiKey: null } : key ? { apiKey: key } : {}),
-            });
+            }, request.signal);
+            if (request.signal.aborted) return;
             setSnapshot(next);
             setProvider(next.searchProvider);
             setApiKey('');
-            setSaved(true);
+            setStatus({ type: 'success', msg: t('platform.modelConfiguration.savedTheseSettingsApplyToTheNextSkill') });
         } catch (failure) {
-            setError(failure);
+            if (request.signal.aborted) return;
+            if (failure instanceof ApiRequestError && failure.status === 401) router.replace(loginPath);
+            else setStatus({ type: 'error', msg: errorMessage(failure) });
         } finally {
-            setIsSaving(false);
+            write.current = undefined;
         }
     }
 
     const configured = snapshot?.searchProvider === 'tavily' && snapshot.searchCredentialConfigured;
     if (!snapshot) {
-        return <div style={pageWrap}>{error !== undefined
-            ? <StatusBar status={{ type: 'error', msg: errorMessage(error) }} />
+        return <div style={pageWrap}>{status?.type === 'error'
+            ? <><StatusBar status={status} /><button type="button" className="ai-btn-s"
+                onClick={() => { setStatus(undefined); retryRead(value => value + 1); }}>{t('platform.webSearch.reload')}</button></>
             : <p role="status">{t('platform.modelConfiguration.loadingWebSearchSettings')}</p>}
         </div>;
     }
+    const draftConfigured = provider === 'tavily' && (configured || apiKey.trim().length > 0);
 
     return (
         <div style={pageWrap}>
-            <div style={pageInner}>
-                {error !== undefined && <StatusBar status={{ type: 'error', msg: errorMessage(error) }} />}
-                {saved && <StatusBar status={{ type: 'success', msg: t('platform.modelConfiguration.savedTheseSettingsApplyToTheNextSkill') }} />}
+            <form method="post" style={pageInner} onSubmit={event => { event.preventDefault(); void onSave(); }}>
+                {status && <StatusBar status={status} />}
 
                 {/* === Page intro: description + primary CTA === */}
                 <div style={introRow}>
@@ -109,12 +128,12 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                         {t('platform.webSearch.description')}
                     </p>
                     <button
-                        onClick={onSave}
+                        type="submit"
                         disabled={isSaving}
                         style={isSaving ? primaryBtnDisabled : primaryBtn}
                     >
                         <Save size={14} strokeWidth={2.4} />
-                        {t(isSaving ? 'platform.registeredModelEditor.saving' : 'common.save')}
+                        {t(isSaving ? 'platform.webSearch.saving' : 'common.save')}
                     </button>
                 </div>
 
@@ -127,9 +146,9 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                             <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)' }}>
                                 {t('nav.webSearch')}
                             </span>
-                            <span style={configured ? badgeHealthy : badgeWarn}>
-                                {configured ? <Check size={11} strokeWidth={2.5} /> : null}
-                                {configured
+                            <span style={draftConfigured ? badgeHealthy : badgeWarn}>
+                                {draftConfigured ? <Check size={11} strokeWidth={2.5} /> : null}
+                                {draftConfigured
                                     ? (t('platform.webSearch.ready'))
                                     : (t('platform.webSearch.unconfigured'))}
                             </span>
@@ -140,13 +159,16 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                         </div>
 
                         <section style={editCard}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px 18px' }}>
+                            <div className="grid gap-x-[18px] gap-y-3.5 sm:grid-cols-2">
                                 <Field label={t('platform.webSearch.provider')} fieldId="web-search-provider">
                                     <select
                                         id="web-search-provider"
                                         value={provider}
                                         disabled={isSaving}
-                                        onChange={e => setProvider(e.target.value === 'tavily' ? 'tavily' : 'none')}
+                                        onChange={event => {
+                                            setProvider(event.target.value === 'tavily' ? 'tavily' : 'none');
+                                            setStatus(undefined);
+                                        }}
                                         style={inputStyle}
                                     >
                                         <option value="none">{t('platform.webSearch.disabled')}</option>
@@ -155,7 +177,7 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                                 </Field>
 
                                 {provider === 'tavily' ? (
-                                    <Field label={t('platform.webSearch.apiKey')} fieldId="web-search-api-key">
+                                    <Field label={t('platform.webSearch.apiKeyLabel')} fieldId="web-search-api-key">
                                         <input
                                             id="web-search-api-key"
                                             type="password"
@@ -163,7 +185,7 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                                             maxLength={16384}
                                             disabled={isSaving}
                                             value={apiKey}
-                                            onChange={e => setApiKey(e.target.value)}
+                                            onChange={event => { setApiKey(event.target.value); setStatus(undefined); }}
                                             placeholder={snapshot.searchCredentialConfigured ? t('platform.modelConfiguration.configuredLeaveBlankToKeep') : 'tvly-…'}
                                             style={{ ...inputStyle, fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}
                                         />
@@ -214,17 +236,19 @@ function WebSearchConfig({ projectId }: { projectId: string }) {
                         <DocsPanel t={t} />
                     </aside>
                 </div>
-            </div>
+            </form>
         </div>
     );
 }
 
 /* ====================== Sub-components ====================== */
 
-function StatusBar({ status }: { status: { type: 'success' | 'error'; msg: string } }) {
+function StatusBar({ status }: { status: Status }) {
     const tone = status.type === 'success'
         ? { bg: 'var(--success-subtle)', fg: 'var(--success)', border: 'var(--success-subtle-border)' }
-        : { bg: 'var(--error-subtle)', fg: 'var(--error)', border: 'var(--error-subtle-border)' };
+        : status.type === 'error'
+            ? { bg: 'var(--error-subtle)', fg: 'var(--error)', border: 'var(--error-subtle-border)' }
+            : { bg: 'var(--primary-subtle)', fg: 'var(--primary)', border: 'var(--primary-subtle-border)' };
     return (
         <div role={status.type === 'error' ? 'alert' : 'status'} style={{
             padding: '8px 12px',
@@ -261,7 +285,7 @@ function CurrentStatusPanel({
             <ul style={panelKv}>
                 <KvRow
                     label={t('platform.webSearch.provider')}
-                    value={provider === 'tavily' ? 'Tavily' : (t('platform.webSearch.disabled'))}
+                    value={provider === 'tavily' ? 'Tavily' : t('platform.webSearch.inactive')}
                     bold
                 />
                 <KvRow
@@ -275,7 +299,7 @@ function CurrentStatusPanel({
                 />
                 <KvRow
                     label={t('platform.webSearch.tools')}
-                    value="web_search · web_fetch"
+                    value="Tavily Search"
                     mono
                 />
             </ul>
@@ -294,7 +318,7 @@ function ToolReferencePanel({ t }: { t: Translate }) {
                 <li>
                     <div style={toolName}>
                         <Search size={11} strokeWidth={2.2} />
-                        <code style={inlineCode}>web_search(query, max_results?)</code>
+                        <code style={inlineCode}>Tavily Search</code>
                     </div>
                     <div style={toolDesc}>
                         {t('platform.webSearch.searchDescription')}
@@ -303,10 +327,10 @@ function ToolReferencePanel({ t }: { t: Translate }) {
                 <li>
                     <div style={toolName}>
                         <Globe size={11} strokeWidth={2.2} />
-                        <code style={inlineCode}>web_fetch(url)</code>
+                        <code style={inlineCode}>SKILL.md</code>
                     </div>
                     <div style={toolDesc}>
-                        {t('platform.webSearch.fetchDescription')}
+                        {t('platform.webSearch.generationContext')}
                     </div>
                 </li>
             </ul>
@@ -316,8 +340,9 @@ function ToolReferencePanel({ t }: { t: Translate }) {
 
 function DocsPanel({ t }: { t: Translate }) {
     const links = [
-        { label: t('platform.webSearch.tavilyHome'), href: 'https://tavily.com' },
+        { label: t('platform.webSearch.tavilyHome'), href: 'https://www.tavily.com/pricing' },
         { label: t('platform.webSearch.tavilyApiKey'), href: 'https://app.tavily.com/home' },
+        { label: t('platform.webSearch.bestPractices'), href: 'https://docs.tavily.com/documentation/best-practices/best-practices-search' },
     ];
     return (
         <section style={panelCard}>

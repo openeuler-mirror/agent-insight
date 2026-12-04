@@ -52,7 +52,7 @@ export function WorkbenchTraceSetup({ projectId, cases, ab, selectedEvidence, se
     </ul>}
     {traces && !ab && <ul className="max-h-96 space-y-2 overflow-auto">
       {evidenceCases.map(item => <SpanPicker key={item.id} item={item} projectId={projectId}
-        traces={cases ? traces : traces.filter(trace => trace.traceId === item.id)}
+        traces={cases ? traces : traces.filter(trace => trace.traceId === item.id)} initial={selectedEvidence.get(item.id)}
         onChange={value => onEvidence(item.id, value)} />)}
     </ul>}
     {!ab && <ul className="space-y-1 break-words text-xs text-foreground-muted">

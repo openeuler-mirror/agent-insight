@@ -17,10 +17,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SkillCandidateRecords } from './SkillCandidateRecords';
 import { SkillOptimizationSessions } from './SkillOptimizationSessions';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
+import { useCursorPages } from '@/lib/client/use-cursor-pages';
 import {
-  createOptimizationClient, type OptimizationPoint, type OptimizationSkill,
+  createCandidateRequestKey, createOptimizationClient, type OptimizationPoint, type OptimizationSkill,
   type SkillRevision, type SkillVersionFiles,
 } from '@/lib/api/optimization';
 
@@ -78,88 +79,62 @@ function VersionPreview({ projectId, name, version, children }: {
   </>;
 }
 
-interface SkillPage {
-  items: OptimizationSkill[];
-  nextCursor?: string;
-}
-
 export function SkillOptimizationCatalog({ projectId }: { projectId: string }) {
   const { t, localeTag } = useI18n();
-  const [result, setResult] = useState<Load<SkillPage>>();
-  const [nextPageError, setNextPageError] = useState<{ details: unknown }>();
-  const [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState('');
-  const [selectedName, setSelectedName] = useState('');
+  const [settledSearch, setSettledSearch] = useState('');
+  const [selection, setSelection] = useState<{ projectId: string; skill: OptimizationSkill }>();
   const [chosenVersions, setChosenVersions] = useState<Record<string, number>>({});
-  const nextPageRequest = useRef<AbortController | null>(null);
+  const search = query.trim();
+  const searchPending = search !== settledSearch;
 
   useEffect(() => {
-    const controller = new AbortController();
-    api.listSkills(projectId, controller.signal).then(
-      value => { if (!controller.signal.aborted) setResult({ value }); },
-      error => { if (!controller.signal.aborted) setResult({ error }); },
-    );
-    return () => {
-      controller.abort();
-      nextPageRequest.current?.abort();
-    };
-  }, [projectId]);
-
-  const page = result && 'value' in result ? result.value : undefined;
-  const search = query.trim().toLowerCase();
-  const skills = page?.items.filter(skill => [skill.name, skill.description].some(value => value.toLowerCase().includes(search))) ?? [];
-  const selected = page?.items.find(skill => skill.name === selectedName) ?? page?.items[0];
-  const selectedVersion = selected ? chosenVersions[selected.name] ?? selected.activeVersion : undefined;
+    const timer = window.setTimeout(() => setSettledSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const read = useCallback((signal: AbortSignal, cursor?: string) =>
+    api.listSkills(projectId, signal, cursor, { search: settledSearch }), [projectId, settledSearch]);
+  const { result, page, loading, pageError, loadMore } = useCursorPages(read, skill => skill.name);
+  const skills = page?.items ?? [];
+  const stored = selection?.projectId === projectId ? selection.skill : undefined;
+  const selected = stored ? skills.find(skill => skill.name === stored.name) ?? stored : skills[0];
+  const selectionKey = JSON.stringify([projectId, selected?.name]);
+  const selectedVersion = selected ? chosenVersions[selectionKey] ?? selected.activeVersion : undefined;
   const version = selected?.versions.find(item => item.version === selectedVersion);
 
-  async function loadMore() {
-    if (!page?.nextCursor || nextPageRequest.current) return;
-    const controller = new AbortController();
-    nextPageRequest.current = controller;
-    setLoadingMore(true);
-    setNextPageError(undefined);
-    try {
-      const response = await api.listSkills(projectId, controller.signal, page.nextCursor);
-      const seen = new Set(page.items.map(skill => skill.name));
-      if (!controller.signal.aborted) {
-        setResult({ value: { items: [...page.items, ...response.items.filter(skill => !seen.has(skill.name))], nextCursor: response.nextCursor } });
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) setNextPageError({ details: error });
-    } finally {
-      nextPageRequest.current = null;
-      if (!controller.signal.aborted) setLoadingMore(false);
-    }
-  }
+  useEffect(() => {
+    if (selected && selected !== stored) setSelection({ projectId, skill: selected });
+  }, [projectId, selected, stored]);
 
   return <>
     <WorkspaceTopBar title={t('nav.skillOpt')} />
     <SkillWorkspaceTabs />
     <div className="skopt-list-root">
       <div className="skopt-list-toolbar">
-        <input className="skopt-search-input" value={query} onChange={event => setQuery(event.target.value)}
+        <input className="skopt-search-input" value={query} maxLength={256} onChange={event => setQuery(event.target.value)}
           placeholder={t('skills.skillLibrary.nameOrDescription')} aria-label={t('skills.skillLibrary.nameOrDescription')} />
       </div>
 
       <div className="skopt-list-3col">
         <section className="skopt-col skopt-col-skills" aria-label={t('optimization.skillOptimization.skillList')}>
-          <h2 className="skopt-col-head">Skill ({skills.length})</h2>
+          <h2 className="skopt-col-head">Skill{!searchPending && page ? ' (' + (page.total ?? skills.length) + ')' : ''}</h2>
           <div className="skopt-col-body">
-            {!result && <p role="status" className="skopt-list-empty">{t('optimization.skillOptimization.loadingSkills')}</p>}
-            {result && 'error' in result && <RequestError error={result.error} />}
-            {page && !skills.length && <p className="skopt-list-empty">{search ? t('skills.skillLibrary.noMatchingSkills') : t('optimization.skillOptimization.thisProjectHasNoSkills')}</p>}
-            {skills.map(skill => <button type="button" key={skill.name} aria-pressed={selected?.name === skill.name}
-              className={`skopt-row ${selected?.name === skill.name ? 'active' : ''}`} onClick={() => setSelectedName(skill.name)}>
-              <span className="skopt-row-name block" title={skill.name}>{skill.name}</span>
-              <span className="skopt-row-meta">
-                {skill.category && <span className="cat">{skill.category}</span>}
-                <span className="ver">v{skill.activeVersion}</span>
-              </span>
-            </button>)}
-            {page?.nextCursor && <div className="p-3"><Button variant="outline" size="sm" disabled={loadingMore} onClick={loadMore}>
-              {loadingMore ? t('optimization.skillOptimization.loading') : t('optimization.skillOptimization.loadMore')}
-            </Button></div>}
-            {nextPageError && <RequestError error={nextPageError.details} />}
+            {searchPending || !result ? <p role="status" className="skopt-list-empty">{t('optimization.skillOptimization.loadingSkills')}</p> : <>
+              {'error' in result && <RequestError error={result.error} />}
+              {page && !skills.length && <p className="skopt-list-empty">{search ? t('skills.skillLibrary.noMatchingSkills') : t('optimization.skillOptimization.thisProjectHasNoSkills')}</p>}
+              {skills.map(skill => <button type="button" key={skill.name} aria-pressed={selected?.name === skill.name}
+                className={`skopt-row ${selected?.name === skill.name ? 'active' : ''}`} onClick={() => setSelection({ projectId, skill })}>
+                <span className="skopt-row-name block" title={skill.name}>{skill.name}</span>
+                <span className="skopt-row-meta">
+                  {skill.category && <span className="cat">{skill.category}</span>}
+                  <span className="ver">v{skill.activeVersion}</span>
+                </span>
+              </button>)}
+              {page?.nextCursor && <div className="p-3"><Button variant="outline" size="sm" disabled={loading} onClick={loadMore}>
+                {loading ? t('optimization.skillOptimization.loading') : t('optimization.skillOptimization.loadMore')}
+              </Button></div>}
+              {pageError && <RequestError error={pageError.details} />}
+            </>}
           </div>
         </section>
 
@@ -169,7 +144,7 @@ export function SkillOptimizationCatalog({ projectId }: { projectId: string }) {
             {!selected ? <p className="skopt-list-empty">{t('optimization.parity.selectSkill')}</p> :
               <div className="skopt-version-picker">
                 <select aria-label={t('common.version')} value={version?.version ?? ''} disabled={!selected.versions.length}
-                  onChange={event => setChosenVersions(current => ({ ...current, [selected.name]: Number(event.target.value) }))}>
+                  onChange={event => setChosenVersions(current => ({ ...current, [selectionKey]: Number(event.target.value) }))}>
                   {!version && <option value="">{t('optimization.skillOptimization.selectAVersion')}</option>}
                   {selected.versions.map(item => <option key={item.version} value={item.version}>v{item.version}
                     {item.version === selected.activeVersion ? ' (' + t('platform.modelConfiguration.current') + ')' : ''}
@@ -191,7 +166,7 @@ export function SkillOptimizationCatalog({ projectId }: { projectId: string }) {
           </h2>
           <div className="skopt-col-body skopt-col-body-flush">
             {selected && version ?
-              <VersionPreview key={JSON.stringify([selected.name, version.version])} projectId={projectId} name={selected.name} version={version.version} /> :
+              <VersionPreview key={JSON.stringify([projectId, selected.name, version.version])} projectId={projectId} name={selected.name} version={version.version} /> :
               <p className="skopt-list-empty">{t('optimization.parity.selectSkill')}</p>}
           </div>
         </section>
@@ -261,10 +236,7 @@ function CandidateForm({ projectId, skill, onCreated }: { projectId: string; ski
     setResult(undefined);
     try {
       if (pending.current?.diagnosisId !== id) {
-        const random = globalThis.crypto?.getRandomValues(new Uint8Array(16));
-        if (!random) throw new Error(t('optimization.skillOptimization.yourBrowserCannotGenerateASubmissionId'));
-        const key = Array.from(random, value => value.toString(16).padStart(2, '0')).join('');
-        pending.current = { diagnosisId: id, key };
+        pending.current = { diagnosisId: id, key: createCandidateRequestKey() };
       }
       setResult({ value: await api.proposeCandidate(projectId, id, skill, pending.current.key) });
       onCreated();
@@ -364,7 +336,7 @@ export function SkillOptimizationWorkspace({ projectId, name, version, initialSe
           <VersionPreview projectId={projectId} name={name} version={version}>
             {revision => <CandidateForm projectId={projectId} skill={revision} onCreated={() => refreshRecords(value => value + 1)} />}
           </VersionPreview>
-          <SkillCandidateRecords projectId={projectId} name={name} version={version} revision={recordsRevision} />
+          <SkillCandidateRecords projectId={projectId} name={name} version={version} revision={recordsRevision} previewVisible={preview} />
         </div>
       </aside>
     </div>

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 export const insightSelectClass = 'rounded-md border border-border bg-background px-2 py-1.5 text-sm';
@@ -13,18 +13,21 @@ export function formatMetric(value: number | null, suffix = '', localeTag = 'zh-
 
 type ReadState<T> = { data: T; error?: never } | { data?: never; error: unknown };
 
-export function useInsightRead<T>(read: (signal: AbortSignal) => Promise<T>, enabled = true) {
-  const [state, setState] = useState<{ read: typeof read; result: ReadState<T> }>();
+export function useInsightRead<T>(read: (signal: AbortSignal) => Promise<T>, enabled = true, retainKey?: string):
+  (ReadState<T> & { retained?: true }) | undefined {
+  const [state, setState] = useState<{ read: typeof read; retainKey?: string; result: ReadState<T> }>();
   useEffect(() => {
     if (!enabled) return;
     const request = new AbortController();
     void read(request.signal).then(
-      data => { if (!request.signal.aborted) setState({ read, result: { data } }); },
-      error => { if (!request.signal.aborted) setState({ read, result: { error } }); },
+      data => { if (!request.signal.aborted) setState({ read, retainKey, result: { data } }); },
+      error => { if (!request.signal.aborted) setState({ read, retainKey, result: { error } }); },
     );
     return () => request.abort();
-  }, [read, enabled]);
-  return enabled && state?.read === read ? state.result : undefined;
+  }, [read, enabled, retainKey]);
+  if (!enabled || !state) return undefined;
+  if (state.read === read && state.retainKey === retainKey) return state.result;
+  if (retainKey !== undefined && state.retainKey === retainKey && 'data' in state.result) return { ...state.result, retained: true };
 }
 
 export function InsightReadState({ state, loading }: { state: ReadState<unknown> | undefined; loading: string }) {

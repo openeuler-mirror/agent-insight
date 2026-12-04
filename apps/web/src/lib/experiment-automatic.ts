@@ -1,4 +1,5 @@
 import type { ExperimentComparisonPair, ExperimentResult } from './api/evaluation';
+import { effectiveExperimentScore } from './experiment-score';
 
 export type AutomaticExperimentMode = 'watch' | 'comparison';
 
@@ -22,10 +23,11 @@ export function automaticTraceSource(mode: AutomaticExperimentMode, agent: strin
 export function comparisonScores(pairs: readonly ExperimentComparisonPair[], results: readonly ExperimentResult[]) {
   const totals = new Map<string, { count: number; sum: number }>();
   for (const row of results) {
-    if (row.status !== 'scored') continue;
+    const score = effectiveExperimentScore(row);
+    if (score === undefined) continue;
     const tally = totals.get(row.caseId) ?? { count: 0, sum: 0 };
     tally.count++;
-    tally.sum += row.humanScore ?? row.score;
+    tally.sum += score;
     totals.set(row.caseId, tally);
   }
   const byCase = new Map([...totals].map(([id, score]) => [id, score.sum / score.count]));

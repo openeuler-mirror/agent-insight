@@ -7,7 +7,7 @@ import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { createTraceOperations, readTracePageFilters } from '@/lib/api/trace-operations';
 
 const api = createTraceOperations();

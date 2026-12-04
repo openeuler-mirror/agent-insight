@@ -1,6 +1,6 @@
 import type { ObservationSpan } from '../api/observation';
 
-export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'span'] as const;
+export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'ras', 'span'] as const;
 export type TraceKind = typeof traceKinds[number];
 
 function toolArguments(fields: ObservationSpan['attributes']) {
@@ -14,9 +14,14 @@ function toolArguments(fields: ObservationSpan['attributes']) {
   }
 }
 
+export function traceSpanIsUserMessage(span: ObservationSpan) {
+  return span.attributes.role === 'user' || span.attributes.trace_kind === 'user';
+}
+
 export function traceSpanKind(span: ObservationSpan): TraceKind {
   const fields = span.attributes;
   const operation = fields['gen_ai.operation.name'];
+  if (fields.kind === 'ras' && span.spanId.startsWith('ras:')) return 'ras';
   if (fields.kind === 'agent' || typeof fields.executionId === 'string' || operation === 'invoke_agent' || operation === 'create_agent' || operation === 'execute_agent') return 'agent';
   if (fields.kind === 'task' || operation === 'delegate_task') return 'task';
   if (fields.kind === 'skill' || typeof fields['skill.name'] === 'string' || operation === 'execute_skill') return 'skill';
@@ -30,7 +35,8 @@ export function traceSpanKind(span: ObservationSpan): TraceKind {
     return 'tool';
   }
   if (fields.kind === 'llm' || fields.kind === 'model' || operation === 'chat' || operation === 'generate_content' || operation === 'text_completion') return 'model';
-  return fields.role ? 'message' : 'span';
+  return traceSpanIsUserMessage(span) || fields.kind === 'message' || fields.trace_kind === 'message' || spanText(fields.role)
+    ? 'message' : 'span';
 }
 
 export function spanText(...items: unknown[]): string | undefined {
@@ -48,7 +54,7 @@ export function traceSpanName(span: ObservationSpan) {
     const args = toolArguments(fields);
     return spanText(args.skill, args.name, args.skill_name, args.skillName, args.id, span.name);
   }
-  if (kind === 'message' && fields.role === 'user') {
+  if (kind === 'message' && traceSpanIsUserMessage(span)) {
     const payload = traceSpanPayload(span);
     const message = spanText(payload.content, payload.input);
     const firstLine = message?.split(/\r?\n/).map(line => line.trim()).find(Boolean);
@@ -159,6 +165,13 @@ export function traceDescendants(data: ReturnType<typeof indexTraceSpans>, id: s
   let end = index + 1;
   while (end < data.ordered.length && data.ordered[end].depth > root.depth) end++;
   return data.ordered.slice(index + 1, end).map(row => data.byId.get(row.id)!);
+}
+
+export function traceOwningAgent(data: ReturnType<typeof indexTraceSpans>, spanId?: string) {
+  for (let id = spanId; id; id = data.rowById.get(id)?.parentId) {
+    if (data.byId.get(id)?.kind === 'agent') return id;
+  }
+  return data.rootId;
 }
 
 export function defaultTraceBranches(index: ReturnType<typeof indexTraceSpans>) {

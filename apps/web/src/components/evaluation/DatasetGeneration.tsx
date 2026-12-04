@@ -11,7 +11,7 @@ import {
   createDatasetGenerationApi, generationRequestId, generationWindow,
   type DatasetDeletion, type GenerationConfig, type GenerationProgress,
 } from '@/lib/api/dataset-generation';
-import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/errors/api-request';
 import { InsightReadState, insightSelectClass, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';

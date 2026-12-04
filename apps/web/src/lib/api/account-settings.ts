@@ -1,6 +1,6 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
 import { allowsHttpLoopbackAccount } from './account-transport';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 import { requestJson } from './json-request';
 
 export interface AccountSummary {

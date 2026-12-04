@@ -627,6 +627,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "note": {
+            "type": "string",
+            "description": "指标条件及样本口径"
+          },
           "naReason": {
             "type": "string"
           }
@@ -713,10 +717,56 @@
           "attribution": {
             "type": "string"
           },
+          "node": {
+            "$ref": "#/components/schemas/QualityErrorNode"
+          },
+          "object": {
+            "type": "string",
+            "description": "已记录的工具、模型、Skill 或执行节点名称。"
+          },
+          "relatedTraceCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "同一问题涉及的不同执行数。"
+          },
+          "affectedDimensions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "process",
+                "cost",
+                "error"
+              ]
+            }
+          },
+          "impact": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cumulativePct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "exampleExecutionId": {
+            "type": "string",
+            "description": "当前账号质量报告中支持该问题的一次归档执行。"
+          },
           "suggestedFix": {
             "type": "string"
           }
         }
+      },
+      "QualityErrorNode": {
+        "type": "string",
+        "enum": ["tool", "model", "skill", "planning", "retrieval", "system", "input", "other"]
+      },
+      "QualityTierScore": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "nullable": true
       },
       "QualityTrendBucket": {
         "type": "object",
@@ -743,6 +793,30 @@
           "errorCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "ratios": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number",
+              "nullable": true
+            },
+            "description": "按时间桶聚合的百分制指标，无有效样本时为 null"
+          },
+          "percentiles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["p50", "p90", "p95"],
+              "properties": {
+                "p50": { "type": "number" },
+                "p90": { "type": "number" },
+                "p95": { "type": "number" }
+              }
+            },
+            "description": "有有效样本的指标分位数，时延单位为毫秒"
+          },
+          "anomaly": {
+            "type": "boolean"
           },
           "lowConfidence": {
             "type": "boolean"
@@ -784,6 +858,9 @@
               "capped": {
                 "type": "boolean"
               },
+              "p0": { "$ref": "#/components/schemas/QualityTierScore" },
+              "p1": { "$ref": "#/components/schemas/QualityTierScore" },
+              "p2": { "$ref": "#/components/schemas/QualityTierScore" },
               "cappedReason": {
                 "type": "string"
               }
@@ -814,6 +891,18 @@
               "$ref": "#/components/schemas/QualityProblem"
             }
           },
+          "errorNodeDistribution": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["node", "count", "pct"],
+              "properties": {
+                "node": { "$ref": "#/components/schemas/QualityErrorNode" },
+                "count": { "type": "integer", "minimum": 0 },
+                "pct": { "type": "number", "minimum": 0, "maximum": 100 }
+              }
+            }
+          },
           "problemCounts": {
             "type": "object",
             "required": [
@@ -829,6 +918,11 @@
               "error": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "errorEvents": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "报告范围内实际观测到的错误事件数。"
               },
               "eval": {
                 "type": "integer",
@@ -934,6 +1028,10 @@
           "tool_call_error_count": {
             "type": "integer",
             "minimum": 0
+          },
+          "securityHit": {
+            "type": "boolean",
+            "description": "是否在已归档的执行证据中命中质量报告的安全护栏规则。"
           },
           "quality_score": {
             "type": "number",

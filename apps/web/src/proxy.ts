@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { traceLoginRedirect } from './lib/api/session';
+import { pageLoginRedirect } from './lib/api/session';
 import { getDeploymentProjectId } from './lib/server/deployment-project';
 
 export async function proxy(request: NextRequest) {
   const token = request.cookies.get('obs_session')?.value ?? request.cookies.get('ai_account_session')?.value;
-  const destination = await traceLoginRedirect(request.nextUrl, token, {
+  const destination = await pageLoginRedirect(request.nextUrl, token, {
     apiUrl: process.env.AGENT_INSIGHT_API_URL ?? 'http://127.0.0.1:4310',
     projectId: getDeploymentProjectId(),
   });
@@ -14,4 +14,33 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: '/trace/:path*' };
+export const config = {
+  matcher: [
+    '/accessconfig/client',
+    '/accessconfig/install',
+    '/agents',
+    '/config/accounts',
+    '/config/skills',
+    '/dashboard',
+    '/dataset/:path*',
+    '/diagnosis-runs/:path*',
+    '/evaluation/:path*',
+    '/experiments/:path*',
+    '/fault',
+    '/metrics/:path*',
+    '/modelconfig/:path*',
+    '/observe/:path*',
+    '/quality',
+    '/skill-detail',
+    '/skill-eval/:path*',
+    '/skill-generator',
+    '/skill-history',
+    '/skill-opt/:path*',
+    '/skill-workbench',
+    '/skills',
+    '/trace/:path*',
+    '/usage',
+    '/version-analysis',
+    '/version-management',
+  ],
+};

@@ -1,6 +1,7 @@
 import { createUiError } from '../../i18n/client-message';
-import { ApiRequestError, type ApiError } from './observation';
+import { ApiRequestError, type ApiError } from '../errors/api-request';
 import type { CaseDiagnosisPreview } from './case-diagnosis';
+import type { AgentDebugReport, DebugProgress } from './agent-debug';
 
 interface AssetRef {
   id: string;
@@ -21,12 +22,15 @@ export interface DiagnosisSkillBaseline {
 
 export interface DiagnosisRun {
   id: string;
+  createdAt?: string;
   state: 'queued' | 'running' | 'completed' | 'failed';
   analyzer?: { key: string; version: string };
   evidence?: DiagnosisEvidence[];
   report?: AssetRef;
+  debugReport?: AgentDebugReport;
+  debugProgress?: DebugProgress;
   caseSnapshot?: CaseDiagnosisPreview['snapshot'] & { experimentId: string; caseId: string; inputHash: string };
-  progress?: { module: 'evaluation' | 'trace' | 'benchmark' | 'report'; state: 'running' | 'completed' | 'failed' }[];
+  progress?: { module: 'evaluation' | 'trace' | 'benchmark' | 'report'; state: 'running' | 'completed' | 'failed'; updatedAt?: string }[];
   skills?: DiagnosisSkillBaseline[];
   findings?: { code: string; explanation: string; evidence: DiagnosisEvidence[]; skill?: DiagnosisSkillBaseline }[];
   failure?: ApiError;
@@ -53,7 +57,8 @@ export function createDiagnosisClient(transport: typeof fetch = fetch) {
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       if (isApiError(body)) throw new ApiRequestError(response.status, body);
-      throw createUiError("web.errors.diagnosis.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
+      const error = createUiError("web.errors.diagnosis.apiResponseError", "WEB_API_RESPONSE_ERROR", { status: response.status });
+      throw Object.assign(error, { status: response.status });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw createUiError("web.errors.diagnosis.apiResponseError.3", "WEB_API_RESPONSE_ERROR");
@@ -83,8 +88,10 @@ export function createDiagnosisClient(transport: typeof fetch = fetch) {
       if (!run.id || typeof run.id !== 'string') throw createUiError("web.errors.diagnosis.apiResponseError.5", "WEB_API_RESPONSE_ERROR");
       return run;
     },
-    getRun(projectId: string, diagnosisId: string, signal?: AbortSignal) {
-      return request<DiagnosisRun>(`${runPath(projectId)}/${encodeURIComponent(diagnosisId)}`, { signal });
+    async getRun(projectId: string, diagnosisId: string, signal?: AbortSignal) {
+      const run = await request<DiagnosisRun>(`${runPath(projectId)}/${encodeURIComponent(diagnosisId)}`, { signal });
+      if (run.id !== diagnosisId) throw createUiError('web.errors.diagnosis.apiResponseError.3', 'WEB_API_RESPONSE_ERROR');
+      return run;
     },
   };
 }

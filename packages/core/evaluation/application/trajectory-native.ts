@@ -1,3 +1,4 @@
+import { selectExperimentCasePage } from './experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
@@ -130,7 +131,7 @@ function scores(run: StoredTrajectoryRun, row: TrajectoryResult): CaseResult[] {
     const custom = row.customEvaluations?.find(item => item.evaluatorId === key);
     const score = key === trajectoryQuality ? row.trajectoryScore : key === taskCompletion ? row.resultEvaluationScore : custom?.score;
     const base = { caseId: row.id, evaluator: evaluatorRef(run, key), traceId: row.traceId ?? undefined };
-    return score == null ? { ...base, status: 'unscored', reason: custom?.errorCode ?? 'TRAJECTORY_SCORE_UNAVAILABLE' }
+    return score == null ? { ...base, status: 'unscored', reason: custom?.errorCode ?? row.diagnostic?.errorCode ?? 'TRAJECTORY_SCORE_UNAVAILABLE' }
       : { ...base, status: 'scored', score, minimum: 0, maximum: 1 };
   }) : [];
 }
@@ -168,7 +169,7 @@ export function createNativeTrajectory(options: {
     return value;
   }
 
-  function source(runId: string, target: Target, trace: ObservationTraceDetail, reference?: {
+  function source(runId: string, target: { taskId?: string; executionId: string; caseId?: string }, trace: ObservationTraceDetail, reference?: {
     datasetId: string; item: DatasetCase;
   }): TrajectoryEntry {
     const evidence = summarizeTrajectoryEvidence(trace, reference?.item);
@@ -206,7 +207,8 @@ export function createNativeTrajectory(options: {
         if (datasetsByMode.length && !references.length) {
           throw trajectoryError('TRAJECTORY_REFERENCE_NOT_FOUND', 'not-found', '没有找到匹配的参考用例，请手动配对。');
         }
-        rows.push(source(runId, target, trace, references[0]));
+        const executionId = identity.spanId ? identity.traceId + ':' + identity.spanId : identity.traceId;
+        rows.push(source(runId, { ...target, executionId }, trace, references[0]));
       } catch (error) {
         if (!(error instanceof ApplicationError) || ['internal', 'unavailable'].includes(error.definition.category)) throw error;
         const details = diagnostic(error, context);
@@ -336,14 +338,20 @@ export function createNativeTrajectory(options: {
     },
     readDataset: (context, id, revision) => readDataset(workspace(context), id, revision),
     report: (context, id) => report(workspace(context), id),
-    async readCases(context, id, caseId) {
+    async readCases(context, id, caseId, page) {
       const { run, entries } = await readRun(workspace(context), 'experiment', id);
-      const rows = entries.filter(({ row }) => !caseId || row.id === caseId);
-      if (caseId && !rows.length) throw trajectoryResultMissing();
-      return { id, name: run.taskTitle, watchMode: false,
-        cases: rows.map(({ row }) => ({ id: row.id, input: row.traceInput ?? '', actualOutput: row.traceOutput ?? undefined,
-          traceId: row.traceId ?? undefined, state: caseState(row.status) })),
-        results: rows.flatMap(({ row }) => scores(run, row).map(score => ({ ...score, id: row.id + '-' + score.evaluator.key,
+      const matching = entries.map(({ row }) => row).filter(row => !caseId || row.id === caseId);
+      if (caseId && !matching.length) throw trajectoryResultMissing();
+      const { rows, pagination } = selectExperimentCasePage(matching, caseId ? undefined : page);
+      return { id, name: run.taskTitle, watchMode: false, ...pagination,
+        cases: rows.map(row => {
+          const failure = row.status === 'failed' ? row.diagnostic : undefined;
+          return { id: row.id, input: row.traceInput ?? row.taskId ?? row.executionId ?? '', actualOutput: row.traceOutput ?? undefined,
+            traceId: row.traceId ?? undefined, state: caseState(row.status), ...(failure && {
+              failure: { code: failure.errorCode, message: failure.userMessage, errorId: failure.errorId },
+            }) };
+        }),
+        results: rows.flatMap(row => scores(run, row).map(score => ({ ...score, id: row.id + '-' + score.evaluator.key,
           humanScore: null, humanReason: null, humanBy: null, humanAt: null }))) };
     },
     async cancel(context, id) {
@@ -413,7 +421,8 @@ export function createNativeTrajectory(options: {
       }
       const evidence = claim.evidence;
       const builtin = claim.definition.evaluatorIds.filter(isBuiltin);
-      const result = builtin.length ? await evaluateNativeTrajectory(ctx, builtin, evidence, judge) : {};
+      const { invalidPart, ...result } = builtin.length
+        ? await evaluateNativeTrajectory(ctx, builtin, evidence, judge, { retainPartial: claim.kind === 'experiment' }) : {};
       const customEvaluations = [];
       let lastFailure: unknown;
       let completedCustom = 0;
@@ -431,7 +440,9 @@ export function createNativeTrajectory(options: {
       }
       if (!builtin.length && !completedCustom && lastFailure) throw lastFailure;
       const scored = customEvaluations.flatMap(item => item.score === null ? [] : [item.score]);
-      row = { ...claim.row, ...result, status: 'done', ...(customEvaluations.length && { customEvaluations,
+      row = { ...claim.row, ...result, status: 'done',
+        ...(invalidPart && { diagnostic: diagnostic(invalidPart.error, ctx, true) }),
+        ...(customEvaluations.length && { customEvaluations,
         customEvaluationScore: scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : null }) };
     } catch (error) {
       if (signal.aborted) return true;

@@ -6,6 +6,7 @@ import type { ObservationService, ObservationSpan } from '../trace-service';
 import { indexedExecutions, splitIndexedExecution, text } from './indexed-observation';
 import { observationError } from '../observation-errors';
 import { summarizeRasEvents } from './ras-events';
+import { executionReliabilityMarkers } from './execution-reliability-markers';
 
 const missing = () => observationError('EXECUTION_ARCHIVE_NOT_FOUND', 'not-found', 'Execution not found.');
 
@@ -73,7 +74,8 @@ export function createIndexedExecutionArchive(
       const row = (await browser.listExecutions(workspace, { executionId: id, limit: 1, fields: 'light' })).items[0];
       if (row?.executionId !== id) throw missing();
       const events = ras && row.taskId ? (await ras.listEvents(workspace, { taskIds: [row.taskId], limit: 200 })).events : [];
-      const summary = summarizeRasEvents(events.map(row => ({ row, payload: JSON.parse(row.payloadJson) })));
+      const evidence = events.map(row => ({ row, payload: JSON.parse(row.payloadJson) }));
+      const summary = summarizeRasEvents(evidence);
       const anomalies = events.filter(event => event.type === 'anomaly');
       const faults = anomalies.map(event => ({
         faultType: event.anomalyKind ?? '-', severity: event.severity ?? '-', firstOccurredAt: event.ts, summary: event.summary,
@@ -81,7 +83,7 @@ export function createIndexedExecutionArchive(
       }));
       return {
         executionId: id, lifecycleStatus: row.traceStatus, anomalyStatus: anomalies.length ? 'detected' : row.anomaly, anomalyCount: anomalies.length,
-        faults, summary: { finalOutcome: row.traceStatus, faultDetected: anomalies.length > 0 || row.anomaly === 'abnormal',
+        faults, markers: executionReliabilityMarkers(evidence), summary: { finalOutcome: row.traceStatus, faultDetected: anomalies.length > 0 || row.anomaly === 'abnormal',
           mitigationTriggered: summary.recoveryStarted, recovered: summary.recoveryOutcome === 'success' || row.faultRecovered === true },
       };
     },

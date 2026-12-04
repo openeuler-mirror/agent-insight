@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createBenchmarkClient } from '@/lib/api/benchmark';
 import type { SkillBenchmarkResult } from '@/lib/api/benchmark';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 
 const api = createBenchmarkClient();
 

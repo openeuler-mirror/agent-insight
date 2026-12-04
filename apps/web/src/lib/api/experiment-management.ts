@@ -1,8 +1,14 @@
 import { createUiError } from '../../i18n/client-message';
 import type { EvaluatorRef, ExperimentEvidence, ExperimentResult } from './evaluation';
 import type { PreparationReference } from './benchmark';
-import type { ApiError } from './observation';
+import type { ApiError } from '../errors/api-request';
 import { requestResponse } from './json-request';
+
+export interface ExperimentCaseFailure {
+  code: string;
+  message?: string;
+  errorId?: string;
+}
 
 export interface ExperimentCaseRow {
   id: string;
@@ -13,7 +19,9 @@ export interface ExperimentCaseRow {
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
   comparisonCaseId?: string;
+  datasetCaseId?: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  failure?: ExperimentCaseFailure;
   retry?: { id: string; state: 'queued' | 'running' | 'completed' | 'failed'; error?: ApiError };
 }
 
@@ -33,6 +41,8 @@ export interface ExperimentManagement {
   cases: ExperimentCaseRow[];
   results: ExperimentManagedResult[];
   nextCursor?: string;
+  casePage?: number;
+  caseTotal?: number;
 }
 
 export interface ExperimentComment {
@@ -93,11 +103,13 @@ export function createExperimentManagementApi(transport: typeof fetch = fetch) {
   }
 
   return {
-    listCases(projectId: string, id: string, query: { caseId?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
+    listCases(projectId: string, id: string, query: { caseId?: string; cursor?: string; limit?: number; page?: number; focusCaseId?: string } = {}, signal?: AbortSignal) {
       const params = new URLSearchParams();
       if (query.caseId) params.set('caseId', query.caseId);
       if (query.cursor) params.set('cursor', query.cursor);
       if (query.limit !== undefined) params.set('limit', String(query.limit));
+      if (query.page !== undefined) params.set('page', String(query.page));
+      if (query.focusCaseId) params.set('focusCaseId', query.focusCaseId);
       return read<ExperimentManagement>(
         makePath(projectId, id) + (params.size ? '?' + params : ''), 'GET', signal,
       );

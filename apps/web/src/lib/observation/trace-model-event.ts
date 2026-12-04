@@ -14,7 +14,8 @@ export interface TraceModelMessage {
   position: number;
   reasoning?: string;
   reasoningTokens?: number;
-  reasoningDurationLabel?: string;
+  reasoningDurationMs?: number;
+  toolsFirst?: boolean;
   toolCalls?: TraceModelToolCall[];
 }
 
@@ -90,12 +91,16 @@ function message(value: unknown, defaultRole?: string, position = 1): TraceModel
   const parts = array(raw.parts ?? (Array.isArray(raw.content) ? raw.content : undefined));
   const reasoning = spanText(raw.reasoning_content, raw.reasoning, raw.thinking,
     parts.filter(part => isReasoning(object(part))).map(partText).filter(Boolean).join('\n'));
+  const visibleParts = parts.map(part => isReasoning(object(part)) || isCall(object(part)) ? '' : partText(part));
   const visible = parts.length > 0
-    ? parts.filter(part => !isReasoning(object(part)) && !isCall(object(part))).map(partText).filter(Boolean).join('\n')
+    ? visibleParts.filter(Boolean).join('\n')
     : spanPayloadText(raw.content ?? raw.text ?? raw.output);
   const calls = [...array(raw.tool_calls ?? raw.toolCalls), ...parts.filter(part => isCall(object(part)))].flatMap(value => toolCall(value) ?? []);
   const uniqueCalls = calls.filter((call, index) => !call.id || calls.findIndex(item => item.id === call.id) === index);
-  return { role, content: visible, position, ...(reasoning && { reasoning }), ...(uniqueCalls.length > 0 && { toolCalls: uniqueCalls }) };
+  const firstText = visibleParts.findIndex(text => text.trim());
+  const firstTool = parts.findIndex(part => isCall(object(part)));
+  return { role, content: visible, position, ...(reasoning && { reasoning }), ...(uniqueCalls.length > 0 && { toolCalls: uniqueCalls }),
+    ...(firstText >= 0 && firstTool >= 0 && { toolsFirst: firstTool < firstText }) };
 }
 
 function requestMessages(span: ObservationSpan) {
@@ -124,7 +129,7 @@ function requestMessages(span: ObservationSpan) {
     structured, hasMessageSnapshot: reported !== undefined || structured || Array.isArray(decoded) || Array.isArray(unpack(request.messages)), request };
 }
 
-function outputMessage(span: ObservationSpan) {
+export function traceModelOutput(span: ObservationSpan) {
   const fields = span.attributes;
   const interaction = object(fields.interaction);
   const payload = traceSpanPayload(span);
@@ -168,7 +173,7 @@ export function traceModelSummary(
   span: ObservationSpan, children: readonly ObservationSpan[], describeTools: (names: string[]) => string,
 ) {
   if (traceSpanKind(span) !== 'model') return;
-  const { data } = outputMessage(span);
+  const { data } = traceModelOutput(span);
   const text = spanText(data?.content, data?.reasoning);
   if (text) return text.trim().split(/\r?\n/, 1)[0].trim().slice(0, 60);
   const names = new Set([
@@ -214,7 +219,7 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   let prefix = 0;
   if (input.structured && old?.structured && prior) {
     const earlier = old.messages.filter(item => item.role !== 'system');
-    const reply = outputMessage(prior).data;
+    const reply = traceModelOutput(prior).data;
     if (reply?.content && !reply.toolCalls?.length) earlier.push(reply);
     const current = input.messages.filter(item => item.role !== 'system');
     while (prefix < earlier.length && prefix < current.length && sameMessage(earlier[prefix], current[prefix])) prefix++;
@@ -255,7 +260,7 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
       const tools = spans.flatMap(item => item.parentSpanId === prior.spanId && item.endTimeUnixNano !== undefined &&
         BigInt(item.endTimeUnixNano) <= started ? capturedToolCall(item) ?? [] : []);
       if (tools.length) {
-        const reply = outputMessage(prior).data;
+        const reply = traceModelOutput(prior).data;
         history.push(question);
         currentInput[0] = { role: 'assistant', content: reply?.content ?? '', position: 1, toolCalls: tools };
         reconstructed = true;
@@ -268,14 +273,17 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   }
   const interaction = object(fields.interaction);
   const request = input.request;
-  const { data, reason: finishReason } = outputMessage(span);
+  const { data, reason: finishReason } = traceModelOutput(span);
   const calls = data?.toolCalls ? [...data.toolCalls] : [];
+  const ended = span.endTimeUnixNano === undefined ? undefined : BigInt(span.endTimeUnixNano);
+  let toolsPrecedeReply = false;
   for (const child of spans) {
     const id = spanText(child.attributes['gen_ai.tool.call.id'], child.attributes.toolCallId);
     const named = id ? calls.findIndex(item => item.id === id) : -1;
     if (child.parentSpanId !== span.spanId && (named < 0 || owner(child) !== agentId)) continue;
     const call = capturedToolCall(child);
     if (!call) continue;
+    if (ended !== undefined && BigInt(child.startTimeUnixNano) < ended) toolsPrecedeReply = true;
     if (named >= 0) {
       const oldCall = calls[named];
       calls[named] = { ...oldCall, args: call.args || oldCall.args, output: call.output || oldCall.output };
@@ -283,8 +291,9 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
   }
   const { input: inputUsage, output: outputUsage, cacheRead, total } = traceSpanUsage(span);
   const reasoning = spanNumber(fields['gen_ai.usage.reasoning.output_tokens'], fields.reasoningTokens, interaction.reasoning_tokens);
+  const reasoningDurationMs = spanNumber(fields['agent_insight.reasoning_duration_ms']);
   const scope = agentId ? byId.get(agentId) : undefined;
-  const latency = span.endTimeUnixNano === undefined ? undefined : Number(BigInt(span.endTimeUnixNano) - started) / 1_000_000;
+  const latency = ended === undefined ? undefined : Number(ended - started) / 1_000_000;
   const compact = object(fields.compactedHistory ?? interaction.compactedHistory);
   const count = spanNumber(compact.count);
   const compactedRaw = spanText(compact.raw);
@@ -306,7 +315,8 @@ export function traceModelEvent(span: ObservationSpan, available: readonly Obser
     history,
     currentInput,
     output: data && (data.content.trim() || data.reasoning || calls.length)
-      ? { ...data, reasoningTokens: reasoning, toolCalls: calls } : undefined,
+      ? { ...data, reasoningTokens: reasoning, reasoningDurationMs, toolCalls: calls,
+        toolsFirst: data.toolsFirst ?? (toolsPrecedeReply ? true : undefined) } : undefined,
     ...(compactedRaw && count ? { compacted: { raw: compactedRaw, count } } : {}),
   };
 }

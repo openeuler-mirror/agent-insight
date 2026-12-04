@@ -13,6 +13,11 @@ export interface DebugJob {
   readonly error?: ApiError;
 }
 
+export interface DebugProgressRef {
+  readonly traceStepIndex: number;
+  readonly spanId: string;
+}
+
 export interface DebugProgress {
   readonly runId: string;
   readonly events: readonly {
@@ -22,6 +27,8 @@ export interface DebugProgress {
     readonly summary: string;
     readonly state: string;
     readonly module?: string;
+    readonly kind?: 'task' | 'tool' | 'evidence' | 'analysis' | 'stage';
+    readonly refs?: readonly DebugProgressRef[];
   }[];
 }
 
@@ -146,6 +153,8 @@ export interface ImportedDebugDiagnosis {
   readonly id: string;
   readonly state: 'completed';
   readonly report: DiagnosisArtifact;
+  readonly debugReport?: AgentDebugReport;
+  readonly debugProgress?: DebugProgress;
   readonly analyzer: { readonly key: string; readonly version: string };
   readonly evidence: readonly DiagnosisEvidence[];
   readonly skills?: readonly import('./diagnosis-service').DiagnosisSkillBaseline[];

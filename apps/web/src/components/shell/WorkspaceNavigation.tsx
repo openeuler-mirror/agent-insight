@@ -24,7 +24,7 @@ import { useI18n } from '@/i18n/provider';
 import { createClientInstallApi } from '@/lib/api/client-install';
 import { createLoginClient } from '@/lib/api/login';
 import { createUsageClient } from '@/lib/api/usage';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { requestResponse } from '@/lib/api/json-request';
 import { useTheme } from '@/lib/client/theme-context';
 import {

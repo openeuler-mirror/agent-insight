@@ -27,12 +27,48 @@ export interface ExecutionArchiveSession {
   readonly traceNodes: readonly { readonly id: string; readonly kind: string }[];
 }
 
+export interface ExecutionReliabilityAnchor {
+  readonly spanId?: string;
+  readonly messageId?: string;
+  readonly partId?: string;
+  readonly callId?: string;
+  readonly channel?: string;
+}
+
+export interface ExecutionRecoveryAction {
+  readonly type: string;
+  readonly message?: string;
+}
+
+export interface ExecutionRecoveryResult {
+  readonly action: string;
+  readonly occurredAt: string;
+  readonly ok: boolean;
+  readonly phase?: 'terminating' | 'failed';
+  readonly channel?: string;
+  readonly error?: string;
+  readonly message?: string;
+  readonly deliveryMessageId?: string;
+}
+
+export interface ExecutionReliabilityMarker {
+  readonly id: string;
+  readonly kind: string;
+  readonly severity: string;
+  readonly summary?: string;
+  readonly occurredAt: string;
+  readonly anchor?: ExecutionReliabilityAnchor;
+  readonly actions: readonly ExecutionRecoveryAction[];
+  readonly results: readonly ExecutionRecoveryResult[];
+}
+
 export interface ExecutionArchiveReliability {
   readonly executionId: string;
   readonly lifecycleStatus: string;
   readonly anomalyStatus: string;
   readonly anomalyCount: number;
   readonly summary: { readonly faultDetected: boolean; readonly mitigationTriggered: boolean; readonly recovered: boolean; readonly finalOutcome: string };
+  readonly markers?: readonly ExecutionReliabilityMarker[];
   readonly faults: readonly {
     readonly faultType: string;
     readonly severity: string;

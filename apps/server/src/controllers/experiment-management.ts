@@ -1,12 +1,25 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
 import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/experiment-input';
-import type { ExperimentManagementReader } from '../../../../packages/core/evaluation/experiment-management-service';
+import type { ExperimentCaseQuery, ExperimentManagementReader } from '../../../../packages/core/evaluation/experiment-management-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationPage, readEvaluationRequest } from './evaluation-requests';
 import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
 import type { ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
 import type { ExperimentWatchService } from '../../../../packages/core/evaluation/experiment-watch-service';
+
+export function experimentCaseQuery(params: URLSearchParams, useDefault = false): ExperimentCaseQuery | undefined {
+  const rawPage = params.get('page');
+  const rawFocus = params.get('focusCaseId');
+  if (!useDefault && rawPage === null && rawFocus === null && !params.has('cursor') && !params.has('limit')) return undefined;
+  const query = evaluationPage(params);
+  if (query.cursor && (rawPage !== null || rawFocus !== null)) throw invalidEvaluationRequest();
+  const page = rawPage === null ? undefined : Number(rawPage);
+  if (rawPage !== null && (!/^\d+$/.test(rawPage) || !Number.isSafeInteger(page) || Number(rawPage) < 1)) {
+    throw invalidEvaluationRequest();
+  }
+  return { ...query, page, focusCaseId: rawFocus === null ? undefined : requestText(rawFocus) };
+}
 
 export function createExperimentManagementController(
   reader: ExperimentManagementReader, authorize: ProjectRequest, feedback?: Pick<ExperimentFeedbackService, 'withScoreAdjustments'>,
@@ -29,7 +42,7 @@ export function createExperimentManagementController(
       return true;
     }
     const caseId = url.searchParams.get('caseId');
-    const data = await reader.readCases(context, match[2], caseId === null ? undefined : requestText(caseId), evaluationPage(url.searchParams));
+    const data = await reader.readCases(context, match[2], caseId === null ? undefined : requestText(caseId), experimentCaseQuery(url.searchParams, true));
     json(res, 200, feedback ? { ...data, results: await feedback.withScoreAdjustments(context, match[2], data.results) } : data);
     return true;
   };

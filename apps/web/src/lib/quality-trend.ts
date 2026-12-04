@@ -12,12 +12,18 @@ export function qualityBucketRange(bucket: string, granularity: QualityReport['t
   return { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
 }
 
+export function qualityTrendScore(bucket: QualityTrendBucket, metric: QualityTrendMetric) {
+  if (bucket.n_traces <= 0) return undefined;
+  const value = metric === 'composite' ? bucket.composite : bucket.ratios?.[metric === 'process' ? 'toolCorrect' : 'cost'];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 export function qualityTrendSegments(buckets: readonly QualityTrendBucket[], metric: QualityTrendMetric) {
   const segments: { index: number; score: number }[][] = [];
   let segment: { index: number; score: number }[] = [];
   for (const [index, bucket] of buckets.entries()) {
-    const score = metric === 'composite' ? bucket.composite : bucket.ratios?.[metric === 'process' ? 'toolCorrect' : 'cost'];
-    if (bucket.n_traces <= 0 || score === undefined || !Number.isFinite(score)) {
+    const score = qualityTrendScore(bucket, metric);
+    if (score === undefined) {
       if (segment.length) segments.push(segment);
       segment = [];
       continue;

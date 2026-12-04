@@ -1,6 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
-import type { ApiError } from './observation';
+import type { ApiError } from '../errors/api-request';
 import { createOptimizationClient, type ExternalVerificationResult, type OptimizationSkill, type SkillFileMetadata, type SkillVersionSummary } from './optimization';
 
 export interface SkillLog {
@@ -113,6 +113,22 @@ export function createSkillLibraryClient(transport: typeof fetch = fetch) {
 
   return {
     listSkills: optimization.listSkills,
+    async listCatalog(projectId: string, signal: AbortSignal) {
+      const items = new Map<string, OptimizationSkill>();
+      const cursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        signal.throwIfAborted();
+        const page = await optimization.listSkills(projectId, signal, cursor, { pageSize: 100 });
+        if (!Array.isArray(page.items) || (page.nextCursor && cursors.has(page.nextCursor))) {
+          throw createUiError('web.errors.optimization.apiResponseError.3', 'WEB_API_RESPONSE_ERROR');
+        }
+        for (const item of page.items) if (!items.has(item.name)) items.set(item.name, item);
+        cursor = page.nextCursor;
+        if (cursor) cursors.add(cursor);
+      } while (cursor);
+      return [...items.values()];
+    },
     getVersion: optimization.getVersion,
     listVersionStatistics: optimization.listVersionStatistics,
     getFile: optimization.getFile,
@@ -129,8 +145,8 @@ export function createSkillLibraryClient(transport: typeof fetch = fetch) {
           (body.activeVersion ?? -1) < 0 || !Array.isArray(body.versions)) throw responseError();
       return body as OptimizationSkill & { files?: SkillFileMetadata[] };
     },
-    async listLogs(projectId: string, name: string, signal?: AbortSignal, cursor?: string, version?: number): Promise<SkillLogs> {
-      const query = new URLSearchParams({ skill: name, limit: '50', ...(cursor && { cursor }) });
+    async listLogs(projectId: string, name: string, signal?: AbortSignal, cursor?: string, version?: number, limit = 50): Promise<SkillLogs> {
+      const query = new URLSearchParams({ skill: name, limit: String(limit), ...(cursor && { cursor }) });
       if (version !== undefined) query.set('version', String(version));
       const body = await requestJson(transport, `${base(projectId)}/logs?${query}`, signal) as Partial<SkillLogs> | null;
       if (!Array.isArray(body?.items) || (body.nextCursor !== undefined && typeof body.nextCursor !== 'string')) throw responseError();

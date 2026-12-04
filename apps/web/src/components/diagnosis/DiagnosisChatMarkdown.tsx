@@ -1,9 +1,9 @@
 'use client';
 
-import { AtSign } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { FaultTraceNode } from '@/lib/api/fault-trace';
+import { DiagnosisNodeReference } from './DiagnosisNodeReference';
 
 const referencePrefix = '#diagnosis-span-';
 
@@ -13,12 +13,7 @@ export function DiagnosisChatMarkdown({ content, select, nodes }: {
   nodes: ReadonlyMap<string, FaultTraceNode>;
 }) {
   function nodeRef(node: FaultTraceNode) {
-    return <button type="button" onClick={() => select(node.id)}
-      className="mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md border border-primary-border bg-card px-1.5 align-middle text-xs text-primary hover:bg-primary-subtle">
-      <AtSign size={11} aria-hidden="true" />
-      <span className="shrink-0 font-mono font-bold">{node.kind.toUpperCase()}</span>
-      <span className="truncate">{node.name}</span>
-    </button>;
+    return <span className="mx-0.5"><DiagnosisNodeReference label={node.name} kind={node.kind} locate={() => select(node.id)} /></span>;
   }
   const markdown = content.replace(/@\[([^:\]\n]+):([^\]\n]+)\]/g, (reference, id: string, label: string) =>
     nodes.has(id) ? `[${label.replaceAll('[', '\\[')}](${referencePrefix}${encodeURIComponent(id)})` : reference);

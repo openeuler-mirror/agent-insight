@@ -5,19 +5,25 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import { useI18n } from '@/i18n/provider';
 
 const minimum = 320;
+const defaultWidth = 410;
+const workspaceMinimum = 640;
+const dividerWidth = 8;
 const preference = 'skill-workbench-copilot-width';
 
-export function CopilotLayout({ header, conversation, workspace }: {
+export function CopilotLayout({ header, history, conversation, workspace, scrollConversation = true, workspaceFocused = false }: {
   header: ReactNode;
+  history?: ReactNode;
   conversation: ReactNode;
   workspace: ReactNode;
+  scrollConversation?: boolean;
+  workspaceFocused?: boolean;
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
   const drag = useRef<{ start: number; width: number }>(null);
-  const [width, setWidth] = useState(420);
-  const [availableWidth, setAvailableWidth] = useState(0);
-  const maximum = Math.max(minimum, availableWidth - 368);
+  const [width, setWidth] = useState(defaultWidth);
+  const [availableWidth, setAvailableWidth] = useState(defaultWidth + workspaceMinimum + dividerWidth);
+  const maximum = Math.max(minimum, availableWidth - workspaceMinimum - dividerWidth);
   const displayedWidth = Math.min(width, maximum);
   const label = t('skillWorkbench.copilot.resize');
 
@@ -42,15 +48,18 @@ export function CopilotLayout({ header, conversation, workspace }: {
   }
 
   return (
-    <div ref={root} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background lg:flex-row">
-      <aside className="relative flex min-h-64 shrink-0 flex-col border-b border-border bg-card lg:h-full lg:w-[var(--copilot-width)] lg:border-b-0"
+    <div ref={root} className="flex min-h-0 flex-1 overflow-hidden bg-background">
+      <aside className={`relative min-h-0 w-[var(--copilot-width)] shrink-0 flex-col bg-card ${workspaceFocused ? 'hidden lg:flex' : 'flex'}`}
         style={{ '--copilot-width': displayedWidth + 'px' } as CSSProperties}>
         {header}
-        <div className="relative flex min-h-0 flex-1 flex-col lg:overflow-auto">{conversation}</div>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {history}
+          <div className={`flex min-h-0 flex-1 flex-col ${scrollConversation ? 'overflow-auto' : 'overflow-hidden'}`}>{conversation}</div>
+        </div>
       </aside>
       <div role="separator" aria-label={label} title={label} aria-orientation="vertical" aria-valuemin={minimum}
         aria-valuemax={Math.round(maximum)} aria-valuenow={displayedWidth} tabIndex={0}
-        className="group relative z-10 hidden w-2 shrink-0 touch-none cursor-col-resize bg-background outline-none lg:block"
+        className={`group relative z-10 w-2 shrink-0 touch-none cursor-col-resize bg-background outline-none ${workspaceFocused ? 'hidden lg:block' : ''}`}
         onPointerDown={event => {
           event.preventDefault();
           drag.current = { start: event.clientX, width: displayedWidth };
@@ -72,7 +81,7 @@ export function CopilotLayout({ header, conversation, workspace }: {
           <GripVertical className="size-3" />
         </span>
       </div>
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-auto">{workspace}</section>
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">{workspace}</section>
     </div>
   );
 }

@@ -25,6 +25,14 @@ test('translates interpolated copy while retaining zero and empty parameters', (
   assert.equal(t('web.project.labelled', { id: '' }), 'Project ');
 });
 
+test('interpolates review counts in both diagnosis languages', () => {
+  const zh = createTranslator('zh');
+  const en = createTranslator('en');
+  assert.equal(zh('diagnosis.skillsVerification.counts', { steps: 1, suggestions: 0 }), '1 个 Skill 步骤 · 0 条建议');
+  assert.equal(zh('diagnosis.skillsVerification.progress', { count: 2 }), '核验过程（共 2 段）');
+  assert.equal(en('diagnosis.skillsVerification.counts', { steps: 1, suggestions: 0 }), '1 Skill steps · 0 suggestions');
+  assert.equal(en('diagnosis.skillsVerification.progress', { count: 2 }), 'Review progress (2 updates)');
+});
 
 test('the dictionaries carry the same keys and interpolation parameters', async () => {
   const [zh, en] = await Promise.all([

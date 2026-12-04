@@ -2,12 +2,16 @@
 
 import Link from 'next/link';
 import { Pencil, Save } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
+import type { Translate } from '@/i18n/messages';
+import type { FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion, type ExperimentEvidence } from '@/lib/api/evaluation';
-import { createObservationClient, errorMessage } from '@/lib/api/observation';
+import { createObservationClient } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
+import { readConversationPreview, reliabilityCaseFaultLabel, truncateCasePreview } from '@/lib/dataset-presentation';
 import { experimentTraceInput, experimentTraceOutput, hasEvaluationCatalog } from '@/lib/experiment-reference-import';
 import { ExperimentReferenceImport } from './ExperimentReferenceImport';
 
@@ -68,54 +72,159 @@ function useTracePreviews(projectId: string, mappings: ReadonlyMap<string, Exper
   return latest?.key === projectId + selectionKey ? latest.previews : undefined;
 }
 
-function DatasetCaseRules({ values }: { values?: Record<string, unknown> }) {
-  const { t } = useI18n();
-  if (!Array.isArray(values?.turns) || !values.turns.length) return null;
-  return <details className="mt-1 text-xs text-foreground-muted">
-    <summary className="cursor-pointer">{t(key + 'conversationRules', { count: values.turns.length })}</summary>
-    <ol className="mt-1 space-y-2">
-      {values.turns.map((raw, index) => {
-        if (!raw || typeof raw !== 'object') return null;
-        const { input, expectedOutput, expectation } = raw as Record<string, unknown>;
-        return <li key={index} className="space-y-1 break-words rounded border border-border p-2">
-          <p className="whitespace-pre-wrap">{typeof input === 'string' ? input : missing}</p>
-          <p className="whitespace-pre-wrap">{typeof expectedOutput === 'string' ? expectedOutput || missing : missing}</p>
-          {expectation && typeof expectation === 'object' ? <pre className="whitespace-pre-wrap">{JSON.stringify(expectation, null, 2)}</pre> : null}
-        </li>;
-      })}
-    </ol>
-  </details>;
+function ruleLines(rule: Record<string, unknown>, expectedOutput: string, t: Translate) {
+  const textList = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+  const rows = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item)) : [];
+  const forbidden = textList(rule.forbiddenTools);
+  const order = textList(rule.toolOrder);
+  const match = rule.outputMatch === 'exact' || rule.outputMatch === 'contains' ? rule.outputMatch : undefined;
+  return [
+    ...(match && expectedOutput ? [t(key + 'ruleOutputMatch', {
+      mode: t('evaluation.datasetParity.' + (match === 'exact' ? 'exactMatch' : 'containsMatch')),
+    })] : []),
+    ...(typeof rule.contains === 'string' ? [t(key + 'ruleContains', { value: rule.contains })] : []),
+    ...(typeof rule.pattern === 'string' && rule.pattern ? [t(key + 'rulePattern', { value: rule.pattern })] : []),
+    ...(typeof rule.expectedSkill === 'string' && rule.expectedSkill ? [t(key + 'ruleSkill', { value: rule.expectedSkill })] : []),
+    ...(typeof rule.state === 'string' && rule.state ? [t(key + 'ruleState', { value: rule.state })] : []),
+    ...rows(rule.requiredTools).flatMap(tool => typeof tool.name === 'string' ? [
+      t(key + 'ruleRequiredTool', { name: tool.name }) + (tool.arguments == null ? ''
+        : t(key + 'ruleToolArguments', { value: JSON.stringify(tool.arguments) })),
+    ] : []),
+    ...(forbidden.length ? [t(key + 'ruleForbiddenTools', { value: forbidden.join(t(key + 'ruleListSeparator')) })] : []),
+    ...(order.length ? [t(key + 'ruleToolOrder', { value: order.join(' → ') })] : []),
+    ...rows(rule.fields).flatMap(field => typeof field.path === 'string' ? [[
+      t(key + 'ruleField', { path: field.path, required: t(key + (field.required === false ? 'ruleOptional' : 'ruleRequired')) }),
+      ...(typeof field.type === 'string' ? [field.type] : []),
+      ...(Object.hasOwn(field, 'equals') ? [t(key + 'ruleEquals', { value: JSON.stringify(field.equals) })] : []),
+      ...(typeof field.min === 'number' ? [t(key + 'ruleMinimum', { value: field.min })] : []),
+      ...(typeof field.max === 'number' ? [t(key + 'ruleMaximum', { value: field.max })] : []),
+      ...(Array.isArray(field.enum) ? [t(key + 'ruleEnum', { value: JSON.stringify(field.enum) })] : []),
+    ].join(t(key + 'ruleListSeparator'))] : []),
+  ];
 }
 
-export function DatasetExpectedAnswers({ cases, dataset, comparison = false }: {
+function AnswerPopover({ label, title, compact = false, children }: {
+  label: string;
+  title: string;
+  compact?: boolean;
+  children: ReactNode;
+}) {
+  const popoverId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const content = panel.current;
+    if (!open || !button || !content) return;
+    const reposition = () => {
+      const anchor = button.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const above = anchor.top - 14;
+      const below = clientHeight - anchor.bottom - 14;
+      const preferAbove = content.scrollHeight > below && above > below;
+      content.style.left = Math.max(8, Math.min(anchor.left, clientWidth - content.offsetWidth - 8)) + 'px';
+      content.style.top = preferAbove ? 'auto' : anchor.bottom + 6 + 'px';
+      content.style.bottom = preferAbove ? clientHeight - anchor.top + 6 + 'px' : 'auto';
+      content.style.maxHeight = Math.max(0, Math.min(clientHeight * (compact ? 0.6 : 0.7), preferAbove ? above : below)) + 'px';
+    };
+    reposition();
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
+  }, [open, compact]);
+
+  return <>
+    <Button ref={trigger} type="button" variant={compact ? 'ghost' : 'outline'} size="sm" className={compact ? undefined : 'mt-1'}
+      popoverTarget={popoverId} aria-controls={popoverId} aria-expanded={open}>
+      {label}
+    </Button>
+    <div ref={panel} id={popoverId} popover="auto" role="dialog" aria-label={title}
+      onToggle={event => setOpen(event.newState === 'open')}
+      className={'fixed inset-auto m-0 overflow-auto overscroll-contain rounded-md border border-card-border bg-card p-4 text-card-foreground shadow-sm ' +
+        (compact ? 'max-h-[60vh] w-[min(90vw,32rem)]' : 'max-h-[70vh] w-[min(90vw,42rem)]')}>
+      {children}
+    </div>
+  </>;
+}
+
+function DatasetCaseRules({ values, datasetId }: { values?: ReferenceCase['values']; datasetId?: string }) {
+  const { t } = useI18n();
+  const savedTurns = values?.turns;
+  if (savedTurns === undefined) return null;
+  const turns = readConversationPreview(savedTurns);
+  if (!turns) return <span className="block text-xs text-error">{t(key + 'invalidConversationRules')}</span>;
+  const title = t(key + 'conversationRulesTitle');
+  return <div><AnswerPopover label={t(key + 'conversationRules', { count: turns.length })} title={title}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <b className="text-sm">{title}</b>
+        {datasetId && <Link href={'/dataset/' + encodeURIComponent(datasetId)} className="text-xs text-primary">
+          {t(key + 'editConversationDataset')}
+        </Link>}
+      </div>
+      <p className="mb-3 text-xs text-foreground-muted">{t(key + 'conversationRulesSnapshot')}</p>
+      <div className="grid gap-3">{turns.map((turn, index) => {
+        const checks = ruleLines(turn.expectation, turn.expectedOutput, t);
+        return <section key={turn.id} className="rounded-md border border-border p-3 text-xs">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <b>{t('evaluation.datasetParity.turnNumber', { number: index + 1 })}</b>
+            {!turn.expectation.outputMatch && checks.length > 0 && <span className="text-foreground-muted">
+              {t(key + (turn.expectation.blocking === false ? 'historicalRules' : 'historicalBlockingRules'))}
+            </span>}
+          </div>
+          <dl className="grid gap-1.5">
+            <dt className="text-foreground-muted">{t('evaluation.datasetWorkspace.input')}</dt>
+            <dd className="whitespace-pre-wrap wrap-anywhere">{turn.input}</dd>
+            <dt className="text-foreground-muted">{t('evaluation.datasetWorkspace.referenceOutput')}</dt>
+            <dd className="whitespace-pre-wrap wrap-anywhere">{turn.expectedOutput || t(key + 'unconfiguredOutput')}</dd>
+          </dl>
+          <div className="mt-2 border-t border-border pt-2">{checks.length
+            ? <ul className="grid list-disc gap-1 pl-4">{checks.map((text, i) => <li key={i} className="whitespace-pre-wrap wrap-anywhere">{text}</li>)}</ul>
+            : <span className="text-foreground-muted">{t(key + 'noDeterministicRules')}</span>}
+          </div>
+        </section>;
+      })}</div>
+  </AnswerPopover></div>;
+}
+
+export function DatasetExpectedAnswers({ cases, dataset, comparison = false, faultModes }: {
   cases: readonly ReferenceCase[];
   dataset?: DatasetVersion;
   comparison?: boolean;
+  faultModes?: readonly FaultMode[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const covered = cases.filter(item => item.expectedOutput.trim()).length;
   const reliability = dataset?.datasetKind === 'reliability';
+  const heading = 'whitespace-nowrap border-b border-border px-3 py-[9px] text-[10.5px] font-semibold uppercase tracking-[0.045em] text-foreground-muted';
+  const cell = 'border-b border-border px-3 py-[9px] align-middle text-[12.5px] text-foreground-secondary';
   return <section className="space-y-3">
-    <h2 className="text-sm font-bold">{t(key + 'checkDatasetAnswers')}</h2>
-    <p className="text-xs text-foreground-secondary">{t(key + (comparison ? 'comparisonDatasetReference' :
+    <h2 className="mb-1 text-sm font-extrabold">{t(key + 'checkDatasetAnswers')}</h2>
+    <p className="text-xs leading-[1.6] text-foreground-secondary">{t(key + (comparison ? 'comparisonDatasetReference' :
       reliability ? 'reliabilityBeforeExecution' : 'beforeExecution'))}</p>
     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background-secondary px-3 py-2.5 text-xs">
       <b>{t(key + 'datasetCoverage', { covered, total: cases.length })}</b>
       <span className="text-foreground-muted">{t(key + (covered === cases.length ? 'coverageComplete' : 'coverageIncomplete'))}</span>
     </div>
-    <div className="max-h-[420px] overflow-auto rounded-lg border border-border">
-      <table className="w-full min-w-[560px] text-left text-xs">
-        <thead className="sticky top-0 bg-background-secondary"><tr>
-          <th scope="col" className="p-2.5">{t(key + 'taskInput')}</th>
-          {reliability && <th scope="col" className="p-2.5">{t(key + 'faultType')}</th>}
-          <th scope="col" className="p-2.5">{t('evaluation.experimentWizard.expectedAnswers')}</th>
-          <th scope="col" className="p-2.5">{t(key + 'status')}</th>
+    <div className="max-h-[420px] overflow-auto rounded-[10px] border border-border">
+      <table className="w-full min-w-[820px] border-collapse text-left">
+        <thead className="sticky top-0 z-[1] bg-background-secondary"><tr>
+          <th scope="col" className={heading}>{t(key + 'taskInput')}</th>
+          {reliability && <th scope="col" className={heading}>{t(key + 'faultType')}</th>}
+          <th scope="col" className={heading}>{t('evaluation.experimentWizard.expectedAnswers')}</th>
+          <th scope="col" className={heading}>{t(key + 'status')}</th>
         </tr></thead>
-        <tbody>{cases.map(item => <tr className="border-t border-border align-top" key={item.id}>
-          <td className="max-w-[320px] whitespace-pre-wrap break-words p-2.5">{item.input || missing}<DatasetCaseRules values={item.values} /></td>
-          {reliability && <td className="p-2.5">{typeof item.values?.fault_injection_type === 'string' ? item.values.fault_injection_type : missing}</td>}
-          <td className="max-w-[360px] whitespace-pre-wrap break-words p-2.5">{item.expectedOutput || missing}</td>
-          <td className="p-2.5"><span className={caseStatus(Boolean(item.expectedOutput.trim()))}>
+        <tbody>{cases.map(item => <tr key={item.id}>
+          <td className={cell + ' max-w-[320px] break-words text-foreground'} title={item.input}>
+            {truncateCasePreview(item.input, 90)}<DatasetCaseRules values={item.values} datasetId={dataset?.id} />
+          </td>
+          {reliability && <td className={cell}>{reliabilityCaseFaultLabel(item.values, faultModes, locale) || missing}</td>}
+          <td className={cell + ' max-w-[360px] break-words'} title={item.expectedOutput}>{truncateCasePreview(item.expectedOutput, 110)}</td>
+          <td className={cell}><span className={caseStatus(Boolean(item.expectedOutput.trim()))}>
             {t(key + (item.expectedOutput.trim() ? 'datasetProvided' : 'notAnnotated'))}
           </span></td>
         </tr>)}</tbody>
@@ -298,7 +407,7 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
           <div className="flex flex-wrap items-center gap-2.5 px-3 py-2.5">
             <div className="min-w-0 flex-1 basis-40">
               <p className="truncate text-[13px] font-bold" title={input}>{preview?.input || input || evidence.traceId}</p>
-              <DatasetCaseRules values={values} />
+              <DatasetCaseRules values={values} datasetId={dataset?.id} />
               <p className="truncate text-[11px] text-foreground-muted" title={preview?.output}>
                 {t(key + 'actualOutput')} {preview?.output || (preview === undefined ? t(key + 'loadingTrace') :
                   preview === null ? t(key + 'traceUnavailable') : missing)}
@@ -306,10 +415,15 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
               {annotation && !open && <p className="truncate text-[11px] text-success" title={answer}>
                 {t('evaluation.experimentWizard.expectedOutput')} {answer}
               </p>}
-              {dataset && evidence.referenceOutput !== undefined && <details className="text-[11px] text-foreground-muted">
-                <summary className="cursor-pointer">{t('evaluation.experimentWizard.seeOriginalAnswer')} · v{dataset.revision}</summary>
-                <p className="whitespace-pre-wrap break-words">{expectedOutput || missing}</p>
-              </details>}
+              {dataset && evidence.referenceOutput !== undefined && evidence.referenceOutput !== expectedOutput &&
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground-secondary">
+                  <span>{t(key + 'referenceOverrideNotice', { version: dataset.revision })}</span>
+                  <AnswerPopover compact label={t('evaluation.experimentWizard.seeOriginalAnswer')}
+                    title={t(key + 'originalAnswerTitle', { version: dataset.revision })}>
+                    <b className="text-xs">{t(key + 'originalAnswerTitle', { version: dataset.revision })}</b>
+                    <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{expectedOutput || t(key + 'originalAnswerEmpty')}</p>
+                  </AnswerPopover>
+                </div>}
             </div>
             <span className={caseStatus(annotation)}>{t(key + (annotation ? 'annotated' : 'notAnnotated'))}</span>
             <span className={caseStatus(hasCatalog)}>{t(catalog ? key + 'catalogAvailable' : evidence.contextSource

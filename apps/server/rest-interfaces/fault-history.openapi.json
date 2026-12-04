@@ -32,6 +32,18 @@
             }
           },
           {
+            "name": "facet",
+            "in": "query",
+            "description": "值为 values 时，按当前可见范围和给定筛选返回指定字段的候选及执行次数，不应用分页参数。",
+            "schema": { "type": "string", "enum": ["values"] }
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "description": "facet=values 时必填。Skill 对主子执行按执行和 Skill 去重，子 Agent 类型只统计子执行，其余字段统计主执行。",
+            "schema": { "type": "string", "enum": ["skill", "subagentType", "framework", "sourceKind", "agentName", "model"] }
+          },
+          {
             "name": "summary",
             "in": "query",
             "description": "值为 statistics 时，按相同筛选和项目可见范围统计全部匹配记录。统计忽略分页游标和每页数量。",
@@ -310,13 +322,14 @@
         ],
         "responses": {
           "200": {
-            "description": "可见的执行记录，或全部匹配记录的统计。",
+            "description": "可见执行、全部匹配记录的统计，或指定字段的候选。",
             "content": {
               "application/json": {
                 "schema": {
                   "oneOf": [
                     { "$ref": "#/components/schemas/ObservationHistory" },
-                    { "$ref": "#/components/schemas/TraceListStatistics" }
+                    { "$ref": "#/components/schemas/TraceListStatistics" },
+                    { "$ref": "#/components/schemas/TraceFacetValues" }
                   ]
                 }
               }
@@ -403,6 +416,15 @@
           {
             "name": "includeHistory",
             "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "includeSummaries",
+            "in": "query",
+            "description": "同时传 includeHistory=true 时，为当前会话和最近 20 个历史会话补充首条提问、消息数和更新时间。",
             "schema": {
               "type": "boolean",
               "default": false
@@ -619,6 +641,24 @@
           "retryable"
         ]
       },
+      "TraceFacetValues": {
+        "type": "object",
+        "required": ["values"],
+        "properties": {
+          "values": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": ["value", "count"],
+              "properties": {
+                "value": { "type": "string", "minLength": 1 },
+                "count": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      },
       "TraceListStatistics": {
         "type": "object",
         "required": ["total", "failedCount", "avgLatencyMs", "toolErrorRate"],
@@ -828,7 +868,16 @@
             "type": "array",
             "description": "includeHistory=true 时返回调用者在该执行记录下的会话列表。",
             "items": {
-              "$ref": "#/components/schemas/DiagnosisSession"
+              "allOf": [
+                { "$ref": "#/components/schemas/DiagnosisSession" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "title": { "type": "string", "maxLength": 60 },
+                    "messageCount": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ]
             }
           },
           "session": {

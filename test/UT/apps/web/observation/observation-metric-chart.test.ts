@@ -27,3 +27,15 @@ test('stacked bars and a fixed axis ceiling share geometry with point tooltips',
   assert.deepEqual(chart.series[1].segments[0][0], { x: 50, y: 95, y0: 98, value: 3 });
   assert.deepEqual(chart.series[2].segments[0][0], { x: 50, y: 90, y0: 100, value: 10 });
 });
+
+test('mixed-unit charts scale call bars and a latency line on independent axes', () => {
+  const chart = metricChartData([
+    { at: 1, label: 'first', values: { calls: 12, latency: 240 } },
+    { at: 2, label: 'second', values: { calls: 20, latency: null } },
+  ], [{ key: 'calls', bar: true }, { key: 'latency', axis: 'right' }]);
+
+  assert.equal(chart.yMax, 20);
+  assert.equal(chart.rightYMax, 300);
+  assert.deepEqual(chart.series[0].segments[0][0], { x: 0, y: 40, y0: 100, value: 12 });
+  assert.deepEqual(chart.series[1].segments[0], [{ x: 0, y: 20, y0: 100, value: 240 }]);
+});

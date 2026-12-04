@@ -32,6 +32,15 @@ function text(value: DatasetValue | undefined) {
   return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
 }
 
+function firstMappedValue(
+  values: Record<string, DatasetValue>,
+  mappings: DatasetBackflowRequest['fieldMappings'],
+  source: 'input' | 'output' | 'trace',
+) {
+  const mapping = mappings.find(item => item.source === source && Object.hasOwn(values, item.key));
+  return mapping ? values[mapping.key] : undefined;
+}
+
 function mergeFields(existing: readonly DatasetField[], additions: readonly DatasetField[]) {
   const byKey = new Map(existing.map(item => [item.key, item]));
   for (const field of additions) {
@@ -94,8 +103,11 @@ export function createTraceBackflow(
         if (value === undefined || (value === null && field.type !== 'json')) return [];
         return [[field.key, field.type === 'text' ? text(value) : value]];
       }));
-      cases.set(id, { id, input: text(draft.values.input) || draft.source.traceId, expectedOutput: text(draft.values.output),
-        trajectory: '', evaluationFocus: '', tags: [], values });
+      const inputValue = firstMappedValue(values, input.fieldMappings, 'input');
+      const outputValue = firstMappedValue(values, input.fieldMappings, 'output');
+      cases.set(id, { id, input: text(inputValue ?? draft.values.input) || draft.source.traceId,
+        expectedOutput: text(outputValue === undefined ? draft.values.output : outputValue),
+        trajectory: text(firstMappedValue(values, input.fieldMappings, 'trace')), evaluationFocus: '', tags: [], values });
       caseIds.push(id);
     }
     const changes: Changes = { caseIds, inserted: caseIds.length, skippedDuplicates: input.cases.length - caseIds.length,

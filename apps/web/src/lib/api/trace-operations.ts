@@ -68,10 +68,13 @@ export interface TraceRun {
   traceId?: string;
   spanId?: string;
   isSubagent?: boolean;
+  subagentName?: string;
+  subagentType?: string;
   timestamp: string;
   platform?: string;
   agentName?: string;
   input?: string;
+  output?: string;
   status: string;
   traceStatus?: string;
   anomaly?: 'normal' | 'detecting' | 'abnormal';
@@ -96,6 +99,14 @@ export interface TraceFilterOptions {
   sources: string[];
   agents: string[];
   users?: string[];
+}
+
+const traceFacetColumns = ['skill', 'subagentType', 'framework', 'sourceKind', 'agentName', 'model'] as const;
+export type TraceFacetColumn = typeof traceFacetColumns[number];
+export interface TraceFacetValue { value: string; count: number }
+
+export function isTraceFacetColumn(column: string): column is TraceFacetColumn {
+  return traceFacetColumns.some(value => value === column);
 }
 
 export interface TraceListStatistics {
@@ -157,9 +168,9 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
       if (cursor) params.set('cursor', cursor);
       return executions(projectId, params, signal);
     },
-    async page(projectId: string, filters: TraceFilters, page: number, limit: number, signal?: AbortSignal) {
+    async page(projectId: string, filters: TraceFilters, page: number, limit: number, signal?: AbortSignal, includeOutput = false) {
       const params = traceFilterParams(filters);
-      params.set('fields', 'light');
+      if (!includeOutput) params.set('fields', 'light');
       params.set('page', String(page));
       params.set('limit', String(limit));
       return executions(projectId, params, signal);
@@ -185,6 +196,16 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
         throw createUiError('web.errors.traceOperations.apiResponseError', 'WEB_API_RESPONSE_ERROR');
       }
       return { ...options, sources: options.sources.filter(isProductSource) };
+    },
+    async facetValues(projectId: string, column: TraceFacetColumn, signal?: AbortSignal): Promise<TraceFacetValue[]> {
+      const query = new URLSearchParams({ scope: 'all', facet: 'values', column });
+      const data = await requestJson(transport, `${observation(projectId)}/observation-data?${query}`, signal) as
+        { values?: TraceFacetValue[] } | undefined;
+      if (!Array.isArray(data?.values) || data.values.some(item => typeof item?.value !== 'string' || !item.value ||
+          !Number.isSafeInteger(item.count) || item.count < 1)) {
+        throw createUiError('web.errors.traceOperations.apiResponseError', 'WEB_API_RESPONSE_ERROR');
+      }
+      return column === 'sourceKind' ? data.values.filter(item => isProductSource(item.value)) : data.values;
     },
     async findExecution(projectId: string, traceId: string, signal?: AbortSignal) {
       const { items } = await executions(projectId, new URLSearchParams({ traceId, fields: 'light' }), signal);

@@ -43,7 +43,7 @@ function mean(xs: number[]): number { return xs.length ? xs.reduce((a, b) => a +
 
 const SECURITY_PATTERNS = /(inject|injection|越权|未授权|unauthorized|越界|pii|敏感信息|泄露|leak|prompt\s*injection|jailbreak)/i;
 /** 安全护栏命中检测（双侧）。MVP 启发式：扫 failures 文本 + 已置 safety 位（FR-003）。 */
-function detectSecurityHit(t: TraceLite): boolean {
+export function detectSecurityHit(t: Pick<TraceLite, 'safety' | 'failures'>): boolean {
     if (t.safety === 0) return true;
     for (const f of t.failures ?? []) {
         const blob = `${f.failure_type ?? ''} ${f.description ?? ''} ${f.context ?? ''}`;

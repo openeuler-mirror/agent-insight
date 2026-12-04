@@ -1,5 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
+import type { ApiError } from '../errors/api-request';
 
 export interface ObservedExecution {
   executionId: string;
@@ -31,6 +32,8 @@ export interface ObservedExecution {
   toolCallCount?: number;
   label?: string;
   rejudgeJobId?: string;
+  rejudgeState?: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  rejudgeError?: ApiError;
   toolCallErrorCount?: number;
   skills?: string[];
   agents?: string[];
@@ -49,9 +52,14 @@ export interface DiagnosisSession {
   updatedAt: string;
 }
 
+export interface DiagnosisSessionSummary extends DiagnosisSession {
+  title?: string;
+  messageCount?: number;
+}
+
 export interface DiagnosisConversation {
   session: DiagnosisSession | null;
-  sessions?: DiagnosisSession[];
+  sessions?: DiagnosisSessionSummary[];
   messages: { id: string; role: string; content: string; createdAt: string; spanIds?: string[] }[];
 }
 
@@ -110,16 +118,19 @@ export function createFaultHistoryClient(transport: typeof fetch = fetch) {
     createSession(projectId: string, executionId: string, key: string, signal?: AbortSignal) {
       return openSession(projectId, executionId, signal, key);
     },
-    async session(projectId: string, executionId: string, signal?: AbortSignal, selection?: { sessionId?: string; includeHistory?: boolean }) {
+    async session(projectId: string, executionId: string, signal?: AbortSignal, selection?: { sessionId?: string; includeHistory?: boolean; includeSummaries?: boolean }) {
       const params = new URLSearchParams({ executionId });
       if (selection?.sessionId) params.set('sessionId', selection.sessionId);
       if (selection?.includeHistory) params.set('includeHistory', 'true');
+      if (selection?.includeSummaries) params.set('includeSummaries', 'true');
       const path = `${project(projectId)}/diagnosis/sessions?${params}`;
       const data = await requestJson(transport, path, signal) as DiagnosisConversation | undefined;
       if (!Array.isArray(data?.messages) || (data.session !== null && data.session?.executionId !== executionId) ||
         (selection?.sessionId !== undefined && data.session?.id !== selection.sessionId) ||
         (selection?.includeHistory === true && (!Array.isArray(data.sessions) ||
-          data.sessions.some(session => !session || session.executionId !== executionId || typeof session.id !== 'string')))) {
+          data.sessions.some(session => !session || session.executionId !== executionId || typeof session.id !== 'string' ||
+            (session.title !== undefined && typeof session.title !== 'string') ||
+            (session.messageCount !== undefined && (!Number.isSafeInteger(session.messageCount) || session.messageCount < 0)))))) {
         throw createUiError("web.errors.faultHistory.apiResponseError.3", "WEB_API_RESPONSE_ERROR");
       }
       return data;

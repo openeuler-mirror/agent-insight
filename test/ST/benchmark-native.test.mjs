@@ -236,7 +236,14 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   assert.deepEqual(completed.progress.map(step => [step.module, step.state]), [
     ['evaluation', 'completed'], ['benchmark', 'completed'], ['report', 'completed'],
   ]);
-  assert.equal((await api(b, diagnosis, 200)).runs[0].id, background.id);
+  const queuedRun = (await api(b, diagnosis, 200)).runs[0];
+  assert.equal(queuedRun.id, background.id);
+  assert.equal(completed.createdAt, queuedRun.createdAt);
+  for (const stage of completed.progress) {
+    assert.ok(Number.isFinite(Date.parse(stage.updatedAt)) && Date.parse(stage.updatedAt) >= Date.parse(completed.createdAt),
+      'Stage completion has a persisted timestamp');
+  }
+  assert.deepEqual(await api(a, projectPath + '/diagnosis/runs/' + background.id, 200), completed);
   const wrongProject = await api(b, reportPath.replace(projectPath, '/v1/projects/unrelated'), 403);
   assert.equal(wrongProject.code, 'PROJECT_FORBIDDEN');
   await second.stop();

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TagKind, type TraceTag } from '@/lib/api/version-management';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 const api = createTraceOperations();

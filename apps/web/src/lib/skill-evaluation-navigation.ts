@@ -4,9 +4,10 @@ export function selectSkillForEvaluation<T extends { name: string }>(items: read
 }
 
 export function skillEvaluationHref(name: string, version: number | undefined, showStatic: boolean): string {
-  const query = new URLSearchParams();
-  if (name) query.set('skill', name);
+  if (!name.trim()) return '/skill-workbench';
+
+  const query = new URLSearchParams({ skill: name });
   if (version !== undefined) query.set('version', String(version));
   if (showStatic) query.set('view', 'static');
-  return '/skill-eval' + (query.size ? '?' + query : '');
+  return '/skill-eval?' + query;
 }

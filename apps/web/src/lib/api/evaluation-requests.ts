@@ -2,7 +2,8 @@ import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
 import { traceFilterParams } from './trace-operations';
 import type { TraceFilters } from './trace-operations';
-import type { ApiError, TraceSummary } from './observation';
+import type { TraceSummary } from './observation';
+import type { ApiError } from '../errors/api-request';
 import type { AgentSummary } from './agent-overview';
 import type { TraceCaseSource } from './dataset-backflow';
 

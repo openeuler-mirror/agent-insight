@@ -18,25 +18,32 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { createEvaluationClient, type EvaluatorDescriptor } from '@/lib/api/evaluation';
-import { readExperimentCase } from '@/lib/api/evaluation-details';
-import { createExperimentManagementApi, type ExperimentCaseRow } from '@/lib/api/experiment-management';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { createEvaluationClient, type EvaluatorDescriptor, type Experiment } from '@/lib/api/evaluation';
+import { readExperimentCase, readExperimentDatasetCase } from '@/lib/api/evaluation-details';
+import { createExperimentManagementApi, type ExperimentCaseFailure, type ExperimentCaseRow } from '@/lib/api/experiment-management';
+import { isNativeWorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
+import { effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
 import { ExperimentComments } from './ExperimentManagement';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
-import { ExperimentCaseScoreCard, type CaseScore } from './ExperimentCaseScoreCard';
+import { ExperimentCaseScoreCard, isDiagnosableCaseScore, type CaseScore } from './ExperimentCaseScoreCard';
 import { useEvaluationMutation } from './useEvaluationMutation';
+import { useInsightRead } from './InsightReadState';
 import { useI18n } from '@/i18n/provider';
 
-type CaseDetail = Omit<Awaited<ReturnType<typeof readExperimentCase>>, 'results'> & {
+type ResolvedCase = Awaited<ReturnType<typeof readExperimentCase>>;
+type CaseDetail = Omit<ResolvedCase, 'results' | 'item'> & {
+  item?: ResolvedCase['item'];
   row?: ExperimentCaseRow;
   results: CaseScore[];
   descriptors: EvaluatorDescriptor[];
 };
 
+type DiagnosisSelection = { ids: string[]; busy: boolean; update(id: string, checked: boolean): void };
+const maxDiagnosisResults = 30;
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
 const card = { background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10 } as const;
@@ -45,13 +52,26 @@ const action = {
   padding: '4px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--background-secondary)',
 } as const;
 
+function ExecutionFailureNotice({ failure, jobFailure }: { failure?: ExperimentCaseFailure; jobFailure: boolean }) {
+  const { t } = useI18n();
+  const copy = 'evaluation.experimentCaseDetail.';
+  return <div role="alert" className="mb-3.5 flex flex-wrap items-start gap-x-2.5 gap-y-1 rounded-[9px] border border-error-border bg-error-subtle px-3 py-2.5 text-xs">
+    <span className="font-bold text-error">{t(copy + (jobFailure ? 'experimentExecutionFailed' : 'executionFailed'))}</span>
+    <span className="min-w-0 break-words leading-[1.5] text-foreground-secondary [overflow-wrap:anywhere]">
+      {failure?.message || t(copy + 'failureReasonUnavailable')}
+      {failure?.errorId && <> · {t(copy + 'failureErrorId', { errorId: failure.errorId })}</>}
+    </span>
+    <span className="ml-auto break-all font-mono text-[10.5px] text-error">{failure?.code || 'EXECUTION_FAILED'}</span>
+  </div>;
+}
+
 function CaseEvidence({ input, expected, output }: { input: string; expected?: string; output?: string }) {
   const { t } = useI18n();
-  return <div className="mb-3.5 grid min-w-0 gap-2.5 sm:grid-cols-3">
+  return <div className="mb-4 grid min-w-0 items-stretch gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]">
     {([
       { label: t('evaluation.versionAnalysis.taskInput'), value: input },
-      { label: t('evaluation.experimentCaseDetail.referenceAnswer'), value: expected, missing: t('evaluation.experimentParity.referenceMissing') },
-      { label: t('evaluation.experimentAnalytics.output'), value: output },
+      { label: t('evaluation.experimentWizard.expectedOutput'), value: expected, missing: t('evaluation.experimentParity.referenceMissing') },
+      { label: t('evaluation.experimentManagement.actualOutput'), value: output },
     ]).map(box => (
       <div key={box.label} className="flex min-w-0 flex-col">
         <h2 style={{ fontSize: 11, fontWeight: 600, color: 'var(--foreground-muted)', marginBottom: 5 }}>{box.label}</h2>
@@ -65,7 +85,35 @@ function CaseEvidence({ input, expected, output }: { input: string; expected?: s
   </div>;
 }
 
-function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged }: {
+function ExperimentReferenceOverride({ dataset, original, catalogSource }: {
+  dataset: { id: string; revision: string };
+  original: { id: string; expectedOutput: string };
+  catalogSource?: { dataset: { id: string; revision: string }; caseId: string };
+}) {
+  const { t } = useI18n();
+  const datasetHref = (asset: typeof dataset, caseId: string) =>
+    '/dataset/' + encodeURIComponent(asset.id) + '?' + new URLSearchParams({ revision: asset.revision, case: caseId });
+  return <section className="mb-4 rounded-md border border-border bg-card p-3 text-xs">
+    <p className="font-medium">{t('evaluation.experimentAnswers.referenceOverrideNotice', { version: dataset.revision })}</p>
+    <p className="mt-1 text-foreground-muted">{t('evaluation.experimentWizard.referenceOverrideScope')}</p>
+    <details className="mt-2">
+      <summary className="cursor-pointer text-primary">{t('evaluation.experimentCaseDetail.originalReferenceDetails')}</summary>
+      <div className="mt-2 grid gap-2">
+        <Link className="text-primary hover:underline" href={datasetHref(dataset, original.id)}>
+          {t('evaluation.experimentCaseDetail.originalReferenceCase')}
+        </Link>
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-border p-2">
+          {original.expectedOutput || t('evaluation.experimentAnswers.originalAnswerEmpty')}
+        </pre>
+        {catalogSource && <Link className="text-primary hover:underline" href={datasetHref(catalogSource.dataset, catalogSource.caseId)}>
+          {t('evaluation.experimentCaseDetail.referenceCatalogSource')}
+        </Link>}
+      </div>
+    </details>
+  </section>;
+}
+
+function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged, diagnosis }: {
   projectId: string;
   id: string;
   title: string;
@@ -74,15 +122,17 @@ function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, trace
   trajectory: boolean;
   traceId?: string;
   onChanged: () => void;
+  diagnosis?: DiagnosisSelection;
 }) {
   const { t, localeTag } = useI18n();
-  const scored = rows.flatMap(result => result.status === 'scored' ? [result.humanScore ?? result.score] : []);
+  const scored = experimentScoreValues(rows);
   const adjusted = rows.filter(result => result.status === 'scored' && typeof result.humanScore === 'number').length;
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : undefined;
   if (!rows.length) return null;
   return <section className="mb-3.5 min-w-0 overflow-hidden" style={card}>
     <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-[11px]">
       <h2 className="text-[12.5px] font-semibold">{title}</h2>
+      {diagnosis && <span className="hidden text-[10.5px] text-foreground-muted sm:inline">{t('evaluation.experimentCaseDiagnosis.selectAbove')}</span>}
       <span className="flex-1" />
       <strong className="text-[17px] text-primary">{average?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</strong>
       <span className="text-[10.5px] text-foreground-muted">
@@ -91,23 +141,36 @@ function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, trace
       </span>
     </div>
     <ul className="grid gap-2.5 p-3">
-      {rows.map(result => <ExperimentCaseScoreCard key={result.id ?? JSON.stringify([result.evaluator.key, result.evaluator.version])}
-        projectId={projectId} id={id} result={result} trajectory={trajectory} traceId={traceId}
-        descriptor={descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version)}
-        onChanged={onChanged} />)}
+      {rows.map(result => {
+        const selection = diagnosis && isDiagnosableCaseScore(result) ? {
+          checked: diagnosis.ids.includes(result.id),
+          disabled: diagnosis.busy || (diagnosis.ids.length >= maxDiagnosisResults && !diagnosis.ids.includes(result.id)),
+          select: (checked: boolean) => diagnosis.update(result.id, checked),
+        } : undefined;
+        return <ExperimentCaseScoreCard key={result.id ?? JSON.stringify([result.evaluator.key, result.evaluator.version])}
+          projectId={projectId} id={id} result={result} trajectory={trajectory} traceId={traceId}
+          descriptor={descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version)}
+          onChanged={onChanged} diagnosis={selection} />;
+      })}
     </ul>
   </section>;
 }
 
-export function ExperimentCaseDetail({ projectId, id, caseId, returnPage }: { projectId: string; id: string; caseId: string; returnPage?: ExperimentCasePage }) {
+export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embeddedExperiment, onBack }: {
+  projectId: string; id: string; caseId: string; returnPage?: ExperimentCasePage;
+  embeddedExperiment?: Experiment; onBack?: () => void;
+}) {
   const { t } = useI18n();
   const router = useRouter();
   const operation = useEvaluationMutation();
-  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
+  const [diagnosisIds, setDiagnosisIds] = useState<string[]>();
+  const [diagnosisBusy, setDiagnosisBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [detail, setDetail] = useState<CaseDetail>();
   const [error, setError] = useState<unknown>();
   const [refresh, setRefresh] = useState(0);
+  const [frozenExperiment] = useState(embeddedExperiment);
+  const nativeWorkbench = isNativeWorkbenchExperiment(id);
 
   useEffect(() => {
     const request = new AbortController();
@@ -122,6 +185,11 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage }: { pr
         return { ...source, row, results: initial && !managedResults.length ? initial.results : managedResults };
       });
       setError(undefined);
+      if (!initial && row?.state === 'failed' && !row.failure && !row.retry?.error) {
+        void api.getExperimentReport(projectId, id, request.signal).then(({ job }) => {
+          if (!request.signal.aborted) setDetail(previous => previous && { ...previous, job });
+        }, showFailure);
+      }
       if (row?.state === 'queued' || row?.state === 'running') {
         timer = setTimeout(() => {
           void management.listCases(projectId, id, { caseId, limit: 1 }, request.signal).then(
@@ -135,39 +203,73 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage }: { pr
       if (!request.signal.aborted) setError(failure);
     }
 
-    void Promise.all([
-      readExperimentCase(projectId, id, caseId, request.signal),
-      management.listCases(projectId, id, { caseId, limit: 1 }, request.signal),
-      api.listEvaluators(projectId, request.signal),
-    ]).then(([result, cases, evaluators]) => saveCases(cases, { ...result, descriptors: evaluators.items }), showFailure);
+    const cases = management.listCases(projectId, id, { caseId, limit: 1 }, request.signal);
+    const main = frozenExperiment ? { experiment: frozenExperiment, job: undefined, selectedTrace: undefined, results: [] }
+      : nativeWorkbench ? api.getExperimentReport(projectId, id, request.signal).then(({ experiment, job, results }) => ({
+        experiment, job, selectedTrace: undefined, results: results.filter(result => result.caseId === caseId),
+      })) : readExperimentCase(projectId, id, caseId, request.signal, undefined,
+        cases.then(result => result.cases.find(row => row.id === caseId), () => undefined));
+    void Promise.all([main, cases, api.listEvaluators(projectId, request.signal)]).then(([result, cases, evaluators]) => saveCases(cases, { ...result, descriptors: evaluators.items }), showFailure);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [projectId, id, caseId, refresh]);
+  }, [projectId, id, caseId, refresh, frozenExperiment, nativeWorkbench]);
 
   const reportPath = '/experiments/' + encodeURIComponent(id);
   const experimentPath = reportPath + '?' + casePageParams({ cursors: [], ...returnPage, focus: caseId });
   const returnQuery = casePageParams(returnPage ?? { cursors: [] });
   const casePath = reportPath + '/cases/' + encodeURIComponent(caseId) + (returnQuery.size ? '?' + returnQuery : '');
+  const plan = detail?.experiment.plan;
+  const selectedTrace = detail?.selectedTrace ?? (plan?.mode === 'score_only'
+    ? plan.evidence.find(entry => entry.caseId === caseId) : undefined);
   const traceIds = [...new Set([
-    detail?.row?.traceId, detail?.selectedTrace?.traceId, ...(detail?.results.map(result => result.traceId) ?? []),
+    detail?.row?.traceId, selectedTrace?.traceId, ...(detail?.results.map(result => result.traceId) ?? []),
   ].filter((traceId): traceId is string => Boolean(traceId)))];
-  const input = detail?.row?.input ?? detail?.item.input;
+  const referenceDataset = plan?.mode === 'score_only' && !plan.comparison ? plan.dataset : undefined;
+  const datasetCaseId = detail?.row?.datasetCaseId ?? detail?.row?.id;
+  const readBaseline = useCallback((signal: AbortSignal) => referenceDataset && datasetCaseId
+    ? readExperimentDatasetCase(projectId, referenceDataset, datasetCaseId, signal) : Promise.resolve(undefined),
+  [projectId, referenceDataset, datasetCaseId, refresh]);
+  const baseline = useInsightRead(readBaseline, nativeWorkbench && Boolean(referenceDataset && datasetCaseId));
+  const original = nativeWorkbench ? baseline?.data : detail?.item;
+  const input = detail?.row?.input ?? detail?.item?.input;
+  const expected = detail?.row?.expectedOutput ?? selectedTrace?.referenceOutput ?? detail?.item?.expectedOutput;
+  const override = referenceDataset && typeof original?.expectedOutput === 'string' && expected !== undefined &&
+    expected !== original.expectedOutput ? original : undefined;
+  const output = detail?.row?.actualOutput;
   const title = input?.replace(/\s+/g, ' ').trim() ?? '';
   const refreshCase = () => { setError(undefined); setRefresh(count => count + 1); };
   const running = detail?.row?.state === 'queued' || detail?.row?.state === 'running';
   const retryError = detail?.row?.retry?.error;
+  const jobFailure = !detail?.row?.failure && detail?.job?.state === 'failed';
+  const caseFailure = detail?.row?.failure ??
+    (jobFailure && detail?.job?.errorCode ? { code: detail.job.errorCode, errorId: detail.job.errorId } : undefined);
   const isTrajectory = (result: CaseScore) => detail?.descriptors.find(item =>
     item.key === result.evaluator.key && item.version === result.evaluator.version)?.required.includes('trajectory') ?? false;
+  const diagnosisScores = detail?.results.filter(isDiagnosableCaseScore) ?? [];
+  const selectedIds = diagnosisIds ?? diagnosisScores.filter(result => (effectiveExperimentScore(result) ?? Infinity) < 80)
+    .slice(0, maxDiagnosisResults).map(result => result.id);
+  const selectedScores = diagnosisScores.filter(result => selectedIds.includes(result.id));
+  const diagnosis: DiagnosisSelection = {
+    ids: selectedScores.map(result => result.id),
+    busy: diagnosisBusy,
+    update(resultId, checked) {
+      if (diagnosisBusy) return;
+      if (checked && selectedScores.length >= maxDiagnosisResults) return;
+      const ids = selectedScores.map(result => result.id);
+      setDiagnosisIds(checked ? [...ids, resultId] : ids.filter(id => id !== resultId));
+    },
+  };
 
   return (
     <>
       <div className="mb-3.5 flex flex-wrap items-center gap-3">
-        <Link href={experimentPath} style={action}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>
+        {onBack ? <button type="button" style={action} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</button>
+          : <Link href={experimentPath} style={action}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
         {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={title}>
           {title.length > 60 ? title.slice(0, 60) + '…' : title}
         </span>}
         <span className="flex-1" />
         {detail && <>
-          <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
+          {(!nativeWorkbench || detail.row?.comparisonSide) && <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
             onClick={() => {
               setNotice('');
               void operation.run('retry', async (signal, key) => {
@@ -177,23 +279,28 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage }: { pr
                   refreshCase();
                 }
               });
-            }}>↻ {t('evaluation.experimentManagement.rerunCase')}</button>
-          {!(detail.experiment.plan.mode === 'score_only' && detail.experiment.plan.comparison) &&
+            }}>↻ {t('evaluation.experimentManagement.rerunCase')}</button>}
+          {!nativeWorkbench && !(detail.experiment.plan.mode === 'score_only' && detail.experiment.plan.comparison) &&
           <button type="button" style={action} disabled={operation.busy} className="disabled:opacity-50"
             onClick={() => {
               if (!window.confirm(t('evaluation.experimentManagement.removeThisCaseFromTheExperiment'))) return;
               void operation.run('delete-case', async signal => {
                 const result = await management.deleteCase(projectId, id, caseId, signal);
-                if (!signal.aborted) router.push(result.experimentDeleted ? '/experiments' : '/experiments/' + encodeURIComponent(id));
+                if (signal.aborted) return;
+                if (!result.experimentDeleted && onBack) onBack();
+                else router.push(result.experimentDeleted ? '/experiments' :
+                  reportPath + (returnQuery.size ? '?' + returnQuery : ''));
               });
             }}>{t('evaluation.experimentManagement.removeCase')}</button>}
-          <button type="button" style={action} aria-expanded={diagnosisOpen} aria-controls="experiment-case-diagnosis"
-            onClick={() => setDiagnosisOpen(value => !value)}>{t('evaluation.experimentCaseDiagnosis.caseDiagnosis')}</button>
         </>}
-        {traceIds.map(traceId => <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId)}
-          style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
-          {t('evaluation.experimentWorkspace.viewTrace')} →
-        </Link>)}
+        {traceIds.map(traceId => {
+          const span = selectedTrace?.traceId === traceId && selectedTrace.spanId
+            ? '?' + new URLSearchParams({ spanId: selectedTrace.spanId }) : '';
+          return <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId) + span}
+            style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
+            {t('evaluation.experimentWorkspace.viewTrace')} →
+          </Link>;
+        })}
         <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>
       </div>
       {notice && <p role="status" className="mb-3 text-xs text-foreground-muted">{notice}</p>}
@@ -215,21 +322,28 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage }: { pr
           {detail.row && <span>{t('evaluation.experimentManagement.runStatus')} · {t('evaluation.experimentWorkspace.' +
             (detail.row.state === 'cancelled' ? 'canceled' : detail.row.state))}</span>}
         </div>
-        <CaseEvidence input={input ?? ''} expected={detail.row?.expectedOutput ?? detail.selectedTrace?.referenceOutput ?? detail.item.expectedOutput}
-          output={detail.row?.actualOutput} />
+        {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure} />}
+        {referenceDataset && override && <ExperimentReferenceOverride dataset={referenceDataset} original={override}
+          catalogSource={selectedTrace?.contextSource} />}
+        <CaseEvidence input={input ?? ''} expected={expected} output={output} />
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
           rows={detail.results.filter(result => !isTrajectory(result))} descriptors={detail.descriptors}
-          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} />
+          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation')}
           rows={detail.results.filter(isTrajectory)} descriptors={detail.descriptors}
-          trajectory traceId={traceIds[0]} onChanged={refreshCase} />
+          trajectory traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
         {!detail.results.length && <p className="mb-3.5 p-6 text-center text-xs text-foreground-muted" style={card}>
           {t('evaluation.experimentCaseDetail.thisCaseHasNoScoresYet')}</p>}
-        <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId} open={diagnosisOpen} />
-        <div className="mt-3.5 px-4 py-3.5" style={card}>
-          <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
-            title={t('evaluation.experimentManagement.caseComments')} inline />
-        </div>
+        {!nativeWorkbench && <>
+          <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
+            selected={selectedScores} completedCount={diagnosisScores.length}
+            evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark'}
+            evidenceKey={JSON.stringify([input, expected, output, traceIds])} onBusyChange={setDiagnosisBusy} />
+          <div className="mt-3.5 px-4 py-3.5" style={card}>
+            <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
+              title={t('evaluation.experimentManagement.caseComments')} inline />
+          </div>
+        </>}
       </>}
     </>
   );

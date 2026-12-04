@@ -6,6 +6,7 @@ import type { ObservationExecutionProjection } from '../../observation/observati
 import { diagnosisError } from '../diagnosis-input';
 import type { DiagnosisSkillBaseline } from '../diagnosis-service';
 import { collectDiagnosisSkills } from './analyze-trace';
+import { recordedWorkflowDelegations, skillFromParentDelegation, type WorkflowDelegation } from './workflow-delegation';
 
 type Faults = ExecutionArchiveReliability['faults'];
 interface EvidenceStep {
@@ -27,6 +28,7 @@ export interface ArchivedDebugEvidence {
   steps: EvidenceStep[];
   faults: Faults;
   skill?: DiagnosisSkillBaseline;
+  delegations?: WorkflowDelegation[];
 }
 
 const maxSteps = 200;
@@ -71,14 +73,17 @@ function identifySkill(spans: readonly ObservationSpan[]) {
   return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }) };
 }
 
-export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: Faults, projection: ObservationExecutionProjection): ArchivedDebugEvidence {
+export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: Faults, projection: ObservationExecutionProjection,
+  includeWorkflow = false): ArchivedDebugEvidence {
   const selector = projection.identify(executionId);
-  if (!selector || selector.traceId !== trace.traceId || !projection.summarize(trace).some(row => row.executionId === executionId)) {
+  const executions = projection.summarize(trace);
+  if (!selector || selector.traceId !== trace.traceId || !executions.some(row => row.executionId === executionId)) {
     throw diagnosisError('AGENT_DEBUG_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
   }
   if (trace.indexing) throw diagnosisError('AGENT_DEBUG_TRACE_INDEXING', 'conflict', 'Wait for Trace indexing before running Agent Debug.');
   const spans = orderedSpans(trace, selector.spanId);
-  const steps = spans.slice(0, maxSteps).map((span, index): EvidenceStep => {
+  const available = spans.slice(0, maxSteps);
+  const steps = available.map((span, index): EvidenceStep => {
     const attributes = span.attributes;
     const kind = attributes.kind ?? attributes['gen_ai.operation.name'];
     const module = kind === 'tool' || kind === 'execute_tool' ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
@@ -86,18 +91,28 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
     const failed = ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status)
       || attributes['otel.status_code'] === 2;
-    const output = brief(attributes.output ?? attributes['output.value'] ?? attributes.content);
+    const output = brief(attributes.output ?? attributes['output.value'] ?? attributes.content ??
+      (includeWorkflow ? attributes['gen_ai.tool.call.result'] : undefined));
     const error = brief(attributes['exception.message'] ?? attributes.errorMessage ?? attributes.error ?? attributes['otel.status_message']);
     return {
       step: index + 1, spanId: span.spanId, title: span.name.slice(0, 240), module,
-      inputContext: brief(attributes.query ?? attributes.input ?? attributes['input.value'] ?? attributes.arguments),
+      inputContext: brief(attributes.query ?? attributes.input ?? attributes['input.value'] ?? attributes.arguments ??
+        (includeWorkflow ? attributes['gen_ai.tool.call.arguments'] : undefined)),
       agentOutput: module === 'action' ? '' : output,
       environmentResponse: module === 'action' ? error || output : error,
       ...(failed && { errorType: module === 'action' ? 'TOOL_EXECUTION_ERROR' : 'RECORDED_SPAN_ERROR',
         errorEvidence: error || output || 'Recorded status: ' + String(rawStatus ?? 2) }),
     };
   });
-  return { executionId, traceId: trace.traceId, revision: trace.revision, totalSteps: spans.length, steps, skill: identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId)),
+  const root = selector.spanId ? spans.find(span => span.spanId === selector.spanId) : spans.find(span => span.spanId === trace.rootSpanId);
+  const skill = includeWorkflow && selector.spanId && root
+    ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
+    : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+  const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
+  const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available,
+    new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : [])), rootSpanId) : undefined;
+  return { executionId, traceId: trace.traceId, revision: trace.revision, totalSteps: spans.length, steps, skill,
+    ...(delegations && { delegations }),
     faults: faults.slice(0, 20).map(fault => ({ ...fault, summary: fault.summary?.slice(0, 1000) ?? null, timeline: fault.timeline.slice(0, 5) })) };
 }
 
@@ -134,9 +149,19 @@ export function parseModelFindings(raw: string, evidence: ArchivedDebugEvidence)
   });
 }
 
+export function checkRecordedTrace(evidence: ArchivedDebugEvidence): NonNullable<AgentDebugReport['phase1Grid']> {
+  return evidence.steps.map(step => ({
+    step: step.step, module: step.module, errorDetected: Boolean(step.errorType), errorType: step.errorType ?? '',
+    evidence: step.errorEvidence ?? '', reasoning: step.errorType ? 'The Span records an error.' : 'The Span has no recorded error status.',
+    spanId: step.spanId,
+  }));
+}
+
 export function makeAgentDebugReport(
   evidence: ArchivedDebugEvidence, at: string, durationMs: number,
-  model?: { text: string; modelLabel?: string },
+  { model, checks = checkRecordedTrace(evidence) }: {
+    model?: { findings: readonly DebugFinding[]; modelLabel?: string }; checks?: AgentDebugReport['phase1Grid'];
+  } = {},
 ): AgentDebugReport {
   const recorded = evidence.steps.filter(step => step.errorType !== undefined);
   const guidance = 'Inspect the failed step and verify its input and prerequisites before retrying.';
@@ -156,37 +181,46 @@ export function makeAgentDebugReport(
     executionId: evidence.executionId, generatedAt: at, interactionHash: debugDigest(evidence),
     modelLabel: model?.modelLabel,
     ...(evidence.totalSteps > evidence.steps.length && { skippedReason: `Analysed ${evidence.steps.length} of ${evidence.totalSteps} indexed steps.` }),
-    rootCause, findings: [...findings, ...(model ? parseModelFindings(model.text, evidence) : [])], detectorFindings,
+    rootCause, findings: [...findings, ...(model?.findings ?? [])], detectorFindings,
     issues: recorded.map(step => ({ id: 'span-error-' + step.spanId, module: step.module, step: step.step,
       errorType: step.errorType!, severity: 'high', evidence: step.errorEvidence!, reasoning: 'The source Span records an error status.', spanId: step.spanId })),
-    phase1Grid: evidence.steps.map(step => ({ step: step.step, module: step.module, errorDetected: Boolean(step.errorType),
-      errorType: step.errorType ?? '', evidence: step.errorEvidence ?? '',
-      reasoning: step.errorType ? 'The Span records an error.' : 'The Span has no recorded error status.', spanId: step.spanId })),
+    phase1Grid: checks,
     stepRecords: evidence.steps.map(({ step, title, inputContext, agentOutput, environmentResponse, spanId }) => ({ step, title, inputContext, agentOutput, environmentResponse, spanId })),
     stats: { stepCount: evidence.steps.length, candidateWindowCount: recorded.length, issueCount: recorded.length,
       llmCallCount: model ? 1 : 0, durationMs },
   };
 }
 
-export function promptEvidence(evidence: ArchivedDebugEvidence) {
-  const list: object[] = [];
+export function sampleTraceEvidence(evidence: ArchivedDebugEvidence) {
+  const list: ReturnType<typeof traceStepSample>[] = [];
   let size = 0;
   for (const step of evidence.steps) {
-    const sample = { spanId: step.spanId, title: step.title, status: step.errorType,
-      input: step.inputContext.slice(0, 280), output: (step.environmentResponse || step.agentOutput).slice(0, 400) };
+    const sample = traceStepSample(step);
     size += Buffer.byteLength(JSON.stringify(sample)) + 1;
     if (size > 11_000) break;
     list.push(sample);
   }
-  return JSON.stringify(list);
+  return list;
+}
+
+export function traceStepSample(step: EvidenceStep) {
+  return { spanId: step.spanId, title: step.title, status: step.errorType,
+    input: step.inputContext.slice(0, 280), output: (step.environmentResponse || step.agentOutput).slice(0, 400) };
+}
+
+export function promptEvidence(evidence: ArchivedDebugEvidence) {
+  return JSON.stringify(sampleTraceEvidence(evidence));
 }
 
 export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, at: string): SkillsReview {
-  let result: unknown;
-  try { result = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw errorResult(); }
-  if (!Array.isArray(result) || result.length > 20) throw errorResult();
+  let decoded: unknown;
+  try { decoded = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw errorResult(); }
+  const report = Array.isArray(decoded) ? { steps: decoded, suggestions: [] } : decoded;
+  if (!isObject(report) || !Array.isArray(report.steps) || report.steps.length > 20 ||
+      !Array.isArray(report.suggestions) || report.suggestions.length > 8 ||
+      (report.summary !== undefined && !readText(report.summary, 1200))) throw errorResult();
   const observed = new Map(evidence.steps.map(step => [step.spanId, step]));
-  const keyActionResults = result.map((item, index): SkillsReview['keyActionResults'][number] => {
+  const keyActionResults = report.steps.map((item, index): SkillsReview['keyActionResults'][number] => {
     if (!isObject(item) || !readText(item.actionContent, 500) || !readText(item.guidance, 750) ||
       !['covered', 'partial', 'missing', 'not_applicable'].includes(String(item.coverage))) throw errorResult();
     const span = typeof item.spanId === 'string' ? observed.get(item.spanId) : undefined;
@@ -196,5 +230,25 @@ export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, a
       severity: coverage === 'missing' ? 'medium' : 'low', traceComparisonAnalysis: span ? span.title + ' (' + span.spanId + ')' : 'No matching step was identified in the selected evidence.',
       skillImprovementSuggestion: item.guidance as string };
   });
-  return { status: 'done', generatedAt: at, keyActionResults, skillSuggestions: [] };
+  const skillSuggestions = report.suggestions.map((item): SkillsReview['skillSuggestions'][number] => {
+    if (!isObject(item) || !readText(item.category, 100) || !readText(item.summary, 500) ||
+        !readText(item.improvementSuggestion, 750) || !severityValues.includes(String(item.severity)) ||
+        !Array.isArray(item.steps) || item.steps.length === 0 || item.steps.length > 5) throw errorResult();
+    const actions = [...new Set(item.steps)].map(number => {
+      if (!Number.isInteger(number) || number < 1 || number > keyActionResults.length) throw errorResult();
+      return keyActionResults[number - 1];
+    });
+    if (!actions.some(action => action.coverage === 'partial' || action.coverage === 'missing')) throw errorResult();
+    return {
+      category: item.category as string,
+      severity: item.severity as DebugSeverity,
+      summary: item.summary as string,
+      evidence: actions.map(action => action.actionContent + ' — ' + action.traceComparisonAnalysis).join('\n'),
+      improvementSuggestion: item.improvementSuggestion as string,
+    };
+  });
+  return {
+    status: 'done', generatedAt: at, keyActionResults, skillSuggestions,
+    ...(typeof report.summary === 'string' && { reasonText: report.summary.trim() }),
+  };
 }

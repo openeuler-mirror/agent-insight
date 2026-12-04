@@ -1,33 +1,37 @@
 'use client';
 
+import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
-import { downloadBlob } from '@/lib/client/download-blob';
 import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Clock3, Download, FileText, FolderOpen, FolderSearch, History, MessageSquareText, Plus, Sparkles } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, FileUp, FlaskConical, FolderSearch, History, Loader2, MessageSquareText, Plus, Sparkles, WandSparkles } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { cn } from '@/lib/utils';
 import { CopilotLayout } from './CopilotLayout';
+import { SkillDetailWorkspace } from './SkillDetailWorkspace';
+import { CopilotMessage } from './CopilotTranscript';
 import { WorkbenchAssetPicker } from './WorkbenchAssetPicker';
 import { SkillDirectoryUpload } from '@/components/skills/SkillLibraryActions';
 import { SkillGenerator } from '@/components/optimization/SkillGenerator';
-import { SkillOptimizationSessions } from '@/components/optimization/SkillOptimizationSessions';
+import { SkillOptimizationSessions, type OptimizationStartRequest } from '@/components/optimization/SkillOptimizationSessions';
 import { SkillCandidateRecords } from '@/components/optimization/SkillCandidateRecords';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { createSkillWorkbenchClient, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/skill-workbench';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { skillOptimizationFeedbackLimit, type OptimizationIteration } from '@/lib/api/skill-optimization-session';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { WorkbenchStaticQuality } from './WorkbenchStaticQuality';
 import { WorkbenchExperiments } from './WorkbenchExperiments';
+import { WorkbenchDraftReport } from './WorkbenchDraftReport';
+import { useInsightRead } from '@/components/evaluation/InsightReadState';
 
 const api = createSkillWorkbenchClient();
 const library = createSkillLibraryClient();
+const assetSelectClass = 'h-8 min-w-0 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50';
 type Result<T> = { value: T } | { error: unknown };
-const stageLabels = (t: Translate) => ({ empty: t('skillWorkbench.skillWorkbench.needsPreparation'), preparing: t('skillWorkbench.skillWorkbench.preparing'), ready: t('skillWorkbench.skillWorkbench.ready'), busy: t('skillWorkbench.skillWorkbench.processing') });
-const sourceLabels = (t: Translate) => ({ generated: t('skillWorkbench.skillWorkbench.generateDraft'), uploaded: t('skillWorkbench.skillWorkbench.uploadDraft'), management: t('skillWorkbench.skillWorkbench.registeredSkill') });
+type ConversationView = { mode: 'generation' | 'optimization'; id: string };
 const typeLabels = (t: Translate) => (new Map([['generation', t('nav.skillWorkspaceGenerate')], ['optimization', t('nav.optimize')], ['evaluation', t('nav.evaluate')], ['experiment', t('nav.experiments')], ['retest', t('optimization.skillCandidateRecords.retest')], ['publish', t('skillWorkbench.skillWorkbench.publish')]]));
 const taskLabels = (t: Translate) => (new Map([['pending', t('skillWorkbench.skillWorkbench.waiting')], ['running', t('tracePage.statusRunning')], ['done', t('tracePage.statusSuccess')], ['completed', t('tracePage.statusSuccess')], ['failed', t('tracePage.statusFailed')], ['cancelled', t('platform.modelConfiguration.cancelled')]]));
 const views = (t: Translate): [WorkbenchView, string][] => ([['detail', t('skillWorkbench.copilot.detail')], ['evaluation', t('skillWorkbench.copilot.evaluation')], ['experiment', t('skillWorkbench.copilot.experiment')], ['optimization', t('skillWorkbench.copilot.optimization')]]);
@@ -68,166 +72,130 @@ function ErrorDetails({ error }: { error: unknown }) {
   );
 }
 
-function SessionFiles({ files }: { files: Record<string, string> }) {
-  const { t } = useI18n();
-  const paths = Object.keys(files).sort((left, right) => left === 'SKILL.md' ? -1 : right === 'SKILL.md' ? 1 : left.localeCompare(right));
-  const [requested, select] = useState('SKILL.md');
-  const selected = Object.hasOwn(files, requested) ? requested : paths[0];
-  const filename = selected?.split('/').at(-1);
-  return <section className="flex min-h-80 min-w-0 flex-1 overflow-hidden rounded-md border border-border" aria-label={t('skillWorkbench.skillWorkbench.sessionFiles')}>
-    <aside className="w-1/3 max-w-60 shrink-0 overflow-y-auto border-r border-border bg-card p-3">
-      <div className="mb-2 flex items-center gap-2 px-2 text-[11px] font-medium text-foreground-muted">
-        <FolderOpen className="size-3.5 shrink-0" aria-hidden />{t('optimization.parity.snapshotFiles', { count: paths.length })}
-      </div>
-      <div className="space-y-0.5">
-        {paths.map(path => <button type="button" key={path} onClick={() => select(path)} aria-pressed={path === selected} title={path}
-          className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs',
-            path === selected ? 'bg-primary-subtle text-primary' : 'text-foreground-secondary hover:bg-background-secondary')}>
-          <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{path}</span>
-        </button>)}
-      </div>
-    </aside>
-    <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-4">
-        <span className="grow truncate text-xs font-medium text-foreground" title={selected}>{selected || t('optimization.parity.noFiles')}</span>
-        <button type="button" className="ai-btn-s inline-flex h-7 shrink-0 items-center gap-1.5 text-[11px]" disabled={!selected}
-          onClick={() => {
-            if (!selected) return;
-            downloadBlob(new Blob([files[selected]], { type: 'text/plain;charset=utf-8' }), filename || 'file');
-          }}><Download className="size-3.5" aria-hidden />{t('optimization.skillGeneratorFiles.downloadFile')}</button>
-      </div>
-      <pre className="max-h-[62dvh] min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-background p-5 font-mono text-xs leading-6 text-foreground-secondary">
-        {selected ? files[selected] : t('skillWorkbench.skillWorkbench.thisSessionHasNoSavedFiles')}
-      </pre>
-    </div>
-  </section>;
+function StarterButton({ icon: Icon, label, disabled, onClick }: {
+  icon: typeof Sparkles; label: string; disabled: boolean; onClick: () => void;
+}) {
+  return <button type="button" disabled={disabled} onClick={onClick}
+    className="flex w-full items-center gap-3 rounded-lg border border-border bg-card px-3 py-3 text-left hover:border-primary hover:bg-primary-subtle disabled:cursor-not-allowed disabled:opacity-60">
+    <span className="flex size-8 items-center justify-center rounded-md bg-primary-subtle text-primary"><Icon className="size-4" aria-hidden /></span>
+    <span className="flex-1 text-xs font-medium text-foreground">{label}</span>
+    <ChevronRight className="size-4 text-foreground-muted" aria-hidden />
+  </button>;
 }
 
-function SessionActions({ projectId, session, onChanged, openConversation }: {
+function SessionActions({ projectId, session, onChanged, openGeneration }: {
   projectId: string;
   session: WorkbenchSession;
   onChanged: (session: WorkbenchSession) => void;
-  openConversation: (mode: 'generation' | 'optimization', id: string) => void;
+  openGeneration: (id: string) => void;
 }) {
   const { t } = useI18n();
   const { run, pending, failure } = useWorkbenchAction();
-  const [preview, setPreview] = useState<{ name: string; version: number; files: Record<string, string> }>();
   const locked = pending || session.stage === 'busy';
-  const draft = session.source === 'uploaded' || session.source === 'generated';
-  const { skillName, workVersion } = session;
+  const { skillName, generatorSessionId, optSessionId } = session;
   const runningOptimization = session.tasks.find(task =>
     task.type === 'optimization' && (task.status === 'running' || task.status === 'pending'));
-  return (
-    <section className="space-y-3 rounded-md border border-border p-3">
-      <h3 className="font-medium">{t('skillWorkbench.skillWorkbench.prepareWorkingVersion')}</h3>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const name = String(data.get('skillName') ?? '').trim();
-        const version = Number(data.get('version'));
-        if (!name || !Number.isSafeInteger(version) || version < 0) return;
-        void run(async signal => {
-          const next = await api.bind(projectId, session.id, name, version, signal);
+
+  function startGeneration() {
+    return run(async signal => {
+      if (generatorSessionId) {
+        const generator = await api.getGeneration(projectId, session.id, signal);
+        if (!signal.aborted) openGeneration(generator);
+        return;
+      }
+      const next = await api.beginGeneration(projectId, session.id, signal);
+      if (!signal.aborted) {
+        onChanged({ ...next.session, generatorSessionId: next.generatorSessionId });
+        openGeneration(next.generatorSessionId);
+      }
+    });
+  }
+
+  return <>
+    {!skillName && <div className="space-y-2">
+      <StarterButton icon={WandSparkles} disabled={locked} onClick={() => void startGeneration()}
+        label={generatorSessionId ? t('skillWorkbench.skillWorkbench.resumeGeneration') : t('skillWorkbench.copilot.generateSkill')} />
+      <SkillDirectoryUpload label={t('skillWorkbench.copilot.uploadExistingSkill')} disabled={locked}
+        renderTrigger={open => <StarterButton icon={FileUp} disabled={locked} onClick={open} label={t('skillWorkbench.copilot.uploadExistingSkill')} />}
+        submit={files => void run(async signal => {
+          const next = await api.upload(projectId, session.id, files, signal);
           if (!signal.aborted) onChanged(next);
-        });
-      }}>
-        <label className="grid min-w-0 flex-1 gap-1 text-sm">{t('optimization.skillHistory.skillName')}<Input name="skillName" required defaultValue={session.source === 'management' ? session.skillName ?? '' : ''} disabled={locked} />
-        </label>
-        <label className="grid w-24 gap-1 text-sm">{t('skillWorkbench.skillWorkbench.versionNumber')}<Input name="version" type="number" min={0} step={1} required disabled={locked}
-            defaultValue={session.source === 'management' ? session.workVersion ?? 0 : 0} />
-        </label>
-        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={event => {
-          const form = event.currentTarget.form;
-          if (!form?.reportValidity()) return;
-          const data = new FormData(form);
-          const name = String(data.get('skillName') ?? '').trim();
-          const version = Number(data.get('version'));
-          if (!name || !Number.isSafeInteger(version) || version < 0) return;
-          void run(async signal => {
-            const result = await library.getVersion(projectId, name, version, signal, true);
-            if (!result.fileContents) throw new Error(t('skillWorkbench.skillWorkbench.couldNotLoadTheFilesForThisVersion'));
-            if (!signal.aborted) setPreview({ name, version, files: result.fileContents });
-          });
-        }}>{t('skillWorkbench.skillWorkbench.previewPublishedVersion')}</Button>
-        <Button type="submit" size="sm" variant="outline" disabled={locked}>{t('skillWorkbench.skillWorkbench.linkPublishedVersion')}</Button>
-      </form>
-      {preview && <div className="space-y-2 rounded-md border border-border p-3">
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <span>{preview.name} · v{preview.version}</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setPreview(undefined)}>{t('skillWorkbench.skillWorkbench.closePreview')}</Button>
-        </div>
-        <SessionFiles key={JSON.stringify([preview.name, preview.version])} files={preview.files} />
-      </div>}
-      <SkillDirectoryUpload label={t('skillWorkbench.skillWorkbench.uploadSkillDraft')} disabled={locked} submit={files => void run(async signal => {
-        const next = await api.upload(projectId, session.id, files, signal);
+        })} />
+      <WorkbenchAssetPicker projectId={projectId} disabled={locked} selectionError={failure} purpose="bind"
+        renderTrigger={open => <StarterButton icon={FolderSearch} disabled={locked} onClick={open} label={t('optimization.parity.assetPickerTitle')} />}
+        onChoose={(item, onChosen) => void run(async signal => {
+          const next = await api.bind(projectId, session.id, item.name, item.version, signal);
+          if (signal.aborted) return;
+          onChanged(next);
+          onChosen();
+        })} />
+    </div>}
+    {(generatorSessionId || optSessionId || runningOptimization) && <div className="flex flex-wrap gap-2">
+      {generatorSessionId && skillName && <Button size="sm" variant="outline" disabled={locked} onClick={() => void startGeneration()}>
+        {t('skillWorkbench.skillWorkbench.resumeGeneration')}
+      </Button>}
+      {generatorSessionId && <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
+        const next = await api.syncGeneration(projectId, session.id, signal);
         if (!signal.aborted) onChanged(next);
-      })} />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
-          if (session.generatorSessionId) {
-            const generator = await api.getGeneration(projectId, session.id, signal);
-            if (!signal.aborted) openConversation('generation', generator);
-            return;
-          }
-          const next = await api.beginGeneration(projectId, session.id, signal);
-          if (!signal.aborted) {
-            onChanged({ ...next.session, generatorSessionId: next.generatorSessionId });
-            openConversation('generation', next.generatorSessionId);
-          }
-        })}>{session.generatorSessionId ? t('skillWorkbench.skillWorkbench.resumeGeneration') : t('skillWorkbench.skillWorkbench.startGeneration')}</Button>
-        {session.generatorSessionId && <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
-          const next = await api.syncGeneration(projectId, session.id, signal);
-          if (!signal.aborted) onChanged(next);
-        })}>{t('skillWorkbench.skillWorkbench.syncGeneratedFiles')}</Button>}
-        {skillName && workVersion !== null && <>
-          <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
-            let id = session.optSessionId;
-            if (id) id = await api.getOptimization(projectId, session.id, signal);
-            else {
-              const next = await api.beginOptimization(projectId, session.id, signal);
-              id = next.optSessionId;
-              if (!signal.aborted) onChanged({ ...next.session, optSessionId: id });
-            }
-            if (!signal.aborted) {
-              openConversation('optimization', id);
-            }
-          })}>{session.optSessionId ? t('skillWorkbench.skillWorkbench.resumeOptimization') : t('skillWorkbench.skillWorkbench.startOptimization')}</Button>
-          {session.optSessionId && <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
-            const next = await api.syncOptimization(projectId, session.id, signal);
-            if (!signal.aborted) onChanged(next);
-          })}>{t('skillWorkbench.skillWorkbench.syncOptimizationCandidate')}</Button>}
-        </>}
-        {runningOptimization && <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async signal => {
-          await api.cancelOptimization(projectId, session.id, runningOptimization.id, signal);
-          const next = await api.getSession(projectId, session.id, signal);
-          if (!signal.aborted) onChanged(next);
-        })}>{t('skillWorkbench.skillWorkbench.stopCurrentOptimization')}</Button>}
-        {draft && session.stage === 'ready' && session.skillName && session.workVersion !== null &&
-          <Button size="sm" disabled={locked} onClick={() => {
-            const confirmed = session.source !== 'generated';
-            if (confirmed && !window.confirm(t('skillWorkbench.skillWorkbench.publishAndActivateThisDraftAsV', { skillName: session.skillName, workVersion: session.workVersion }))) return;
-            void run(async signal => {
-              const next = await api.publish(projectId, session.id, confirmed, signal);
-              if (!signal.aborted) onChanged(next);
-            });
-          }}>{t('skillWorkbench.skillWorkbench.publishDraft')}</Button>}
-      </div>
-      {pending && <p role="status" className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.updatingSession')}</p>}
-      {failure && <ErrorDetails error={failure.error} />}
-    </section>
-  );
+      })}>{t('skillWorkbench.skillWorkbench.syncGeneratedFiles')}</Button>}
+      {skillName && optSessionId && <Button size="sm" variant="outline" disabled={locked} onClick={() => void run(async signal => {
+        const next = await api.syncOptimization(projectId, session.id, signal);
+        if (!signal.aborted) onChanged(next);
+      })}>{t('skillWorkbench.skillWorkbench.syncOptimizationCandidate')}</Button>}
+      {runningOptimization && <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async signal => {
+        await api.cancelOptimization(projectId, session.id, runningOptimization.id, signal);
+        const next = await api.getSession(projectId, session.id, signal);
+        if (!signal.aborted) onChanged(next);
+      })}>{t('skillWorkbench.skillWorkbench.stopCurrentOptimization')}</Button>}
+    </div>}
+    {pending && <p role="status" className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.updatingSession')}</p>}
+    {failure && <ErrorDetails error={failure.error} />}
+  </>;
 }
 
-function SessionDetail({ projectId, id, onChanged, copilotHeader }: { projectId: string; id: string; onChanged: () => void; copilotHeader: ReactNode }) {
-  const { localeTag, t } = useI18n();
-  const [result, setResult] = useState<Result<WorkbenchSession>>();
-  const [preview, setPreview] = useState<{ name: string; version: number; files: Record<string, string> }>();
+function CopilotSessionContext({ session }: { session?: WorkbenchSessionSummary }) {
+  const { t } = useI18n();
+  const title = session?.skillName
+    ? `${session.skillName} · v${session.workVersion ?? 0}`
+    : session?.title || t('skillWorkbench.copilot.noSession');
+  const subtitle = session
+    ? session.skillName
+      ? t('skillWorkbench.copilot.workingVersion', { version: session.workVersion ?? 0 })
+      : t('skillWorkbench.copilot.noWorkingVersion')
+    : t('skillWorkbench.copilot.startNewConversation');
+
+  return <div className="flex shrink-0 items-center gap-3 rounded-lg border border-border bg-background-secondary px-3 py-2.5">
+    <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary-subtle text-primary">◇</span>
+    <span className="min-w-0">
+      <b className="block truncate text-xs text-foreground">{title}</b>
+      <small className="text-[11px] text-foreground-muted">{subtitle}</small>
+    </span>
+  </div>;
+}
+
+function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader, copilotHistory }: {
+  projectId: string; id: string; initialSession?: WorkbenchSession;
+  onChanged: () => void; copilotHeader: ReactNode; copilotHistory: ReactNode;
+}) {
+  const { t } = useI18n();
+  const initiallyLoaded = useRef(Boolean(initialSession));
+  const [result, setResult] = useState<Result<WorkbenchSession> | undefined>(() => initialSession ? { value: initialSession } : undefined);
   const [revision, refresh] = useState(0);
-  const [conversationView, setConversationView] = useState<{ mode: 'generation' | 'optimization'; id: string }>();
-  const viewAction = useWorkbenchAction();
+  const [conversationChoice, setConversationChoice] = useState<ConversationView | null>();
+  const [generating, setGenerating] = useState(false);
+  const sessionRead = useRef<AbortController>(undefined);
+  const generationAction = useWorkbenchAction();
+  const optimizationAction = useWorkbenchAction();
+  const [optimizationStart, setOptimizationStart] = useState<OptimizationStartRequest>();
+  const [optimizationDrafts, setOptimizationDrafts] = useState<{ sessionId: string; drafts?: OptimizationIteration[] }>();
+  const [selectedDraft, selectDraft] = useState<{ sessionId: string; draftNumber: number }>();
+  const draftTrigger = useRef<HTMLButtonElement>(null);
+  const readDrafts = useCallback((sessionId: string, drafts?: OptimizationIteration[]) => setOptimizationDrafts({ sessionId, drafts }), []);
   const reload = useCallback(() => refresh(value => value + 1), []);
   useEffect(() => {
+    if (revision === 0 && initiallyLoaded.current) return;
     const controller = new AbortController();
+    sessionRead.current = controller;
     api.getSession(projectId, id, controller.signal).then(
       value => { if (!controller.signal.aborted) setResult({ value }); },
       error => { if (!controller.signal.aborted) setResult({ error }); },
@@ -235,137 +203,367 @@ function SessionDetail({ projectId, id, onChanged, copilotHeader }: { projectId:
     return () => controller.abort();
   }, [projectId, id, revision]);
 
-  if (!result || 'error' in result) return <CopilotLayout header={copilotHeader} conversation={<div className="p-4">
+  function replaceSession(value: WorkbenchSession) {
+    sessionRead.current?.abort();
+    setResult({ value });
+    onChanged();
+  }
+
+  function syncGeneratedFiles() {
+    return generationAction.run(async signal => {
+      const value = await api.syncGeneration(projectId, id, signal);
+      if (!signal.aborted) replaceSession(value);
+    });
+  }
+
+  if (!result || 'error' in result) return <CopilotLayout header={copilotHeader} history={copilotHistory} conversation={<div className="p-4">
     {!result ? <p role="status" className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.loadingWorkbenchSession')}</p> :
       <ErrorDetails error={result.error} />}
   </div>} workspace={<WorkbenchEmpty />} />;
   const session = result.value;
-  const { skillName, workVersion, source } = session;
-  const registered = source === 'management';
-  const asset = skillName && workVersion !== null ? { name: skillName, version: workVersion } : undefined;
-  const requested = session.activeView ?? 'detail';
-  const active = asset ? requested : 'detail';
+  const { skillName, workVersion, source, generatorSessionId, optSessionId } = session;
   const contextKey = JSON.stringify([session.id, source, skillName, workVersion]);
-  const savedRepairTask = session.optSessionId
-    ? session.tasks.find(task => task.type === 'optimization' && task.resultId === session.optSessionId) : undefined;
+  const generation: ConversationView | undefined = generatorSessionId
+    ? { mode: 'generation', id: generatorSessionId } : undefined;
+  const optimization: ConversationView | undefined = skillName && workVersion !== null && optSessionId
+    ? { mode: 'optimization', id: optSessionId } : undefined;
+  const chosenBinding = conversationChoice?.mode === 'generation' ? generation : optimization;
+  const conversationView = conversationChoice === null ? undefined :
+    chosenBinding && chosenBinding.id === conversationChoice?.id ? chosenBinding : optimization ?? generation;
 
-  const conversation = <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-3">
-    <div className="flex shrink-0 items-center gap-3 rounded-lg border border-border bg-background-secondary px-3 py-2.5">
-      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary-subtle text-primary">◇</span>
-      <div className="min-w-0">
-        <b className="block truncate text-xs">{session.title || t('optimization.skillOptimizationSessions.untitledSession')}</b>
-        <p className="mt-0.5 text-[11px] text-foreground-muted">
-          {stageLabels(t)[session.stage]}{source ? ` · ${sourceLabels(t)[source]}` : ''} · {new Date(session.updatedAt).toLocaleString(localeTag)}
-        </p>
-      </div>
-    </div>
-    {!asset && <div className="rounded-lg bg-background-secondary px-3 py-3 text-xs leading-5 text-foreground-secondary">
-      <b className="text-foreground">{t('skillWorkbench.copilot.greeting')}</b>
-      <br />{t('skillWorkbench.copilot.chooseHowToStart')}
-    </div>}
-    {conversationView && <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" onClick={() => setConversationView(undefined)}>{t('optimization.skillGenerator.backToWorkbench')}</Button>
-      {conversationView.mode === 'generation' && <Button size="sm" variant="outline" disabled={viewAction.pending}
-        onClick={() => void viewAction.run(async signal => {
-          const value = await api.syncGeneration(projectId, id, signal);
-          if (!signal.aborted) { setResult({ value }); onChanged(); }
-        })}>{t('skillWorkbench.skillWorkbench.syncGeneratedFiles')}</Button>}
-    </div>}
-    {conversationView?.mode === 'generation' && <SkillGenerator key={conversationView.id} embedded projectId={projectId}
-      initialSessionId={conversationView.id} workbenchSessionId={id} />}
-    {conversationView?.mode === 'optimization' && asset && <SkillOptimizationSessions key={conversationView.id} embedded
-      projectId={projectId} name={asset.name} version={asset.version} initialSessionId={conversationView.id} onResolved={reload} />}
-    {!conversationView && <SessionActions key={contextKey} projectId={projectId} session={session}
-      openConversation={(mode, id) => setConversationView({ mode, id })}
-      onChanged={value => { setResult({ value }); onChanged(); }} />}
-      <section className="space-y-2">
-        <h3 className="font-medium">{t('skillWorkbench.skillWorkbench.messageHistory')}</h3>
-        {!session.messages.length ? <p className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.thisSessionHasNoPastMessages')}</p> :
-          <ul className="space-y-2">
-            {session.messages.map(message => (
-              <li key={message.id} className="space-y-1 rounded-lg bg-background-secondary px-3 py-2 text-xs">
-                <p className="font-medium">{message.role === 'user' ? t('nav.userAgent') : message.role === 'assistant' ? t('skillWorkbench.skillWorkbench.assistant') : message.role}</p>
-                <p className="whitespace-pre-wrap break-words">{message.content}</p>
-              </li>
-            ))}
-          </ul>}
-      </section>
+  const sessionHistory = session.messages.length > 0 && <ol className="space-y-3" aria-label={t('skillWorkbench.skillWorkbench.messageHistory')}>
+    {session.messages.map(message => <CopilotMessage key={message.id} role={message.role} content={message.content} />)}
+  </ol>;
 
+  const generationBusy = generating || generationAction.pending || session.tasks.some(
+    task => task.type === 'generation' && (task.status === 'pending' || task.status === 'running'),
+  );
+  const optimizationBusy = optimizationAction.pending || session.tasks.some(
+    task => task.type === 'optimization' && (task.status === 'pending' || task.status === 'running'),
+  );
+  const canOptimize = Boolean(optSessionId) || source === 'management';
+  const drafts = optimizationDrafts?.sessionId === optSessionId ? optimizationDrafts?.drafts : undefined;
+  const currentDraft = selectedDraft && selectedDraft.sessionId === optSessionId
+    ? drafts?.find(draft => draft.draftNumber === selectedDraft.draftNumber) : undefined;
+
+  function closeDraftReport() {
+    selectDraft(undefined);
+    requestAnimationFrame(() => draftTrigger.current?.focus());
+  }
+
+  function openOptimization(feedback: string, returnToSession: () => void) {
+    return optimizationAction.run(async signal => {
+      const text = feedback.trim();
+      if (text.length > skillOptimizationFeedbackLimit) {
+        throw createUiError('optimization.skillOptimizationSessions.feedbackTooLong', undefined, { limit: skillOptimizationFeedbackLimit });
+      }
+      const next = optSessionId ? undefined : await api.beginOptimization(projectId, id, signal);
+      const sessionId = next?.optSessionId ?? await api.getOptimization(projectId, id, signal);
+      if (signal.aborted) return;
+      if (next) replaceSession({ ...next.session, optSessionId: sessionId });
+      setOptimizationStart({ sessionId, feedback: text });
+      setConversationChoice({ mode: 'optimization', id: sessionId });
+      returnToSession();
+    });
+  }
+
+  function renderConversation(openSessionView: (view?: WorkbenchView) => void, viewPending: boolean) {
+    const quickActions = (submitOptimization: () => void, busy = false) =>
+      skillName && workVersion !== null && !generationBusy && <ConversationQuickActions
+        stacked={!conversationView} busy={optimizationBusy || busy}
+        disabled={viewPending || optimizationAction.pending} canOptimize={canOptimize}
+        onEvaluation={() => openSessionView('evaluation')} onExperiment={() => openSessionView('experiment')}
+        onOptimization={submitOptimization} />;
+    const optimizeFromCopilot = (feedback: string) => void openOptimization(feedback, () => openSessionView());
+
+    return <div className={cn("flex min-w-0 flex-1 flex-col gap-3 px-4 py-3", conversationView && "min-h-0")}>
+      <CopilotSessionContext session={session} />
+      {!skillName && !conversationView && <div className="rounded-lg bg-background-secondary px-3 py-3 text-xs leading-5 text-foreground-secondary">
+        <b className="text-foreground">{t('skillWorkbench.copilot.greeting')}</b>
+        <br />{t('skillWorkbench.copilot.chooseHowToStart')}
+      </div>}
+      {conversationView && <div className="flex shrink-0 flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => { setOptimizationStart(undefined); setConversationChoice(null); }}>{t('optimization.skillGenerator.backToWorkbench')}</Button>
+        {conversationView.mode === 'generation' && <Button size="sm" variant="outline" disabled={generating || generationAction.pending}
+          onClick={() => void syncGeneratedFiles()}>{t(generationAction.pending ? 'skillWorkbench.skillWorkbench.syncingGeneratedFiles'
+            : 'skillWorkbench.skillWorkbench.syncGeneratedFiles')}</Button>}
+      </div>}
+      {generationAction.failure && <ErrorDetails error={generationAction.failure.error} />}
+      {optimizationAction.failure && <ErrorDetails error={optimizationAction.failure.error} />}
+      {!conversationView && quickActions(() => optimizeFromCopilot(''))}
+      {conversationView?.mode === 'generation' && <SkillGenerator key={conversationView.id} embedded projectId={projectId}
+        initialSessionId={conversationView.id} workbenchSessionId={id} workbenchHistory={sessionHistory} onCommitted={syncGeneratedFiles}
+        onRunningChange={setGenerating} quickActions={(feedback, busy) => quickActions(() => optimizeFromCopilot(feedback), busy)} />}
+      {conversationView?.mode === 'optimization' && skillName && workVersion !== null && <SkillOptimizationSessions key={conversationView.id} embedded
+        projectId={projectId} name={skillName} version={workVersion} initialSessionId={conversationView.id}
+        generatorSessionId={generatorSessionId} workbenchHistory={sessionHistory}
+        onDraftsChanged={readDrafts} onOpenDraft={(sessionId, draftNumber, trigger) => {
+          draftTrigger.current = trigger;
+          selectDraft({ sessionId, draftNumber });
+          openSessionView('optimization');
+        }}
+        onResolved={reload} startRequest={optimizationStart} onStartConsumed={() => setOptimizationStart(undefined)}
+        quickActions={(submit, busy) => quickActions(() => { openSessionView(); submit(); }, busy)} />}
+      {!conversationView && <SessionActions key={contextKey} projectId={projectId} session={session}
+        openGeneration={id => setConversationChoice({ mode: 'generation', id })}
+        onChanged={value => {
+          replaceSession(value);
+          openSessionView();
+        }} />}
+      {!conversationView && sessionHistory}
+
+    </div>;
+  }
+
+  const draftReport = currentDraft && drafts && skillName && workVersion !== null ? <WorkbenchDraftReport
+    projectId={projectId} name={skillName} version={workVersion} selected={currentDraft} drafts={drafts}
+    onClose={closeDraftReport} onSelect={draftNumber => {
+      if (optSessionId) selectDraft({ sessionId: optSessionId, draftNumber });
+    }} /> : undefined;
+  return <WorkbenchWorkspace projectId={projectId} session={session} generationBusy={generationBusy || optimizationAction.pending}
+    draftReport={draftReport}
+    reload={reload} onSessionChanged={replaceSession}
+    onViewChanged={activeView => {
+      sessionRead.current?.abort();
+      setResult(previous => previous && 'value' in previous ? { value: { ...previous.value, activeView } } : previous);
+    }}
+    renderLayout={(workspace, openSessionView, pending, showingDraftReport) => <CopilotLayout header={copilotHeader} history={copilotHistory}
+      conversation={renderConversation(openSessionView, pending)} workspace={workspace} scrollConversation={!conversationView}
+      workspaceFocused={showingDraftReport} />} />;
+}
+
+function ConversationQuickActions({ stacked, busy, disabled, canOptimize, onEvaluation, onExperiment, onOptimization }: {
+  stacked: boolean; busy: boolean; disabled: boolean; canOptimize: boolean;
+  onEvaluation: () => void; onExperiment: () => void; onOptimization: () => void;
+}) {
+  const { t } = useI18n();
+  const actions = [
+    { key: 'evaluation', label: t('skillWorkbench.copilot.evaluation'), icon: CheckCircle2, onClick: onEvaluation },
+    { key: 'experiment', label: t('skillWorkbench.copilot.experiment'), icon: FlaskConical, onClick: onExperiment },
+    { key: 'optimization', label: t(busy ? 'optimization.skillCandidateRecords.optimizing' : 'skillWorkbench.copilot.optimize'),
+      icon: busy ? Loader2 : WandSparkles, onClick: onOptimization, locked: busy || !canOptimize,
+      title: !canOptimize ? t('skillWorkbench.copilot.publishForOptimization') : undefined, loading: busy },
+  ];
+  return <div className={stacked ? 'space-y-2' : 'mb-2 grid shrink-0 grid-cols-3 gap-2'}
+    role="group" aria-label={t('skillWorkbench.copilot.quickActions')}>
+    {actions.map(({ key, label, icon: Icon, onClick, locked, title, loading }) => <button key={key}
+      type="button" disabled={disabled || locked} onClick={onClick} title={title}
+      className={cn('border border-border bg-card text-foreground hover:border-primary hover:bg-primary-subtle disabled:cursor-not-allowed disabled:opacity-60',
+        stacked ? 'flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left' :
+          'inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-medium')}>
+      <Icon aria-hidden className={cn('shrink-0 text-primary', stacked ? 'size-4' : 'size-3.5', loading && 'animate-spin')} />
+      <span className={stacked ? 'flex-1 text-xs font-medium' : 'truncate'}>{label}</span>
+      {stacked && <ChevronRight aria-hidden className="size-4 text-foreground-muted" />}
+    </button>)}
   </div>;
-  return <CopilotLayout header={copilotHeader} conversation={conversation} workspace={<>
-    <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-5">
-      {asset && <span className="max-w-48 truncate rounded-md border border-border px-2 py-1.5 text-xs">
-        {registered ? <Link href={`/skill-detail?${new URLSearchParams({ name: asset.name, version: String(asset.version) })}`}
-          className="hover:text-primary">{asset.name} · v{asset.version}</Link> : <>{asset.name} · v{asset.version}</>}
-      </span>}
-      <nav aria-label={t('skillWorkbench.skillWorkbench.workbenchView')} className="flex flex-wrap items-end gap-1">
-        {views(t).map(([item, label]) => <Button key={item} size="sm" variant="ghost"
-          className={cn('relative h-10 rounded-none text-xs', item === active && 'text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary')}
-          aria-current={item === active ? 'page' : undefined} disabled={(item !== 'detail' && !asset) || viewAction.pending}
-          onClick={() => {
-            setPreview(undefined);
-            if (item === active) return;
-            void viewAction.run(async signal => {
-              const next = await api.setView(projectId, id, item, signal);
-              if (!signal.aborted) {
-                setResult(value => value && 'value' in value ? { value: { ...value.value, activeView: next.activeView } } : { value: next });
-              }
-            });
-          }}>{label}</Button>)}
+}
+
+interface IndependentAsset {
+  name: string;
+  version: number;
+  files: Record<string, string>;
+  view: WorkbenchView;
+}
+
+function useDraftQualityRevision(files: WorkbenchSession['files'] | undefined) {
+  const [snapshot, setSnapshot] = useState({ files, revision: 0 });
+  if (files !== snapshot.files) {
+    const previous = snapshot.files;
+    const unchanged = files && previous && Object.keys(files).length === Object.keys(previous).length &&
+      Object.entries(files).every(([path, content]) => previous[path] === content);
+    setSnapshot({ files, revision: unchanged ? snapshot.revision : snapshot.revision + 1 });
+  }
+  return snapshot.revision;
+}
+
+function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = false, reload, onSessionChanged, onViewChanged, renderLayout }: {
+  projectId: string;
+  session?: WorkbenchSession;
+  draftReport?: ReactNode;
+  generationBusy?: boolean;
+  reload?: () => void;
+  onSessionChanged?: (session: WorkbenchSession) => void;
+  onViewChanged?: (view?: WorkbenchView) => void;
+  renderLayout?: (workspace: ReactNode, openSessionView: (view?: WorkbenchView) => void, viewPending: boolean, showingDraftReport: boolean) => ReactNode;
+}) {
+  const { t } = useI18n();
+  const [independent, setIndependent] = useState<IndependentAsset>();
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const readCatalog = useCallback((signal: AbortSignal) => library.listCatalog(projectId, signal), [projectId, catalogRevision]);
+  const catalog = useInsightRead(readCatalog);
+  const viewAction = useWorkbenchAction();
+  const sessionAsset = session?.skillName && session.workVersion !== null
+    ? { name: session.skillName, version: session.workVersion, files: session.files }
+    : undefined;
+  const asset = independent ?? sessionAsset;
+  const registered = Boolean(independent || session?.source === 'management');
+  const draftValue = asset && !registered ? 'draft:' + session?.id : undefined;
+  const listedAsset = registered ? catalog?.data?.find(skill => skill.name === asset?.name) : undefined;
+  const versions = listedAsset?.versions ?? [];
+  const active = independent?.view ?? (sessionAsset ? session?.activeView : undefined) ?? 'detail';
+  const showingDraftReport = !independent && active === 'optimization' && Boolean(draftReport);
+  const workbenchSessionId = independent ? undefined : session?.id;
+  const contextKey = JSON.stringify([workbenchSessionId, asset?.name, asset?.version, registered]);
+  const qualityRevision = useDraftQualityRevision(registered ? undefined : sessionAsset?.files);
+  const qualityKey = contextKey + ':' + qualityRevision;
+  const fileAsset = active === 'detail' ? asset : undefined;
+  const assetLabel = asset ? `${asset.name} · v${asset.version}` : '';
+  const sessionLabel = sessionAsset ? `${sessionAsset.name} · v${sessionAsset.version}` : undefined;
+  const repairTask = !independent && session?.optSessionId ? session.tasks.find(task =>
+    task.type === 'optimization' && task.resultId === session.optSessionId) : undefined;
+
+  function browseAsset(item: { name: string; version: number }, onChosen?: () => void) {
+    void viewAction.run(async signal => {
+      const version = await library.getVersion(projectId, item.name, item.version, signal, true);
+      if (!version.fileContents) throw new Error(t('skillWorkbench.skillWorkbench.couldNotLoadTheFilesForThisVersion'));
+      if (signal.aborted) return;
+      setIndependent({ ...item, files: version.fileContents, view: 'detail' });
+      onChosen?.();
+    });
+  }
+
+  function openSessionView(view?: WorkbenchView) {
+    if (!session) return;
+    if (!view || view === (session.activeView ?? 'detail')) {
+      setIndependent(undefined);
+      return;
+    }
+    void viewAction.run(async signal => {
+      const next = await api.setView(projectId, session.id, view, signal);
+      if (!signal.aborted) {
+        setIndependent(undefined);
+        onViewChanged?.(next.activeView);
+      }
+    });
+  }
+
+  function selectView(view: WorkbenchView) {
+    if (view === active) return;
+    if (independent) setIndependent({ ...independent, view });
+    else openSessionView(view);
+  }
+
+  const draftActions = !independent && sessionAsset && session && (session.source === 'uploaded' || session.source === 'generated') && {
+    onOpenEvaluation: () => selectView('evaluation'),
+    allowPublishWithoutEvaluation: session.source === 'uploaded',
+    publishingDisabled: viewAction.pending || generationBusy || session.stage !== 'ready',
+    publish: () => {
+      const confirmed = session.source === 'uploaded';
+      if (confirmed && !window.confirm(t('skillWorkbench.skillWorkbench.publishAndActivateThisDraftAsV', {
+        skillName: sessionAsset.name, workVersion: sessionAsset.version,
+      }))) return;
+      void viewAction.run(async signal => {
+        const next = await api.publish(projectId, session.id, confirmed, signal);
+        if (!signal.aborted) {
+          onSessionChanged?.(next);
+          setCatalogRevision(value => value + 1);
+        }
+      });
+    },
+  };
+
+  const workspace = <>
+    <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 border-b border-border bg-card px-5">
+      <div className="flex min-w-0 items-center gap-2 py-2">
+        <select aria-label={t('skillWorkbench.copilot.selectSkill')} value={draftValue ?? asset?.name ?? ''}
+          disabled={viewAction.pending || !catalog?.data?.length}
+          className={cn(assetSelectClass, 'max-w-64 font-medium')}
+          onChange={event => {
+            const selection = catalog?.data?.find(skill => skill.name === event.target.value);
+            const version = selection?.versions.find(item => item.version === selection.activeVersion) ?? selection?.versions[0];
+            if (selection && version) browseAsset({ name: selection.name, version: version.version });
+          }}>
+          {!asset && <option value="" disabled>{t('skillWorkbench.copilot.selectSkill')}</option>}
+          {draftValue && <option value={draftValue}>{asset?.name} ({t('skillWorkbench.copilot.unpublished')})</option>}
+          {registered && asset && !listedAsset && <option value={asset.name}>{asset.name}</option>}
+          {catalog?.data?.map(skill => <option key={skill.name} value={skill.name} disabled={!skill.versions.length}>{skill.name}</option>)}
+        </select>
+        <select aria-label={t('skillWorkbench.copilot.selectVersion')} value={asset?.version ?? ''}
+          disabled={viewAction.pending || !listedAsset || !versions.length}
+          className={assetSelectClass}
+          onChange={event => {
+            if (listedAsset) browseAsset({ name: listedAsset.name, version: Number(event.target.value) });
+          }}>
+          {asset && !versions.some(version => version.version === asset.version) &&
+            <option value={asset.version}>v{asset.version}{draftValue ? ' (' + t('skillWorkbench.copilot.unpublished') + ')' : ''}</option>}
+          {versions.map(version => <option key={version.version} value={version.version}>
+            v{version.version}{version.version === listedAsset?.activeVersion ? ' (' + t('skillWorkbench.copilot.activeVersion') + ')' : ''}
+          </option>)}
+        </select>
+        <WorkbenchAssetPicker projectId={projectId} disabled={viewAction.pending} selectionError={viewAction.failure} onChoose={browseAsset} />
+      </div>
+      <nav aria-label={t('skillWorkbench.skillWorkbench.workbenchView')} className="flex flex-wrap items-end gap-1 self-stretch xl:pl-6">
+        {views(t).map(([item, label]) => <button type="button" key={item}
+          className={cn('relative h-10 px-3 text-xs font-medium text-foreground-secondary disabled:cursor-not-allowed disabled:opacity-50',
+            item === active && 'text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary')}
+          aria-current={item === active ? 'page' : undefined} disabled={!asset || viewAction.pending}
+          onClick={() => selectView(item)}>{label}</button>)}
       </nav>
 
-      <WorkbenchAssetPicker projectId={projectId} disabled={viewAction.pending} onChoose={item => void viewAction.run(async signal => {
-        const version = await library.getVersion(projectId, item.name, item.version, signal, true);
-        if (!version.fileContents) throw new Error(t('skillWorkbench.skillWorkbench.couldNotLoadTheFilesForThisVersion'));
-        if (!signal.aborted) setPreview({ ...item, files: version.fileContents });
-      })} />
-      <Button size="sm" className="ml-auto" variant="ghost" onClick={reload}>{t('skillWorkbench.skillWorkbench.refreshProgress')}</Button>
+      {reload && <Button size="sm" className="ml-auto" variant="ghost" onClick={reload}>{t('skillWorkbench.skillWorkbench.refreshProgress')}</Button>}
+      {asset && <span className={cn('hidden shrink-0 rounded-md border border-border bg-background-secondary px-2 py-1 text-[10px] text-foreground-muted 2xl:inline-flex', !reload && 'ml-auto')}>
+        {t(independent ? 'skillWorkbench.copilot.independentAssetVersion' : 'skillWorkbench.copilot.sessionWorkingVersion')}
+      </span>}
     </header>
-    <div className="flex min-w-0 flex-1 flex-col gap-5 p-5">
-      {viewAction.failure && <ErrorDetails error={viewAction.failure.error} />}
-      {preview ? <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-background-secondary p-3 text-sm">
-          <span className="grow">{preview.name} · v{preview.version}</span>
-          <Button size="sm" variant="outline" onClick={() => setPreview(undefined)}>{t('skillWorkbench.copilot.returnToSession')}</Button>
-          <Button size="sm" variant="outline" disabled={viewAction.pending || session.stage === 'busy'} onClick={() => void viewAction.run(async signal => {
-            const value = await api.bind(projectId, id, preview.name, preview.version, signal);
-            if (!signal.aborted) { setResult({ value }); setPreview(undefined); onChanged(); }
-          })}>{t('skillWorkbench.skillWorkbench.linkPublishedVersion')}</Button>
-        </div>
-        <SessionFiles key={preview.name + ':' + preview.version} files={preview.files} />
-      </section> : <>
-        {active === 'detail' && (asset ? <SessionFiles key={JSON.stringify([session.id, session.updatedAt])} files={session.files} /> : <WorkbenchEmpty />)}
-        {active === 'evaluation' && asset && <WorkbenchStaticQuality key={contextKey} projectId={projectId} {...asset}
-          sessionId={registered ? undefined : session.id} workbenchSessionId={session.id} savedRepairTask={savedRepairTask} onChanged={reload} />}
-        {active === 'experiment' && asset && (registered ? <WorkbenchExperiments key={contextKey} projectId={projectId}
-          {...asset} sessionId={session.id} onChanged={reload} /> :
-          <p className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.publishTheDraftOrLinkAPublishedVersion')}</p>)}
-        {active === 'optimization' && asset && <SkillCandidateRecords key={contextKey}
-          projectId={projectId} {...asset} sessionId={registered ? undefined : session.id} revision={Date.parse(session.updatedAt)} />}
-
-      </>}
-      {asset && session.tasks.length > 0 && <>
-      <section className="space-y-2">
+    {independent && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-5 py-1.5 text-[11px]">
+      <p className="min-w-0 flex-1 break-words text-foreground-secondary">{sessionLabel
+        ? t('skillWorkbench.copilot.browsingWithBinding', { browsing: assetLabel, bound: sessionLabel })
+        : t('skillWorkbench.copilot.browsingWithoutBinding', { browsing: assetLabel })}</p>
+      {sessionAsset && <Button size="sm" variant="outline" disabled={viewAction.pending}
+        className="h-6 px-2 text-[11px]"
+        onClick={() => setIndependent(undefined)}>{t('skillWorkbench.copilot.returnToSession')}</Button>}
+      {session && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]"
+        disabled={viewAction.pending || generationBusy || session.stage === 'busy'} onClick={() => void viewAction.run(async signal => {
+          const value = await api.bind(projectId, session.id, independent.name, independent.version, signal);
+          if (!signal.aborted) { setIndependent(undefined); onSessionChanged?.(value); }
+        })}>{t('skillWorkbench.skillWorkbench.linkPublishedVersion')}</Button>}
+    </div>}
+    <div className={cn('flex min-w-0 flex-1 flex-col', fileAsset ? 'min-h-0' : 'gap-5 p-5')}>
+      {viewAction.failure && <div className={fileAsset ? 'shrink-0 p-4' : undefined}><ErrorDetails error={viewAction.failure.error} /></div>}
+      {catalog?.error !== undefined && <div className={cn('space-y-2', fileAsset && 'shrink-0 p-4')}>
+        <ErrorDetails error={catalog.error} />
+        <Button type="button" size="sm" variant="outline" onClick={() => setCatalogRevision(value => value + 1)}>
+          {t('skillWorkbench.copilot.retryCatalog')}
+        </Button>
+      </div>}
+      {active === 'detail' && (fileAsset ? <SkillDetailWorkspace files={fileAsset.files} actions={<>
+        {registered && <Link href={`/skill-detail?${new URLSearchParams({ name: fileAsset.name, version: String(fileAsset.version) })}`}
+          className="max-w-48 truncate text-xs font-medium text-primary hover:underline" title={assetLabel}>
+          {assetLabel}
+        </Link>}
+        {draftActions && <WorkbenchStaticQuality key={qualityKey} projectId={projectId} name={fileAsset.name} version={fileAsset.version}
+          sessionId={workbenchSessionId} workbenchSessionId={workbenchSessionId} savedRepairTask={repairTask} onChanged={reload} toolbar={draftActions} />}
+      </>} /> : <WorkbenchEmpty />)}
+      {active === 'evaluation' && asset && <WorkbenchStaticQuality key={qualityKey} projectId={projectId} name={asset.name} version={asset.version}
+        sessionId={registered ? undefined : workbenchSessionId} workbenchSessionId={workbenchSessionId} savedRepairTask={repairTask}
+        onChanged={reload} toolbar={draftActions ? { ...draftActions, onOpenEvaluation: undefined } : undefined} />}
+      {active === 'experiment' && asset && (registered ? <WorkbenchExperiments key={contextKey} projectId={projectId}
+        name={asset.name} version={asset.version} sessionId={workbenchSessionId} onChanged={reload} /> :
+        <p className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.publishTheDraftOrLinkAPublishedVersion')}</p>)}
+      {showingDraftReport && draftReport}
+      {active === 'optimization' && asset && !showingDraftReport && <SkillCandidateRecords key={contextKey}
+        projectId={projectId} name={asset.name} version={asset.version} sessionId={registered ? undefined : workbenchSessionId}
+        revision={session?.updatedAt ? Date.parse(session.updatedAt) : undefined} workbench />}
+      {!independent && sessionAsset && session?.tasks.length ? <section
+        className={cn('space-y-2', fileAsset && 'max-h-36 shrink-0 overflow-y-auto overscroll-contain border-t border-border px-4 py-3')}>
         <h3 className="font-medium">{t('skillWorkbench.skillWorkbench.taskProgress')}</h3>
-        {!session.tasks.length ? <p className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.thisSessionHasNoTasks')}</p> :
-          <ul className="divide-y divide-border rounded-md border border-border">
-            {session.tasks.map(task => (
-              <li key={task.id} className="break-words px-3 py-2 text-sm">
-                <span>{typeLabels(t).get(task.type) ?? task.type} · {taskLabels(t).get(task.status) ?? task.status}</span>
-                {task.progress?.stage && <span className="ml-2 text-foreground-muted">{task.progress.stage}</span>}
-                {task.progress?.percent !== undefined && <span className="ml-2">{task.progress.percent}%</span>}
-                {(task.errorCode || task.errorMessage || task.status === 'failed') && <p className="text-error">
-                  {task.errorMessage ? `${task.errorMessage} · ` : ''}{task.errorCode ?? 'WORKBENCH_TASK_FAILED'}
-                  {task.errorId ? t('skillWorkbench.skillWorkbench.errorId', { errorId: task.errorId }) : ''}
-                </p>}
-              </li>
-            ))}
-          </ul>}
-      </section>
-
-      </>}
+        <ul className="divide-y divide-border rounded-md border-border">
+          {session.tasks.map(task => (
+            <li key={task.id} className="break-words px-3 py-2 text-sm">
+              <span>{typeLabels(t).get(task.type) ?? task.type} · {taskLabels(t).get(task.status) ?? task.status}</span>
+              {task.progress?.stage && <span className="ml-2 text-foreground-muted">{task.progress.stage}</span>}
+              {task.progress?.percent !== undefined && <span className="ml-2">{task.progress.percent}%</span>}
+              {(task.errorCode || task.errorMessage || task.status === 'failed') && <p className="text-error">
+                {task.errorMessage ? `${task.errorMessage} · ` : ''}{task.errorCode ?? 'WORKBENCH_TASK_FAILED'}
+                {task.errorId ? t('skillWorkbench.skillWorkbench.errorId', { errorId: task.errorId }) : ''}
+              </p>}
+            </li>
+          ))}
+        </ul>
+      </section> : null}
     </div>
-  </>} />;
+  </>;
+  return renderLayout ? renderLayout(workspace, openSessionView, viewAction.pending, showingDraftReport) : workspace;
 }
 
 function WorkbenchEmpty() {
@@ -391,12 +589,26 @@ export function SkillWorkbench({ projectId, requestedId, basePath = '/skill-work
   const { run, pending, failure } = useWorkbenchAction();
   const [result, setResult] = useState<Result<WorkbenchSessionSummary[]>>();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyFailure, setHistoryFailure] = useState<{ error: unknown }>();
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string>();
+  const [preparedSession, setPreparedSession] = useState<{ projectId: string; session: WorkbenchSession }>();
+  const historyRequest = useRef<AbortController>(undefined);
+  const closeHistory = useCallback(() => {
+    historyRequest.current?.abort();
+    setHistoryOpen(false);
+    setLoadingHistoryId(undefined);
+    setHistoryFailure(undefined);
+  }, []);
   useEffect(() => {
     if (!historyOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setHistoryOpen(false); };
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') closeHistory(); };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
-  }, [historyOpen]);
+  }, [historyOpen, closeHistory]);
+  useEffect(() => {
+    setPreparedSession(previous => previous?.projectId === projectId && previous.session.id === requestedId ? previous : undefined);
+    return () => historyRequest.current?.abort();
+  }, [projectId, requestedId]);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -409,33 +621,45 @@ export function SkillWorkbench({ projectId, requestedId, basePath = '/skill-work
 
   const sessions = result && 'value' in result ? result.value : undefined;
   const active = requestedId ?? sessions?.[0]?.id;
+  const initialSession = preparedSession?.projectId === projectId && preparedSession.session.id === active
+    ? preparedSession.session : undefined;
+  const sessionHref = (id: string) => basePath + '?' + new URLSearchParams({ sessionId: id });
   const header = <div className="relative z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-3">
     <div className="mr-auto flex min-w-0 items-center gap-2">
       <MessageSquareText className="size-4 shrink-0 text-primary" />
       <h2 className="truncate text-sm font-semibold">Skill Copilot</h2>
       <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
     </div>
-    <Button size="sm" variant={historyOpen ? 'secondary' : 'outline'} type="button" aria-expanded={historyOpen}
-      aria-controls="skill-workbench-history-panel" onClick={() => setHistoryOpen(open => !open)}>
+    <Button size="sm" variant="outline" type="button" aria-expanded={historyOpen}
+      className={cn('px-2 text-[11px]', historyOpen && 'border-primary bg-primary-subtle text-primary')}
+      aria-controls="skill-workbench-history-panel" onClick={() => historyOpen ? closeHistory() : setHistoryOpen(true)}>
       <History className="size-3.5" />{t('skillWorkbench.skillWorkbench.sessionHistory')}
     </Button>
-    <Button size="sm" variant="outline" type="button" disabled={pending} onClick={newConversation}>
+    <Button size="sm" variant="outline" type="button" className="px-2 text-[11px]" disabled={pending} onClick={newConversation}>
       <Plus className="size-3.5" />{t('skillWorkbench.copilot.newConversation')}
     </Button>
-    {historyOpen && <>
-      <button type="button" className="fixed inset-0 z-10 cursor-default bg-foreground/5" aria-label={t('common.close')} onClick={() => setHistoryOpen(false)} />
+  </div>;
+  const history = historyOpen && <>
+      <button type="button" className="absolute inset-0 z-20 cursor-default bg-foreground/5"
+        aria-label={t('skillWorkbench.copilot.closeHistory')} onClick={closeHistory} />
       <nav id="skill-workbench-history-panel" aria-label={t('skillWorkbench.skillWorkbench.sessionHistory')}
-        className="absolute top-full right-3 z-20 mt-3 flex max-h-[55dvh] w-[min(22rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-lg">
+        className="absolute right-3 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(22rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-lg">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 text-xs font-semibold">
           <History className="size-3.5 text-foreground-secondary" />{t('skillWorkbench.skillWorkbench.sessionHistory')}
-          {sessions && <span className="ml-auto text-[10px] font-normal text-foreground-muted">{sessions.length}</span>}
+          {sessions && <span className="ml-auto text-[10px] font-normal text-foreground-muted">
+            {t('skillWorkbench.copilot.historyCount', { count: sessions.length })}
+          </span>}
         </div>
-        <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2 py-2">
+        <div className="px-3 pb-1 pt-2 text-[10px] font-medium text-foreground-muted">{t('skillWorkbench.copilot.recentSessions')}</div>
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]">
           {!result && <p role="status" className="p-2 text-xs text-foreground-muted">{t('skillWorkbench.skillWorkbench.loadingSessionHistory')}</p>}
           {result && 'error' in result && <ErrorDetails error={result.error} />}
+          {historyFailure && <ErrorDetails error={historyFailure.error} />}
+          {loadingHistoryId && <p role="status" className="sr-only">{t('skillWorkbench.skillWorkbench.loadingWorkbenchSession')}</p>}
           {sessions?.length === 0 && <p className="p-2 text-xs text-foreground-muted">{t('skillWorkbench.skillWorkbench.thisProjectHasNoPreviousSessions')}</p>}
-          {sessions?.map(session => <Link key={session.id} href={`${basePath}?${new URLSearchParams({ sessionId: session.id })}`}
-            aria-current={session.id === active ? 'page' : undefined} onClick={() => setHistoryOpen(false)}
+          {sessions?.map(session => <Link key={session.id} href={sessionHref(session.id)}
+            aria-current={session.id === active ? 'page' : undefined} aria-busy={session.id === loadingHistoryId}
+            onNavigate={event => { event.preventDefault(); void openHistorySession(session.id); }}
             className={cn('flex items-center gap-2 rounded-md px-2 py-2 text-xs', session.id === active
               ? 'bg-primary-subtle text-primary' : 'text-foreground-secondary hover:bg-background-secondary')}>
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-background-secondary text-foreground-muted">
@@ -444,22 +668,48 @@ export function SkillWorkbench({ projectId, requestedId, basePath = '/skill-work
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{session.title || t('optimization.skillOptimizationSessions.untitledSession')}</span>
               <span className="mt-0.5 block truncate text-[10px] text-foreground-muted">{session.skillName
-                ? `${session.skillName}${session.workVersion === null ? '' : ' · v' + session.workVersion}`
-                : stageLabels(t)[session.stage]}</span>
+                ? `${session.skillName} · v${session.workVersion ?? 0}`
+                : t('skillWorkbench.copilot.noBoundSkill')}</span>
             </span>
           </Link>)}
         </div>
       </nav>
-    </>}
-  </div>;
+    </>;
+
+  async function openHistorySession(id: string) {
+    if (id === active) {
+      closeHistory();
+      return;
+    }
+    if (id === loadingHistoryId) return;
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    setLoadingHistoryId(id);
+    setHistoryFailure(undefined);
+    try {
+      const session = await api.getSession(projectId, id, controller.signal);
+      if (controller.signal.aborted) return;
+      setPreparedSession({ projectId, session });
+      setHistoryOpen(false);
+      router.push(sessionHref(id));
+    } catch (error) {
+      if (!controller.signal.aborted) setHistoryFailure({ error });
+    } finally {
+      if (historyRequest.current === controller) {
+        historyRequest.current = undefined;
+        setLoadingHistoryId(undefined);
+      }
+    }
+  }
 
   function newConversation() {
-    setHistoryOpen(false);
+    closeHistory();
     void run(async signal => {
       const session = await api.create(projectId, t('optimization.skillGenerator.newSession'), signal);
       if (signal.aborted) return;
       setRefresh(value => value + 1);
-      router.push(basePath + '?' + new URLSearchParams({ sessionId: session.id }));
+      router.push(sessionHref(session.id));
     });
   }
 
@@ -470,8 +720,10 @@ export function SkillWorkbench({ projectId, requestedId, basePath = '/skill-work
       </Button>
     } />
     {active ? <SessionDetail key={JSON.stringify([projectId, active])} projectId={projectId} id={active}
+      initialSession={initialSession} copilotHistory={history}
       copilotHeader={<>{header}{failure && <ErrorDetails error={failure.error} />}</>} onChanged={() => setRefresh(value => value + 1)} /> :
-      <CopilotLayout header={header} conversation={<>
+      <CopilotLayout header={header} history={history} conversation={<>
+        {sessions?.length === 0 && <div className="mx-4 mt-3 shrink-0"><CopilotSessionContext /></div>}
         {failure && <ErrorDetails error={failure.error} />}
         {result && 'error' in result && <ErrorDetails error={result.error} />}
         <div className="m-auto max-w-[270px] p-4 text-center">
@@ -482,6 +734,6 @@ export function SkillWorkbench({ projectId, requestedId, basePath = '/skill-work
             <Plus className="size-3.5" />{t('skillWorkbench.skillWorkbench.newWorkbenchSession')}
           </Button>
         </div>
-      </>} workspace={<WorkbenchEmpty />} />}
+      </>} workspace={sessions ? <WorkbenchWorkspace projectId={projectId} /> : <WorkbenchEmpty />} />}
   </>;
 }

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
 import type { PendingExperimentCancellation } from '@/lib/api/evaluation-requests';
-import { ApiRequestError, errorMessage } from '@/lib/api/observation';
+import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 
 const api = createEvaluationRequests();

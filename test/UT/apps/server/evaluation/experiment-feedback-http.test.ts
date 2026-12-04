@@ -131,6 +131,11 @@ test('experiment feedback uses owned case and result IDs, persists in the manage
     const trajectoryPath = '/evaluation/experiments/' + experimentId;
     const trajectoryResult = (await call(trajectoryPath)).results[0];
     assert.equal(trajectoryResult.status, 'scored');
+    const lookupPath = '/evaluation/experiments/eval-results';
+    const byTask = await call(lookupPath + '?taskId=feedback-trajectory-task&limit=1');
+    assert.equal(byTask.results[0]?.evaluatorRunId, experimentId);
+    const missingExecution = await call(lookupPath + '?executionId=' + 'a'.repeat(32) + '&limit=1');
+    assert.deepEqual(missingExecution.results, []);
     const mismatch = await call(trajectoryPath + '/results/' + encodeURIComponent(original.id), 404, 'PATCH', adjust);
     assert.equal(mismatch.code, 'EXPERIMENT_FEEDBACK_TARGET_NOT_FOUND');
     const trajectoryAdjusted = await call(trajectoryPath + '/results/' + encodeURIComponent(trajectoryResult.id), 200, 'PATCH', adjust);

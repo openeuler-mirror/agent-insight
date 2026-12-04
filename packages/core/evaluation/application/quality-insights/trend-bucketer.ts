@@ -95,14 +95,16 @@ export function pickGranularity(window: WindowKind, from: Date, to: Date, policy
 }
 
 /** 生成锚定在 `to`、回溯 count 个桶的起点（hour 对齐整点，day/week 对齐到日）。 */
-function bucketStarts(plan: BucketPlan, to: Date): Date[] {
-    const anchor = new Date(to);
+function bucketStarts(plan: BucketPlan, from: Date, to: Date, window: WindowKind): Date[] {
+    const anchor = new Date(to.getTime() - 1);
     if (plan.granularity === 'hour') anchor.setMinutes(0, 0, 0);
     else anchor.setHours(0, 0, 0, 0);
     const starts: Date[] = [];
     for (let i = plan.count - 1; i >= 0; i--) {
         starts.push(new Date(anchor.getTime() - i * plan.stepMs));
     }
+    const first = starts[0];
+    if (window !== 'custom' && first && first > from) starts.unshift(new Date(first.getTime() - plan.stepMs));
     return starts;
 }
 
@@ -117,13 +119,14 @@ export interface BucketTrendsInput {
 export function bucketTrends(input: BucketTrendsInput): { granularity: TrendGranularity; buckets: TrendBucket[] } {
     const { traces, window, from, to, policy } = input;
     const plan = bucketPlan(window, from, to, policy);
-    const starts = bucketStarts(plan, to);
+    const starts = bucketStarts(plan, from, to, window);
 
     const buckets: TrendBucket[] = starts.map((start) => {
-        const end = start.getTime() + plan.stepMs;
+        const fromBucket = Math.max(start.getTime(), from.getTime());
+        const toBucket = Math.min(start.getTime() + plan.stepMs, to.getTime());
         const inBucket = traces.filter((t) => {
             const ts = new Date(t.ts).getTime();
-            return ts >= start.getTime() && ts < end;
+            return ts >= fromBucket && ts < toBucket;
         });
 
         const steps = inBucket.map((t) => t.stepCount).filter((v): v is number => v != null);
@@ -132,12 +135,12 @@ export function bucketTrends(input: BucketTrendsInput): { granularity: TrendGran
         const toolTraces = inBucket.filter((t) => (t.toolCallCount ?? 0) > 0);
         const toolCorrect = toolTraces.length
             ? round1((toolTraces.reduce((s, t) => s + (1 - (t.toolCallErrorCount ?? 0) / (t.toolCallCount as number)), 0) / toolTraces.length) * 100)
-            : 0;
+            : null;
         const safeRate = inBucket.length
             ? round1((inBucket.filter((t) => t.safety !== 0).length / inBucket.length) * 100)
             : 0;
         const costScores = inBucket.map((t) => costScore(t, policy)).filter((v): v is number => v != null);
-        const costRatio = costScores.length ? round1(costScores.reduce((a, b) => a + b, 0) / costScores.length) : 0;
+        const costRatio = costScores.length ? round1(costScores.reduce((a, b) => a + b, 0) / costScores.length) : null;
         const mkPct = (vals: number[]) => ({ p50: round1(percentile(vals, 0.5)), p90: round1(percentile(vals, 0.9)), p95: round1(percentile(vals, 0.95)) });
 
         return {
@@ -150,9 +153,9 @@ export function bucketTrends(input: BucketTrendsInput): { granularity: TrendGran
                 cost: costRatio,
             },
             percentiles: {
-                steps: mkPct(steps),
-                tokens: mkPct(tokens),
-                latency: mkPct(latency),
+                ...(steps.length && { steps: mkPct(steps) }),
+                ...(tokens.length && { tokens: mkPct(tokens) }),
+                ...(latency.length && { latency: mkPct(latency) }),
             },
             composite: bucketComposite(inBucket, policy),
             errorCount: errorCountOf(inBucket),

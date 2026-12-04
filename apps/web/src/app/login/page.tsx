@@ -1,4 +1,4 @@
-import { SessionLogin } from '@/components/observation/SessionLogin';
+import { SessionLogin } from '@/components/platform/SessionLogin';
 
 export const dynamic = 'force-dynamic';
 

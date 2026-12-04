@@ -17,18 +17,31 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { X } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { WorkbenchExperimentProgress } from '@/components/skill-workbench/WorkbenchExperimentProgress';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentBaselineTrend } from './ExperimentBaselineTrend';
 import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentComparisonPair, type ExperimentReport, type ExperimentResult } from '@/lib/api/evaluation';
 import { createExperimentManagementApi, type ExperimentCaseRow, type ExperimentManagement } from '@/lib/api/experiment-management';
-import { errorMessage } from '@/lib/api/observation';
+import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, experimentCasePageSizes, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { comparisonScores } from '@/lib/experiment-automatic';
-import { AppendCases } from './ExperimentManagement';
+import { effectiveExperimentScore, experimentScoreValues } from '@/lib/experiment-score';
+import { canAppendExperimentCases } from '@/lib/experiment-append-cases';
+import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
+import { InsightReadState, useInsightRead } from './InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
+
+function replaceCasePageUrl(page: ExperimentCasePage) {
+  const url = new URL(window.location.href);
+  for (const key of ['casePage', 'casePageSize', 'caseLimit', 'caseCursor', 'focusCaseId']) url.searchParams.delete(key);
+  casePageParams(page).forEach((value, key) => url.searchParams.append(key, value));
+  if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+}
 
 const api = createEvaluationClient();
 const management = createExperimentManagementApi();
@@ -59,7 +72,7 @@ function truncate(text: string, max: number) {
 }
 
 function average(rows: readonly ExperimentResult[]) {
-  const scores = rows.flatMap(row => row.status === 'scored' ? [row.humanScore ?? row.score] : []);
+  const scores = experimentScoreValues(rows);
   return scores.length ? scores.reduce((total, score) => total + score, 0) / scores.length : undefined;
 }
 
@@ -67,17 +80,136 @@ function scoreText(value: number | undefined, locale: string) {
   return value?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? '—';
 }
 
-function ComparisonReport({ id, modelA, modelB, pairs, results }: {
-  id: string; modelA: string; modelB: string; pairs: readonly ExperimentComparisonPair[]; results: readonly ExperimentResult[];
+function experimentCaseHref(id: string, caseId: string, casePage: string) {
+  return `/experiments/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}` + (casePage ? `?${casePage}` : '');
+}
+
+function CaseDetailsLink({ id, caseId, casePage, onOpenCase, className, style }: {
+  id: string; caseId: string; casePage: string; onOpenCase?: (caseId: string) => void; className?: string; style?: CSSProperties;
+}) {
+  const { t } = useI18n();
+  const label = t('evaluation.experimentAnalytics.details');
+  return onOpenCase
+    ? <button type="button" onClick={event => {
+      event.currentTarget.focus({ preventScroll: true });
+      onOpenCase(caseId);
+    }} className={className} style={style}>{label}</button>
+    : <Link href={experimentCaseHref(id, caseId, casePage)} className={className} style={style}>{label}</Link>;
+}
+
+type ComparisonContext = {
+  projectId: string;
+  id: string;
+  casePage: string;
+  descriptors: readonly EvaluatorDescriptor[];
+  published: boolean;
+  onOpenCase?: (caseId: string) => void;
+};
+
+function ComparisonDrawerSide({ projectId, id, casePage, descriptors, published, onOpenCase, side, model, caseId, traceId }: ComparisonContext & {
+  side: 'a' | 'b'; model: string; caseId?: string; traceId?: string;
 }) {
   const { t, localeTag } = useI18n();
+  const read = useCallback(async (signal: AbortSignal) => {
+    const data = await management.listCases(projectId, id, { caseId, limit: 1 }, signal);
+    return { row: data.cases.find(item => item.id === caseId), results: published ? data.results.filter(item => item.caseId === caseId) : [] };
+  }, [projectId, id, caseId, published]);
+  const state = useInsightRead(read, Boolean(caseId));
+  const row = state?.data?.row;
+  const results = state?.data?.results ?? [];
+  const categoryRows = (trajectory: boolean) => results.filter(result => {
+    const descriptor = descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version);
+    return descriptor?.required.includes('trajectory') === trajectory;
+  });
+  const scores = [
+    { key: 'overall', label: t('evaluation.experimentAnalytics.overallScore'), value: average(results) },
+    { key: 'result', label: t('evaluation.customEvaluatorWorkspace.resultEvaluation'), value: average(categoryRows(false)) },
+    { key: 'trajectory', label: t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation'), value: average(categoryRows(true)) },
+  ];
+  return <section data-comparison-drawer-side={side} className="min-w-0 space-y-4 p-4">
+    <header className="flex flex-wrap items-center gap-2 text-xs">
+      <h3 className={'rounded px-2 py-1 font-semibold ' + (side === 'a' ? 'bg-group-a-subtle text-group-a' : 'bg-group-b-subtle text-group-b')}>
+        {t(side === 'a' ? 'evaluation.experimentAutomatic.modelA' : 'evaluation.experimentAutomatic.modelB')}
+      </h3>
+      <span className="min-w-0 break-all text-foreground-secondary">{model}</span>
+    </header>
+    {caseId ? <InsightReadState state={state} loading={t('evaluation.experimentCaseDetail.loadingCase')} /> :
+      <p className="text-xs text-foreground-muted">{t(traceId ? 'evaluation.experimentAutomatic.pairTraceWithoutCase' : 'evaluation.experimentAutomatic.pairMissingTrace')}</p>}
+    {state?.data && !row && <p className="text-xs text-foreground-muted">{t('evaluation.experimentAutomatic.pairCaseUnavailable')}</p>}
+    {row && <>
+      <div>
+        <h4 className="mb-1 text-xs font-semibold text-foreground-muted">{t('evaluation.experimentAnalytics.output')}</h4>
+        <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background-secondary p-3 text-sm">
+          {row.actualOutput || t('evaluation.experimentAutomatic.pairOutputMissing')}
+        </p>
+      </div>
+      <dl className="divide-y divide-border rounded-md border border-border px-3 text-xs">
+        {scores.map(score => <div key={score.key} className="flex items-center justify-between gap-2 py-2">
+          <dt className="text-foreground-secondary">{score.label}</dt>
+          <dd data-comparison-score={score.key} className="font-mono font-semibold tabular-nums">{scoreText(score.value, localeTag)}</dd>
+        </div>)}
+      </dl>
+    </>}
+    <div className="flex flex-wrap gap-3 text-xs">
+      {caseId && row && <CaseDetailsLink id={id} caseId={caseId} casePage={casePage} onOpenCase={onOpenCase} className="text-primary hover:underline" />}
+      {traceId && <Link href={'/trace/' + encodeURIComponent(traceId)} className="text-primary hover:underline">
+        {t('evaluation.experimentWorkspace.viewTrace')}
+      </Link>}
+    </div>
+  </section>;
+}
+
+function ComparisonDrawer({ pair, modelA, modelB, onClose, onOpenCase, ...context }: ComparisonContext & {
+  pair: ExperimentComparisonPair; modelA: string; modelB: string; onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  function dismiss() {
+    dialog.current?.close();
+    onClose();
+  }
+  const openCase = onOpenCase && ((caseId: string) => { dismiss(); onOpenCase(caseId); });
+  return <dialog ref={dialog} data-comparison-drawer="" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); dismiss(); }}
+    onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
+    className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(960px,100vw)] max-w-none overflow-y-auto overscroll-contain border-l border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-foreground/25">
+    <header className="sticky top-0 z-10 space-y-2 border-b border-border bg-background px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id={title} className="font-semibold">{t('evaluation.experimentAutomatic.pairDetail')}</h2>
+          <p className="text-xs text-foreground-muted">{t('evaluation.experimentAutomatic.' + pair.status)}
+            {pair.reason && ' · ' + t('evaluation.experimentAutomatic.reason.' + pair.reason)}</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon" className="shrink-0" onClick={dismiss}>
+          <X size={16} aria-hidden /><span className="sr-only">{t('common.close')}</span>
+        </Button>
+      </div>
+      <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm">{pair.input}</p>
+    </header>
+    <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+      <ComparisonDrawerSide {...context} onOpenCase={openCase} side="a" model={modelA} caseId={pair.caseA} traceId={pair.traceA} />
+      <ComparisonDrawerSide {...context} onOpenCase={openCase} side="b" model={modelB} caseId={pair.caseB} traceId={pair.traceB} />
+    </div>
+  </dialog>;
+}
+
+function ComparisonReport({ modelA, modelB, pairs, results, ...context }: ComparisonContext & {
+  modelA: string; modelB: string; pairs: readonly ExperimentComparisonPair[]; results: readonly ExperimentResult[];
+}) {
+  const { t, localeTag } = useI18n();
+  const [drawerPair, setDrawerPair] = useState<ExperimentComparisonPair>();
   const metrics = comparisonScores(pairs, results);
   const i18n = 'evaluation.experimentAutomatic.';
   function comparisonCell(caseId: string | undefined, traceId: string | undefined) {
     return <td style={cell}>
       <p className="mb-1 font-semibold">{scoreText(caseId ? metrics.byCase.get(caseId) : undefined, localeTag)}</p>
-      {caseId ? <Link className="text-primary hover:underline" href={`/experiments/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`}>
-        {t('evaluation.experimentAnalytics.details')}</Link> : traceId && <Link className="text-primary hover:underline"
+      {caseId ? <CaseDetailsLink id={context.id} caseId={caseId} casePage={context.casePage} onOpenCase={context.onOpenCase}
+        className="text-primary hover:underline" /> : traceId && <Link className="text-primary hover:underline"
           href={'/trace/' + encodeURIComponent(traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
     </td>;
   }
@@ -102,32 +234,48 @@ function ComparisonReport({ id, modelA, modelB, pairs, results }: {
           <th scope="col" style={head}>{t(i18n + 'pairStatus')}</th>
           <th scope="col" style={head}>{t(i18n + 'modelA')}</th>
           <th scope="col" style={head}>{t(i18n + 'modelB')}</th>
+          <th scope="col" style={head}>{t('tracePage.columnActions')}</th>
         </tr></thead>
-        <tbody>{pairs.map(pair => <tr key={pair.id}>
+        <tbody>{pairs.map(pair => <tr key={pair.id} data-comparison-pair-row="" className="cursor-pointer hover:bg-background-secondary"
+          onClick={event => {
+            if (event.target instanceof Element && !event.target.closest('a, button')) {
+              event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus({ preventScroll: true });
+              setDrawerPair(pair);
+            }
+          }}>
           <td style={{ ...cell, maxWidth: 360, overflowWrap: 'anywhere' }} title={pair.input}>{truncate(pair.input, 120) || '—'}</td>
           <td style={cell}>{t(i18n + pair.status)}{pair.reason && <p className="text-foreground-muted">{t(i18n + 'reason.' + pair.reason)}</p>}</td>
           {comparisonCell(pair.caseA, pair.traceA)}
           {comparisonCell(pair.caseB, pair.traceB)}
+          <td style={cell}><Button type="button" variant="outline" size="sm" aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            setDrawerPair(pair);
+          }}>
+            {t(i18n + 'pairDetail')}
+          </Button></td>
         </tr>)}</tbody>
       </table>
     </div>}
+    {drawerPair && <ComparisonDrawer {...context} pair={drawerPair} modelA={modelA} modelB={modelB} onClose={() => setDrawerPair(undefined)} />}
   </section>;
 }
 
-function CaseActions({ projectId, experimentId, row, casePage, retryable, onChanged }: {
+function CaseActions({ projectId, experimentId, row, casePage, retryable, onChanged, onOpenCase }: {
   projectId: string; experimentId: string; row: ExperimentCaseRow; casePage: string; retryable: boolean; onChanged: () => void;
+  onOpenCase?: (caseId: string) => void;
 }) {
   const { t } = useI18n();
   const router = useRouter();
   const operation = useEvaluationMutation();
+  const [retrying, setRetrying] = useState(false);
   const active = row.state === 'queued' || row.state === 'running';
+  const retryPending = retrying || row.retry?.state === 'queued' || row.retry?.state === 'running';
+  const nativeWorkbench = isNativeWorkbenchExperiment(experimentId);
   return <>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-      <Link href={`/experiments/${encodeURIComponent(experimentId)}/cases/${encodeURIComponent(row.id)}?${casePage}`}
-        style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }}>
-        {t('evaluation.experimentAnalytics.details')}
-      </Link>
-      <button style={{ ...action, color: 'var(--error)' }} disabled={operation.busy} type="button" onClick={() => {
+      <CaseDetailsLink id={experimentId} caseId={row.id} casePage={casePage} onOpenCase={onOpenCase}
+        style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
+      {!nativeWorkbench && <button style={{ ...action, color: 'var(--error)' }} disabled={operation.busy} type="button" onClick={() => {
         if (window.confirm(t('evaluation.experimentManagement.removeThisCaseFromTheExperiment'))) {
           void operation.run('delete-case', async signal => {
             const deleted = await management.deleteCase(projectId, experimentId, row.id, signal);
@@ -136,38 +284,95 @@ function CaseActions({ projectId, experimentId, row, casePage, retryable, onChan
             else onChanged();
           });
         }
-      }}>{t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}</button>
-      {retryable && !active && <button style={action} disabled={operation.busy} type="button" onClick={() =>
+      }}>{t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}</button>}
+      {(retryPending || retryable && !active) && <button style={action} disabled={operation.busy || retryPending} type="button" onClick={() => {
+        setRetrying(true);
         void operation.run('retry-case', async (signal, key) => {
           await management.retryCase(projectId, experimentId, row.id, key, signal);
           if (!signal.aborted) onChanged();
-        })}>{t('evaluation.experimentAnalytics.retry')}</button>}
+        }).finally(() => setRetrying(false));
+      }}>{t(retryPending ? 'evaluation.experimentAnalytics.retrying' : 'evaluation.experimentAnalytics.retry')}</button>}
     </div>
     {operation.error && <p role="alert" className="mt-1 break-words text-xs text-error">{operation.error}</p>}
   </>;
 }
 
-export function ExperimentReportAnalytics({ projectId, report, revision, onChanged, initialCasePage }: {
+function SkillComparisonCases({ cases, results }: { cases: readonly ExperimentCaseRow[]; results: readonly ExperimentResult[] }) {
+  const { t, localeTag } = useI18n();
+  const groups = new Map<string, ExperimentCaseRow[]>();
+  for (const row of cases) {
+    if (!row.comparisonCaseId || !row.comparisonSide) continue;
+    const group = groups.get(row.comparisonCaseId) ?? [];
+    group.push(row);
+    groups.set(row.comparisonCaseId, group);
+  }
+  if (!groups.size) return null;
+  return <section className={box}>
+    <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('evaluation.grayscaleEvaluation.aBCaseComparison')}</h2>
+    <div className="divide-y divide-border">
+      {[...groups].map(([id, group]) => <article key={id} className="space-y-2 p-4 text-sm">
+        <h3 className="break-words font-medium">{group[0].input}</h3>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {group.map(row => <div key={row.id} className="min-w-0 space-y-1 rounded-md border border-border bg-background-secondary p-2.5">
+            <p className="font-medium">{t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')}
+              {row.comparisonVersion !== undefined && ` · v${row.comparisonVersion}`}</p>
+            <p className="text-xs text-foreground-muted">{t('evaluation.experimentWorkspace.' + (row.state === 'cancelled' ? 'canceled' : row.state))}</p>
+            {row.actualOutput && <p className="whitespace-pre-wrap break-words">{row.actualOutput}</p>}
+            {row.traceId && <Link className="inline-block text-xs text-primary hover:underline"
+              href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
+            {results.filter(score => score.caseId === row.id).map(score => <p key={score.evaluator.key + '@' + score.evaluator.version} className="break-words text-xs">
+              {score.evaluator.key} · {score.status === 'scored' ? `${scoreText(effectiveExperimentScore(score), localeTag)} / 100` : score.reason}
+            </p>)}
+          </div>)}
+        </div>
+      </article>)}
+    </div>
+  </section>;
+}
+
+export function ExperimentReportAnalytics({ projectId, report, revision, onChanged, initialCasePage, onOpenCase, summary, workbench }: {
   projectId: string; report: ExperimentReport; revision: number; onChanged: () => void;
   initialCasePage?: ExperimentCasePage;
+  onOpenCase?: (caseId: string) => void;
+  summary?: ReactNode;
+  workbench?: Pick<WorkbenchExperiment, 'preset' | 'traceSource'> & { configuration: ReactNode; skillComparison?: boolean };
 }) {
   const { t, localeTag } = useI18n();
   const { experiment, job, results } = report;
+  const nativeWorkbench = isNativeWorkbenchExperiment(experiment.id);
+  const skillComparison = workbench?.skillComparison;
+  const workbenchTrigger = nativeWorkbench && workbench?.preset === 'trigger';
   const [descriptors, setDescriptors] = useState<EvaluatorDescriptor[]>([]);
+  const appendEvaluators = report.experiment.plan.mode === 'score_only' ? report.experiment.plan.evaluators : [];
   const [data, setData] = useState<ExperimentManagement>();
   const [error, setError] = useState('');
   const [append, setAppend] = useState(false);
-  const [cursors, setCursors] = useState<string[]>(initialCasePage?.cursors ?? []);
+  const [appendNotice, setAppendNotice] = useState('');
+  const [cursors, setCursors] = useState<string[]>(initialCasePage?.page || initialCasePage?.focus ? [] : initialCasePage?.cursors ?? []);
+  const [page, setPage] = useState(initialCasePage?.page ?? (initialCasePage?.cursors.length ?? 0) + 1);
   const [limit, setLimit] = useState(initialCasePage?.limit ?? 20);
   const [focus, setFocus] = useState(initialCasePage?.focus);
+  const [highlightedCaseId, setHighlightedCaseId] = useState<string>();
   const focusRow = useRef<HTMLTableRowElement>(null);
   const watch = useEvaluationMutation();
   const cursor = cursors.at(-1);
-  const casePage = casePageParams({ limit, cursors });
+  const currentPage = cursor ? cursors.length + 1 : data?.casePage ?? page;
+  const casePage = casePageParams({ limit, cursors, ...(cursor ? {} : { page: currentPage }) });
+  const embedded = Boolean(onOpenCase);
+  const focusVisible = Boolean(focus && data?.cases.some(row => row.id === focus));
 
   useEffect(() => {
-    if (focus && data) focusRow.current?.scrollIntoView({ block: 'center' });
-  }, [focus, data]);
+    if (!focus || !focusVisible) return;
+    const scroll = window.setTimeout(() => {
+      focusRow.current?.scrollIntoView({ block: 'center', behavior: 'auto' });
+      setHighlightedCaseId(focus);
+    }, 0);
+    const clear = window.setTimeout(() => setHighlightedCaseId(undefined), 2500);
+    return () => {
+      window.clearTimeout(scroll);
+      window.clearTimeout(clear);
+    };
+  }, [experiment.id, focus, focusVisible]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -182,16 +387,24 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       try {
-        const next = await management.listCases(projectId, experiment.id, { cursor, limit }, request.signal);
+        const next = await management.listCases(projectId, experiment.id,
+          cursor ? { cursor, limit } : { page, limit, focusCaseId: focus }, request.signal);
         if (request.signal.aborted) return;
         setError('');
         if (cursor && !next.cases.length) {
           setData(undefined);
           setFocus(undefined);
-          setCursors(previous => previous.slice(0, -1));
+          const previous = cursors.slice(0, -1);
+          setCursors(previous);
+          setPage(previous.length + 1);
+          if (!embedded) replaceCasePageUrl({ cursors: previous, limit, ...(previous.length ? {} : { page: 1 }) });
           return;
         }
         setData(next);
+        if (!cursor && next.casePage !== undefined && next.casePage !== page) {
+          setPage(next.casePage);
+          if (!embedded) replaceCasePageUrl({ cursors: [], page: next.casePage, limit, focus });
+        }
         if (next.cases.some(row => row.retry?.state === 'queued' || row.retry?.state === 'running')) {
           timer = setTimeout(() => void read(), 1000);
         }
@@ -201,7 +414,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     }
     void read();
     return () => { request.abort(); clearTimeout(timer); };
-  }, [projectId, experiment.id, cursor, limit, revision, job?.completedCases, job?.state]);
+  }, [projectId, experiment.id, cursor, cursors, limit, page, focus, embedded, revision, job?.completedCases, job?.state]);
 
   useEffect(() => {
     if (!data?.watchMode || job?.state === 'queued' || job?.state === 'running') return;
@@ -213,42 +426,73 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
 
   if (experiment.plan.mode === 'benchmark') return null;
   const expected = experiment.plan.evaluators;
-  const total = job?.totalCases ?? (experiment.plan.mode === 'score_only' ? experiment.plan.evidence.length : undefined);
-  const published = (job?.state ?? experiment.state) === 'completed';
+  const total = data?.caseTotal ?? job?.totalCases ?? (experiment.plan.mode === 'score_only' ? experiment.plan.evidence.length : undefined);
+  const lastPage = total === undefined ? undefined : Math.max(1, Math.ceil(total / limit));
+  const hasNextPage = cursor || !data?.casePage ? Boolean(data?.nextCursor) : lastPage !== undefined && currentPage < lastPage;
+  const state = job?.state ?? experiment.state;
+  const published = state === 'completed' || (!workbench && (state === 'cancelled' || state === 'failed'));
   const isTrajectory = (row: ExperimentResult) => descriptors.find(item =>
     item.key === row.evaluator.key && item.version === row.evaluator.version)?.required.includes('trajectory') ?? false;
   const cases = data?.cases ?? [];
   const comparison = experiment.plan.mode === 'score_only' ? experiment.plan.comparison : undefined;
   const pairs = experiment.plan.mode === 'score_only' ? experiment.plan.comparisonPairs ?? [] : [];
-  function show(next: string[]) { setData(undefined); setError(''); setFocus(undefined); setCursors(next); }
+  function show(nextPage: number, nextLimit = limit, nextCursors: string[] = []) {
+    setData(undefined);
+    setError('');
+    setFocus(undefined);
+    setPage(nextPage);
+    setLimit(nextLimit);
+    setCursors(nextCursors);
+    if (!embedded) replaceCasePageUrl({ cursors: nextCursors, limit: nextLimit, ...(nextCursors.length ? {} : { page: nextPage }) });
+  }
   const breakdown = expected.map(evaluator => {
     const rows = results.filter(row => row.evaluator.key === evaluator.key && row.evaluator.version === evaluator.version);
     return { evaluator, scored: rows.filter(row => row.status === 'scored').length, failed: rows.filter(row => row.status === 'unscored').length,
-      adjusted: rows.filter(row => row.humanScore != null).length, score: published ? average(rows) : undefined };
+      adjusted: rows.filter(row => row.humanScore != null).length, score: !workbench || published ? average(rows) : undefined };
   });
 
   return <div className="space-y-3.5">
+    {workbench && <>
+      <WorkbenchExperimentProgress report={report} cases={!error && currentPage === 1 && !hasNextPage ? data?.cases : undefined}
+        trigger={workbenchTrigger} skillComparison={Boolean(skillComparison)}
+        existingTraces={workbench.preset === 'use-case' && workbench.traceSource === 'existing'} />
+      <section className={box}>
+        <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('skillWorkbench.workbenchExperimentResult.frozenConfiguration')}</h2>
+        <div className="grid gap-2 p-4 text-xs sm:grid-cols-3">{workbench.configuration}</div>
+      </section>
+    </>}
     {data?.watchMode && <section className="flex flex-wrap items-center gap-3 rounded-[10px] border px-4 py-3 text-xs"
       style={{ background: 'var(--tag-green-bg)', borderColor: 'var(--tag-green-fg)' }}>
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: 'var(--tag-green-fg)' }} />
       <strong style={{ color: 'var(--tag-green-fg)' }}>{t('evaluation.experimentParity.watching')}</strong>
-      <p className="text-foreground-secondary">{t('evaluation.experimentParity.watchMessage')}</p>
+      <p className="text-foreground-secondary">
+        {experiment.plan.mode === 'score_only' && experiment.plan.watch
+          ? t('evaluation.experimentParity.watchAgentMessage', { agent: experiment.plan.watch.agentName })
+          : t('evaluation.experimentParity.watchMessage')}
+      </p>
       <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={watch.busy}
-        onClick={() => void watch.run('stop-watch', async signal => {
-          await management.stopWatch(projectId, experiment.id, signal);
-          if (!signal.aborted) { setData(previous => previous && ({ ...previous, watchMode: false })); onChanged(); }
-        })}>{t('evaluation.experimentManagement.stopAutomaticTracking')}</Button>
+        style={{ borderColor: 'var(--tag-green-fg)', color: 'var(--tag-green-fg)' }}
+        onClick={() => {
+          const initialScoring = !nativeWorkbench && (job?.state === 'queued' || job?.state === 'running');
+          if (!window.confirm(t('evaluation.experimentParity.' + (initialScoring ? 'stopWatchInitialConfirm' : 'stopWatchConfirm')))) return;
+          void watch.run('stop-watch', async signal => {
+            await management.stopWatch(projectId, experiment.id, signal);
+            if (!signal.aborted) { setData(previous => previous && ({ ...previous, watchMode: false })); onChanged(); }
+          });
+        }}>{t('evaluation.experimentParity.' + (watch.busy ? 'stoppingWatch' : 'stopWatch'))}</Button>
       {watch.error && <p role="alert" className="w-full break-words text-error">{watch.error}</p>}
     </section>}
-    {comparison && <ComparisonReport id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
-      pairs={pairs} results={published ? results : []} />}
-    <section className={`${box} px-5 py-[18px]`}>
+    {summary}
+    {comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
+      casePage={casePage.toString()} descriptors={descriptors} published={published} pairs={pairs} results={published ? results : []} onOpenCase={onOpenCase} />}
+    {skillComparison && data && <SkillComparisonCases cases={cases} results={data.results} />}
+    {!workbenchTrigger && <section className={`${box} px-5 py-[18px]`}>
       <h2 className="mb-2 text-xs font-semibold text-foreground-secondary">{t('evaluation.experimentAnalytics.overall', { total: total ?? '—' })}</h2>
       <p className="flex flex-wrap items-baseline gap-2.5"><strong className="text-[34px] leading-none text-primary">
         {scoreText(published ? average(results) : undefined, localeTag)}</strong>
         <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentAnalytics.averageNote')}</span>
       </p>
-    </section>
+    </section>}
     {breakdown.length > 0 && <section className={box}>
       <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('evaluation.experimentAnalytics.breakdown')}</h2>
       <div className="space-y-3 px-4 py-3">
@@ -274,16 +518,22 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
-        {experiment.plan.mode === 'score_only' && !comparison && <button type="button" aria-expanded={append}
+        {appendNotice && <span role="status" className="text-[11.5px] text-success">{appendNotice}</span>}
+        {canAppendExperimentCases(experiment) && <button type="button" aria-haspopup="dialog"
           style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)', fontWeight: 600 }}
-          onClick={() => setAppend(value => !value)}>+ {t('evaluation.experimentManagement.addTraceCases')}</button>}
+          onClick={() => { setAppendNotice(''); setAppend(true); }}>+ {t('evaluation.experimentManagement.addCasesToThisExperiment')}</button>}
       </div>
-      {append && <div className="p-4"><AppendCases projectId={projectId} experiment={experiment} onChanged={onChanged} /></div>}
+      {append && canAppendExperimentCases(experiment) && <AddExperimentCasesDialog projectId={projectId} experiment={experiment}
+        needsReference={descriptors.some(descriptor => descriptor.required.includes('reference') &&
+          appendEvaluators.some(ref => ref.key === descriptor.key && ref.version === descriptor.version))}
+        onClose={() => setAppend(false)}
+        onAdded={message => { setAppendNotice(message); setAppend(false); onChanged(); }} />}
       {error && <p role="alert" className="break-words p-4 text-xs text-error">{error}</p>}
       {!data && !error && <p role="status" className="p-4 text-xs text-foreground-muted">{t('evaluation.experimentManagement.loadingCase')}</p>}
       {data && !cases.length && <p className="p-4 text-xs text-foreground-muted">{t('evaluation.experimentWorkspace.noScoresYet')}</p>}
-      {data && focus && !cases.some(row => row.id === focus) &&
-        <p role="status" className="px-4 py-2 text-xs text-foreground-muted">{t('evaluation.experimentParity.focusUnavailable')}</p>}
+      {focus && data && !focusVisible && <p role="status" className="border-t border-border px-4 py-2 text-sm text-foreground-secondary">
+        {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
+      </p>}
       {cases.length > 0 && <div className="overflow-x-auto">
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1100 }}>
           <thead><tr>
@@ -293,13 +543,14 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
           </tr></thead>
           <tbody>{cases.map(row => {
             const caseResults = data?.results.filter(item => item.caseId === row.id) ?? [];
-            const highlighted = row.id === focus;
-            return <tr key={row.id} ref={highlighted ? focusRow : undefined} style={{
-              scrollMarginBlock: 80, background: highlighted ? 'var(--background-secondary)' : undefined,
+            const adjusted = caseResults.filter(result => result.status === 'scored' && result.humanScore != null).length;
+            return <tr key={row.id} ref={row.id === focus ? focusRow : undefined} style={{
+              scrollMarginBlock: 80, background: row.id === focus && row.id === highlightedCaseId ? 'var(--background-secondary)' : undefined,
             }}>
               <td style={{ ...cell, maxWidth: 280 }} title={row.input}>
-                {comparison && row.comparisonSide && <span className="mr-1.5 font-semibold text-primary">
+                {(comparison || skillComparison) && row.comparisonSide && <span className="mr-1.5 font-semibold text-primary">
                   {t(row.comparisonSide === 'a' ? 'evaluation.experimentAutomatic.modelA' : 'evaluation.experimentAutomatic.modelB')}
+                  {skillComparison && row.comparisonVersion !== undefined && ` · v${row.comparisonVersion}`}
                 </span>}
                 {truncate(row.input || row.id, 80)}
               </td>
@@ -307,31 +558,40 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
                 ? truncate(row.expectedOutput, 60) : <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentParity.referenceMissing')}</span>}</td>
               <td style={{ ...cell, maxWidth: 240 }}>{t('evaluation.experimentWorkspace.' + (row.state === 'cancelled' ? 'canceled' : row.retry?.state ?? row.state))}</td>
               <td style={{ ...cell, maxWidth: 280, color: 'var(--foreground-secondary)' }} title={row.actualOutput}>
-                {row.actualOutput ? truncate(row.actualOutput, 80) : row.traceId
-                  ? <Link className="text-primary hover:underline" href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link> : '—'}
+                {row.actualOutput ? truncate(row.actualOutput, 80) : !row.traceId && '—'}
+                {row.traceId && (workbench || !row.actualOutput) &&
+                  <Link className={`text-primary hover:underline ${row.actualOutput ? 'mt-1 block' : ''}`}
+                    href={'/trace/' + encodeURIComponent(row.traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
               </td>
-              <td style={{ ...cell, fontWeight: 700 }}>{scoreText(average(caseResults), localeTag)}</td>
+              <td style={{ ...cell, fontWeight: 700 }}>{scoreText(average(caseResults), localeTag)}
+                {adjusted > 0 && <span className="ml-1 text-[10px] font-semibold text-warning"
+                  title={t('evaluation.experimentAnalytics.humanScoreTitle', { count: adjusted })}>{t('evaluation.experimentAnalytics.humanScore')}</span>}
+              </td>
               <td style={cell}>{scoreText(average(caseResults.filter(item => !isTrajectory(item))), localeTag)}</td>
               <td style={cell}>{scoreText(average(caseResults.filter(isTrajectory)), localeTag)}</td>
               <td style={{ ...cell, ...pinned }}>
-                <CaseActions projectId={projectId} experimentId={experiment.id} row={row} casePage={casePage.toString()}
-                  retryable={row.state === 'failed' || caseResults.some(item => item.status === 'unscored')} onChanged={onChanged} />
+                <CaseActions projectId={projectId} experimentId={experiment.id} row={row} casePage={casePage.toString()} onOpenCase={onOpenCase}
+                  retryable={nativeWorkbench ? Boolean(row.comparisonSide && (row.state === 'completed' || row.state === 'failed') &&
+                    job?.state !== 'running' && job?.state !== 'queued') : row.state === 'failed' || caseResults.some(item => item.status === 'unscored')}
+                  onChanged={onChanged} />
               </td>
             </tr>;
           })}</tbody>
         </table>
       </div>}
-      {data && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 text-xs text-foreground-muted">
+      {data && (!embedded || currentPage > 1 || hasNextPage) && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 text-xs text-foreground-muted">
         <label className="inline-flex items-center gap-1.5">{t('evaluation.experimentList.pageSize')}
-          <select className="rounded border border-border bg-card px-2 py-1" value={limit} onChange={event => { setLimit(Number(event.target.value)); show([]); }}>
+          <select className="rounded border border-border bg-card px-2 py-1" value={limit} onChange={event => show(1, Number(event.target.value))}>
             {experimentCasePageSizes.map(size => <option key={size} value={size}>{size}</option>)}
+            {!experimentCasePageSizes.includes(limit) && <option value={limit}>{limit}</option>}
           </select>
         </label>
-        <Button size="sm" variant="outline" type="button" disabled={!cursor}
-          onClick={() => show(cursors.slice(0, -1))}>{t('evaluation.benchmarkResultView.previousPage')}</Button>
-        <span>{cursors.length + 1}{total !== undefined ? ' / ' + Math.max(1, Math.ceil(total / limit)) : ''}</span>
-        <Button size="sm" variant="outline" type="button" disabled={!data.nextCursor} onClick={() => {
-          if (data.nextCursor) show([...cursors, data.nextCursor]);
+        <Button size="sm" variant="outline" type="button" disabled={currentPage <= 1}
+          onClick={() => show(currentPage - 1, limit, cursors.slice(0, -1))}>{t('evaluation.benchmarkResultView.previousPage')}</Button>
+        <span>{currentPage}{lastPage !== undefined ? ' / ' + lastPage : ''}</span>
+        <Button size="sm" variant="outline" type="button" disabled={!hasNextPage} onClick={() => {
+          if (!cursor) show(currentPage + 1);
+          else if (data.nextCursor) show(currentPage + 1, limit, [...cursors, data.nextCursor]);
         }}>{t('evaluation.benchmarkResultView.nextPage')}</Button>
       </div>}
     </section>

@@ -1,20 +1,37 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { useInsightRead } from '@/components/evaluation/InsightReadState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { errorMessage } from '@/lib/api/observation';
+import { errorMessage } from '@/lib/errors/api-request';
 import { operatorsForTraceColumn, traceClauseFromDraft, traceColumns, type TraceClause } from '@/lib/api/trace-clauses';
-import type { TraceFilterOptions } from '@/lib/api/trace-operations';
+import { createTraceOperations, isTraceFacetColumn, type TraceFacetColumn, type TraceFilterOptions } from '@/lib/api/trace-operations';
 import { useI18n } from '@/i18n/provider';
 
 const selectStyle = 'h-8 w-full rounded-md border border-input bg-background px-2 text-xs';
+const api = createTraceOperations();
 
-export function TraceClauseEditor({ field, onAdd, options }: {
-  field: typeof traceColumns[number]; onAdd: (clause: TraceClause) => void; options?: TraceFilterOptions;
+export function useTraceFacetValues(projectId: string, column?: TraceFacetColumn) {
+  const [revision, setRevision] = useState(0);
+  const read = useCallback((signal: AbortSignal) => api.facetValues(projectId, column!, signal), [projectId, column, revision]);
+  return { result: useInsightRead(read, column !== undefined), retry: () => setRevision(value => value + 1) };
+}
+
+export function TraceFacetReadState({ result, retry }: ReturnType<typeof useTraceFacetValues>) {
+  const { t } = useI18n();
+  if (!result) return <p role="status" className="text-xs text-foreground-muted">{t('traceFilter.loadingCandidates')}</p>;
+  if (result.error !== undefined) return <div className="space-y-1 text-xs">
+    <p role="alert" className="break-words text-error">{errorMessage(result.error)}</p>
+    <Button type="button" size="sm" variant="outline" onClick={retry}>{t('tracePage.retry')}</Button>
+  </div>;
+  return null;
+}
+
+export function TraceClauseEditor({ projectId, field, onAdd, options }: {
+  projectId: string; field: typeof traceColumns[number]; onAdd: (clause: TraceClause) => void; options?: TraceFilterOptions;
 }) {
   const { t, localeTag } = useI18n();
-  const alternatives = useId();
   const [column, , type, nullable] = field;
   const operators = operatorsForTraceColumn(type, nullable);
   const [operator, setOperator] = useState(type === 'text' ? 'contains' : type === 'number' ? '>' : operators[0]);
@@ -22,10 +39,15 @@ export function TraceClauseEditor({ field, onAdd, options }: {
   const [picked, setPicked] = useState<string[]>([]);
   const [candidateQuery, setCandidateQuery] = useState('');
   const [error, setError] = useState<unknown>();
-  const choices = column === 'framework' ? options?.frameworks
-    : column === 'sourceKind' ? options?.sources : column === 'agentName' ? options?.agents : undefined;
-  const usesCandidates = type === 'options' && Boolean(choices?.length);
   const needsValue = operator !== 'is null' && operator !== 'is not null';
+  const facetColumn = needsValue && isTraceFacetColumn(column) ? column : undefined;
+  const facet = useTraceFacetValues(projectId, facetColumn);
+  const fallback = column === 'framework' ? options?.frameworks
+    : column === 'sourceKind' ? options?.sources : column === 'agentName' ? options?.agents : undefined;
+  const choices: { value: string; count?: number }[] = facet.result?.data ?? fallback?.map(value => ({ value })) ?? [];
+  const usesCandidates = (type === 'options' || type === 'array') && Boolean(choices.length);
+  const matches = (candidate: string, input: string) =>
+    candidate.toLocaleLowerCase(localeTag).includes(input.trim().toLocaleLowerCase(localeTag));
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,14 +80,15 @@ export function TraceClauseEditor({ field, onAdd, options }: {
           placeholder={t('observation.trace-clause-editor.search-candidates')} value={candidateQuery}
           onChange={event => setCandidateQuery(event.target.value)} />
         <div className="max-h-40 space-y-0.5 overflow-auto overscroll-contain">
-          {choices?.filter(choice => choice.toLocaleLowerCase(localeTag).includes(candidateQuery.trim().toLocaleLowerCase(localeTag)))
-            .map(choice => <label key={choice} className="flex items-center gap-2 break-all rounded px-2 py-1 text-xs hover:bg-background-secondary">
-              <input type="checkbox" className="accent-primary" checked={picked.includes(choice)}
+          {choices.filter(choice => matches(choice.value, candidateQuery))
+            .map(choice => <label key={choice.value} className="flex items-center gap-2 break-all rounded px-2 py-1 text-xs hover:bg-background-secondary">
+              <input type="checkbox" className="accent-primary" checked={picked.includes(choice.value)}
                 onChange={event => {
                   const checked = event.currentTarget.checked;
-                  setPicked(previous => checked ? [...previous, choice] : previous.filter(item => item !== choice));
+                  setPicked(previous => checked ? [...previous, choice.value] : previous.filter(item => item !== choice.value));
                 }} />
-              {choice}
+              <span className="min-w-0 flex-1">{choice.value}</span>
+              {choice.count !== undefined && <span className="shrink-0 tabular-nums text-foreground-muted">{choice.count.toLocaleString(localeTag)}</span>}
             </label>)}
         </div>
         <label className="block space-y-1 text-xs text-foreground-muted">
@@ -76,10 +99,18 @@ export function TraceClauseEditor({ field, onAdd, options }: {
       </fieldset>
       : <Input aria-label={t('observation.trace-clause-editor.filter-value')} type={type === 'time' ? 'datetime-local'
         : type === 'number' ? 'number' : 'text'} step={type === 'number' ? 'any' : undefined} value={value}
-        list={choices?.length ? alternatives : undefined}
         placeholder={type === 'array' || type === 'options' ? t('observation.trace-clause-editor.separate-values-with-commas') : undefined}
         onChange={event => setValue(event.target.value)} />)}
-    {!usesCandidates && !!choices?.length && <datalist id={alternatives}>{choices.map(choice => <option key={choice} value={choice} />)}</datalist>}
+    {needsValue && type === 'text' && choices.length > 0 && <ul className="max-h-40 overflow-auto">
+      {choices.filter(choice => matches(choice.value, value)).slice(0, 8).map(choice => <li key={choice.value}>
+        <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-background-secondary"
+          onClick={() => setValue(choice.value)}>
+          <span className="min-w-0 flex-1 break-words">{choice.value}</span>
+          {choice.count !== undefined && <span className="shrink-0 tabular-nums text-foreground-muted">{choice.count.toLocaleString(localeTag)}</span>}
+        </button>
+      </li>)}
+    </ul>}
+    {facetColumn && <TraceFacetReadState {...facet} />}
     {error !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(error)}</p>}
     <Button type="submit" size="sm" className="h-8 text-xs" disabled={usesCandidates && needsValue && !picked.length && !value.trim()}>
       {t('observation.trace-clause-editor.add-condition')}

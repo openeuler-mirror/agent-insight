@@ -1,3 +1,4 @@
+import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { TrajectoryResult } from '../trajectory-evaluation-service';
 import { trajectoryError } from '../trajectory-evaluation-input';
@@ -19,6 +20,26 @@ export interface TrajectoryJudgementInput {
 export type TrajectoryJudge = (context: WorkspaceContext, prompt: string, model?: string) => Promise<string>;
 export type JudgeScores = Pick<TrajectoryResult, 'trajectoryScore' | 'resultEvaluationScore' | 'dimensionScores' |
   'reasonText' | 'deviationSteps' | 'rootCauseStep' | 'rawAnalysis'>;
+
+type JudgeOutcome = JudgeScores & {
+  invalidPart?: { dimension: 'result' | 'trajectory'; error: ApplicationError };
+};
+
+export function canRetryTrajectoryCase(evaluators: readonly string[], row: TrajectoryResult) {
+  return row.status === 'failed' || row.status === 'cancelled' || (
+    row.status === 'done' && evaluators.includes(taskCompletion) && evaluators.includes(trajectoryQuality) &&
+    (row.resultEvaluationScore == null) !== (row.trajectoryScore == null)
+  );
+}
+
+function validateSide<T>(read: () => T, keepOtherScore: boolean) {
+  try {
+    return { value: read() };
+  } catch (error) {
+    if (!keepOtherScore || !(error instanceof ApplicationError) || error.definition.code !== 'TRAJECTORY_INVALID_JUDGE_RESULT') throw error;
+    return { error };
+  }
+}
 
 function invalid(): never {
   throw trajectoryError('TRAJECTORY_INVALID_JUDGE_RESULT', 'upstream-failure', '评测模型返回的分数或证据格式无效。');
@@ -45,7 +66,8 @@ function payload(raw: string): Record<string, unknown> {
 
 export async function evaluateNativeTrajectory(
   context: WorkspaceContext, evaluators: readonly string[], evidence: TrajectoryJudgementInput, judge: TrajectoryJudge,
-): Promise<JudgeScores> {
+  { retainPartial = false }: { retainPartial?: boolean } = {},
+): Promise<JudgeOutcome> {
   const quality = evaluators.includes(trajectoryQuality);
   const completion = evaluators.includes(taskCompletion);
   const comparesTrajectory = !!evidence.referenceTrajectory?.trim();
@@ -59,11 +81,18 @@ export async function evaluateNativeTrajectory(
     'Include reasonText explaining the scores in at most 1500 characters.',
     JSON.stringify(evidence),
   ].filter(Boolean).join('\n')));
-  const result: JudgeScores = {
-    reasonText: generatedText(judgement.reasonText, 1500),
-    ...(completion && { resultEvaluationScore: score(judgement.resultEvaluationScore) }),
-  };
-  if (!quality) return result;
+  const reasonText = generatedText(judgement.reasonText, 1500);
+  const keepOtherScore = retainPartial && quality && completion;
+  const result = validateSide(() => completion ? score(judgement.resultEvaluationScore) : undefined, keepOtherScore);
+  const trajectory = validateSide(() => quality ? scoreTrajectory(judgement, evidence, comparesTrajectory) : undefined, keepOtherScore);
+  if (result.error && trajectory.error) throw result.error;
+  const invalidPart = result.error ? { dimension: 'result' as const, error: result.error }
+    : trajectory.error ? { dimension: 'trajectory' as const, error: trajectory.error } : undefined;
+  return { reasonText, ...(result.value !== undefined && { resultEvaluationScore: result.value }), ...trajectory.value,
+    ...(invalidPart && { invalidPart }) };
+}
+
+function scoreTrajectory(judgement: Record<string, unknown>, evidence: TrajectoryJudgementInput, comparesTrajectory: boolean): JudgeScores {
   const dimensions = judgement.dimensionScores as Record<string, unknown> | undefined;
   if (!dimensions || typeof dimensions !== 'object' || Array.isArray(dimensions)) invalid();
   const toolChoice = score(dimensions.toolChoice);
@@ -81,7 +110,7 @@ export async function evaluateNativeTrajectory(
   });
   const rootCauseStep = judgement.rootCauseStep;
   if (rootCauseStep !== null && (typeof rootCauseStep !== 'number' || !indexes.has(rootCauseStep))) invalid();
-  return { ...result, trajectoryScore: Math.round(total * 1000) / 1000,
+  return { trajectoryScore: Math.round(total * 1000) / 1000,
     dimensionScores: { ...(completeness !== null && { completeness }), toolChoice, redundancy },
     deviationSteps: deviations, rootCauseStep, rawAnalysis: { comparisonMode: completeness === null ? 'trace_only' : 'trajectory',
       omittedSteps: evidence.omittedSteps } };

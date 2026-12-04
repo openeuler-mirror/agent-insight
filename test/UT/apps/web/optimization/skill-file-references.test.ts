@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import {
-  composeSkillGeneratorMessage, skillFileReference, skillFileReferenceLines,
+  composeSkillGeneratorMessage, skillFileReference, skillFileReferenceLines, skillGeneratorMessageParts, skillGeneratorReferenceMarker,
 } from '../../../../../apps/web/src/lib/optimization/skill-file-references';
 
 const path = '/workspace/demo/SKILL.md';
@@ -30,4 +30,30 @@ test('packs selected source into the existing message while bounding the quoted 
   assert.match(composed, /SKILL\.md.*Lines 1–12/);
   assert.ok(composed.includes('> snippet-10\n> ... (Truncated)'));
   assert.ok(!composed.includes('snippet-11'));
+});
+
+test('reconstructs inline file references in stored Chinese and English messages', () => {
+  const a = { path, start: 7, end: 7, text: 'First source' };
+  const b = { path: '/workspace/demo/references/`notes`.md', start: 2, end: 4, text: 'Second\nsource' };
+  for (const lang of ['zh', 'en'] as const) {
+    const t = createTranslator(lang);
+    const message = 'Before ' + skillGeneratorReferenceMarker(1, t) + '\nthen ' + skillGeneratorReferenceMarker(2, t) + ' after';
+    assert.deepEqual(skillGeneratorMessageParts(composeSkillGeneratorMessage(message, [a, b], t)), [
+      'Before ', { path, lines: '7', text: 'First source' },
+      '\nthen ', { path: b.path, lines: '2–4', text: 'Second\nsource' }, ' after',
+    ]);
+  }
+});
+
+test('renders refs-only history and preserves ordinary text if the footer is invalid', () => {
+  const t = createTranslator('zh');
+  const ref = { path, start: 2, end: 2, text: 'quoted source' };
+  const previous = composeSkillGeneratorMessage('', [ref], t).trim();
+  assert.deepEqual(skillGeneratorMessageParts(previous), [{ path, lines: '2', text: 'quoted source' }]);
+  const legacy = 'Compare [引用1] now.\n\n---\nReferences (line numbers are hints):\n\n[Ref 1] `SKILL.md` line 2\n> quoted source';
+  assert.deepEqual(skillGeneratorMessageParts(legacy), [
+    'Compare ', { path: 'SKILL.md', lines: '2', text: 'quoted source' }, ' now.',
+  ]);
+  const malformed = legacy + '\nAn unquoted line that needs to remain visible';
+  assert.deepEqual(skillGeneratorMessageParts(malformed), [malformed]);
 });
