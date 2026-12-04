@@ -7,7 +7,7 @@ type Target={jobId:string;runId:string;requestHash:string;requestDigest:string;k
 type Load={handled:boolean;experiment_deleted?:boolean;cancellation?:CoreCancellation;targets?:Target[]};
 interface Dependencies {
  getCommand:(id:string)=>Promise<Record<string,unknown>|null>;
- validateClient:(clientId:string,owner:string)=>Promise<void>;
+ validateClient:(clientId:string,owner:string,jobId:string)=>Promise<void>;
  newCommandId:()=>string;
  createCommand:(input:{user:string;clientId:string;commandId:string;action:'CANCEL_EXPERIMENT_RUN';payload:Record<string,unknown>})=>Promise<{commandId:string;[key:string]:unknown}>;
  dispatch:(clientId:string,frame:{commandId:string;[key:string]:unknown})=>Promise<void>;
@@ -26,7 +26,8 @@ async function dependencies(cancellationId:string,targets:Target[]):Promise<Depe
  const control=async(target:Target,operation:'lookup'|'create'|'sent')=>benchmarkCoreRpc<{command:Record<string,unknown>|null}>('cancel_control',{cancellation_id:cancellationId,target_id:target.jobId,operation,...(target.commandId?{command_id:target.commandId}:{}),...(operation==='create'?{ttl_ms:bus.commandTtlMs()}:{})});
  return {stopNative:worker.stopCoreEvaluationAttempt,newCommandId:bus.newCommandId,
   getCommand:async id=>(await control(selected(target=>target.commandId===id),'lookup')).command,
-  validateClient:async(clientId,owner)=>{await control(selected(target=>target.clientId===clientId&&target.legacyOwner===owner),'lookup');},
+  // Several runs can share a client. Validate the pending job rather than an already confirmed sibling.
+  validateClient:async(clientId,owner,jobId)=>{await control(selected(target=>target.jobId===jobId&&target.clientId===clientId&&target.legacyOwner===owner),'lookup');},
   createCommand:async input=>{const target=selected(target=>target.commandId===input.commandId&&target.clientId===input.clientId&&target.legacyOwner===input.user);const payload={kind:'benchmark',runId:target.runId,requestDigest:target.requestDigest};if(JSON.stringify(input.payload)!==JSON.stringify(payload))throw Object.assign(new Error('Frozen cancellation command payload differs'),{status:409});const {command}=await control(target,'create');if(!command)throw Object.assign(new Error('Persisted cancellation command unavailable'),{status:503});return {type:'COMMAND',commandId:input.commandId,action:'CANCEL_EXPERIMENT_RUN',payload,createdAt:String(command.createdAt),expiresAt:String(command.expiresAt)};},
   dispatch:async(clientId,frame)=>{const target=selected(target=>target.commandId===frame.commandId&&target.clientId===clientId);const result=await transport.dispatchCommand(clientId,frame as Parameters<typeof transport.dispatchCommand>[1]);if(result.delivered)await control(target,'sent');}
  };
@@ -53,7 +54,7 @@ export async function reconcileCoreBenchmarkCancellation(context:CoreExperimentC
    if(target.kind==='evaluation'){
     await write('cleanup_confirm',target,{proof:{transport:'platform-evaluation',run_id:target.runId,request_digest:target.requestDigest}});continue;
    }
-   if(target.kind!=='benchmark'||!target.clientId||!target.legacyOwner)throw Object.assign(new Error('Frozen Benchmark cancellation owner unavailable'),{status:409});await deps.validateClient(target.clientId,target.legacyOwner);let command=target.commandId?await deps.getCommand(target.commandId):null;
+   if(target.kind!=='benchmark'||!target.clientId||!target.legacyOwner)throw Object.assign(new Error('Frozen Benchmark cancellation owner unavailable'),{status:409});await deps.validateClient(target.clientId,target.legacyOwner,target.jobId);let command=target.commandId?await deps.getCommand(target.commandId):null;
    if(command){const payload=parse(command.payloadJson);if(command.commandId!==target.commandId||command.user!==target.legacyOwner||command.clientId!==target.clientId||command.action!=='CANCEL_EXPERIMENT_RUN'||payload.kind!=='benchmark'||payload.runId!==target.runId||payload.requestDigest!==target.requestDigest)throw Object.assign(new Error('Benchmark cancellation command provenance differs'),{status:409});}
    const envelope=parse(command?.resultJson);const result=envelope.result&&typeof envelope.result==='object'?envelope.result as Record<string,unknown>:envelope;
    if(command?.status==='SUCCEEDED'&&result.runId===target.runId&&result.status==='cancelled'){await write('cleanup_confirm',target,{proof:{transport:'device-command',command_id:target.commandId,client_id:target.clientId,legacy_owner:target.legacyOwner,kind:'benchmark',run_id:target.runId,request_digest:target.requestDigest,command_status:'SUCCEEDED',result:{runId:result.runId,status:result.status}}});continue;}
