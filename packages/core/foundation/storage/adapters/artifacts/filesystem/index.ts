@@ -4,7 +4,7 @@ import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { WorkspaceContext } from '../../../../common/context/call-context';
 import type { ArtifactRef } from '../../../../common/shared-interfaces/artifact-ref';
-import type { ArtifactStore } from '../../../storage-interfaces/artifacts';
+import type { ArtifactStore } from '../../../interfaces/artifacts/store';
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');

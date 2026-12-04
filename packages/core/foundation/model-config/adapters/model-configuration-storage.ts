@@ -3,7 +3,7 @@ import type { CallContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
 import { createCredentialCipher } from '../../settings/credential-cipher';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
-import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { modelConfigError, registryBaseUrl } from '../model-configuration-input';
 import type { ModelConfigurationService, ModelConnection, ModelGenerationService, ModelRequestForwarder, ModelPrice, ModelSettings, SearchProvider } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';

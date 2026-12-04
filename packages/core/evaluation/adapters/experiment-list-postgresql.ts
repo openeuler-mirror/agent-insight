@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type { ExperimentListQuery } from '../interfaces/experiment-service';
 
 interface ListSelector { projectId: string; workspaceId: string; principalId: string; includeBenchmark: boolean }

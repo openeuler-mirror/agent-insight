@@ -1,6 +1,6 @@
 import type { CallContext } from '../../foundation/common/context/call-context';
 import { createSettingDocument } from '../../foundation/settings/adapters/setting-transactions';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import {
   agentEvaluationVersionAssetId, createAgentEvaluationVersions, type AgentEvaluationVersionState,
 } from '../application/agent-evaluation-versions';

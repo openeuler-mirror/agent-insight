@@ -1,13 +1,13 @@
-import { createTransactionalStore } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { createTransactionalStore } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { StorageOperationRegistry } from '../../foundation/storage/storage-interfaces/operation-registry';
-import type { StorageOperation } from '../../foundation/storage/storage-interfaces/operations';
-import { defineStatement as statement } from '../../foundation/storage/statements';
+import type { StorageOperationRegistry } from '../../foundation/storage/interfaces/operation-registry';
+import type { StorageOperation } from '../../foundation/storage/interfaces/operations';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type {
   ReadSession, TransactionRunner, WriteSession,
-} from '../../foundation/storage/storage-interfaces/transaction-session';
+} from '../../foundation/storage/interfaces/transactional/session';
 import { datasetError } from '../validation/dataset-input';
 import type { DatasetPersistence, DatasetWrite } from '../application/datasets';
 import type { DatasetCase, DatasetDraftSnapshot, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../interfaces/dataset-service';

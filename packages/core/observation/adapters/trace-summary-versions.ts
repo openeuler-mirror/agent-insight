@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { defineStatement as sql } from '../../foundation/storage/statements';
-import type { ReadSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
+import type { ReadSession } from '../../foundation/storage/interfaces/transactional/session';
 import { traceRevision } from '../application/trace-revision';
 
 type Scope = { projectId: string; traceIds: readonly string[]; pendingReceipt?: string };

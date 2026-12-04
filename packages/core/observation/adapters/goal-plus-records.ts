@@ -1,7 +1,7 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as stmt } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import {
   collaborationIdForGoal, collaborationSessions, collectGoalSnapshots, goalPlusGoalId, goalPlusIntents, hashIdentity,
   nonempty, projectGoalPlusGoal,

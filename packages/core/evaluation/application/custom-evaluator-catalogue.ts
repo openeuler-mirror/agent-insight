@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ArtifactStore } from '../../foundation/storage/storage-interfaces/artifacts';
+import type { ArtifactStore } from '../../foundation/storage/interfaces/artifacts/store';
 import type {
   CustomEvaluator, CustomEvaluatorService, CustomEvaluatorVersion, EvaluatorSkillFile, EvaluatorSkillUpload,
 } from '../interfaces/custom-evaluator-service';

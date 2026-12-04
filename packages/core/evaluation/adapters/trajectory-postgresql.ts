@@ -1,8 +1,8 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../validation/trajectory-evaluation-input';
 import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import { trajectoryDatasetVersion } from '../application/trajectory-views';

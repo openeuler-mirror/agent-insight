@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ErrorCategory } from '../../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
-import { registerTransactions } from '../../../foundation/storage/operation-host';
-import { defineStatement as stmt } from '../../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
+import { defineStatement as stmt } from '../../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import type { AccountLogin, AccountProvision, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
 import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
 import { createPostgresProjectMembership } from './postgres-project-membership';

@@ -1,9 +1,9 @@
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as sql } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { initialGeneratorSettings, type GeneratorRecord, type GeneratorRecords } from '../application/skill-generator';
 import { missing, skillWorkspaceError } from '../validation/skill-workspace-input';
 

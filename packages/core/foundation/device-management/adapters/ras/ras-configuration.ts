@@ -1,6 +1,6 @@
 import type { CallContext } from '../../../common/context/call-context';
 import { createSettingDocument } from '../../../settings/adapters/setting-transactions';
-import type { TransactionRunner } from '../../../storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../../storage/interfaces/transactional/session';
 import { deviceManagementError } from '../../device-management-input';
 import type { RasField, RasPlatform, RasSchema, RasValue } from '../../device-management-service';
 import type { RasCapabilityService, RasGlobalConfig, RasGlobalEnvelope } from '../../ras-capability-service';

@@ -1,9 +1,9 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { EvaluationConfigurationRepository, SavedConfiguration } from '../application/evaluation-configuration';
 import { benchmarkQueryKey, includesOutcome, includesRouting, type BenchmarkConfigurationWriter } from '../application/skill-benchmark-generation';
 import { requestError } from '../validation/evaluation-request-input';

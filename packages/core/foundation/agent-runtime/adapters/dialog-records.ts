@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { ApplicationError } from '../../common/errors/runtime';
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as statement } from '../../storage/statements';
-import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as statement } from '../../storage/runtime/statements';
+import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import type { RuntimeInteractionScope, InteractionReply, DialogScope } from '../interactive-service';
 import type { WorkspaceContext } from '../../common/context/call-context';
 

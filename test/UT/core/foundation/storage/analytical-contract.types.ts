@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../../../../packages/core/foundation/common/context/call-context';
-import type { AnalyticalHandlers } from '../../../../../packages/core/foundation/storage/storage-interfaces/analytical';
-import type { StorageOperation } from '../../../../../packages/core/foundation/storage/storage-interfaces/operations';
+import type { AnalyticalHandlers } from '../../../../../packages/core/foundation/storage/interfaces/analytical/store';
+import type { StorageOperation } from '../../../../../packages/core/foundation/storage/interfaces/operations';
 
 type Batch = { id: string; revision: string; checksum: string };
 type Page = { readonly ids: readonly string[]; readonly cursor?: string };

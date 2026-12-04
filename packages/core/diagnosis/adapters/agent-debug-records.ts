@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { diagnosisError } from '../validation/diagnosis-input';
 
 export type NativeDebugKind = 'debug' | 'skills' | 'workbench' | 'case-diagnosis';

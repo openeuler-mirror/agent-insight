@@ -1,9 +1,9 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as stmt } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { observationError } from '../validation/observation-errors';
 import { serializeRasEvent, summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
 import type { ObservedExecution } from '../interfaces/observation-browser-service';

@@ -1,6 +1,6 @@
 import type { CallContext } from '../../common/context/call-context';
 import { createSettingDocument } from '../../settings/adapters/setting-transactions';
-import type { TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../storage/interfaces/transactional/session';
 import { defaultGuideProgress } from '../quickstart-guide-input';
 import type { QuickstartGuideService, QuickstartGuideState } from '../quickstart-guide-service';
 

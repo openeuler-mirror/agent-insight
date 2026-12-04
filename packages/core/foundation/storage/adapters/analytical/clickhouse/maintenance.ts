@@ -1,5 +1,5 @@
-import type { AppliedMigration, SchemaMigration } from '../../../schema-plan';
-import { assertSchemaHistory } from '../../../schema-plan';
+import type { AppliedMigration, SchemaMigration } from '../../../schema/schema-plan';
+import { assertSchemaHistory } from '../../../schema/schema-plan';
 import { createClickHouseHttp, type ClickHouseHttp } from './http';
 
 interface Options {

@@ -1,11 +1,11 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
-import { defineStatement as stmt } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { observationError } from '../validation/observation-errors';
 import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../interfaces/observation-telemetry-service';
 

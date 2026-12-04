@@ -233,31 +233,32 @@ agent-insight/
 │           │   ├── registry.ts             # 校验并选择启用的运行时实现
 │           │   └── providers/opencode/     # 首期适配平台已有的 OpenCode 运行逻辑
 │           ├── storage/                    # 仓内的公共存储模块，由数据库重构专项维护
-│           │   ├── index.ts                # 导出存储契约和 StorageProvider 的创建约定
-│           │   ├── registry.ts             # 存储模块内部维护：按存储职责和配置名查找创建函数
-│           │   ├── storage-interfaces/     # 按职责定义可替换实现必须满足的读写约定
-│           │   │   ├── operations.ts          # 绑定操作类型、授权范围、输入和结果
-│           │   │   ├── operation-registry.ts  # 宿主将操作名绑定到参数校验和处理函数
-│           │   │   ├── transactional.ts       # 业务方统一的只读和原子写入口
-│           │   │   ├── transaction-session.ts # 存储宿主本地的同连接读写和行锁
-│           │   │   ├── maintenance.ts         # 部署侧检查、初始化和迁移
-│           │   │   ├── analytical.ts          # 批量写入、按键分页读取和聚合
-│           │   │   ├── artifacts.ts           # 按引用保存、读取与清理持久内容
-│           │   │   └── cache.ts               # 按键读写、过期和删除
+│           │   ├── index.ts                # 存储契约的统一导出入口
+│           │   ├── interfaces/
+│           │   │   ├── transactional/{store,session}.ts  # 快照、事务、会话和行锁
+│           │   │   ├── analytical/store.ts   # 分析查询、批写和删除
+│           │   │   ├── artifacts/store.ts    # 按引用保存、读取和删除持久产物
+│           │   │   ├── cache/store.ts        # 读写、过期和删除可重算的数据
+│           │   │   ├── storage.ts            # 四类存储的总契约与适配器装配契约
+│           │   │   ├── operations.ts         # 事务和分析共用的操作定义
+│           │   │   ├── operation-registry.ts # 将操作名绑定到参数校验和处理函数
+│           │   │   └── maintenance.ts        # 部署侧检查、初始化和迁移
+│           │   ├── runtime/                # 适配器生命周期、操作宿主、SQL 绑定和事务错误
 │           │   ├── adapters/
-│           │   │   ├── transactional/       # 同一事务存储契约的候选实现
-│           │   │   │   ├── sqlite/           # SQLite 后端
-│           │   │   │   ├── postgresql/       # PostgreSQL 后端
-│           │   │   │   └── opengauss/        # openGauss 后端
-│           │   │   ├── analytical/clickhouse/   # Trace/Span 写入、查询和聚合
-│           │   │   ├── artifacts/filesystem/ # ArtifactStore：本地持久目录，后续可接 S3
-│           │   │   └── cache/memory/        # CacheStore：进程内缓存，后续可接 Redis
-│           │   ├── schema/                 # 各数据库的表、索引、约束及版本演进
 │           │   │   ├── transactional/
-│           │   │   │   ├── sqlite/{current.sql,upgrades/}
-│           │   │   │   ├── postgresql/{current.sql,upgrades/}
-│           │   │   │   └── opengauss/{current.sql,upgrades/}
-│           │   │   └── analytical/clickhouse/{current.sql,upgrades/}
+│           │   │   │   ├── postgresql/       # 当前装配的 PostgreSQL 协议实现
+│           │   │   │   ├── opengauss/        # 独立适配器预留位置
+│           │   │   │   └── sqlite/           # 独立适配器预留位置
+│           │   │   ├── analytical/clickhouse/
+│           │   │   ├── artifacts/filesystem/
+│           │   │   └── cache/memory/
+│           │   ├── schema/
+│           │   │   ├── schema-plan.ts      # 读取迁移文件、计算校验和及检查已执行版本
+│           │   │   ├── transactional/
+│           │   │   │   ├── opengauss/upgrades/  # 当前 PostgreSQL 协议适配器使用的 SQL
+│           │   │   │   ├── postgresql/upgrades/ # 预留位置
+│           │   │   │   └── sqlite/upgrades/     # 预留位置
+│           │   │   └── analytical/clickhouse/upgrades/
 │           │   └── migration_tools/        # 跨库或旧模型的数据导出、转换、回填和校验
 │           └── common/                         # 各业务模块共同使用的能力
 │               ├── context/call-context.ts      # 当前身份、项目、请求编号、取消信号

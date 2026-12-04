@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../common/context/call-context';
 import { ApplicationError } from '../../common/errors/runtime';
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as statement } from '../../storage/statements';
-import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as statement } from '../../storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import type { SessionDraft, TaskModelRecords } from '../application/native-task-model';
 import { taskModelError } from '../task-model-input';
 import type { ModelProtocolPath, ModelProxySummary, TaskModelCompleted } from '../task-model-service';

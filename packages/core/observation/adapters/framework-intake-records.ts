@@ -1,8 +1,8 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as stmt } from '../../foundation/storage/statements';
-import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { frameworkDigest, type FrameworkIntakeLedger, type FrameworkSessionState } from '../application/stored-framework-intake';
 import type { FrameworkContextItem } from '../interfaces/observation-framework-service';
 

@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import type { SchemaMigration } from '../../../schema-plan';
+import type { SchemaMigration } from '../../../schema/schema-plan';
 import { requireSchema } from './schema-guard';
 
 const schemaCheck = `

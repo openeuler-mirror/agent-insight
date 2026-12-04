@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createObservationTransactions } from '../../../../packages/core/observation/adapters/transactions';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { TransactionRunner } from '../../../../packages/core/foundation/storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
 
 const caller = (principalId: string): WorkspaceContext => ({ projectId: 'p', workspaceId: 'p', principalId, requestId: 'r' });
 

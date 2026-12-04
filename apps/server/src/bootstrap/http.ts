@@ -236,8 +236,8 @@ import { deviceEvaluationKind } from '../../../../packages/core/foundation/devic
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
-import { createPlatformStorage } from '../../../../packages/core/foundation/storage/platform-runtime';
-import { registerTransactions } from '../../../../packages/core/foundation/storage/operation-host';
+import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
+import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
 import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/application/evaluation-task-records';
 

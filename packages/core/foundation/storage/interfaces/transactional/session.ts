@@ -1,5 +1,5 @@
-import type { RequestContext } from '../../common/context/call-context';
-import type { OperationCatalog, StorageScopes } from './operations';
+import type { RequestContext } from '../../../common/context/call-context';
+import type { OperationCatalog, StorageScopes } from '../operations';
 
 /** 存储宿主内部契约。语句由可信适配器登记并按数据库绑定参数。 */
 declare const statementTypes: unique symbol;

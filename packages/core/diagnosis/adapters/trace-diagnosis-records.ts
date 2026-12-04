@@ -1,9 +1,9 @@
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../interfaces/diagnosis-service';
 import { createTraceDiagnostics, traceDiagnosticsAnalyzer, type ReportDiagnosisProgress } from '../application/analyze-trace';
 import { diagnosisError } from '../validation/diagnosis-input';

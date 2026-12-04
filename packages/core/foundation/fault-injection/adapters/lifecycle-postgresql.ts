@@ -1,6 +1,6 @@
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as sql } from '../../storage/statements';
-import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as sql } from '../../storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import { faultError, missingFault, taskTerminal, type FaultActor, type FaultLifecycleRecords, type FaultTask, type FaultWorker } from '../application/fault-lifecycle';
 
 type Project = Pick<FaultActor, 'projectId'>;

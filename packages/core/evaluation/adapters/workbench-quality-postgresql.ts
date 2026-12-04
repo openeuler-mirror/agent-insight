@@ -1,8 +1,8 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 import type { RepairRecord, WorkbenchQualityEntry as Entry, WorkbenchQualityQuery, WorkbenchQualityRecords } from '../application/workbench-quality-records';
 

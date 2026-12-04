@@ -1,6 +1,6 @@
 import type { CallContext, WorkspaceContext } from '../../../../../packages/core/foundation/common/context/call-context';
 import type { Storage, StorageOperation } from '../../../../../packages/core/foundation/storage';
-import type { Statement, TransactionHandler, TransactionRunner } from '../../../../../packages/core/foundation/storage/storage-interfaces/transaction-session';
+import type { Statement, TransactionHandler, TransactionRunner } from '../../../../../packages/core/foundation/storage/interfaces/transactional/session';
 import type { ErrorReporter } from '../../../../../packages/core/foundation/common/errors/app-error';
 
 type Edit = { id: string; expectedRevision: string; operationKey: string; digest: string };

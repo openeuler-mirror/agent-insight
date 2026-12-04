@@ -2,7 +2,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
-import { createAnalyticalStore } from '../../foundation/storage/operation-host';
+import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
 import type { ObservationOperations as Catalog } from '../application/storage-operations';
 
 const traceId = /^[0-9a-f]{32}$/;

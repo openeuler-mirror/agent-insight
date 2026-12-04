@@ -1,11 +1,11 @@
-import { hasStorageUniqueConflict } from '../../storage/transaction-failure';
+import { hasStorageUniqueConflict } from '../../storage/runtime/transaction-failure';
 import { notifyWork } from '../../storage/adapters/transactional/postgresql/work-notifications';
 import type { CallContext } from '../../common/context/call-context';
 import type { Envelope, HandlerResult } from '../../device-protocol';
 import { deviceEvaluationKind } from '../../device-protocol/evaluation-execution';
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as statement } from '../../storage/statements';
-import type { TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as statement } from '../../storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import { requireDelivery } from '../application/commands';
 import type { DeviceCommandRecords } from '../application/commands';
 import type { DeviceCommandKind } from '../device-command-service';

@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
-import { registerTransactions } from '../../../foundation/storage/operation-host';
-import { defineStatement as stmt } from '../../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner } from '../../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
+import { defineStatement as stmt } from '../../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../../foundation/storage/interfaces/transactional/session';
 import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
 
 type MemberRow = { username: string; principal_id: string; is_admin: boolean };

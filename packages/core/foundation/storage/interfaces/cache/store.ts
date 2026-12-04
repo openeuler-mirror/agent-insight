@@ -1,4 +1,4 @@
-import type { WorkspaceContext } from '../../common/context/call-context';
+import type { WorkspaceContext } from '../../../common/context/call-context';
 
 /** 键按授权工作区隔离。未命中时调用者应能重建数据。 */
 export interface CacheStore {

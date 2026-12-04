@@ -1,17 +1,17 @@
 import { resolve } from 'node:path';
-import type { WorkspaceContext } from '../common/context/call-context';
-import { createClickHouseHttp, createClickHouseReadiness } from './adapters/analytical/clickhouse/http';
-import { migrateClickHouse, requireClickHouseSchema } from './adapters/analytical/clickhouse/maintenance';
-import { createFilesystemArtifactStore } from './adapters/artifacts/filesystem';
-import { createMemoryCache } from './adapters/cache/memory';
-import { migratePostgres } from './adapters/transactional/postgresql/maintenance';
-import { createPostgresReadiness } from './adapters/transactional/postgresql/readiness';
-import { createPostgresWireRunner } from './adapters/transactional/postgresql/session';
-import { listenForPostgresWork } from './adapters/transactional/postgresql/work-notifications';
-import { createStorageRuntime } from './runtime';
-import { readSchemaPlan, type SchemaMigration } from './schema-plan';
+import type { WorkspaceContext } from '../../common/context/call-context';
+import { createClickHouseHttp, createClickHouseReadiness } from '../adapters/analytical/clickhouse/http';
+import { migrateClickHouse, requireClickHouseSchema } from '../adapters/analytical/clickhouse/maintenance';
+import { createFilesystemArtifactStore } from '../adapters/artifacts/filesystem';
+import { createMemoryCache } from '../adapters/cache/memory';
+import { migratePostgres } from '../adapters/transactional/postgresql/maintenance';
+import { createPostgresReadiness } from '../adapters/transactional/postgresql/readiness';
+import { createPostgresWireRunner } from '../adapters/transactional/postgresql/session';
+import { listenForPostgresWork } from '../adapters/transactional/postgresql/work-notifications';
+import { createStorageRuntime } from './index';
+import { readSchemaPlan, type SchemaMigration } from '../schema/schema-plan';
 
-const schemaDirectory = resolve(__dirname, 'schema');
+const schemaDirectory = resolve(__dirname, '../schema');
 
 interface DatabaseConfig {
   readonly databaseUrl: string;

@@ -1,9 +1,9 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { backfillInProgress, type RoutingBackfillRepository } from '../application/evaluation-routing-backfill';
 import { requestError } from '../validation/evaluation-request-input';
 import type { BackfillRoutingRequest, RoutingBackfill } from '../interfaces/evaluation-configuration-service';

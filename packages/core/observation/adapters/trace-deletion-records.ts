@@ -4,9 +4,9 @@ import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytica
 import type { SummaryBasis } from '../application/trace-revision';
 import type { createTraceSummaryProjection } from './clickhouse-trace-summaries';
 import { readSummaryInputs } from './trace-summary-versions';
-import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as sql } from '../../foundation/storage/statements';
-import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { TraceDeletion } from '../application/deletion';
 import { observationError } from '../validation/observation-errors';
 

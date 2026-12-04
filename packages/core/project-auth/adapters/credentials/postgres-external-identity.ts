@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
-import { registerTransactions } from '../../../foundation/storage/operation-host';
-import { defineStatement as statement } from '../../../foundation/storage/statements';
-import type { TransactionRunner, WriteSession } from '../../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
+import { defineStatement as statement } from '../../../foundation/storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import { safeLoginReturnPath } from '../../validation/login-return';
 import type { NativeExternalIdentityService } from '../../interfaces/external-login-service';
 import type { AccountLogin } from '../../interfaces/account-session-service';

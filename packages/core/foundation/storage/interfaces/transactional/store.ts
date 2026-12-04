@@ -1,4 +1,4 @@
-import type { OperationArgs, OperationCatalog, OperationResult } from './operations';
+import type { OperationArgs, OperationCatalog, OperationResult } from '../operations';
 
 /** 事务存储对失败结果的统一表示。调用方还需按具体操作的幂等约定处理重试。 */
 export type StorageTransactionFailure = Error & (

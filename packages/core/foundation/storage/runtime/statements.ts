@@ -1,4 +1,4 @@
-import type { Statement } from './storage-interfaces/transaction-session';
+import type { Statement } from '../interfaces/transactional/session';
 
 type Kind = 'read' | 'lock' | 'write';
 interface SqlBinding {

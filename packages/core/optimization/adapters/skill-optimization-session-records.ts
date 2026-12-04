@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as sql } from '../../foundation/storage/statements';
-import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { OptimizationSessionSummary, SkillFiles, SkillPublication } from '../interfaces/skill-optimization-service';
 import { missing, skillWorkspaceError } from '../validation/skill-workspace-input';
 import type { OptimizationSessionStore, StoredOptimizationSession } from '../application/skill-optimization-sessions';

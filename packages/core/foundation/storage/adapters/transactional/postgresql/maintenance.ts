@@ -1,6 +1,6 @@
 import { Client } from 'pg';
-import type { SchemaMigration } from '../../../schema-plan';
-import { assertSchemaHistory } from '../../../schema-plan';
+import type { SchemaMigration } from '../../../schema/schema-plan';
+import { assertSchemaHistory } from '../../../schema/schema-plan';
 import { migrationTable, readSchemaHistory, schemaMigrationLock } from './schema-guard';
 
 export async function migratePostgres(

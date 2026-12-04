@@ -1,5 +1,5 @@
-import { ApplicationError } from '../common/errors/runtime';
-import type { StorageTransactionFailure } from './storage-interfaces/transactional';
+import { ApplicationError } from '../../common/errors/runtime';
+import type { StorageTransactionFailure } from '../interfaces/transactional/store';
 
 type FailureDetails = Omit<Extract<StorageTransactionFailure, { code: 'STORAGE_TRANSACTION_NOT_COMMITTED' }>, keyof Error>;
 type NotCommittedReason = FailureDetails['reason'];

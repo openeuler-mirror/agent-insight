@@ -21,15 +21,17 @@
 | 可替换的角色 | 大驼峰，用实现者的职责命名。转换外部格式用 Adapter，处理数据流用 Processor，提供并标识一个可装配实现用 Provider，负责存储读写用 Store。业务有明确名称时直接使用该名称。 | `ObservationAdapter.normalize()`、`Evaluator.evaluate()`、`StorageProvider.createStorage()` |
 | 方法 | 小驼峰，以动作开头。查询一项用 get，查询集合用 list，能独立完成的业务操作使用业务动词。 | `getTraceDetail()`、`listTraces()`、`importTrace()`、`transaction()` |
 | 输入输出 | 用业务名词命名，共用筛选条件用 Filter，含分页排序的查询用 Query，结果或持久回执用 Result 或 Receipt。 | `TraceFilter`、`TraceQuery`、`TraceImportResult` |
-| 文件 | 小写单词用连字符连接。一个模块的相关服务和扩展接口可共用一个服务文件。 | `observation/interfaces/trace-service.ts`、`storage/storage-interfaces/transactional.ts` |
+| 文件 | 小写单词用连字符连接。一个模块的相关服务和扩展接口可共用一个服务文件。 | `observation/interfaces/trace-service.ts`、`storage/interfaces/transactional/store.ts` |
 
 `interface` 已表明声明类型，命名时省略 `I` 前缀及 `Interface` 后缀。新方法须先说明调用者和完成条件，再命名。数据库厂商名只用于相应的具体实现。
 
 ## 基础能力的调用边界
 
+存储契约在 `packages/core/foundation/storage/interfaces/` 下按事务型（`transactional/`）、分析型（`analytical/`）、文件产物（`artifacts/`）和缓存（`cache/`）组织。`adapters/` 按同样四类放实现。操作登记和维护契约由事务型和分析型共用。装配和操作宿主放在 `runtime/`，迁移计划和 SQL 放在 `schema/`。当前事务适配器以 `postgresql` 登记，并使用 `schema/transactional/opengauss/upgrades/` 中的迁移。openGauss Lite 的验收也通过这套 PostgreSQL 协议实现连接。
+
 将存储操作登记在业务存储适配器里。启动装配时，按稳定名称绑定操作类型、可信身份范围和对应处理器。业务方法传入已验证的上下文和参数，Foundation 校验登记项及范围，再打开事务或执行分析操作。以保存评测集为例，适配器调用 `storage.transaction('evaluation.dataset.save-version', context, input)`，一次事务完成版本、版本头和幂等回执写入。[评测集保存实现](../../../../packages/core/evaluation/adapters/dataset-transactions.ts)
 
-已有的类型化适配器用 `registerTransactions()` 登记只读快照和写事务。ClickHouse 查询、写入和删除用 `registerAnalyticalOperations()`。需要声明操作目录及运行时输入解析时，使用 `StorageOperationRegistry` 配合 `createTransactionalStore()` 或 `createAnalyticalStore()`。两种形式在装配时绑定处理器，由同一宿主校验操作类型和可信身份范围。SQL、锁和会话留在宿主适配器。涉及多个模块的原子写入，应登记一个组合操作，在同一会话调用各模块的写入实现。[运行时入口](../../../../packages/core/foundation/storage/operation-host.ts) · [操作契约](../../../../test/UT/core/foundation/storage/storage-registration.types.ts)
+已有的类型化适配器用 `registerTransactions()` 登记只读快照和写事务。ClickHouse 查询、写入和删除用 `registerAnalyticalOperations()`。需要声明操作目录及运行时输入解析时，使用 `StorageOperationRegistry` 配合 `createTransactionalStore()` 或 `createAnalyticalStore()`。两种形式在装配时绑定处理器，由同一宿主校验操作类型和可信身份范围。SQL、锁和会话留在宿主适配器。涉及多个模块的原子写入，应登记一个组合操作，在同一会话调用各模块的写入实现。[运行时入口](../../../../packages/core/foundation/storage/runtime/operation-host.ts) · [操作契约](../../../../test/UT/core/foundation/storage/storage-registration.types.ts)
 
 业务模块通过 Logger 记录结构化事件。出现异常时，入口调用 ErrorReporter.capture 一次，按分类选 HTTP 状态并返回安全响应。页面显示稳定错误码和本次 error_id。服务端按 error_id、request_id 关联脱敏日志，生产默认 warn。文件日志由宿主配置轮转、总量和保存期限。独立评分进程使用同一日志配置。浏览器本地错误通过同源 `POST /client-errors` 传错误码和定位编号，不含错误原文或用户数据。离线或限流时可保留本地提示，日志上报依赖 Web 服务可访问。
 

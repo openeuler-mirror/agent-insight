@@ -1,10 +1,10 @@
-import { ApplicationError } from '../common/errors/runtime';
-import type { RequestContext } from '../common/context/call-context';
-import type { TransactionalStore } from './storage-interfaces/transactional';
-import type { ReadSession, TransactionRunner, WriteSession } from './storage-interfaces/transaction-session';
-import type { AnalyticalStore } from './storage-interfaces/analytical';
-import type { StorageOperationRegistry } from './storage-interfaces/operation-registry';
-import type { OperationArgs, OperationCatalog, OperationResult, StorageScopes } from './storage-interfaces/operations';
+import { ApplicationError } from '../../common/errors/runtime';
+import type { RequestContext } from '../../common/context/call-context';
+import type { TransactionalStore } from '../interfaces/transactional/store';
+import type { ReadSession, TransactionRunner, WriteSession } from '../interfaces/transactional/session';
+import type { AnalyticalStore } from '../interfaces/analytical/store';
+import type { StorageOperationRegistry } from '../interfaces/operation-registry';
+import type { OperationArgs, OperationCatalog, OperationResult, StorageScopes } from '../interfaces/operations';
 
 type AnalyticalKind = 'analytical-query' | 'analytical-append' | 'analytical-delete';
 type Scope = keyof StorageScopes;

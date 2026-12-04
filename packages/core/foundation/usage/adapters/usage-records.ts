@@ -1,8 +1,8 @@
 import { ApplicationError } from '../../common/errors/runtime';
 import type { CallContext } from '../../common/context/call-context';
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as statement } from '../../storage/statements';
-import type { ReadSession, TransactionRunner } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as statement } from '../../storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../storage/interfaces/transactional/session';
 import type { UsageEvent, UsageRange, UsageService } from '../usage-service';
 
 type Event = UsageEvent & { projectId: string; principalId: string; occurredAt: string };

@@ -1,7 +1,7 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import type { WorkbenchAsset, WorkbenchSession } from '../interfaces/workbench-evaluation-service';
 import { nextWorkbenchWork, type NativeWorkbenchExperiment, type WorkbenchClaim, type WorkbenchOperation, type WorkbenchRecords } from '../application/workbench-native-records';
 import { workbenchError } from '../validation/workbench-evaluation-input';

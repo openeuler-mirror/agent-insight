@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
-import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';

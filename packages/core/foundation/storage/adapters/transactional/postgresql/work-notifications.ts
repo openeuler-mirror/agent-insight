@@ -1,8 +1,8 @@
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
-import { defineStatement } from '../../../statements';
-import type { WriteSession } from '../../../storage-interfaces/transaction-session';
+import { defineStatement } from '../../../runtime/statements';
+import type { WriteSession } from '../../../interfaces/transactional/session';
 
 const channel = 'agent_insight_work';
 const queues = ['trace-index', 'ordinary-experiment', 'device-execution', 'skill-optimization'] as const;

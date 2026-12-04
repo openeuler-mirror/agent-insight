@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { TransactionRunner } from '../../../../packages/core/foundation/storage/storage-interfaces/transaction-session';
+import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
 import type { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
 import { workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
 import type { createEvaluationTaskRecords } from '../../../../packages/core/evaluation/adapters/evaluation-task-postgresql';
 import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from '../../../../packages/core/evaluation/application/evaluation-task-records';
 import type { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import type { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
-import { registerTransactions } from '../../../../packages/core/foundation/storage/operation-host';
+import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import { notifyWork } from '../../../../packages/core/foundation/storage/adapters/transactional/postgresql/work-notifications';
 import { confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
   type DiagnosisRunDraft, type DiagnosisRunEvent, type DiagnosisRunInput } from '../../../../packages/core/optimization/application/diagnosis-copilot';

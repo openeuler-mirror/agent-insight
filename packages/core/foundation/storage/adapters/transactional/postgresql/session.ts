@@ -2,14 +2,14 @@ import { Pool } from 'pg';
 import type { PoolClient, QueryResultRow } from 'pg';
 import type { RequestContext } from '../../../../common/context/call-context';
 import { ApplicationError } from '../../../../common/errors/runtime';
-import type { ReadSession, Statement, TransactionRunner, WriteSession } from '../../../storage-interfaces/transaction-session';
+import type { ReadSession, Statement, TransactionRunner, WriteSession } from '../../../interfaces/transactional/session';
 
-import type { SchemaMigration } from '../../../schema-plan';
-import { readSqlBinding } from '../../../statements';
-import { normalizeStorageTransactionFailure, storageTransactionRolledBack } from '../../../transaction-failure';
+import type { SchemaMigration } from '../../../schema/schema-plan';
+import { readSqlBinding } from '../../../runtime/statements';
+import { normalizeStorageTransactionFailure, storageTransactionRolledBack } from '../../../runtime/transaction-failure';
 import { lockSchemaForWrite, requireSchema } from './schema-guard';
 
-export { defineStatement } from '../../../statements';
+export { defineStatement } from '../../../runtime/statements';
 
 type Kind = 'read' | 'lock' | 'write';
 

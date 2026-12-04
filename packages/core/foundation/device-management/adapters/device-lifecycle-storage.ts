@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { CallContext } from '../../common/context/call-context';
-import { registerTransactions } from '../../storage/operation-host';
-import { defineStatement as statement } from '../../storage/statements';
-import type { ReadSession, TransactionRunner, WriteSession } from '../../storage/storage-interfaces/transaction-session';
+import { registerTransactions } from '../../storage/runtime/operation-host';
+import { defineStatement as statement } from '../../storage/runtime/statements';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import { deviceManagementError } from '../device-management-input';
 import type { DeviceLifecycleService, DevicePlatformReport, DeviceRegistrationDraft } from '../device-lifecycle-service';
 

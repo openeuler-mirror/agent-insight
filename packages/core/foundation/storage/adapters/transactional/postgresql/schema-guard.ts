@@ -1,7 +1,7 @@
 import type { QueryResult } from 'pg';
-import type { AppliedMigration, SchemaMigration } from '../../../schema-plan';
-import { assertSchemaHistory } from '../../../schema-plan';
-import { storageSchemaIncompatible } from '../../../transaction-failure';
+import type { AppliedMigration, SchemaMigration } from '../../../schema/schema-plan';
+import { assertSchemaHistory } from '../../../schema/schema-plan';
+import { storageSchemaIncompatible } from '../../../runtime/transaction-failure';
 
 interface SchemaConnection {
   query(sql: string, parameters?: unknown[]): Promise<QueryResult>;

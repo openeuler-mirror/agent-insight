@@ -1,4 +1,4 @@
-import type { OperationArgs, OperationCatalog, OperationResult, StorageScopes } from './operations';
+import type { OperationArgs, OperationCatalog, OperationResult, StorageScopes } from '../operations';
 
 export type AnalyticalQueryContract =
   | { readonly consistency: 'latest' }

@@ -1,10 +1,10 @@
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { managedExperimentResultId } from '../application/experiment-management';
 import { experimentError } from '../validation/experiment-input';
 import type { EvaluatorRef } from '../interfaces/evaluation-service';

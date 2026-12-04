@@ -1,11 +1,11 @@
 import { notifyWork } from '../../foundation/storage/adapters/transactional/postgresql/work-notifications';
-import { registerTransactions } from '../../foundation/storage/operation-host';
-import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-failure';
+import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { defineStatement as statement } from '../../foundation/storage/statements';
-import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
+import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { experimentBaselineKey, experimentBaselinePoint } from '../application/experiment-baseline';
 import { summarizeExperimentList } from '../application/experiment-list';
 import { managedExperimentResultId } from '../application/experiment-management';

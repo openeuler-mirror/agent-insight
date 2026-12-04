@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../../../../common/context/call-context';
-import type { CacheStore } from '../../../storage-interfaces/cache';
+import type { CacheStore } from '../../../interfaces/cache/store';
 
 interface Options {
   maxEntries: number;

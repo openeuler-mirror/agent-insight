@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
-import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
-import { defineStatement as sql } from '../../foundation/storage/statements';
-import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
+import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
+import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
+import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql } from './clickhouse-browser-facts';
 import type { SummaryBasis } from '../application/trace-revision';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions } from './trace-summary-versions';

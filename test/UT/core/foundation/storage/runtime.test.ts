@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createMemoryCache } from '../../../../../packages/core/foundation/storage/adapters/cache/memory';
-import { createTransactionalStore, registerTransactions } from '../../../../../packages/core/foundation/storage/operation-host';
-import type { StorageOperation } from '../../../../../packages/core/foundation/storage/storage-interfaces/operations';
-import type { StorageOperationRegistry } from '../../../../../packages/core/foundation/storage/storage-interfaces/operation-registry';
-import type { TransactionRunner, WriteSession } from '../../../../../packages/core/foundation/storage/storage-interfaces/transaction-session';
+import { createTransactionalStore, registerTransactions } from '../../../../../packages/core/foundation/storage/runtime/operation-host';
+import type { StorageOperation } from '../../../../../packages/core/foundation/storage/interfaces/operations';
+import type { StorageOperationRegistry } from '../../../../../packages/core/foundation/storage/interfaces/operation-registry';
+import type { TransactionRunner, WriteSession } from '../../../../../packages/core/foundation/storage/interfaces/transactional/session';
 import { createStorageRuntime } from '../../../../../packages/core/foundation/storage/runtime';
 import { createObservationProjection } from '../../../../../packages/core/observation/adapters/clickhouse-projection';
 import {
   hasStorageUniqueConflict, normalizeStorageTransactionFailure,
-} from '../../../../../packages/core/foundation/storage/transaction-failure';
+} from '../../../../../packages/core/foundation/storage/runtime/transaction-failure';
 
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'one', requestId: 'test' };
 

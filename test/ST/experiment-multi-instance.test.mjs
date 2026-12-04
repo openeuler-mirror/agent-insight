@@ -1221,7 +1221,7 @@ test('experiment execution and scores are reproducible across two platform insta
       assert.equal(rows.length, 1);
       expiredLease = rows[0].lease_token;
     } finally { await store.end(); }
-    const { createPlatformStorage } = await import('../../packages/core/foundation/storage/platform-runtime.ts');
+    const { createPlatformStorage } = await import('../../packages/core/foundation/storage/runtime/platform-runtime.ts');
     const { createExperimentRecords } = await import('../../packages/core/evaluation/adapters/experiment-records.ts');
     const storage = createPlatformStorage({
       databaseUrl: env.OBS_DATABASE_URL, clickhouseUrl: env.OBS_CLICKHOUSE_URL,

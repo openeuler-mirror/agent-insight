@@ -1,6 +1,6 @@
-import type { AnalyticalHandlers } from './analytical';
+import type { AnalyticalHandlers } from './analytical/store';
 import type { OperationCatalog, StorageOperationKind } from './operations';
-import type { SnapshotHandlers, TransactionHandlers } from './transaction-session';
+import type { SnapshotHandlers, TransactionHandlers } from './transactional/session';
 
 type OperationHandlers<C extends OperationCatalog<C>> =
   SnapshotHandlers<C> & TransactionHandlers<C> & AnalyticalHandlers<C>;
