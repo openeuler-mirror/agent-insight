@@ -255,7 +255,9 @@ Use each database script with --stop to stop only its service while retaining vo
 
 ## Trace list connection and query reuse
 
-PostgreSQL Storage Core uses a process-wide connection pool by default. Requests borrow a connection and return it after each transaction. Browser logout does not close shared connections or revoke API keys used by other clients. Reads retain `REPEATABLE READ READ ONLY`; broken connections are discarded and replaced on demand. SQLite, openGauss, and ClickHouse HTTP transport retain their existing connection behavior.
+PostgreSQL Storage Core uses a process-wide connection pool by default. Requests borrow a connection and return it after each transaction. Browser logout does not close shared connections or revoke API keys used by other clients. Reads retain `REPEATABLE READ READ ONLY`; broken connections are discarded and replaced on demand. openGauss and ClickHouse HTTP transport retain their existing connection behavior.
+
+Trace list `records` and `stats` reads can reuse SQLite connections within a single list read, including when Core uses `control.endpoint` with an upgraded SQLite service. Each transaction starts a fresh snapshot and validates the database's migration history against the manifest loaded at startup. Core checks the database file identity again after assembling the list response and fails the read if it detects a replacement. An older SQLite service uses one connection per transaction. Stop the services and close SQLite connections before restoring a backup.
 
 Ordinary Trace lists enrich only the current database page in batches. Ordinary statistics and framework/source/Agent options use database aggregation. Outcome overrides, historical sources, advanced filters, and fields without equivalent SQL semantics explicitly fall back to compatibility reads, which may still scan records. Root Span attributes are read when execution metadata is needed; child Spans are not loaded in full. Detail pages continue to return at most 50 structural Spans per batch.
 

@@ -4,8 +4,9 @@ import json
 import math
 
 from .iam import Forbidden
-from .control import StorageError, Conflict
+from .control import StorageError, Conflict, SQLiteControlStore
 from .read_transitions import TraceReadChanged
+from .sqlite_network import NetworkSQLiteStore
 
 
 class CompatibilityListLimit(StorageError):
@@ -235,6 +236,12 @@ class LegacyTraceList:
         return {'records':output,'page':page,'pageSize':size,'hasMore':len(selected)>size,'canViewAllTraces':grant.role in ('owner','admin')}
 
     def read(self,token,workspace,params):
+        if isinstance(self.control, (SQLiteControlStore, NetworkSQLiteStore)) and params.get('listPart') in ('records','stats'):
+            with self.control.reuse_read_connections():
+                return self._read(token,workspace,params)
+        return self._read(token,workspace,params)
+
+    def _read(self,token,workspace,params):
         from .trace_list_query import agent_group_summary, optimized_read
         optimized=optimized_read(self,token,workspace,params)
         if optimized is not None:return optimized
