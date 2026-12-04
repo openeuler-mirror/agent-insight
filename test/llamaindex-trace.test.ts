@@ -244,7 +244,7 @@ test('aggregates Agent, subagent, tool, LLM, RAG and workflow data', () => {
   assert.equal(record.framework, 'llamaindex');
   assert.equal(record.query, 'find evidence');
   assert.equal(record.final_result, 'final answer');
-  assert.equal(record.latency, 0.5);
+  assert.equal(record.latency, 500);
   assert.equal(record.tokens, 36);
   assert.equal(record.llm_call_count, 3);
   assert.equal(record.tool_call_count, 1);

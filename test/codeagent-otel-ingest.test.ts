@@ -281,6 +281,7 @@ test('CodeAgent aggregation restores query, response, tokens, and tool output', 
   assert.equal(record.output_tokens, 6);
   assert.equal(record.cache_read_input_tokens, 10);
   assert.equal(record.tokens, 120);
+  assert.equal(record.latency, 5000);
   assert.equal(record.llm_call_count, 2);
   assert.equal(record.tool_call_count, 1);
   assert.equal(record.interactions?.[0]?.role, 'user');
@@ -526,6 +527,7 @@ test('CodeAgent aggregation hides automatic memory runs without removing real su
   assert.equal(record.tokens, 40);
   assert.equal(record.llm_call_count, 3);
   assert.equal(record.tool_call_count, 1);
+  assert.equal(record.latency, 9000);
   assert.equal(record.trace_completed_at, '2026-07-24T01:00:10.000Z');
   assert.deepEqual(record.agents, ['main', 'Explore']);
   assert.equal(JSON.stringify(record.interactions).includes('MEMORY.md'), false);
