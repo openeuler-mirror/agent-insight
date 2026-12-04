@@ -121,6 +121,25 @@ class BenchmarkCoreTests(unittest.TestCase):
         claim=self.claim();request={'runId':claim['job_id'],'requestDigest':'sha256:'+'c'*64,'clientId':'client','timeoutSeconds':30,'callbackBaseUrl':'http://localhost:3000/api/benchmark/v1/runs/'+claim['job_id'],'task':{'submission':{'requiredArtifacts':[{'name':'answer.txt','mediaType':'text/plain','maxBytes':1024}]}}}
         return claim,self.invoke('checkpoint',**claim,request=request,operation_key='dispatch')
 
+    def test_unknown_dispatch_is_recovered_with_a_full_slot_and_a_long_queue(self):
+        """A one-item worker must recover the sealed job even behind ten waiting preparations."""
+        original = self.dataset()
+        from copy import deepcopy
+        for ordinal in range(1, 16):
+            case = deepcopy(original['cases'][0])
+            public = deepcopy(original['public_dataset']['cases'][0])
+            case['id'] = public['id'] = f'dc-{ordinal}'
+            case['ordinal'] = ordinal
+            case['externalCaseId'] = public['values']['externalCaseId'] = f'external-{ordinal}'
+            original['cases'].append(case)
+            original['public_dataset']['cases'].append(public)
+        self.dataset = lambda: original
+        claim, _ = self.seal()
+        self.invoke('dispatch_checkpoint', **claim, state='unknown', operation_key='uncertain-delivery')
+        events = self.invoke('claim_intents', worker_id='recovery', limit=1)
+        self.assertEqual([(e['event_type'], e['job']['job_id']) for e in events],
+                         [('benchmark.dispatch.requested.v1', claim['job_id'])])
+
     def test_start_freezes_one_runplan_and_external_work_is_not_claimed_by_the_ordinary_scorer(self):
         first=self.start();again=self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',executor_callback_origin='http://localhost:3000',operation_key='start');self.assertEqual(first,again)
         self.assertNotIn('bcap_',json.dumps(first));self.assertIsNone(self.experiments_claim())
