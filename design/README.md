@@ -79,6 +79,7 @@ PM 对新建或待整理的 issue 按以下顺序完成一次审查；字段不�
 | 需求名称 | 设计入口 | 需求描述 | 类型 | 创建时间 | 是否实现 | 对应 issue |
 |-|-|-|-|-|-|-|
 | master 合并与 Storage Core 兼容 | [需求](platform/master-storage-core-integration/phase1-requirements-analysis.md) / [设计](platform/master-storage-core-integration/phase2-requirements-design.md) / [计划](platform/master-storage-core-integration/phase3-development-plan.md) | 将远端账号、评测版本与采集功能接入 Core，验证本地数据库迁移与分步部署 | E4 / Integration | 2026-11-30 | 已实现；服务器副本已部分验证，完整迁移待补齐历史归属与制品 | — |
+| ucode 一键接入接口 | [用户名直连](platform/ucode-integration/design-username-setup.md) / [两步方案](platform/ucode-integration/design.md) | ucode 只传用户名；setup 按用户名解析或自动建号（无密码，仅发 API Key）并下发安装脚本，复用 OpenCode 安装逻辑 | E0 / Integration | 2026-12-04 | 🟡 代码与自动化测试完成，待 Linux/CI 验收 | — |
 | 数据库与项目分离部署 | [设计](platform/database-deployment/phase2-requirements-design.md) / [部署案例](platform/database-deployment/guide.md) / [验收矩阵](platform/database-deployment/phase3-development-plan.md) | ClickHouse 必选、三种事务库可选，Docker 整体或独立启动，源码按连接配置接入 | E4 / Deployment | 2026-11-28 | 已实现；三种事务库均已通过三容器部署、项目重建及数据读回专项验证 | — |
 | 项目内常驻数据库连接配置 | [增量设计](platform/database-deployment/project-connection-config.md) | 两库独立启动；App 仅读取项目自带、可直接修改的中文注释连接配置（默认入口） | E4 / Deployment | 2026-11-28 | 已实现 | — |
 | Core 并发与采集重试隔离 | [设计与计划](observability/ingest-retry-isolation/) | HTTP 默认 64 槽；批次 5 次执行上限、独立 Trace 绕行及授权恢复 | Performance / Observability | 2026-11-26 | 已实现；定向自动化验收，不含浏览器及真实 PG/openGauss/CH 容量验收 | — |

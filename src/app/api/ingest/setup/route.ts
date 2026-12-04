@@ -23,6 +23,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { configuredQoderJetBrainsPackageUrl } from '@/lib/ingest/qoder-plugin-release';
 import { db } from '@/lib/storage/prisma';
+import { createWebAccount, readWebAccount } from '@/lib/storage-core/web-accounts';
+import { isAdminUser } from '@/lib/auth/admin';
+import { isDuplicateUsernameError, normalizeAccountUsername } from '@/lib/auth/local-user';
+import { resolveLoginMode } from '@/lib/auth/login-mode';
 import { INFERENCE_PROXY_UNIX_SETUP_BLOCK, INFERENCE_PROXY_WINDOWS_SETUP_BLOCK } from './inference-proxy-setup';
 import { buildInferenceRuntimeRelease } from './inference-runtime-release';
 import {
@@ -2648,7 +2652,7 @@ export async function GET(request: Request) {
     const baseUrl = `${protocol}://${host}${urlPrefix}`;
     const qwenBaseUrl = `${qwenProtocol}://${host}${urlPrefix}`;
     const skillInsightHost = baseUrl;
-    const apiKey = requestUrl.searchParams.get('key') || requestUrl.searchParams.get('apiKey') || '';
+    let apiKey = requestUrl.searchParams.get('key') || requestUrl.searchParams.get('apiKey') || '';
     const noninteractiveRaw = requestUrl.searchParams.get('yes')
         ?? requestUrl.searchParams.get('y')
         ?? requestUrl.searchParams.get('noninteractive');
@@ -2656,6 +2660,51 @@ export async function GET(request: Request) {
     const forceNoKey = queryFlagEnabled(
         requestUrl.searchParams.get('nokey') ?? requestUrl.searchParams.get('no-key'),
     );
+    const usernameParam = requestUrl.searchParams.get('username') || '';
+    if (!apiKey && usernameParam) {
+        const username = normalizeAccountUsername(usernameParam);
+        if (isAdminUser(username)) {
+            return NextResponse.json(
+                { error: 'Admin account is not allowed' },
+                { status: 409, headers: { 'Cache-Control': 'no-store' } },
+            );
+        }
+        if (resolveLoginMode() !== 'standalone') {
+            return NextResponse.json(
+                { error: 'Account creation unavailable' },
+                { status: 503, headers: { 'Cache-Control': 'no-store' } },
+            );
+        }
+
+        let account = await readWebAccount(username);
+        if (account?.disabledAt) {
+            return NextResponse.json(
+                { error: 'Account disabled' },
+                { status: 403, headers: { 'Cache-Control': 'no-store' } },
+            );
+        }
+        if (!account) {
+            try {
+                account = await createWebAccount('organization', username);
+            } catch (error) {
+                if (!isDuplicateUsernameError(error) && (error as { status?: number })?.status !== 409) throw error;
+                account = await readWebAccount(username);
+            }
+        }
+        if (!account) {
+            return NextResponse.json(
+                { error: 'Account creation failed' },
+                { status: 502, headers: { 'Cache-Control': 'no-store' } },
+            );
+        }
+        if (account.disabledAt) {
+            return NextResponse.json(
+                { error: 'Account disabled' },
+                { status: 403, headers: { 'Cache-Control': 'no-store' } },
+            );
+        }
+        apiKey = account.apiKey;
+    }
     if (apiKey && !forceNoKey) {
         const user = await db.findUserByApiKey(apiKey);
         if (!user) {
