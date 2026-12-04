@@ -19,10 +19,12 @@ import { DIFY_BASH_SETUP_FUNCTION, DIFY_WINDOWS_SETUP, difySetupScript } from '@
 import { NextResponse } from 'next/server';
 
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { configuredQoderJetBrainsPackageUrl } from '@/lib/ingest/qoder-plugin-release';
 import { db } from '@/lib/storage/prisma';
-import { INFERENCE_PROXY_UNIX_SETUP_BLOCK } from './inference-proxy-setup';
+import { INFERENCE_PROXY_UNIX_SETUP_BLOCK, INFERENCE_PROXY_WINDOWS_SETUP_BLOCK } from './inference-proxy-setup';
+import { buildInferenceRuntimeRelease } from './inference-runtime-release';
 import {
   CODEAGENT_UNIX_SETUP_BLOCK,
   CODEAGENT_WINDOWS_SETUP_BLOCK,
@@ -47,10 +49,16 @@ const QODER_SETUP_COMPONENTS = new Set([
     'inference_gateway.mjs',
     'inference_config.mjs',
     'inference_proxy.mjs',
+    'inference_runtime.mjs',
     'model-proxy.sh',
+    'model-proxy.ps1',
 ]);
 
-async function serveQoderSetupComponent(component: string): Promise<NextResponse> {
+async function serveQoderSetupComponent(component: string, expectedHash: string | null): Promise<NextResponse> {
+    if (component === 'inference-runtime-manifest.json') {
+        try { return NextResponse.json(await buildInferenceRuntimeRelease(), { headers: { 'Cache-Control': 'no-store' } }); }
+        catch { return new NextResponse('Inference runtime release unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+    }
     if (!QODER_SETUP_COMPONENTS.has(component)) {
         return new NextResponse('Unknown setup component', {
             status: 404,
@@ -59,10 +67,13 @@ async function serveQoderSetupComponent(component: string): Promise<NextResponse
     }
 
     try {
-        const source = await readFile(path.join(process.cwd(), 'scripts', component), 'utf8');
-        return new NextResponse(source, {
+        const source = await readFile(path.join(process.cwd(), 'scripts', component));
+        if (expectedHash && createHash('sha256').update(source).digest('hex') !== expectedHash) {
+            return new NextResponse('Component changed; retry setup for a consistent release', { status: 409, headers: { 'Cache-Control': 'no-store' } });
+        }
+        return new NextResponse(source.toString('utf8'), {
             headers: {
-                'Content-Type': component.endsWith('.sh') ? 'text/x-shellscript; charset=utf-8' : 'text/javascript; charset=utf-8',
+                'Content-Type': component.endsWith('.sh') ? 'text/x-shellscript; charset=utf-8' : component.endsWith('.ps1') ? 'application/x-powershell; charset=utf-8' : 'text/javascript; charset=utf-8',
                 'Cache-Control': 'no-store',
             },
         });
@@ -2013,7 +2024,7 @@ function generatePowerShellScript(
         '$EXISTING_HOST = ""',
         '$EXISTING_SHOW_TASK_STATS = ""',
         'if (Test-Path $AGENT_INSIGHT_CONFIG_FILE) {',
-        '    $content = Get-Content $AGENT_INSIGHT_CONFIG_FILE',
+        '    $content = Get-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE',
         '    $keyLine = $content | Select-String \'^AGENT_INSIGHT_API_KEY=\' | Select-Object -First 1',
         '    $hostLine = $content | Select-String \'^AGENT_INSIGHT_HOST=\' | Select-Object -First 1',
         '    $showLine = $content | Select-String \'^AGENT_INSIGHT_SHOW_TASK_STATS=\' | Select-Object -First 1',
@@ -2077,21 +2088,21 @@ function generatePowerShellScript(
         'Write-Host "⚙️  Updating configuration..."',
         'New-Item -ItemType File -Path $AGENT_INSIGHT_CONFIG_FILE -Force | Out-Null',
         'Copy-Item $AGENT_INSIGHT_CONFIG_FILE "$AGENT_INSIGHT_CONFIG_FILE.bak"',
-        '$content = Get-Content "$AGENT_INSIGHT_CONFIG_FILE.bak"',
-        '$content | Where-Object { $_ -notmatch \'^AGENT_INSIGHT_HOST=\' -and $_ -notmatch \'^AGENT_INSIGHT_API_KEY=\' -and $_ -notmatch \'^AGENT_INSIGHT_SHOW_TASK_STATS=\' -and $_ -notmatch \'^AGENT_INSIGHT_RETENTION_DAYS=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_OTEL_ENABLE=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_UPLOADER=\' -and $_ -notmatch \'^AGENT_INSIGHT_CLAUDE_OTEL_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_CODEAGENT_OTEL_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_CLAUDE_OTEL_RAW_API_BODIES=\' -and $_ -notmatch \'^AGENT_INSIGHT_MAX_TOOL_IO=\' -and $_ -notmatch \'^AGENT_INSIGHT_MAX_EVENT_STRING=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_UPLOAD_COOLDOWN_MS=\' } | Set-Content $AGENT_INSIGHT_CONFIG_FILE',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_HOST=$FINAL_HOST"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_API_KEY=$FINAL_KEY"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_SHOW_TASK_STATS=$FINAL_SHOW_TASK_STATS"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_RETENTION_DAYS=10"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_OTEL_ENABLE=true"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\opencode"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_UPLOADER=$env:AGENT_INSIGHT_HOME\\opencode_uploader_client.js"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CLAUDE_OTEL_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\claude"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CLAUDE_OTEL_RAW_API_BODIES=file:$env:AGENT_INSIGHT_HOME\\claude_raw_bodies"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CODEAGENT_OTEL_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\codeagent"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_MAX_TOOL_IO=4000"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_MAX_EVENT_STRING=20000"',
-        'Add-Content $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_UPLOAD_COOLDOWN_MS=15000"',
+        '$content = Get-Content -Encoding UTF8 "$AGENT_INSIGHT_CONFIG_FILE.bak"',
+        '$content | Where-Object { $_ -notmatch \'^AGENT_INSIGHT_HOST=\' -and $_ -notmatch \'^AGENT_INSIGHT_API_KEY=\' -and $_ -notmatch \'^AGENT_INSIGHT_SHOW_TASK_STATS=\' -and $_ -notmatch \'^AGENT_INSIGHT_RETENTION_DAYS=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_OTEL_ENABLE=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_UPLOADER=\' -and $_ -notmatch \'^AGENT_INSIGHT_CLAUDE_OTEL_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_CODEAGENT_OTEL_SPOOL_DIR=\' -and $_ -notmatch \'^AGENT_INSIGHT_CLAUDE_OTEL_RAW_API_BODIES=\' -and $_ -notmatch \'^AGENT_INSIGHT_MAX_TOOL_IO=\' -and $_ -notmatch \'^AGENT_INSIGHT_MAX_EVENT_STRING=\' -and $_ -notmatch \'^AGENT_INSIGHT_OPENCODE_UPLOAD_COOLDOWN_MS=\' } | Set-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_HOST=$FINAL_HOST"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_API_KEY=$FINAL_KEY"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_SHOW_TASK_STATS=$FINAL_SHOW_TASK_STATS"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_RETENTION_DAYS=10"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_OTEL_ENABLE=true"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\opencode"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_UPLOADER=$env:AGENT_INSIGHT_HOME\\opencode_uploader_client.js"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CLAUDE_OTEL_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\claude"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CLAUDE_OTEL_RAW_API_BODIES=file:$env:AGENT_INSIGHT_HOME\\claude_raw_bodies"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_CODEAGENT_OTEL_SPOOL_DIR=$env:AGENT_INSIGHT_HOME\\otel_data\\codeagent"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_MAX_TOOL_IO=4000"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_MAX_EVENT_STRING=20000"',
+        'Add-Content -Encoding UTF8 $AGENT_INSIGHT_CONFIG_FILE "AGENT_INSIGHT_OPENCODE_UPLOAD_COOLDOWN_MS=15000"',
         'Remove-Item "$AGENT_INSIGHT_CONFIG_FILE.bak" -Force',
         'Write-Host "✅ Configuration updated at $AGENT_INSIGHT_CONFIG_FILE"',
         '',
@@ -2338,6 +2349,8 @@ function generatePowerShellScript(
         '    Add-Content $jwEnv "EXTENSION_DIRS=$newExtDirs"',
         '    Write-Host "✅ JiuwenSwarm telemetry configured -> $jwOtlpEndpoint (service=jiuwenswarm)"',
         '}',
+        '',
+        INFERENCE_PROXY_WINDOWS_SETUP_BLOCK,
         '',
         '# 6.5 Configure Claude Code official OTel logs',
         'if ($INSTALL_CLAUDE) {',
@@ -2624,7 +2637,7 @@ export async function GET(request: Request) {
     const requestUrl = new URL(request.url);
     const component = requestUrl.searchParams.get('component');
     if (component !== null) {
-        return serveQoderSetupComponent(component);
+        return serveQoderSetupComponent(component, requestUrl.searchParams.get('sha256'));
     }
 
     const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || '127.0.0.1:3000';

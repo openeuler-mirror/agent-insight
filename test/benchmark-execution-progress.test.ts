@@ -16,7 +16,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { benchmarkExecutionProgress, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress'
+import { acceptBenchmarkProgress, benchmarkExecutionProgress, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress'
 
 const now = Date.parse('2026-10-26T06:10:00Z')
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString()
@@ -33,7 +33,7 @@ function fixture(overrides: Partial<BenchmarkProgressInput> = {}): BenchmarkProg
 
 test('执行中展示已到达阶段、可靠耗时和最近上报，不拆分 Agent 阶段', () => {
   const result = benchmarkExecutionProgress(fixture(), now)
-  assert.equal(result.label, 'Agent 执行中')
+  assert.equal(result.label, '客户端作答与评分中')
   assert.deepEqual(result.steps.map(s => s.state), ['done', 'done', 'running', 'pending', 'pending', 'pending', 'pending'])
   assert.equal(result.elapsed, 200_000)
   assert.equal(result.stageElapsed, 150_000)
@@ -64,6 +64,23 @@ test('长时间排队不误报执行进度更新延迟', () => {
   assert.equal(result.waiting, true)
   assert.equal(result.delayed, false)
   assert.equal(result.steps[0].state, 'running')
+})
+
+test('Harbor 按实际 Trial 开始时间区分排队和运行', () => {
+  const jobProgress = fixture()
+  const queued = fixture()
+  queued.progressDetails!.execution.harborTrialStartedAt = null
+  assert.equal(acceptBenchmarkProgress(jobProgress, queued), queued)
+  assert.equal(benchmarkExecutionProgress(queued, now).label, '等待执行')
+
+  const running = fixture()
+  running.progressDetails!.execution.harborTrialStartedAt = ago(10)
+  const progress = benchmarkExecutionProgress(running, now)
+  assert.equal(progress.label, 'Trial 执行中')
+  assert.equal(progress.stageElapsed, 10_000)
+  assert.equal(benchmarkExecutionProgress(running, now + 600_000).delayed, false)
+  assert.equal(acceptBenchmarkProgress(running, queued), running)
+  assert.equal(benchmarkExecutionProgress({ ...queued, runStatus: 'evaluated' }, now).label, '已完成')
 })
 
 test('上传中保留整理提交物进度，不提前显示评测完成', () => {
@@ -123,11 +140,15 @@ test('评测准备、结果处理、无效提交和基础设施失败正确定�
   input.evaluationStatus = 'normalization_failed'
   let result = benchmarkExecutionProgress(input, now)
   assert.equal(result.steps[6].state, 'failed')
+  assert.equal(result.label, '评分失败')
   assert.equal(result.failureMessage, '评测失败原因')
+  input.progressDetails!.evaluation!.failureMessage = 'Harbor verifier failed to finish'
+  assert.equal(benchmarkExecutionProgress(input, now).failureMessage, '评测未完成，可重新运行本题。')
   input.evaluationStatus = 'submission_invalid'
   result = benchmarkExecutionProgress(input, now)
   assert.equal(result.active, false)
   assert.equal(result.label, '提交物无效')
+  assert.equal(result.failureMessage, '提交物无效，无法评分。')
 })
 
 test('评测完成表示流程完成，无论业务得分；未知状态和旧数据不编造进度', () => {
@@ -160,4 +181,32 @@ test('Benchmark 终态不会退回执行，新的评测轮次可以进入重评'
   assert.equal(acceptBenchmarkProgress(current, { ...current, revision: 2100, runStatus: 'running_agent', evaluationStatus: null }), current)
   const reevaluation = { ...current, revision: 2100, evaluationAttemptNo: 2, evaluationStatus: 'running_evaluator' }
   assert.equal(acceptBenchmarkProgress(current, reevaluation), reevaluation)
+})
+
+test('已完成的作答步骤展示本次主链路，导入提交物跳过作答入口', () => {
+  const completed = fixture({ runStatus: 'evaluated', evaluationStatus: 'completed' })
+  const traceSteps = (input: BenchmarkProgressInput) => benchmarkExecutionProgress(input, now).steps.filter(step => step.showsAgentTrace)
+  assert.deepEqual(traceSteps(completed).map(step => step.title), ['客户端作答与评分'])
+  assert.deepEqual(traceSteps({ ...completed, submissionSource: 'imported' }), [])
+})
+
+test('Benchmark 链路对外使用运行 ID，独立执行记录仍精确定位', async () => {
+  const { publicTraceId, traceDetailHref } = await import('@/lib/trace-reference')
+  const runId = 'erun_c04deb654ce94f2c8212099adee72415'
+  const internal = `harbor:${runId}`
+  assert.equal(publicTraceId(internal), runId)
+  assert.equal(traceDetailHref(internal, internal), `/trace?benchmarkRunId=${runId}`)
+  assert.equal(traceDetailHref(internal, 'another-execution'), '/trace?executionId=another-execution')
+  assert.equal(traceDetailHref(runId), `/trace?taskId=${runId}`)
+  assert.equal(publicTraceId('third-party:session'), 'third-party:session')
+})
+
+test('历史运行按已保留的原因展示，不带出 traceback、主机路径和凭据', () => {
+  const message = "/srv/harbor/python failed: token=private\nModuleNotFoundError: No module named 'tomllib'"
+  const run = fixture({ runStatus: 'execution_failed', progressStage: 'preparing', failure: { code: 'HARBOR_PREPARE_FAILED', message } })
+  assert.equal(benchmarkExecutionProgress(run, now).failureMessage, '准备执行环境失败：缺少 Python 模块 tomllib')
+  run.failure!.message = 'ValueError: Harbor trial incomplete: RewardFileNotFoundError'
+  assert.equal(benchmarkExecutionProgress(run, now).failureMessage, '评分失败：评分程序未生成结果文件')
+  run.failure!.message = 'ValueError: Harbor trial incomplete: RuntimeError'
+  assert.doesNotMatch(benchmarkExecutionProgress(run, now).failureMessage!, /路由池|harbor|RuntimeError/i)
 })

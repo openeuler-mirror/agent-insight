@@ -18,6 +18,8 @@ When switching from the `schema_meta` global row lock to resource locks, stop ac
 
 Existing `.env` files are not automatically filled with every new template setting. Compare with the target version's template, preserving local secrets and real addresses instead of overwriting the file. See [runtime configuration](../../reference/platform/configuration.md).
 
+If you deployed the legacy standalone Benchmark evaluator, let existing jobs finish and stop the service before upgrading. Legacy jobs that still lack results are marked as failed. Historical scores, logs, and traces remain available. The new version ignores any remaining `evaluator.local.yaml`.
+
 ## Update using the original deployment method
 
 | Method | Update | Retain |
@@ -45,11 +47,11 @@ Before restoring external writes, verify:
 - Login, historical Traces, experiments, and attachments remain accessible.
 - Model/client settings remain present, and runtime/database paths are correct.
 - A controlled client can send one Trace through receipt, consumption, and UI display.
-- If evaluation or reliability features are used, one existing small case works with the independent Evaluator and RAS/FI clients. Upgrade clients individually when the release requires it.
+- For Benchmarks, run one existing small case to verify client submission and Harbor grading on the platform. For RAS or FI, verify client and platform version compatibility and upgrade clients as required by the release.
 
 A successful installation, reachable port, or health response alone does not prove data or workflow compatibility.
 
-After upgrading to a release with OpenCode data isolation, restart the platform and run both AgentDebug and Skill optimization once. The platform initializes a private OpenCode database and creates new sessions for new runs. The user's CLI continues to use its existing database.
+After upgrading to a release with OpenCode data isolation, restart the platform and run both fault diagnosis and Skill optimization once. The platform initializes a private OpenCode database and creates new sessions for new runs. The user's CLI continues to use its existing database.
 
 ## Built-in example data cleanup
 

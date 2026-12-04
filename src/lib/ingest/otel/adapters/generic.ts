@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { createHash } from 'node:crypto';
+import { normalizeLangfuseRequestMessages } from './langfuse-trace';
 import type { ExecutionRecord } from '@/lib/storage/data-service';
 import type { OtelTraceEvent } from '../types';
 import type { OtelTraceAdapter } from './types';
@@ -77,7 +79,15 @@ function toIso(value: number): string {
   return new Date(value || Date.now()).toISOString();
 }
 
-function assistantInteraction(event: OtelTraceEvent): any {
+function nativeAgentName(event: OtelTraceEvent | undefined): string | undefined {
+  for (const key of ['gen_ai.agent.name', 'agent.name', 'witty.agent.name']) {
+    const value = event?.attributes?.[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function assistantInteraction(event: OtelTraceEvent, agentName: string): any {
   const attrs = event.attributes || {};
   const prompt = firstContent(attrs['gen_ai.prompt'], attrs['input.value'], attrs['db.statement']);
   const completion = firstContent(attrs['gen_ai.completion'], attrs['output.value'], attrs['db.result']);
@@ -99,7 +109,7 @@ function assistantInteraction(event: OtelTraceEvent): any {
     },
     timestamp: toIso(created),
     timeInfo: { created: toIso(created), completed: toIso(completed) },
-    agent: event.serviceName,
+    agent: agentName,
   };
   if (prompt) interaction.requestMessages = [{ role: 'user', content: prompt }];
   return interaction;
@@ -125,33 +135,86 @@ function toolCall(event: OtelTraceEvent): any {
   };
 }
 
+// harbor-atif2otel 0.1.1 encoded the step and tool ordinal in sibling span IDs.
+// Verify those IDs when replaying old uploads, even if their timestamps coincide.
+function archivedOpenCodeParents(root: OtelTraceEvent, events: OtelTraceEvent[]) {
+  const parents = new Map<string, string>();
+  const ids = new Set(events.map(event => event.spanId));
+  const trajectory = root.attributes['trajectory.id'];
+  const seed = trajectory ? `${root.traceId}:${trajectory}` : root.traceId;
+  const id = (suffix: string) => createHash('sha256').update(`${seed}:${suffix}`).digest('hex').slice(0, 16);
+  for (let step = 0; step < events.length; step++) {
+    const model = id(`llm:${step}`);
+    if (!ids.has(model)) continue;
+    for (let ordinal = 0; ; ordinal++) {
+      const tool = id(`tool:${step}:${ordinal}`);
+      if (!ids.has(tool)) break;
+      parents.set(tool, model);
+    }
+  }
+  return parents;
+}
+
 export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelTraceEvent[]): ExecutionRecord | null {
   const ordered = events.filter((event) => event.sessionId === sessionId);
   if (!ordered.length) return null;
 
+  const bySpanId = new Map(ordered.filter(event => event.spanId).map(event => [event.spanId!, event]));
+  const root = ordered.find(event => isAgentContainer(event) && !bySpanId.has(event.parentSpanId || ''))
+    || ordered.find(event => !bySpanId.has(event.parentSpanId || ''));
+  const primaryAgentName = ordered[0].serviceName === 'harbor'
+    ? nativeAgentName(root) || 'unknown'
+    : ordered[0].serviceName;
+  const agentForEvent = (event: OtelTraceEvent): string => {
+    if (event.serviceName !== 'harbor') return event.serviceName;
+    const visited = new Set<OtelTraceEvent>();
+    let current: OtelTraceEvent | undefined = event;
+    while (current && !visited.has(current)) {
+      const name = nativeAgentName(current);
+      if (name) return name;
+      visited.add(current);
+      current = bySpanId.get(current.parentSpanId || '');
+    }
+    return primaryAgentName;
+  };
+
+  const openCodeAtif = root?.serviceName === 'harbor' && nativeAgentName(root) === 'opencode'
+    && root.attributes['atif.schema_version'] ? root : undefined;
+  const structuredTools = openCodeAtif || primaryAgentName === 'xiaoo';
+  const taskText = firstContent(openCodeAtif?.attributes['input.value']);
   const interactions: any[] = [];
+  if (openCodeAtif && taskText) interactions.push({
+    role: 'user', content: taskText, agent: primaryAgentName, timestamp: toIso(openCodeAtif.startTimeMs),
+  });
   const assistantBySpanId = new Map<string, any>();
   const toolEvents: OtelTraceEvent[] = [];
   for (const event of ordered) {
-    if (event.kind === 'llm') {
-      const interaction = assistantInteraction(event);
+    if (event.kind === 'llm' && !(structuredTools && isAgentContainer(event))) {
+      const interaction = assistantInteraction(event, agentForEvent(event));
+      if (openCodeAtif) {
+        interaction.requestMessages = normalizeLangfuseRequestMessages(event.attributes['input.value']);
+      }
       interactions.push(interaction);
       if (event.spanId) assistantBySpanId.set(event.spanId, interaction);
-    } else {
+    } else if (!structuredTools || event.kind === 'tool') {
       toolEvents.push(event);
     }
   }
 
+  const archivedParents = openCodeAtif && toolEvents.some(event => !assistantBySpanId.has(event.parentSpanId || ''))
+    ? archivedOpenCodeParents(openCodeAtif, ordered) : undefined;
   for (const event of toolEvents) {
     const call = toolCall(event);
-    const host = (event.parentSpanId ? assistantBySpanId.get(event.parentSpanId) : undefined) || interactions[interactions.length - 1];
+    const parent = archivedParents?.get(event.spanId || '') || event.parentSpanId;
+    const host = assistantBySpanId.get(parent || '') || (!structuredTools && interactions[interactions.length - 1]);
     if (host) {
       host.tool_calls = Array.isArray(host.tool_calls) ? [...host.tool_calls, call] : [call];
     } else {
       interactions.push({
         role: 'assistant',
         content: '',
-        agent: event.serviceName,
+        ...(structuredTools ? { trace_synthetic: true } : {}),
+        agent: agentForEvent(event),
         timestamp: toIso(event.startTimeMs || Date.parse(event.receivedAt) || Date.now()),
         tool_calls: [call],
       });
@@ -193,7 +256,9 @@ export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelT
 
   return {
     task_id: sessionId,
-    query: firstPrompt?.requestMessages?.[0]?.content || 'OTel Session',
+    query: taskText || firstPrompt?.requestMessages?.[0]?.content || 'OTel Session',
+    ...(structuredTools && traceLifecycle && firstEvent.serviceName === 'harbor'
+      ? { session_merge_strategy: 'snapshot-replace', ...(taskText ? { force_query_update: true } : {}) } : {}),
     framework: firstEvent.serviceName || 'unknown-service',
     model: modelEvent ? eventModel(modelEvent) || 'unknown' : 'unknown',
     tokens: countedUsage.reduce((sum, event) => sum + tokenTotal(event), 0),
@@ -204,14 +269,17 @@ export function aggregateGenericOtelTraceEvents(sessionId: string, events: OtelT
     trace_completed_at: traceLifecycle?.completedAt,
     label: firstEvent.serviceName || 'unknown-service',
     user: firstEvent.user || 'anonymous',
+    ...(firstEvent.serviceName === 'harbor' && sessionId.startsWith('harbor:') ? {
+      authenticated_ingest: ordered.every(event => event.authenticatedUser === true && event.user === firstEvent.user),
+    } : {}),
     clientId: clientId || null,
     invokedSkills,
     invoked_skills: invokedSkills,
     skills: invokedSkills.map((skill) => skill.name),
     skill_origins: skillOrigins,
     interactions,
-    agent: firstEvent.serviceName,
-    agentName: firstEvent.serviceName,
+    agent: primaryAgentName,
+    agentName: primaryAgentName,
     llm_call_count: ordered.filter((event) => event.kind === 'llm' && !isAgentContainer(event)).length,
     tool_call_count: toolEvents.length,
     tool_call_error_count: toolEvents.filter((event) => {

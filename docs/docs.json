@@ -116,10 +116,8 @@
                 "pages": [
                   "zh/how-to/evaluation/benchmarks/deploy-services",
                   "zh/how-to/evaluation/benchmarks/deploy-swe-bench",
-                  "zh/how-to/evaluation/benchmarks/deploy-zsoft",
                   "zh/how-to/evaluation/benchmarks/develop-benchmark",
                   "zh/how-to/evaluation/benchmarks/onboard-custom-benchmark",
-                  "zh/how-to/evaluation/benchmarks/release-zsoft-assets",
                   "zh/how-to/evaluation/datasets",
                   "zh/how-to/evaluation/develop-evaluator",
                   "zh/how-to/evaluation/evaluators",
@@ -254,12 +252,6 @@
                   "zh/explanation/evaluation/overview",
                   "zh/explanation/evaluation/skills/overview",
                   "zh/explanation/evaluation/skills/static-evaluator"
-                ]
-              },
-              {
-                "group": "诊断",
-                "pages": [
-                  "zh/explanation/diagnosis/agent-debug/diagnosis-loop-analysis"
                 ]
               },
               {

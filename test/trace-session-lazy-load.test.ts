@@ -138,14 +138,12 @@ test('single interaction lazy load preserves top-level skill calls', () => {
 
 test('all session API callers include the authenticated user boundary', async () => {
     const root = process.cwd();
-    const [drawer, fault, skillHistory] = await Promise.all([
+    const [drawer, skillHistory] = await Promise.all([
         fs.readFile(path.join(root, 'src/components/observe/TraceDrawer.tsx'), 'utf8'),
-        fs.readFile(path.join(root, 'src/app/(main)/fault/page.tsx'), 'utf8'),
         fs.readFile(path.join(root, 'src/app/(main)/skill-history/page.tsx'), 'utf8'),
     ]);
 
     assert.match(drawer, /\/api\/observe\/session\?taskId=\$\{encodeURIComponent\(taskId\)\}&user=\$\{encodeURIComponent\(user\)\}/);
-    assert.match(fault, /\/api\/observe\/session\?taskId=\$\{encodeURIComponent\(taskId\)\}&user=\$\{encodeURIComponent\(user\)\}/);
     assert.match(skillHistory, /<TraceDrawer[\s\S]*user=\{user\}/);
 });
 

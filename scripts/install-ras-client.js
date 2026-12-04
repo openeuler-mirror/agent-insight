@@ -30,9 +30,10 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
-const { ensureManagedFiRuntime } = require('./lib/fi-python-runtime')
+const { ensureManagedFiRuntime } = require('./lib/fi-python-runtime.cjs')
 const { getAgentInsightHome } = require('./agent-insight-home.cjs')
 const { backgroundStatus, startBackgroundClient, stopBackgroundClient } = require('./client-process.cjs')
+const { RUNTIME_FILES: XIAOO_COLLECTOR_FILES } = require('./xiaoo-trace-collector/manifest.js')
 
 const CLIENT_HOME = path.join(getAgentInsightHome(), 'client')
 const CONFIG_PATH = path.join(CLIENT_HOME, 'config.json')
@@ -49,7 +50,7 @@ const CLIENT_SCRIPT = path.join(RUNTIME_DIR, 'reliability-client.cjs')
 const USER_CONFIG_DIR = path.join(getAgentInsightHome(), 'config')
 
 /** 常驻进程自身及其本地依赖 —— 少拷一个都会在启动时 MODULE_NOT_FOUND。 */
-const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
+const RUNTIME_FILES = ['client-process.cjs', 'reliability-client.cjs', 'jiuwen-experiment-runtime.cjs', 'jiuwen-enterprise-ws.cjs', 'install-jiuwen-enterprise.py', 'install-jiuwen-enterprise-rail.cjs', 'ordinary-experiment-state.cjs', 'skill-experiment-workspace.cjs', 'skill-deployment-runtime.cjs', 'opencode-connection-config.cjs', 'agent-run-diagnostics.cjs', 'opencode-experiment-events.cjs', 'opencode-experiment-events.mjs', 'opencode-experiment-events-v2.mjs', 'opencode-runtime.cjs', 'ws-client.cjs', 'agent-insight-home.cjs', 'xgovernor.cjs']
 
 function installRuntime() {
   fs.mkdirSync(RUNTIME_DIR, { recursive: true })
@@ -65,32 +66,37 @@ function installRuntime() {
   if (!fs.existsSync(executorSrc)) {
     fail(`缺少执行器运行时: ${executorSrc}`, '制品不完整；请重新执行安装命令。')
   }
-  const executorCatalogPath = path.join('generated', 'benchmark-catalog', 'executors.cjs')
-  const executorCatalog = path.join(PACKAGE_ROOT, executorCatalogPath)
-  if (!fs.existsSync(executorCatalog)) {
-    fail(`缺少执行器注册表: ${executorCatalog}`, '制品不完整；请重新执行安装命令。')
-  }
-  const { generatedExecutorPackageFiles } = require(executorCatalog)
-  const executorPackageFiles = [executorCatalogPath, ...generatedExecutorPackageFiles]
-  for (const relativePath of executorPackageFiles) {
-    if (!fs.existsSync(path.join(PACKAGE_ROOT, relativePath))) {
-      fail(`缺少执行器接入包文件: ${relativePath}`, '制品不完整；请重新执行安装命令。')
-    }
-  }
   fs.rmSync(executorDest, { recursive: true, force: true })
   fs.cpSync(executorSrc, executorDest, { recursive: true })
   fs.mkdirSync(path.join(RUNTIME_DIR, 'lib'), { recursive: true })
-  fs.copyFileSync(path.join(PACKAGE_ROOT, 'scripts/lib/fi-python-runtime.js'), path.join(RUNTIME_DIR, 'lib/fi-python-runtime.js'))
+  fs.copyFileSync(path.join(PACKAGE_ROOT, 'scripts/lib/fi-python-runtime.cjs'), path.join(RUNTIME_DIR, 'lib/fi-python-runtime.cjs'))
   fs.cpSync(path.join(PACKAGE_ROOT, 'agent_fault_injection'), path.join(RUNTIME_DIR, 'fi-source'), {
     recursive: true,
     filter: file => !['__pycache__', '.venv', 'venv', '.pytest_cache'].includes(path.basename(file)),
   })
   fs.mkdirSync(path.join(executorDest, 'vendor'), { recursive: true })
   fs.copyFileSync(path.join(PACKAGE_ROOT, 'scripts', 'agent-trace-collectors', 'shared', 'trace-transport.cjs'), path.join(executorDest, 'vendor', 'trace-transport.cjs'))
-  for (const relativePath of executorPackageFiles) {
-    const target = path.join(executorDest, relativePath)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.copyFileSync(path.join(PACKAGE_ROOT, relativePath), target)
+  fs.mkdirSync(path.join(executorDest, 'harbor'), { recursive: true })
+  for (const file of ['benchmark.py', 'atif_trace.py', 'harness_cache.py', 'opencode_v2.py', 'opencode_profile.py', 'jiuwen-runtime.Dockerfile', 'jiuwen-runtime.lock', 'jiuwen_agent.py', 'jiuwen_enterprise_agent.py', 'jiuwen_enterprise_ws.cjs', 'jiuwen_sandbox.py', 'xiaoo_agent.py']) {
+    fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor', file), path.join(executorDest, 'harbor', file))
+  }
+  const rawMirror = path.join(executorDest, 'harbor', 'swe_raw')
+  fs.mkdirSync(rawMirror, { recursive: true })
+  fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/swe_raw/sitecustomize.py'), path.join(rawMirror, 'sitecustomize.py'))
+  const enterpriseRail = path.join(executorDest, 'harbor', 'enterprise_rail')
+  fs.mkdirSync(enterpriseRail, { recursive: true })
+  for (const file of ['__init__.py', 'rail.py', 'bridge.py', 'client_config.py', 'sandbox_search.py']) {
+    fs.copyFileSync(path.join(PACKAGE_ROOT, 'services/harbor/enterprise_rail', file), path.join(enterpriseRail, file))
+  }
+  const jiuwenExtension = path.join(executorDest, 'harbor', 'jiuwen_extension')
+  fs.mkdirSync(jiuwenExtension, { recursive: true })
+  for (const file of ['extension.py', 'extension.yaml']) {
+    fs.copyFileSync(path.join(PACKAGE_ROOT, 'scripts', 'jiuwen_extension', file), path.join(jiuwenExtension, file))
+  }
+  const collectorDest = path.join(executorDest, 'harbor', 'xiaoo-trace-collector')
+  fs.mkdirSync(collectorDest, { recursive: true })
+  for (const file of ['hooks.json', ...XIAOO_COLLECTOR_FILES]) {
+    fs.copyFileSync(path.join(__dirname, 'xiaoo-trace-collector', file), path.join(collectorDest, file))
   }
   const configRuntime = path.join(PACKAGE_ROOT, 'packages', 'project-config')
   if (!fs.existsSync(configRuntime)) fail(`缺少配置加载器: ${configRuntime}`, '制品不完整；请重新执行安装命令。')

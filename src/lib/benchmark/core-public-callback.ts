@@ -19,6 +19,10 @@ export async function coreBenchmarkCallbackArtifact(request:Request,context:Benc
  if(evaluationId&&metadata.evaluationId!=null&&metadata.evaluationId!==evaluationId)throw new BenchmarkProtocolError('EVALUATION_ID_MISMATCH','证据evaluationId与回调路径不一致',422);
  const file=form.get('file');if(!(file instanceof File))throw new BenchmarkProtocolError('ARTIFACT_FILE_MISSING','Artifact缺少file字段',400);
  if(file.size>64*1024*1024)throw new BenchmarkProtocolError('ARTIFACT_TOO_LARGE','Artifact超过64MiB预算',413);
+ if(metadata.harborJobId!==undefined){
+  if(evaluationId||typeof metadata.harborJobId!=='string'||!metadata.harborJobId)throw new BenchmarkProtocolError('HARBOR_JOB_INVALID','无效的 Harbor Job 标识',400);
+  context={...context,harborJobId:metadata.harborJobId};
+ }
  return benchmarkCallbackRpc(context,'artifact_put',{job_id:evaluationId||String(metadata.runId||''),name:String(metadata.name||file.name||''),kind:String(metadata.kind||''),media_type:String(metadata.mediaType||file.type||''),expected_sha256:String(metadata.sha256||''),bytes_base64:Buffer.from(await file.arrayBuffer()).toString('base64')});
 }
 export function coreBenchmarkArtifactResponse(artifact:{name:string;mediaType:string;sha256:string;bytes:Uint8Array}):Response{

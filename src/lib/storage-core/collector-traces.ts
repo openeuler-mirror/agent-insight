@@ -3,6 +3,7 @@ import {normalizeOtlpTraces} from '@/lib/ingest/otel/normalize';
 import {partitionCodeAgentOtlpPayload} from '@/lib/ingest/codeagent-otel/detect';
 import {isolateQwenCodeOtelEvent} from '@/lib/ingest/otel/adapters/qwencode';
 import {jiuwenServiceName,collectJiuwenSpans} from '@/lib/ingest/otel/jiuwen/aggregate';
+import {isEndedJiuwenRoot} from '@/lib/ingest/otel/jiuwen/contract';
 import {spanSession,traceKeyFor,isMultiTraceSpan} from '@/lib/ingest/otel/jiuwen/spool';
 import {resolveCollectorRequest,collectorPrivate,collectorFailure} from './collector-entry';
 import {kickCoreCollectorLogs} from './collector-logs';
@@ -22,7 +23,12 @@ export async function handleCoreCollectorTraces(request:Request){
   const jiuwen=jiuwenServiceName(partition.remainingBody)==='jiuwenswarm';
   if(jiuwen){channel='jiuwen';const spans=collectJiuwenSpans(partition.remainingBody);count=spans.length;for(const span of spans){const id=traceKeyFor(span);const values=grouped.get(id)||[];values.push(span);grouped.set(id,values);}}
   else{const events=normalizeOtlpTraces(partition.remainingBody,{receivedAt,authenticatedUser:identity.username}).map(isolateQwenCodeOtelEvent);count=events.length;for(const event of events){const id=event.sessionId||'unknown';const values=grouped.get(id)||[];values.push(event);grouped.set(id,values);}}
-  const accepted=await collectorPrivate(identity,'collector_logs',{log_action:'accept',value:{raw_json:JSON.stringify(body),operation_key:request.headers.get('idempotency-key'),legacy_username:identity.username,groups:[...grouped].map(([session_id,events])=>({channel,session_id,events,...(jiuwen?{session_ids:[...new Set(events.map(spanSession).filter(Boolean))],multi_sessions:[...new Set(events.filter(isMultiTraceSpan).map(spanSession).filter(Boolean))]}:{})}))}});kickCoreCollectorLogs(identity);
+  const accepted=await collectorPrivate(identity,'collector_logs',{log_action:'accept',value:{raw_json:JSON.stringify(body),operation_key:request.headers.get('idempotency-key'),legacy_username:identity.username,groups:[...grouped].map(([session_id,events])=>({channel,session_id,events,...(jiuwen?{session_ids:[...new Set(events.map(spanSession).filter(Boolean))],multi_sessions:[...new Set(events.filter(isMultiTraceSpan).map(spanSession).filter(Boolean))],jiuwen_refs:events.flatMap(span=>{
+    const session=spanSession(span),request=span.attrs['openjiuwen.request.id'];
+    return session&&/^[a-f0-9]{32}$/.test(span.traceId)&&isEndedJiuwenRoot(span)
+      ? [{session,trace:'jiuwen-'+span.traceId,...(span.attrs['openjiuwen.execution.subject.kind']==='main_agent'&&typeof request==='string'?{request}:{})}]
+      : [];
+   })}:{})}))}});kickCoreCollectorLogs(identity);
   return Response.json(jiuwen?{status:'accepted',framework:'jiuwenswarm',received:count,sessions:accepted.accepted.map((row:any)=>row.session_id),...ignored}:{status:'accepted',received:count,persisted:count,deduplicated:0,sessions:accepted.accepted.map((row:any)=>row.session_id),...ignored});
  }catch(error){return collectorFailure(error);}
 }

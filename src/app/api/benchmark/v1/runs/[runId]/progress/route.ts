@@ -39,7 +39,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ runId: 
       }
       throw error
     }
-    {const context=coreBenchmarkCallbackContext(req,identity.clientId);return NextResponse.json(await benchmarkCallbackRpc(context,'progress',{job_id:runId,progress:await coreBenchmarkCallbackJson(req)}))}
+    const context = coreBenchmarkCallbackContext(req, identity.clientId)
+    const harborJobId = req.headers.get('x-agent-insight-harbor-job')
+    return NextResponse.json(await benchmarkCallbackRpc(harborJobId ? { ...context, harborJobId } : context,
+      'progress', { job_id: runId, progress: await coreBenchmarkCallbackJson(req) }))
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/runs/progress')
   }

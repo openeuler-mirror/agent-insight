@@ -53,7 +53,6 @@ export function main(args) {
   if (list) { console.log(files.join('\n'));return 0; }
   if (check) { console.log(modules.map(moduleName => `${moduleName}: ${suites[moduleName].length}`).join('\n'));return 0; }
   const commands = [
-    ['scripts/benchmark/generate-catalog.cjs'],
     ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'scripts/trae-collector/tsconfig.json'],
     ['--import', 'tsx', '--test', ...(concurrency ? [`--test-concurrency=${concurrency}`] : []), ...files],
   ];

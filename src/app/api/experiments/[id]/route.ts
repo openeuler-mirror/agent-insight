@@ -35,6 +35,7 @@ import {
 } from '@/lib/engine/experiment/case-fi-meta';
 import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
+import { parseCapabilities } from '@/lib/reliability/client-registry';
 import {
   normalizeTerminalExperimentStatus,
   publishedOverallAverage,
@@ -48,16 +49,14 @@ import { parseStoredEvaluatorExecutionConfig } from '@/lib/evaluators/evaluator-
 import { getComparisonDetail } from '@/lib/engine/experiment/comparison-runner';
 import { readExperimentDatasetCaseBinding, withoutExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { getExperimentBaselineTrend } from '@/lib/engine/experiment/baseline-trend';
-import { getBenchmarkAdapter } from '@/lib/benchmark/adapter-registry';
 import { deriveBenchmarkTraceStatus } from '@/lib/benchmark/detail-status';
-import { findBenchmarkExecution } from '@/lib/benchmark/trace-reference';
+import { findBenchmarkExecution, reconcileJiuwenRunTraces } from '@/lib/benchmark/trace-reference';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
 import {
   summarizeExistingTraceItemProgress,
   summarizeWorkbenchItemProgress,
   workbenchCompletionStatus,
 } from '@/lib/skill-workbench/item-progress';
-import type { BenchmarkManifest } from '../../../../../packages/benchmark-protocol/src/contracts';
 
 import { loadSkillExecutionProgress } from '@/lib/skill-workbench/execution-progress-service';
 import { loadCaseExecutionProgress, type CaseExecutionSnapshot } from '@/lib/engine/experiment/execution-progress-service';
@@ -147,7 +146,7 @@ export async function GET(
         evaluatorConfigsJson: true, createdAt: true,
         scope: true, skillName: true, skillVersion: true, preset: true,
         skillContextJson: true, configSnapshotJson: true, sourceExperimentId: true,
-        benchmarkBinding: { select: { adapterKey: true } },
+        benchmarkBinding: { select: { adapterKey: true, dataset: { select: { name: true } } } },
       },
     });
     if (!experiment) {
@@ -168,10 +167,6 @@ export async function GET(
     );
     const evaluatorExecution = parseStoredEvaluatorExecutionConfig(experiment.evaluatorConfigsJson);
     const benchmarkAdapterKey = experiment.benchmarkBinding?.adapterKey || '';
-    let benchmarkManifest: BenchmarkManifest | null = null;
-    if (benchmarkAdapterKey) {
-      try { benchmarkManifest = getBenchmarkAdapter(benchmarkAdapterKey).manifest; } catch { benchmarkManifest = null; }
-    }
     const configSnapshot = parseJsonValue(experiment.configSnapshotJson) as Record<string, unknown> | null;
     const executionConfig = asRecord(configSnapshot?.runConfig) || asRecord(configSnapshot?.executionTarget);
     let executionAgentOptions = null;
@@ -310,11 +305,12 @@ export async function GET(
         if (retried.has(run.id)) continue;
         if (!benchmarkRunByCase.has(run.experimentCaseId)) benchmarkRunByCase.set(run.experimentCaseId, run);
       }
+      if (!coreContext) await reconcileJiuwenRunTraces(experiment.user, runs);
       const traceIds = [...benchmarkRunByCase.values()].map(run => asRecord(parseJsonValue(run.runFactsJson))?.traceId).filter((value): value is string => typeof value === 'string' && Boolean(value));
       if (traceIds.length) {
         const roots = await experimentReads.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: { in: traceIds } }, select: { id: true, taskId: true } });
         for (const root of roots) if (root.taskId) benchmarkExecutionsByTrace.set(root.taskId, [...(benchmarkExecutionsByTrace.get(root.taskId) || []), root]);
-        for (const traceId of traceIds.filter(value => /^[0-9a-f]{32}$/.test(value) && !benchmarkExecutionsByTrace.has(value))) {
+        for (const traceId of coreContext ? [] : traceIds.filter(value => /^[0-9a-f]{32}$/.test(value) && !benchmarkExecutionsByTrace.has(value))) {
           const legacy = await findBenchmarkExecution(experiment.user, traceId);
           if (legacy?.taskId) {
             const matches = await experimentReads.execution.findMany({ where: { user: experiment.user, isSubagent: false, taskId: legacy.taskId }, select: { id: true, taskId: true }, take: 2 });
@@ -723,6 +719,23 @@ export async function GET(
       return { ...result, evaluationTraceId: traceId && availableTraces.has(traceId) ? traceId : null };
     });
     const baselineTrend = await baselineTrendPromise;
+    let publicSnapshot = configSnapshot;
+    if (experiment.scope === 'benchmark') {
+      let label = typeof configSnapshot?.agentLabel === 'string' ? configSnapshot.agentLabel.trim() : '';
+      const clientId = configSnapshot?.clientId;
+      const platform = executionConfig?.platform;
+      const agent = executionConfig?.agent;
+      if (!label && typeof clientId === 'string' && typeof platform === 'string' && typeof agent === 'string') {
+        const client = await prisma.reliabilityClient.findFirst({
+          where: { clientId, user: experiment.user },
+          select: { capabilitiesJson: true },
+        });
+        const capabilities = parseCapabilities(client?.capabilitiesJson);
+        label = capabilities.platforms.find(item => item.id === platform)?.agentCatalog
+          ?.find(entry => entry.id === agent)?.label.trim() || '';
+      }
+      publicSnapshot = label && label !== displayAgentName ? { agentLabel: label } : null;
+    }
 
     return NextResponse.json({
       id: experiment.id,
@@ -738,11 +751,12 @@ export async function GET(
       evaluatorExecutionResolved: evaluatorExecution?.resolved ?? null,
       createdAt: experiment.createdAt,
       scope: experiment.scope,
+      benchmarkAdapterKey,
       skillName: experiment.skillName,
       skillVersion: experiment.skillVersion,
       preset: experiment.preset,
       skillContext: parseJsonValue(experiment.skillContextJson),
-      configSnapshot: experiment.scope === 'benchmark' ? null : configSnapshot,
+      configSnapshot: publicSnapshot,
       executionConcurrency: configSnapshot?.submissionSource === 'imported' ? null : experiment.scope === 'benchmark'
         ? Number((configSnapshot?.runConfig as Record<string, unknown> | undefined)?.executionConcurrency) || 1
         : experiment.scope === 'skill-workbench' && (configSnapshot?.traceSource === 'generate' || experiment.preset === 'skill-ab')
@@ -782,7 +796,8 @@ export async function GET(
               agentOptions: executionAgentOptions,
               executionProfile: (configSnapshot.runConfig as Record<string, unknown>).executionProfile || null,
               model: (configSnapshot.runConfig as Record<string, unknown>).model || null,
-              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
+              timeoutSeconds: Number((configSnapshot.runConfig as Record<string, unknown>).harborAgentTimeoutOverrideSeconds
+                ?? (configSnapshot.runConfig as Record<string, unknown>).timeoutSeconds) || null,
             }
           : configSnapshot?.executionTarget ? { ...asRecord(configSnapshot.executionTarget), agentOptions: executionAgentOptions } : null,
       },
@@ -799,7 +814,8 @@ export async function GET(
           legacyFi.faultInjectionType ||
           null;
         const benchmarkRun = benchmarkRunByCase.get(c.id);
-        const benchmarkTraceId = asRecord(parseJsonValue(benchmarkRun?.runFactsJson || null))?.traceId;
+        const benchmarkRunFacts = asRecord(parseJsonValue(benchmarkRun?.runFactsJson || null));
+        const benchmarkTraceId = benchmarkRunFacts?.traceId;
         const reportedTraceId = typeof benchmarkTraceId === 'string' ? benchmarkTraceId : null;
         const benchmarkRoots = reportedTraceId ? benchmarkExecutionsByTrace.get(reportedTraceId) || [] : [];
         const benchmarkRoot = benchmarkRoots.length === 1 ? benchmarkRoots[0] : null;
@@ -818,6 +834,7 @@ export async function GET(
         const benchmarkNormalized = benchmarkRun?.evaluations[0]?.normalizedResultJson
           ? parseJsonValue(benchmarkRun.evaluations[0].normalizedResultJson) as {
               primaryMetric?: { key?: unknown; value?: unknown };
+              nativeMetrics?: Record<string, unknown>;
             } | null
           : null;
         const benchmarkPrimaryMetric = benchmarkNormalized?.primaryMetric;
@@ -888,12 +905,14 @@ export async function GET(
               revision: Math.max(benchmarkRun.updatedAt.getTime(), benchmarkEvaluation?.updatedAt.getTime() || 0),
               evaluationAttemptNo: benchmarkEvaluation?.attemptNo || 0,
               traceId: reportedTraceId,
+              harborTraceStatus: benchmarkRunFacts?.harborTraceStatus || (benchmarkRunFacts?.jiuwenSessionId && !benchmarkRoot ? 'awaiting_jiuwen' : null),
               traceTaskId: currentTraceId,
               executionId: benchmarkRoot?.id || null,
               submissionSource: benchmarkRun.submissionSource,
               adapterKey: benchmarkAdapterKey,
-              displayName: benchmarkManifest?.displayName || benchmarkAdapterKey,
-              presentation: benchmarkManifest?.presentation || null,
+              displayName: experiment.benchmarkBinding?.dataset.name || 'Benchmark',
+              presentation: null,
+              nativeMetrics: benchmarkNormalized?.nativeMetrics || {},
               primaryMetric: benchmarkPrimaryMetric && typeof benchmarkPrimaryMetric.key === 'string'
                 && (typeof benchmarkPrimaryMetric.value === 'boolean'
                   || typeof benchmarkPrimaryMetric.value === 'number'
@@ -903,9 +922,8 @@ export async function GET(
               externalCaseId: benchmarkRun.datasetCase?.externalCaseId || '',
               publicPayload: benchmarkPayload,
               reference: {
-                kind: 'private-case',
-                description: benchmarkManifest?.presentation?.referencePanel?.description
-                  || '隐藏评测数据仅供评测服务判定，不会发送给 Agent',
+                kind: 'harbor-task',
+                description: '客户端在本次 Trial 中运行原任务包的 Verifier。',
               },
               submissions: submissions.map((submission) => ({
                 artifactId: submission.id,
@@ -934,6 +952,8 @@ export async function GET(
                   startedAt: benchmarkRun.startedAt?.toISOString() || null,
                   lastProgressAt: benchmarkRun.lastProgressAt?.toISOString() || null,
                   stageStartedAt: typeof executionProgressDetail?.stageStartedAt === 'string' ? executionProgressDetail.stageStartedAt : null,
+                  ...(typeof benchmarkRunFacts?.harborTrialStartedAt === 'string' || benchmarkRunFacts?.harborTrialStartedAt === null
+                    ? { harborTrialStartedAt: benchmarkRunFacts.harborTrialStartedAt } : {}),
                 },
                 evaluation: benchmarkEvaluation ? {
                   stage: typeof evaluationProgress?.stage === 'string' ? evaluationProgress.stage : null,

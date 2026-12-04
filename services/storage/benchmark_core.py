@@ -19,12 +19,18 @@ from .controller_protocol import read_controller_key
 MAX_BYTES=128*1024*1024
 MAX_ARTIFACT_BYTES=64*1024*1024
 MAX_CASES=10000
+SUPPLEMENTAL_TRACE_WAIT_MS=120000
+TRACE_UPLOAD_TERMINAL=frozenset({'accepted','upload_failed','conversion_failed'})
 CAP_PURPOSE='benchmark-callback/v1'
 TERMINAL=frozenset({'completed','failed','cancelled','blocked','execution_failed','dispatch_failed','evaluation_failed','submission_invalid'})
+
+RETIRED_ADAPTERS=('swe-bench','zsoft-l1')
+RETIRED_MESSAGE='此 Benchmark 的原评分服务已下线，请使用当前题集创建实验'
 
 class BenchmarkNotFound(StorageError):status=404
 class BenchmarkTooLarge(StorageError):status=413
 class BenchmarkUnavailable(StorageError):status=503
+class BenchmarkTracePending(BenchmarkUnavailable):pass
 
 def _identity(*parts):return str(uuid.uuid5(uuid.NAMESPACE_URL,_json(list(parts))))
 def _fingerprint(value):return 'sha256:'+_hash(value)
@@ -149,24 +155,46 @@ class BenchmarkStore:
 
     def _import_dataset_tx(self,con,token,ws,scope,body,prepared):
         public,private,digest,ref,content_hash=prepared;identity=body['dataset_id']
+        if re.fullmatch(r'bp_[0-9a-f]{64}',identity):raise Forbidden('Platform preset identity is reserved')
+        publish=body.get('share_workspace',False)
+        if type(publish) is not bool:raise ValueError('Invalid Benchmark Dataset visibility')
+        if publish:self.iam._workspace(scope,ws,'publish')
         same=con.execute("SELECT * FROM benchmark_dataset_heads WHERE workspace_id=? AND adapter_key=? AND content_hash=? AND created_by=? AND state='active' ORDER BY created_at_ms,dataset_id LIMIT 1",(ws,body['adapter_key'],content_hash,scope.principal_id)).fetchone()
-        if same:return self._dataset_dto(con,self._dataset(con,token,ws,same['dataset_id']))
+        if same:
+            if publish:self._share_dataset_tx(con,ws,same['public_asset_id'])
+            return self._dataset_dto(con,self._dataset(con,token,ws,same['dataset_id']))
+        if body.get('create_only'):
+            heads=con.execute("SELECT * FROM benchmark_dataset_heads WHERE workspace_id=? AND created_by=? AND state='active' LIMIT 2001",(ws,scope.principal_id)).fetchall()
+            if len(heads)>2000:raise BenchmarkTooLarge('Benchmark Dataset listing exceeds budget')
+            for head in heads:
+                if self._private_dataset(con,head)['public_dataset']['name']==public['record']['name']:raise Conflict('Benchmark Dataset name already exists')
         existing=con.execute('SELECT * FROM benchmark_dataset_heads WHERE workspace_id=? AND dataset_id=?',(ws,identity)).fetchone()
         if existing:
             self._dataset(con,token,ws,identity,'write')
             if existing['content_hash']!=content_hash:raise Conflict('Benchmark Dataset content differs; import an explicit new version')
             return self._dataset_dto(con,dict(existing))
         public_saved=self.datasets._save_tx(con,token,ws,public,operation_key='benchmark-public:'+identity,operation_kind='benchmark-import',operation_request={'dataset_id':identity,'content_hash':content_hash},allow_readonly=True)
-        meta=con.execute('SELECT * FROM dataset_compat_heads WHERE workspace_id=? AND dataset_id=?',(ws,public_saved['dataset']['id'])).fetchone()
-        asset=_identity('benchmark-private',ws,identity);release=_identity('benchmark-private-release',ws,identity,digest);now=self.control.clock()
-        con.execute("INSERT INTO asset_identities(workspace_id,asset_id,kind,name,created_at_ms,updated_at_ms) VALUES(?,?,'benchmark',?,?,?)",(ws,asset,'benchmark:'+asset,now,now));self.iam._record_resource(con,ws,'asset',asset,scope.principal_id,'private',invalidate_policy=False)
-        con.execute('INSERT INTO asset_releases(workspace_id,release_id,asset_id,version_label,content_hash,manifest_ref,schema_version,publisher_id,created_at_ms) VALUES(?,?,?,?,?,?,1,?,?)',(ws,release,asset,'1',digest,ref,scope.principal_id,now))
-        con.execute('INSERT INTO asset_release_seals VALUES(?,?,?,0,?)',(ws,release,asset,now))
-        con.execute("INSERT INTO benchmark_dataset_heads VALUES(?,?,?,?,?,?,?,?,?,'active',1,1,?,?,?)",(ws,identity,meta['dataset_id'],meta['asset_id'],meta['release_id'],asset,release,body['adapter_key'],content_hash,scope.principal_id,now,now))
+        self._persist_benchmark_tx(con,ws,identity,body['adapter_key'],public_saved['dataset']['id'],digest,ref,content_hash,scope.principal_id,publish)
         return self._dataset_dto(con,self._dataset(con,token,ws,identity))
 
+    def _persist_benchmark_tx(self,con,ws,identity,adapter,public_id,digest,ref,content_hash,owner,publish):
+        meta=con.execute('SELECT * FROM dataset_compat_heads WHERE workspace_id=? AND dataset_id=?',(ws,public_id)).fetchone()
+        asset=_identity('benchmark-private',ws,identity);release=_identity('benchmark-private-release',ws,identity,digest);now=self.control.clock()
+        con.execute("INSERT INTO asset_identities(workspace_id,asset_id,kind,name,created_at_ms,updated_at_ms) VALUES(?,?,'benchmark',?,?,?)",(ws,asset,'benchmark:'+asset,now,now));self.iam._record_resource(con,ws,'asset',asset,owner,'private',invalidate_policy=False)
+        con.execute('INSERT INTO asset_releases(workspace_id,release_id,asset_id,version_label,content_hash,manifest_ref,schema_version,publisher_id,created_at_ms) VALUES(?,?,?,?,?,?,1,?,?)',(ws,release,asset,'1',digest,ref,owner,now))
+        con.execute('INSERT INTO asset_release_seals VALUES(?,?,?,0,?)',(ws,release,asset,now))
+        con.execute("INSERT INTO benchmark_dataset_heads VALUES(?,?,?,?,?,?,?,?,?,'active',1,1,?,?,?)",(ws,identity,meta['dataset_id'],meta['asset_id'],meta['release_id'],asset,release,adapter,content_hash,owner,now,now))
+        if publish:self._share_dataset_tx(con,ws,meta['asset_id'])
+
+    def _share_dataset_tx(self,con,ws,asset):
+        changed=con.execute("UPDATE iam_resource_access SET visibility='group',etag=etag+1,updated_at_ms=? WHERE workspace_id=? AND resource_kind='asset' AND resource_id=? AND visibility='private'",(self.control.clock(),ws,asset))
+        if changed.rowcount:self.iam._touch_policy(con,ws)
+
     def _create_tx(self,con,token,ws,scope,body):
-        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id']);private=self._private_dataset(con,head)
+        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id'])
+        if 'expected_dataset_content_hash' in body and body['expected_dataset_content_hash'] != 'sha256:'+head['content_hash']:
+            raise Conflict('Benchmark Dataset version changed')
+        private=self._private_dataset(con,head)
         value=copy.deepcopy(body.get('experiment'));selection=body.get('selection',{'mode':'all'});config=copy.deepcopy(body.get('run_config',{}));adapter=copy.deepcopy(body.get('adapter'))
         if not isinstance(value,dict) or not isinstance(adapter,dict) or adapter.get('key')!=head['adapter_key'] or not isinstance(config,dict):raise ValueError('Verified Benchmark Experiment configuration required')
         cases=private['cases'];chosen=selection.get('caseIds') if selection.get('mode')=='explicit' else [row['id'] for row in cases] if selection.get('mode')=='all' else None
@@ -177,7 +205,7 @@ class BenchmarkStore:
         value.update(id=identity,scope='benchmark',type='single',cases=rows,status='draft',user=self.experiments._owner(con,scope.principal_id))
         metadata=json.loads(value.get('configSnapshotJson') or '{}');metadata['coreBenchmark']={'dataset_id':head['dataset_id'],'public_release_id':head['public_release_id'],'private_release_id':head['private_release_id'],'adapter':adapter,'selection':selection,'run_config':config};value['configSnapshotJson']=_json(metadata)
         self.experiments._create(con,token,ws,{'experiment':value},scope)
-        binding={'format':'benchmark-binding/v1','dataset_id':head['dataset_id'],'dataset_content_hash':'sha256:'+head['content_hash'],'public_release_id':head['public_release_id'],'private_release_id':head['private_release_id'],'selection':selection,'run_config':config,'adapter':adapter,'cases':[{**row,'dataset_case':copy.deepcopy(by_id[row['benchmarkDatasetCaseId']])} for row in rows]};digest,ref=self._put(binding);now=self.control.clock()
+        binding={'format':'benchmark-binding/v1','dataset_id':head['dataset_id'],'dataset_content_hash':'sha256:'+head['content_hash'],'public_release_id':head['public_release_id'],'private_release_id':head['private_release_id'],'selection':selection,'run_config':config,'adapter':adapter,'dataset_source':copy.deepcopy(private.get('source',{})),'cases':[{**row,'dataset_case':copy.deepcopy(by_id[row['benchmarkDatasetCaseId']])} for row in rows]};digest,ref=self._put(binding);now=self.control.clock()
         con.execute('INSERT INTO benchmark_experiment_bindings VALUES(?,?,?,?,?,?,?,?,?)',(ws,identity,head['dataset_id'],head['public_release_id'],head['private_release_id'],digest,ref,scope.principal_id,now))
         return {'id':identity,'status':'draft','caseCount':len(rows)}
 
@@ -256,6 +284,7 @@ class BenchmarkStore:
                 if action=='resume_work':
                     current=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,row['work_item_id'])).fetchone()
                     if current is None:return None
+                    if current['worker_id'] in {'harbor-job-reserved-member','harbor-job-unreserved-member'}:return None
                     body=self._handle(row,current)
                 attempt=self._active(con,row,body,scope)
                 if action in {'load_work','resume_work'}:return self._work(con,row,attempt)
@@ -287,7 +316,9 @@ class BenchmarkStore:
                 self._write_receipt(con,scope,ws,action,key,digest,value,job_id=value['evaluationRunId']);return value
             row=self._job_scope(con,scope,ws,body['job_id'],'execute')
             if scope.principal_id!=row['actor_principal_id']:raise Forbidden('Benchmark execution requires its original owner')
-            if action=='claim':return self._claim_tx(con,row,body,scope)
+            if action=='claim':
+                if row['adapter_key'] in RETIRED_ADAPTERS:return None
+                return self._claim_tx(con,row,body,scope)
             if action=='classify_failure':
                 self._trusted(token,ws,body);key,digest,old=self._receipt(con,scope,ws,action,body)
                 if old:return self._load(old['response_hash'],old['response_ref'])
@@ -313,6 +344,15 @@ class BenchmarkStore:
             if row['kind']=='execute':
                 expected=plan['config']['executor_callback_origin'].rstrip('/')+'/api/benchmark/v1/runs/'+row['job_id']
                 if request.get('clientId')!=binding['run_config'].get('clientId') or request.get('callbackBaseUrl','').rstrip('/')!=expected or request.get('timeoutSeconds')!=binding['run_config'].get('timeoutSeconds'):raise Conflict('Execution request differs from frozen client, origin or limits')
+                group=request.get('task',{}).get('workspace',{}).get('harborJob')
+                leader=plan['config'].get('harbor_job_leader')
+                if leader:
+                    if leader!=row['job_id'] or not isinstance(group,dict):raise Conflict('Harbor Job dispatch requires frozen leadership')
+                    self._seal_harbor_job_members(con,row,binding,group,request['task']['agentConfig'],plan['config']['harbor_job_concurrency'])
+                elif group:
+                    raise Conflict('Harbor Job is not enabled for this run plan')
+                elif binding['adapter']['key']=='harbor' and request.get('task',{}).get('agentConfig',{}).get('harborAgentTimeoutOverrideSeconds')!=binding['run_config'].get('harborAgentTimeoutOverrideSeconds'):
+                    raise Conflict('Harbor Task agent timeout differs from the frozen configuration')
             request_hash,request_ref=self._put(request)
             if row['request_hash'] and row['request_hash']!=request_hash:raise Conflict('External dispatch request is immutable')
             row=self._issue_capability_tx(con,row,attempt,request_hash,request_ref)
@@ -332,7 +372,7 @@ class BenchmarkStore:
         self._write_receipt(con,scope,ws,action,key,digest,value,job_id=row['job_id']);return value
 
 
-    def _ack_dispatch_tx(self,con,row,attempt,state,stage='dispatch'):
+    def _ack_dispatch_tx(self,con,row,attempt,state,stage='dispatch',*,cascade=True):
         if state=='failed' and row['protocol_state']=='dispatch_unknown':raise Conflict('Unknown dispatch requires reconciliation, not a definitive rejection')
         if state!='unknown':self._close_intent(con,row,'benchmark.dispatch.requested.v1')
         if state=='failed':self._close_intent(con,row,'benchmark.execution.prepare.requested.v1')
@@ -345,13 +385,22 @@ class BenchmarkStore:
         con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND (work_item_id=? OR work_item_id IS NULL) AND selected_result_id IS NULL",(now,ws,row['case_id'],row['work_item_id']))
         if row['parent_job_id']:
             parent=dict(con.execute('SELECT * FROM benchmark_jobs WHERE workspace_id=? AND job_id=?',(ws,row['parent_job_id'])).fetchone());self._job_bump(con,parent,protocol_state='evaluation_failed')
-        self._seal_failure_tx(con,row,stage);self._outbox(con,row,'benchmark.dispatch.rejected.v1',{'job_id':row['job_id']});self.experiments._settle(con,ws,row['experiment_id']);return row
+        self._seal_failure_tx(con,row,stage);self._outbox(con,row,'benchmark.dispatch.rejected.v1',{'job_id':row['job_id']})
+        if cascade and row['kind']=='execute':
+            _,plan=self.experiments._plan(con,ws,row['experiment_id'],row['run_id'])
+            if plan['config'].get('harbor_job_leader')==row['job_id']:
+                members=con.execute("SELECT * FROM benchmark_jobs WHERE workspace_id=? AND run_id=? AND kind='execute' AND protocol_state='preparing'",(ws,row['run_id'])).fetchall()
+                for member in members:
+                    current=con.execute("SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? AND status='running'",(ws,member['work_item_id'])).fetchone()
+                    if current:self._ack_dispatch_tx(con,dict(member),current,state,stage,cascade=False)
+        self.experiments._settle(con,ws,row['experiment_id']);return row
 
     def _start_tx(self,con,token,ws,scope,body,imported=False,retry_case=None):
         exp=body['experiment_id'];head=self._head_scope(con,scope,ws,exp,'write')
         if scope.principal_id!=head['created_by']:raise Forbidden('Benchmark plan requires original owner')
         if body.get('resume_only') is True and body.get('expected_runplan_id')!=head['current_run_id']:raise Conflict('Benchmark resume plan changed')
         binding_row,binding=self._binding(con,ws,exp)
+        if binding['adapter']['key'] in RETIRED_ADAPTERS:raise Conflict(RETIRED_MESSAGE)
         if binding['run_config'].get('submissionSource')=='imported' and not imported:raise Conflict('Imported Benchmark does not support Agent execution')
         snapshot=self.experiments._snapshot(con,ws,head);cases=snapshot['experiment']['cases']
         pending_sql="SELECT j.job_id,j.run_id FROM benchmark_jobs j JOIN work_items w ON w.workspace_id=j.workspace_id AND w.work_item_id=j.work_item_id JOIN experiment_cases c ON c.workspace_id=j.workspace_id AND c.case_id=j.case_id JOIN experiment_runs r ON r.workspace_id=j.workspace_id AND r.run_id=j.run_id WHERE j.workspace_id=? AND j.experiment_id=? AND c.state='active' AND w.cancel_requested=0 AND r.lifecycle_revision=? AND (j.protocol_state NOT IN ('completed','failed','cancelled','blocked','execution_failed','dispatch_failed','evaluation_failed','submission_invalid') OR EXISTS (SELECT 1 FROM outbox_events o WHERE o.workspace_id=j.workspace_id AND o.aggregate_id=j.job_id AND o.event_type='benchmark.failure.classification.requested.v1' AND o.state<>'sent'))"
@@ -390,16 +439,29 @@ class BenchmarkStore:
             if not sealed or sealed['kind']!=slot.split(':',1)[0]:raise Conflict('Benchmark input requires matching sealed release')
             self.iam._authorize(con,token,ws,'read','asset',sealed['asset_id'])
         if releases.get('dataset',binding['public_release_id'])!=binding['public_release_id']:raise Conflict('Benchmark public Dataset release changed')
+        execution_ids={}
+        for case in rows:
+            prior=con.execute("SELECT 1 FROM benchmark_jobs WHERE workspace_id=? AND experiment_id=? AND case_id=? AND kind='execute' LIMIT 1",(ws,exp,case['id'])).fetchone()
+            execution_ids[case['id']]='erun_'+(uuid.uuid4().hex if prior else _identity('benchmark-initial-execution',ws,exp,case['id']).replace('-',''))
+        config.pop('harbor_job_leader',None)
+        config.pop('harbor_job_concurrency',None)
+        group=(not imported and len(rows)>1 and binding['adapter']['key']=='harbor'
+               and binding['run_config'].get('harborSnapshotJob') is True
+               and (selected==[evaluator] or binding['run_config'].get('harborSnapshotTrace') is True))
+        if group:
+            concurrency=binding['run_config'].get('executionConcurrency',1)
+            if type(concurrency) is not int or not 1<=concurrency<=1000:raise ValueError('Frozen execution concurrency must be 1..1000')
+            config['harbor_job_concurrency']=min(concurrency,limits['maxPendingEvaluations'],limits['maxPendingEvaluationsPerUser'])
+            config['harbor_job_leader']=next(iter(execution_ids.values()))
         releases.update(dataset=binding['public_release_id'],benchmark=binding['private_release_id']);plan={'format':'agent-insight.runplan','version':1,'experiment_id':exp,'run_id':run,'generation':generation,'experiment_config':snapshot['experiment']|{'cases':[],'comments':[]},'cases':rows,'frozen_trace_evidence':{},'frozen_evaluators':frozen,'config':config,'phase':'benchmark','releases':releases,'expected_case_count':len(rows),'work_members':[{'case_key':row['id'],'evaluator_slot':evaluator} for row in rows]};digest,ref=self._put(plan)
         con.execute("INSERT INTO runs(workspace_id,run_id,name,plan_hash,plan_manifest_ref,dataset_release_id,expected_case_count,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,'draft',?,?)",(ws,run,head['name'],digest,ref,binding['public_release_id'],len(rows),now,now));con.execute('INSERT INTO experiment_runs VALUES(?,?,?,?,?,?,?)',(ws,exp,run,generation,head['lifecycle_revision'],scope.principal_id,now))
         for slot,release in releases.items():con.execute('INSERT INTO run_inputs VALUES(?,?,?,?,?,?)',(ws,run,slot,release,_hash(config),now))
-        origin_id,origin_kind=self._origin(con,token);first=None
+        origin_id,origin_kind=self._origin(con,token);first=next(iter(execution_ids.values()))
         for case in rows:
-            prior=con.execute("SELECT 1 FROM benchmark_jobs WHERE workspace_id=? AND experiment_id=? AND case_id=? AND kind='execute' LIMIT 1",(ws,exp,case['id'])).fetchone()
-            job='erun_'+(uuid.uuid4().hex if prior else _identity('benchmark-initial-execution',ws,exp,case['id']).replace('-',''));first=first or job;item=str(uuid.uuid4());slot='__execution__'
+            job=execution_ids[case['id']];item=str(uuid.uuid4());slot='__execution__'
             con.execute("INSERT INTO work_items(workspace_id,work_item_id,run_id,case_key,phase,evaluator_slot,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'publish',?,'queued',?,?)",(ws,item,run,case['id'],slot,now,now))
             self._insert(con,'benchmark_jobs',{'workspace_id':ws,'job_id':job,'experiment_id':exp,'case_id':case['id'],'run_id':run,'work_item_id':item,'kind':'execute','adapter_key':binding['adapter']['key'],'attempt_no':retry_case['attempt_no']+1 if retry_case else 1,'retry_of_job_id':retry_case['job_id'] if retry_case else None,'origin_credential_id':origin_id,'origin_credential_kind':origin_kind,'actor_principal_id':scope.principal_id,'protocol_state':'pending','revision':1,'callback_epoch':1,'created_at_ms':now,'updated_at_ms':now})
-            if not imported:self._outbox(con,{'workspace_id':ws,'job_id':job,'revision':1},'benchmark.execution.prepare.requested.v1',{'job_id':job})
+            if not imported and (not group or job==first):self._outbox(con,{'workspace_id':ws,'job_id':job,'revision':1},'benchmark.execution.prepare.requested.v1',{'job_id':job})
             primary_item=str(uuid.uuid4())
             con.execute("INSERT INTO work_items(workspace_id,work_item_id,run_id,case_key,phase,evaluator_slot,status,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'publish',?,'queued',?,?)",(ws,primary_item,run,case['id'],evaluator,now,now))
             for evaluator_id in ['__execution__',*selected]:
@@ -433,21 +495,34 @@ class BenchmarkStore:
             con.execute("UPDATE experiment_result_slots SET status='done',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?",(now,ws,row['work_item_id']));row=self._job_bump(con,row,protocol_state='submitted',completion_hash=completion_hash,completion_ref=completion_ref);self._outbox(con,row,'benchmark.execution.completed.v1',{'job_id':row['job_id'],'completion_hash':completion_hash,'completion_ref':completion_ref,'needs_evaluation':True,'submissionSource':'imported'});jobs.append(self._job_dto(row))
         return {'accepted':True,'experiment_id':exp,'runplan_id':started['runplanId'],'jobs':jobs,'submissionSource':'imported'}
 
-    def _claim_tx(self,con,row,body,scope):
+    def _claim_tx(self,con,row,body,scope,*,group_member=False,job_waves=1):
         ws=row['workspace_id'];item=con.execute('SELECT * FROM work_items WHERE workspace_id=? AND work_item_id=?',(ws,row['work_item_id'])).fetchone()
         if item['status']!='queued' or item['cancel_requested']:return None
         origin=self.iam._scope_registered_credential(con,row['origin_credential_id'],row['origin_credential_kind']);self.iam._workspace(origin,ws,'execute');self.iam._workspace(origin,ws,'write')
         worker=identifier(body.get('worker_id'));_,binding=self._binding(con,ws,row['experiment_id'])
-        if row['kind']=='execute':
+        group_jobs=[]
+        if row['kind']=='execute' and not group_member:
             concurrency=binding['run_config'].get('executionConcurrency',1)
             if type(concurrency) is not int or not 1<=concurrency<=1000:raise ValueError('Frozen execution concurrency must be 1..1000')
+            _,plan=self.experiments._plan(con,ws,row['experiment_id'],row['run_id']);limits=plan['config']['scheduler_limits']
+            leader=plan['config'].get('harbor_job_leader')
+            if leader:
+                if row['job_id'] != leader:return None
+                group_jobs=[dict(value) for value in con.execute(
+                    "SELECT j.* FROM benchmark_jobs j JOIN experiment_cases c ON c.workspace_id=j.workspace_id AND c.case_id=j.case_id WHERE j.workspace_id=? AND j.run_id=? AND j.kind='execute' AND j.job_id<>? ORDER BY c.ordinal,j.job_id",
+                    (ws,row['run_id'],leader))]
+            needed=min(plan['config'].get('harbor_job_concurrency',concurrency),1+len(group_jobs))
+            job_waves=(len(group_jobs)+needed)//needed
             operation_key = "CONCAT('target:',j.job_id,':',j.request_hash)" if getattr(self.control, 'backend', None) == 'mariadb' else "'target:'||j.job_id||':'||j.request_hash"
             unknown=f"j.protocol_state='cancelled' AND j.callback_token_hash IS NOT NULL AND j.completion_hash IS NULL AND NOT EXISTS(SELECT 1 FROM benchmark_operation_receipts r WHERE r.workspace_id=j.workspace_id AND r.job_id=j.job_id AND r.operation_kind='cleanup-confirmed' AND r.operation_key={operation_key})"
             active=con.execute("SELECT COUNT(*) FROM benchmark_jobs j WHERE j.workspace_id=? AND j.experiment_id=? AND j.kind='execute' AND (j.protocol_state IN ('preparing','dispatching','dispatch_unknown','running_agent','collecting','uploading','cleaning') OR ("+unknown+'))',(ws,row['experiment_id'])).fetchone()[0]
-            _,plan=self.experiments._plan(con,ws,row['experiment_id'],row['run_id']);limits=plan['config']['scheduler_limits']
-            count_sql="SELECT COUNT(*) FROM benchmark_jobs j WHERE j.workspace_id=? AND ((j.kind='execute' AND j.protocol_state IN ('preparing','dispatching','dispatch_unknown','running_agent','collecting','uploading','cleaning','submitted')) OR ("+unknown+'))'
+            count_sql="SELECT COUNT(*) FROM benchmark_jobs j WHERE j.workspace_id=? AND ((j.kind='execute' AND j.protocol_state IN ('preparing','dispatching','dispatch_unknown','running_agent','collecting','uploading','cleaning','submitted')) OR ("+unknown+")) AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.workspace_id=j.workspace_id AND a.work_item_id=j.work_item_id AND a.worker_id='harbor-job-unreserved-member' AND a.status='running')"
             occupied=con.execute(count_sql,(ws,)).fetchone()[0];user_occupied=con.execute(count_sql+' AND j.actor_principal_id=?',(ws,scope.principal_id)).fetchone()[0]
-            if active>=concurrency or occupied>=limits['maxPendingEvaluations'] or user_occupied>=limits['maxPendingEvaluationsPerUser']:return None
+            if active+needed>concurrency or occupied+needed>limits['maxPendingEvaluations'] or user_occupied+needed>limits['maxPendingEvaluationsPerUser']:return None
+            for index,member in enumerate(group_jobs,1):
+                member_worker='harbor-job-reserved-member' if index<needed else 'harbor-job-unreserved-member'
+                if not self._claim_tx(con,member,{'worker_id':member_worker},scope,group_member=True,job_waves=job_waves):
+                    raise Conflict('Harbor Job Case selection changed while claiming the Job')
         timeout=binding['run_config'].get('timeoutSeconds',180) if row['kind']=='execute' else binding['adapter']['evaluation'].get('defaultTimeoutSeconds',180)
         if type(timeout) is not int or not 1<=timeout<=86400:raise ValueError('Benchmark hard timeout must be 1..86400 seconds')
         preparation=cleanup=0
@@ -456,7 +531,7 @@ class BenchmarkStore:
             values=profile.get('timeouts') if isinstance(profile,dict) else None
             if not isinstance(values,dict) or type(values.get('prepareSeconds')) is not int or not 1<=values['prepareSeconds']<=86400 or type(values.get('cleanupSeconds')) is not int or not 1<=values['cleanupSeconds']<=3600:raise ValueError('Bounded frozen execution environment timeouts required')
             preparation=values['prepareSeconds'];cleanup=values['cleanupSeconds']
-        now=self.control.clock();until=now+(preparation+timeout+cleanup+300)*1000;attempt=str(uuid.uuid4());fence=revision(item['etag']+1);number=con.execute('SELECT COALESCE(MAX(attempt_no),0)+1 FROM work_attempts WHERE workspace_id=? AND work_item_id=?',(ws,item['work_item_id'])).fetchone()[0]
+        now=self.control.clock();until=now+(preparation+min(2147483,timeout*job_waves)+cleanup+300)*1000;attempt=str(uuid.uuid4());fence=revision(item['etag']+1);number=con.execute('SELECT COALESCE(MAX(attempt_no),0)+1 FROM work_attempts WHERE workspace_id=? AND work_item_id=?',(ws,item['work_item_id'])).fetchone()[0]
         con.execute("UPDATE work_items SET status='running',etag=?,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?",(fence,now,ws,item['work_item_id']));con.execute("INSERT INTO work_attempts(workspace_id,attempt_id,work_item_id,attempt_no,fence,worker_id,status,lease_until_ms,started_at_ms) VALUES(?,?,?,?,?,?,'running',?,?)",(ws,attempt,item['work_item_id'],number,fence,worker,until,now))
         self._close_intent(con,row,'benchmark.evaluation.raw.accepted.v1')
         head=self._head_scope(con,scope,ws,row['experiment_id']);case=self.experiments._case(con,ws,row['experiment_id'],row['case_id']);digest,ref=self._put({'phase':'benchmark:'+row['kind'],'checkpoint':{'job_id':row['job_id']}})
@@ -468,6 +543,42 @@ class BenchmarkStore:
     def _handle(row,attempt):return {'job_id':row['job_id'],'experiment_id':row['experiment_id'],'case_id':row['case_id'],'run_id':row['run_id'],'work_item_id':row['work_item_id'],'attempt_id':attempt['attempt_id'],'fence':str(attempt['fence']),'lease_owner':attempt['worker_id'],'lease_until_ms':attempt['lease_until_ms']}
     @staticmethod
     def _job_dto(row):return {key:row[key] for key in ('job_id','experiment_id','case_id','run_id','kind','parent_job_id','adapter_key','evaluator_key','attempt_no','retry_of_job_id','protocol_state','revision','created_at_ms','updated_at_ms')}
+
+    def _seal_harbor_job_members(self,con,leader,binding,group,agent,concurrency):
+        ws=leader['workspace_id']
+        frozen=binding['run_config']
+        source=binding['dataset_source']
+        mirrors={'hub':source['hub']} if isinstance(source.get('hub'),str) else (
+            {'benchmarkKey':source['benchmarkKey']} if isinstance(source.get('benchmarkKey'),str) else {})
+        if (group.get('source')!='snapshot' or any(group.get(key)!=mirrors.get(key) for key in ('hub','benchmarkKey'))
+                or group.get('executionConcurrency')!=concurrency
+                or group.get('agentTimeoutOverrideSeconds')!=frozen.get('harborAgentTimeoutOverrideSeconds')):
+            raise Conflict('Harbor Job parameters differ from the frozen selection')
+        planned={case['id']:case['dataset_case']['publicPayload'] for case in binding['cases']}
+        members={row['job_id']:dict(row) for row in con.execute(
+            "SELECT * FROM benchmark_jobs WHERE workspace_id=? AND run_id=? AND kind='execute'",
+            (ws,leader['run_id']))}
+        selection=group.get('cases')
+        if not isinstance(selection,list) or len(selection)!=len(members) or {item.get('runId') for item in selection}!=members.keys():
+            raise Conflict('Harbor Job dispatch Cases differ from the frozen run plan')
+        for item in selection:
+            member=members[item['runId']]
+            case=planned[member['case_id']]
+            if (item.get('taskId')!=case.get('taskId') or item.get('datasetVersion')!=case.get('datasetVersion')
+                    or item.get('datasetVersion')!=source.get('datasetVersion')):
+                raise Conflict('Harbor Job Task differs from the frozen Case')
+            _hex(item.get('publicHash'))
+            if member['job_id']==leader['job_id']:
+                continue
+            request={'runId':member['job_id'],'harbor_job_leader':leader['job_id'],
+                     'harbor_case':item|mirrors|{'agent':agent['agent'],'model':agent['model']},
+                     'task':{'agentConfig':agent}}
+            digest,ref=self._put(request)
+            if member['request_hash'] is None:
+                self._job_bump(con,member,request_hash=digest,request_ref=ref)
+            elif member['request_hash']!=digest:
+                raise Conflict('Harbor Job Case request changed')
+
     def _active(self,con,row,body,scope,terminal=False):
         from .legacy_history import assert_control_live
         assert_control_live(con,row['workspace_id'],'benchmarkJob',row['job_id']);assert_control_live(con,row['workspace_id'],'experiment',row['experiment_id'])
@@ -480,11 +591,29 @@ class BenchmarkStore:
         slot=con.execute('SELECT work_item_id,run_id FROM experiment_result_slots WHERE workspace_id=? AND case_id=? AND evaluator_id=?',(row['workspace_id'],row['case_id'],'__execution__' if row['kind']=='execute' else 'benchmark:'+row['evaluator_key'])).fetchone()
         if not slot or slot['work_item_id']!=row['work_item_id'] or slot['run_id']!=row['run_id']:raise Conflict('Benchmark result slot has been superseded')
         return dict(attempt)
+    @staticmethod
+    def _harbor_job_case(row,request):
+        group=request.get('task',{}).get('workspace',{}).get('harborJob')
+        if not group:return request.get('harbor_case')
+        case=next((value for value in group['cases'] if value['runId']==row['job_id']),None)
+        if case is None:raise Conflict('Harbor Job leader Case is missing from the frozen plan')
+        agent=request['task']['agentConfig']
+        mirrors={key:group[key] for key in ('hub','benchmarkKey') if key in group}
+        return case|mirrors|{'agent':agent['agent'],'model':agent['model']}
+
     def _work(self,con,row,attempt):
         _,binding=self._binding(con,row['workspace_id'],row['experiment_id']);case=next((value for value in binding['cases'] if value['id']==row['case_id']),None)
         if case is None:raise BenchmarkUnavailable('Frozen Benchmark Case unavailable')
         _,plan=self.experiments._plan(con,row['workspace_id'],row['experiment_id'],row['run_id'])
-        return {'handle':self._handle(row,attempt),'job':self._job_dto(row),'actor_username':self.experiments._owner(con,row['actor_principal_id']),'binding':{key:value for key,value in binding.items() if key!='cases'},'case':case,'runplan':plan,'request':self._load(row['request_hash'],row['request_ref']) if row['request_hash'] else None}
+        work={'handle':self._handle(row,attempt),'job':self._job_dto(row),'actor_username':self.experiments._owner(con,row['actor_principal_id']),'binding':{key:value for key,value in binding.items() if key!='cases'},'case':case,'runplan':plan,'request':self._load(row['request_hash'],row['request_ref']) if row['request_hash'] else None}
+        if row['kind']=='execute' and work['request']:
+            case_request=self._harbor_job_case(row,work['request'])
+            if case_request:work['harbor_case']=case_request
+        if row['kind']=='execute' and plan['config'].get('harbor_job_leader')==row['job_id']:
+            cases={value['id']:value['dataset_case'] for value in binding['cases']}
+            work['harbor_group']=[{'runId':value['job_id'],'caseId':value['case_id'],'rawCase':cases[value['case_id']]['rawCase']}
+                                  for value in con.execute("SELECT j.job_id,j.case_id FROM benchmark_jobs j JOIN experiment_cases c ON c.workspace_id=j.workspace_id AND c.case_id=j.case_id WHERE j.workspace_id=? AND j.run_id=? AND j.kind='execute' ORDER BY c.ordinal,j.job_id",(row['workspace_id'],row['run_id']))]
+        return work
     def _close_intent(self,con,row,kind):
         if kind not in {'benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1','benchmark.evaluation.raw.accepted.v1','benchmark.continuation.requested.v1','benchmark.failure.classification.requested.v1'}:raise ValueError('Unknown Benchmark recovery intent')
         con.execute("UPDATE outbox_events SET state='sent',lease_owner=NULL,lease_until_ms=NULL,updated_at_ms=? WHERE workspace_id=? AND aggregate_id=? AND event_type=? AND state<>'sent'",(self.control.clock(),row['workspace_id'],row['job_id'],kind))
@@ -523,7 +652,9 @@ class BenchmarkStore:
         if row is None:raise Unauthorized('Benchmark callback unavailable')
         row=dict(row)
         if not row['callback_token_hash'] or not hmac.compare_digest(hashlib.sha256(capability.encode()).hexdigest(),row['callback_token_hash']) or not hmac.compare_digest(self._capability(row),capability) or row['callback_expires_ms']<=self.control.clock():raise Unauthorized('Benchmark callback is expired or superseded')
-        if body.get('job_id')!=identity:raise Forbidden('Benchmark callback belongs to another job')
+        group_identity=body.get('harbor_job_id')
+        if (group_identity if group_identity is not None else body.get('job_id'))!=identity:
+            raise Forbidden('Benchmark callback belongs to another job')
         scope=self.iam._scope_registered_credential(con,row['origin_credential_id'],row['origin_credential_kind']);self.iam._workspace(scope,ws,'write');self.iam._workspace(scope,ws,'execute');row=self._job_scope(con,scope,ws,identity,'execute')
         if row['kind']=='execute':
             request=self._load(row['request_hash'],row['request_ref'])
@@ -532,10 +663,29 @@ class BenchmarkStore:
         attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND attempt_id=?',(ws,row['callback_attempt_id'])).fetchone()
         if attempt is None:raise Conflict('Benchmark callback attempt is unavailable')
         handle['lease_owner']=attempt['worker_id'];self._active(con,row,handle,scope,terminal=row['protocol_state'] in TERMINAL or row['completion_hash'] is not None)
+        if group_identity is not None:
+            group=request.get('task',{}).get('workspace',{}).get('harborJob') if row['kind']=='execute' else None
+            target=body.get('job_id')
+            if not group or not any(member['runId']==target for member in group['cases']):
+                raise Forbidden('Case is outside the frozen Harbor Job selection')
+            if target!=identity:
+                request_run=row['run_id']
+                row=self._job_scope(con,scope,ws,target,'execute')
+                member_request=self._load(row['request_hash'],row['request_ref'])
+                if row['run_id'] != request_run or member_request.get('harbor_job_leader')!=identity:
+                    raise Forbidden('Case is outside the Harbor Job')
+                current=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,row['work_item_id'])).fetchone()
+                if current is None:raise Conflict('Harbor Case attempt is unavailable')
+                attempt=self._active(con,row,self._handle(row,current),scope,terminal=row['completion_hash'] is not None)
         return row,scope,dict(attempt)
 
     def _artifact_contract(self,request,row,name,media_type):
         if row['kind']=='execute':
+            harbor_job=request.get('task',{}).get('workspace',{}).get('harborJob')
+            if harbor_job or request.get('harbor_case'):
+                if name!='harbor-trial.json' or media_type!='application/json':raise Conflict('Harbor Job requires a Trial result')
+                maximum=32*1024*1024
+                return {'name':name,'mediaType':media_type,'maxBytes':maximum},maximum
             contract=next((value for value in request.get('task',{}).get('submission',{}).get('requiredArtifacts',[]) if value.get('name')==name),None)
             if not contract or contract.get('mediaType')!=media_type:raise Conflict('Artifact does not match frozen submission contract')
             maximum=contract.get('maxBytes')
@@ -584,6 +734,29 @@ class BenchmarkStore:
         if len(raw)!=artifact['size_bytes'] or hashlib.sha256(raw).hexdigest()!=artifact['content_hash']:raise BenchmarkUnavailable('Artifact bytes differ from receipt')
         return self._artifact_dto(artifact)|{'kind':artifact['kind'],'media_type':artifact['media_type'],'name':artifact['name'],'bytes_base64':packet['bytes_base64']}
 
+    def _execution_trace_id(self,row,progress=None):
+        if row['completion_hash']:
+            completion=self._load(row['completion_hash'],row['completion_ref'])
+            trace=completion.get('runFacts',{}).get('traceId')
+            if trace:return trace
+        if progress is None:
+            progress=self._load(row['progress_hash'],row['progress_ref']) if row['progress_hash'] else {}
+        return (progress.get('progress') or {}).get('traceId')
+
+    def _check_execution_trace(self,con,row,trace,previous):
+        identifier(trace)
+        if previous:
+            if previous!=trace:raise Conflict('Execution Trace identity changed')
+            return
+        others=con.execute(
+            """SELECT progress_hash,progress_ref,completion_hash,completion_ref FROM benchmark_jobs
+               WHERE workspace_id=? AND case_id=? AND kind='execute' AND job_id<>?
+                 AND (progress_hash IS NOT NULL OR completion_hash IS NOT NULL) LIMIT 10001""",
+            (row['workspace_id'],row['case_id'],row['job_id'])).fetchall()
+        if len(others)>10000:raise BenchmarkTooLarge('Trace ownership history exceeds budget')
+        if any(self._execution_trace_id(other)==trace for other in others):
+            raise Conflict('Execution Trace identity was already used by another execution')
+
     def _execution_complete_tx(self,con,row,scope,attempt,body):
         completion=body.get('completion')
         if row['kind']!='execute' or not isinstance(completion,dict) or completion.get('kind')!='execution' or completion.get('status') not in {'succeeded','failed'} or not isinstance(completion.get('artifacts'),list) or not isinstance(completion.get('runFacts'),dict) or not isinstance(completion.get('cleanup'),dict):raise ValueError('Complete Benchmark execution terminal required')
@@ -598,30 +771,72 @@ class BenchmarkStore:
             if not actual or actual['name']!=member.get('name') or actual['content_hash']!=_hex(member.get('sha256')):raise Conflict('Execution completion artifact differs')
             names.append(actual['name'])
         if len(names)!=len(set(names)):raise Conflict('Execution completion repeats an artifact')
-        if completion['status']=='succeeded' and any(value['name'] not in names for value in request.get('task',{}).get('submission',{}).get('requiredArtifacts',[])):raise Conflict('Execution completion is missing required artifacts')
+        group=request.get('harbor_case') or request.get('task',{}).get('workspace',{}).get('harborJob')
+        if completion['status']=='succeeded':
+            if group:
+                if names!=['harbor-trial.json']:raise Conflict('Harbor Case completion requires its Trial result')
+            elif any(value['name'] not in names for value in request.get('task',{}).get('submission',{}).get('requiredArtifacts',[])):raise Conflict('Execution completion is missing required artifacts')
         if completion['cleanup'].get('status')!='succeeded':raise Conflict('Execution process cleanup is unconfirmed')
-        facts=completion['runFacts'];trace=facts.get('traceId')
-        if trace is not None:identifier(trace)
-        if row['progress_hash']:
-            previous=self._load(row['progress_hash'],row['progress_ref']).get('progress',{}).get('traceId')
-            if previous and trace and previous!=trace:raise Conflict('Execution Trace identity differs from progress')
-        if trace:
-            others=con.execute("SELECT completion_hash,completion_ref FROM benchmark_jobs WHERE workspace_id=? AND case_id=? AND kind='execute' AND job_id<>? AND completion_hash IS NOT NULL LIMIT 10001",(row['workspace_id'],row['case_id'],row['job_id'])).fetchall()
-            if len(others)>10000:raise BenchmarkTooLarge('Trace ownership history exceeds budget')
-            if any(self._load(other['completion_hash'],other['completion_ref']).get('runFacts',{}).get('traceId')==trace for other in others):raise Conflict('Trace identity was already used by another execution')
+        trace=completion['runFacts'].get('traceId')
+        previous=self._execution_trace_id(row)
+        if trace is not None:
+            self._check_execution_trace(con,row,trace,previous)
         self._close_intent(con,row,'benchmark.dispatch.requested.v1')
         state='submitted' if completion['status']=='succeeded' else 'execution_failed';row=self._job_bump(con,row,protocol_state=state,completion_hash=digest,completion_ref=ref);now=self.control.clock();status='done' if state=='submitted' else 'failed'
         con.execute('UPDATE work_attempts SET status=?,finished_at_ms=? WHERE workspace_id=? AND attempt_id=?',(status,now,row['workspace_id'],attempt['attempt_id']));con.execute('UPDATE work_items SET status=?,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']));con.execute('UPDATE experiment_result_slots SET status=?,revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']))
         if state=='execution_failed':
-            self._seal_failure_tx(con,row,'execution')
-            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']));self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
+            failure_source=self._seal_failure_tx(con,row,'execution')
+            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']))
+            if group:
+                self._classify_failure_tx(con,row,scope,failure_source)
+            else:
+                self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
         self._outbox(con,row,'benchmark.execution.completed.v1',{'job_id':row['job_id'],'completion_hash':digest,'completion_ref':ref,'needs_evaluation':state=='submitted'})
         return {'accepted':True,'status':state}
+
+    def _finish_harbor_job(self,con,leader,scope,body):
+        ws=leader['workspace_id']
+        request=self._load(leader['request_hash'],leader['request_ref'])
+        group=request.get('task',{}).get('workspace',{}).get('harborJob')
+        if not group or body.get('harbor_job_id') is not None or body.get('cleanup',{}).get('status')!='succeeded':
+            raise Conflict('Harbor Job cleanup is unconfirmed')
+        op='harbor-job-finished'
+        packet=body|{'operation_key':'harbor-job:'+leader['job_id']}
+        key,digest,old=self._receipt(con,scope,ws,op,packet)
+        if old:return self._load(old['response_hash'],old['response_ref'])
+        error=body.get('error') or {'code':'HARBOR_TRIAL_MISSING','message':'Harbor Job 结束时未收到该 Case 的 Trial 结果'}
+        if not isinstance(error,dict) or not isinstance(error.get('code'),str) or not isinstance(error.get('message'),str):
+            raise ValueError('Invalid Harbor Job outcome')
+        unfinished=0
+        for member in con.execute("SELECT * FROM benchmark_jobs WHERE workspace_id=? AND run_id=? AND kind='execute'",(ws,leader['run_id'])).fetchall():
+            if member['completion_hash'] or member['protocol_state'] in TERMINAL:continue
+            attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,member['work_item_id'])).fetchone()
+            if attempt is None:raise Conflict('Harbor Case attempt is unavailable')
+            self._active(con,dict(member),self._handle(member,attempt),scope)
+            completion={'kind':'execution','status':'failed','artifacts':[],'runFacts':{},
+                        'cleanup':body['cleanup'],'error':{'code':error['code'][:64],'message':error['message'][:512]}}
+            self._execution_complete_tx(con,dict(member),scope,attempt,{'completion':completion})
+            unfinished+=1
+        value={'accepted':True,'unfinishedCases':unfinished}
+        self._write_receipt(con,scope,ws,op,key,digest,value,job_id=leader['job_id'])
+        return value
 
     def callback(self,action,capability,body,*,verified_device_client_id=None):
         body=copy.deepcopy(body);_bounded(body);prepared=None
         if isinstance(capability,str) and capability in _json(body):raise Forbidden('Callback credential cannot be persisted in a payload')
-        ws,_ = self._callback_target(capability)
+        ws,identity = self._callback_target(capability)
+        if action in {'harbor_job_task','harbor_job_tasks'}:
+            if body.get('harbor_job_id') is None:raise Forbidden('A scoped Harbor Job callback is required')
+            if action=='harbor_job_tasks' and body.get('job_id')!=identity:raise Forbidden('Harbor Job download must target the leader')
+            with self.control.read_transaction() as con:
+                row,_,_=self._verify_capability(con,capability,body,verified_device_client_id)
+                if row['completion_hash'] or row['protocol_state'] in TERMINAL:raise Conflict('Harbor Case has already ended')
+                request=self._load(row['request_hash'],row['request_ref'])
+                if action=='harbor_job_task':return self._harbor_job_case(row,request)
+                group=request['task']['workspace']['harborJob']
+                agent=request['task']['agentConfig']
+                mirrors={key:group[key] for key in ('hub','benchmarkKey') if key in group}
+                return [case|mirrors|{'agent':agent['agent'],'model':agent['model']} for case in group['cases']]
         if action=='artifact_put':
             with self.control.read_transaction() as con:
                 row,_,_=self._verify_capability(con,capability,body,verified_device_client_id)
@@ -629,6 +844,11 @@ class BenchmarkStore:
             prepared=self._prepare_artifact(row,request,body,capability)
         with self.control.transaction(('benchmark', ws), shared=(('evaluation', ws), ('platform', ws), ('trace', ws))) as con:
             row,scope,attempt=self._verify_capability(con,capability,body,verified_device_client_id)
+            if action=='harbor_job_finish':
+                return self._finish_harbor_job(con,row,scope,body)
+            if action=='execution_complete' and 'harbor_job_id' not in body:
+                request=self._load(row['request_hash'],row['request_ref'])
+                if request.get('task',{}).get('workspace',{}).get('harborJob'):raise Conflict('Harbor completion must identify a Case or finish the Job')
             if action in {'progress','artifact_put'}:self._close_intent(con,row,'benchmark.dispatch.requested.v1')
             if action=='artifact_read':return self._artifact_read_tx(con,row,body)
             if action in {'load_work','load_next_work','load_normalization_work'}:self._trusted(None,row['workspace_id'],body)
@@ -695,14 +915,58 @@ class BenchmarkStore:
                 timestamp=datetime.datetime.fromisoformat(progress.get('occurredAt','').replace('Z','+00:00')).timestamp()
                 if not math.isfinite(timestamp):raise ValueError()
             except (ValueError,TypeError):raise ValueError('Valid Benchmark progress time required') from None
-            if row['protocol_state'] in TERMINAL or row['completion_hash'] is not None:raise Conflict('Benchmark job no longer accepts progress')
-            old=self._load(row['progress_hash'],row['progress_ref']) if row['progress_hash'] else None
-            if old and (allowed.index(progress['stage'])<allowed.index(old['stage']) or progress['stage']==old['stage'] and progress['occurredAt']<old['occurredAt']):return {'accepted':True,'desiredState':'continue'}
-            trace=(progress.get('progress') or {}).get('traceId')
-            if trace is not None:identifier(trace)
-            previous=(old or {}).get('progress',{}).get('traceId')
-            if previous and trace and previous!=trace:raise Conflict('Execution Trace identity changed')
+            old=self._load(row['progress_hash'],row['progress_ref']) if row['progress_hash'] else {}
+            terminal=row['protocol_state'] in TERMINAL or row['completion_hash'] is not None
+            live=progress.get('progress') or {}
+            trial_started=live.get('harborTrialStartedAt')
+            if trial_started is not None:
+                if body.get('harbor_job_id') is None or progress['stage']!='agent_running' or not isinstance(trial_started,str):
+                    raise ValueError('Harbor Trial start requires scoped execution progress')
+                try:
+                    trial_time=datetime.datetime.fromisoformat(trial_started.replace('Z','+00:00'))
+                    if trial_time.utcoffset() is None:raise ValueError()
+                except ValueError:raise ValueError('Valid Harbor Trial start time required') from None
+            trace=live.get('traceId')
+            trace_status=live.get('harborTraceStatus')
+            if trace_status is not None and not isinstance(trace_status,str):raise ValueError('Invalid Harbor Trace status')
+            trace_outcome=trace_status in TRACE_UPLOAD_TERMINAL
+            is_execution=row['kind']=='execute'
+            if trace_status=='accepted' and not trace:raise ValueError('Accepted Harbor Trace requires a Trace ID')
+            if terminal and (not is_execution or row['protocol_state']=='cancelled' or not row['completion_hash'] or not (trace or trace_outcome)):
+                raise Conflict('Benchmark job no longer accepts progress')
+            previous=self._execution_trace_id(row,old) if is_execution else (old.get('progress') or {}).get('traceId')
+            if trace is not None:
+                if is_execution:self._check_execution_trace(con,row,trace,previous)
+                else:
+                    identifier(trace)
+                    if previous and trace!=previous:raise Conflict('Evaluation Trace identity changed')
+            stale=old.get('stage') in allowed and (
+                allowed.index(progress['stage'])<allowed.index(old['stage'])
+                or progress['stage']==old['stage'] and progress['occurredAt']<old['occurredAt'])
+            updates={}
+            old_facts=old.get('progress') or {}
+            if trial_started is not None:
+                if old_facts.get('harborTrialStartedAt'):return {'accepted':True,'desiredState':'continue'}
+                if not terminal:updates['harborTrialStartedAt']=trial_started
+            if is_execution:
+                if trace and not previous:updates['traceId']=trace
+                if trace_outcome and old_facts.get('harborTraceStatus')!='accepted':
+                    updates['harborTraceStatus']=trace_status
+            if terminal or stale:
+                if updates and any(old_facts.get(key)!=value for key,value in updates.items()):
+                    digest,ref=self._put(old|{'progress':old_facts|updates})
+                    self._job_bump(con,row,progress_hash=digest,progress_ref=ref)
+                    if terminal:
+                        now=self.control.clock()
+                        con.execute(
+                            "UPDATE outbox_events SET next_attempt_at_ms=? WHERE workspace_id=? AND event_type='benchmark.continuation.requested.v1' AND state='pending' AND next_attempt_at_ms>? AND aggregate_id IN (SELECT job_id FROM benchmark_jobs WHERE workspace_id=? AND (job_id=? OR parent_job_id=?))",
+                            (now,row['workspace_id'],now,row['workspace_id'],row['job_id'],row['job_id']))
+                return {'accepted':True,'desiredState':'continue'}
+            if is_execution and old_facts.get('harborTraceStatus') in TRACE_UPLOAD_TERMINAL:
+                progress['progress']=live|{'harborTraceStatus':old_facts['harborTraceStatus']}|updates
             if previous:progress['progress']={**progress.get('progress',{}),'traceId':previous}
+            sticky={key:old_facts[key] for key in ('reportsHarborTrialStarts','harborTrialStartedAt') if key in old_facts}
+            if sticky:progress['progress']={**progress.get('progress',{}),**sticky}
             digest,ref=self._put(progress);state=progress['stage'] if row['kind']=='execute' and progress['stage'] in {'collecting','uploading','cleaning'} else 'running_agent' if row['kind']=='execute' else 'running_evaluator'
             self._job_bump(con,row,progress_hash=digest,progress_ref=ref,protocol_state=state);return {'accepted':True,'desiredState':'continue'}
 
@@ -818,6 +1082,14 @@ class BenchmarkStore:
 
     def _cleanup_complete(self,con,row):
         if row['protocol_state']=='cancelled' and row['callback_token_hash'] is None:return True
+        if row['kind']=='execute' and row['request_hash']:
+            request=self._load(row['request_hash'],row['request_ref'])
+            if request.get('task',{}).get('workspace',{}).get('harborJob'):
+                finished=con.execute("SELECT 1 FROM benchmark_operation_receipts WHERE workspace_id=? AND job_id=? AND operation_kind='harbor-job-finished'",(row['workspace_id'],row['job_id'])).fetchone()
+                if finished:return True
+                if row['completion_hash']:
+                    from .benchmark_cancellation import confirmed
+                    return confirmed(self,con,row)
         if row['completion_hash']:
             completion=self._load(row['completion_hash'],row['completion_ref']);cleanup=completion.get('cleanup',{})
             if (cleanup.get('controller') or cleanup).get('status')=='succeeded':return True
@@ -968,9 +1240,46 @@ class BenchmarkStore:
         origin=self.iam._scope_registered_credential(con,row['origin_credential_id'],row['origin_credential_kind']);self.iam._workspace(origin,ws,'write');self.iam._workspace(origin,ws,'execute');self._job_scope(con,origin,ws,identity,'execute')
         attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND attempt_id=?',(ws,row['callback_attempt_id'])).fetchone()
         if attempt is None and self._binding(con,ws,row['experiment_id'])[1]['run_config'].get('submissionSource')=='imported':attempt=con.execute("SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? AND worker_id='benchmark-submission-importer' ORDER BY attempt_no DESC LIMIT 1",(ws,row['work_item_id'])).fetchone()
+        if attempt is None and row['kind']=='execute' and row['request_hash']:
+            request=self._load(row['request_hash'],row['request_ref'])
+            if request.get('harbor_job_leader'):
+                attempt=con.execute("SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1",(ws,row['work_item_id'])).fetchone()
         if attempt is None and row['kind']=='execute' and row['request_hash'] is None and row['protocol_state']=='preparing':attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,row['work_item_id'])).fetchone()
         if attempt is None and row['protocol_state']=='blocked' and row['request_hash'] is None:attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,row['work_item_id'])).fetchone()
         return row,origin,dict(attempt) if attempt else None
+
+    def _jiuwen_trace(self,con,job,facts):
+        if job['adapter_key']!='harbor' or facts.get('traceId') or facts.get('agent') not in ('jiuwenswarm','jiuwenswarm-enterprise'):
+            return facts.get('traceId')
+        session=facts.get('jiuwenSessionId')
+        request=facts.get('jiuwenRequestId')
+        if not isinstance(session,str) or (facts['agent']=='jiuwenswarm-enterprise' and not isinstance(request,str)):return None
+        prefix='collector-logs:'+_hash(job['actor_principal_id'])+':'
+        rows=con.execute(
+            "SELECT payload_json FROM outbox_events WHERE workspace_id=? AND event_type='collector.logs.packet.v1' AND substr(aggregate_id,1,?)=? AND created_at_ms>=? ORDER BY created_at_ms,event_id LIMIT 4097",
+            (job['workspace_id'],len(prefix),prefix,job['created_at_ms']),
+        ).fetchall()
+        if len(rows)>4096:return None
+        matches=set()
+        for row in rows:
+            data=json.loads(row['payload_json'])
+            if data.get('channel')!='jiuwen' or data.get('owner')!=job['actor_principal_id']:continue
+            if session in data.get('multi_sessions',[]):return None
+            for ref in data.get('jiuwen_refs',[]):
+                if ref.get('session')==session and (request is None or ref.get('request')==request):matches.add(ref.get('trace'))
+        if len(matches)!=1:return None
+        trace=next(iter(matches))
+        if not isinstance(trace,str) or not re.fullmatch('jiuwen-[a-f0-9]{32}',trace):return None
+        return trace
+
+    @staticmethod
+    def _execution_facts(completion,progress):
+        facts=dict(completion.get('runFacts',{}))
+        live=progress.get('progress') or {}
+        if not facts.get('traceId') and live.get('traceId'):facts['traceId']=live['traceId']
+        if live.get('harborTraceStatus') in TRACE_UPLOAD_TERMINAL or ('harborTraceStatus' not in facts and live.get('harborTraceStatus')):
+            facts['harborTraceStatus']=live['harborTraceStatus']
+        return facts
 
     def _continuation_parent(self,con,scope,ws,row):
         if row['protocol_state'] not in TERMINAL:raise Conflict('Benchmark primary result is not terminal')
@@ -984,33 +1293,54 @@ class BenchmarkStore:
             parent=row;packet=self._load(receipt['content_hash'],receipt['artifact_ref']);failure_job,_=self._failure_source(con,scope,ws,packet.get('benchmark_failure_job_id'),packet.get('benchmark_failure_source_hash'))
             if failure_job['job_id']!=row['job_id'] and failure_job['parent_job_id']!=row['job_id']:raise Conflict('Benchmark continuation failure provenance differs')
         if parent['kind']!='execute' or parent['experiment_id']!=row['experiment_id'] or parent['case_id']!=row['case_id'] or parent['run_id']!=row['run_id']:raise Conflict('Benchmark continuation execution source differs')
-        completion=self._load(parent['completion_hash'],parent['completion_ref']) if parent['completion_hash'] else {};trace=completion.get('runFacts',{}).get('traceId')
-        return parent,identifier(trace) if trace else None,receipt['result_id']
+        completion=self._load(parent['completion_hash'],parent['completion_ref']) if parent['completion_hash'] else {}
+        progress=self._load(parent['progress_hash'],parent['progress_ref']) if parent['progress_hash'] else {}
+        facts=self._execution_facts(completion,progress)
+        trace=self._jiuwen_trace(con,parent,facts)
+        return parent,identifier(trace) if trace else None,receipt['result_id'],facts
 
     def _prepare_continuation(self,token,ws,body):
+        from .collector_sources import CollectorSourcePending
+        from .compatibility import TraceNotFound
+        from .trace_evidence import EvidenceUnavailable
         with self.control.read_transaction() as con:
-            current=self._scope(con,token,ws,'execute');row,origin,_=self._intent_job(con,current,ws,body.get('job_id'));parent,trace,machine=self._continuation_parent(con,origin,ws,row)
+            current=self._scope(con,token,ws,'execute');row,origin,_=self._intent_job(con,current,ws,body.get('job_id'));parent,trace,machine,facts=self._continuation_parent(con,origin,ws,row)
+            attempt=con.execute("SELECT finished_at_ms FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1",(ws,parent['work_item_id'])).fetchone()
+        finished=attempt['finished_at_ms'] if attempt else None
+        status=facts.get('harborTraceStatus')
+        awaiting=bool(trace or status in ('queued','accepted','awaiting_jiuwen') or (not status and facts.get('jiuwenSessionId')))
+        deadline=finished+SUPPLEMENTAL_TRACE_WAIT_MS if finished is not None and awaiting else None
         evidence=None
         if trace:
             if self.experiments.evidence is None:raise BenchmarkUnavailable('Benchmark supplemental TraceEvidence unavailable')
-            evidence=self.experiments.evidence.read(token,ws,trace_ref=trace)
-        return {'job_id':row['job_id'],'parent_job_id':parent['job_id'],'completion_hash':parent['completion_hash'],'machine_result_id':machine,'trace_id':trace,'evidence':evidence}
+            try:evidence=self.experiments.evidence.read(token,ws,trace_ref=trace)
+            except (TraceNotFound,EvidenceUnavailable,CollectorSourcePending):
+                if deadline is None:raise
+        if not evidence and deadline is not None and self.control.clock()<deadline:
+            raise BenchmarkTracePending('Benchmark Case Trace is awaiting upload or indexing')
+        missing_reason='EXECUTION_TRACE_TIMEOUT' if deadline is not None else 'EXECUTION_TRACE_ABSENT'
+        return {'job_id':row['job_id'],'parent_job_id':parent['job_id'],'completion_hash':parent['completion_hash'],
+                'machine_result_id':machine,'trace_id':trace,'evidence':evidence,'missing_reason':missing_reason}
 
     def _continuation_tx(self,con,token,ws,row,scope,prepared):
-        parent,trace,machine=self._continuation_parent(con,scope,ws,row)
+        parent,trace,machine,_=self._continuation_parent(con,scope,ws,row)
         if any(prepared.get(key)!=value for key,value in {'job_id':row['job_id'],'parent_job_id':parent['job_id'],'completion_hash':parent['completion_hash'],'machine_result_id':machine,'trace_id':trace}.items()):raise Conflict('Benchmark continuation source changed while freezing Trace')
         evidence=prepared['evidence']
-        if trace:
-            if evidence is None:raise Conflict('Benchmark continuation Trace evidence missing')
+        missing_reason=prepared['missing_reason']
+        if evidence is not None:
+            if not trace:raise Conflict('Missing Benchmark Trace cannot have synthetic evidence')
             self.experiments._verify_evidence(con,token,ws,evidence);self.experiments._indexed_trace(con,ws,evidence)
             if evidence['manifest']['trace_id']!=trace:raise Conflict('Benchmark continuation Trace alias differs')
-        elif evidence is not None:raise Conflict('Missing Benchmark Trace cannot have synthetic evidence')
+        elif trace and missing_reason!='EXECUTION_TRACE_TIMEOUT':
+            raise Conflict('Benchmark continuation Trace evidence missing')
         head=self._head_scope(con,scope,ws,row['experiment_id'],'write');_,plan=self.experiments._plan(con,ws,row['experiment_id'],row['run_id']);selected=json.loads(plan['experiment_config'].get('evaluatorIdsJson') or '[]');supplemental=[key for key in selected if not key.startswith('benchmark:')]
         if not supplemental:return {'accepted':True,'run_id':None,'supplemental':False}
         case=next((copy.deepcopy(case) for case in plan['cases'] if case['id']==row['case_id']),None)
         if case is None or any(key not in plan['frozen_evaluators'] for key in supplemental):raise Conflict('Benchmark continuation frozen membership differs')
         if evidence:case.update(taskId=evidence['execution']['taskId'],executionId=evidence['execution']['id'],actualOutput=evidence['execution'].get('finalResult') or '',traceGenerationError=None)
-        else:case.update(taskId=None,executionId=None,traceGenerationError='执行完成未返回Trace ID，未运行补充评测模型')
+        else:
+            error='等待作答 Trace 入库超时，未运行补充评测模型' if missing_reason=='EXECUTION_TRACE_TIMEOUT' else '执行完成未返回Trace ID，未运行补充评测模型'
+            case.update(taskId=None,executionId=None,traceGenerationError=error)
         snapshot={'experiment':copy.deepcopy(plan['experiment_config'])|{'cases':[case]},'revision':str(head['revision'])}
         child={'experiment_id':row['experiment_id'],'case_ids':[row['case_id']],'evaluator_ids':supplemental,'config':copy.deepcopy(plan['config'])|{'benchmark_continuation_parent_job_id':row['job_id'],'benchmark_continuation_parent_run_id':row['run_id']},'releases':copy.deepcopy(plan['releases'])|{'benchmark:origin:'+row['job_id']:plan['releases']['benchmark']},'frozen_evaluators':copy.deepcopy(plan['frozen_evaluators'])}
         value=self.experiments._start(con,token,ws,child,scope,(snapshot,{row['case_id']:evidence} if evidence else {}),trusted_parent=True)
@@ -1018,10 +1348,40 @@ class BenchmarkStore:
             for _ in supplemental:
                 handle=self.experiments._claim(con,token,ws,{'experiment_id':row['experiment_id'],'run_id':value['run_id'],'case_id':row['case_id'],'worker_id':'benchmark-source-classifier','lease_ms':300000},scope)
                 if not handle:raise Conflict('Benchmark missing-Trace work could not be claimed')
-                marker={'job_id':row['job_id'],'execution_job_id':parent['job_id'],'completion_hash':parent['completion_hash'],'primary_result_id':machine,'reason':'EXECUTION_TRACE_ABSENT'}
+                marker={'job_id':row['job_id'],'execution_job_id':parent['job_id'],'completion_hash':parent['completion_hash'],'primary_result_id':machine,'reason':missing_reason}
                 handle=self.experiments._checkpoint(con,token,ws,handle|{'expected_revision':handle['checkpoint_revision'],'checkpoint':{'source_classification':marker}},scope)
-                self.experiments._complete(con,token,ws,handle|{'operation_key':'benchmark-missing-trace:'+row['job_id']+':'+handle['evaluator_id'],'error':'执行完成未返回Trace ID，未运行补充评测模型','result':{'score':None,'summary':'执行完成未返回Trace ID，未运行补充评测模型','evidence':{'origin':'benchmark-source-classifier','evaluatorModelExecuted':False,'source':marker}}},scope,failed=True)
+                self.experiments._complete(con,token,ws,handle|{'operation_key':'benchmark-missing-trace:'+row['job_id']+':'+handle['evaluator_id'],'error':error,'result':{'score':None,'summary':error,'evidence':{'origin':'benchmark-source-classifier','evaluatorModelExecuted':False,'source':marker}}},scope,failed=True)
         return {'accepted':True,'run_id':value['run_id'],'supplemental':True,'missing_trace':evidence is None}
+
+    def _retire_external_jobs(self,con,scope,ws,limit):
+        rows=con.execute(
+            """SELECT j.* FROM benchmark_jobs j
+               WHERE j.workspace_id=? AND j.actor_principal_id=? AND j.adapter_key IN (?,?)
+                 AND ((j.kind='evaluate' AND j.completion_hash IS NULL
+                       AND j.protocol_state IN ('queued','preparing','dispatching','dispatch_unknown','running_evaluator'))
+                      OR (j.kind='execute' AND (j.protocol_state IN ('pending','preparing','dispatching','dispatch_unknown','running_agent','collecting','uploading','cleaning')
+                           OR (j.protocol_state='submitted' AND NOT EXISTS (
+                               SELECT 1 FROM benchmark_jobs e WHERE e.workspace_id=j.workspace_id AND e.parent_job_id=j.job_id)))))
+               ORDER BY j.created_at_ms,j.job_id LIMIT ?""",(ws,scope.principal_id,*RETIRED_ADAPTERS,limit)).fetchall()
+        if not rows:return
+        now=self.control.clock();affected=set()
+        for raw in rows:
+            row=dict(raw)
+            progress=self._load(row['progress_hash'],row['progress_ref']) if row['progress_hash'] else {}
+            failure_hash,failure_ref=self._put(progress|{'failureCode':'BENCHMARK_EVALUATOR_RETIRED','failureMessage':RETIRED_MESSAGE})
+            state='evaluation_failed' if row['kind']=='evaluate' or row['protocol_state']=='submitted' else 'blocked'
+            self._job_bump(con,row,protocol_state=state,progress_hash=failure_hash,progress_ref=failure_ref)
+            for event in ('benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1'):
+                self._close_intent(con,row,event)
+            con.execute("UPDATE work_attempts SET status='failed',finished_at_ms=? WHERE workspace_id=? AND work_item_id=? AND status='running'",(now,ws,row['work_item_id']))
+            con.execute("UPDATE work_items SET status='failed',updated_at_ms=? WHERE workspace_id=? AND work_item_id=? AND status IN ('queued','running')",(now,ws,row['work_item_id']))
+            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND (work_item_id=? OR work_item_id IS NULL) AND status IN ('pending','running') AND selected_result_id IS NULL",(now,ws,row['case_id'],row['work_item_id']))
+            if row['parent_job_id']:
+                parent=con.execute("SELECT * FROM benchmark_jobs WHERE workspace_id=? AND job_id=? AND protocol_state='submitted'",(ws,row['parent_job_id'])).fetchone()
+                if parent:self._job_bump(con,dict(parent),protocol_state='evaluation_failed')
+            affected.add(row['experiment_id'])
+        for experiment_id in sorted(affected):
+            self.experiments._settle(con,ws,experiment_id)
 
     def _intent_dispatch(self,action,token,ws,body):
         self._trusted(token,ws,body);prepared=None
@@ -1035,6 +1395,7 @@ class BenchmarkStore:
             if action=='claim_intents':
                 worker=identifier(body.get('worker_id'));limit=body.get('limit',10)
                 if type(limit) is not int or not 1<=limit<=100:raise ValueError('Benchmark intent claim limit must be 1..100')
+                self._retire_external_jobs(con,current,ws,limit)
                 events=con.execute("SELECT o.* FROM outbox_events o JOIN benchmark_jobs j ON j.workspace_id=o.workspace_id AND j.job_id=o.aggregate_id WHERE o.workspace_id=? AND j.actor_principal_id=? AND o.event_type IN ('benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1','benchmark.evaluation.raw.accepted.v1','benchmark.continuation.requested.v1','benchmark.failure.classification.requested.v1') AND ((o.state='pending' AND o.next_attempt_at_ms<=?) OR (o.state='dispatching' AND (o.lease_until_ms<=? OR o.lease_owner=?))) ORDER BY o.created_at_ms,o.event_id LIMIT ?",(ws,current.principal_id,now,now,worker,min(1000,limit*10))).fetchall();values=[];size=0
                 for event in events:
                     event=dict(event)
@@ -1042,6 +1403,8 @@ class BenchmarkStore:
                     except (Unauthorized,Forbidden,Conflict,BenchmarkNotFound):
                         con.execute("UPDATE outbox_events SET state='pending',next_attempt_at_ms=?,lease_owner=NULL,lease_until_ms=NULL,updated_at_ms=? WHERE workspace_id=? AND event_id=?",(now+60000,now,ws,event['event_id']));continue
                     kind=event['event_type']
+                    if row['adapter_key'] in RETIRED_ADAPTERS and kind in ('benchmark.execution.prepare.requested.v1','benchmark.dispatch.requested.v1','benchmark.execution.completed.v1'):
+                        continue
                     if kind=='benchmark.execution.prepare.requested.v1':
                         if row['kind']!='execute' or row['request_hash'] is not None or row['protocol_state'] in TERMINAL:self._close_intent(con,row,kind);continue
                         if attempt and attempt['lease_until_ms']<=now:
@@ -1136,19 +1499,50 @@ class BenchmarkStore:
             fingerprint=scope.fingerprint
         self._read_postflight(token,ws,exp,runs,fingerprint);return value
 
+    @staticmethod
+    def _visible_trace_execution(con,ws,trace,principal):
+        if not isinstance(trace,str):return None
+        rows=con.execute(
+            "SELECT e.alias_id AS execution_id,t.alias_id AS task_id FROM trace_legacy_ids t JOIN trace_locators l ON l.workspace_id=t.workspace_id AND l.trace_id=t.trace_id JOIN trace_legacy_ids e ON e.workspace_id=t.workspace_id AND e.trace_id=t.trace_id AND e.alias_kind='execution' JOIN iam_resource_access a ON a.workspace_id=t.workspace_id AND a.resource_kind='trace' AND a.resource_id=t.trace_id WHERE t.workspace_id=? AND t.alias_kind='task' AND t.alias_id=? AND l.state='active' AND a.owner_principal_id=? LIMIT 2",
+            (ws,trace,principal),
+        ).fetchall()
+        return {'id':rows[0]['execution_id'],'taskId':rows[0]['task_id'],'user':None,'isSubagent':False} if len(rows)==1 else None
+
     def _result_view(self,con,head,snapshot,jobs,scope):
         ws=head['workspace_id'];exp=head['experiment_id'];_,binding=self._binding(con,ws,exp);experiment=snapshot['experiment'];cases={case['id']:case for case in experiment['cases']};sources={case['id']:case for case in binding['cases']};runs=[]
-        experiment['benchmarkBinding']={'adapterKey':binding['adapter']['key'],'expectedCaseCount':len(cases)}
+        dataset_head=con.execute('SELECT * FROM benchmark_dataset_heads WHERE workspace_id=? AND dataset_id=?',(ws,binding['dataset_id'])).fetchone()
+        dataset_name=self._private_dataset(con,dataset_head)['public_dataset']['name'] if dataset_head else binding['adapter'].get('displayName','Benchmark')
+        experiment['benchmarkBinding']={'adapterKey':binding['adapter']['key'],'expectedCaseCount':len(cases),'dataset':{'name':dataset_name}}
         config=json.loads(experiment.get('configSnapshotJson') or '{}');config.pop('coreBenchmark',None);experiment['configSnapshotJson']=_json(config)
         owner=scope.principal_id==head['created_by']
+        root_by_id={row['id']:row for row in snapshot.get('executions',[])}
+        jobs_by_id={job['job_id']:job for job in jobs}
+        trial_reporting={}
         def artifacts(job):
-            return [{'id':a['artifact_id'],'name':a['name'],'kind':a['kind'],'mediaType':a['media_type'],'sha256':'sha256:'+a['content_hash'],'sizeBytes':a['size_bytes']} for a in con.execute('SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',(ws,job['job_id']))]
+            rows = con.execute(
+                'SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',
+                (ws, job['job_id']),
+            )
+            return [{
+                'id': artifact['artifact_id'], 'name': artifact['name'], 'kind': artifact['kind'],
+                'mediaType': artifact['media_type'], 'sha256': 'sha256:' + artifact['content_hash'],
+                'sizeBytes': artifact['size_bytes'], 'createdAt': _iso(artifact['created_at_ms']),
+            } for artifact in rows]
         def runtime(job,completion,diagnostic):
             attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,job['work_item_id'])).fetchone();error=completion.get('error');error=error if isinstance(error,dict) else {}
             return {'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms']),'startedAt':_iso(attempt['started_at_ms']) if attempt else None,'finishedAt':_iso(attempt['finished_at_ms']) if attempt and attempt['finished_at_ms'] is not None else None,'lastProgressAt':diagnostic.get('occurredAt'),'progressJson':_json(diagnostic) if diagnostic and owner else None,'failureCode':error.get('code') or completion.get('failureCode') or diagnostic.get('failureCode'),'failureMessage':(error.get('message') or completion.get('failureMessage') or diagnostic.get('failureMessage')) if owner else None}
         for job in jobs:
             if job['kind']!='execute' or job['case_id'] not in cases:continue
-            case=cases[job['case_id']];source=sources[job['case_id']];diagnostic=self._load(job['progress_hash'],job['progress_ref']) if job['progress_hash'] else {};completion=self._load(job['completion_hash'],job['completion_ref']) if job['completion_hash'] else {};facts=completion.get('runFacts',{});facts=facts if owner else {'traceId':facts.get('traceId')};evaluations=[]
+            case=cases[job['case_id']];source=sources[job['case_id']];diagnostic=self._load(job['progress_hash'],job['progress_ref']) if job['progress_hash'] else {};completion=self._load(job['completion_hash'],job['completion_ref']) if job['completion_hash'] else {};facts=self._execution_facts(completion,diagnostic);evaluations=[]
+            if owner:
+                resolved=self._jiuwen_trace(con,job,facts)
+                if resolved:facts['traceId']=resolved
+                trace=facts.get('traceId')
+                root=self._visible_trace_execution(con,ws,trace,job['actor_principal_id'])
+                if root and root['id'] not in root_by_id:
+                    root['user']=experiment['user']
+                    root_by_id[root['id']]=root
+            else:facts={'traceId':facts.get('traceId')}
             for child in reversed(jobs):
                 if child['parent_job_id']!=job['job_id']:continue
                 raw=self._load(child['completion_hash'],child['completion_ref']) if child['completion_hash'] else {};normalized=None
@@ -1163,6 +1557,17 @@ class BenchmarkStore:
             if evaluations and evaluations[0]['status'] in {'queued','preparing','dispatching','dispatch_unknown','running_evaluator','normalizing','normalization_failed'}:state='submitted'
             if evaluations and evaluations[0]['status']=='submission_invalid':state='submission_invalid'
             request=self._load(job['request_hash'],job['request_ref']) if job['request_hash'] else {}
+            leader=request.get('harbor_job_leader')
+            if request.get('task',{}).get('workspace',{}).get('harborJob'):leader=job['job_id']
+            if leader:
+                if leader not in trial_reporting:
+                    leader_job=jobs_by_id.get(leader)
+                    if leader_job is None:
+                        leader_job=con.execute('SELECT progress_hash,progress_ref FROM benchmark_jobs WHERE workspace_id=? AND run_id=? AND job_id=?',(ws,job['run_id'],leader)).fetchone()
+                    leader_progress=self._load(leader_job['progress_hash'],leader_job['progress_ref']) if leader_job and leader_job['progress_hash'] else {}
+                    trial_reporting[leader]=(leader_progress.get('progress') or {}).get('reportsHarborTrialStarts') is True
+                started=(diagnostic.get('progress') or {}).get('harborTrialStartedAt')
+                if started or trial_reporting[leader]:facts['harborTrialStartedAt']=started
             runs.append({**runtime(job,completion,diagnostic),'taskEnvelopeJson':_json(request['task']) if owner and 'task'in request else None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':_json(completion['cleanup']) if owner and 'cleanup'in completion else None,'id':job['job_id'],'experimentId':exp,'experimentCaseId':job['case_id'],'retryOfRunId':job['retry_of_job_id'],'ordinal':list(sources).index(job['case_id']),'status':state,'runFactsJson':_json(facts),'submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':artifacts(job) if owner else [],'experimentCase':case,'evaluations':evaluations,'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms'])})
         present={row['experimentCaseId'] for row in runs}
         for case_id,case in cases.items():
@@ -1170,7 +1575,7 @@ class BenchmarkStore:
             source=sources.get(case_id)
             if source is None:raise BenchmarkUnavailable('Benchmark Case lacks its frozen Dataset source')
             runs.append({'id':'erun_'+_identity('benchmark-initial-execution',ws,exp,case_id).replace('-',''),'experimentId':exp,'experimentCaseId':case_id,'retryOfRunId':None,'ordinal':list(sources).index(case_id),'status':'pending','taskEnvelopeJson':None,'publicPayloadJson':_json(source['dataset_case']['publicPayload']),'cleanupJson':None,'progressJson':None,'startedAt':None,'finishedAt':None,'lastProgressAt':None,'runFactsJson':'{}','submissionSource':'imported' if binding['run_config'].get('submissionSource')=='imported' else 'execution','failureCode':None,'failureMessage':None,'datasetCase':{'externalCaseId':source['dataset_case']['externalCaseId']},'artifacts':[],'experimentCase':case,'evaluations':[],'createdAt':_iso(head['created_at_ms']),'updatedAt':_iso(head['updated_at_ms'])})
+        snapshot['executions']=list(root_by_id.values())
         snapshot['benchmark_runs']=runs
         from .legacy_import_experiments import enrich_benchmark_view
         return enrich_benchmark_view(self,con,ws,head,snapshot,scope)
-

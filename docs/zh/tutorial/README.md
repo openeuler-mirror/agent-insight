@@ -11,7 +11,7 @@ changefreq: "monthly"
 
 使用 Benchmark 前先确认客户端支持链路追踪的 Agent/模型，再按官方环境要求选择执行 Profile；本地工作区与 xGovernor 分别检查，不能根据客户端在线推断本次就绪。配置示例见 [部署指南](../how-to/evaluation/benchmarks/deploy-services.md#执行-profile-的后端配置)。
 
-完成评测后，可继续[将评测结果送入诊断并生成 Skill 优化计划](../how-to/diagnosis/agent-debug/diagnosis.md#将诊断发现用于-skill-优化)。
+完成评测后，可继续[将评测结果送入诊断并生成 Skill 优化计划](../how-to/diagnosis/agent-debug/diagnosis.md)。
 
 优化候选完成复测并发布后，可继续[下发到来源客户端](../how-to/optimization/skills/optimize.md#6-下发已发布版本)；客户端会先按版本备份现有 Skill，再安装目标正式版本。
 

@@ -467,7 +467,7 @@ export function aggregateCodeAgentOtelEvents(
     framework: 'codeagent',
     model,
     tokens: totalTokens,
-    latency: Math.max(0, lastAt - firstAt) / 1000,
+    latency: Math.max(0, lastAt - firstAt),
     timestamp: eventTimestamp(events[0]),
     trace_completed_at: eventTimestamp(events[events.length - 1]),
     final_result: finalResult,

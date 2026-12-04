@@ -118,7 +118,7 @@ export async function POST(request: Request) {
   //     跟 A/B start / evaluator 共享 5-slot 池, 防止用户连点多个 retry 把 opencode 打爆。
   //   - mode='batch' (默认, 用例分析卡 → "从数据集" → 执行): 用户在前台等结果,
   //     displayOnly=true, 仅 dashboard 可见不占 slot, 不被后台批量任务卡住。
-  // 跟 skill-generator / skill-opt / fault-diagnosis / agent-stream/run 一致策略。
+  // 跟 skill-generator / skill-opt / agent-debug / agent-stream/run 一致策略。
   const slotLabel = isGrayscale
     ? `grayscale-retry-${user}-${jobId.slice(0, 8)}`
     : `debug-${user}-${jobId.slice(0, 8)}`;

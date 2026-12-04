@@ -7,17 +7,20 @@ changefreq: "monthly"
 
 There are two initial paths: score an existing Trace with one evaluator, or select a Benchmark dataset/Case, execute it through an Agent, and run its official judging workflow. UI names below include Chinese labels where useful.
 
-## Prerequisites
+## Run a Benchmark Case
 
-- A working model under **Settings → Model registration (配置 → 模型注册)**.
-- An installed Agent client that has reported at least one Trace.
-- Access to the chosen Agent and Trace from the current account.
+An administrator imports the dataset and prepares Docker and the target Agent on the execution host. For SWE-bench Verified, see the [dataset and mirror guide (Chinese)](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md).
 
-Container Benchmarks such as SWE-bench additionally require an administrator to deploy the independent Evaluator and install the dataset. See [Benchmark service deployment, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-services.md). Users should confirm the dataset is selectable, the execution client is online, and its official evaluator is selected automatically.
+1. Create an experiment and choose a client-reported Agent and a Benchmark dataset.
+2. In **Configure answers**, select an online client, a model and one Case. Select **Next** to check the environment and follow preparation progress.
+3. Confirm the automatically bound dataset evaluator and start. The client runs the Agent and the Task verifier in one Harbor Trial.
+4. Open the Case to inspect its result evaluator, score and evidence. Execution progress links to the Trace when available. Retrying the Case invokes the Agent and verifier again.
 
-The execution-machine administrator controls SWE-bench Case repository sources. Ordinary users need not configure them; local caches or alternative Git services are covered by the [SWE-bench deployment guide, Chinese](../../../zh/how-to/evaluation/benchmarks/deploy-swe-bench.md#配置-case-源码来源).
+If the selected client becomes unavailable, wait for it to recover or choose another client and select a model again. Your Case selection is preserved.
 
-For a first Benchmark run, open **Evaluation → Experiments (评估与实验 → 实验)**, create an experiment, select a Benchmark dataset and one Case, choose **Generate Trace (生成 Trace)**, select an online compatible Agent executor, confirm the bound evaluator, and start. Begin with one Case. SWE-bench on ARM64 is suitable for workflow checks; formal results use the official Linux x86_64 image environment.
+## Prerequisites for the ordinary experiment below
+
+Use an account with access to the Agent and an existing Trace. If the evaluator uses a model, configure and test the default evaluation model under **Settings → Model registration**.
 
 ## Step 1: Create an ordinary experiment
 
@@ -27,6 +30,8 @@ For a first Benchmark run, open **Evaluation → Experiments (评估与实验 �
 4. Leave the dataset unselected.
 5. Choose the no-variable single-group type (**无变量 · 单组**).
 6. Continue to Trace source (**下一步：Trace 来源**).
+
+If the history lookup fails, the wizard shows a notice and keeps Agents available from online clients. If the whole list fails to load, the wizard shows a notice and retries automatically.
 
 ## Step 2: Select an existing Trace
 
@@ -51,6 +56,8 @@ Choose **Start experiment (开始实验)**. After acceptance, the UI opens the e
 ## Step 5: Read experiment details
 
 The page refreshes during execution. Check the experiment reaches completion or failure, Case/evaluator counts match expectations, aggregate scores appear where applicable, and evaluated/failed counts make sense. Open **Details (详情)** on a Case for its result.
+
+Benchmark Case details show **Result evaluation** and **Trajectory evaluation**. The dataset evaluator shows its own verdict and score under **Result evaluation**. A binary verdict gives 100 points for a pass and 0 for a non-pass. Failed evaluations have no score.
 
 ## Step 6: Verify evidence
 
@@ -87,14 +94,16 @@ OpenGauss retains the original workflow. Specialized Skill generation/A/B and FI
 
 The Case detail shows the task, expected output, actual output, and evaluation results together on one page. Select diagnosis evidence directly on completed evaluation cards. Partially met and unmet results are selected by default, while pending, running, or failed evaluations cannot be selected. The diagnosis action bar appears after all evaluation sections and immediately before the Case comments; it summarizes the selection and links the measured execution Trace automatically.
 
+For a Benchmark Case, open the evaluation result and download the evidence ZIP when available. Follow the execution trace to review the Agent's steps.
+
 The diagnosis action automatically prepares input whenever the selected evaluation results change. **Start diagnosis** remains disabled while the input is being prepared. Task content, outputs, and evaluation evidence stay in the Case sections above instead of being repeated in the action area; a failed preparation can be retried from its error message. Starting again creates a new diagnosis even for identical inputs. Choose an entry in **Diagnosis history** to view a previous result. Changing the selection, adjusting a score, or rerunning an evaluator automatically prepares a fresh input. Each diagnosis retains its original inputs and links back to the Case.
 
-Select final findings that can be addressed in an invoked Skill. Inspect the Skill version and baseline files. An unknown version requires explicit verification. A completed Trace-only report can also be frozen from its findings view. It carries no historical experiment scores. No recorded Skill invocation means there is no direct optimization target.
+Use a completed current diagnosis to select findings with traceable root-cause evidence and Skill repair actions. Inspect the recorded Skill version and baseline files. A missing execution version or content hash blocks plan creation. A current Trace-only diagnosis can also supply findings, but carries no historical experiment scores. No recorded Skill invocation means there is no direct optimization target.
 
 Create the plan, review the proposed edits in the workbench, then confirm to generate a candidate. Inspect the diff and run the candidate against the source experiment configuration before publishing. An unavailable source, changed dataset or missing baseline prevents a comparable retest.
 
 Trace-only reports can produce a reviewable candidate, but cannot pass this source-experiment publishing gate. Human-corrected baseline scores require review instead of automatic machine-score comparison. A change to source evidence during a retest invalidates that retest.
 
-After confirming the evaluation evidence, diagnosis opens in `/fault?runId=…`, alongside the execution trace, frozen inputs, module progress and final report. History links reopen the same run; legacy `/diagnosis-runs/:runId` links redirect here. The optimization card shows the target Skill and read-only execution version first, followed by a compact multi-select dropdown whose options contain only the key finding. Inspect the execution snapshot, then create the plan directly without a second confirmation checkbox. The Skill execution version is read-only; no default or alternative version is selected. Missing execution versions or content hashes prevent plan creation.
+After confirming the evaluation evidence, diagnosis opens in `/agent-debug?runId=…`. The view shows the trace portrait, anomaly analysis and root-cause report for the selected run.
 
 “No key findings” does not prove the execution is problem-free. Report read, parsing, and validation failures show a failure reason and allow a retry. Historical report repairs are reviewed separately.

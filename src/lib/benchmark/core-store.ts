@@ -43,14 +43,14 @@ export async function readCoreBenchmarkArtifact(input:{artifactId:string;evaluat
  return {...value,bytes:Buffer.from(value.bytes_base64,'base64')};
 }
 
-export interface BenchmarkCallbackContext {capability:string;verifiedDeviceClientId?:string;verifiedDeviceOwner?:string;fetcher?:typeof fetch}
+export interface BenchmarkCallbackContext {capability:string;harborJobId?:string;verifiedDeviceClientId?:string;verifiedDeviceOwner?:string;fetcher?:typeof fetch}
 export async function benchmarkCallbackRpc<T=unknown>(context:BenchmarkCallbackContext,action:string,payload:Record<string,unknown>):Promise<T>{
  const capability=context.capability;
  if(!/^bcap_[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(capability)||capability.length>4096)throw Object.assign(new Error('Benchmark callback credential required'),{status:401});
  let actor:{principal:string;workspace:string};
  try{const encoded=capability.slice(5).split('.')[0];const parsed=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));if(typeof parsed.principal_id!=='string'||typeof parsed.workspace_id!=='string')throw Error();actor={principal:parsed.principal_id,workspace:parsed.workspace_id};}catch{throw Object.assign(new Error('Invalid Benchmark callback credential'),{status:401});}
- const clean={...payload};delete clean.verified_device_client_id;
- const body=JSON.stringify({...clean,action,...(context.verifiedDeviceClientId?{verified_device_client_id:context.verifiedDeviceClientId}:{})});
+ const clean={...payload};delete clean.verified_device_client_id;delete clean.harbor_job_id;
+ const body=JSON.stringify({...clean,action,...(context.harborJobId?{harbor_job_id:context.harborJobId}:{}),...(context.verifiedDeviceClientId?{verified_device_client_id:context.verifiedDeviceClientId}:{})});
  if(Buffer.byteLength(body,'utf8')>LIMIT)throw Object.assign(new Error('Benchmark callback request too large'),{status:413});
  const headers:Record<string,string>={'x-agent-insight-callback-token':capability};
  if(context.verifiedDeviceClientId){headers['x-benchmark-device-client']=context.verifiedDeviceClientId;headers['x-storage-benchmark-device-proof']=(await controllerHeaders(actor,body,'benchmark-device/v1'))['x-storage-controller-proof'];}

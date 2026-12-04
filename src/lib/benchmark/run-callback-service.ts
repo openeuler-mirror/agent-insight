@@ -24,14 +24,13 @@ import { canonicalJson, fingerprintJson } from '../../../packages/benchmark-prot
 import type {
   BenchmarkExecutionCompletion,
   BenchmarkExecutionProgress,
+  HarborTraceStatus,
 } from '../../../packages/benchmark-protocol/src/executor-contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import { resolveAgentInsightDataPath } from '@/lib/env'
 import { prisma } from '@/lib/storage/prisma'
 import { mergeTraceFacts, traceIdFromFacts } from '@/lib/trace-reference'
 
-import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
-import { prepareBenchmarkEvaluation } from './evaluation-preparation-service'
 import { failBenchmarkCaseResults } from './experiment-lifecycle'
 
 const ACTIVE_STATUSES = new Set([
@@ -74,22 +73,80 @@ function taskContract(run: { taskEnvelopeJson: string | null }) {
   return task.submission.requiredArtifacts
 }
 
+const harborTraceStatuses = new Set<HarborTraceStatus>([
+  'queued', 'accepted', 'missing_atif', 'missing_trace', 'missing_key', 'queue_failed', 'conversion_failed', 'upload_failed',
+])
+
 async function bindRunTrace(runId: string, incoming: Record<string, unknown>) {
+  if (traceIdFromFacts(incoming)?.startsWith('ses_ih_')) {
+    throw new BenchmarkProtocolError('TRACE_ID_INVALID', '旧版 OpenCode 链路标识已停止接收', 400)
+  }
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const initial = await tx.benchmarkCaseRun.findUniqueOrThrow({ where: { id: runId } })
     await tx.experimentCase.updateMany({ where: { id: initial.experimentCaseId }, data: { id: initial.experimentCaseId } })
     const run = await tx.benchmarkCaseRun.findUniqueOrThrow({ where: { id: runId } })
     const previous = run.runFactsJson ? JSON.parse(run.runFactsJson) : {}
     const facts = mergeTraceFacts(previous, incoming, (code, message) => new BenchmarkProtocolError(code, message, 409))
+    if (incoming.harborTraceStatus !== undefined && !harborTraceStatuses.has(incoming.harborTraceStatus as HarborTraceStatus)) {
+      throw new BenchmarkProtocolError('TRACE_STATUS_INVALID', 'Harbor Trace 状态不合法', 400)
+    }
+    if (incoming.harborTraceStatus !== undefined) {
+      const task = JSON.parse(run.taskEnvelopeJson || '{}') as Partial<AgentTaskEnvelope>
+      const isJiuwen = task.agentConfig?.platform === 'harbor' && task.agentConfig.agent === 'jiuwenswarm'
+      const acceptedId = isJiuwen
+        ? typeof incoming.traceId === 'string' && /^jiuwen-[0-9a-f]{32}$/.test(incoming.traceId)
+        : incoming.traceId === `harbor:${runId}`
+      if (incoming.harborTraceStatus === 'accepted' ? !acceptedId : incoming.traceId !== undefined) {
+        throw new BenchmarkProtocolError('TRACE_ID_INVALID', 'Harbor Trace ID 与本次运行或上报状态不匹配', 400)
+      }
+    }
+    if (previous.harborTraceStatus === 'accepted' || (previous.harborTraceStatus && incoming.harborTraceStatus === 'queued')) {
+      facts.harborTraceStatus = previous.harborTraceStatus
+    }
+    if (incoming.jiuwenSessionId !== undefined || incoming.jiuwenRequestId !== undefined) {
+      const task = JSON.parse(run.taskEnvelopeJson || '{}') as Partial<AgentTaskEnvelope>
+      const sessionId = incoming.jiuwenSessionId
+      const requestId = incoming.jiuwenRequestId
+      const agent = task.agentConfig?.agent
+      const personal = agent === 'jiuwenswarm' && requestId === undefined
+        && typeof sessionId === 'string' && /^process_cli_[A-Za-z0-9_-]{1,116}$/.test(sessionId)
+      const enterprise = agent === 'jiuwenswarm-enterprise'
+        && typeof sessionId === 'string' && /^web_[A-Za-z0-9_-]{1,124}$/.test(sessionId)
+        && typeof requestId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId)
+      if (task.agentConfig?.platform !== 'harbor' || !(personal || enterprise)
+        || incoming.traceId !== undefined || incoming.harborTraceStatus !== undefined) {
+        throw new BenchmarkProtocolError('JIUWEN_SESSION_INVALID', 'JiuwenSwarm 会话与本次派发不匹配', 400)
+      }
+      if ((previous.jiuwenSessionId && previous.jiuwenSessionId !== sessionId)
+        || (previous.jiuwenRequestId && previous.jiuwenRequestId !== requestId)) {
+        throw new BenchmarkProtocolError('JIUWEN_SESSION_CONFLICT', '本次运行已关联其他 JiuwenSwarm 会话', 409)
+      }
+      const siblings = await tx.benchmarkCaseRun.findMany({
+        where: { experimentCaseId: run.experimentCaseId, id: { not: run.id } }, select: { runFactsJson: true },
+      })
+      if (siblings.some(other => JSON.parse(other.runFactsJson || '{}').jiuwenSessionId === sessionId)) {
+        throw new BenchmarkProtocolError('JIUWEN_SESSION_REUSED', '重跑必须创建新的 JiuwenSwarm 会话', 409)
+      }
+    }
     const traceId = traceIdFromFacts(facts)
     if (traceId) {
       const others = await tx.benchmarkCaseRun.findMany({ where: { experimentCaseId: run.experimentCaseId, id: { not: run.id } }, select: { runFactsJson: true } })
       if (others.some(other => other.runFactsJson && traceIdFromFacts(JSON.parse(other.runFactsJson)) === traceId)) {
         throw new BenchmarkProtocolError('TRACE_ID_REUSED', '客户端返回了其他执行的主链路 ID', 409)
       }
-      if (!traceIdFromFacts(previous)) await tx.benchmarkCaseRun.update({ where: { id: runId }, data: { runFactsJson: canonicalJson({ ...previous, traceId } as JsonValue) } })
     }
-    return { facts, runFactsJson: traceId && !traceIdFromFacts(previous) ? canonicalJson({ ...previous, traceId } as JsonValue) : run.runFactsJson }
+    const changed = traceId !== traceIdFromFacts(previous) || facts.harborTraceStatus !== previous.harborTraceStatus
+      || facts.jiuwenSessionId !== previous.jiuwenSessionId || facts.jiuwenRequestId !== previous.jiuwenRequestId
+    if (!changed) return { facts, runFactsJson: run.runFactsJson }
+    const runFactsJson = canonicalJson({
+      ...previous,
+      ...(facts.jiuwenSessionId ? { jiuwenSessionId: facts.jiuwenSessionId } : {}),
+      ...(facts.jiuwenRequestId ? { jiuwenRequestId: facts.jiuwenRequestId } : {}),
+      ...(traceId ? { traceId } : {}),
+      ...(facts.harborTraceStatus ? { harborTraceStatus: facts.harborTraceStatus } : {}),
+    } as JsonValue)
+    await tx.benchmarkCaseRun.update({ where: { id: runId }, data: { runFactsJson } })
+    return { facts, runFactsJson }
   })
 }
 
@@ -109,6 +166,11 @@ export async function recordBenchmarkRunProgress(input: {
   ) {
     throw new BenchmarkProtocolError('PROGRESS_INVALID', '执行进度格式不合法', 400)
   }
+  const harborTraceStatus = input.progress.progress?.harborTraceStatus
+  if (harborTraceStatus !== undefined) {
+    await bindRunTrace(run.id, { harborTraceStatus, traceId: input.progress.progress?.traceId })
+    return { accepted: true, desiredState: 'continue' }
+  }
   if (!ACTIVE_STATUSES.has(run.status)) {
     if (input.progress.progress?.traceId) await bindRunTrace(run.id, { traceId: input.progress.progress.traceId })
     return { accepted: true, desiredState: 'continue' }
@@ -124,14 +186,13 @@ export async function recordBenchmarkRunProgress(input: {
   const statusRank = ['dispatching', 'dispatch_unknown', 'running_agent', 'collecting', 'uploading', 'cleaning']
   let status = ['collecting', 'uploading', 'cleaning'].includes(progress.stage) ? progress.stage : 'running_agent'
   if (statusRank.indexOf(status) < statusRank.indexOf(run.status)) status = run.status
-  if (task?.execution) {
-    const seconds = progress.stage === 'preparing' ? task.execution.profile.timeouts.prepareSeconds
-      : progress.stage === 'agent_running' ? task.agentConfig.timeoutSeconds
-        : progress.stage === 'cleaning' ? task.execution.profile.timeouts.cleanupSeconds : 300
+  if (task?.workspace?.provider === 'harbor') {
+    const seconds = progress.stage === 'agent_running' ? task.agentConfig.timeoutSeconds
+      : progress.stage === 'cleaning' ? 120 : 300
     const startedAt = previous?.stage === progress.stage && previous.progress?.stageStartedAt ? previous.progress.stageStartedAt : new Date().toISOString()
     progress = { ...progress, progress: { ...progress.progress, stageStartedAt: startedAt, stageDeadlineAt: new Date(Date.parse(startedAt) + seconds * 1000).toISOString() } }
   }
-  if (!task?.execution && previous?.stage === progress.stage && previous.progress?.stageStartedAt) {
+  if (previous?.stage === progress.stage && previous.progress?.stageStartedAt) {
     progress = { ...progress, progress: { ...progress.progress, stageStartedAt: previous.progress.stageStartedAt,
       ...(previous.progress.stageDeadlineAt ? { stageDeadlineAt: previous.progress.stageDeadlineAt } : {}) } }
   }
@@ -241,11 +302,6 @@ export async function completeBenchmarkRun(input: {
     const evaluation = await prisma.benchmarkEvaluation.findFirst({
       where: { caseRunId: input.runId, attemptNo: 1 },
     })
-    if (evaluation && ['queued', 'dispatch_unknown'].includes(evaluation.status)) {
-      void dispatchBenchmarkEvaluation(evaluation.id).catch((error) => {
-        console.error('[benchmark/run-callback] evaluation redispatch failed', error)
-      })
-    }
     return {
       accepted: true,
       status: run.status,
@@ -318,31 +374,11 @@ export async function completeBenchmarkRun(input: {
     )
     return { accepted: true, status }
   }
-  try {
-    const prepared = await prepareBenchmarkEvaluation(input.runId)
-    void dispatchBenchmarkEvaluation(prepared.evaluationRunId).catch((error) => {
-      console.error('[benchmark/run-callback] evaluation dispatch failed', error)
-    })
-    return {
-      accepted: true,
-      status,
-      evaluationRunId: prepared.evaluationRunId,
-    }
-  } catch (error) {
-    if (!(error instanceof BenchmarkProtocolError) || error.details?.phase !== 'submission-validation') {
-      throw error
-    }
-    await prisma.benchmarkCaseRun.updateMany({
-      where: { id: input.runId, status: { not: 'cancelled' } },
-      data: {
-        status: 'submission_invalid',
-        failureCode: error.code,
-        failureMessage: error.message,
-      },
-    })
-    void failBenchmarkCaseResults(input.runId, error.message).catch((continuationError) => {
-      console.error('[benchmark/run-callback] invalid submission continuation failed', continuationError)
-    })
-    return { accepted: true, status: 'submission_invalid' }
-  }
+  const message = '此 Benchmark 的原评分服务已下线，请使用当前题集创建实验'
+  await prisma.benchmarkCaseRun.updateMany({
+    where: { id: input.runId, status: 'submitted' },
+    data: { status: 'evaluation_failed', failureCode: 'BENCHMARK_EVALUATOR_RETIRED', failureMessage: message },
+  })
+  await failBenchmarkCaseResults(input.runId, message)
+  return { accepted: true, status: 'evaluation_failed' }
 }

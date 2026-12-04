@@ -23,30 +23,24 @@ changefreq: monthly
 
 选择主机或修改字段本身不触发检查。准备期间第二步字段与导航锁定；纯已有 Trace 评测直接跳过，仍重新执行 Agent 的 Skill A/B 不跳过。长编译不阻塞客户端心跳，进度和结果沿原控制通道回报；同上下文任务去重，共享组件复用安装锁。断连或重启通过本地任务记录核对，不由页面关闭推断安装取消；最终开始执行仍保留原有能力与 Profile 校验，不在第四步自动安装。
 
-### 实验取消与本机停服
+### 实验取消
 
 ```text
 停止并删除 → 校验归属 → 同事务持久化删除标记 / 取消目标
                          ├→ 本地 AbortSignal → 模型请求 / Agent 子进程
                          ├→ 客户端 CANCEL_EXPERIMENT_RUN → 指定 Run
-                         └→ Evaluator cancel → 指定容器 → 释放镜像使用保护
+                         └→ 平台向本机 Harbor 评分子进程发送终止信号
                     后台对账 → 全部确认退出才完成取消
 
-evaluator.sh stop → 与启动互斥 → 持久化停止标记 → 关闭 Controller
-                   → 再次扫描作业 → 定向清理容器 → 可选清理登记镜像
-
-evaluator.sh images {list|purge} → docker exec 当前 Controller（部署 Catalog/配置）
-                                → manager.sock 镜像池互斥 → 空闲自有 Case 镜像
-                                → 归属记录与 Docker 引用检查 → 旧受管 Runtime
-
-evaluator.sh start → 新 Controller 通过 Doctor → 同一 Runtime 清理策略（失败只警告）
 ```
 
 本地取消检查周期 500ms，后台取消对账周期 3 秒，页面待确认列表每 5 秒刷新。轮询不是等待实验自然结束；收到信号后立即请求退出。删除最后一个有效 Case 时，同一事务会将实验标记为已删除并关闭监听；Case 删除响应将此状态返回页面，以便跳转实验列表。后台对账也会收敛此前遗留的普通及 Benchmark 零 Case 实验。仍有有效 Case 时，Case 取消确认后 Benchmark 推进下一 Case，普通实验重新结算；没有有效结果不能判成功。新派发、重试、出队、恢复和回调均检查删除/取消状态。
 
 本地执行记录不按超时擅自过期：平台进程崩溃可能留下尚未确认的执行或子进程，重启后仍显示待确认，需要运维核对。远端离线则自动重发取消指令；旧客户端明确拒绝停止指令时保留待确认并提示升级，在客户端进程重启后再重发，避免每轮对账重复投递。首版不自动推断“心跳消失等于任务已死”，也不提供批量抹除未确认记录的入口。
 
-评测机停服不默认取消全平台实验；本机终止结果通过持久化日志在服务恢复后补报，远端 Agent 通过平台实验删除单独停止。镜像清理与平台结果的逻辑删除互不等同。在线镜像命令不新增 HTTP 管理接口，由正在运行的 Controller 执行，不直接并发改写 `image-pool/state.json`。Runtime 清理只删除同 daemon、同数据卷登记的已确认旧镜像，保留当前 Catalog 引用与 Image ID、容器引用及归属/操作不确定项，按 Image ID 非强制删除，避免标签改写时误删新镜像。
+平台分别对账客户端作答和本机评分的取消状态。评分子进程仍在执行时，取消请求保持待确认。
+
+
 | Entry | File | Kind |
 |---|---|---|
 | `POST` ingest upload | `src/app/api/ingest/upload/route.ts` | HTTP |
@@ -57,7 +51,7 @@ evaluator.sh start → 新 Controller 通过 Doctor → 同一 Runtime 清理策
 | `POST` grayscale tasks | `src/app/api/debug/grayscale-tasks/[taskId]/route.ts` | HTTP |
 | `POST` skill-generator chat | `src/app/api/skill-generator/chat/route.ts` | HTTP |
 | `POST` skill-opt chat | `src/app/api/skill-opt/chat/route.ts` | HTTP |
-| `POST` fault diagnosis | `src/app/api/fault/diagnosis/stream/route.ts` | HTTP |
+| `POST` fault diagnosis | `src/app/api/agent-debug/runs/route.ts` | HTTP |
 | `POST` benchmark experiment / run | `src/app/api/experiments/route.ts`、`src/app/api/experiments/[id]/run/route.ts` | HTTP |
 | `Claude Code OTel logs` | `src/app/api/ingest/setup/route.ts` | 客户端 OTel 配置 |
 | `AcTrail otel-http setup` | `src/app/api/ingest/setup/actrail-setup.ts` | 已安装 AcTrail 的导出插件配置 |
@@ -68,13 +62,11 @@ evaluator.sh start → 新 Controller 通过 Doctor → 同一 Runtime 清理策
 
 普通非 Skill、非 FI 的 Trace 生成与 Benchmark 使用创建时冻结的 `executionConcurrency`，默认 1。普通实验按 Case 有界并发执行每轮重试；数据库事务领取 Attempt 并校验同 Case 活动尝试和实验总活动数，迟到结果不能覆盖更新的活动尝试或已取消实验。整个生成批次结束后才进入既有通用评估池（每进程共享 4 条结果行）。
 
-Benchmark 在同一事务中领取 pending Case、校验实验执行额度，以及全平台和每用户执行中或尚未完成评测的 Case 数量上限。执行器提交终态后释放执行额度并补位，评测独立持久化到 Evaluation/Outbox。平台按评测服务地址及用户预留名额，Controller 再通过串行化接收和持久化 accepted 状态防止同时请求超卖。接收未知保留名额，用同一 Run 和摘要重试；资源等待不触发 queued 的 300 秒失败。
-
-镜像候选从持久化 Case 状态生成，全服务准备窗口最多为 `config/benchmark/evaluator.yaml` 的 `maxConcurrency + 1`。平台通过现有 `POST /api/v1/evaluations` 的 `prepare-images` 操作下发全量 `windows`（含 Case ID），Controller 原子替换窗口并保存全局 revision，拒绝迟到消息，重启后重新对账。镜像按需就绪后才接收评测，正式任务硬保护与准备窗口软保护分开管理。
+Benchmark 调度器领取待执行 Case 时检查执行并发和待评分额度。客户端按 Task 定义准备沙箱，在每题的 Trial 内依次作答和评分。不同 Trial 可以同时作答或评分。客户端上传结果后，平台校验归档、保存 Verifier 给出的分数与证据，再汇总实验结果。
 
 客户端为普通 Case 隔离临时目录，Benchmark 继续使用每 Run 的工作区。活动进程与取消上下文按 Run 管理，长轮询收取命令不再等待普通 Case 完成。`components.concurrent-execution/v1.ready` 用于拒绝将大于 1 的并发下发到旧客户端；Skill/FI 保留原有互斥。
 
-配置和部署方式见 [Benchmark 安装指南](../../how-to/evaluation/benchmarks/deploy-services.md#54-评测并发与-case-数量上限)。
+配置和部署方式见 [Benchmark 安装指南](../../how-to/evaluation/benchmarks/deploy-services.md#准备-harbor-benchmark-运行环境)。
 
 ## 前端流程（分析器追踪）
 静态分析器从 10 个页面/组件入口出发跟踪调用边。其中最大的几个：
@@ -368,62 +360,21 @@ OpenCode、xiaoO、Pi 客户端发现本次根会话后，通过 `RUNNING(state=
 
 列表每 2 秒串行轮询；打开弹窗、恢复焦点及重试受理后触发刷新。前端同时校验请求顺序、执行轮次、快照版本和阶段，拒绝回退；拒绝某行快照时同步保留该行原有结果，不能只保留进度文字。仅显式的新执行或新评测轮次允许重新进入对应阶段。`/trace?executionId=...&taskId=...` 优先按具体 Execution ID 查询、选中和渲染，找不到时明确提示，不回退到同一会话的其他记录。客户端上报机制和普通 Case 详情布局保持原样。
 
-## 后端流水线：Benchmark Agent 执行与回传
+## 后端流水线：Harbor Benchmark 作答与评分
 
 ```mermaid
 flowchart LR
-    parquet["本地 Verified Parquet"] --> official["官方 load_swebench_dataset"]
-    official --> isolate["Adapter 白名单拆分 Public / Private"]
-    isolate --> create["POST /api/experiments\ndatasetKind=benchmark"]
-    create --> freeze["冻结 Dataset / Case / Client / RunConfig"]
-    start["POST /api/experiments/:id/run"] --> split["Adapter 拆分 Public / Private"]
-    split --> task["Adapter 构造完整 Prompt\n并校验 AgentTaskEnvelope"]
-    task --> outbox["事务保存 Task + digest + Outbox"]
-    outbox --> dispatch["RUN_BENCHMARK_CASE\nWSS / HTTPS 长轮询"]
-    dispatch --> accepted["COMMAND_STATUS accepted\nrunId/digest 匹配"]
-    accepted --> workspace["按能力 ID 选择 Workspace\nAgent Runtime + Artifact Collector"]
-    workspace --> agent["Agent Runtime 执行\nOpenCode 解析结构化事件"]
-    agent --> patch["收集 model.patch"]
-    agent --> earlyFail["无模型响应时提前失败"]
-    patch --> artifact["POST /api/benchmark/v1/artifacts"]
-    artifact --> cleanup["清理工作区"]
-    cleanup --> complete["POST /runs/:runId/complete\nRun=submitted"]
-    complete --> validate["Adapter 校验 Artifact\n重算 size + SHA-256"]
-    validate --> evaluation["事务冻结 EvaluationJob + Outbox"]
-    config["运行时配置快照\n文件热加载 + env 兜底"] --> health
-    evaluation --> health["GET Evaluator /health"]
-    health --> evalDispatch["POST Evaluator /api/v1/evaluations"]
-    evalDispatch --> evalAccepted["202 + evaluationId/digest 匹配\nrunning_evaluator"]
-    evalAccepted --> download["Evaluator 经受控 API 下载 model.patch"]
-    download --> runtime["按 Catalog 准备并缓存\nBenchmark Runtime"]
-    runtime --> entrypoint["统一 evaluator doctor/evaluate\n文件输入输出契约"]
-    entrypoint --> harness["SWE-bench: 官方 make_test_spec + run_instance\n每 Case 独立容器"]
-    harness --> evalCleanup["Harness 清理 + Controller 标签兜底清理"]
-    evalCleanup --> evidence["POST evaluation artifacts\nreport/test_output/run_instance.log"]
-    evidence --> raw["POST evaluation complete\nRaw Result 先落库"]
-    raw --> normalize["冻结任务 + 证据闭合校验\nAdapter.normalizeResult"]
-    normalize --> continuation["事务写终态 + continuation pending\n租约续跑可恢复"]
-    continuation --> settle["按最新重试叶子收敛实验\nexpectedCaseCount 固定分母"]
-    settle --> query["GET /api/experiments/:id（浏览器）\nBenchmark 专用只读查询保留"]
+    tasks["导入 Harbor Task"] --> version["固定 Task 版本与 Case 索引"]
+    version --> dispatch["平台派发完整 Task"]
+    dispatch --> trial["客户端 harbor run，Agent 作答后由包内 Verifier 评分"]
+    trial --> result["平台核对 Trial 身份与摘要，保存原生得分和证据"]
+    result --> retry["用户重跑单题"]
+    retry -->|"新 Run"| dispatch
 ```
 
-导入阶段要求真实 Verified 数据恰好包含 500 个唯一 Case。同一实验固定单 Case 串行。`benchmarks/*/benchmark.yaml` 是接入唯一 Manifest，构建期 Catalog 把 Adapter 和 Evaluator 描述装配进三端；核心链路不直接 import 具体 Benchmark。执行器只接收 Public；Private 留在服务端，完整 Prompt 由 Adapter 生成。执行下发和评测下发都先持久化再联网，连接结果未知时使用同一 `runId + requestDigest` 重发；`SERVICE_BUSY` 延迟重试，`RUN_ID_CONFLICT` 永久失败。执行器按统一信封中的能力 ID 选择工作区、Agent Runtime 和每个 Artifact Collector；准备独立 Git 工作区后同时设置子进程 `cwd` 与 `PWD`，收集 diff 时排除协议保留路径 `model.patch`。执行器先逐个上传 Artifact，再清理工作区，最后回传终态。Agent Insight 随后校验 Patch 并下发包含隐藏测试配置但不含 gold patch 的 EvaluationJob；评测服务通过仅限受控网络访问的 Artifact API 获取 Patch。常驻通用 Controller 容器把 Docker Socket 映射到宿主 Docker，按 Catalog 为首个任务准备并缓存 Benchmark Runtime，再通过统一文件 Entrypoint 执行实例 Evaluator；SWE-bench Entrypoint 仍只在自己的 Runtime 与每 Case 容器中运行官方 Harness。Harness 自身清理后，Controller 再按 evaluation 标签兜底删除遗留容器，然后回传三类证据和 Raw Result。平台先冻结 Raw Result，再归一化和投影；`resolved=false` 是有效业务失败，镜像、Docker 或 Harness 失败才是无分的系统失败，清理异常作为独立事实保留而不覆盖已生成的官方判分。相同 completion 以 digest 幂等重放，不同内容冲突；Raw Schema/映射失败返回非重试 422 并把 Case 收敛为 `evaluation_failed`，数据库持久化失败才保留可重试状态。实验仅在终态 Case 数严格等于 `expectedCaseCount` 时结束；全部评估结果成功写 `done`，成功与失败并存写 `partial`，全部失败写 `failed`。查询服务使用固定 Case 分母计算 `resolvedRate`，只返回安全 `nativeMetrics` 和 Artifact 描述，完整官方报告通过归属校验后的证据下载访问。
+平台按 Run 保留各次 Trial 的结果。[Harbor Benchmark 协议](../../reference/evaluation/benchmark-protocol.md)
 
-Benchmark 的执行目标发现与普通实验共享客户端能力真源：从客户端上报的 `platforms[].agents/models` 中筛选支持普通 Trace 生成、`RUN_BENCHMARK_CASE` 且可回传 Trace ID 的平台。Adapter Manifest 只校验 Benchmark 固定能力；所选平台在候选查询和创建实验时动态追加 `agent-runtime/{platform}/v1`，执行器守护进程也只为同一批就绪平台注册 Runtime。平台、Agent 或能力在创建前失效时拒绝创建，不进入持久化调度。
-
-前端接入不建立第二套流程：受控导入同时生成只读 `AgentEvalDataset` 公共投影和私有 `BenchmarkDataset`；通用实验创建按公共数据集类型在服务端分流并预建每 Case 的 Official/普通评估结果。Agent 成功后把 Trace ID 绑定回 `ExperimentCase`，Official 完成后再运行不依赖参考答案的补充评估器，全部结果终态后继续下一 Case 并收敛实验。Case 重跑创建新的 `BenchmarkCaseRun`；Official 单项重评复用最新 Patch、新建 attempt，且全局只允许一个重评任务。
-
-第一阶段在 Agent 子进程与 Artifact 收集边界做确定性失败收敛，`BenchmarkCaseRun.status` 统一进入 `execution_failed`，具体原因保存在 `failureCode` 并由详情页映射展示。OpenCode 执行直接解析 `opencode run --format json` 事件，不等待 Trace 异步入库：结构化 `session.error`/错误事件按确定证据分为 `MODEL_UNAVAILABLE` 或 `MODEL_ERROR`；`session.idle` 或正常退出时若从未看到非空文本、推理、工具或 step finish 则为 `MODEL_NO_RESPONSE`；进程仍活着但默认 90 秒内没有首个模型活动则为 `MODEL_START_TIMEOUT`。以上失败会立即 TERM/KILL 进程组；已观察到模型活动后才继续使用冻结的 Agent 总超时，超时使用 `AGENT_TIMEOUT`。其他非零退出使用 `AGENT_EXIT_NONZERO`；模型已运行但必需 Patch 为空时使用 `AGENT_NO_OUTPUT`。这些确定性失败立即停止当前 Case，不进入 Artifact 上传或 Official Harness，也不参与自动重试；用户修复外部条件后通过 Case 重跑开启新的 Run。
-
-共享 `scripts/agent-run-diagnostics.cjs` 在通用模型分类前识别确定的存储证据：`ENOSPC` / `no space left on device` 返回 `ENOSPC`，`EDQUOT` / `disk quota exceeded` 返回 `EDQUOT`。客户端事件处理、进程结束检查和 OpenCode SDK 的结构化失败都保留具体分类，只有通用结构化错误才回退 `MODEL_ERROR`；正常回答和工具输出中的错误示例不触发失败。Pi 解析器使用中性的 `Pi runtime:` 前缀，仍等到最终事件或进程退出判断失败，成功的后续 assistant 消息可清除重试期间的旧错误。进程退出 0 不会覆盖已经确认的终态存储错误。
-
-Benchmark 的 `failure-presentation.ts` 对新存储错误提供独立标签，并仅对历史通用执行错误码（`MODEL_ERROR` / `AGENT_EXIT_NONZERO` / `WORKSPACE_PREPARE_FAILED` / `EXECUTION_FAILED`）或缺失错误码按明确存储证据修正展示；已明确为超时、模型不可用或 Harness 失败的记录不被覆盖。展示模型保留 `originalCode`，数据库原始码、消息、Case 状态和评分均不回写。平台更新即可修正历史提示；新执行任务的分类依赖执行客户端同步更新并重启。
-
-平台运行两类 Benchmark watchdog。Agent Run 在启动时先扫描一次，此后每 30 秒扫描 `running_agent/collecting/uploading/cleaning`：进度为 `preparing` 时阈值 7 分钟，其余 `running_agent` 取冻结 `timeoutSeconds + 90s`，后三阶段固定 5 分钟。Evaluation 同周期扫描 queued/dispatch 不确定、运行 Harness、证据收集/上传/清理和 `normalizing`：除 Harness 取 `timeoutSeconds + 90s` 外，其余阶段固定 5 分钟。活性一律使用服务端接收时间。watchdog、完成回调和下发响应分别以状态/活性时间及 outbox `attemptCount` 做 CAS；胜者写终态，迟到 completion 或 dispatch 不能复活已回收任务。终态事务先持久化结果行、Case 状态和 `continuationStatus=pending` 再 ACK；持久化 continuation 使用递增 attempt 作为 owner lease，服务重启或下次 watchdog 可恢复，且会跳过已经完成的补充评估器。旧 Run 发现后继重跑时直接停止，不能覆盖新投影。执行器把 `complete_pending/upload_pending` 从 Agent 串行槽中拆成独立投递 lane，持久化失败次数和下次投递时间，采用 5 秒起步、最大 5 分钟的指数退避；单次 HTTP 回调 30 秒超时。投递 lane 与新 Agent 任务可并行，重启后均从磁盘状态恢复。Git Workspace Provider 的 fetch 单次超时为 120 秒，只对白名单瞬时网络故障进行总计 3 次尝试，退避为 1 秒、2 秒并附加小幅随机抖动；每次尝试前重建仓库，避免超时遗留 lock/半包，最后一次以 invocation-local `-c http.version=HTTP/1.1` 兜底。fetch 使用独立进程组，超时先 TERM、2 秒后 KILL，并禁用交互式凭据提示；永久仓库、revision、鉴权、证书和磁盘错误不重试。
-
-SWE-bench 的归一化不信任单一回传字段。平台把冻结 `EvaluationJob` 和重读、复核 size/SHA-256 后的 `report.json` 一起交给 Adapter；Adapter 要求实例一致、严格 JSON boolean、`FAIL_TO_PASS/PASS_TO_PASS` 与冻结名单完整且唯一、Raw Result 计数与官方报告一致，并精确验证三类证据契约。字符串 `"false"`、错误实例、空/缺失/重复/未知测试或证据内容漂移都收敛为无分的分类错误，不能产生 pass；运行架构不参与结果准入。Controller 对超时后的进程退出 0 仍固定判为 `EVALUATION_TIMEOUT`，且仅接受结构和状态均匹配的 callback ACK。实验结果查询只采用 Case 重试图中的叶子 Run，并以 `createdAt + id` 稳定排序，避免旧尝试重复计分。
-
-评测通信配置由 `EvaluatorRuntimeConfigProvider` 统一提供：每次相关操作从 `data/config/benchmark-evaluator.env` 读取 Evaluator URL 与 HTTP 策略的完整快照，文件缺失时回退进程环境变量。合法原子替换在下一次操作生效，非法或半写入更新继续使用上一份有效配置。Agent Insight 的健康检查与任务下发、Controller 的接单、Artifact 下载及进度/证据/完成回调都不发送或校验 Authorization，安全边界由双向白名单、安全组或防火墙承担。Agent Insight 从实验启动请求的 `Host` / `X-Forwarded-*` 自动推导并冻结公开回调地址；Evaluator 可通过 `EVALUATOR_AGENT_INSIGHT_BASE_URL`（启动参数 `--platform-base-url`）覆盖其实际下载 Artifact 和回调 Agent Insight 的网络地址，未配置时沿用任务中冻结的地址。执行客户端不增加独立部署配置：安装 `curl` 已写入的 `insightBaseUrl` 同时用于 Artifact 上传、进度和完成回调，因而 Agent Insight、执行客户端、Evaluator 三机分离时也不会误用任务中的 loopback origin。可选的 `AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL` 仅作为旧客户端和冻结协议的兼容字段；新版客户端仍校验其 HTTP(S) 协议和精确 Run 路径，但不将该 origin 作为出站目标。Benchmark 执行任务本身通过现有客户端 WSS/长轮询控制通道下发，不要求客户端开放端口。执行 Outbox 仍冻结回调 URL 以保持 digest 和旧客户端兼容；已冻结任务不会被改写。新 Evaluation 冻结目标 URL 与配置修订；已冻结旧目标的重试不会自动改用新地址。Linux/macOS 上由 `evaluator.sh start` 构建和常驻运行不含具体 Harness 的通用 Controller；脚本不接受 Benchmark 选择或预热参数。任务到达后，Controller 按 Catalog 检查内容摘要相符的 Runtime 镜像，本地缺失时先拉取，源码部署且远端制品不可用时才用接入包 Dockerfile 构建。SWE-bench Harness 的固定源码、Python 环境和依赖仅存在于 SWE-bench Runtime 镜像。新 Controller 镜像就绪后，脚本每次都重建同名容器；Doctor 成功后精确清理旧 Controller 镜像，但保留命名 volume、Runtime 镜像与全部 Case 镜像。Node 基础镜像名称保持官方值并复用宿主 Docker daemon 的 registry mirror；Case 镜像默认同样使用官方名称并复用宿主 registry mirror。x86-64 官方模式默认按顺序尝试两个公开 SWR Verified 仓库的 `<repository>:<instance_id>`；`SWE_BENCH_VERIFIED_MIRROR_REPOS` 可覆盖默认列表，显式空值可禁用。成功后恢复官方 tag，并把命中的镜像引用、候选仓库和 registry digest 写入 `resolved-image.json`；候选全部失败后继续尝试 `SWE_BENCH_IMAGE_PROXY_PREFIX`，最后回退官方地址。ARM64 和 Epoch 路径不读取 Verified x86-64 镜像列表。在线 Case 镜像优先冻结 registry digest；`docker save/load` 离线导入且没有 `RepoDigests` 时冻结不可变 Image ID。部署脚本不修改宿主全局配置。默认 Doctor 不准备 Runtime 或 Case 镜像，显式 Smoke 和真实任务才按需准备 Runtime；Case 镜像仍由具体 Benchmark 实现按任务拉取。
+### OpenCode 执行诊断
 
 OpenCode 的 `runExperimentCase()` 使用 `createOpencodeFailureMonitor` 实时消费 stdout 生命周期 `session.status.retry` 和 stderr 中明确的运行时错误（含分段、ANSI、无换行尾段）。`session.error` 和鉴权/配置错误立即终止；retry attempt ≥ 2 或首次错误后 10 秒无有效模型响应/工具活动时以 `MODEL_ERROR` 终止。相同 attempt 的重复事件不计为新重试，有效活动清除当前错误窗口；该窗口覆盖整个运行期，不依赖首响应计时器。失败一经确定不会被迟到输出或退出码 0 覆盖，退出与取消均清理计时器。没有错误证据仍保留 90 秒首响应保护。此监控仅接入 OpenCode，不改变 Pi/xiaoo 的平台事件策略。普通实验、Benchmark、Skill 客户端执行共用此路径；错误诊断先脱敏，再沿既有失败回传链路展示，不等待成功 Trace 或启动评分。
 
@@ -531,19 +482,12 @@ flowchart LR
 ```
 
 ## 后端流水线：故障诊断
-`POST /api/fault/diagnosis/stream` 从某个 session/Execution 构建上下文，读取 AgentDebug 上游分析结果并以流式方式回答追问。上游分析由观测页触发：`POST /api/observe/executions/:executionId/agent-debug` 将 `AgentDebugReport` 写成 `running` 后启动 Node 进程内后台任务，任务完成后将 `AgentDebugReportPayload` 持久化到 `AgentDebugReport`；`POST /api/observe/executions/:executionId/agent-debug/skills-analysis` 同样将 `AgentDebugSkillsAnalysis` 写成 `running` 后独立启动 Skills 步骤核验，完成后持久化到 `AgentDebugSkillsAnalysis`。前端 `components/observe/AgentDebugCard.tsx` 会并行触发两条链路，分别轮询 `/agent-debug` 和 `/agent-debug/skills-analysis`，任一结果完成后独立刷新对应区块。后台任务使用 `interactionsHash` 做条件写入，避免旧任务晚完成后覆盖新结果；进程内 active map 用于防重复启动和识别服务重启后的失活 `running`。故障追问上下文读取主诊断报告和新 Skills 分析缓存，不读取旧 `reportJson.skillsAnalysis`。
-统一 `agent-debug-diagnosis` Skill 承载三条路线：一键诊断运行 AgentDebug 五模块和全部适用专项诊断器；普通追问保持现有上下文问答；定向查因只在用户症状命中诊断器清单时调用对应专项诊断器，不启动五模块。专项诊断器位于 `skills/agent-debug-diagnosis/detectors/<name>/`，每个目录通过自己的 `detector.json` 自注册，公共 `scripts/detector_runner.py` 扫描、匹配和执行；服务端不维护诊断器名称注册表，也不运行专项诊断器。
+故障诊断由 `/agent-debug` 发起，经 `/api/agent-debug/runs` 调度 `skills/agent-debug-diagnosis`。运行器保存轨迹画像、候选初筛、根因核查与最终 JSON；前端按三个阶段展示，并通过事件来源定位原始轨迹。
+每次运行冻结 `bundle.json` 与 `diagnosis-input.json`，保留来源哈希和原始事件引用。平台先准备轨迹画像，Agent 按 `agent-debug-diagnosis` SOP 提交初筛和逐项根因核查；初筛排除项保留理由及引文，不进入最终故障。阶段适配器校验输入和候选处置，通过后开放 `output.json` 与 `validation.json`。
 
-一键诊断只启动一次 `fault-diagnosis-agent`。同一个 Agent 先根据 Trace、静态检测和五模块规程生成 `.agent-insight/agent-debug-core.json`，再调用 Skill-local runner 生成 `.agent-insight/agent-debug-detectors.json`，随后由该 Agent 基于真实证据完成通用富化、语义查重和关联，并直接写出 `.agent-insight/agent-debug-final.json`。重复结果进入目标 core finding 的 `supplementalEvidence`，独立结果进入 `detectorFindings`；冻结 core 字段和专项 `facts`、`anchors`、`details` 由 `agentdebug_validate.py --core --detectors` 确定性校验。服务端只准备输入与 trace bundle、启动 Agent、标准化并持久化最终报告、转发流式事件。
+评测来源通过 Storage Core 冻结资源、领取任务和续租，诊断执行轨迹必须完成入库确认，报告随后回写 Core。直接轨迹诊断在按工作区及主体隔离的运行目录保存制品。质量分析读取最新已发布完整报告；优化导入再次核验来源访问权、根因证据和 Skill 版本基线。
 
-
-`.agent-insight/agent-debug-final.json` 是一键诊断的唯一报告真源。每次运行使用 execution 哈希与 runId 组成的独立 workspace，并在运行前清除该目录的旧 final 文件，Agent 校验新文件后只返回 `AGENT_DEBUG_REPORT_READY`，服务端不再解析或要求模型回显完整报告。AgentDebug 将事件流最长时间设为 45 分钟，并给通用 Agent 配置默认 10 分钟“无有效进展” watchdog；只有心跳而没有真实 session 事件时，watchdog 通过 AbortSignal 中止底层 `session.prompt`。重跑同一 Execution 时会重新生成 `AgentDebugReport.id`，并同时刷新 `ranAt` 与 `updatedAt`；`id` 用于区分当前 attempt，`ranAt` 表示该 attempt 的开始边界。
-
-主诊断过程通过 `progress-observer.ts` 接入通用 Agent 已有的工具开始/结束/失败回调，在工具结束、文件修改和步骤结束时读取完整的 static/core 中间文件。有模块证据才产生对应模块事件；不从工具名称猜测模块完成状态。static 和仅有执行记录的 core 片段仍作为 evidence；core 中明确提供模块结论的条目生成 analysis/completed，表示本轮结果已写入，最终结论仍待 final 确认。Skill 在真实模块边界分别上报 started/update/completed/skipped；全局或跨模块活动使用 `--module overall`，collector 转为无模块归属的 stage 事件，不能归到 System。`agentdebug_progress.py` 追加结构化摘要，collector 只接受当前 runId 的完整 JSONL 行，并将 Trace 引用映射到输入中的真实节点。上报失败不阻断诊断，不修改最终报告或增加诊断模型调用。
-
-`progress-store.ts` 按用户、Execution、runId 将有界快照原子写入 workspace root 下的用户 `.diagnosis-progress/` 目录；每次运行事件单调编号并去重，保留最近 200 条，摘要最多 1000 字符，不保存原始工具输入/输出或模型思维链。记录写入失败时活动任务可返回内存快照与 `unavailable`；服务重启后恢复磁盘中已成功保存的部分。进程仍沿用原有失活任务检测，不自动恢复执行。主任务 runId 为报告行 id；Skills 的 runId 独立生成并保存在现有 analysisJson 内。Skills 在提取、核验和建议生成的实际调用边界记录进展，与主诊断互不等待。
-
-AgentDebug 主诊断后端只向诊断 Agent 提供执行元数据、turn/node/artifact 数量和输入、静态、trace bundle 文件路径，不再把长 turn 摘要嵌入提示词。Skill 依次运行 `agentdebug_static.py` 全量拆分与静态检测、`agentdebug_inspect.py` 生成五模块候选信号并执行有界的 `tail/range/search/repeated-calls` 查询，再由 Agent 补充语义问题和 Phase 2；`agentdebug_validate.py --static` 校验最终报告未删除静态 step、issue 或 Phase 1 证据。超过 4000 字符的节点输入/输出由 trace bundle 外置为 artifact，查询脚本只返回完整 artifact 中的命中片段。
+Coding Demo 使用同一套运行服务，保存运行 UUID 并轮询该任务；建议从对应的已发布报告提取，失败或终止会结束等待。
 
 ## 实验 Agent 执行超时
 

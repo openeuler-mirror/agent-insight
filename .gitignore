@@ -108,6 +108,7 @@ exclude/
 .claude/
 
 # IDE configurations
+/.obsidian/
 .idea
 .vscode
 .cursor

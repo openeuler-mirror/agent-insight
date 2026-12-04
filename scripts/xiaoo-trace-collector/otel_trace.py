@@ -204,6 +204,24 @@ def note_stream(session_id: str, text: str, *, channel: str = "llm_output") -> N
         logger.debug("otel note_stream skipped: %s", exc)
 
 
+def note_completion(session_id: str, text: str, usage: Any, *, has_tools: bool) -> None:
+    counts = {}
+    if isinstance(usage, dict):
+        for source, target in (
+            ("prompt_tokens", "input_tokens"),
+            ("completion_tokens", "output_tokens"),
+            ("total_tokens", "total_tokens"),
+        ):
+            value = usage.get(source)
+            if type(value) is int and 0 <= value < 2**63:
+                counts[target] = value
+    if not any(counts.values()):
+        counts = {}
+    if text or counts or has_tools:
+        _note_run_activity(session_id)
+        _touch(session_id, lambda buf: buf.on_llm_completion(text, counts))
+
+
 def note_tool(session_id: str, payload: dict[str, Any]) -> None:
     try:
         call = payload.get("call") or {}
@@ -288,8 +306,16 @@ def flush_session(session_id: str) -> bool:
         _drop_persisted(native)
         return False
     try:
-        payload = buf.build_resource_spans()
-        ok = post_otlp_traces(payload)
+        export = os.environ.get("AGENT_INSIGHT_XIAOO_OTLP_FILE")
+        if export:
+            payload = buf.build_resource_spans(model=os.environ.get("AGENT_INSIGHT_XIAOO_MODEL") or "unknown")
+            output = Path(export)
+            temporary = output.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(output)
+            ok = True
+        else:
+            ok = post_otlp_traces(buf.build_resource_spans())
     except Exception as exc:
         logger.warning("otel flush failed: %s", exc)
         return False

@@ -47,6 +47,17 @@ async function readTask(response: Response, allowSkip = false): Promise<Environm
   if (!value.taskId || !['checking', 'preparing', 'needs_action', 'failed', 'ready'].includes(value.state)) throw new Error('环境准备响应不完整，请更新客户端后重试。')
   return value
 }
+async function readCurrentTask(taskId: string, query: string, signal: AbortSignal): Promise<EnvironmentTask> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readTask(await apiFetch(`/api/experiments/environment-preparations/${encodeURIComponent(taskId)}${query}`, { signal }))
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (signal.aborted || attempt >= 2 || (status && status < 500 && status !== 429)) throw error
+      await delay(signal)
+    }
+  }
+}
 export function useExecutionEnvironment(user: string, selection: EnvironmentSelection | { sourceExperimentId: string } | null) {
   const key = selection ? JSON.stringify(selection) : ''
   const current = useRef(key)
@@ -76,7 +87,7 @@ export function useExecutionEnvironment(user: string, selection: EnvironmentSele
       try { sessionStorage.setItem(storageKey, JSON.stringify(saved)) } catch {}
       const query = `?user=${encodeURIComponent(user)}`
       if (saved.taskId) {
-        task = await readTask(await apiFetch(`/api/experiments/environment-preparations/${encodeURIComponent(saved.taskId)}${query}`, { signal: abort.signal }))
+        task = await readCurrentTask(saved.taskId, query, abort.signal)
         if (abort.signal.aborted || current.current !== key) return false
         if (['ready', 'needs_action', 'failed'].includes(task.state)) {
           saved = { key, requestId: safeUUID() }
@@ -91,7 +102,14 @@ export function useExecutionEnvironment(user: string, selection: EnvironmentSele
         if (abort.signal.aborted || current.current !== key) return false
         try { sessionStorage.setItem(storageKey, JSON.stringify({ ...saved, taskId: task.taskId })) } catch {}
       }
+      let deliveryRechecked = false
       while (!abort.signal.aborted && current.current === key) {
+        if (task.state === 'failed' && !deliveryRechecked && (task.issues?.some(issue => issue.code === 'ACK_TIMEOUT') || task.message.includes('未确认收到检查请求'))) {
+          deliveryRechecked = true
+          await delay(abort.signal)
+          task = await readCurrentTask(task.taskId, query, abort.signal)
+          continue
+        }
         setStatus({ key, task })
         if (task.state === 'ready') {
           try { sessionStorage.removeItem(storageKey) } catch {}
@@ -102,7 +120,7 @@ export function useExecutionEnvironment(user: string, selection: EnvironmentSele
           return false
         }
         await delay(abort.signal)
-        task = await readTask(await apiFetch(`/api/experiments/environment-preparations/${encodeURIComponent(task.taskId)}${query}`, { signal: abort.signal }))
+        task = await readCurrentTask(task.taskId, query, abort.signal)
       }
     } catch (error) {
       if (!abort.signal.aborted && current.current === key) {

@@ -21,7 +21,6 @@ import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
 import { recordUsageEvent } from '@/lib/usage-analytics/collector';
 import { retryResultRow } from '@/lib/engine/experiment/run-experiment';
-import { retryBenchmarkEvaluation } from '@/lib/benchmark/evaluation-preparation-service';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { prisma } from '@/lib/storage/prisma';
 import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';

@@ -22,6 +22,7 @@ import { useRouter } from 'next/navigation';
 import { Info } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
 import { useAuth } from '@/lib/auth/auth-context';
+import { benchmarkDatasetEvaluatorCards } from '@/lib/evaluators/benchmark-evaluator-cards';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
 import { deriveEvaluatorTags } from '@/lib/evaluators/registry';
 import EvaluatorDetailModal from '@/components/eval/EvaluatorDetailModal';
@@ -141,12 +142,11 @@ function toggleFilter<T extends string>(values: T[], value: T) {
 
 interface EvaluatorListSnapshot { user: string | null; cards: EvaluatorCard[]; etag?: string }
 
-export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
-  benchmarkEvaluatorCards: EvaluatorCard[];
-}) {
+export default function EvaluatorsCenter() {
   const { user } = useAuth();
   const router = useRouter();
   const [customEvaluators, setCustomEvaluators] = useState<EvaluatorCard[]>([]);
+  const [benchmarkCatalog, setBenchmarkCatalog] = useState<{ owner: string; cards: EvaluatorCard[]; error?: string } | null>(null);
   const [evaluatorSnapshot, setEvaluatorSnapshot] = useState<EvaluatorListSnapshot>({ user: null, cards: [] });
   const evaluatorDraftSnapshot = useRef<EvaluatorListSnapshot | null>(null);
   const evaluatorWriteHeaders = (snapshot: EvaluatorListSnapshot) => {
@@ -171,8 +171,8 @@ export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
   /** 用户当前激活的评测模型，所有可执行评估器（含轨迹评估器）的运行模型 */
   const [activeModel, setActiveModel] = useState<{ id: string; name: string; model: string } | null>(null);
   const presetCards = useMemo(
-    () => [...benchmarkEvaluatorCards, ...presetEvaluators],
-    [benchmarkEvaluatorCards],
+    () => benchmarkCatalog?.owner === user ? [...benchmarkCatalog.cards, ...presetEvaluators] : presetEvaluators,
+    [benchmarkCatalog, user],
   );
   const targetTypes = useMemo(
     () => Array.from(new Set(presetCards.flatMap(card => card.targetTypes))),
@@ -188,6 +188,7 @@ export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
       setEvaluatorSnapshot({ user: null, cards: [] });
       evaluatorDraftSnapshot.current = null;
       setCustomEvaluators([]);
+      setBenchmarkCatalog(null);
     }
   }, [user]);
 
@@ -200,10 +201,22 @@ export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
       try {
         // 并行拉自建评估器 + 当前激活模型
         let list: EvaluatorCard[] = [];
-        const [evalResMaybe, settingsResMaybe] = await Promise.allSettled([
+        const [evalResMaybe, settingsResMaybe, benchmarkCards] = await Promise.allSettled([
           apiFetch(`/api/user-evaluators?user=${encodeURIComponent(user)}`),
           apiFetch(`/api/eval/settings?user=${encodeURIComponent(user)}`),
+          apiFetch(`/api/agent-datasets?user=${encodeURIComponent(user)}&view=summary`).then(async response => {
+            if (!response.ok) throw new Error('Benchmark 评估器加载失败');
+            const data = await response.json();
+            if (!Array.isArray(data)) throw new Error('Benchmark 评估器加载失败');
+            return benchmarkDatasetEvaluatorCards(data);
+          }),
         ]);
+
+        if (!cancelled) {
+          setBenchmarkCatalog(benchmarkCards.status === 'fulfilled'
+            ? { owner: user, cards: benchmarkCards.value }
+            : { owner: user, cards: [], error: 'Benchmark 评估器加载失败，请刷新重试。' });
+        }
 
         if (evalResMaybe.status !== 'fulfilled') throw evalResMaybe.reason;
         const evaluatorResponse = evalResMaybe.value;
@@ -412,6 +425,11 @@ export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
           {error}
         </div>
       )}
+      {activeTab === 'preset' && benchmarkCatalog?.owner === user && benchmarkCatalog?.error && (
+        <div className="ai-card" style={{ padding: 12, color: 'var(--error)', marginBottom: 14 }}>
+          {benchmarkCatalog.error}
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 10, flexWrap: 'wrap' }}>
         <div style={{ minWidth: 280, flex: 1 }}>
@@ -438,7 +456,6 @@ export default function EvaluatorsCenter({ benchmarkEvaluatorCards }: {
             <button type="button" className="ai-btn-s" onClick={() => {
               setReloadVersion(version => version + 1);
               setPresetPage(1);
-              router.refresh();
             }}>
               刷新
             </button>

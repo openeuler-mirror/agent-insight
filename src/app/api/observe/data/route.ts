@@ -233,7 +233,29 @@ async function getAutoEvalReadiness(record: Record<string, unknown>) {
 }
 
 export async function GET(request: Request) {
-  return handleCompatibleObserveData(request);
+  const url = new URL(request.url);
+  if (url.searchParams.get('diagnosis') !== 'unreviewed') return handleCompatibleObserveData(request);
+  const { requireCoreExperimentContext, withCoreExperiments } = await import('@/lib/storage-core/experiments');
+  const { compatibilityFailure } = await import('@/lib/storage-core/compat');
+  try {
+    return await withCoreExperiments(request, async () => {
+      const { actor, options } = requireCoreExperimentContext();
+      const [{ diagnosedExecutionIds }, { listDiagnosedExecutionIds }] = await Promise.all([
+        import('@/lib/diagnosis/runs'), import('@/lib/diagnosis/core-run'),
+      ]);
+      const ids = [...new Set([...diagnosedExecutionIds(actor.username), ...await listDiagnosedExecutionIds()])];
+      if (ids.length) {
+        const filters = JSON.parse(url.searchParams.get('filters') ?? '[]') as unknown[];
+        for (let start = 0; start < ids.length; start += 1000) {
+          filters.push({ column: 'id', operator: 'none of', value: ids.slice(start, start + 1000) });
+        }
+        url.searchParams.set('filters', JSON.stringify(filters));
+      }
+      return handleCompatibleObserveData(new Request(url, { headers: request.headers, signal: request.signal }), options);
+    });
+  } catch (error) {
+    return compatibilityFailure(error);
+  }
 }
 
 export async function DELETE(request: Request) {

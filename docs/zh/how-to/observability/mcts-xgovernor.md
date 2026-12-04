@@ -15,7 +15,7 @@ changefreq: monthly
 MCTS 服务由使用方负责准备；接入前应满足：
 
 - MCTS 原命令能够连接 xGovernor，并在完成任务后生成 `artifact.patch`；
-- 执行机有 Python 3.11+；SWE-bench 还需在所配置 Python 环境安装 `datasets`，ZSoft 需兼容当前执行契约的插件；
+- 执行机有 Python 3.11+；SWE-bench 还需在所配置 Python 环境安装 `datasets`；
 - xGovernor 主机已安装 Pi CLI 和桥接扩展，并配置好模型凭据、E2B 凭据及 `swepro-docker` 模板；
 - 执行机有 Node.js 22.19.0+，能够访问 Agent Insight，且已有平台账号的 API Key。
 
@@ -121,13 +121,13 @@ agent-insight-mcts-run --upstream http://127.0.0.1:8787 -- <原 MCTS 命令>
 
 客户端会直接调用配置的 Python 解释器，保留该虚拟环境中的依赖，不需要在交互终端中激活环境。
 
-启动检查按 Benchmark 分别探测公共前提和专用依赖，SWE-bench 与 ZSoft 的准备要求分别见对应部署指南。SWE-bench 提示“未找到 datasets”时检查所配置的 Python；探测超时需结合执行机负载诊断，不能据此判断缺包。Case 的 Agent 执行上限与环境探测期限分别处理。
+启动检查按 Benchmark 分别探测公共前提和专用依赖，SWE-bench 的准备要求分别见对应部署指南。SWE-bench 提示“未找到 datasets”时检查所配置的 Python；探测超时需结合执行机负载诊断，不能据此判断缺包。Case 的 Agent 执行上限与环境探测期限分别处理。
 
 选择支持运行参数的主机后，在实验向导配置本次搜索参数，或导入并保存个人模板；默认值来自执行机，编辑只影响当前实验。详情见[运行参数说明](../evaluation/experiments.md)。用户无需手动填写 Case ID 或输出路径。
 
 SWE-bench 执行完成后，应同时看到最终 `model.patch`、根 Trace 和平台独立评测结果；采集到分支 Trace 不代表已生成提交物。停止实验后等待本次运行退出、上传并释放资源。Agent 超时覆盖 MCTS 命令执行全程；根 Trace 从首次 xGovernor 调用开始，显示时长可能更短。
 
-常驻客户端需要包含 `executor/mcts-runtime.cjs` 和 `pi-mcts` 能力发现逻辑；仅安装采集代理不会自动获得 Benchmark 执行能力。公共服务与客户端更新见 [Benchmark 通用服务部署指南](../evaluation/benchmarks/deploy-services.md#72-参数配置与客户端更新)，Benchmark 专属准备分别见 [SWE-bench](../evaluation/benchmarks/deploy-swe-bench.md) 与 [ZSoft](../evaluation/benchmarks/deploy-zsoft.md)。
+常驻客户端需要包含 `executor/mcts-runtime.cjs` 和 `pi-mcts` 能力发现逻辑；仅安装采集代理不会自动获得 Benchmark 执行能力。公共服务与客户端更新见 [Benchmark 通用服务部署指南](../evaluation/benchmarks/deploy-services.md#72-参数配置与客户端更新)，Benchmark 专属准备分别见 [SWE-bench](../evaluation/benchmarks/deploy-swe-bench.md)。
 
 ## 数据流与展示
 

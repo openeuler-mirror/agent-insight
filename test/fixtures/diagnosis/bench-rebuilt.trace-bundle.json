@@ -1,0 +1,108 @@
+{
+  "format": "agent-insight.trace-bundle",
+  "version": 1,
+  "exportedAt": "2026-11-28T00:00:00Z",
+  "rootExecutionId": "bench-fixture",
+  "executions": [
+    {
+      "execution": {
+        "id": "bench-fixture",
+        "taskId": "bench-fixture",
+        "timestamp": "2026-11-28T00:00:00Z",
+        "framework": "miniswe",
+        "model": "fixture",
+        "isSubagent": false,
+        "skills": [],
+        "invokedSkills": [],
+        "observedAgents": [
+          "agent"
+        ]
+      },
+      "session": {
+        "taskId": "bench-fixture",
+        "query": "Write the requested report with a header.",
+        "startTime": "2026-11-28T00:00:00Z",
+        "endTime": null,
+        "interactions": [
+          {
+            "role": "user",
+            "content": "Write the requested report with a header.",
+            "trace_name": "Bench source task brief"
+          },
+          {
+            "role": "assistant",
+            "agent": "agent",
+            "content": "",
+            "parts": [
+              {
+                "type": "tool",
+                "callID": "bench-call-0",
+                "tool": "shell",
+                "state": {
+                  "status": "error",
+                  "input": {
+                    "command": "build"
+                  },
+                  "output": "missing prerequisite"
+                }
+              }
+            ],
+            "tool_calls": [
+              {
+                "id": "bench-call-0",
+                "type": "function",
+                "function": {
+                  "name": "shell",
+                  "arguments": "{\"command\": \"build\"}"
+                },
+                "state": "error",
+                "output": "missing prerequisite",
+                "exit_code": 2
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "agent": "agent",
+            "content": "Submission body",
+            "trace_name": "Bench submission summary",
+            "parts": [
+              {
+                "type": "reasoning",
+                "text": "Analysis only"
+              },
+              {
+                "type": "text",
+                "text": "Submission body"
+              },
+              {
+                "type": "tool",
+                "callID": "bench-call-1",
+                "tool": "shell",
+                "state": {
+                  "status": "unknown",
+                  "input": {
+                    "command": "TOOL_CALL finish({\"message\": \"Submission body\"})"
+                  },
+                  "output": ""
+                }
+              }
+            ],
+            "tool_calls": [
+              {
+                "id": "bench-call-1",
+                "type": "function",
+                "function": {
+                  "name": "shell",
+                  "arguments": "{\"command\": \"TOOL_CALL finish({\\\"message\\\": \\\"Submission body\\\"})\"}"
+                },
+                "state": "unknown",
+                "output": ""
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

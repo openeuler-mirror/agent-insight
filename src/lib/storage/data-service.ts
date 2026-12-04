@@ -1289,6 +1289,7 @@ const AUDIT_DATA_MUTATIONS = process.env.AUDIT_DATA_MUTATIONS === '1' || process
 
 interface ReadRecordFilters {
     excludedTaskIds?: string[];
+    excludedExecutionIds?: string[];
     query?: string;
     taskId?: string;
     taskIds?: string[];
@@ -2115,6 +2116,9 @@ async function readRecordsInternal(
 
     if (filters?.excludedTaskIds?.length) {
         where.AND = [...((where.AND as any[]) ?? []), { OR: [{ taskId: null }, { taskId: { notIn: filters.excludedTaskIds } }] }];
+    }
+    if (filters?.excludedExecutionIds?.length) {
+        where.AND = [...((where.AND as any[]) ?? []), { id: { notIn: filters.excludedExecutionIds } }];
     }
 
     if (part === 'stats' && !process.env.DB_HOST) {

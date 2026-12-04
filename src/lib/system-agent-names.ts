@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+export const AGENT_DEBUG_AGENT_NAME = 'agent-debug';
+export const AGENT_DEBUG_PREVIOUS_NAMES = ['fault-diagnosis-agent'] as const;
+
 /**
  * 系统/内置 Agent 名称清单（纯数据,不依赖 Prisma,前后端都能 import）。
  *
@@ -29,7 +32,8 @@ export const SYSTEM_AGENT_NAMES: readonly string[] = [
   // 平台辅助功能 agent: 不是在"用 skill"业务,是在"维护 skill 元数据"。
   // 它们的 trace 出现在 case analysis 列表里会误导用户判断 skill 真实使用情况。
   'skill-generator-agent', // skill 生成对话(产 skill, 不消费 skill)
-  'fault-diagnosis-agent', // 故障诊断对话(专用场景, 不是用户任务)
+  AGENT_DEBUG_AGENT_NAME, // 故障诊断对话(专用场景, 不是用户任务)
+  ...AGENT_DEBUG_PREVIOUS_NAMES,
   'skill-optimizer-chat',  // skill 优化对话(改 skill, 不消费)
 
   // 评测器 agent: 它们的工作是评估别的 trace, 自己产的 trace 不是"对 skill 的真实调用"。
@@ -70,7 +74,8 @@ export function isInternalSystemAgentTrace(agentName: string | null | undefined)
  */
 const HIDDEN_FROM_CASE_ANALYSIS = new Set<string>([
   'skill-generator-agent',
-  'fault-diagnosis-agent',
+  AGENT_DEBUG_AGENT_NAME,
+  ...AGENT_DEBUG_PREVIOUS_NAMES,
   'skill-optimizer-chat',
   'ras-judge',
   'trace-quality-evaluator',

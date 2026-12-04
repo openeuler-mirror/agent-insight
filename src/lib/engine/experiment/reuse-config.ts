@@ -21,6 +21,8 @@ import { readSavedOptions } from './runtime-options'
 import { customEvaluatorsForReuse } from '@/lib/evaluators/evaluator-skill-service'
 import { prisma } from '@/lib/storage/prisma'
 import { createBenchmarkExperiment } from '@/lib/benchmark/experiment-service'
+import { readBenchmarkReuseConfig } from '@/lib/benchmark/reuse'
+import { ReliabilityError } from '@/lib/reliability/client-registry'
 import { assertTraceGenerationTarget, loadTraceGenerationRetryRequest } from '@/lib/engine/experiment/trace-generation'
 import { defaultExperimentName, defaultSkillExperimentName } from '@/lib/engine/experiment/experiment-name'
 import { cloneWorkbenchExperimentFromFrozenConfig } from '@/lib/skill-workbench/experiment-service'
@@ -64,10 +66,29 @@ async function cloneCoreExperimentFromFrozenConfig(input:{sourceExperimentId:str
   const source=row.experiment
   if(!source)throw Object.assign(new Error('source experiment not found'),{status:404})
   const snapshot=parseObject(typeof source.configSnapshotJson==='string'?source.configSnapshotJson:null)
+  if (source.scope === 'benchmark') {
+    const frozen = readBenchmarkReuseConfig(snapshot, source.cases)
+    const evaluatorIds = parseStringArray(String(source.evaluatorIdsJson || ''))
+    if (!evaluatorIds.length || evaluatorIds.some(id => !Object.hasOwn(frozen.coreAssets.evaluators, id))
+      || typeof source.evaluatorConfigsJson !== 'string') {
+      throw new ReliabilityError('SOURCE_EVALUATOR_CONFIG_INCOMPLETE', '原实验缺少评估器冻结配置，请使用“复用评测配置”重新确认。', 409)
+    }
+    const created = await createBenchmarkExperiment({
+      user: input.user, name: defaultExperimentName(), agentName: String(source.agentName || frozen.runConfig.agent),
+      datasetId: frozen.datasetId, agentEvalDatasetId: frozen.agentEvalDatasetId,
+      caseSelection: { mode: 'explicit', caseIds: frozen.caseIds },
+      clientId: frozen.clientId, runConfig: frozen.runConfig, evaluatorIds,
+      frozenCustomEvaluators: await customEvaluatorsForReuse(input.user, evaluatorIds, snapshot),
+      reuse: {
+        sourceExperimentId: input.sourceExperimentId, datasetContentHash: frozen.datasetContentHash,
+        evaluatorConfigsJson: source.evaluatorConfigsJson, coreAssets: frozen.coreAssets,
+      },
+    })
+    return { id: created.id, scope: 'benchmark' }
+  }
   const assets=snapshot.coreAssets as {schemaVersion?:unknown;evaluators?:unknown;releases?:unknown}|undefined
   if(!assets||assets.schemaVersion!==1||!assets.evaluators||!assets.releases)throw Object.assign(new Error('Frozen core Experiment assets unavailable'),{status:409})
   if(source.scope==='skill-workbench'&&snapshot.grayscaleTaskId)return cloneWorkbenchExperimentFromFrozenConfig(input.user,String(source.id))
-  if(source.scope==='benchmark')throw Object.assign(new Error('Frozen-config clone requires the matching Benchmark domain'),{status:503})
   if(source.scope==='skill-workbench'&&(snapshot.traceSource==='generate'||source.preset!=='use-case'))throw Object.assign(new Error('原 Skill 实验缺少冻结的任务配置，请通过复用同配置重新确认'),{status:409})
   const rawCases=Array.isArray(source.cases)?source.cases as Array<Record<string,unknown>>:[]
   const cases=rawCases.filter(item=>!item.deletedAt)

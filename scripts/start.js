@@ -36,7 +36,7 @@ const {
   readCurrentRuntime,
   resolveBootstrapPython,
   verifyManagedPython,
-} = require('./lib/fi-python-runtime.js')
+} = require('./lib/fi-python-runtime.cjs')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
 

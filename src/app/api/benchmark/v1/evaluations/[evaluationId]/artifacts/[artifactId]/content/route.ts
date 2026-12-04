@@ -1,4 +1,3 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode'
 import {withCoreExperiments,requireCoreExperimentContext} from '@/lib/storage-core/experiments'
 import {coreBenchmarkArtifactResponse} from '@/lib/benchmark/core-public-callback'
 /*
@@ -17,10 +16,10 @@ import {coreBenchmarkArtifactResponse} from '@/lib/benchmark/core-public-callbac
  * limitations under the License.
  */
 
-import { evidenceContentDisposition } from '../../../../../../../../../../packages/benchmark-protocol/artifact-path.cjs'
-import { resolveUser } from '@/lib/auth/auth'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
-import { readBenchmarkEvaluationArtifact } from '@/lib/benchmark/experiment-result-service'
+import { readBenchmarkEvaluationArtifact, readBenchmarkEvaluationEvidenceArchive } from '@/lib/benchmark/experiment-result-service'
+import { benchmarkEvidenceArchiveResponse } from '@/lib/benchmark/artifact-archive'
+import { BENCHMARK_EVIDENCE_ARCHIVE_VIEW } from '@/lib/benchmark/artifact-archive-contract'
 import { BenchmarkProtocolError } from '../../../../../../../../../../packages/benchmark-protocol/src/errors'
 
 export const dynamic = 'force-dynamic'
@@ -31,7 +30,18 @@ export async function GET(
 ) {
   try {
     const { evaluationId, artifactId } = await params
-    return await withCoreExperiments(req,async()=>coreBenchmarkArtifactResponse(await readBenchmarkEvaluationArtifact({evaluationId,artifactId,user:requireCoreExperimentContext().actor.username})))
+    return await withCoreExperiments(req, async () => {
+      const user = requireCoreExperimentContext().actor.username
+      const query = new URL(req.url).searchParams
+      if (query.get('view') === BENCHMARK_EVIDENCE_ARCHIVE_VIEW) {
+        const experimentId = query.get('experimentId')
+        if (!experimentId) throw new BenchmarkProtocolError('EXPERIMENT_REQUIRED', '缺少实验标识', 400)
+        return benchmarkEvidenceArchiveResponse(await readBenchmarkEvaluationEvidenceArchive({
+          experimentId, evaluationId, artifactId, user,
+        }))
+      }
+      return coreBenchmarkArtifactResponse(await readBenchmarkEvaluationArtifact({ evaluationId, artifactId, user }))
+    })
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/evaluations/artifacts/content')
   }

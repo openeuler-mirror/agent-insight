@@ -50,12 +50,24 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
    if (parsed.pathname !== '/v1/compat/observe/data') return fetch(url, init);
    const query = parsed.searchParams;
    reads.push(query);
-   if (!query.has('agentName')) {
+   if (query.get('summary') === 'agentGroups') {
      if (++groupReads === 1) return Response.json({code:'TRACE_INDEXING'}, {status:503});
-     return Response.json({value:[
-       {user:'alice',agentName:'template',framework:'jiuwenswarm'}, {user:'bob',agentName:'template',framework:'jiuwenswarm'},
-       {user:'alice',agentName:'template',framework:'opencode'}, {user:'alice',agentName:'stale',framework:'jiuwenswarm'}, ...ordinaryTraces,
-     ]});
+     assert.equal(query.get('workspace_id'), 'alice');
+     assert.equal(query.get('ownership'), 'user');
+     if (query.has('traceUser')) {
+       assert.equal(query.get('traceUser'), 'alice');
+       assert.equal(query.get('framework'), 'jiuwenswarm');
+       return Response.json({value:{agentGroups:[
+         {agentName:'template',framework:'jiuwenswarm',traces:1},
+         {agentName:'stale',framework:'jiuwenswarm',traces:1},
+       ]}});
+     }
+     return Response.json({value:{agentGroups:[
+       {agentName:'template',framework:'jiuwenswarm',traces:2},
+       {agentName:'ordinary',framework:'opencode',traces:2},
+       {agentName:'template',framework:'opencode',traces:1},
+       {agentName:'stale',framework:'jiuwenswarm',traces:1},
+     ]}});
    }
    if (query.get('agentName') === 'ordinary') {
      assert.equal(query.has('traceUser'), false);
@@ -85,7 +97,7 @@ test('Jiuwen uses the bound client catalogue for Core Trace lists and both compa
  const candidates = await withCoreExperiments(candidatesRequest,()=>agents(candidatesRequest),{fetcher});
  assert.equal(candidates.status,200);
  const payload = await candidates.json();
- assert.equal(groupReads, 2);
+ assert.equal(groupReads, 3);
  assert.equal(result.total, 1);
  assert.equal(payload.agents.find((item:{name:string})=>item.name===agent)?.traces, result.total);
  const ordinaryRequest = new Request('http://localhost/api/experiments/traces?agent=ordinary', {headers:request.headers});

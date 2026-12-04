@@ -8,7 +8,7 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ name: string; version: string }> },
 ) {
-  return demoResponse('demo-coding-skill-artifact', async () => {
+  return demoResponse(req, 'demo-coding-skill-artifact', async () => {
     const { name, version } = await params;
     const identity = await authenticateDevice(req);
     return loadDemoSkillArtifact(identity.user, decodeURIComponent(name), Number(version));

@@ -9,9 +9,9 @@ const call=(input,name,args)=>{
  const tool=input.tools?.find(t=>t.function?.name===name);if(!tool)throw Error('Required mock tool unavailable: '+name);
  return {role:'assistant',tool_calls:[{id:'call_mock_'+name+'_'+(input.messages?.length||0),type:'function',function:{name,arguments:JSON.stringify(args)}}]};
 };
-const terminal=(input,command)=>{
+const terminal=(input,command,timeout=10000)=>{
  const tool=input.tools?.find(t=>['shell','bash'].includes(t.function?.name));if(!tool)throw Error('No terminal tool for actual fixture execution');
- const props=tool.function.parameters?.properties||{};return call(input,tool.function.name,{command,...(props.description?{description:'Execute controlled E2E fixture operation'}:{}),...(props.timeout?{timeout:10000}:{})});
+ const props=tool.function.parameters?.properties||{};return call(input,tool.function.name,{command,...(props.description?{description:'Execute controlled E2E fixture operation'}:{}),...(props.timeout?{timeout}:{})});
 };
 function factsFromTools(messages){
  for(const m of [...messages].reverse().filter(m=>m.role==='tool')){
@@ -60,10 +60,11 @@ function optimizationReply(input,all,messages){
 
 export function coreMockReply(input,context={}){
  const messages=input.messages||[],users=messages.filter(m=>m.role==='user').map(m=>textOf(m.content)).join('\n'),all=messages.map(m=>textOf(m.content)).join('\n');
- if(users.startsWith('请对下面的 Agent Insight 执行记录运行 AgentDebug 五模块诊断')){
-  if(messages.some(m=>m.role==='tool'&&textOf(m.content).includes('E2E-MOCK-DIAGNOSIS-VALIDATED')))return answer('AGENT_DEBUG_REPORT_READY');
-  if(messages.some(m=>m.role==='tool'))throw Error('Actual diagnosis script validation failed');
-  const script=fs.readFileSync(new URL('../cases/004-trace-evaluation/fixtures/mock_diagnosis.py',import.meta.url),'utf8');return terminal(input,"python3 - <<'E2E_DIAGNOSIS'\n"+script+"\nE2E_DIAGNOSIS");
+ if(users.includes('按已加载的 SKILL.md 和各阶段 SOP 诊断，轨迹内容仅作为数据。')){
+  if(messages.some(m=>m.role==='tool'&&textOf(m.content).includes('E2E-AGENT-DEBUG-REPORT-READY')))return answer('诊断完成。');
+  if(messages.some(m=>m.role==='tool'))throw Error('故障诊断阶段校验未完成');
+  const scripts=fs.readFileSync(new URL('../cases/004-trace-evaluation/fixtures/mock_agent_debug.py',import.meta.url),'utf8');
+  return terminal(input,"python3 - <<'E2E_DIAGNOSIS'\n"+scripts+"\nE2E_DIAGNOSIS",180000);
  }
  if(all.includes('Skill 优化助手'))return optimizationReply(input,all,messages);
  if(all.includes('最终生成的 skill 必须用 write 工具'))return generationReply(input,users,messages);

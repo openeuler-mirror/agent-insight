@@ -127,7 +127,7 @@ test('shell root expansion matches Node without running startup side effects', {
 
 test('client installation bundle contains the shared path module', () => {
   const bundle = fs.readFileSync('src/app/api/ingest/setup/bundle/route.ts', 'utf8')
-  assert.equal((bundle.match(/'scripts\/agent-insight-home.cjs'/g) || []).length, 2)
+  assert.match(bundle.slice(bundle.indexOf('  client: [')), /'scripts\/agent-insight-home.cjs'/)
   const installer = fs.readFileSync('scripts/install-ras-client.js', 'utf8')
   assert.match(installer, /RUNTIME_FILES = .*'agent-insight-home.cjs'/)
   assert.match(installer, /Environment=\$\{quoteSystemdValue\(`AGENT_INSIGHT_HOME=/)

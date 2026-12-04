@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { publicTraceId, traceTarget } from '@/lib/trace-reference';
 import fs from 'node:fs';
 import test from 'node:test';
 import React from 'react';
@@ -418,6 +419,7 @@ async function navigationHarness(run: (scope: Record<string, unknown>) => void, 
         }));
         let pending: Promise<URLSearchParams> | undefined;
         run({
+            publicTraceId, traceTarget,
             setSelectedExecution: () => {}, reportTraceDetailView: () => {}, setImportResult: () => {},
             importResult: { rootTaskId: 'trace-123' },
             setTraceTarget: (value: { taskId: string | null; executionId: string | null }, options?: { history?: 'push' | 'replace' }) => {
@@ -481,6 +483,15 @@ test('switching away from an exact execution clears its identity in the same his
     assert.equal(updates.length, 1);
     assert.equal(updates[0].options.history, 'push');
     assert.equal(updates[0].queryString, '?taskId=trace-456');
+});
+
+test('Benchmark list navigation opens its public run URL and clears it when returning to the list', async () => {
+    const runId = 'erun_c04deb654ce94f2c8212099adee72415';
+    const id = `harbor:${runId}`;
+    const open = await navigationHarness(scope => expression(selectCallback, scope)({ task_id: id, upload_id: id }));
+    assert.equal(open[0].queryString, `?page=3&status=failed&benchmarkRunId=${runId}`);
+    const close = await navigationHarness(scope => expression(selectCallback, scope)(null), open[0].queryString);
+    assert.equal(close[0].queryString, '?page=3&status=failed');
 });
 
 test('a failed background update preserves the successful page without an error screen',async()=>{

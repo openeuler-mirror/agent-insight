@@ -284,42 +284,13 @@ class DatasetCompatibilityHTTPTests(unittest.TestCase):
 class DiagnosisCompatibilityHTTPTests(unittest.TestCase):
     setUp=TraceHTTPTests.setUp
     request=TraceHTTPTests.request
-    def test_core_conversation_checkpoint_finish_and_original_history_shape(self):
-        from services.storage.trace_metadata import TraceMetadata
-        from services.storage.tests.test_trace_transfer import MemoryFacts
-        from services.storage.tests.test_agent_traces import snapshot
-        from services.storage.trace_service import TraceQueries
-        from services.storage.observations import ObservationIngest
-        self.runtime.facts=MemoryFacts();self.runtime.authorized=AuthorizedStorage(self.runtime.iam,self.runtime.facts)
-        self.runtime.queries=TraceQueries(self.control,self.runtime.facts,cursor_secret=b'isolated-diagnosis-http-cursor')
-        self.runtime.ingest=ObservationIngest(self.control,self.runtime.facts);self.runtime.start_worker();self.addCleanup(self.runtime.close)
-        self.runtime.authorized.create_trace(self.token,'w','diagnosed','2026-11-13',source_namespace='fixture',native_trace_id='fixture')
-        TraceMetadata(self.control).register_aliases_for_provisioning('w','diagnosed',task_id='original-task',execution_id='original-execution')
+    def test_legacy_conversation_endpoints_are_retired(self):
         base='/v1/compat/fault/diagnosis/'
-        status,data,_=self.request(base+'session?workspace_id=w&executionId=original-task',self.token)
-        self.assertEqual(status,200);self.assertEqual(data['value'],dict(session=None,messages=[]))
-        status,started,_=self.request(base+'begin?workspace_id=w',self.token,body=dict(executionId='original-task',request_key='request',message='Why?',evidence_hash='a'*64,lease_owner='worker',opencode_session_id=None))
-        self.assertEqual(status,200);started=started['value'];sid=started['session']['id']
-        handle=dict(session_id=sid,request_key='request',lease_owner='worker',turn_fence=started['turn']['fence'])
-        status,saved,_=self.request(base+'checkpoint?workspace_id=w',self.token,body=dict(handle,expected_revision=1,content='完整回答'))
-        self.assertEqual(status,200);rev=saved['value']['turn']['revision']
-        terminal=dict(handle,expected_revision=rev,content='完整回答',state='done',opencode_session_id='provider-session')
-        self.assertEqual(self.request(base+'finish?workspace_id=w',self.token,body=terminal)[0],409)
-        own=snapshot(task='unrelated')
-        _,unrelated,_=self.request('/v1/compat/observe/agent-traces?workspace_id=w',self.token,body=own)
-        self.assertEqual(self.request(base+'finish?workspace_id=w',self.token,body=dict(terminal,trace_receipt=unrelated['value']))[0],409)
-        body=snapshot();body['context']=dict(parent_trace_id='diagnosed',diagnosis_session_id=sid,request_key='request',lease_owner='worker',turn_fence=handle['turn_fence'])
-        status,recorded,_=self.request('/v1/compat/observe/agent-traces?workspace_id=w',self.token,body=body)
-        self.assertEqual(status,200);terminal['trace_receipt']=recorded['value']
-        status,done,_=self.request(base+'finish?workspace_id=w',self.token,body=terminal)
-        self.assertEqual(status,200);self.assertEqual(done['value']['turn']['state'],'done')
-        status,history,_=self.request(base+'session?workspace_id=w&executionId=original-execution',self.token)
-        self.assertEqual(status,200);self.assertEqual([m['content'] for m in history['value']['messages']],['Why?','完整回答'])
-        self.assertEqual(history['value']['session']['opencodeSessionId'],'provider-session')
-        self.assertEqual(self.request(base+'session?workspace_id=w&executionId=original-task')[0],401)
-        status,_,_=self.request(base+'session?workspace_id=w',self.token,body=dict(executionId='original-task',opencodeSessionId='unknown'))
-        self.assertEqual(status,409)
-    def test_report_reservation_publication_and_deleted_head_fence(self):
+        for action in ['session','begin','checkpoint','finish']:
+            path=base+action+'?workspace_id=w'
+            self.assertEqual(self.request(path,self.token,body={} if action!='session' else None)[0],410)
+            self.assertEqual(self.request(path)[0],401)
+    def test_retiring_report_writer_preserves_shared_trace_evidence(self):
         from services.storage.tests.test_trace_transfer import MemoryFacts,bundle
         from services.storage.trace_service import TraceQueries
         from services.storage.observations import ObservationIngest
@@ -327,25 +298,11 @@ class DiagnosisCompatibilityHTTPTests(unittest.TestCase):
         self.runtime.queries=TraceQueries(self.control,self.runtime.facts,cursor_secret=b'isolated-report-http-cursor')
         self.runtime.ingest=ObservationIngest(self.control,self.runtime.facts);self.runtime.start_worker();self.addCleanup(self.runtime.close)
         self.assertEqual(self.request('/v1/compat/observe/traces/import?workspace_id=w',self.token,body={'bundle':bundle()})[0],200)
-        status,evidence,_=self.request('/v1/compat/observe/evidence?workspace_id=w&traceRef=task',self.token)
-        self.assertEqual(status,200)
-        base='/v1/compat/observe/reports/agent-debug'
-        self.assertEqual(self.request(base+'?workspace_id=w&executionId=root',self.token)[0],200)
-        reservation=dict(executionId='root',expectedSnapshotHash=evidence['value']['snapshot_hash'],interactionsHash='a'*64,generator='fixture',requestKey='run',leaseToken='L'*43)
-        status,started,_=self.request(base+'?workspace_id=w',self.token,body=reservation)
-        self.assertEqual(status,200);started=started['value'];row=started['row']
-        self.assertEqual(started['leaseToken'],'L'*43)
-        status,replayed,_=self.request(base+'?workspace_id=w',self.token,body=reservation)
-        self.assertEqual(status,200);self.assertEqual(replayed['value']['row']['id'],row['id']);self.assertEqual(replayed['value']['leaseToken'],started['leaseToken'])
-        path=base+'/'+row['id']+'?workspace_id=w'
-        status,_,_=self.request(path,self.token,method='PATCH',body=dict(revision=row['revision'],leaseToken='bad',status='done',payload={'summary':'forged'}))
-        self.assertEqual(status,403)
-        status,done,_=self.request(path,self.token,method='PATCH',body=dict(revision=row['revision'],leaseToken=started['leaseToken'],status='done',payload={'summary':'完整报告'},requestKey='publish'))
-        self.assertEqual(status,200);self.assertEqual(done['value']['payload']['summary'],'完整报告')
-        status,repeated,_=self.request(path,self.token,method='PATCH',body=dict(revision=row['revision'],leaseToken=started['leaseToken'],status='done',payload={'summary':'完整报告'},requestKey='publish'))
-        self.assertEqual(status,200);self.assertEqual(repeated['value']['row']['revision'],done['value']['row']['revision']);self.assertIsNone(repeated['value']['progress'])
-        self.assertEqual(self.request(base+'?workspace_id=w&executionId=task',self.token,method='DELETE')[0],200)
-        self.assertIsNone(self.request(base+'?workspace_id=w&executionId=root',self.token)[1]['value']['row'])
+        self.assertEqual(self.request('/v1/compat/observe/evidence?workspace_id=w&traceRef=task',self.token)[0],200)
+        self.assertEqual(self.request('/v1/compat/observe/evidence?workspace_id=w&executionId=root&view=execution',self.token)[0],200)
+        base='/v1/compat/observe/reports/agent-debug?workspace_id=w'
+        for method in ['GET','POST','PATCH','DELETE']:
+            self.assertEqual(self.request(base,self.token,method=method,body={} if method!='GET' else None)[0],410)
     def test_agent_snapshot_returns_indexed_receipt_and_preserves_original_provider_id(self):
         from services.storage.tests.test_trace_transfer import MemoryFacts
         from services.storage.tests.test_agent_traces import snapshot
@@ -444,23 +401,30 @@ class DiagnosisRunCompatibilityHTTPTests(unittest.TestCase):
     request=TraceHTTPTests.request
 
     def test_diagnosis_dispatch_requires_controller_freeze_proof_and_preserves_read_only_reads(self):
-        import hashlib,hmac,sys,types
+        import hashlib,hmac
         from unittest.mock import patch
+        from services.storage import diagnosis_runs
         key=Path(self.temp.name)/'diagnosis-controller-key';key.write_text('a'*64);key.chmod(0o600);self.runtime.controller_key_file=key
         calls=[]
         class Store:
             def __init__(self,control,**kwargs):self.verifier=kwargs.get('frozen_assets_verifier');self.reports=kwargs.get('trace_reports')
             def dispatch(self,action,token,workspace,body):
-                calls.append((action,token,workspace));return {'verified':bool(self.verifier and self.verifier(token,workspace,body)),'reports':self.reports is not None}
-        value={'action':'preview','experiment_id':'exp','case_id':'case'}
+                calls.append((action,token,workspace));return {'generator':'agent-debug-diagnosis:report','verified':bool(self.verifier and self.verifier(token,workspace,body)),'reports':self.reports is not None}
+        value={'action':'preview','experiment_id':'exp','case_id':'case','generator':'agent-debug-diagnosis:report'}
         digest=hashlib.sha256(json.dumps(value).encode()).hexdigest();proof=hmac.new(bytes.fromhex('a'*64),'\0'.join(('experiment-frozen-assets/v1','alice','w',digest)).encode(),hashlib.sha256).hexdigest()
         path='/v1/compat/diagnosis-runs?workspace_id=w';read=self.iam.issue_api_credential(self.token,'w',['read'])
-        with patch.dict(sys.modules,{'services.storage.diagnosis_runs':types.SimpleNamespace(DiagnosisRuns=Store)}):
+        with patch.object(diagnosis_runs,'DiagnosisRuns',Store):
             self.assertEqual(self.request(path,self.token,body=value)[0],403)
             status,data,_=self.request(path,self.token,body=value,headers={'x-storage-controller-proof':proof});self.assertEqual(status,200);self.assertTrue(data['value']['verified']);self.assertTrue(data['value']['reports'])
             self.assertEqual(self.request(path,self.token,body={**value,'case_id':'another'},headers={'x-storage-controller-proof':proof})[0],403)
             self.assertEqual(self.request(path,read,body={'action':'read','diagnosis_id':'one'})[0],200)
-        self.assertEqual([v[0] for v in calls],['preview','read'])
+            claim={'action':'claim','diagnosis_id':'one','worker_id':'worker'}
+            claim_hash=hashlib.sha256(json.dumps(claim).encode()).hexdigest()
+            claim_proof=hmac.new(bytes.fromhex('a'*64),'\0'.join(('experiment-frozen-assets/v1','alice','w',claim_hash)).encode(),hashlib.sha256).hexdigest()
+            self.assertEqual(self.request(path,self.token,body=claim,headers={'x-storage-controller-proof':proof})[0],403)
+            status,data,_=self.request(path,self.token,body=claim,headers={'x-storage-controller-proof':claim_proof})
+            self.assertEqual(status,200);self.assertTrue(data['value']['verified'])
+        self.assertEqual([v[0] for v in calls],['preview','read','read','read','claim'])
 
 class ExperimentExecutionControllerHTTPTests(unittest.TestCase):
     setUp=TraceHTTPTests.setUp
@@ -488,6 +452,69 @@ class BenchmarkCompatibilityHTTPTests(unittest.TestCase):
         key=Path(self.temp.name)/'benchmark-controller';key.write_text('a'*64);key.chmod(0o600);self.runtime.controller_key_file=key
         digest=hashlib.sha256(json.dumps(value).encode()).hexdigest()
         return hmac.new(bytes.fromhex('a'*64),'\0'.join((purpose,'alice','w',digest)).encode(),hashlib.sha256).hexdigest()
+
+    def test_platform_preset_available_on_first_read_without_a_publisher(self):
+        import hashlib
+        from services.storage.tests.test_benchmark_core import BenchmarkCoreTests
+        body=BenchmarkCoreTests.dataset(self)
+        name=body['public_dataset']['name']
+        identity='bp_'+hashlib.sha256(name.encode()).hexdigest()
+        body.update(dataset_id=identity, adapter_key='harbor', content_hash='sha256:'+'a'*64,
+                    source={'datasetVersion':'b'*64})
+        public_id='public_'+identity
+        body['public_dataset']['id']=public_id
+        register={'action':'register','preset':body}
+        key=Path(self.temp.name)/'controller'
+        key.write_text('a'*64)
+        key.chmod(0o600)
+        self.runtime.controller_key_file=key
+        url='/v1/compat/benchmarks?catalog=platform'
+        status,_,_=self.request(url,self.token,register)
+        self.assertEqual(status,403)
+        import hmac
+        def publish(request):
+            digest=hashlib.sha256(json.dumps(request).encode()).hexdigest()
+            proof=hmac.new(bytes.fromhex('a'*64),'\0'.join(('benchmark-presets/v1','platform-presets','platform-presets',digest)).encode(),hashlib.sha256).hexdigest()
+            return self.request(url,body=request,headers={'x-storage-controller-proof':proof})
+        for reused in (False,True):
+            status,data,_=publish(register)
+            self.assertEqual(status,200,data)
+            self.assertEqual(data['value']['reused'],reused)
+        status,_,_=publish({'action':'register','preset':{**body,'content_hash':'sha256:'+'c'*64}})
+        self.assertEqual(status,409)
+        reader=self.iam.issue_api_credential(self.token,'w',['read'])
+        status,data,_=self.request('/v1/compat/datasets?workspace_id=w',reader,{'action':'list'})
+        self.assertEqual(status,200,data)
+        self.assertEqual([row['id'] for row in data['value']],[public_id])
+        self.assertNotIn('PRIVATE GOLD',json.dumps(data))
+        for _ in range(2):
+            status,data,_=self.request('/v1/compat/benchmarks?workspace_id=w',reader,{'action':'dataset_load','dataset_id':identity})
+            self.assertEqual(status,200,data)
+            self.assertTrue(data['value']['shared'])
+            self.assertEqual(len(data['value']['cases']),1)
+        create={'action':'create','dataset_id':identity,'operation_key':'preset-selection',
+                'experiment':{'id':'preset-experiment','name':'Preset selection','cases':[]},
+                'selection':{'mode':'explicit','caseIds':['dc']},'adapter':{'key':'harbor'}}
+        status,data,_=self.request('/v1/compat/benchmarks?workspace_id=w',self.token,create,
+                                   {'x-storage-controller-proof':self.proof('experiment-frozen-assets/v1',create)})
+        self.assertEqual(status,200,data)
+        self.assertEqual(data['value']['caseCount'],1)
+        ordinary={**body,'action':'dataset_import','dataset_id':'user-copy','share_workspace':True,'operation_key':'copy'}
+        writer=self.iam.issue_api_credential(self.token,'w',['read','write'])
+        status,_,_=self.request('/v1/compat/benchmarks?workspace_id=w',writer,ordinary,{'x-storage-controller-proof':self.proof('experiment-frozen-assets/v1',ordinary)})
+        self.assertEqual(status,403)
+        self.control.create_workspace('second','Second')
+        self.iam.create_principal('bob','bob','Bob')
+        self.iam.bind_workspace('second',principal_id='bob')
+        status,_,_=self.request('/v1/compat/datasets?workspace_id=second',reader,{'action':'list'})
+        self.assertEqual(status,403)
+        bob=self.iam.issue_session_for_provisioning('bob')
+        status,data,_=self.request('/v1/compat/benchmarks?workspace_id=second',bob,{'action':'dataset_list'})
+        self.assertEqual(status,200,data)
+        self.assertEqual([row['id'] for row in data['value']],[identity])
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM benchmark_dataset_heads').fetchone()[0],2)
+            self.assertEqual(con.execute("SELECT status FROM iam_principals WHERE principal_id='__agent_insight_system__'").fetchone()[0],'disabled')
 
     def test_definition_dispatch_is_actor_and_body_bound(self):
         import sys,types

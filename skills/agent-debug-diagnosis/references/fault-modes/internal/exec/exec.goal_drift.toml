@@ -1,0 +1,46 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "执行目标偏差"
+silent_fault = "always"
+signals = []
+definition = '''
+执行过程中偏离原始目标，转向局部、次要或新目标；实际执行的动作与陈述的计划矛盾。
+'''
+observes = [
+    "后续动作服务的目标 ≠ 原始目标",
+    "转向新方向后不再回检原目标",
+]
+
+[diagnosis]
+method = '''
+对照 goal 与动作序列，看后续动作服务的目标是否还是原始目标。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 转向发生且不再回检的第一个决策步。
+'''
+example = '''
+goal 是修复登录失败，agent 中途转去重构配置模块且再未回来——转向的那一步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 转向新目标后的第一个动作，或不再回检原目标的收尾步。
+'''
+example = '''
+收尾消息汇报的是重构结果，登录问题只字未提。
+'''
+
+[[bounds]]
+fm = "exec.shortcut"
+distinguish = "计划内跳步"
+
+[[bounds]]
+fm = "exec.dep_violation"
+distinguish = "顺序错"
+
+[[bounds]]
+fm = "ctx.rule_conflict"
+distinguish = "规则冲突带偏"

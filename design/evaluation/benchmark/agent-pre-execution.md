@@ -1,12 +1,14 @@
 # Benchmark Agent 执行前服务端设计
 
+> 本文保留迁移前的设计。当前实现见[Harbor 架构与数据流](../../../docs/zh/explanation/evaluation/benchmarks/navigation.md)。
+
 > 聚焦步骤 01～04：创建实验 → 拆分 Case → 构造任务 → 下发执行器。前端、Agent 本地执行、Artifact 上传和评测服务分别见本目录其他文档。
 
 状态：已实现。浏览器统一实验入口、服务端冻结与串行调度、客户端控制通道及执行器步骤 04～07 已接通；真实 SWE-bench Verified Case 已贯穿步骤 01～07 测试。
 
 ## 1. 主流程
 
-以下流程从创建实验开始。在此之前，向导第二步点击“下一步”通过 `POST /api/experiments/environment-preparations` 检查、准备当前数据集、主机与 Agent 的执行环境，查询任务直到就绪后继续向导。该检查不要求已存在 Experiment，不代替实验创建时的能力校验与配置冻结。协议见[接入开发规范第 5.5 节](../../../docs/zh/how-to/evaluation/benchmarks/develop-benchmark.md#55-执行环境准备协议)。
+以下流程从创建实验开始。在此之前，向导第二步点击“下一步”通过 `POST /api/experiments/environment-preparations` 检查、准备当前数据集、主机与 Agent 的执行环境，查询任务直到就绪后继续向导。该检查不要求已存在 Experiment，不代替实验创建时的能力校验与配置冻结。
 
 ```text
 POST /api/experiments (scope=benchmark)

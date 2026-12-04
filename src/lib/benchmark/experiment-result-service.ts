@@ -27,7 +27,8 @@ import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src
 import { resolveAgentInsightDataPath } from '@/lib/env'
 import { prisma } from '@/lib/storage/prisma'
 import type { ExtendedPrismaClient } from '@/lib/storage/prisma-client'
-import { getBenchmarkAdapter } from './adapter-registry'
+import { buildBenchmarkEvidenceArchive } from './artifact-archive'
+import { isBenchmarkScoringArtifact } from './artifact-archive-contract'
 
 import {usesCoreBenchmark,withCoreBenchmarkReadView,benchmarkReadSource,readCoreBenchmarkArtifact} from './core-store'
 
@@ -121,15 +122,15 @@ async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) 
     select: {
       id: true,
       status: true,
-      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true } },
+      evaluatorIdsJson: true,
+      benchmarkBinding: { select: { adapterKey: true, expectedCaseCount: true, dataset: { select: { name: true } } } },
     },
   })
   if (!experiment?.benchmarkBinding) {
     throw new BenchmarkProtocolError('BENCHMARK_EXPERIMENT_NOT_FOUND', 'Benchmark 实验不存在', 404)
   }
-  const manifest = getBenchmarkAdapter(experiment.benchmarkBinding.adapterKey).manifest
-  const evaluatorKey = manifest.evaluation.evaluatorKey
-  const evaluatorId = `benchmark:${evaluatorKey}`
+  const evaluatorId = parseJson<string[]>(experiment.evaluatorIdsJson, []).find(id => id.startsWith('benchmark:')) || 'benchmark:harbor'
+  const evaluatorKey = evaluatorId.slice('benchmark:'.length)
   const runs = await benchmarkPrisma().benchmarkCaseRun.findMany({
     where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -323,10 +324,10 @@ async function getBenchmarkExperimentResultFromView(input:BenchmarkResultInput) 
     experimentId: experiment.id,
     status: ['done', 'partial'].includes(experiment.status) ? 'completed' : experiment.status,
     benchmark: {
-      key: manifest.adapterKey,
-      evaluatorKey: manifest.evaluation.evaluatorKey,
-      displayName: manifest.displayName,
-      presentation: manifest.presentation || null,
+      key: experiment.benchmarkBinding.adapterKey,
+      evaluatorKey,
+      displayName: experiment.benchmarkBinding.dataset.name,
+      presentation: null,
     },
     progress: {
       total: expectedTotal,
@@ -394,6 +395,55 @@ export async function readBenchmarkEvaluationArtifact(input: {
     throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_CONTENT_MISMATCH', '评测证据完整性校验失败', 409)
   }
   return { ...artifact, bytes }
+}
+
+export async function readBenchmarkEvaluationEvidenceArchive(input: {
+  experimentId: string
+  evaluationId: string
+  artifactId: string
+  user: string
+}) {
+  const load = () => benchmarkPrisma().benchmarkCaseRun.findMany({
+    where: { experimentId: input.experimentId, experimentCase: { deletedAt: null } },
+    select: {
+      evaluations: {
+        where: { id: input.evaluationId },
+        select: {
+          runtimeFactsJson: true,
+          artifacts: {
+            orderBy: { name: 'asc' },
+            select: { id: true, name: true, kind: true, sha256: true, sizeBytes: true },
+          },
+        },
+      },
+    },
+  })
+  const useCore = usesCoreBenchmark()
+  if (!useCore) {
+    const experiment = await benchmarkPrisma().experiment.findFirst({
+      where: { id: input.experimentId, user: input.user, scope: 'benchmark', deletedAt: null },
+      select: { id: true },
+    })
+    if (!experiment) throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_NOT_FOUND', '评测证据不存在', 404)
+  }
+  const runs = useCore
+    ? await withCoreBenchmarkReadView(input.experimentId, load)
+    : await load()
+  const evaluation = runs.flatMap(run => run.evaluations)[0]
+  if (!evaluation?.artifacts.some(artifact => artifact.id === input.artifactId)) {
+    throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_NOT_FOUND', '评测证据不存在', 404)
+  }
+  const files = evaluation.artifacts.filter(artifact => isBenchmarkScoringArtifact({
+    kind: artifact.kind,
+    evidenceSource: evidenceSource(evaluation.runtimeFactsJson, artifact.id),
+  }))
+  return buildBenchmarkEvidenceArchive(files, async (file) => {
+    const artifact = await readBenchmarkEvaluationArtifact({ ...input, artifactId: file.id })
+    if (artifact.name !== file.name || artifact.sha256 !== file.sha256 || artifact.bytes.byteLength !== file.sizeBytes) {
+      throw new BenchmarkProtocolError('EVALUATION_ARTIFACT_CONTENT_MISMATCH', '评测证据完整性校验失败', 409)
+    }
+    return artifact.bytes
+  })
 }
 
 export async function readBenchmarkRunArtifact(input: {

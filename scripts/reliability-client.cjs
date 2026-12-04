@@ -40,7 +40,8 @@ const { getAgentInsightHome } = require('./agent-insight-home.cjs')
 const { prepareSkillExperimentWorkspace } = require('./skill-experiment-workspace.cjs')
 const skillDeploymentRuntime = require('./skill-deployment-runtime.cjs')
 const { inspectOpencodeRuntime } = require('./opencode-runtime.cjs')
-const { checkOpenCodeModelConfigAsync } = require('./opencode-connection-config.cjs')
+const { checkOpenCodeModelConfigAsync, resolveHarborOpenCodeV2Model, resolveHarborHostOpenCode } = require('./opencode-connection-config.cjs')
+const { resolveHarborJiuwenModel } = require('./jiuwen-experiment-runtime.cjs')
 const { prepareOpencodeEventChannel, createOpencodeEventReader } = require('./opencode-experiment-events.cjs')
 const { createOrdinaryExperimentStore } = require('./ordinary-experiment-state.cjs')
 const { extractStructuredAgentError, sanitizeAgentDiagnostic, classifyAgentExitFailure, createAgentRunError, createOpencodeFailureMonitor } = require('./agent-run-diagnostics.cjs')
@@ -150,8 +151,8 @@ function loadConfig() {
 
 function mctsRuntime() {
   const candidates = [
-    path.join(__dirname, 'executor', 'mcts-runtime.cjs'),
-    path.join(__dirname, '..', 'services', 'executor', 'src', 'mcts-runtime.cjs'),
+    path.join(__dirname, 'executor', 'mcts-config.cjs'),
+    path.join(__dirname, '..', 'services', 'executor', 'src', 'mcts-config.cjs'),
   ]
   const runtimePath = candidates.find(candidate => fs.existsSync(candidate))
   return runtimePath ? require(runtimePath) : null
@@ -161,7 +162,6 @@ function executionRuntimePath() {
   const candidates = [path.join(__dirname, 'executor', 'execution-config.cjs'), path.join(__dirname, '..', 'services', 'executor', 'src', 'execution-config.cjs')]
   return candidates.find(candidate => fs.existsSync(candidate))
 }
-function executionRuntime() { return require(executionRuntimePath()) }
 function clearEnvironmentProbeCache() {
   cachedProbe = null
   cachedFiCwd = undefined
@@ -562,6 +562,7 @@ function capabilityDiscoveryFingerprint(cfg = {}) {
     path.join(configRoot, 'oh-my-openagent.json'),
     path.join(configRoot, 'oh-my-opencode.json'),
     path.join(xdgConfigRoot, 'xiaoo', 'config.toml'),
+    ...(process.env.XIAOO_CONFIG ? [process.env.XIAOO_CONFIG] : []),
     path.join(insightDataRoot, 'xiaoo-trace-collector', 'plugin.json'),
     which('xiaoo') || path.join(insightDataRoot, 'bin', 'xiaoo'),
     which('pi') || path.join(insightDataRoot, 'bin', 'pi'),
@@ -574,7 +575,6 @@ function capabilityDiscoveryFingerprint(cfg = {}) {
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'config.env'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'core', 'main.py'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'xgovernor_client.py'),
-    path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'task_plugins', 'zsoft'),
     path.join(mctsRepoDir || insightDataRoot, 'testcases_union', 'res', 'mode.py'),
     mctsPython,
     mctsTraceLauncher,
@@ -968,7 +968,7 @@ function buildCapabilities(cfg, opts) {
   if (jiuwenRuntime.ready || jiuwenRuntime.enterprise) {
     const existing = platforms.find(platform => platform.id === 'jiuwenswarm')
     const capability = {
-      ...(jiuwenRuntime.enterprise ? { version: 'enterprise-ws-v1', agentCatalog: jiuwenRuntime.agentCatalog || [], runBenchmarkCase: { version: 1, returnsTraceId: false } } : {}),
+      ...(jiuwenRuntime.enterprise ? { version: 'enterprise-ws-v1', agentCatalog: jiuwenRuntime.agentCatalog || [] } : {}),
       agents: jiuwenRuntime.enterprise ? jiuwenRuntime.agents || [] : ['main_agent'], models: jiuwenRuntime.models || [],
       runExperimentCase: { version: 2, returnsTraceId: true, ready: jiuwenRuntime.ready,
         ...(!jiuwenRuntime.ready ? { unavailableReason: jiuwenRuntime.reason } : {}) },
@@ -977,38 +977,14 @@ function buildCapabilities(cfg, opts) {
     if (existing) Object.assign(existing, capability)
     else platforms.push({ id: 'jiuwenswarm', ...capability })
   }
-  const mcts = mctsRuntime()
-  const mctsConfigured = Boolean(String(cfg.mctsRepoDir || '').trim())
-  const mctsProbe = mctsConfigured && mcts
-    ? mcts.probeMctsBenchmarkRuntime(cfg)
-    : { ready: false, reason: mcts ? 'MCTS 仓库路径未配置' : 'MCTS 执行器模块不存在' }
-  if (mctsConfigured) {
-    platforms = platforms.filter(platform => platform.id !== 'pi-mcts')
-    platforms.push({
-      id: 'pi-mcts', models: [], agents: ['pi-mcts'],
-      runBenchmarkCase: { version: 1, returnsTraceId: true },
-      actions: ['RUN_BENCHMARK_CASE'],
-    })
-  }
-  const zsoftProbe = mctsConfigured && mcts?.probeMctsZsoftRuntime
-    ? mcts.probeMctsZsoftRuntime(cfg) : { ready: false }
-  const mctsReady = mctsProbe.ready || zsoftProbe.ready
   const components = {
     clientVersion: AGENT_VERSION,
-    'mcts-zsoft-export/v1': { ready: zsoftProbe.ready, ...(zsoftProbe.reason ? { note: zsoftProbe.reason } : {}) },
-    'mcts-swe-bench/v1': { ready: mctsProbe.ready, ...(mctsProbe.reason ? { note: mctsProbe.reason } : {}) },
-    'git-workspace/v1': { ready: true },
+    'harbor/v1': { supported: true },
+    'harbor-snapshot-job/v1': { ready: true },
+    'harbor-snapshot-job-trace/v1': { ready: true },
     'concurrent-execution/v1': { ready: true },
-    'git-patch/v1': { ready: true },
-    'public-bundle-workspace/v1': { ready: true },
-    'zsoft-tasks-workspace/v3': { ready: true },
-    'single-file/v1': { ready: true },
   }
   for (const platform of platforms) {
-    if (platform.id === 'pi-mcts') {
-      components['agent-runtime/pi-mcts/v1'] = { ready: mctsReady, ...(!mctsReady && mctsProbe.reason ? { note: mctsProbe.reason } : {}) }
-      continue
-    }
     const runtime = runtimeFor(platform.id)
     components[`agent-runtime/${platform.id}/v1`] = {
       ready: platform.runExperimentCase?.returnsTraceId === true && runtime.ready,
@@ -1018,22 +994,7 @@ function buildCapabilities(cfg, opts) {
   for (const platform of platforms) {
     platform.parameterDefinitions = definitions.filter(definition => definition.targets.some(target => target.platform === platform.id))
   }
-  const execution = executionRuntime().executionCapabilities({ runtimeProbe: runtimeFor, nativePlatforms: platforms })
-  components['execution-backend/v1'] = { ready: true }
-  for (const capability of execution.profiles) {
-    for (const target of capability.profile.targets) {
-      let platform = platforms.find(item => item.id === target.platform)
-      const trace = capability.targetCapabilities?.[target.platform]?.returnsTraceId === true
-      if (!platform) {
-        platform = { id: target.platform, agents: target.agents, models: capability.profile.models, actions: ['RUN_BENCHMARK_CASE'] }
-        platforms.push(platform)
-      }
-      if (trace) platform.runBenchmarkCase = { version: 1, returnsTraceId: true }
-    }
-  }
   return {
-    executionProfiles: execution.profiles,
-    executionBindings: execution.config.bindings,
     platforms,
     actions: [...WHITELIST],
     components,
@@ -1045,23 +1006,7 @@ function buildCapabilities(cfg, opts) {
   }
 }
 
-function benchmarkAgentPlatformsFromCapabilities(capabilities) {
-  const components = capabilities?.components || {}
-  return [...new Set((capabilities?.platforms || [])
-    .filter((platform) => {
-      const executionReady = capabilities.executionProfiles?.some(item => item.profile.targets.some(target => target.platform === platform.id)
-        && (item.targetReadiness?.[platform.id] || item).ready)
-      if (executionReady && platform.runBenchmarkCase?.returnsTraceId === true) return true
-      const component = components[`agent-runtime/${platform.id}/v1`]
-      const ready = component === true
-        || (component && typeof component === 'object' && component.ready !== false)
-      const benchmarkTrace = platform.runBenchmarkCase?.returnsTraceId === true
-        || platform.runExperimentCase?.returnsTraceId === true
-      return benchmarkTrace && ready
-    })
-    .map((platform) => String(platform.id || '').trim())
-    .filter(Boolean))]
-}
+
 
 /**
  * 把同一份探测结果转成 FI Worker 期望的 inventory 形状。
@@ -2584,8 +2529,6 @@ async function reportEnvironmentCapabilities(cfg, result) {
     await api(cfg, 'PUT', '/api/reliability/client/v1/capabilities', {
       revision: `cap_${REVISION_EPOCH}_${capabilitiesRevision}`, partial: true, ...capabilities,
     })
-    const ready = benchmarkAgentPlatformsFromCapabilities(capabilities)
-    benchmarkExecutor?.setAgentPlatforms([...new Set([...benchmarkExecutor.agentPlatforms, ...ready])])
   }
   if (result.fiInventory) {
     const platforms = { ...cachedProbe?.platforms }
@@ -2602,22 +2545,19 @@ async function reportEnvironmentCapabilities(cfg, result) {
   }
 }
 
-function syncBenchmarkExecutorCapabilities(executor, capabilities) {
-  const platforms = benchmarkAgentPlatformsFromCapabilities(capabilities)
-  executor?.setAgentPlatforms(platforms)
-  return platforms
-}
+
 
 async function refreshCapabilityReports(cfg, { force = false } = {}) {
   const fingerprint = capabilityDiscoveryFingerprint(cfg)
   if (!force && fingerprint === lastCapabilityFingerprint) return false
   if (capabilityRefreshInFlight) return capabilityRefreshInFlight
   capabilityRefreshInFlight = (async () => {
-    const [fi] = await Promise.all([probeFaultInjectionIsolated(cfg), refreshPiModelCatalog(),
-      require('./jiuwen-enterprise-ws.cjs').enterpriseWs.refresh().catch(error => logErr('enterprise discovery failed', error.message))])
+    const [fi] = await Promise.all([
+      probeFaultInjectionIsolated(cfg), refreshPiModelCatalog(),
+      require('./jiuwen-enterprise-ws.cjs').enterpriseWs.refresh().catch(error => logErr('enterprise discovery failed', error.message)),
+    ])
     cacheSuccessfulProbe(fi)
     const capabilities = buildCapabilities(cfg)
-    syncBenchmarkExecutorCapabilities(benchmarkExecutor, capabilities)
     await reportCapabilities(cfg, capabilities)
     await sendFiHeartbeat(cfg)
     lastCapabilityFingerprint = fingerprint
@@ -2771,6 +2711,7 @@ function recoverEnvironmentTasks(cfg) {
 }
 
 async function main() {
+  process.env.AGENT_INSIGHT_BENCHMARK_RUNTIME = path.join(CLIENT_HOME, 'benchmark-runtime')
   const cfg = loadConfig()
   if (!cfg.insightBaseUrl || !cfg.clientId || !cfg.deviceCredential) {
     logErr('缺少 insightBaseUrl / clientId / deviceCredential，请先执行安装脚本完成注册')
@@ -2804,24 +2745,29 @@ async function main() {
   const runtimePath = runtimeCandidates.find((candidate) => fs.existsSync(candidate))
   if (!runtimePath) throw new Error('Benchmark executor runtime 不存在')
   const { createBenchmarkExecutor } = require(runtimePath)
-  const executorCapabilities = buildCapabilities(cfg, {
-    probe: { ready: false, note: 'initial inventory pending', platforms: {} },
-  })
+  const { traceApiKey } = require(path.join(path.dirname(runtimePath), 'xgovernor', 'credentials.cjs'))
   benchmarkExecutor = createBenchmarkExecutor({
     clientId: cfg.clientId,
     deviceCredential: cfg.deviceCredential,
     insightBaseUrl: cfg.insightBaseUrl,
     baseDir: CLIENT_HOME,
     agentInsightHome: getAgentInsightHome(),
-    mctsConfig: { mctsRepoDir: cfg.mctsRepoDir },
-    publicBundleDir: cfg.publicBundleDir,
+    resolveHostModel: (agent, model, signal, instruction) => {
+      if (agent.startsWith('opencode-host.')) {
+        const executable = which('opencode')
+        const runtime = probeExperimentRuntime('opencode', executable)
+        if (!executable || !runtime.ready || runtime.major !== 2) throw new Error('本机 OpenCode v2 运行时不可用')
+        return resolveHarborHostOpenCode(executable, runtime.version, agent, model, { signal, instruction })
+      }
+      if (agent === 'opencode-v2') return resolveHarborOpenCodeV2Model(which('opencode') || 'opencode', model, { signal })
+      if (agent === 'jiuwenswarm') return resolveHarborJiuwenModel(model, signal)
+    },
+    getHarborTraceApiKey: () => traceApiKey({ traceApiKeyEnv: 'AGENT_INSIGHT_API_KEY' }, {
+      ...process.env, AGENT_INSIGHT_HOME: getAgentInsightHome(),
+    }),
     log: (...args) => log(...args),
     tryAcquireSlot: tryAcquireExecutionSlot,
     releaseSlot: releaseExecutionSlot,
-    agentPlatforms: benchmarkAgentPlatformsFromCapabilities(executorCapabilities),
-    runAgent: (payload) => ['pi-mcts', 'xiao-mcts'].includes(payload.platform)
-      ? mctsRuntime().runMctsBenchmarkCase(cfg, payload)
-      : runExperimentCase(cfg, payload, payload.onTraceId),
     logError: (...args) => logErr(...args),
   })
   await benchmarkExecutor.recover()
@@ -3153,8 +3099,6 @@ module.exports = {
   buildCapabilities,
   reportCapabilities,
   mergePiRuntimeCapability,
-  benchmarkAgentPlatformsFromCapabilities,
-  syncBenchmarkExecutorCapabilities,
   buildExperimentCaseInvocation,
   runExperimentCase,
   normalizeExecutionConversation,

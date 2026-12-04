@@ -24,6 +24,8 @@ Collector 记录保留原始来源标记。默认时间排序的列表、统计�
 
 列表页承担“发现样本”和“缩小范围”两类工作，适合先从大量执行记录中筛出值得进入详情的 Trace。
 
+JiuwenSwarm 的主 Trace 使用默认名称 `main_agent` 时，列表的 **Agent** 列显示 `jiuwenswarm`。自定义 Agent 名称按采集值显示。
+
 首次打开或更换筛选条件时，列表会自动重试短暂的网络或服务故障。重试耗尽后可点击 **重试**。同一页后台刷新遇到短暂故障时会保留上次成功加载的记录，持续延迟时显示上次更新时间。登录过期或权限不足时会清空记录并提示原因。
 
 使用管理员账号查看时，Trace 列表默认展示所有用户的数据，包括未归属用户的记录；列表默认显示 **用户** 列，可在“列设置”中隐藏或调整列宽。筛选区的 **用户** 默认选择“全部用户”，下拉列出已有 Trace 的账号；选定账号后，列表和顶部统计一起按该账号收敛，可与时间、框架等条件组合。该选择会保存在链接和当前标签页的筛选记忆中，“重置筛选”恢复全部用户。用户筛选不改变管理员的全局查看权限，也不改变仪表盘的全量统计范围。普通用户只展示本人 Trace，列表不显示用户列。筛选、顶部统计、详情和导出沿用同一可见范围，Trace 的原所属用户不变。
@@ -253,6 +255,8 @@ Langfuse / LangGraph Trace 继续使用原有的 Agent Trace 界面，并把根�
 
 AcTrail Trace 的 LLM Input 同样直接使用每次模型请求上报的完整消息，而不是从相邻事件猜测。内容块会先整理成可读文本，系统提示和旧轮次放入 History；本轮工具交互按调用标识显示为一组 Assistant 工具调用与 User 工具结果，不会因为旧消息的正文发生轻微变化而把多轮历史混入 Current input。单条消息及历史条数仍有上限保护。AcTrail 没有单独上报某个工具结果时，平台会从后续模型请求中按相同工具调用标识回填结果，并将其后连续的文本块一起作为输出。失败的模型调用会显示 AcTrail 实际上报的 HTTP 状态码和原因，例如 `LLM 调用失败：HTTP 404 Not Found`。Agent 名称优先使用 AcTrail 明确上报的名称；如果只上报了 `agent identity process-*` 这类进程占位名，平台会在请求信息足够明确时识别实际 Agent，例如 `claude-cli` 显示为 `Claude Code`。
 
+在 xiaoO Benchmark 的 Case 中打开 Trace，选择第一个 LLM 节点，可在 **Input → Current input** 查看已采集的题目正文。
+
 Langfuse 按已结束 span 增量上报时，子 Agent 可能早于应用根 span 到达。平台会等待可确认的顶层 span 后再生成主 Trace，避免把 `intent-agent` 等子 Agent 临时显示为主 Agent。
 
 ### 详情页主要区域
@@ -267,7 +271,7 @@ Langfuse 按已结束 span 增量上报时，子 Agent 可能早于应用根 spa
 - Token 消耗
 - 成本或资源消耗估算
 
-若在 **可靠性观测详情**（`/agent-ras/trace/[taskId]`）打开关联了环内 RAS 的 Trace，顶部会出现可折叠的 **可靠性异常**摘要条：严重度分布芯片、单故障单行列表（操作如「中断输出流」，原始协议值为 `abort_stream`）。默认收起以免挤占链路；展开后点选某行可定位完整链路中的故障节点，右侧展示检测摘要与恢复动作/结果。这与「故障诊断 / Fault」不同——Fault 是事后 AgentDebug；RAS 标记是环内实时检测落库后的只读回放。
+若在 **可靠性观测详情**（`/agent-ras/trace/[taskId]`）打开关联了环内 RAS 的 Trace，顶部会出现可折叠的 **可靠性异常**摘要条：严重度分布芯片、单故障单行列表（操作如「中断输出流」，原始协议值为 `abort_stream`）。默认收起以免挤占链路；展开后点选某行可定位完整链路中的故障节点，右侧展示检测摘要与恢复动作/结果。这与「故障诊断」不同——故障诊断是事后的 `agent-debug-diagnosis` 分析；RAS 标记是环内实时检测落库后的只读回放。
 
 可靠性详情同时提供两种定位方式：
 
@@ -437,7 +441,7 @@ dsh plugin --profile web remove agent-insight-deepseek-harness-observability
 
 选中 Agent 节点后，右侧 **Skills** 页签从该节点及其子树的实际调用中识别 Skill。OpenCode v1 的 `skill({name: "..."})` 和 v2 的 `skill({id: "..."})` 均可识别；这里的 `id` 是 OpenCode 的 Skill 名称参数，不是平台的数据库 ID。
 
-旧 Trace 即使没有保存 Skill 关联字段，只要交互中保留了调用参数，详情页也能读取，无需重新执行任务。故障诊断的 **Skills 步骤核验** 按根 Agent 自己调用的 Skill 选择分析目标，不会把仅由子 Agent 调用的 Skill 绑定到根节点。若 Trace 未关联可核验的 Skill，或关联资产在当前账号的 Skill 管理中心不可见，页面会显示「已跳过」，智能诊断仍可独立完成。
+旧 Trace 即使没有保存 Skill 关联字段，只要交互中保留了调用参数，详情页也能读取，无需重新执行任务。
 
 ## 推荐使用路径
 
@@ -465,7 +469,7 @@ dsh plugin --profile web remove agent-insight-deepseek-harness-observability
 2. 进入详情页，先看顶部摘要区确认失败状态
 3. 在 Span 列表中找到最后一个异常节点
 4. 结合时间轴和父子关系回溯问题源头
-5. 必要时进入 [智能诊断](../diagnosis/agent-debug/diagnosis.md) 做进一步归因
+5. 必要时进入 [故障诊断](../diagnosis/agent-debug/diagnosis.md) 做进一步归因
 
 关键判断点不是“哪里先报错”，而是“哪里最先偏离预期”。
 
@@ -504,7 +508,7 @@ dsh plugin --profile web remove agent-insight-deepseek-harness-observability
 这些样本后续适合用于：
 
 - 转换为评测数据集
-- 进入智能诊断做归因对照
+- 进入故障诊断做归因对照
 - 作为优化前后的基线样本
 - 支撑 Skill、流程或提示词优化
 
@@ -518,7 +522,7 @@ dsh plugin --profile web remove agent-insight-deepseek-harness-observability
 
 ## 下一步
 
-- 想对异常执行做自动归因： [智能诊断](../diagnosis/agent-debug/diagnosis.md)
+- 想对异常执行做自动归因： [故障诊断](../diagnosis/agent-debug/diagnosis.md)
 - 想看整体健康趋势： [质量监控](./quality-monitoring.md)
 - 想把典型 Trace 转成数据集： [从 Trace 回流数据项](../evaluation/datasets.md#从-trace-回流数据项)
 - 想回到运行观测总览： [运行观测](../../explanation/observability/overview.md)
@@ -534,7 +538,7 @@ dsh plugin --profile web remove agent-insight-deepseek-harness-observability
 - 失败行展示简要原因，「查看原因」展开详情。网络或服务暂不可用等可恢复失败支持单项重试与批量重试；格式校验失败、文件超限等永久失败不提供重试。重试不会重复导入已成功的文件。
 - 「停止后续导入」立即停止尚未开始的文件，正在导入的文件继续完成；「取消」需二次确认，确认后窗口立即关闭，后台完成已开始的导入，未开始的文件不再启动。已成功导入的数据保留，不因停止或取消回滚。
 - 成功行的「查看 Trace」在新浏览器页签打开对应 Trace 详情，使用导入后的真实 Trace 标识（含 ID 重映射）。
-- Bundle 只迁移 Trace 展示所需的 Execution、Session 与 interactions；不会迁移用户标签、评测结果、智能诊断报告或基础设施关联，也不会自动触发 LLM 评测。
+- Bundle 只迁移 Trace 展示所需的 Execution、Session 与 interactions；不会迁移用户标签、评测结果、故障诊断报告或基础设施关联，也不会自动触发 LLM 评测。
 
 
 ## 自定义 Agent Trace 合并与协作图

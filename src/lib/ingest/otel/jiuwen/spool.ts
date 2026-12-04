@@ -37,7 +37,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { getExistingInsightDir } from '@/lib/agent-insight-paths';
 import type { JiuwenSpan } from './aggregate';
-import { isSemanticJiuwenSpan, jiuwenSpanSession } from './contract';
+import { isEndedJiuwenRoot, isSemanticJiuwenSpan, jiuwenSpanSession } from './contract';
 import { acquireSpoolUse, noteSpoolReceived } from '@/lib/runtime-cleanup/spool-state';
 
 export function getJiuwenSpoolDir(): string {
@@ -195,6 +195,25 @@ export type SessionIndex = {
   multiTraceSessions: Set<string>;
   keyToSession: Map<string, string>;
 };
+
+export function singleJiuwenTraceId(index: SessionIndex, sessionId: string): string | null {
+  const keys = index.sessionToKeys.get(sessionId);
+  if (keys?.size !== 1 || index.multiTraceSessions.has(sessionId)) return null;
+  const [key] = keys;
+  return /^[a-f0-9]{32}$/.test(key) ? `jiuwen-${key}` : null;
+}
+
+export function jiuwenTraceIdForRequest(index: SessionIndex, sessionId: string, requestId: string): string | null {
+  const keys = index.sessionToKeys.get(sessionId);
+  if (!keys || index.multiTraceSessions.has(sessionId)) return null;
+  const matches = [...keys].filter(key => /^[a-f0-9]{32}$/.test(key) &&
+    readJiuwenSpansForKeys([key]).some(span =>
+      span.traceId === key && spanSession(span) === sessionId && isEndedJiuwenRoot(span) &&
+      span.attrs['openjiuwen.execution.subject.kind'] === 'main_agent' &&
+      span.attrs['openjiuwen.request.id'] === requestId,
+    ));
+  return matches.length === 1 ? `jiuwen-${matches[0]}` : null;
+}
 
 /** 从 session-index 重建「session→buckets / 多 trace session / key→session」视图。 */
 export function readJiuwenSessionIndex(): SessionIndex {

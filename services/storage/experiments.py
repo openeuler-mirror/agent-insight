@@ -215,7 +215,10 @@ class ExperimentStore:
             if execution_slot and execution_slot['status']!='done':
                 current_cp=next((cp for cp in reversed(cps) if cp['work_item_id']==execution_slot['work_item_id']),None)
                 payload=self._load(current_cp['payload_hash'],current_cp['payload_ref'])['checkpoint'] if current_cp else {}
-                state=payload.get('status',execution_slot['status']);stage=2 if state=='waiting_trace' else 1 if state in {'running','retry_wait'} else 0
+                state=payload.get('status',execution_slot['status'])
+                waiting_for_trace=state=='waiting_trace' or payload.get('failureCode')=='TRACE_INGEST_TIMEOUT'
+                agent_started=state in {'running','retry_wait'} or state in {'failed','cancelled'} and bool(payload.get('command_id'))
+                stage=2 if waiting_for_trace else 1 if agent_started else 0
                 state='failed' if execution_slot['status']=='failed' else 'cancelled' if execution_slot['status']=='cancelled' else 'retry_wait' if state=='retry_wait' else 'running' if state in {'running','dispatching'} else 'waiting'
                 label='等待 Trace 入库' if payload.get('status')=='waiting_trace' else {'failed':'执行失败','cancelled':'已取消','retry_wait':'等待重试','running':'Agent 执行中','waiting':'等待调度'}[state]
                 progress.update(identity=current_cp['attempt_id'] if current_cp else execution_slot['work_item_id'],attemptNo=current_cp['attempt_no'] if current_cp else 0,generation=current_cp['created_at_ms'] if current_cp else execution_slot['created_at_ms'],revision=current_cp['updated_at_ms'] if current_cp else execution_slot['updated_at_ms'],source='fault-injection' if payload.get('fi_run_id') else 'generated',stage=stage,status=state,label=label,error=payload.get('errorMessage') or item.get('traceGenerationError'))

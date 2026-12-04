@@ -171,6 +171,7 @@ test('installer re-registers in a temporary HOME and does not send an old client
   for (const command of ['launchctl', 'systemctl']) {
     fs.writeFileSync(path.join(fakeBin, command), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   }
+  fs.writeFileSync(path.join(fakeBin, 'docker'), '#!/bin/sh\necho invoked > "$HOME/docker-probe"\nexit 0\n', { mode: 0o755 })
 
   const preload = path.join(tempHome, 'service-scope.cjs')
   fs.writeFileSync(preload, `if (process.platform === 'linux') Object.defineProperty(process, 'getuid', {value: () => 1009720000});
@@ -253,6 +254,9 @@ fs.writeFileSync = (file, ...args) => {
 
     assert.equal(result.code, 0, result.stderr || result.stdout)
     assert.match(result.stdout, /检测到平台地址变更/)
+    assert.doesNotMatch(result.stdout, /Benchmark 执行环境/)
+    assert.equal(fs.existsSync(path.join(tempHome, 'docker-probe')), false)
+    assert.equal(fs.existsSync(path.join(clientDir, 'benchmark-runtime')), false)
     assert.equal(requestPaths[0], '/new-insight/api/reliability/client/v1/register')
     assert.equal(registerPayloads[0]?.previousClientId, null, '同 origin 的不同 basePath 也不能发送旧 clientId')
 

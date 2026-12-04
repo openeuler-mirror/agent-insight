@@ -17,10 +17,11 @@
 'use strict'
 
 const { createHash } = require('node:crypto')
+const { benchmarkDiagnostic } = require('./failure.cjs')
 
 const KEY = /^[a-z][a-z0-9-]{0,63}$/
 const OCI_IMAGE = /^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?\/)?[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9_.-]+|@sha256:[a-f0-9]{64})?$/
-const DEFAULT_BINDINGS = [{ benchmarks: ['swe-bench'], platforms: ['pi-agent', 'xiaoo'], profile: 'xgovernor-local-docker' }]
+const DEFAULT_BINDINGS = []
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
 const canonical = value => JSON.stringify(sort(value))
 function sort(value) {
@@ -85,4 +86,4 @@ function createProfile(description) {
 // Compatibility exports for callers using the original flat xGovernor configuration.
 function describeProfile(key, config) { return require('../project-config/execution.cjs').describeProfile(key, config) }
 function normalizeExecutionConfig(value) { return require('../project-config/execution.cjs').normalizeExecutionConfig(value) }
-module.exports = { bindingFor, canonical, digest, createProfile, describeProfile, normalizeExecutionConfig, validateProfile, validateExecution, DEFAULT_BINDINGS }
+module.exports = { benchmarkDiagnostic, bindingFor, canonical, digest, createProfile, describeProfile, normalizeExecutionConfig, validateProfile, validateExecution, DEFAULT_BINDINGS }

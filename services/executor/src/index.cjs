@@ -17,33 +17,28 @@
 'use strict'
 
 const { createHash, createHmac, timingSafeEqual } = require('node:crypto')
+const { createWriteStream } = require('node:fs')
 const fsp = require('node:fs/promises')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const { Readable, Transform } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
 const callbackProtocolPath = path.resolve(__dirname, '../../../packages/benchmark-protocol/callback-capability.cjs')
 const { callbackCapabilityHeaders } = require(require('node:fs').existsSync(callbackProtocolPath)
   ? callbackProtocolPath : path.resolve(__dirname, '../packages/benchmark-protocol/callback-capability.cjs'))
+const harborJobProtocolPath = path.resolve(path.dirname(callbackProtocolPath), 'harbor-job.cjs')
+const { validateHarborJob } = require(require('node:fs').existsSync(harborJobProtocolPath)
+  ? harborJobProtocolPath : path.resolve(__dirname, '../packages/benchmark-protocol/harbor-job.cjs'))
 const { spawn } = require('node:child_process')
-const { GitSourceWorkspace } = require('./git-source-workspace.cjs')
-const { ExecutionBackendRegistry, LocalExecutionBackend } = require('./execution-backend.cjs')
-const { validateExecution, bindingFor, executionCapabilities } = require('./execution-config.cjs')
 const { LocalRetention, SWEEP_INTERVAL } = require('./retention.cjs')
 const { loadProjectConfig } = require('./project-config.cjs')
-const { createGitSourcePolicies } = require('./source-policy-registry.cjs')
-const { PublicBundleWorkspaceProvider, SingleFileCollector, validatePublicBundleSpec } = require('./public-bundle.cjs')
-const { ZsoftTasksWorkspaceProvider, validateZsoftTasksSpec } = require('./zsoft-tasks.cjs')
-const runtimeOptions = require('./runtime-options.cjs')
+const { isHostOpenCodeAgent } = require('./environment/protocol.cjs')
+const { HarborExecutionBackend } = require('./harbor-backend.cjs')
 
 const DELIVERY_RETRY_STAGES = new Set(['complete_pending', 'upload_pending'])
 const DELIVERY_RETRY_BASE_MS = 5_000
 const DELIVERY_RETRY_MAX_MS = 5 * 60_000
-const GIT_FETCH_ATTEMPTS = 3
-const GIT_FETCH_TIMEOUT_MS = 2 * 60_000
-const GIT_FETCH_RETRY_BASE_MS = 1_000
-const GIT_FETCH_RETRY_JITTER_MS = 250
-const TRANSIENT_GIT_FETCH_ERROR = /(?:could not resolve host|failed to connect|couldn['’]?t connect|connection (?:timed out|reset|closed|refused)|operation timed out|failure when receiving data from the peer|recv failure|send failure|remote end hung up unexpectedly|unexpected disconnect|early eof|partial file|http\/2 (?:stream|protocol_error)|rpc failed;\s*curl\s+(?:6|7|18|28|35|52|55|56|92)\b|the requested url returned error:\s*(?:408|429|500|502|503|504)\b|tls connection was non-properly terminated|network is unreachable|temporary failure)/i
-
 class BenchmarkExecutorError extends Error {
   constructor(code, message, status = 422, retryable = false) {
     super(message)
@@ -183,37 +178,31 @@ function validateTaskEnvelope(task, runId) {
   if (!task.benchmark?.key || !task.task?.instruction || !task.task?.benchmarkPayload) {
     throw new BenchmarkExecutorError('TASK_SCHEMA_INVALID', '任务缺少 Benchmark 公开输入')
   }
-  if (task.workspace?.provider === 'zsoft-tasks') {
-    validateZsoftTasksSpec(task.workspace)
-  } else if (task.workspace?.provider === 'public-bundle') {
-    validatePublicBundleSpec(task.workspace)
-  } else if (task.workspace?.provider === 'git') {
-  if (!/^[0-9a-f]{40}$/i.test(String(task.workspace?.revision || ''))) {
-    throw new BenchmarkExecutorError('TASK_WORKSPACE_INVALID', 'Git 工作区契约不合法')
+  if (task.workspace?.provider !== 'harbor' || task.benchmark.key !== 'harbor'
+    || task.agentConfig?.platform !== 'harbor'
+    || !(['claude-code', 'opencode', 'opencode-v2', 'codex', 'xiaoo', 'jiuwenswarm', 'jiuwenswarm-enterprise'].includes(task.agentConfig.agent)
+      || isHostOpenCodeAgent(task.agentConfig.agent))
+    || (task.agentConfig.nativeAgent !== undefined && (task.agentConfig.agent !== 'jiuwenswarm-enterprise'
+      || typeof task.agentConfig.nativeAgent !== 'string' || !/^jiuwen-ee-[A-Za-z0-9_-]{1,100}$/.test(task.agentConfig.nativeAgent)))
+    || !task.agentConfig.model || task.execution || task.agentConfig.agentOptions
+    || (task.workspace.harborJob
+      ? task.workspace.bundle !== undefined
+      : typeof task.workspace.bundle !== 'string' || !task.workspace.bundle.length || task.workspace.bundle.length > 900000)) {
+    throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', 'Harbor Task 配置无效')
   }
-  let repository
-  try {
-    repository = new URL(task.workspace.repository)
-  } catch {
-    throw new BenchmarkExecutorError('TASK_REPOSITORY_INVALID', '仓库地址不合法')
+  if (task.workspace.harborJob) {
+    try { validateHarborJob(task.workspace.harborJob, runId) }
+    catch (error) { throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', error.message) }
   }
-  if (
-    repository.protocol !== 'https:'
-    || repository.hostname !== 'github.com'
-    || repository.username
-    || repository.password
-    || repository.search
-    || repository.hash
-  ) {
-    throw new BenchmarkExecutorError('TASK_REPOSITORY_INVALID', '仓库必须是 GitHub HTTPS 地址')
-  }
-  } else {
-    throw new BenchmarkExecutorError('TASK_WORKSPACE_INVALID', '工作区类型不受支持')
+  const harborAgentTimeout = task.agentConfig?.harborAgentTimeoutOverrideSeconds
+  if (harborAgentTimeout !== undefined && (!Number.isSafeInteger(harborAgentTimeout)
+    || harborAgentTimeout < 1 || harborAgentTimeout > 86_400 || task.workspace.harborJob)) {
+    throw new BenchmarkExecutorError('HARBOR_TASK_INVALID', 'Harbor 作答时限无效')
   }
   if (
     task.policy?.workspaceWrite !== 'allow'
     || task.policy?.hiddenDataAccess !== 'deny'
-    || !['client-default', ...(task.execution ? ['deny'] : [])].includes(task.policy?.network)
+    || task.policy?.network !== 'client-default'
   ) {
     throw new BenchmarkExecutorError('POLICY_UNSUPPORTED', '当前执行器只支持 client-default 网络策略')
   }
@@ -228,9 +217,6 @@ function validateTaskEnvelope(task, runId) {
   ) {
     throw new BenchmarkExecutorError('TASK_SCHEMA_INVALID', '提交物或 Agent 配置不合法')
   }
-  let agentOptions
-  try { ({ agentOptions } = runtimeOptions.runtimeInvocationOptions(task.agentConfig.platform, task.agentConfig.agent, task.agentConfig.agentOptions)) }
-  catch (error) { throw new BenchmarkExecutorError(error.code || 'AGENT_OPTIONS_INVALID', error.message) }
   const artifactNames = new Set()
   for (const artifact of task.submission.requiredArtifacts) {
     if (
@@ -245,87 +231,7 @@ function validateTaskEnvelope(task, runId) {
     }
     artifactNames.add(artifact.name)
   }
-  if (task.execution) validateExecution(task.execution)
-  scanForbidden(task, agentOptions?.version === 2)
-}
-
-class CapabilityRegistry {
-  constructor(kind, entries = []) {
-    this.kind = kind
-    this.capabilities = new Map()
-    for (const [key, capability] of entries) this.register(key, capability)
-  }
-
-  register(key, capability) {
-    if (!/^[a-z0-9][a-z0-9._/-]{0,127}$/.test(String(key || ''))) {
-      throw new TypeError(`${this.kind} capability key is invalid`)
-    }
-    if (this.capabilities.has(key)) throw new TypeError(`duplicate ${this.kind} capability: ${key}`)
-    this.capabilities.set(key, capability)
-    return this
-  }
-
-  replace(entries = []) {
-    const capabilities = new Map()
-    for (const [key, capability] of entries) {
-      if (!/^[a-z0-9][a-z0-9._/-]{0,127}$/.test(String(key || ''))) {
-        throw new TypeError(`${this.kind} capability key is invalid`)
-      }
-      if (capabilities.has(key)) throw new TypeError(`duplicate ${this.kind} capability: ${key}`)
-      capabilities.set(key, capability)
-    }
-    this.capabilities = capabilities
-    return this
-  }
-
-  get(key) {
-    const capability = this.capabilities.get(key)
-    if (!capability) {
-      throw new BenchmarkExecutorError('EXECUTOR_CAPABILITY_MISSING', `执行器未注册 ${this.kind} 能力：${key}`)
-    }
-    return capability
-  }
-
-  keys() {
-    return [...this.capabilities.keys()]
-  }
-}
-
-class WorkspaceProviderRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('workspace', entries) }
-}
-
-class AgentRuntimeRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('agent-runtime', entries) }
-}
-
-class ArtifactCollectorRegistry extends CapabilityRegistry {
-  constructor(entries = []) { super('artifact-collector', entries) }
-}
-
-function buildExecutionPlan(task, registries) {
-  return {
-    workspace: task.workspace,
-    backend: registries.executionBackends?.get(task.execution?.profile.backendKey || 'local'),
-    workspaceProvider: task.execution ? null : registries.workspaceProviders.get(task.workspace.provider),
-    policy: task.policy,
-    agentRuntime: task.execution ? null : registries.agentRuntimes.get(task.agentConfig.platform),
-    agent: {
-      ...task.agentConfig,
-      input: task.task.instruction,
-      benchmarkKey: task.benchmark.key,
-      benchmarkPayload: task.task.benchmarkPayload,
-      workspace: task.workspace,
-      correlation: {
-        experimentId: task.context.experimentId,
-        caseRunId: task.context.runId,
-      },
-    },
-    artifacts: task.submission.requiredArtifacts.map((contract) => ({
-      contract,
-      collector: task.execution ? null : registries.collectors.get(contract.collector),
-    })),
-  }
+  scanForbidden(task, false)
 }
 
 async function atomicWriteJson(filePath, value) {
@@ -395,10 +301,11 @@ class FileRunStore {
   writeState(runId, patch) {
     const next = (this.stateWrites.get(runId) || Promise.resolve()).catch(() => {}).then(async () => {
       const prior = await this.state(runId) || {}
+      const update = typeof patch === 'function' ? patch(prior) : patch
       const updatedAt = new Date().toISOString()
       await atomicWriteJson(path.join(this.runDir(runId), 'state.json'), {
-        ...prior, ...patch, updatedAt,
-        ...(patch.stage === 'terminal' ? { terminalAt: prior.terminalAt || updatedAt } : {}),
+        ...prior, ...update, updatedAt,
+        ...(update.stage === 'terminal' ? { terminalAt: prior.terminalAt || updatedAt } : {}),
       })
     })
     this.stateWrites.set(runId, next)
@@ -525,177 +432,6 @@ function runProcess(command, args, options = {}) {
   })
 }
 
-function isTransientGitFetchError(error) {
-  if (error?.timedOut === true || error?.code === 'PROCESS_TIMEOUT') return true
-  return TRANSIENT_GIT_FETCH_ERROR.test(
-    `${error?.stderr || ''}\n${error?.message || error || ''}`,
-  )
-}
-
-function wait(delayMs) {
-  return new Promise((resolve) => setTimeout(resolve, delayMs))
-}
-
-class GitWorkspaceProvider {
-  constructor(rootDir, processRunner = runProcess, options = {}) {
-    this.rootDir = rootDir
-    this.processRunner = processRunner
-    this.sourcePolicies = options.sourcePolicies || new Map()
-    this.sourceWorkspace = new GitSourceWorkspace({ run: processRunner, ErrorType: BenchmarkExecutorError, log: options.log })
-    const fetchAttempts = Number(options.fetchAttempts ?? GIT_FETCH_ATTEMPTS)
-    const fetchTimeoutMs = Number(options.fetchTimeoutMs ?? GIT_FETCH_TIMEOUT_MS)
-    const retryBaseMs = Number(options.retryBaseMs ?? GIT_FETCH_RETRY_BASE_MS)
-    const retryJitterMs = Number(options.retryJitterMs ?? GIT_FETCH_RETRY_JITTER_MS)
-    this.fetchAttempts = Number.isInteger(fetchAttempts)
-      ? Math.min(10, Math.max(1, fetchAttempts))
-      : GIT_FETCH_ATTEMPTS
-    this.fetchTimeoutMs = Number.isFinite(fetchTimeoutMs)
-      ? Math.max(1_000, fetchTimeoutMs)
-      : GIT_FETCH_TIMEOUT_MS
-    this.retryBaseMs = Number.isFinite(retryBaseMs) ? Math.max(0, retryBaseMs) : GIT_FETCH_RETRY_BASE_MS
-    this.retryJitterMs = Number.isFinite(retryJitterMs)
-      ? Math.max(0, retryJitterMs)
-      : GIT_FETCH_RETRY_JITTER_MS
-    this.random = options.random || Math.random
-    this.sleep = options.sleep || wait
-  }
-
-  async initializeWorkspace(workspace, repository) {
-    await fsp.rm(workspace, { recursive: true, force: true })
-    await fsp.mkdir(workspace, { recursive: true, mode: 0o700 })
-    await this.processRunner('git', ['init', '--quiet'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-    await this.processRunner('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-    await this.processRunner('git', ['remote', 'add', 'origin', repository], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-  }
-
-  async fetchRevision(workspace, spec) {
-    const failures = []
-    for (let attempt = 1; attempt <= this.fetchAttempts; attempt += 1) {
-      await this.initializeWorkspace(workspace, spec.repository)
-      const args = attempt === this.fetchAttempts && attempt > 1
-        ? ['-c', 'http.version=HTTP/1.1', 'fetch', '--quiet', '--depth=1', 'origin', spec.revision]
-        : ['fetch', '--quiet', '--depth=1', 'origin', spec.revision]
-      try {
-        await this.processRunner('git', args, {
-          cwd: workspace,
-          env: {
-            ...process.env,
-            GIT_TERMINAL_PROMPT: '0',
-            LANG: 'C',
-            LC_ALL: 'C',
-          },
-          errorCode: 'WORKSPACE_PREPARE_FAILED',
-          timeoutErrorCode: 'PROCESS_TIMEOUT',
-          timeoutMs: this.fetchTimeoutMs,
-          killProcessGroup: true,
-        })
-        return
-      } catch (error) {
-        const transient = isTransientGitFetchError(error)
-        failures.push(`第 ${attempt} 次: ${String(error?.message || error).slice(-600)}`)
-        if (!transient) throw error
-        if (attempt >= this.fetchAttempts) {
-          throw new BenchmarkExecutorError(
-            'WORKSPACE_PREPARE_FAILED',
-            `Git fetch 瞬时网络错误，${attempt} 次尝试均失败：${failures.join('；')}`,
-            503,
-            true,
-          )
-        }
-        const backoff = this.retryBaseMs * (2 ** (attempt - 1))
-        const jitter = Math.floor(this.random() * this.retryJitterMs)
-        await this.sleep(backoff + jitter)
-      }
-    }
-  }
-
-  async prepare(spec, context) {
-    const workspace = path.join(this.rootDir, context.runId)
-    const policy = this.sourcePolicies.get(context.benchmarkKey)
-    try {
-      if (policy) {
-        await this.sourceWorkspace.prepare(this, spec, workspace, policy.resolve(spec), context.signal)
-      } else {
-        await this.fetchRevision(workspace, spec)
-      }
-      context.signal?.throwIfAborted()
-      await this.processRunner('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], {
-        cwd: workspace, signal: context.signal, errorCode: 'WORKSPACE_PREPARE_FAILED',
-      })
-      const head = await this.processRunner('git', ['rev-parse', 'HEAD'], { cwd: workspace, errorCode: 'WORKSPACE_PREPARE_FAILED' })
-      if (head.stdout.trim().toLowerCase() !== spec.revision.toLowerCase()) {
-        throw new BenchmarkExecutorError('WORKSPACE_REVISION_MISMATCH', 'Git HEAD 与 baseCommit 不一致')
-      }
-      return { path: workspace, baseCommit: spec.revision }
-    } catch (error) {
-      await fsp.rm(workspace, { recursive: true, force: true })
-      throw error
-    }
-  }
-}
-
-class LocalPolicyEnforcer {
-  async apply(spec) {
-    if (spec.network !== 'client-default') {
-      throw new BenchmarkExecutorError('POLICY_UNSUPPORTED', '本地执行器尚未提供网络沙箱')
-    }
-    return { network: 'client-default' }
-  }
-
-  async release() {}
-}
-
-class GitPatchCollector {
-  constructor(processRunner = runProcess) {
-    this.processRunner = processRunner
-  }
-
-  async collect(contract, context) {
-    const reservedArtifact = `:(top,exclude,literal)${contract.name}`
-    await this.processRunner(
-      'git',
-      ['add', '-A', '--', '.', reservedArtifact],
-      { cwd: context.workspace.path, errorCode: 'ARTIFACT_COLLECT_FAILED' },
-    )
-    const diff = await this.processRunner(
-      'git',
-      [
-        'diff', '--no-ext-diff', '--no-textconv', '--cached', '--binary', '--full-index', context.workspace.baseCommit,
-        '--', '.', reservedArtifact,
-      ],
-      { cwd: context.workspace.path, errorCode: 'ARTIFACT_COLLECT_FAILED' },
-    )
-    const bytes = Buffer.from(diff.stdout, 'utf8')
-    if (!bytes.length) {
-      throw new BenchmarkExecutorError('AGENT_NO_OUTPUT', `Agent 正常结束，但未生成必需的 ${contract.name}`)
-    }
-    if (bytes.length > contract.maxBytes) {
-      throw new BenchmarkExecutorError('ARTIFACT_SIZE_INVALID', `${contract.name} 超过大小上限`)
-    }
-    for (const line of diff.stdout.split(/\r?\n/)) {
-      const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line)
-      if (match && [match[1], match[2]].some((item) => path.isAbsolute(item) || item.split('/').includes('..'))) {
-        throw new BenchmarkExecutorError('ARTIFACT_PATH_INVALID', `${contract.name} 包含越界路径`)
-      }
-    }
-    return {
-      name: contract.name,
-      mediaType: contract.mediaType,
-      bytes,
-      sha256: sha256(bytes),
-    }
-  }
-}
-
-class WorkspaceCleanupManager {
-  async cleanup(context) {
-    if (context.workspace?.path) {
-      await fsp.rm(context.workspace.path, { recursive: true, force: true })
-    }
-    return { status: 'succeeded', finishedAt: new Date().toISOString() }
-  }
-}
-
 class AgentInsightCallbackClient {
   constructor(options) {
     this.fetch = options.fetchImpl || fetch
@@ -748,18 +484,60 @@ class AgentInsightCallbackClient {
     try { return text ? JSON.parse(text) : {} } catch { return {} }
   }
 
-  progress(request, stage, progress = {}) {
-    return this.checkedFetch(`${this.runCallbackBaseUrl(request)}/progress`, {
+  progress(request, stage, progress = {}, caseRunId, signal) {
+    const target = caseRunId ? { runId: caseRunId } : request
+    return this.checkedFetch(`${this.runCallbackBaseUrl(target)}/progress`, {
       method: 'POST',
-      headers: this.headers({ 'content-type': 'application/json' }, request),
+      headers: this.headers({ 'content-type': 'application/json', ...(caseRunId ? { 'x-agent-insight-harbor-job': request.runId } : {}) }, request),
       body: JSON.stringify({ kind: 'execution', stage, progress, occurredAt: new Date().toISOString() }),
+      ...(signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) } : {}),
     })
   }
 
-  async uploadArtifact(request, artifact) {
+  async downloadHarborJobTasks(request, target, signal) {
+    const caseCount = request.task.workspace.harborJob.cases.length
+    const maximum = caseCount * (640 * 1024 + 512) + 128
+    const idle = new AbortController()
+    const timer = setTimeout(() => idle.abort(), this.timeoutMs)
+    timer.unref()
+    const downloadSignal = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal
+    const url = `${this.insightBaseUrl}/api/benchmark/v1/artifacts/${encodeURIComponent(request.runId)}/content?view=harbor-job-tasks`
+    try {
+      const response = await this.fetch(url, {
+        redirect: 'error',
+        headers: this.headers({ 'x-agent-insight-harbor-job': request.runId }, request),
+        signal: downloadSignal,
+      })
+      if (!response.ok || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'application/zip') {
+        await response.body?.cancel()
+        const status = response.ok ? 502 : response.status
+        throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', `平台未返回 Harbor Job 题包（HTTP ${response.status}）`, status, status >= 500)
+      }
+      let size = 0
+      const checkSize = new Transform({
+        transform(chunk, _encoding, done) {
+          timer.refresh()
+          size += chunk.byteLength
+          if (size > maximum) return done(new BenchmarkExecutorError('HARBOR_TASK_TOO_LARGE', 'Harbor Job 题包超过大小限制', 413))
+          done(null, chunk)
+        },
+      })
+      await pipeline(Readable.fromWeb(response.body), checkSize, createWriteStream(target, { mode: 0o600, flags: 'wx' }), { signal: downloadSignal })
+      if (!size) throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', '平台返回了空的 Harbor Job 题包', 502, true)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof BenchmarkExecutorError) throw error
+      throw new BenchmarkExecutorError('HARBOR_TASK_DOWNLOAD_FAILED', '无法从平台下载完整的 Harbor Job 题包', 503, true)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async uploadArtifact(request, artifact, caseRunId) {
     const form = new FormData()
     form.set('metadata', JSON.stringify({
-      runId: request.runId,
+      runId: caseRunId || request.runId,
+      ...(caseRunId ? { harborJobId: request.runId } : {}),
       name: artifact.name,
       mediaType: artifact.mediaType,
       sha256: artifact.sha256,
@@ -772,25 +550,80 @@ class AgentInsightCallbackClient {
     })
   }
 
-  complete(request, body) {
-    return this.checkedFetch(`${this.runCallbackBaseUrl(request)}/complete`, {
+  complete(request, body, caseRunId) {
+    const target = caseRunId ? { runId: caseRunId } : request
+    return this.checkedFetch(`${this.runCallbackBaseUrl(target)}/complete`, {
       method: 'POST',
-      headers: this.headers({ 'content-type': 'application/json' }, request),
+      headers: this.headers({ 'content-type': 'application/json', ...(caseRunId ? { 'x-agent-insight-harbor-job': request.runId } : {}) }, request),
       body: JSON.stringify(body),
     })
+  }
+}
+
+class HarborCaseDeliveryQueue {
+  constructor({ readReady, send, selected, delivered, signal, logError }) {
+    this.readReady = readReady
+    this.send = send
+    this.selected = selected
+    this.delivered = delivered
+    this.signal = signal
+    this.logError = logError
+    this.inFlight = new Map()
+    this.failures = new Map()
+  }
+
+  async startReady(attempted) {
+    if (this.signal?.aborted) return false
+    const ready = await this.readReady()
+    if (this.signal?.aborted) return false
+    ready.sort((a, b) => Number(this.failures.has(a.runId)) - Number(this.failures.has(b.runId)))
+    let started = false
+    for (const item of ready) {
+      const { runId } = item
+      if (!this.selected.has(runId) || this.delivered.has(runId) || this.inFlight.has(runId) || attempted?.has(runId)) continue
+      attempted?.add(runId)
+      const upload = this.send(item).then(() => {
+        this.delivered.add(runId)
+        this.failures.delete(runId)
+      }, error => {
+        this.failures.set(runId, error)
+        this.logError?.(`Harbor Case ${runId} delivery deferred`, error)
+      }).finally(() => this.inFlight.delete(runId))
+      this.inFlight.set(runId, upload)
+      started = true
+    }
+    return started
+  }
+
+  waitForUploads() {
+    return Promise.all(this.inFlight.values())
+  }
+
+  async drain() {
+    const attempted = new Set()
+    try {
+      while (!this.signal?.aborted) {
+        const started = await this.startReady(attempted)
+        if (this.inFlight.size) await Promise.race(this.inFlight.values())
+        else if (!started) break
+      }
+    } finally {
+      await this.waitForUploads()
+    }
+    this.signal?.throwIfAborted()
+    if (this.failures.size) throw this.failures.values().next().value
   }
 }
 
 class BenchmarkExecutionRunner {
   constructor(options) {
     Object.assign(this, options)
-    this.executionBackends = options.executionBackends || new ExecutionBackendRegistry([['local', new LocalExecutionBackend(options)]])
   }
 
-  async progress(request, stage, message, seconds) {
+  async progress(request, stage, message, seconds, details = {}) {
     if (await this.store.cancellation?.(request.runId)) throw new BenchmarkExecutorError('EXECUTION_CANCELLED', '实验已取消', 409)
     this.currentProgress = this.currentProgress || new Map()
-    const progress = { ...(this.currentProgress?.get(request.runId)?.progress.traceId ? { traceId: this.currentProgress.get(request.runId).progress.traceId } : {}), message, stageStartedAt: new Date().toISOString(), ...(seconds ? { stageDeadlineAt: new Date(Date.now() + seconds * 1000).toISOString() } : {}) }
+    const progress = { ...(this.currentProgress?.get(request.runId)?.progress.traceId ? { traceId: this.currentProgress.get(request.runId).progress.traceId } : {}), message, stageStartedAt: new Date().toISOString(), ...(seconds ? { stageDeadlineAt: new Date(Date.now() + seconds * 1000).toISOString() } : {}), ...details }
     this.currentProgress.set(request.runId, { stage, progress })
     await this.store.writeState(request.runId, { stage, progress })
     await this.callback.progress(request, stage, progress).catch(() => undefined)
@@ -798,15 +631,166 @@ class BenchmarkExecutionRunner {
 
   async cleanup(backend, handle, request, recovery = false) {
     try {
-      const context = { runId: request.runId, signal: AbortSignal.timeout((request.task.execution?.profile.timeouts.cleanupSeconds || 120) * 1000) }
+      const context = { runId: request.runId, signal: AbortSignal.timeout(120_000) }
       const result = recovery ? await backend.recover({ ...(await this.store.state(request.runId)), task: request.task }, context) : await backend.close(handle, context)
       return result || { status: 'failed', message: '执行后端未确认清理结果' }
     } catch (cause) { return { status: 'failed', message: cause.message || String(cause) } }
   }
 
-  async execute(request, signal) {
+  async deliverHarborCase(request, handle, { runId, file }, signal) {
+    signal?.throwIfAborted()
+    try {
+      const bytes = await fsp.readFile(file)
+      const packet = JSON.parse(bytes)
+      if (packet.runId !== runId || bytes.length > 32 * 1024 * 1024) {
+        throw new BenchmarkExecutorError('HARBOR_TRIAL_INVALID', 'Harbor Trial 与所选 Case 不匹配', 422)
+      }
+      const artifacts = []
+      if (!packet.error) {
+        const artifact = { name: 'harbor-trial.json', mediaType: 'application/json', bytes, sha256: sha256(bytes) }
+        const { artifactId } = await this.callback.uploadArtifact(request, artifact, runId)
+        artifacts.push({ name: artifact.name, sha256: artifact.sha256, artifactId })
+      }
+      const agent = request.task.agentConfig.agent
+      const trialId = packet.result?.id
+      const prior = (await this.store.state(request.runId))?.harborCaseTraceFacts || {}
+      let traceFacts = Object.hasOwn(prior, runId) ? prior[runId] : null
+      if (!traceFacts) {
+        traceFacts = await this.backend.datasetTraceFacts?.(handle, runId, agent, trialId)
+          .catch(() => ({ harborTraceStatus: 'queue_failed' })) || {}
+        await this.store.writeState(request.runId, state => ({
+          harborCaseTraceFacts: { ...state.harborCaseTraceFacts, [runId]: traceFacts },
+        }))
+      }
+      signal?.throwIfAborted()
+      await this.callback.complete(request, {
+        kind: 'execution', status: packet.error ? 'failed' : 'succeeded', artifacts,
+        runFacts: { ...(agent ? { agent } : {}), ...(trialId ? { trialId } : {}), ...traceFacts },
+        cleanup: { status: 'succeeded' },
+        ...(packet.error ? { error: { code: 'HARBOR_TRIAL_FAILED', message: packet.error } } : {}),
+      }, runId)
+    } catch (error) {
+      if (error.retryable !== false) throw error
+      this.logError?.(`Harbor Case ${runId} result rejected`, error)
+    }
+    await this.store.writeState(request.runId, state => ({
+      harborCasesDelivered: [...(state.harborCasesDelivered || []), runId],
+    }))
+  }
+
+  async harborCaseUploads(request, handle, signal) {
+    const state = await this.store.state(request.runId)
+    const { cases } = request.task.workspace.harborJob
+    return new HarborCaseDeliveryQueue({
+      readReady: () => this.backend.readDatasetResults(handle),
+      send: item => this.deliverHarborCase(request, handle, item, signal),
+      selected: new Set(cases.map(item => item.runId)),
+      delivered: new Set(state?.harborCasesDelivered || []),
+      signal,
+      logError: this.logError,
+    })
+  }
+
+  async finishHarborJob(request, state, signal, uploads) {
+    uploads ||= await this.harborCaseUploads(request, state.executionHandle, signal)
+    await uploads.drain()
+    signal?.throwIfAborted()
+    const cleanup = state.cleanup?.status === 'succeeded' ? state.cleanup
+      : state.executionHandle ? await this.cleanup(this.backend, state.executionHandle, request)
+        : { status: 'succeeded' }
+    if (cleanup.status !== 'succeeded') throw new BenchmarkExecutorError('HARBOR_CLEANUP_PENDING', 'Harbor Job 清理待重试', 503, true)
+    await this.store.writeState(request.runId, { cleanup })
+    await this.callback.complete(request, { kind: 'harbor-job', cleanup, error: state.harborJobError || null })
+    await this.store.writeState(request.runId, { stage: 'terminal', terminalStatus: state.harborJobError ? 'failed' : 'succeeded', completionDeliveredAt: new Date().toISOString() })
+  }
+
+  async executeHarborJob(request, signal) {
     const task = request.task
-    const backend = this.executionBackends.get(task.execution?.profile.backendKey || 'local')
+    let handle
+    let uploads
+    let scan
+    let startReports
+    let startScan
+    const stopStarts = new AbortController()
+    const startSignal = signal ? AbortSignal.any([signal, stopStarts.signal]) : stopStarts.signal
+    let timer
+    let error
+    const context = {
+      runId: request.runId, signal,
+      fetchJobTasks: target => this.callback.downloadHarborJobTasks(request, target, signal),
+      persist: async next => { handle = next; await this.store.writeState(request.runId, { executionHandle: next }) },
+    }
+    const reportStarts = () => startReports.startReady()
+      .catch(cause => this.logError?.('Harbor Case start scan failed', cause))
+    const tick = () => {
+      if (!scan) scan = uploads.startReady()
+        .catch(cause => this.logError?.('Harbor Case result scan failed', cause))
+        .finally(() => { scan = undefined })
+      if (startReports && !startScan) startScan = reportStarts()
+        .finally(() => { startScan = undefined })
+    }
+    try {
+      await this.progress(request, 'preparing', '正在准备 Harbor Job')
+      handle = await this.backend.prepare(task, context)
+      const selection = task.workspace.harborJob
+      const waves = Math.ceil(selection.cases.length / (selection.executionConcurrency || 1))
+      const deadline = Math.min(request.timeoutSeconds * waves, Math.floor(0x7fffffff / 1000))
+      if (this.backend.readDatasetTrialStarts) {
+        startReports = new HarborCaseDeliveryQueue({
+          readReady: () => this.backend.readDatasetTrialStarts(handle),
+          send: async ({ runId, file }) => {
+            const { mtime } = await fsp.stat(file)
+            startSignal.throwIfAborted()
+            await this.callback.progress(request, 'agent_running', {
+              harborTrialStartedAt: mtime.toISOString(),
+            }, runId, startSignal).catch(error => {
+              if (error.retryable !== false) throw error
+            })
+          },
+          selected: new Set(selection.cases.map(item => item.runId)),
+          delivered: new Set(),
+          signal: startSignal,
+          logError: this.logError,
+        })
+      }
+      await this.progress(request, 'agent_running', '正在运行 Harbor 题集', deadline,
+        startReports ? { reportsHarborTrialStarts: true } : {})
+      const timeout = AbortSignal.timeout(deadline * 1000)
+      context.signal = signal ? AbortSignal.any([signal, timeout]) : timeout
+      uploads = await this.harborCaseUploads(request, handle, signal)
+      timer = setInterval(tick, 500)
+      const result = await this.backend.runAgent(handle, {
+        ...task.agentConfig, input: task.task.instruction,
+      }, context)
+      if (result.exitCode !== 0) error = { code: 'HARBOR_JOB_FAILED', message: 'Harbor Job 异常结束' }
+    } catch (cause) {
+      error = { code: cause.code || 'HARBOR_JOB_FAILED', message: String(cause.message || cause).slice(0, 512) }
+    } finally {
+      clearInterval(timer)
+      await Promise.all([scan, startScan])
+      this.currentProgress?.delete(request.runId)
+    }
+    try {
+      if (await this.store.cancellation?.(request.runId)) {
+        stopStarts.abort()
+        await uploads?.waitForUploads()
+        const cleanup = handle ? await this.cleanup(this.backend, handle, request) : { status: 'succeeded' }
+        await this.store.writeState(request.runId, { cleanup, stage: cleanup.status === 'succeeded' ? 'terminal' : 'cleanup_pending', terminalStatus: 'cancelled' })
+        return
+      }
+      if (startReports) await reportStarts()
+      const state = { executionHandle: handle, harborJobError: error, stage: 'complete_pending' }
+      await this.store.writeState(request.runId, state)
+      await this.finishHarborJob(request, state, signal, uploads)
+    } finally {
+      stopStarts.abort()
+    }
+  }
+
+  async execute(request, signal) {
+    if (request.task.workspace?.harborJob) return this.executeHarborJob(request, signal)
+    const task = request.task
+    const backend = this.backend
     let handle = null
     let runFacts = null
     let cleanup = null
@@ -818,14 +802,19 @@ class BenchmarkExecutionRunner {
     const context = {
       runId: request.runId, signal, insightBaseUrl: this.insightBaseUrl,
       persist: async (next) => { handle = next; await this.store.writeState(request.runId, { executionHandle: next }) },
-      onTraceId: async ({ traceId }) => {
+      onTraceId: async ({ traceId, requireAcknowledgement = false }) => {
         if (typeof traceId !== 'string' || !traceId.trim()) return
         const latest = this.currentProgress?.get(request.runId)
-        if (!latest) return
+        if (!latest) {
+          if (requireAcknowledgement) throw new BenchmarkExecutorError('TRACE_BINDING_UNAVAILABLE', '本次运行缺少 Trace 关联上下文')
+          return
+        }
         if (latest.progress.traceId && latest.progress.traceId !== traceId) throw new BenchmarkExecutorError('TRACE_ID_CONFLICT', '本次执行已绑定其他主链路')
         latest.progress = { ...latest.progress, traceId }
         await this.store.writeState(request.runId, { stage: latest.stage, progress: latest.progress })
-        await this.callback.progress(request, latest.stage, latest.progress).catch(() => {})
+        const report = this.callback.progress(request, latest.stage, latest.progress)
+        if (requireAcknowledgement) await report
+        else await report.catch(() => {})
       },
       heartbeat: async () => {
         const latest = this.currentProgress?.get(request.runId)
@@ -836,9 +825,8 @@ class BenchmarkExecutionRunner {
     timer.unref?.()
     const timedSignal = seconds => signal ? AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)]) : AbortSignal.timeout(seconds * 1000)
     try {
-      const prepareSeconds = task.execution?.profile.timeouts.prepareSeconds
-      await this.progress(request, 'preparing', task.execution ? '正在准备容器执行环境' : task.workspace.provider === 'git' ? '正在准备 Git 工作区' : '正在准备任务工作区', prepareSeconds)
-      stageSignal = prepareSeconds ? timedSignal(prepareSeconds) : signal
+      await this.progress(request, 'preparing', '正在准备 Harbor Task 和 harness')
+      stageSignal = signal
       context.signal = stageSignal
       handle = await backend.prepare(task, context)
       const agentSeconds = Math.min(task.agentConfig.timeoutSeconds, request.timeoutSeconds)
@@ -861,7 +849,8 @@ class BenchmarkExecutionRunner {
       await this.progress(request, stage, '正在收集提交物', 300)
       stageSignal = timedSignal(300)
       context.signal = stageSignal
-      for (const contract of task.submission.requiredArtifacts) {
+      const contracts = task.submission.requiredArtifacts
+      for (const contract of contracts) {
         const artifact = await backend.collect(handle, contract, { ...context, runFacts })
         if (artifact.name !== contract.name || artifact.mediaType !== contract.mediaType || !Buffer.isBuffer(artifact.bytes) || artifact.bytes.length < 1 || artifact.bytes.length > contract.maxBytes || artifact.sha256 !== sha256(artifact.bytes)) throw new BenchmarkExecutorError('ARTIFACT_COLLECTOR_OUTPUT_INVALID', '提交物收集器返回了错误的契约')
         artifact.path = await this.store.writeArtifact(request.runId, artifact.name, artifact.bytes)
@@ -877,7 +866,7 @@ class BenchmarkExecutionRunner {
         uploadedArtifacts.push({ artifactId: uploaded.artifactId, name: artifact.name, sha256: artifact.sha256 })
         await this.store.writeState(request.runId, { uploadedArtifacts })
       }
-      await this.progress(request, 'cleaning', '正在清理执行环境', task.execution?.profile.timeouts.cleanupSeconds || 120)
+      await this.progress(request, 'cleaning', '正在清理执行环境', 120)
       cleanup = await this.cleanup(backend, handle, request)
       completion = { kind: 'execution', status: 'succeeded', artifacts: uploadedArtifacts, runFacts, cleanup }
       if (cleanup.status !== 'succeeded') {
@@ -924,8 +913,15 @@ class BenchmarkExecutionRunner {
   async resume(request, state) {
     const cancelled = Boolean(await this.store.cancellation?.(request.runId))
     if (state.stage === 'accepted' && !cancelled) return this.execute(request)
+    if (request.task.workspace?.harborJob && !cancelled) {
+      if (state.stage !== 'complete_pending') {
+        state = { ...state, stage: 'complete_pending', harborJobError: { code: 'EXECUTOR_RESTARTED', message: '执行器重启，未自动重跑 Harbor Job' } }
+        await this.store.writeState(request.runId, state)
+      }
+      return this.finishHarborJob(request, state)
+    }
     if (cancelled || ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning', 'cleanup_pending', 'cancelling'].includes(state.stage)) {
-      const backend = this.executionBackends.get(state.executionHandle?.backendKey || request.task.execution?.profile.backendKey || 'local')
+      const backend = this.backend
       const cleanup = state.cleanup?.status === 'succeeded' ? state.cleanup : await this.cleanup(backend, state.executionHandle, request, true)
       if (cleanup.status !== 'succeeded') { await this.store.writeState(request.runId, { stage: 'cleanup_pending', cleanup }); return }
       if (cancelled) { await this.store.writeState(request.runId, { stage: 'terminal', terminalStatus: 'cancelled', cleanup }); return }
@@ -986,73 +982,18 @@ function createBenchmarkExecutor(options) {
   }
   const baseDir = options.baseDir || path.join(os.homedir(), '.agent-insight', 'client')
   const store = options.store || new FileRunStore(path.join(baseDir, 'benchmark-runs'))
-  const workspaceProvider = options.workspaceProvider
-    || new GitWorkspaceProvider(path.join(baseDir, 'workspaces', 'benchmark'), runProcess, {
-      sourcePolicies: options.sourcePolicies ?? createGitSourcePolicies({
-        home: options.agentInsightHome || path.dirname(baseDir),
-      }),
-      log: options.log || (() => {}),
-    })
-  const workspaceProviders = options.workspaceProviders
-    || new WorkspaceProviderRegistry([
-      ['git', workspaceProvider],
-      ['zsoft-tasks', new ZsoftTasksWorkspaceProvider(path.join(baseDir, 'workspaces', 'zsoft-tasks'), options.mctsConfig)],
-      ['public-bundle', new PublicBundleWorkspaceProvider(path.join(baseDir, 'workspaces', 'public-bundle'),
-        options.publicBundleDir || process.env.AGENT_INSIGHT_PUBLIC_BUNDLES_DIR
-          || path.join(options.agentInsightHome || path.dirname(baseDir), 'benchmark-assets', 'public-bundles'))],
-    ])
-  const configuredAgentPlatforms = options.agentPlatforms === undefined
-    ? ['opencode']
-    : Array.isArray(options.agentPlatforms) ? options.agentPlatforms : []
-  const agentPlatforms = [
-    ...new Set(configuredAgentPlatforms.map((platform) => String(platform || '').trim()).filter(Boolean)),
-  ]
-  const managesAgentRuntimes = !options.agentRuntimes
-  const agentRuntimes = options.agentRuntimes || new AgentRuntimeRegistry()
-  const runtimeCapability = { run: options.runAgent }
-  const setAgentPlatforms = (platforms) => {
-    if (!managesAgentRuntimes) {
-      throw new Error('agent runtime registry is managed externally')
-    }
-    const normalized = [
-      ...new Set((Array.isArray(platforms) ? platforms : [])
-        .map((platform) => String(platform || '').trim())
-        .filter(Boolean)),
-    ]
-    agentRuntimes.replace(normalized.map((platform) => [platform, runtimeCapability]))
-    return normalized
-  }
-  if (managesAgentRuntimes) setAgentPlatforms(agentPlatforms)
-  const collectors = options.collectors instanceof ArtifactCollectorRegistry
-    ? options.collectors
-    : new ArtifactCollectorRegistry(options.collectors || [
-      ['git-patch/v1', new GitPatchCollector()], ['single-file/v1', new SingleFileCollector()],
-    ])
   const callback = options.callback || new AgentInsightCallbackClient(options)
-  const policyEnforcer = options.policyEnforcer || new LocalPolicyEnforcer()
-  const cleanupManager = options.cleanupManager || new WorkspaceCleanupManager()
-  const executionConfig = options.executionConfig || executionCapabilities().config
-  const executionBackends = options.executionBackends || (() => {
-    const backendEntries = [['local', new LocalExecutionBackend({ workspaceProviders, agentRuntimes, collectors, policyEnforcer, cleanupManager, executionConfig, ...(!options.executionConfig ? { configProvider: () => executionCapabilities().config } : {}) })]]
-    if (Object.values(executionConfig.profiles).some(profile => (profile.backend || 'xgovernor') === 'xgovernor')) {
-      backendEntries.push(['xgovernor', new (require('./xgovernor/backend.cjs').XGovernorExecutionBackend)({ config: executionConfig, ...(!options.executionConfig ? { configProvider: () => executionCapabilities().config } : {}), baseDir, insightBaseUrl: options.insightBaseUrl, processRunner: runProcess, atomicWriteJson, GitPatchCollector })])
-    }
-    return new ExecutionBackendRegistry(backendEntries)
-  })()
   const runner = options.runner || new BenchmarkExecutionRunner({
-    executionBackends, insightBaseUrl: options.insightBaseUrl,
+    backend: options.backend || new HarborExecutionBackend(baseDir, runProcess, {
+      callback, getApiKey: options.getHarborTraceApiKey, insightBaseUrl: options.insightBaseUrl,
+      fetchImpl: options.fetchImpl, logError: options.logError, resolveHostModel: options.resolveHostModel,
+      loadRequest: runId => store.request(runId),
+    }),
+    insightBaseUrl: options.insightBaseUrl,
     store,
-    workspaceProviders,
-    agentRuntimes,
-    policyEnforcer,
-    collectors,
-    cleanupManager,
     callback,
     logError: options.logError,
   })
-  if (typeof options.runAgent !== 'function' && !options.runner) {
-    throw new Error('runAgent is required')
-  }
   const credentialHash = deviceCredentialHash(options.deviceCredential)
   const activeRunIds = new Set()
   const cancellationControllers = new Map()
@@ -1180,6 +1121,9 @@ function createBenchmarkExecutor(options) {
     if (dispatchDigest(request) !== digest) {
       throw new BenchmarkExecutorError('REQUEST_DIGEST_MISMATCH', '任务摘要不匹配', 403)
     }
+    if (request.task?.benchmark?.key !== 'harbor' || request.task?.workspace?.provider !== 'harbor') {
+      throw new BenchmarkExecutorError('HARBOR_TASK_REQUIRED', '仅接受 Harbor Task')
+    }
     validateTaskEnvelope(request.task, runId)
     assertCallbackUrl(
       request.callbackBaseUrl,
@@ -1187,10 +1131,6 @@ function createBenchmarkExecutor(options) {
       runId,
       allowAlternateCallbackOrigin,
     )
-    const plan = buildExecutionPlan(request.task, { workspaceProviders, agentRuntimes, collectors, executionBackends })
-    if (request.task.execution) plan.backend.validate?.(request.task)
-    const binding = bindingFor(executionConfig.bindings, request.task.benchmark.key, request.task.agentConfig.platform)
-    if (binding && !request.task.execution && !options.runner && !options.allowLegacyExecution) throw new BenchmarkExecutorError('EXECUTION_PROFILE_REQUIRED', '该执行目标需要冻结的沙箱 Profile；请重新创建实验')
     return { runId, digest }
   }
 
@@ -1253,11 +1193,7 @@ function createBenchmarkExecutor(options) {
           status: 'healthy',
           busy: activeRunIds.size > 0,
           concurrentExecution: true,
-          capabilities: options.capabilities || [
-            ...workspaceProviders.keys().map((key) => `${key}-workspace/v1`),
-            ...agentRuntimes.keys().map((key) => `agent-runtime/${key}/v1`),
-            ...collectors.keys(),
-          ],
+          capabilities: ['harbor/v1', 'harbor-snapshot-job/v1', 'harbor-snapshot-job-trace/v1'],
         })
         return
       }
@@ -1329,8 +1265,6 @@ function createBenchmarkExecutor(options) {
     runner,
     get activeRunId() { return activeRunIds.values().next().value || null },
     get activeRunIds() { return [...activeRunIds] },
-    get agentPlatforms() { return agentRuntimes.keys() },
-    setAgentPlatforms,
     async cancel(runId) {
       const prior = await store.state(runId)
       await store.cancel(runId)
@@ -1361,6 +1295,7 @@ function createBenchmarkExecutor(options) {
     async close() {
       closed = true
       clearInterval(retentionTimer)
+      await runner.backend?.traces?.close()
       await retention.pending
       if (recoveryTimer) clearTimeout(recoveryTimer)
       recoveryTimer = null
@@ -1374,21 +1309,11 @@ function createBenchmarkExecutor(options) {
 }
 
 module.exports = {
-  AgentRuntimeRegistry,
   AgentInsightCallbackClient,
-  ArtifactCollectorRegistry,
   BenchmarkExecutionRunner,
-  ExecutionBackendRegistry,
-  LocalExecutionBackend,
   atomicWriteJson,
   BenchmarkExecutorError,
   FileRunStore,
-  GitPatchCollector,
-  GitWorkspaceProvider,
-  LocalPolicyEnforcer,
-  WorkspaceProviderRegistry,
-  WorkspaceCleanupManager,
-  buildExecutionPlan,
   canonicalJson,
   createBenchmarkExecutor,
   deviceCredentialHash,
