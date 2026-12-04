@@ -1,4 +1,3 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
 import {handleCoreCollectorLogs} from '@/lib/storage-core/collector-logs';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
@@ -16,27 +15,7 @@ import {handleCoreCollectorLogs} from '@/lib/storage-core/collector-logs';
  * limitations under the License.
  */
 
-import { appendClaudeOtelEvents } from '@/lib/ingest/claude-otel/spool';
-import { normalizeOtlpLogs } from '@/lib/ingest/claude-otel/otlp-json';
-import { appendCodeAgentOtelEvents } from '@/lib/ingest/codeagent-otel/spool';
-import { isCodeAgentOtelEvent } from '@/lib/ingest/codeagent-otel/detect';
-import { appendOtelTraceEvents } from '@/lib/ingest/otel/spool';
-import { qwenSkillLogToOtelEvent } from '@/lib/ingest/otel/adapters/qwencode';
-import { appendDeepSeekHarnessOtelEvents } from '@/lib/ingest/deepseek-harness-otel/spool';
-import { partitionDeepSeekHarnessOtlpLogs } from '@/lib/ingest/deepseek-harness-otel/detect';
-import { normalizeDeepSeekHarnessOtlpLogs } from '@/lib/ingest/deepseek-harness-otel/otlp-json';
-import { separateHarnessBodies } from '@/lib/ingest/deepseek-harness-otel/body-store';
-import { db } from '@/lib/storage/prisma';
 import { NextResponse } from 'next/server';
-import { gunzipSync } from 'node:zlib';
-
-async function readOtlpJson(req: Request): Promise<any> {
-  const contentEncoding = String(req.headers.get('content-encoding') || '').trim().toLowerCase();
-  if (!contentEncoding || contentEncoding === 'identity') return req.json();
-  if (contentEncoding !== 'gzip') throw new Error(`Unsupported Content-Encoding: ${contentEncoding}`);
-  const compressed = Buffer.from(await req.arrayBuffer());
-  return JSON.parse(gunzipSync(compressed).toString('utf8'));
-}
 
 export async function POST(req: Request) {
   return handleCoreCollectorLogs(req);

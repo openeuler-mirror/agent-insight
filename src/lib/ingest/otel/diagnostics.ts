@@ -22,7 +22,8 @@ type Stage = 'received' | 'api-key-auth' | 'decode' | 'partition' | 'langfuse-au
 type AuthMode = 'api-key' | 'basic' | 'langfuse-headers' | 'none';
 type Reason = 'accepted' | 'ignored-codeagent' | 'invalid-api-key' | 'missing-api-key'
   | 'missing-langfuse-credentials' | 'unknown-langfuse-user' | 'langfuse-secret-mismatch'
-  | 'decode-failed' | 'spool-identity-limit' | 'harbor-run-owner-mismatch' | 'handler-error';
+  | 'decode-failed' | 'request-too-large' | 'spool-identity-limit' | 'harbor-run-owner-mismatch'
+  | 'handler-error';
 type Result = { reason: Reason; spooled?: number; deduplicated?: number; rejected?: number; error?: unknown };
 type Options = {
   now?: () => number;

@@ -162,10 +162,14 @@ Root Span (agent)                  → Execution (rootExecutionId = NULL)
 ### 身份识别
 
 服务端按以下层次识别和归属数据：
-1. `x-witty-api-key` Header → 查找用户记录；认证用户优先于载荷内的 `witty.user.id`
-2. `resource.attributes["service.name"]` → `"openclaw"` / `"openclaw-agent"` 选择 OpenClaw adapter
-3. Session ID 依次取 span `witty.session.id`、resource `witty.session.id`、`session.id` / `session_id` 等兼容属性、`service.instance.id`、OTLP `traceId`
-4. Agent 名称依次取 `witty.agent.name`、`gen_ai.agent.name`、`agent.name`，缺失时回退为 `openclaw`
+1. `x-witty-api-key` Header → 查找用户记录；显式无效 Key 返回 `401`，不回退到匿名或共享账号
+2. 未带 Key → 默认返回 `401`；仅当服务端显式配置 `AGENT_INSIGHT_DEFAULT_INGEST_USER`，且该账号能映射为已认证的 Storage Core actor 时接收，并固定为该共享账号
+3. `witty.user.id`、`user.id`、`user.email` 等载荷属性只描述来源，不能覆盖服务端解析出的 owner
+4. `resource.attributes["service.name"]` → `"openclaw"` / `"openclaw-agent"` 选择 OpenClaw adapter
+5. Session ID 依次取 span `witty.session.id`、resource `witty.session.id`、`session.id` / `session_id` 等兼容属性、`service.instance.id`、OTLP `traceId`
+6. Agent 名称依次取 `witty.agent.name`、`gen_ai.agent.name`、`agent.name`，缺失时回退为 `openclaw`
+
+DeepSeek Harness、LlamaIndex 和 AutoGen 的独立接入始终要求有效 `x-witty-api-key`，不能使用共享账号兜底。
 
 OpenClaw adapter 按 `traceId + spanId` 去重后重建 agent/LLM/tool/skill 与子 Agent 树。只有 LLM span 计入 Token 与 LLM 调用数；tool/skill span 计入工具调用数，`witty.tool.error=true` 或标准错误属性计入工具错误数。聚合输出采用 snapshot replace，重复消费同一批 span 不会重复累计。
 
