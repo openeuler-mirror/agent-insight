@@ -594,12 +594,18 @@ class PlatformControls:
                 keys.add(('platform', cap['peer']['workspace'], cap['peer']['owner']))
             return keys
 
-        with self.control.read_transaction() as con:
-            _, before = self._capability_scope(con)
-            targets = owners(before)
-        with self.control.transaction(*targets) as con:
+        # Device polls must not acquire SQLite's writer lock just to look for commands.
+        device_read = cap.get('type') == 'device' and value.get('action') == 'records_read'
+        if device_read:
+            transaction = self.control.read_transaction()
+        else:
+            with self.control.read_transaction() as con:
+                _, before = self._capability_scope(con)
+                targets = owners(before)
+            transaction = self.control.transaction(*targets)
+        with transaction as con:
             scope,row=self._capability_scope(con);workspace=row['workspace_id'];username=row['legacy_username'];client=cap.get('client_id')
-            if owners(row) != targets:
+            if not device_read and owners(row) != targets:
                 raise Conflict('Device ownership changed during authorization')
             if value.get('action')=='identity':
                 if cap['type']=='device':
@@ -620,6 +626,9 @@ class PlatformControls:
                     elif kind not in {'reliabilityConfigSnapshot','skillDeploymentEvent','reliabilityConfigLoad'}:metadata['clientId']=client
                     elif not value.get('ids') and not metadata:raise Forbidden('Selected device dependency required')
                 elif kind=='reliabilityInstallToken':value['ids']=[row['record_id']]
+                if device_read:
+                    grant = self.iam._workspace(scope, workspace, 'write')
+                    return self._read(con, scope, grant, workspace, value, private=True, owner_only=True)
             elif action=='records_batch':
                 if value.get('legacy_username')!=username:raise Forbidden('Capability owner label differs')
                 for operation in value.get('operations',[]):

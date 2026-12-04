@@ -89,6 +89,26 @@ class PlatformControlTests(unittest.TestCase):
         self.assertEqual([row['data']['clientId'] for row in rows],['client'])
         self.write([{'kind':'reliabilityClientCredential','method':'update','record_id':'credential-client','data':{'revokedAt':'2026-11-17T00:01:00.000Z'}}],operation_key='revoke')
         with self.assertRaises(Forbidden):self.service().capability_dispatch({'action':'identity','capability':capability})
+        with self.assertRaises(Forbidden):
+            self.service().capability_dispatch({'action':'records_read','kind':'reliabilityClient','capability':capability})
+
+    def test_device_command_poll_can_read_while_sqlite_writer_is_active(self):
+        capability = self.client_capability()
+        kind = 'reliabilityCommand'
+        command = {
+            'id': 'pending-command', 'commandId': 'pending-command', 'clientId': 'client',
+            'user': 'alice', 'action': 'REFRESH_CAPABILITIES', 'status': 'CREATED',
+            'payloadJson': '{}', 'expiresAt': '2026-11-19T00:00:00.000Z',
+        }
+        self.write([{'kind':kind,'method':'create','data':command}], operation_key='command')
+        request = {
+            'action': 'records_read', 'kind': kind, 'capability': capability,
+            'metadata': {'status': 'CREATED'}, 'fields': ['payloadJson'],
+        }
+        with self.control.transaction():
+            rows = self.service().capability_dispatch(request)['rows']
+        self.assertEqual([(row['data']['commandId'], row['data']['payloadJson']) for row in rows],
+                         [('pending-command', '{}')])
 
     def test_install_token_is_consumed_with_client_and_replay_does_not_create_another(self):
         self.write([{'kind':'reliabilityInstallToken','method':'create','data':{'id':'install','tokenHash':'c'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}}],operation_key='install')
