@@ -123,7 +123,9 @@ function createEnterpriseWs(options = {}) {
       // Bound concurrent connections even when the account has many authorized Agents.
       for (let start = 0; start < rows.length; start += 4) {
         entries.push(...await Promise.all(rows.slice(start, start + 4).map(async c => {
-          const entry = { id: key(c, snapshot), label: `${c.agent_name || 'Agent'} · ${c.jiuwenclaw_name || c.jiuwenclaw_id} · ${c.group_name || c.group_id}`, models: [], ready: false }
+          const traceAgentName = safeString(c.agent_name) ? c.agent_name.trim() : ''
+          const entry = { id: key(c, snapshot), label: `${c.agent_name || 'Agent'} · ${c.jiuwenclaw_name || c.jiuwenclaw_id} · ${c.group_name || c.group_id}`,
+            ...(traceAgentName && Array.from(traceAgentName).length <= 128 ? { traceAgentName } : {}), models: [], ready: false }
           try { const found = await catalog(target(c, snapshot)); entry.models = found.models; entry.ready = found.models.length > 0; if (!entry.ready) entry.unavailableReason = '目标 Agent 没有可用模型' }
           catch { entry.unavailableReason = '目标 Agent WebSocket 或模型目录不可用' }
           return entry

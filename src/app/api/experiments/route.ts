@@ -1,3 +1,4 @@
+import {isJiuwenEnterpriseAgent} from '@/lib/engine/experiment/execution-targets';
 import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
 import {experimentReadSource,getCoreExperimentContext,withCoreExperimentReadRoute,coreExperimentFailure,withCoreExperimentMutationRoute,createCoreExperimentRecord,lookupCoreExperimentOperation} from '@/lib/storage-core/experiments';
 /*
@@ -241,9 +242,9 @@ export async function POST(req: Request) {
     if(context){
       const receipt=await lookupCoreExperimentOperation(context,'create');
       if(receipt){
-        const experiment=receipt.experiment as {id:string;type?:string;scope?:string};
+        const experiment=receipt.experiment as {id:string;type?:string;scope?:string;agentName?:string};
         if(!experiment?.id)throw Object.assign(new Error('Creation receipt unavailable'),{status:503});
-        if(experiment.type==='llm')await autoPairGroups(experiment.id);
+        if(experiment.type==='llm' && !isJiuwenEnterpriseAgent(experiment.agentName || ''))await autoPairGroups(experiment.id);
         return NextResponse.json(body.createMode==='same-config'?{id:experiment.id,scope:experiment.scope||''}:{id:experiment.id},{status:body.createMode==='same-config'?201:200});
       }
     }
@@ -513,7 +514,7 @@ export async function POST(req: Request) {
           evaluatorConfigsJson,
         });
         // autoPairGroups 查候选 trace + 为可比配对创建 case
-        await autoPairGroups(id);
+        if (!isJiuwenEnterpriseAgent(agentName)) await autoPairGroups(id);
         return NextResponse.json({ id });
       } catch (e) {
         if(getCoreExperimentContext()&&e&&typeof e==='object'&&'status'in e)return coreExperimentFailure(e);
