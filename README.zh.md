@@ -300,6 +300,29 @@ bash scripts/stop.sh
 
 ---
 
+## 🎯 实战教程 — 观测 → 诊断 → 修复 → 评测 → 优化
+
+[实战教程](docs/zh/hands-on/README.md)共六篇，围绕同一个 mini-dev Skill（24 点求解器）从 V0 到 V2 的演进，完整走一遍 Agent Insight 的能力闭环：接入 Agent 观测执行链路，对一条“看起来正常”的 Trace 发起智能诊断，按诊断建议修复 Skill 并复测对比；需求升级后设计评测、量化交付缺口，再用平台 Skill 优化从 0 分改到 100 分。
+
+| 篇 | 标题 | 说明 |
+| --- | --- | --- |
+| 00 | [安装部署实战](docs/zh/hands-on/00-environment-setup.md) | 从零搭建环境到第一条 Trace：基础环境、服务端安装（npm / Docker）、模型注册、OpenCode 接入 |
+| 01 | [链路追踪实战](docs/zh/hands-on/01-trace-observability.md) | 用 mini-dev V0 实现简单需求并观测：读懂链路树、Token 用量与耗时状态 |
+| 02 | [智能诊断实战](docs/zh/hands-on/02-intelligent-diagnosis.md) | 从“看起来正常”的 Trace 发起智能诊断，逐条核对发现、关联证据与改进建议 |
+| 03 | [Skill 修复实战](docs/zh/hands-on/03-diagnosis-driven-fix.md) | 按诊断建议产出 V1：同一任务复测，新旧 Trace 对比证明修复生效，上传平台 |
+| 04 | [评测设计实战](docs/zh/hands-on/04-evaluation-driven-gap.md) | 需求升级为完整版后设计考卷：评测集、自建评估器与实验，量化 V1 的交付缺口 |
+| 05 | [Skill 优化实战](docs/zh/hands-on/05-evaluation-driven-optimization.md) | 用附加诉求驱动平台 Skill 优化产出 V2，固定条件复测，从 0 分到 100 分 |
+
+<p align="center">
+  <img src="docs/zh/hands-on/images/r1-trace-overview-top.png" alt="Trace 详情概览与故障诊断入口" />
+</p>
+
+<p align="center">
+  <img src="docs/zh/hands-on/images/r2-exp-result.png" alt="实验详情：功能覆盖度 0 分、交付纪律 100 分" />
+</p>
+
+---
+
 ## 📚 文档
 
 文档统一入口为 [docs/README.md](docs/README.md)，按用途与业务领域组织：
@@ -307,6 +330,7 @@ bash scripts/stop.sh
 | 入口 | 内容 |
 | --- | --- |
 | [入门教程](docs/zh/tutorial/README.md) | 快速开始与第一次评测 |
+| [实战教程](docs/zh/hands-on/README.md) | 跟做系列：观测 → 诊断 → 修复 → 评测 → 优化完整闭环 |
 | [操作指南](docs/zh/how-to/README.md) | 安装、配置、使用、开发与扩展操作 |
 | [参考文档](docs/zh/reference/README.md) | API、配置、协议与数据字段 |
 | [概念与原理](docs/zh/explanation/README.md) | 概念、架构、数据流与职责边界 |
@@ -315,7 +339,7 @@ bash scripts/stop.sh
 | [内部需求与设计](design/README.md) | 需求、方案、开发计划和历史资料 |
 
 
-> 新用户推荐从 [5 分钟上手](docs/zh/tutorial/platform/01-quick-start.md) 开始 —— 先接入真实 Agent 并产生第一条 Trace，再按需进入 Skill 生成、评测与优化。
+> 新用户推荐从 [5 分钟上手](docs/zh/tutorial/platform/01-quick-start.md) 开始 —— 先接入真实 Agent 并产生第一条 Trace，再按需进入 Skill 生成、评测与优化，或跟随[实战教程](docs/zh/hands-on/README.md)完整走一遍能力闭环。
 
 ## 项目生命周期
 
