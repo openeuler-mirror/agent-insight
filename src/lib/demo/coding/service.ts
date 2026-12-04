@@ -15,6 +15,9 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { demoExecution, demoTraceRequest, exportAgentDebugTraceBundle } from './trace';
+import { requireCoreExperimentContext } from '@/lib/storage-core/experiments';
+import type { DemoRun, DemoSession, SkillVersion } from '@prisma/client';
 
 import { prisma } from '@/lib/storage/prisma';
 import { computeSkillSnapshotHash } from '@/lib/skill-workbench/domain';
@@ -27,7 +30,8 @@ import {
   readDemoSkillImprovedSource,
 } from './skill-asset';
 import { buildComparison, type ComparisonExecution, type ComparisonRun } from './comparison';
-import { extractSuggestions } from './suggestions';
+import { extractSuggestions, readDemoDiagnosis } from './suggestions';
+import { publishedFindings } from '@/lib/diagnosis/presentation';
 import {
   createInitialState,
   isDetectionStep,
@@ -54,7 +58,6 @@ import {
   type DemoStep,
 } from './types';
 import { buildReadiness, pickDemoClient } from './readiness';
-import { findDemoDiagnosis, listDemoTraceSources, listDemoTraceTree, readDemoCore } from './core';
 
 const COMMAND_TTL_MS = 30 * 60 * 1000;
 
@@ -102,10 +105,10 @@ function parseAcceptance(raw: string | null | undefined): DemoAcceptance | null 
   }
 }
 
-export function toRunView(row: any): DemoRunView {
+export function toRunView(row: DemoRun): DemoRunView {
   return {
     id: row.id,
-    step: row.step,
+    step: row.step as DemoRunStep,
     version: row.version,
     skillName: row.skillName || null,
     skillVersion: row.skillVersion ?? null,
@@ -121,13 +124,13 @@ export function toRunView(row: any): DemoRunView {
   };
 }
 
-export function toSessionView(row: any, runs: any[]): DemoSessionView {
+export function toSessionView(row: DemoSession, runs: DemoRun[]): DemoSessionView {
   return {
     id: row.id,
     scenario: row.scenario,
     status: row.status,
     clientId: row.clientId || null,
-    currentStep: row.currentStep,
+    currentStep: row.currentStep as DemoStep,
     state: parseState(row.stateJson),
     baseline: parseAcceptance(row.baselineJson),
     skillName: row.skillName || null,
@@ -137,7 +140,7 @@ export function toSessionView(row: any, runs: any[]): DemoSessionView {
   };
 }
 
-export async function loadDemoSession(user: string, sessionId: string): Promise<{ row: any; state: DemoState; runs: any[] }> {
+export async function loadDemoSession(user: string, sessionId: string): Promise<{ row: DemoSession; state: DemoState; runs: DemoRun[] }> {
   const row = await prisma.demoSession.findFirst({ where: { id: sessionId, user } });
   if (!row) throw demoError('DEMO_SESSION_NOT_FOUND', '示例会话不存在', 404);
   const runs = await prisma.demoRun.findMany({
@@ -148,7 +151,7 @@ export async function loadDemoSession(user: string, sessionId: string): Promise<
 }
 
 // 旧会话在引入工作台优化记录之前发布过版本：读取时补一次记录，保证跳转有数据。
-async function backfillOptimizationLink(user: string, row: any, state: DemoState): Promise<DemoState> {
+async function backfillOptimizationLink(user: string, row: DemoSession, state: DemoState): Promise<DemoState> {
   const publishedVersion = state.optimizePublishedVersion;
   if (!publishedVersion || state.skillWorkbenchSessionId) return state;
   try {
@@ -172,60 +175,69 @@ async function backfillOptimizationLink(user: string, row: any, state: DemoState
   }
 }
 
-// 旧会话在诊断步骤只记录了执行，未冻结 diagnosisRunId：读取时按第 1 轮 Trace 补一次。
-async function backfillDiagnosisLink(user: string, row: any, state: DemoState, runs: any[]): Promise<DemoState> {
-  if (state.diagnosisRunId) return state;
-  const round1 = [...runs].reverse().find(run => run.step === 'round1' && run.executionId);
-  if (!round1?.executionId) return state;
-  try {
-    const diagnosis = await findDemoDiagnosis(round1.executionId, true);
-    if (!diagnosis) return state;
-    const next: DemoState = { ...state, diagnosisRunId: diagnosis.id };
-    await saveState(row, next);
-    return next;
-  } catch {
-    return state;
-  }
-}
-
 export async function getDemoSessionView(user: string, sessionId: string): Promise<DemoSessionView> {
   let loaded = await loadDemoSession(user, sessionId);
-  const pending = loaded.runs.filter(run => run.commandId && run.status === 'pending');
-  if (pending.length) {
-    const commands = await prisma.reliabilityCommand.findMany({
-      where: { user, commandId: { in: pending.map(run => run.commandId) }, action: 'RUN_DEMO_STEP' },
-    });
-    for (const run of pending) {
-      const command = commands.find((item: { commandId: string }) => item.commandId === run.commandId);
-      if (!command) continue;
-      await reconcileDemoCommand(user, run, command).catch(error => {
-        if (error?.status !== 409) throw error;
-      });
-    }
-    loaded = await loadDemoSession(user, sessionId);
-  }
+  if (await reconcileDemoCommands(user, loaded.row, loaded.runs)) loaded = await loadDemoSession(user, sessionId);
   // Trace 入库可能晚于命令回执；读取会话时做一次惰性解析，顺便补示例标签。
   for (const run of loaded.runs.slice(-5)) {
     if (run.executionId || !run.taskId) continue;
     const execution = await resolveRunExecution(user, run.taskId);
     if (!execution) continue;
     run.executionId = execution.id;
-    await prisma.demoRun.update({ where: { id: run.id }, data: { executionId: execution.id } });
+    try { await prisma.demoRun.update({ where: { id: run.id }, data: { executionId: execution.id } }); } catch {}
     await markDemoExecution(user, execution.id).catch(() => {});
   }
   const view = toSessionView(loaded.row, loaded.runs);
-  let state = await backfillOptimizationLink(user, loaded.row, view.state);
-  state = await backfillDiagnosisLink(user, loaded.row, state, loaded.runs);
+  const state = await backfillOptimizationLink(user, loaded.row, view.state);
   return state === view.state ? view : { ...view, state };
 }
 
 export async function getCurrentDemoSession(user: string): Promise<DemoSessionView | null> {
-  const row = await prisma.demoSession.findFirst({
+  let row = await prisma.demoSession.findFirst({
     where: { user, scenario: DEMO_SCENARIO, status: { in: ['active', 'completed'] } },
     orderBy: { updatedAt: 'desc' },
   });
   if (!row) return null;
-  return getDemoSessionView(user, row.id);
+  let runs = await prisma.demoRun.findMany({ where: { sessionId: row.id, user }, orderBy: { startedAt: 'asc' } });
+  if (await reconcileDemoCommands(user, row, runs)) {
+    const loaded = await loadDemoSession(user, row.id);
+    row = loaded.row;
+    runs = loaded.runs;
+  }
+  const view = toSessionView(row, runs);
+  const state = await backfillOptimizationLink(user, row, view.state);
+  return state === view.state ? view : { ...view, state };
+}
+
+async function reconcileDemoCommands(user: string, row: DemoSession, runs: DemoRun[]): Promise<boolean> {
+  if (row.status === 'reset') return false;
+  const state = parseState(row.stateJson);
+  let settled = false;
+  for (const run of new Map(runs.map(run => [run.step, run])).values()) {
+    const unfinished = ['pending', 'running'].includes(run.status)
+      || state.steps[run.step as DemoStep]?.status === 'running'
+      || (run.step === 'baseline' && run.status === 'succeeded' && !row.baselineJson);
+    if (!run.commandId || !run.clientId || !unfinished) continue;
+    const command = await prisma.reliabilityCommand.findFirst({ where: {
+      commandId: run.commandId, user, clientId: run.clientId, action: 'RUN_DEMO_STEP',
+      status: { in: ['SUCCEEDED', 'FAILED', 'EXPIRED', 'DELIVERY_FAILED'] },
+    } });
+    if (!command) continue;
+    let payload: Record<string, unknown>;
+    try { payload = JSON.parse(command.payloadJson); } catch { continue; }
+    if (!payload || payload.sessionId !== row.id || payload.runId !== run.id || payload.step !== run.step) continue;
+    // 命令回执与示例状态分开持久化；只用已保存且绑定一致的终态回执补齐中断的同步。
+    if (command.status === 'SUCCEEDED') {
+      let result: unknown = null;
+      try { result = JSON.parse(command.resultJson || '{}'); } catch {}
+      await completeRun({ user, run, result });
+    } else {
+      await failRun({ user, run, code: command.errorCode || command.status,
+        message: command.errorMessage || '命令未完成或已超时' });
+    }
+    settled = true;
+  }
+  return settled;
 }
 
 export async function createDemoSession(user: string, input: { clientId?: string | null } = {}): Promise<DemoSessionView> {
@@ -236,7 +248,7 @@ export async function createDemoSession(user: string, input: { clientId?: string
   const seed = await prisma.skillVersion.findFirst({ where: { skillId: skill.skillId, version: 1 }, select: { version: true } });
   const initialSkillVersion = seed?.version ?? skill.activeVersion;
   if (initialSkillVersion !== skill.activeVersion) {
-    await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: initialSkillVersion } });
+    try { await prisma.skill.update({ where: { id: skill.skillId }, data: { activeVersion: initialSkillVersion } }); } catch {}
   }
   const state: DemoState = { ...createInitialState(), initialSkillVersion };
   const row = await prisma.demoSession.create({
@@ -253,7 +265,7 @@ export async function createDemoSession(user: string, input: { clientId?: string
   return toSessionView(row, []);
 }
 
-async function saveState(row: any, state: DemoState, status?: string): Promise<void> {
+async function saveState(row: DemoSession, state: DemoState, status?: string): Promise<void> {
   await prisma.demoSession.update({
     where: { id: row.id },
     data: {
@@ -264,7 +276,7 @@ async function saveState(row: any, state: DemoState, status?: string): Promise<v
   });
 }
 
-async function applyEvent(row: any, state: DemoState, step: DemoStep, event: DemoEvent): Promise<{ state: DemoState; sessionCompleted: boolean }> {
+async function applyEvent(row: DemoSession, state: DemoState, step: DemoStep, event: DemoEvent): Promise<{ state: DemoState; sessionCompleted: boolean }> {
   const result = transition(state, step, event);
   await saveState(row, result.state, result.sessionCompleted ? 'completed' : undefined);
   return result;
@@ -278,97 +290,82 @@ export function buildFallbackCommand(sessionId: string, step: DemoRunStep, runId
   return parts.join(' ');
 }
 
-export async function resolveRunExecution(user: string, taskId: string | null) {
+async function resolveRunExecution(user: string, taskId: string | null | undefined) {
   if (!taskId) return null;
-  const rows = await listDemoTraceSources(user, [taskId]);
-  return rows.flatMap(row => row.execution?.taskId === taskId && !row.execution.isSubagent ? [row.execution] : [])
-    .sort((left, right) => String(right.timestamp ?? '').localeCompare(String(left.timestamp ?? '')))[0] ?? null;
+  return demoExecution({ taskId });
 }
 
 const DEMO_TAG_NAME = '示例数据';
 
-async function findDemoTag() {
-  const tags = await readDemoCore<Array<{ id: string; name: string }>>('tags', { kind: 'business' });
-  return tags.find(tag => tag.name === DEMO_TAG_NAME);
-}
-
 async function ensureDemoTag(user: string): Promise<string> {
-  const existing = await findDemoTag();
+  if (requireCoreExperimentContext().actor.username !== user) throw demoError('DEMO_OWNER_MISMATCH', '示例用户不匹配', 403);
+  const tags = await demoTraceRequest('/v1/compat/tags');
+  const existing = tags.find((tag: { name: string; kind: string }) => tag.name === DEMO_TAG_NAME && tag.kind === 'business');
   if (existing) return existing.id;
-  try {
-    const created = await readDemoCore<{ id: string }>('tags', {}, 'POST', {
-      name: DEMO_TAG_NAME,
-      description: 'Coding Agent 示例产生的 Trace',
-      kind: 'business',
-      color: '#7c3aed',
-      user,
-    });
-    return created.id;
-  } catch (error) {
-    if ((error as { status?: number })?.status !== 409) throw error;
-    const tag = await findDemoTag();
-    if (!tag) throw error;
-    return tag.id;
-  }
+  const created = await demoTraceRequest('/v1/compat/tags', 'POST', { name: DEMO_TAG_NAME, description: 'Coding Agent 示例产生的 Trace', kind: 'business', color: '#7c3aed' });
+  return created.id;
 }
 
 export async function markDemoExecution(user: string, executionId: string | null | undefined): Promise<void> {
   if (!executionId) return;
-  const tagId = await ensureDemoTag(user);
-  await readDemoCore('executions/' + encodeURIComponent(executionId) + '/tags', {}, 'POST', { tagIds: [tagId] });
+  await demoTraceRequest('/v1/compat/executions/' + encodeURIComponent(executionId) + '/tags', 'POST', { tagIds: [await ensureDemoTag(user)] });
 }
 
-async function completeRun(input: { user: string; run: any; result: any }): Promise<DemoRunView> {
+async function completeRun(input: { user: string; run: DemoRun; result: unknown }): Promise<DemoRunView> {
   const { user, run } = input;
-  const result = input.result && typeof input.result === 'object' ? input.result : {};
+  const result = input.result && typeof input.result === 'object' ? input.result as Record<string, unknown> : {};
   const taskId = typeof result.taskId === 'string' ? result.taskId : null;
   const acceptance = result.acceptance && typeof result.acceptance === 'object' ? result.acceptance : null;
   const execution = await resolveRunExecution(user, taskId);
-  const updated = await finishRun(user, run, {
-    status: 'succeeded',
-    taskId: taskId || run.taskId || null,
-    executionId: execution?.id || run.executionId || null,
-    acceptanceJson: acceptance ? JSON.stringify(acceptance) : null,
-    skillVersion: Number.isInteger(result.skillVersion) ? Number(result.skillVersion) : run.skillVersion,
-    errorCode: null,
-    errorMessage: null,
-  }, { type: 'complete', runId: run.id, commandId: run.commandId || undefined });
-  if (updated.executionId) await markDemoExecution(user, updated.executionId).catch(() => {});
+  const updated = await prisma.demoRun.update({
+    where: { id: run.id },
+    data: {
+      status: 'succeeded',
+      taskId: taskId || run.taskId || null,
+      executionId: execution?.id || run.executionId || null,
+      acceptanceJson: acceptance ? JSON.stringify(acceptance) : null,
+      skillVersion: Number.isInteger(result.skillVersion) ? Number(result.skillVersion) : run.skillVersion,
+      completedAt: new Date(),
+      errorCode: null,
+      errorMessage: null,
+    },
+  });
+  try {
+    const loaded = await loadDemoSession(user, run.sessionId);
+    const step = run.step === 'verify' ? null : run.step as DemoStep;
+    if (step && loaded.state.steps[step]?.status === 'running') {
+      await applyEvent(loaded.row, loaded.state, step, { type: 'complete', runId: run.id, commandId: run.commandId || undefined });
+    }
+  } catch {
+    // 状态机已推进或会话被重置时，运行记录仍需保留。
+  }
+  if (updated.executionId) {
+    await markDemoExecution(user, updated.executionId).catch(() => {});
+  }
+  if (run.step === 'baseline' && acceptance) {
+    try { await prisma.demoSession.update({ where: { id: run.sessionId }, data: { baselineJson: JSON.stringify(acceptance) } }); } catch {}
+  }
   return toRunView(updated);
 }
 
-async function failRun(input: { user: string; run: any; code?: string; message?: string }): Promise<DemoRunView> {
+async function failRun(input: { user: string; run: DemoRun; code?: string; message?: string }): Promise<DemoRunView> {
+  const { user, run } = input;
   const code = input.code || 'DEMO_STEP_FAILED';
   const message = input.message || '示例步骤执行失败';
-  const updated = await finishRun(input.user, input.run, {
-    status: 'failed', errorCode: code, errorMessage: message,
-  }, { type: 'fail', errorCode: code, errorMessage: message });
-  return toRunView(updated);
-}
-
-async function finishRun(user: string, run: any, data: Record<string, unknown>, event: DemoEvent) {
-  return prisma.$transaction(async (tx: typeof prisma) => {
-    const current = await tx.demoRun.findFirst({ where: { id: run.id, user } });
-    if (!current) throw demoError('DEMO_RUN_NOT_FOUND', '示例运行不存在', 404);
-    if (current.status === 'succeeded' || (current.status === 'failed' && event.type === 'fail')) return current;
-    const row = await tx.demoSession.findFirst({ where: { id: current.sessionId, user } });
-    const updated = await tx.demoRun.update({ where: { id: current.id }, data: { ...data, completedAt: new Date() } });
-    if (!row || row.status === 'reset' || current.step === 'verify') return updated;
-    const step = current.step as DemoStep;
-    const state = parseState(row.stateJson);
-    if (state.steps[step]?.status !== 'running' || (state.steps[step]?.runId && state.steps[step]?.runId !== current.id)) return updated;
-    const next = transition(state, step, event);
-    await tx.demoSession.update({
-      where: { id: row.id },
-      data: {
-        stateJson: JSON.stringify(next.state),
-        currentStep: next.state.currentStep,
-        ...(next.sessionCompleted ? { status: 'completed' } : {}),
-        ...(step === 'baseline' && updated.acceptanceJson ? { baselineJson: updated.acceptanceJson } : {}),
-      },
-    });
-    return updated;
+  const updated = await prisma.demoRun.update({
+    where: { id: run.id },
+    data: { status: 'failed', errorCode: code, errorMessage: message, completedAt: new Date() },
   });
+  try {
+    const loaded = await loadDemoSession(user, run.sessionId);
+    const step = run.step === 'verify' ? null : run.step as DemoStep;
+    if (step && loaded.state.steps[step]?.status === 'running') {
+      await applyEvent(loaded.row, loaded.state, step, { type: 'fail', errorCode: code, errorMessage: message });
+    }
+  } catch {
+    // 同上，历史运行记录不被状态机错误回滚。
+  }
+  return toRunView(updated);
 }
 
 export interface RunStepResult {
@@ -434,31 +431,19 @@ export async function runDemoStep(
     ? (state.initialSkillVersion ?? skill.activeVersion)
     : runStep === 'round2' ? skill.activeVersion : null;
 
-  const run = await prisma.$transaction(async (tx: typeof prisma) => {
-    const row = await tx.demoSession.findFirst({ where: { id: sessionId, user } });
-    if (!row || row.status === 'reset') throw demoError('DEMO_SESSION_RESET', '示例会话已重置', 409);
-    const created = await tx.demoRun.create({
-      data: {
-        id: demoId('run'),
-        sessionId,
-        user,
-        clientId: clientId || null,
-        step: runStep,
-        version: RUN_VERSION[runStep],
-        skillName: skillVersion === null ? null : DEMO_SKILL_NAME,
-        skillVersion,
-        status: 'pending',
-      },
-    });
-    if (runStep !== 'verify') {
-      const next = transition(parseState(row.stateJson), runStep, { type: 'run' }).state;
-      next.steps[runStep] = { ...next.steps[runStep], status: 'running', runId: created.id };
-      await tx.demoSession.update({
-        where: { id: sessionId },
-        data: { stateJson: JSON.stringify(next), currentStep: next.currentStep },
-      });
-    }
-    return created;
+  if (runStep !== 'verify') await applyEvent(loaded.row, state, runStep as DemoStep, { type: 'run' });
+  const run = await prisma.demoRun.create({
+    data: {
+      id: demoId('run'),
+      sessionId,
+      user,
+      clientId: clientId || null,
+      step: runStep,
+      version: RUN_VERSION[runStep],
+      skillName: skillVersion === null ? null : DEMO_SKILL_NAME,
+      skillVersion,
+      status: 'pending',
+    },
   });
   const payload: Record<string, unknown> = {
     sessionId,
@@ -495,21 +480,30 @@ export async function runDemoStep(
   }
 }
 
-async function reconcileDemoCommand(user: string, run: any, command: {
+export async function handleDemoCommandReceipt(input: {
+  commandId: string;
   status: string;
-  expiresAt: Date;
   resultJson?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
-}) {
-  if (command.status === 'SUCCEEDED') {
+}): Promise<void> {
+  if (!['SUCCEEDED', 'FAILED', 'EXPIRED', 'DELIVERY_FAILED'].includes(input.status)) return;
+  const run = await prisma.demoRun.findFirst({ where: { commandId: input.commandId } });
+  if (!run) return;
+  const user = run.user;
+  if (input.status === 'SUCCEEDED') {
     let result: unknown = null;
-    try { result = JSON.parse(command.resultJson || '{}'); } catch { result = null; }
+    try { result = JSON.parse(input.resultJson || '{}'); } catch { result = null; }
     await completeRun({ user, run, result });
-  } else if (['FAILED', 'EXPIRED', 'DELIVERY_FAILED'].includes(command.status) || command.expiresAt.getTime() <= Date.now()) {
-    const code = command.errorCode || (command.status === 'FAILED' ? 'DEMO_STEP_FAILED'
-      : command.status === 'DELIVERY_FAILED' ? command.status : 'EXPIRED');
-    await failRun({ user, run, code, message: command.errorMessage || (command.status === 'FAILED' ? '示例步骤执行失败' : '命令未送达或已超时') });
+    return;
+  }
+  if (['FAILED', 'EXPIRED', 'DELIVERY_FAILED'].includes(input.status)) {
+    await failRun({
+      user,
+      run,
+      code: input.errorCode || (input.status === 'FAILED' ? 'DEMO_STEP_FAILED' : input.status),
+      message: input.errorMessage || (input.status === 'FAILED' ? '示例步骤执行失败' : '命令未送达或已超时'),
+    });
   }
 }
 
@@ -555,6 +549,12 @@ export async function failDemoStep(
   await applyEvent(loaded.row, loaded.state, step, { type: 'fail', errorCode: code, errorMessage: message });
 }
 
+export async function recordDemoDiagnosisRun(user: string, sessionId: string, diagnosisRunId: string): Promise<void> {
+  const loaded = await loadDemoSession(user, sessionId);
+  if (loaded.state.steps.diagnose?.status !== 'running') return;
+  await saveState(loaded.row, { ...loaded.state, diagnosisRunId });
+}
+
 export async function markDemoDiagnosis(user: string, sessionId: string, diagnosisRunId: string): Promise<DemoSessionView> {
   const loaded = await loadDemoSession(user, sessionId);
   const status = loaded.state.steps.diagnose?.status;
@@ -587,15 +587,17 @@ export async function skipDemoStep(user: string, sessionId: string, step: DemoSt
   return getDemoSessionView(user, sessionId);
 }
 
-function latestRun(runs: any[], step: DemoRunStep): any | null {
+function latestRun(runs: DemoRun[], step: DemoRunStep): DemoRun | null {
   const matches = runs.filter(run => run.step === step && run.status === 'succeeded');
   return matches.length ? matches[matches.length - 1] : null;
 }
 
-async function executionMetrics(user: string, run: any): Promise<ComparisonExecution | null> {
+async function executionMetrics(user: string, run: DemoRun | null): Promise<ComparisonExecution | null> {
   if (!run) return null;
-  const sources = await listDemoTraceSources(user, [run.executionId, run.taskId].filter(Boolean));
-  let execution = sources.find(row => row.execution?.id === run.executionId)?.execution ?? null;
+  let execution = null;
+  if (run.executionId) {
+    execution = await demoExecution({ executionId: run.executionId });
+  }
   if (!execution && run.taskId) {
     const found = await resolveRunExecution(user, run.taskId);
     if (found) {
@@ -607,32 +609,32 @@ async function executionMetrics(user: string, run: any): Promise<ComparisonExecu
   if ((execution as { id?: string }).id) {
     await markDemoExecution(user, (execution as { id?: string }).id).catch(() => {});
   }
-  const subagentCount = (await listDemoTraceTree(user, [execution.id])).filter(row => row.isSubagent).length;
+  const bundle = await exportAgentDebugTraceBundle(execution.id);
+  const subagentCount = bundle.executions.filter(node => node.execution.id !== bundle.rootExecutionId).length;
   return {
     tokens: execution.tokens === null || execution.tokens === undefined ? null : Number(execution.tokens),
-    cost: execution.cost ?? null,
-    latency: execution.latency ?? null,
-    toolCallErrors: execution.toolCallErrorCount ?? null,
+    cost: typeof execution.cost === 'number' ? execution.cost : null,
+    latency: typeof execution.latency === 'number' ? execution.latency : null,
+    toolCallErrors: typeof execution.toolCallErrorCount === 'number' ? execution.toolCallErrorCount : null,
     subagentCount,
   };
 }
 
-async function runFindings(run: any) {
-  if (!run || !run.executionId) return null;
-  const diagnosis = await findDemoDiagnosis(run.executionId, true);
-  if (!diagnosis?.report) return null;
-  const suggestions = extractSuggestions(JSON.stringify(diagnosis.report));
-  const findings = suggestions.findings;
+async function runFindings(user: string, run: DemoRun | null) {
+  if (!run?.executionId) return null;
+  const diagnosis = await readDemoDiagnosis(user, run.executionId);
+  if (!diagnosis) return null;
+  const findings = publishedFindings(diagnosis.artifacts.output);
   return {
     total: findings.length,
-    risk: findings.filter(item => item.impact === 'risk').length,
-    cost: findings.filter(item => item.impact === 'recovered_cost').length,
+    risk: findings.filter(({ f }) => f.impacts?.some(impact => impact.kind === 'risk')).length,
+    cost: null,
   };
 }
 
-async function comparisonRun(user: string, run: any): Promise<ComparisonRun | null> {
+async function comparisonRun(user: string, run: DemoRun | null): Promise<ComparisonRun | null> {
   if (!run) return null;
-  const [execution, findings] = await Promise.all([executionMetrics(user, run), runFindings(run)]);
+  const [execution, findings] = await Promise.all([executionMetrics(user, run), runFindings(user, run)]);
   return {
     id: run.id,
     version: run.version,
@@ -663,7 +665,7 @@ export async function compareDemoSession(
   return buildComparison({ baseline: baselineRun, v1: v1Run, v2: v2Run });
 }
 
-function toSkillVersionView(row: any, initialVersion: number | null): DemoSkillVersionView {
+function toSkillVersionView(row: SkillVersion, initialVersion: number | null): DemoSkillVersionView {
   const content = row.content || '';
   return {
     version: row.version,
@@ -682,7 +684,7 @@ export async function getDemoSkillComparison(user: string, sessionId: string): P
   const initialVersion = state.initialSkillVersion ?? null;
   const currentVersion = skill.activeVersion ?? null;
   const wanted = [...new Set([initialVersion, currentVersion].filter(value => Number.isInteger(value) && (value as number) > 0))] as number[];
-  const rows = wanted.length
+  const rows: SkillVersion[] = wanted.length
     ? await prisma.skillVersion.findMany({ where: { skillId: skill.skillId, version: { in: wanted } }, orderBy: { version: 'asc' } })
     : [];
   return {
@@ -691,7 +693,7 @@ export async function getDemoSkillComparison(user: string, sessionId: string): P
     currentVersion,
     optimized: initialVersion !== null && currentVersion !== null && currentVersion > initialVersion,
     publishedVersion: state.optimizePublishedVersion ?? null,
-    versions: rows.map((row: any) => toSkillVersionView(row, initialVersion)),
+    versions: rows.map(row => toSkillVersionView(row, initialVersion)),
   };
 }
 
@@ -843,16 +845,9 @@ export async function publishDemoOptimization(
 export async function getDemoSuggestions(user: string, sessionId: string) {
   const loaded = await loadDemoSession(user, sessionId);
   const round1 = latestRun(loaded.runs, 'round1');
-  const diagnosis = round1?.executionId ? await findDemoDiagnosis(round1.executionId, true) : null;
-  if (!diagnosis?.report) {
-    const report = round1?.executionId
-      ? await readDemoCore<{ row?: { status: string } }>('observe/reports/agent-debug', { executionId: round1.executionId })
-        .catch(error => { if (error?.status === 404) return null; throw error; })
-      : null;
-    return {
-      findings: [],
-      reason: report?.row?.status === 'done' ? '诊断已完成，但本次 Trace 没有可采纳的 Skill 建议' : '诊断步骤尚未生成报告',
-    };
-  }
-  return { ...extractSuggestions(JSON.stringify(diagnosis.report)), diagnosisRunId: diagnosis.id };
+  const diagnosis = round1?.executionId
+    ? await readDemoDiagnosis(user, round1.executionId, loaded.state.diagnosisRunId)
+    : null;
+  if (!diagnosis) return { findings: [], reason: '诊断步骤尚未生成可用的诊断报告' };
+  return { ...extractSuggestions(diagnosis.artifacts), diagnosisRunId: diagnosis.run.runId };
 }

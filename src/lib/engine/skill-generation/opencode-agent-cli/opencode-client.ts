@@ -276,6 +276,8 @@ export interface ChatOptions {
   idleTimeoutMs?: number;
   /** 外部中断信号。 */
   signal?: AbortSignal;
+  /** 调用方验收工具产物后，可结束模型会话并返回已采集的结果。 */
+  finishAfterTool?: { verify: (event: ToolCallEvent) => false | Promise<boolean>; stop: () => Promise<boolean> };
 }
 
 // =============================================================================
@@ -842,7 +844,7 @@ export class AgentInsight {
       onAssistantMessage,
       onText,
       onReasoning,
-      onTool,
+      onTool: notifyTool,
       onStep,
       onSubagent,
       onTodo,
@@ -860,7 +862,7 @@ export class AgentInsight {
       onDone,
     } = handlers;
 
-    const { streamTimeoutMs = 5 * 60 * 1000, idleTimeoutMs = 0, signal } = options;
+    const { streamTimeoutMs = 5 * 60 * 1000, idleTimeoutMs = 0, signal, finishAfterTool } = options;
     const FALLBACK_EMIT_DELAY_MS = 1500;
 
     // ----- 状态 -----
@@ -877,6 +879,23 @@ export class AgentInsight {
     // Persisted completion closes transports without changing the caller cancellation signal.
     const completionController = new AbortController();
     const executionSignal = AbortSignal.any([failureController.signal, completionController.signal, ...(signal ? [signal] : [])]);
+    let verifyingTool = false;
+    let stoppingAfterTool: Promise<boolean> | undefined;
+    const onTool = (event: ToolCallEvent) => {
+      notifyTool?.(event);
+      if (!finishAfterTool || event.sessionID !== sessionId || event.phase !== 'end' || verifyingTool || finished || executionSignal.aborted) return;
+      const verification = finishAfterTool.verify(event);
+      if (!verification) return;
+      verifyingTool = true;
+      void verification.then(verified => {
+        if (!verified || finished || executionSignal.aborted) return;
+        stoppingAfterTool = Promise.resolve().then(finishAfterTool.stop).catch(() => false);
+        finished = true;
+        completionController.abort();
+      }).catch(error => {
+        this.log('warn', 'chat.tool-completion.failed', { sessionId, error: sanitizeAgentDiagnostic(error) });
+      }).finally(() => { verifyingTool = false; });
+    };
     let confirmedResponse: any;
     let promptSent = false;
     let rootUserMessageId: string | null = null;
@@ -1892,9 +1911,11 @@ export class AgentInsight {
     response ??= confirmedResponse;
     assistantMsgId =
       response?.info?.id || response?.message?.id || assistantMsgId;
-    captureModelError(response);
     const responseFinish = response?.info?.finish ?? response?.info?.finishReason;
-    if (responseFinish && responseFinish !== 'stop') failExecution('MODEL_ERROR', `opencode 同步响应未完整结束: ${responseFinish}`);
+    if (!stoppingAfterTool) {
+      captureModelError(response);
+      if (responseFinish && responseFinish !== 'stop') failExecution('MODEL_ERROR', `opencode 同步响应未完整结束: ${responseFinish}`);
+    }
     promptResponseText = executionFailure ? "" : extractTextFromPromptResponse(response);
     const responseInfo = response?.info;
     if (!executionFailure && responseFinish === 'stop' && responseInfo?.time?.completed > 0
@@ -1945,6 +1966,9 @@ export class AgentInsight {
       onDone?.();
     }
 
+    if (stoppingAfterTool && !await stoppingAfterTool) {
+      throw createAgentRunError('AGENT_STOP_UNCONFIRMED', '停止 OpenCode 执行未确认，请检查运行服务', { traceId: sessionId, startedAt });
+    }
     if (executionFailure) {
       const failure = executionFailure as AgentRunError;
       failure.runFacts = { ...failure.runFacts, finishedAt: new Date().toISOString() };
@@ -1963,13 +1987,14 @@ export class AgentInsight {
     const responseHasActivity = Array.isArray(response?.parts) && response.parts.some((part: any) =>
       part?.type === 'tool' || (part?.type === 'reasoning' && typeof part.text === 'string' && part.text.trim()),
     );
-    if (!payload.noReply && !transcriptText.trim() && toolCallCount === 0 && !responseHasActivity && ![...reasoningAcc.values()].some(text => text.trim())) {
+    if (!payload.noReply && !stoppingAfterTool && !transcriptText.trim() && toolCallCount === 0
+      && !responseHasActivity && ![...reasoningAcc.values()].some(text => text.trim())) {
       throw createAgentRunError('MODEL_NO_RESPONSE', 'opencode 会话已结束，但未观察到任何模型输出或工具调用', {
         traceId: sessionId, startedAt, finishedAt: new Date().toISOString(),
       });
     }
 
-    if (!payload.noReply && !confirmedResponse) {
+    if (!payload.noReply && !confirmedResponse && !stoppingAfterTool) {
       throw createAgentRunError('MODEL_ERROR', 'opencode 传输已结束，但未确认本轮完整终态', { traceId: sessionId, startedAt, finishedAt: new Date().toISOString() });
     }
 

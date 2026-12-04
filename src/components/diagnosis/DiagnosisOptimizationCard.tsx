@@ -9,12 +9,12 @@ import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from '@/lib/client/api';
 import type { DiagnosisSkill } from '@/lib/diagnosis/contracts';
-import type { AgentDebugFinding } from '@/lib/engine/agent-debug/types';
+import type { DiagnosisOptimizationFinding } from '@/lib/diagnosis/contracts';
 
 export function DiagnosisOptimizationCard({ runId, skills, findings, eligibility, emptyReason, zh }: {
   runId: string;
   skills: DiagnosisSkill[];
-  findings: AgentDebugFinding[];
+  findings: DiagnosisOptimizationFinding[];
   eligibility: Record<string, string | null>;
   emptyReason: string | null;
   zh: boolean;
@@ -24,12 +24,7 @@ export function DiagnosisOptimizationCard({ runId, skills, findings, eligibility
   const [findingIds, setFindingIds] = useState<string[]>([]);
   const target = skills.find(skill => skill.name === name) || (skills.length === 1 ? skills[0] : undefined);
   const selectableIds = useMemo(() => new Set(findings.filter(finding => !eligibility[finding.id] && skills.length > 0).map(finding => finding.id)), [eligibility, findings, skills.length]);
-  useEffect(() => {
-    setFindingIds(previous => {
-      const next = previous.filter(id => selectableIds.has(id));
-      return next.length === previous.length ? previous : next;
-    });
-  }, [selectableIds]);
+  const selectedIds = findingIds.filter(id => selectableIds.has(id));
   return <section className="overflow-hidden rounded-lg border border-border bg-card text-sm">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
       <div><h2 className="flex items-center gap-2 font-medium"><WandSparkles className="size-4 text-foreground-secondary" />{zh ? '生成 Skill 优化计划' : 'Create Skill optimization plan'}</h2><p className="mt-1 text-xs text-foreground-muted">{zh ? '选择诊断发现，确认执行基线后生成优化草案' : 'Select findings and verify the execution baseline before creating a draft'}</p></div>
@@ -47,14 +42,14 @@ export function DiagnosisOptimizationCard({ runId, skills, findings, eligibility
           {target?.version != null && <span className="text-xs text-foreground-muted">{zh ? '执行时固定' : 'Fixed at execution'}</span>}
         </div></div>
       </div> : <p className="rounded-md border border-border bg-card p-4 text-foreground-secondary">{zh ? '本次执行未记录调用 Skill，没有可直接优化的对象。' : 'No Skill invocation was recorded for this execution.'}</p>}
-      <FindingMultiSelect findings={findings} eligibility={eligibility} selectedIds={findingIds} disabled={busy} hasSkills={skills.length > 0} emptyReason={emptyReason} zh={zh} onChange={setFindingIds} />
-      {skills.length && (target ? <OptimizationForm key={`${runId}:${target.name}`} runId={runId} target={target} findingIds={findingIds} zh={zh} onBusyChange={setBusy} /> : <p className="p-5 text-xs text-foreground-muted">{zh ? '选择 Skill 后查看对应的执行快照。' : 'Select a Skill to inspect its execution snapshot.'}</p>)}
+      <FindingMultiSelect findings={findings} eligibility={eligibility} selectedIds={selectedIds} disabled={busy} hasSkills={skills.length > 0} emptyReason={emptyReason} zh={zh} onChange={setFindingIds} />
+      {skills.length && (target ? <OptimizationForm key={`${runId}:${target.name}`} runId={runId} target={target} findingIds={selectedIds} zh={zh} onBusyChange={setBusy} /> : <p className="p-5 text-xs text-foreground-muted">{zh ? '选择 Skill 后查看对应的执行快照。' : 'Select a Skill to inspect its execution snapshot.'}</p>)}
     </div>
   </section>;
 }
 
 function FindingMultiSelect({ findings, eligibility, selectedIds, disabled, hasSkills, emptyReason, zh, onChange }: {
-  findings: AgentDebugFinding[];
+  findings: DiagnosisOptimizationFinding[];
   eligibility: Record<string, string | null>;
   selectedIds: string[];
   disabled: boolean;
@@ -141,7 +136,7 @@ function OptimizationForm({ runId, target, findingIds, zh, onBusyChange }: {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      router.push(`/skill-workbench?sessionId=${encodeURIComponent(data.sessionId)}`);
+      router.push(`/skills?sessionId=${encodeURIComponent(data.sessionId)}`);
     } catch (e) { setError(e instanceof Error ? e.message : (zh ? '生成失败' : 'Could not create plan')); }
     finally { submitting.current = false; setBusy(false); onBusyChange(false); }
   }

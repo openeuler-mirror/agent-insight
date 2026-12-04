@@ -307,18 +307,38 @@ describe("Explicit enrollment and proxy lifecycle", () => {
       });
       await listen(upstream);
       const options = { homeDir, insightDir, cwd: homeDir, env: { ...process.env, HOME: homeDir, XDG_CONFIG_HOME: path.join(homeDir, '.config') }, agents: ['opencode', 'qoder'], launchers: [] };
-      t.after(async () => { await stopFixture(insightDir); await closeServer(upstream); fs.rmSync(homeDir, { recursive: true, force: true }); });
+      t.after(async () => {
+          try { await stopFixture(insightDir); } finally { await closeServer(upstream); }
+          fs.rmSync(homeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+      });
       return { api, options, homeDir, insightDir, seen, upstream: `http://127.0.0.1:${(upstream.address() as { port: number }).port}/v1` };
   }
   async function stopFixture(insightDir: string) {
+      const file = path.join(insightDir, 'inference-proxy/runtime.json');
+      if (!fs.existsSync(file)) return;
+      const runtime = read(file);
+      if (runtime.pid === undefined) return; // Port-conflict fixtures have an origin but never publish a daemon PID.
+      assert.ok(Number.isSafeInteger(runtime.pid) && runtime.pid > 0);
+      assert.equal(fs.realpathSync(runtime.runtimePath), fs.realpathSync('scripts/inference_proxy.mjs'));
+      const running = () => {
+          try { process.kill(runtime.pid, 0); return true; }
+          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; throw error; }
+      };
+      if (!running()) return;
+      let response: Response;
       try {
-          const runtime = read(path.join(insightDir, 'inference-proxy/runtime.json'));
-          const response = await fetch(runtime.origin + '/_agent_insight/stop', { method: 'POST', headers: { 'x-agent-insight-control': runtime.token } });
-          await response.text();
-          for (let i = 0; i < 100; i++) {
-              try { await fetch(runtime.origin + '/_agent_insight/health'); await new Promise(r => setTimeout(r, 20)); } catch { break; }
-          }
-      } catch {}
+          response = await fetch(runtime.origin + '/_agent_insight/stop', {
+              method: 'POST', headers: { 'x-agent-insight-control': runtime.token }, signal: AbortSignal.timeout(2000),
+          });
+      } catch (error) { if (!running()) return; throw error; }
+      assert.equal(response.status, 200);
+      await response.text();
+      // A closed listener does not mean Windows has released the process's file handles.
+      for (let i = 0; i < 150; i++) {
+          if (!running()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw new Error('Fixture gateway process did not exit before directory cleanup');
   }
   const oc = (url: string) => ({ provider: { local: { npm: '@ai-sdk/openai-compatible', options: { baseURL: url, apiKey: 'dummy' }, models: { one: {}, two: {} } } } });
   const qoder = (url: string) => ({ providers: { local: { type: 'openai-compatible', protocol: 'openai', baseUrl: url, apiKey: 'dummy', model: 'one', models: [{ model: 'one' }, { model: 'two' }] } } });
@@ -671,7 +691,7 @@ describe("Explicit enrollment and proxy lifecycle", () => {
 });
 
 describe("Collector installation and Shell entry", () => {
-  const components = ['inference_gateway.mjs', 'inference_config.mjs', 'inference_proxy.mjs', 'model-proxy.sh'];
+  const components = ['inference_gateway.mjs', 'inference_config.mjs', 'inference_proxy.mjs', 'inference_runtime.mjs', 'model-proxy.sh'];
   const blockModule = '../src/app/api/ingest/setup/inference-proxy-setup';
   async function getBlock() {
       const loaded = await import(blockModule).catch(() => ({}));
@@ -720,15 +740,16 @@ describe("Collector installation and Shell entry", () => {
   }
 
   test('inference runtime components use the existing explicit setup allowlist', async () => {
-      for (const component of components) {
+      for (const component of [...components, 'model-proxy.ps1']) {
           const response = await getSetup(new Request(`http://localhost/api/ingest/setup?component=${component}`));
           assert.equal(response.status, 200, component);
+          if (component.endsWith('.ps1')) assert.match(response.headers.get('content-type') || '', /application\/x-powershell/);
           assert.equal(await response.text(), fs.readFileSync(path.resolve('scripts', component), 'utf8'));
       }
       assert.equal((await getSetup(new Request('http://localhost/api/ingest/setup?component=..%2Fpackage.json'))).status, 404);
   });
 
-  test('generated Unix setup invokes proxy after final credentials and collectors, while Windows remains unchanged', async () => {
+  test('generated setup prepares inference components after credentials and collectors on both platforms', async () => {
       const block = await getBlock();
       const response = await getSetup(new Request('http://localhost/api/ingest/setup?yes=1&nokey=1&frameworks=opencode,qoder', { headers: { 'x-platform': 'unix' } }));
       const script = await response.text();
@@ -736,7 +757,7 @@ describe("Collector installation and Shell entry", () => {
       assert.ok(script.indexOf(block) > script.indexOf('Qoder CN CLI/Desktop/JetBrains/Work collectors installed.'));
       assert.equal(spawnSync('bash', ['-n'], { input: script }).status, 0);
       const windows = await (await getSetup(new Request('http://localhost/api/ingest/setup?yes=1&nokey=1&frameworks=qoder', { headers: { 'x-platform': 'windows' } }))).text();
-      assert.ok(!windows.includes('inference_proxy.mjs'));
+      assert.ok(windows.includes((await import(blockModule)).INFERENCE_PROXY_WINDOWS_SETUP_BLOCK));
       const auto = await (await getAutoSetup(new Request('http://localhost/api/ingest/setup/auto?apiKey=test-key&host=localhost%3A3000', { headers: { 'x-platform': 'unix' } }))).text();
       assert.ok(auto.includes(block.replaceAll('$FINAL_KEY', '$AGENT_INSIGHT_API_KEY')), 'auto install must also include the inference proxy setup');
       assert.equal(spawnSync('bash', ['-n'], { input: auto }).status, 0);

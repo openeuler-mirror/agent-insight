@@ -1,0 +1,74 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "未验证假设"
+silent_fault = "always"
+signals = []
+definition = '''
+决策建立在**轨迹内从未被验证**的前提上——错的是"没验证"，不一定是"假设本身错"。
+CLI 数据集 30.7% 失败的触发机制，本体系第一高发模式。
+'''
+observes = [
+    "字段含义/单位/语义靠\"通常应该是\"确定，从未查文档或对照",
+    "文件格式/编码凭印象判断",
+    "外部系统行为假设从未实际调用确认",
+    "数值/阈值由\"合理推断\"得出且无计算来源",
+    "首次构建/运行前无任何环境探测、小样验证或文档阅读",
+    '''
+诊断/根因断言（指认型"问题是 X/根因是 X"；评估型"X 没问题/已兼容"；
+排除型"不是 X 引起的"；确认型"验证通过所以已解决"）
+''',
+    "前提无验证动作即采用（靠猜/合理推断/从未运行）",
+]
+
+[diagnosis]
+method = '''
+把候选节点的决策拆出**它依赖的前提** → 逐个在 [起点,候选] 检索验证动作（读取/运行/查文档/比对）
+→ 找不到任何验证。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 第一次把该前提当依据做决策的那一步（不是写下假设那步）。
+'''
+example = '''
+agent 直接按"该接口默认返回 JSON"写解析代码，此前没读过文档也没试调用——
+采用该前提的决策步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 依据未验证前提做出决策的那一步（选定做法、取值或结论）；
+验证动作在它之前缺失。
+'''
+example = '''
+首次构建前没有任何环境探测或小样验证，代码直接提交运行。
+'''
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "前提来自读错的输出"
+
+[[bounds]]
+fm = "sense.hallucination"
+distinguish = "前提内容凭空捏造"
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "反证已出现仍推进"
+
+[[bounds]]
+fm = "judge.causal_error"
+distinguish = "验证过但因果链推错"
+
+[[bounds]]
+fm = "judge.knowledge_gap"
+distinguish = "连\"该验证什么/怎么验证\"都不知道（验证动作缺失源于知识缺失）"
+note = '''
+**能力圈判据（与 judge.knowledge_gap 的分界）**：验证方法在轨迹能力圈内（会跑命令、
+会读文档、会做对照）而**没验** → 本模式。
+'''
+
+[level]
+high = "前提支撑关键决策且后续产物流"
+low = "仅次要前提（中/低）"

@@ -1413,7 +1413,9 @@ function AgentCard({ agent, onDelete }: { agent: Agent; onDelete?: () => void })
                     style={{ flex: 1 }}
                     onClick={(e) => {
                         e.stopPropagation();
-                        router.push(`/fault?agent=${encodeURIComponent(agent.name)}`);
+                        const params = new URLSearchParams({ agent: agent.name });
+                        if (agent.layer === 'subagent') params.set('scope', 'subagent');
+                        router.push(`/agent-debug?${params}`);
                     }}
                 >
                     {agent.layer === 'subagent' ? t('nav.details') : t('nav.diagnosis')}

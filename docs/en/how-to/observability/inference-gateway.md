@@ -5,7 +5,26 @@ description: "Opt OpenCode and Qoder CN CLI into local forwarding and inference 
 
 # Explicit inference gateway setup
 
-The Unix collector installer stages optional components without changing model URLs.
+## Windows PowerShell entry
+
+Standard output and standard error stream concurrently as bytes. The entry waits for both streams before exiting, preserving UTF-8 content and the underlying command's exit code.
+
+Windows PowerShell 5.1 and PowerShell 7 require Node.js 20+. Both normal and auto installation prepare forwarding components when OpenCode or Qoder is selected. Installation verifies component lengths, SHA-256 hashes and JavaScript/PowerShell syntax, runs preparation in an isolated staging directory, publishes the release, then switches `inference-runtime.json`. It never changes model URLs or restarts an existing gateway. Failure warns, preserves the old runtime and allows collector installation to continue. Old release directories are retained.
+
+Close the Agent, enter its project directory, and explicitly configure forwarding:
+
+```powershell
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" qoder --config-dir 'D:\Agent Config'
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" 'opencode,qoder'
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" status
+```
+
+Use the script in your configured `AGENT_INSIGHT_HOME` when customized. The entry resolves that environment variable first, otherwise its own directory, and preserves the project working directory. It supports Chinese characters, spaces and PowerShell argument arrays. `status` does not rewrite configuration. Argument errors return 2, entry errors return 1 and underlying command exit codes are preserved. The manifest selects the release and Node executable; an invalid manifest fails explicitly. Legacy installations without a manifest retain the fixed Unix runtime path and Node fallback. Background gateway startup creates no visible console window.
+
+## Unix entry and shared behavior
+
+Unix and Windows collector installers stage optional components without changing model URLs.
 
 Gateway components are optional. Download or preparation failures warn and allow collector installation to continue; downloads have connection and total time limits. Existing collection remains usable. Rerun setup when the platform connection is available before explicitly enabling forwarding.
 
@@ -16,7 +35,7 @@ sh ~/.agent-insight/model-proxy.sh opencode
 # Or: qoder / opencode,qoder
 ```
 
-Requires curl, sh and Node.js 20+. Use your configured `AGENT_INSIGHT_HOME` if customized. Windows has no Shell integration yet. The command backs up config, registers original upstreams, starts a loopback-only daemon and rewrites supported URLs. It prints backup paths and unsupported fields. Backups may contain credentials: protect them. `original.jsonc` stays immutable; `latest.jsonc` preserves later edits with original upstream URLs restored.
+Requires curl, sh and Node.js 20+. Use your configured `AGENT_INSIGHT_HOME` if customized. The command backs up config, registers original upstreams, starts a loopback-only daemon and rewrites supported URLs. It prints backup paths and unsupported fields. Backups may contain credentials: protect them. `original.jsonc` stays immutable; `latest.jsonc` preserves later edits with original upstream URLs restored.
 
 OpenCode 1.x supports `provider.*.options.baseURL`; 2.x supports `providers.*.settings.baseURL`. OpenAI compatible, Responses and Anthropic Messages HTTP are supported. Providers without explicit URLs, remote or inline-only config, and explicit non-HTTP transports such as WebSocket are not enrolled. Qoder CN CLI uses `providers.*.baseUrl`; pass its matching config flags, for example `--config-dir /path/to/config`. Desktop/JetBrains collection remains supported, but model takeover and response identity are unverified; their stores and executables are not rewritten.
 

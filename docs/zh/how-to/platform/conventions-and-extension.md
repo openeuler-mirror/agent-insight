@@ -53,9 +53,9 @@ changefreq: monthly
 - **Benchmark 数据集与展示**：有官方数据集时，在 `benchmark.yaml` 声明 `dataset.profiles` 和受控 `presentation`；特殊格式再提供 `dataset/index.ts` 的 `BenchmarkDatasetLoader`。Adapter 的 `validateAndSplitCase()` 返回公开 `catalogProjection`，其中业务字段走完整 `values.*` 路径。导入时后端把 `caseTable.columns` 冻结为 `fieldsJson`，包含 `path/label/type` 及可选 `width/format/truncate/description`；Manifest 后续变化不会静默覆盖已发布数据集，需要管理员运行 `scripts/benchmark/refresh-dataset-presentation.ts` 显式刷新。`presentation.artifacts` 只配置 Submission/Evidence 的标签与顺序，不能改变校验或过滤结果；结果 API 始终返回完整文件列表。禁止接入包注入 React、HTML 或 JavaScript。
 - **流程闸门**（`AGENTS.md` §4）：对 **Prisma schema** 的任何改动，或任何**新增 API 路由**，都需要先在 `design/YYYY-MM-DD-<topic>-design.md` 下产出一份 Plan 文档，对齐后再编码。
 
-### 新增专项诊断器
+### 扩展故障诊断
 
-在 `skills/agent-debug-diagnosis/detectors/<name>/` 新增 `detector.json`、入口脚本和说明文件。清单声明唯一名称、版本、支持的 `one_click` / `targeted` 模式、症状关键词和入口文件。运行 `python3 skills/agent-debug-diagnosis/scripts/detector_validate.py` 校验；Skill-local runner 会自动发现，不修改服务端 TS 注册表、追问路由或前端组件。输出必须符合通用 detector finding 契约：用户可读的确定性事实放入 `facts`，原始计数、区间、比例等机器字段放入 `details`，证据节点放入 `anchors`。执行统一 Skill 的同一个 Agent 负责富化、查重和关联，并直接生成最终报告；`agentdebug_validate.py --core --detectors` 保证冻结 core 字段和专项结构化事实不丢失。新增诊断器不得依赖服务端包装文件、独立富化模型、前端来源标签或专属组件。
+诊断方法和模式库维护在 `skills/agent-debug-diagnosis/`，流程编排维护在 `src/lib/diagnosis/`。修改模式或阶段协议后，运行 `test/agent-debug.test.ts` 与 Skill 自带校验；报告必须保留原文证据和候选处置。
 
 ## Boundaries — change with care
 - **生成物**：`node_modules/.prisma`、`.next/`、`next-env.d.ts`——绝不手工编辑。

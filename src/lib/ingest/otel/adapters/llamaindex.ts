@@ -637,9 +637,7 @@ export function aggregateLlamaIndexTraceEvents(sessionId: string, source: OtelTr
     framework: 'llamaindex',
     model,
     tokens: usage.total,
-    // ExecutionRecord latency is stored in seconds; individual span/event
-    // timestamps remain milliseconds for timeline rendering.
-    latency: Math.max(0, completed - started) / 1000,
+    latency: Math.max(0, completed - started),
     final_result: finalResult,
     trace_completed_at: finalResult || failures.length ? new Date(completed) : undefined,
     timestamp: new Date(started),

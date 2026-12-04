@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import { demoExecution, demoTraceRequest, exportAgentDebugTraceBundle } from './trace';
 import { prisma } from '@/lib/storage/prisma';
-import { listDemoTraceTree, readDemoCore } from './core';
+import { history, deleteHistoryRuns } from '@/lib/diagnosis/runs';
+import { isActiveRun } from '@/lib/diagnosis/storage';
 import { createInitialState } from './state-machine';
 import { loadDemoSession, demoError } from './service';
 
@@ -43,14 +45,41 @@ export async function resetDemoSession(
   const counts: Record<string, number> = {};
   const notes: string[] = [];
   if (deleteTraces) {
-    const references = [...new Set<string>(loaded.runs.flatMap(run => [run.taskId, run.executionId]).filter(Boolean))];
-    const sources = await listDemoTraceTree(user, references);
-    counts.executions = 0;
-    for (const execution of sources.reverse()) {
-      const result = await readDemoCore<{ count: number }>('observe/data', {}, 'DELETE', { upload_id: execution.id });
-      counts.executions += result.count;
+    const taskIds = Array.from(new Set(loaded.runs.map(run => run.taskId).filter(Boolean) as string[]));
+    const seedExecutionIds = Array.from(new Set(loaded.runs.map(run => run.executionId).filter(Boolean) as string[]));
+    const roots = new Set(seedExecutionIds);
+    for (const taskId of taskIds) {
+      const execution = await demoExecution({ taskId });
+      if (execution) roots.add(execution.id);
     }
-    notes.push('Trace 由 Storage Core 删除，相关数据按平台清理流程处理。');
+    const plans = await Promise.all([...roots].map(async id => {
+      const ids = new Set([id]);
+      try {
+        const bundle = await exportAgentDebugTraceBundle(id);
+        for (const node of bundle.executions) ids.add(node.execution.id);
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
+      const runs = [...ids].flatMap(executionId => history(user, executionId, true));
+      if (runs.some(run => isActiveRun(run.status))) {
+        throw demoError('DEMO_DIAGNOSIS_ACTIVE', '请先终止诊断后再删除示例 Trace', 409);
+      }
+      return { id, runIds: [...new Set(runs.map(run => run.runId))] };
+    }));
+    counts.diagnosisRuns = 0;
+    counts.executions = 0;
+    for (const { id, runIds } of plans) {
+      try {
+        const result = await demoTraceRequest('/v1/compat/observe/data', 'DELETE', { upload_id: id });
+        counts.executions += Number(result.count) || 0;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
+      const deleted = deleteHistoryRuns(user, runIds);
+      if (!deleted) throw demoError('DEMO_DIAGNOSIS_ACTIVE', '请先终止诊断后再删除示例 Trace', 409);
+      counts.diagnosisRuns += deleted.deletedRunIds.length;
+    }
+    notes.push('评测 Case 等用户资产不受影响，仅解除与本次 Trace 的关联。');
   }
 
   await prisma.demoSession.update({

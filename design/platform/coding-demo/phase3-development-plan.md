@@ -57,7 +57,7 @@
 ### 2.1 Prisma
 
 1. 在 `prisma/schema.prisma` 增加 `DemoSession`、`DemoRun`，字段与索引按 phase2 第 5 节。
-2. 迁移 024 允许在 Storage Core 中保存示例会话和运行记录。用上一版事务库副本执行带备份的升级，核对旧记录、外键、索引和重复执行。
+2. 两个表均为新增，无破坏性变更；用上一版本 SQLite 副本验证 `prisma db push` 自动建表、原数据保留、重复启动可执行。
 3. 不新增 `Execution` 字段；demo 关联完全靠 `DemoRun.taskId`。
 
 ### 2.2 服务与状态机

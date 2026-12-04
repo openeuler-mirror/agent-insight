@@ -167,7 +167,7 @@ class MariaDBMigrationTests(MariaDBFixture, unittest.TestCase):
         with self.assertRaisesRegex(StorageError, 'locked source'):
             self.store.migrate(backup_manifest=manifest)
         manifest['source_evidence'] = self.store.source_evidence()
-        self.assertEqual(self.store.migrate(backup_manifest=manifest)['current_version'], len(load_migrations('mariadb')))
+        self.assertEqual(self.store.migrate(backup_manifest=manifest)['current_version'], len(known))
         with self.store.read_transaction() as con:
             self.assertEqual(tuple(con.execute('SELECT * FROM workspaces WHERE workspace_id=?', ('history',)).fetchone()), tuple(row))
             self.assertEqual(con.execute('SELECT release_id FROM asset_releases').fetchone()[0], 'release-1')

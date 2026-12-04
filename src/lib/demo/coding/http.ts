@@ -15,34 +15,30 @@
  */
 
 import { NextResponse } from 'next/server';
-import { requireCoreControlContext, withCoreControlRequest, withVerifiedCoreControlActor } from '@/lib/storage-core/control-context';
-import { withCoreControlDevice } from '@/lib/storage-core/control-auth';
-import { configuredCoreBackgroundActors } from '@/lib/storage-core/compat';
+import { resolveUser } from '@/lib/auth/auth';
 import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { reliabilityErrorResponse } from '@/lib/reliability/api-error';
+import { getCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments';
+import { withCoreControlDevice } from '@/lib/storage-core/control-auth';
+import { getCoreControlContext } from '@/lib/storage-core/control-context';
 import { toDemoError } from './service';
 
-export async function demoUser(_req: Request, explicitUser?: string | null): Promise<string> {
-  const { actor: { username } } = requireCoreControlContext();
-  if (explicitUser?.trim() && explicitUser.trim() !== username) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
+export async function demoUser(req: Request, explicitUser?: string | null): Promise<string> {
+  const username = getCoreExperimentContext()?.actor.username ?? getCoreControlContext()?.actor.username ?? (await resolveUser(req, explicitUser)).username;
+  const requestedUser = typeof explicitUser === 'string' ? explicitUser.trim() : null;
+  if (!username || (requestedUser && requestedUser !== username)) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
   return username;
 }
 
-export async function withDemoDeviceOwner<T>(request: Request, action: (user: string, clientId: string) => Promise<T>): Promise<T> {
-  return withCoreControlDevice(request, async () => {
-    const { actor, device, options } = requireCoreControlContext();
-    const { actors } = await configuredCoreBackgroundActors(options);
-    const owner = actors.find(candidate => candidate.principal === actor.principal
-      && candidate.workspace === actor.workspace && candidate.username === actor.username);
-    if (!owner || !device) throw new ReliabilityError('DEMO_OWNER_UNAVAILABLE', '示例客户端所属账号不可用', 403);
-    return withVerifiedCoreControlActor(owner, () => action(actor.username, device.clientId), options);
-  });
+function withDemoRequest<T>(request: Request, handler: () => Promise<T>): Promise<T> {
+  return /^Bearer\s+dc_/i.test(request.headers.get('authorization') || '')
+    ? withCoreControlDevice(request, handler)
+    : withCoreExperiments(request, handler);
 }
 
-export async function demoResponse<T>(request: Request, scope: string, handler: () => Promise<T>, deviceRoute = false): Promise<NextResponse> {
+export async function demoResponse<T>(request: Request, scope: string, handler: () => Promise<T>): Promise<NextResponse> {
   try {
-    return NextResponse.json(await (deviceRoute && /^Bearer\s+dc_/i.test(request.headers.get('authorization') || '')
-      ? handler() : withCoreControlRequest(request, handler)));
+    return NextResponse.json(await withDemoRequest(request, handler));
   } catch (error) {
     return reliabilityErrorResponse(toDemoError(error), scope);
   }
@@ -54,7 +50,7 @@ export async function demoFileResponse(
   handler: () => Promise<{ body: Uint8Array; contentType: string; filename: string }>,
 ): Promise<NextResponse> {
   try {
-    const file = await withCoreControlRequest(request, handler);
+    const file = await withDemoRequest(request, handler);
     const body = new Uint8Array(file.body.byteLength);
     body.set(file.body);
     return new NextResponse(body.buffer, {
@@ -67,4 +63,8 @@ export async function demoFileResponse(
   } catch (error) {
     return reliabilityErrorResponse(toDemoError(error), scope);
   }
+}
+
+export async function demoDiagnosisResponse<T>(request: Request, scope: string, handler: () => Promise<T>): Promise<NextResponse> {
+  return demoResponse(request, scope, handler);
 }

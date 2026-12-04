@@ -1,0 +1,38 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "系统提示词模糊不清"
+silent_fault = "always"
+signals = []
+definition = '''
+系统提示未明确角色边界/核心目标/允许动作/风险阈值/冲突优先级；
+"适当/尽快/必要时"不可操作化。
+'''
+observes = [
+    "对同一要求给出多种解释",
+    "反复试探边界",
+    "完成标准前后不一致",
+]
+
+[diagnosis]
+method = '''
+把系统提示里的要求逐条改写成可执行判据；改不出来的（"适当/尽快/必要时"）就是模糊点。
+再看 agent 是否因此给出多种解释、反复试探边界或前后标准不一。
+'''
+
+[diagnosis.root_cause]
+desc = "锚定实际采集到含歧义的系统提示。只有行为反复的情况下保留未确认。故障已有独立证据但无法定位提示载入步时，填 null。"
+example = "提示原文可核对，只写「必要时询问」而未定义询问条件。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 因要求模糊而给出多种解释、反复试探边界或完成标准前后不一致的那一步；
+模糊的系统提示在轨迹起点之前。
+'''
+example = '''
+agent 先按一种理解改了配置，两步后又推翻重来，再换第三种理解。
+'''
+
+[[bounds]]
+fm = "plan.req_omission"
+distinguish = "goal 有明确要求被漏掉"

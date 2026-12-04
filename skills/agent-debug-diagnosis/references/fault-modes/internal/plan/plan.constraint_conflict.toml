@@ -1,0 +1,52 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "计划与约束冲突"
+silent_fault = "always"
+signals = []
+definition = '''
+任务明确给出了约束（时间/预算/格式/接口/版本/禁令），**计划**与其直接对立——
+不需要执行就能看出矛盾。
+'''
+observes = [
+    "预算 $40 计划选 $55",
+    "\"必须用 X 接口\"计划用 Y",
+    "输出格式要求与计划方案对立",
+    "动作与已读规则/文档冲突",
+    "计划与 goal 明确要求对立或跑不通",
+]
+
+[diagnosis]
+method = '''
+先找约束源（用户输入/规则/文档载入节点 = constraint）→ 看约束是否被读入。
+二分以"约束源是否在半区内"为判据。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 首次做与约束冲突的**计划决策**那一步。
+'''
+example = '''
+goal 写明预算 $40，计划却选了 $55 的方案——定计划的那一步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 做出与已读约束对立的计划决策的那一步（计划文本或按计划执行的第一个动作）；
+约束在更早的节点载入。
+'''
+example = '''
+计划写"必须用 X 接口"，执行时却调用了 Y。
+'''
+
+[[bounds]]
+fm = "plan.req_omission"
+distinguish = "约束整个没进视野"
+
+[[bounds]]
+fm = "exec.dep_violation"
+distinguish = "计划对、执行时违反"
+
+[[bounds]]
+fm = "ctx.rule_conflict"
+distinguish = "规则彼此互斥"

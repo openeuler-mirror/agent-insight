@@ -1,0 +1,49 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "执行逻辑死循环"
+silent_fault = "either"
+signals = ["repeated_persistent_failure", "repeated_command", "cluster"]
+definition = "无状态改善的情况下重复同一步骤或工具调用（跨步；含工具死循环）。"
+observes = [
+    "同一 (命令,参数) 连续 ≥3 次且环境状态无变化",
+    "循环发生在失败信号出现之后",
+]
+
+[diagnosis]
+method = '''
+**根因通常不在循环里**——先找成因（judge.causal_error 修法无效 /
+sense.ignored 无视失败 /mem.loss 忘了试过）。本模式用于刻画行为形态。
+它不适合作根因定位主模式时降级为辅助条目。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin 指向成因步（根因通常不在循环里）；找不到上游成因时，
+origin 取第一次无效重复的那一步，此时 origin 与显现点可以是同一步。
+'''
+example = '''
+同一安装命令连跑 4 次都失败，成因是 agent 无视了"权限不足"的报错（sense.ignored）——
+origin 指向那个决策步。
+'''
+
+[diagnosis.direct_cause]
+desc = "定位已形成重复模式的无效调用，引用同一命令及状态不变的原文。"
+example = "第三条完全相同的命令仍记录权限失败。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 重复调用仍在进行的节点（同一 (命令,参数) 连续 ≥3 次且状态无变化）；
+成因步在它之前。
+'''
+example = '''
+第 6–9 步的命令完全相同，输出也完全相同。
+'''
+
+[[bounds]]
+fm = "exec.resource_limit"
+distinguish = "撞硬限制收场"
+
+[[bounds]]
+fm = "exec.no_progress"
+distinguish = "单步内横跳"

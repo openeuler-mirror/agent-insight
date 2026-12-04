@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 
 import { prisma } from '@/lib/storage/prisma';
 import { getSkillVersionStorageDir } from '@/lib/env';
+import { materializedControlSkillDirectory } from '@/lib/storage-core/control-files';
 import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { DEMO_SKILL_NAME } from './types';
 
@@ -186,7 +187,7 @@ export async function loadDemoSkillArtifact(user: string, name: string, version:
     }
   })();
   const relativePaths = listed.length ? listed : ['SKILL.md'];
-  const storage = row.assetPath || getSkillVersionStorageDir(skill.id, version);
+  const storage = materializedControlSkillDirectory(skill.id, version);
   const files: DemoArtifactFile[] = [];
   for (const relative of relativePaths) {
     const clean = relative.replace(/^\/+/, '');

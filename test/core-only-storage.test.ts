@@ -27,7 +27,7 @@ test('Web readiness requires both databases and refuses a Core service that only
     await assert.rejects(preflight(env, async () => Response.json({ status: 'ready', schema_version: 24, clickhouse: { schema_version: 4, tables: 18 } })), /ClickHouse/);
     const health = { status: 'ready', schema_version: 24, clickhouse: { schema_version: 4, tables: 19 } };
     assert.deepEqual(await preflight(env, async () => Response.json(health)), health);
-    await assert.rejects(preflight(env, async () => Response.json({...health,schema_version:20})), /schema 021/);
+    await assert.rejects(preflight(env, async () => Response.json({...health,schema_version:20})), /schema 024/);
     assert.equal(existsSync(path.join(dir, 'witty_insight.db')), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

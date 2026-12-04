@@ -14,20 +14,14 @@
  * limitations under the License.
  */
 
+import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/storage/prisma';
-import { DiagnosisError } from '@/lib/diagnosis/contracts';
-import { freezeTraceReport } from '@/lib/diagnosis/service';
-import { handleCoreReport } from '@/lib/storage-core/report-handlers';
-import { requireCoreControlContext } from '@/lib/storage-core/control-context';
-import { readCoreDiagnosis } from '@/lib/storage-core/diagnosis-consumer';
-import { demoCoreRequest, findDemoDiagnosis, readDemoCore, withDemoDiagnosis } from './core';
-import type { AgentDebugReportPayload } from '@/lib/engine/agent-debug/types';
-import { completeDemoStep, failDemoStep, loadDemoSession, markDemoDiagnosis, demoError, resolveRunExecution } from './service';
+import { checkAccess, getRun, history, resolveTraceTask, startRun, uuid } from '@/lib/diagnosis/runs';
+import { reusableTraceRunId } from '@/lib/diagnosis/presentation';
+import { extractSuggestions, readDemoDiagnosis } from './suggestions';
+import { completeDemoStep, failDemoStep, loadDemoSession, markDemoDiagnosis, recordDemoDiagnosisRun, demoError } from './service';
 
 export type DemoDiagnosisMode = 'frozen' | 'reused' | 'generating' | 'failed' | 'empty' | 'idle';
-
-const NO_ACTIONABLE_MESSAGE = '诊断已完成，但本次 Trace 没有可用于优化 Skill 的发现；示例会继续下一步。';
-
 export interface DemoDiagnosisResult {
   mode: DemoDiagnosisMode;
   executionId: string;
@@ -38,84 +32,60 @@ export interface DemoDiagnosisResult {
 
 async function resolveRound1Execution(user: string, sessionId: string) {
   const loaded = await loadDemoSession(user, sessionId);
-  const runs = loaded.runs.filter(run => run.step === 'round1' && run.status === 'succeeded');
-  const run = runs[runs.length - 1];
+  const run = loaded.runs.findLast(run => run.step === 'round1' && run.status === 'succeeded');
   if (!run) throw demoError('DEMO_ROUND1_MISSING', '请先完成第 1 轮修复', 409);
   let executionId = run.executionId;
   if (!executionId && run.taskId) {
-    executionId = (await resolveRunExecution(user, run.taskId))?.id || null;
-    if (executionId) {
-      await prisma.demoRun.update({ where: { id: run.id }, data: { executionId } });
-    }
+    executionId = await resolveTraceTask(run.taskId);
+    await prisma.demoRun.update({ where: { id: run.id }, data: { executionId } });
   }
   if (!executionId) throw demoError('DEMO_TRACE_PENDING', 'Trace 尚未入库，请稍后刷新', 409);
-  return { run, executionId };
+  return { loaded, executionId };
 }
 
-async function completeWithoutFindings(user: string, sessionId: string, executionId: string): Promise<DemoDiagnosisResult> {
-  await completeDemoStep(user, sessionId, 'diagnose');
-  return { mode: 'empty', executionId, message: NO_ACTIONABLE_MESSAGE };
-}
-
-async function freezeReport(
-  user: string,
-  sessionId: string,
-  executionId: string,
-  report: AgentDebugReportPayload,
-): Promise<DemoDiagnosisResult> {
-  if (!report.generatedAt) throw demoError('DEMO_DIAGNOSIS_INVALID', '诊断报告缺少生成时间', 409);
-  const existing = await findDemoDiagnosis(executionId, true);
-  if (existing) {
-    await markDemoDiagnosis(user, sessionId, existing.id);
-    return { mode: 'reused', executionId, diagnosisRunId: existing.id, findings: existing.report?.findings?.length ?? 0 };
+async function resultOf(user: string, sessionId: string, executionId: string, runId: string, reused = false): Promise<DemoDiagnosisResult> {
+  const run = getRun(user, runId);
+  if (run.executionId !== executionId || run.evaluation || run.anchors.length) {
+    throw demoError('DEMO_DIAGNOSIS_INVALID', '诊断与本次示例执行不匹配', 409);
   }
-  if (!report.findings?.length) return completeWithoutFindings(user, sessionId, executionId);
-  try {
-    const diagnosis = await withDemoDiagnosis(async () => {
-      const frozen = await freezeTraceReport(user, executionId, report.generatedAt);
-      return readCoreDiagnosis(frozen.runId);
-    });
-    await markDemoDiagnosis(user, sessionId, diagnosis.id);
-    return { mode: 'frozen', executionId, diagnosisRunId: diagnosis.id, findings: diagnosis.report?.findings?.length ?? 0 };
-  } catch (error) {
-    // 报告可读但缺少可绑定的 Skill 调用时，诊断本身仍算完成，示例继续走到优化步骤。
-    if (error instanceof DiagnosisError && error.message.includes('没有可用于优化')) {
-      return completeWithoutFindings(user, sessionId, executionId);
-    }
-    throw error;
-  }
-}
-
-// 点击「开始诊断」即触发平台智能诊断；已有报告直接复用，没有报告则马上启动后台生成。
-export async function startDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
-  const { executionId } = await resolveRound1Execution(user, sessionId);
-  const response = await handleCoreReport(demoCoreRequest('POST'), executionId, 'agent-debug', requireCoreControlContext().options);
-  const result = await response.json();
-  if (response.status === 202 || (response.status === 409 && result.status === 'running')) {
-    return { mode: 'generating', executionId };
-  }
-  if (!response.ok) throw demoError('DEMO_DIAGNOSIS_FAILED', result.error || '示例诊断启动失败', response.status);
-  if (result.report?.generatedAt) return freezeReport(user, sessionId, executionId, result.report);
-  return completeWithoutFindings(user, sessionId, executionId);
-}
-
-// 诊断在后台生成，页面轮询这里：报告就绪即冻结，任务中断则把步骤标为失败。
-export async function pollDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
-  const loaded = await loadDemoSession(user, sessionId);
-  if (loaded.state.steps.diagnose?.status !== 'running') {
-    return { mode: 'idle', executionId: '' };
-  }
-  const { executionId } = await resolveRound1Execution(user, sessionId);
-  const { row, payload } = await readDemoCore<{
-    row: { status: string; errorMessage?: string } | null;
-    payload: AgentDebugReportPayload | null;
-  }>('observe/reports/agent-debug', { executionId });
-  if (row?.status === 'done' && payload?.generatedAt) return freezeReport(user, sessionId, executionId, payload);
-  if (row?.status === 'skipped') return completeWithoutFindings(user, sessionId, executionId);
-  if (row?.status === 'failed') {
-    const message = row.errorMessage || '示例诊断中断，请重试';
+  await checkAccess([executionId, run.rootId]);
+  if (run.status === 'failed' || run.status === 'stopped') {
+    const message = run.error || '本次诊断已终止，请重新发起诊断。';
     await failDemoStep(user, sessionId, 'diagnose', 'DEMO_DIAGNOSIS_FAILED', message);
+    return { mode: 'failed', executionId, diagnosisRunId: runId, message };
+  }
+  if (run.status !== 'done') return { mode: 'generating', executionId, diagnosisRunId: runId };
+  const report = await readDemoDiagnosis(user, executionId, runId);
+  if (!report) throw demoError('DEMO_DIAGNOSIS_INVALID', '诊断报告不可读', 409);
+  const findings = extractSuggestions(report.artifacts).findings.length;
+  if (!findings) {
+    await completeDemoStep(user, sessionId, 'diagnose');
+    return { mode: 'empty', executionId, diagnosisRunId: runId, findings: 0,
+      message: '诊断已完成，但本次 Trace 没有可用于优化 Skill 的发现；示例会继续下一步。' };
+  }
+  await markDemoDiagnosis(user, sessionId, runId);
+  return { mode: reused ? 'reused' : 'frozen', executionId, diagnosisRunId: runId, findings };
+}
+
+export async function startDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
+  const { loaded, executionId } = await resolveRound1Execution(user, sessionId);
+  const reusable = reusableTraceRunId(history(user, executionId));
+  // Concurrent requests for the same Demo attempt must address the same run.
+  const hash = createHash('sha256').update(JSON.stringify([user, sessionId, executionId, loaded.state.steps.diagnose?.startedAt])).digest('hex');
+  const id = reusable ?? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  await startRun(user, executionId, [], id);
+  await recordDemoDiagnosisRun(user, sessionId, id);
+  return resultOf(user, sessionId, executionId, id, Boolean(reusable));
+}
+
+export async function pollDemoDiagnosis(user: string, sessionId: string): Promise<DemoDiagnosisResult> {
+  const { loaded, executionId } = await resolveRound1Execution(user, sessionId);
+  if (loaded.state.steps.diagnose?.status !== 'running') return { mode: 'idle', executionId };
+  const id = loaded.state.diagnosisRunId;
+  if (!id || !uuid.test(id)) {
+    const message = '诊断任务不存在，请重新发起诊断。';
+    await failDemoStep(user, sessionId, 'diagnose', 'DEMO_DIAGNOSIS_MISSING', message);
     return { mode: 'failed', executionId, message };
   }
-  return { mode: 'generating', executionId };
+  return resultOf(user, sessionId, executionId, id);
 }

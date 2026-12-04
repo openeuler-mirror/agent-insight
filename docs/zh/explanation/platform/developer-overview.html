@@ -501,11 +501,12 @@ graph TD
             <tr><td class="mono">src/components/</td><td>React UI 组件</td><td>按特性分子目录：<code>components/{observe,quality,eval,skills,skill-generator,...}</code></td></tr>
             <tr><td class="mono">src/lib/storage/</td><td>数据层（Prisma + 双适配器）</td><td><code>prisma.ts</code>、<code>data-service.ts</code>（3469 行）、<code>db-interface.ts</code>（1081 行）</td></tr>
             <tr><td class="mono">src/lib/ingest/</td><td>外部摄入（OTel 解码 + 框架适配器 + spool）</td><td><code>adapters/registry.ts</code>、<code>otel-consumer/consumer.ts</code>、<code>claude-otel/aggregator.ts</code></td></tr>
-            <tr><td class="mono">src/lib/engine/</td><td>业务引擎（评测 / 优化 / 观测 / 调试）</td><td><code>evaluation/</code>、<code>skill-opt/</code>、<code>skill-generation/</code>、<code>observability/</code>、<code>agent-debug/</code>、<code>quality-monitoring/</code>、<code>general-agent/</code></td></tr>
+            <tr><td class="mono">src/lib/engine/</td><td>业务引擎（评测 / 优化 / 观测 / 调试）</td><td><code>evaluation/</code>、<code>skill-opt/</code>、<code>skill-generation/</code>、<code>observability/</code>、<code>quality-monitoring/</code>、<code>general-agent/</code></td></tr>
+            <tr><td class="mono">src/lib/diagnosis/</td><td>诊断编排、报告与优化衔接</td><td><code>runs.ts</code>、<code>presentation.ts</code>、<code>service.ts</code>、<code>core-run.ts</code></td></tr>
             <tr><td class="mono">src/lib/auth/</td><td>认证 / 授权 / 上下文</td><td><code>auth.ts</code>（<code>resolveUser</code>）、<code>auth-context.tsx</code>、<code>admin.ts</code></td></tr>
             <tr><td class="mono">src/prompts/</td><td>LLM Prompt 模板（纯函数）</td><td><code>judge-prompt.ts</code>、<code>flow-parse-prompt.ts</code></td></tr>
             <tr><td class="mono">prisma/</td><td>Prisma Schema</td><td><code>schema.prisma</code>（1501 行，65 个模型）</td></tr>
-            <tr><td class="mono">skills/</td><td>内置 Agent Skill 定义（8 个）</td><td><code>agent-debug-diagnosis/</code>、<code>iterative-optimizer/</code>、<code>skill-generator/</code>、<code>skill-optimizer/</code></td></tr>
+            <tr><td class="mono">skills/</td><td>内置 Agent Skill 定义</td><td><code>agent-debug-diagnosis/</code>、<code>iterative-optimizer/</code>、<code>skill-generator/</code>、<code>skill-optimizer/</code></td></tr>
             <tr><td class="mono">integrations/</td><td>IDE 插件（Qoder Desktop + JetBrains）</td><td><code>qoder-desktop/extension.js</code>、<code>qoder-jetbrains/src/main/...</code></td></tr>
             <tr><td class="mono">scripts/</td><td>CLI + 客户端采集脚本</td><td><code>start.js</code>、<code>postinstall.js</code>、<code>control-server.js</code>（standalone 下承载 Next + WSS 控制通道）、<code>prepare-ras-sqlite-schema.js</code></td></tr>
             <tr><td class="mono">skillbench/</td><td>评测基准测试 harness</td><td><code>scripts/make_dashboard/</code>、<code>skillbench_lib/</code></td></tr>

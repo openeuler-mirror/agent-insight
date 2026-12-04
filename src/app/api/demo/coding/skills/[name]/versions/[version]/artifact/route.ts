@@ -1,5 +1,6 @@
-import { demoResponse, withDemoDeviceOwner } from '@/lib/demo/coding/http';
+import { demoResponse } from '@/lib/demo/coding/http';
 import { loadDemoSkillArtifact } from '@/lib/demo/coding/skill-asset';
+import { authenticateDevice } from '@/lib/reliability/client-registry';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,7 @@ export async function GET(
 ) {
   return demoResponse(req, 'demo-coding-skill-artifact', async () => {
     const { name, version } = await params;
-    return withDemoDeviceOwner(req, user => loadDemoSkillArtifact(user, name, Number(version)));
-  }, true);
+    const identity = await authenticateDevice(req);
+    return loadDemoSkillArtifact(identity.user, decodeURIComponent(name), Number(version));
+  });
 }

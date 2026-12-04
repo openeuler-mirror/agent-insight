@@ -37,10 +37,6 @@ changefreq: "monthly"
 - [Skill 评估与实验](./evaluation/skills/overview.md)
 - [静态评估器](./evaluation/skills/static-evaluator.mdx)
 
-## 诊断
-
-- [AgentDebug 轨迹诊断现状与历史循环漏检分析](./diagnosis/agent-debug/diagnosis-loop-analysis.md)
-
 ## 优化
 
 - [Skill 生成：工作原理、流水线与能力边界](./optimization/skills/generation-pipeline.md)
