@@ -1027,7 +1027,7 @@ def runtime_from_config(path, *, warn_invalid_capacity=True):
     elif backend=='sqlite':
         database=Path(config['control']['database'])
         if not database.is_absolute() or not database.is_file():raise ValueError('existing explicit absolute database required')
-        control=SQLiteControlStore(database)
+        control=SQLiteControlStore(database, known_migrations=tuple(load_migrations('sqlite')))
     elif backend=='mariadb':
         from .mariadb import MariaDBControlStore
         settings=config['control']
