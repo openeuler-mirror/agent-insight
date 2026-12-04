@@ -22,13 +22,14 @@
 // 口径见 src/lib/fleet/agg.ts / 《视图数据计算口径说明》；硬错误口径，软错误(judge)未叠加。
 // 缺埋点的面板（per-tool 延迟、TTFT、箱线、self-time、协作网络）以占位卡诚实标注。
 
-import React, { useEffect, useLayoutEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     ResponsiveContainer, ComposedChart, BarChart, LineChart,
     Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, Legend,
 } from 'recharts';
 import { apiFetch, getApiUrl } from '@/lib/client/api';
 import { useThemeColors } from '@/lib/client/theme-context';
+import { useDashboardRead } from '@/lib/client/dashboard-read';
 import { useAuth } from '@/lib/auth/auth-context';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -54,7 +55,8 @@ interface Bucket {
 interface TrendsResp {
     window: '1d' | '1w' | '1m'; granularity: 'hour' | 'day';
     currency: string; errorThreshold: number; pricingMissingModels: string[];
-    kpi: { current: Kpi; previous: Kpi }; buckets: Bucket[];
+    coverage?: { currentComplete: boolean; previousComplete: boolean; pending: number; unavailable: number };
+    kpi: { current: Kpi; previous: Kpi | null }; buckets: Bucket[];
 }
 interface BreakdownsResp {
     performance: {
@@ -136,92 +138,26 @@ export default function DashboardPage() {
     const { user } = useAuth();
     const [win, setWin] = useState<'1d' | '1w' | '1m'>('1w');
     const [tab, setTab] = useState<TabKey>('trends');
-    const [trends, setTrends] = useState<TrendsResp | null>(null);
-    const [bd, setBd] = useState<BreakdownsResp | null>(null);
-    const [reliability, setReliability] = useState<ReliabilityResp | null>(null);
-    const [tErr, setTErr] = useState<string | null>(null);
-    const [bErr, setBErr] = useState<string | null>(null);
-    const [rErr, setRErr] = useState<string | null>(null);
-    const [bLoading, setBLoading] = useState(false);
-    const [rLoading, setRLoading] = useState(false);
+    const [excludeDemo, setExcludeDemo] = useState(true);
+    return <DashboardScope key={JSON.stringify([user,win,excludeDemo])} user={user} win={win} setWin={setWin}
+        tab={tab} setTab={setTab} excludeDemo={excludeDemo} setExcludeDemo={setExcludeDemo} />;
+}
+
+function DashboardScope({user,win,setWin,tab,setTab,excludeDemo,setExcludeDemo}:{
+    user:string|null; win:TrendsResp['window']; setWin:(window:TrendsResp['window'])=>void;
+    tab:TabKey; setTab:(tab:TabKey)=>void; excludeDemo:boolean; setExcludeDemo:(value:boolean)=>void;
+}) {
     const [platformFilter, setPlatformFilter] = useState("all");
     const [agentFilter, setAgentFilter] = useState("all");
     const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
-    const [excludeDemo, setExcludeDemo] = useState(true);
-    const demoParam = excludeDemo ? "" : "&includeDemo=1";
-
-    useEffect(() => {
-        if (!user) return;
-        let live = true;
-        setTrends(null); setTErr(null); setBd(null); setReliability(null);
-        setPlatformFilter("all"); setAgentFilter("all");
-        apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
-            .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-            .then((d) => { if (live) setTrends(d); })
-            .catch((e) => { if (live) setTErr(e.message || "取数失败"); });
-        return () => { live = false; };
-    }, [win, user, excludeDemo]);
-
-    useEffect(() => {
-        if (tab === "trends" || tab === "reliability" || bd || !user) return;
-        let live = true;
-        setBLoading(true); setBErr(null);
-        apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
-            .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-            .then((d) => { if (live) setBd(d); })
-            .catch((e) => { if (live) setBErr(e.message || "取数失败"); })
-            .finally(() => { if (live) setBLoading(false); });
-        return () => { live = false; };
-    }, [tab, win, bd, user, excludeDemo]);
-
-    useEffect(() => {
-        if (tab !== "reliability" || !user) return;
-        let live = true;
-        const params = new URLSearchParams({ window: win, user });
-        if (!excludeDemo) params.set("includeDemo", "1");
-        if (platformFilter !== "all") params.set("platform", platformFilter);
-        if (agentFilter !== "all") params.set("agent", agentFilter);
-        setRLoading(true); setRErr(null);
-        apiFetch(`/api/fleet/reliability?${params.toString()}`)
-            .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-            .then((d) => { if (live) setReliability(d); })
-            .catch((e) => { if (live) setRErr(e.message || "取数失败"); })
-            .finally(() => { if (live) setRLoading(false); });
-        return () => { live = false; };
-    }, [tab, win, user, platformFilter, agentFilter, excludeDemo]);
-
-    const refreshRef = React.useRef<() => void>(() => { });
-    // 渲染期写 ref 违反 react-hooks/refs；useLayoutEffect 把同步放在提交阶段，
-    // 避免已注册的 30s interval 在新状态提交后、passive effect 执行前调到旧闭包。
-    useLayoutEffect(() => {
-        refreshRef.current = () => {
-            if (!user) return;
-            apiFetch(`/api/fleet/trends?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
-                .then((r) => (r.ok ? r.json() : null))
-                .then((d) => { if (d) setTrends(d); })
-                .catch(() => { });
-            if (bd) {
-                apiFetch(`/api/fleet/breakdowns?window=${win}&user=${encodeURIComponent(user)}${demoParam}`)
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((d) => { if (d) setBd(d); })
-                    .catch(() => { });
-            }
-            if (reliability) {
-                const params = new URLSearchParams({ window: win, user });
-                if (!excludeDemo) params.set("includeDemo", "1");
-                if (platformFilter !== "all") params.set("platform", platformFilter);
-                if (agentFilter !== "all") params.set("agent", agentFilter);
-                apiFetch(`/api/fleet/reliability?${params.toString()}`)
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((d) => { if (d) setReliability(d); })
-                    .catch(() => { });
-            }
-        };
-    });
-    useEffect(() => {
-        const id = setInterval(() => refreshRef.current(), 30_000);
-        return () => clearInterval(id);
-    }, []);
+    const params = new URLSearchParams({ window:win, user:user ?? '' });
+    if (!excludeDemo) params.set('includeDemo','1');
+    const trendRead = useDashboardRead<TrendsResp>(user ? `/api/fleet/trends?${params}` : null);
+    const {data:trends,error:tErr} = trendRead;
+    const {data:bd,error:bErr} = useDashboardRead<BreakdownsResp>(user && trends && tab !== 'trends' && tab !== 'reliability' ? `/api/fleet/breakdowns?${params}` : null);
+    if (platformFilter !== 'all') params.set('platform',platformFilter);
+    if (agentFilter !== 'all') params.set('agent',agentFilter);
+    const {data:reliability,error:rErr} = useDashboardRead<ReliabilityResp>(user && trends && tab === 'reliability' ? `/api/fleet/reliability?${params}` : null);
 
     const badges: Partial<Record<TabKey, boolean>> = {
         trends: !!trends?.buckets.some((b) => b.errorRate > (trends?.errorThreshold ?? 5)),
@@ -256,10 +192,15 @@ export default function DashboardPage() {
             </div>
 
             <div style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {tErr && <ErrBox msg={tErr} />}
+                {tErr && !trends && <ErrBox msg={tErr} />}
+                {tErr && trends && trendRead.updated && <div role="status">刷新暂未成功，显示 {new Date(trendRead.updated).toLocaleTimeString()} 的数据。</div>}
+                {trendRead.preparing && <div role="status">正在准备执行摘要，完成后将自动刷新。</div>}
+                {trends?.coverage && (!trends.coverage.currentComplete || !trends.coverage.previousComplete) && (
+                    <div role="status">当前显示已就绪的执行。{trends.coverage.pending} 条摘要正在准备，{trends.coverage.unavailable} 条暂不可用，环比暂缓显示。</div>
+                )}
 
                 {/* 健康总览常驻 */}
-                {!trends && !tErr && <Placeholder text="加载中…" />}
+                {!trends && !tErr && !trendRead.preparing && <Placeholder text="加载中…" />}
                 {trends && (
                     <>
                         <KpiGrid kpi={trends.kpi} />
@@ -290,8 +231,8 @@ export default function DashboardPage() {
                         {/* 页签内容（懒加载 + 缓存） */}
                         {tab === "trends" && <TrendsTab data={trends} />}
                         {tab === "reliability" && (
-                            rErr ? <ErrBox msg={rErr} />
-                                : rLoading && !reliability ? <Placeholder text="加载中…" />
+                            rErr && !reliability ? <ErrBox msg={rErr} />
+                                : !reliability ? <Placeholder text="加载中…" />
                                     : reliability ? <ReliabilityTab
                                         data={reliability}
                                         platform={platformFilter}
@@ -302,8 +243,8 @@ export default function DashboardPage() {
                                     /> : <Placeholder text="暂无数据" />
                         )}
                         {tab !== "trends" && tab !== "reliability" && (
-                            bErr ? <ErrBox msg={bErr} />
-                                : bLoading || !bd ? <Placeholder text="加载中…" />
+                            bErr && !bd ? <ErrBox msg={bErr} />
+                                : !bd ? <Placeholder text="加载中…" />
                                     : tab === "performance" ? <PerformanceTab bd={bd} />
                                         : tab === "model" ? <ModelTab bd={bd} trends={trends} />
                                             : tab === "tool" ? <ToolTab bd={bd} />
@@ -323,7 +264,9 @@ export default function DashboardPage() {
 // ═══ 页签：② 系统趋势 ═════════════════════════════════════════════════════════
 function TrendsTab({ data }: { data: TrendsResp }) {
     const c = useThemeColors();
-    if (data.buckets.every((b) => b.traces === 0)) return <Placeholder text="当前窗口内暂无数据" />;
+    if (data.buckets.every((b) => b.traces === 0)) {
+        return <Placeholder text={data.coverage?.currentComplete === false ? "当前窗口尚无就绪的执行统计" : "当前窗口内暂无数据"} />;
+    }
     return (
         <Grid>
             <Panel title="Trace 流量趋势" hint="成功 / 失败分层堆叠">
@@ -1174,15 +1117,15 @@ const CARDS: CardDef[] = [
     { label: '缓存命中率', key: 'cacheHitRate', fmt: fmtPct, goodWhenUp: true, tone: 'good', group: '模型' },
     { label: '总成本', key: 'totalCost', fmt: fmtCost, goodWhenUp: false, tone: 'latency', group: '模型' },
 ];
-function KpiGrid({ kpi }: { kpi: { current: Kpi; previous: Kpi } }) {
+function KpiGrid({ kpi }: { kpi: TrendsResp['kpi'] }) {
     return (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-            {CARDS.map((cd) => <KpiCard key={cd.key} def={cd} cur={kpi.current[cd.key]} prev={kpi.previous[cd.key]} />)}
+            {CARDS.map((cd) => <KpiCard key={cd.key} def={cd} cur={kpi.current[cd.key]} prev={kpi.previous?.[cd.key]} />)}
         </div>
     );
 }
 const TONE_COLOR: Record<Tone, string> = { count: 'var(--foreground)', good: 'var(--success)', latency: 'var(--warning)', error: 'var(--error)' };
-function KpiCard({ def, cur, prev }: { def: CardDef; cur: number; prev: number }) {
+function KpiCard({ def, cur, prev }: { def: CardDef; cur: number; prev: number | undefined }) {
     return (
         <div style={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 11, color: 'var(--foreground-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1194,7 +1137,7 @@ function KpiCard({ def, cur, prev }: { def: CardDef; cur: number; prev: number }
         </div>
     );
 }
-function Delta({ cur, prev, goodWhenUp }: { cur: number; prev: number; goodWhenUp: boolean | null }) {
+function Delta({ cur, prev, goodWhenUp }: { cur: number; prev: number | undefined; goodWhenUp: boolean | null }) {
     if (prev == null || prev === 0) return <span style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>环比 —</span>;
     const d = ((cur - prev) / prev) * 100;
     const rounded = Math.round(d * 10) / 10;

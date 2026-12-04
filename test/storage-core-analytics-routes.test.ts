@@ -80,3 +80,17 @@ test('Quality facets retain observed-only Agents, public system metadata and sec
  assert.ok(!value.agents.some((row:{name:string})=>row.name==='trace-quality-evaluator'||row.name==='Secret'));
  assert.ok(value.skills.includes('secondary'));assert.deepEqual(core.counts(),{oldReads:0,oldAuth:0});
 });
+
+test('fleet trends distinguishes preparing, partial and unavailable coverage',async()=>{
+  for(const [pending, unavailable, hasRows, status] of [[1,0,false,202],[0,1,false,503],[1,0,true,200]] as const){
+    const source=Object.assign(fixture(),{coverage:{currentComplete:false,previousComplete:true,pending,unavailable}});
+    if(!hasRows)source.rows.length=0;
+    const res=await route('fleet/trends',true,source).GET(new Request('http://localhost/api/fleet/trends'));
+    assert.equal(res.status,status);
+    const value=await res.json();
+    assert.equal(value.coverage.previousComplete,true);
+    if(hasRows){assert.ok(value.kpi.current.traces);assert.equal(value.kpi.previous,null);}
+    else {assert.ok(res.headers.get('retry-after'));assert.equal(value.kpi,undefined);}
+    assert.ok(source.validations());
+  }
+});
