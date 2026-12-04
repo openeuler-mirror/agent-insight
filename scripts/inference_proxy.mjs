@@ -132,12 +132,27 @@ async function ensureDaemon(c, installation) {
   const accountHash = hash(accountKey(c) || 'anonymous').slice(0, 16)
   if (existing && existing.accountHash === accountHash && existing.runtimePath === self && existing.policy === 'explicit-v1') return existing
   if (existing) await stopDaemon(c)
+  const nodePath = installation.nodePath || process.execPath
+  fs.accessSync(nodePath, fs.constants.X_OK)
   const log = fs.openSync(path.join(c.root, 'daemon.log'), 'a', 0o600)
-  const child = spawn(installation.nodePath || process.execPath, [self, 'daemon', c.insightDir], {
-    env: { ...c.env, AGENT_INSIGHT_API_KEY: accountKey(c), AGENT_INSIGHT_HOME: c.insightDir, HOME: c.homeDir }, detached: true, stdio: ['ignore', log, log],
-  })
+  const env = { ...c.env, AGENT_INSIGHT_API_KEY: accountKey(c), AGENT_INSIGHT_HOME: c.insightDir, HOME: c.homeDir }
+  let child
+  if (process.platform === 'win32') {
+    // ShellExecute isolates the daemon from .NET Framework host pipe handles.
+    const literal = value => "'" + value.replaceAll("'", "''") + "'"
+    const quote = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"'
+    const args = [self, 'daemon', c.insightDir].map(quote).join(' ')
+    const command = `$ErrorActionPreference='Stop'; Start-Process -FilePath ${literal(nodePath)} -ArgumentList ${literal(args)} -WorkingDirectory ${literal(c.homeDir)} -WindowStyle Hidden | Out-Null`
+    const systemRoot = c.env.SystemRoot || process.env.SystemRoot
+    child = spawn(path.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], {
+        env: { ...env, SystemRoot: systemRoot }, windowsHide: true, stdio: ['ignore', log, log],
+      })
+  } else {
+    child = spawn(nodePath, [self, 'daemon', c.insightDir], { env, detached: true, stdio: ['ignore', log, log] })
+  }
   fs.closeSync(log)
-  let startError; child.once('error', error => { startError = error }); child.once('exit', code => { startError = new Error(`Inference proxy exited before becoming healthy (${code})`) }); child.unref()
+  let startError; child.once('error', error => { startError = error }); child.once('exit', code => { if (process.platform !== 'win32' || code !== 0) startError = new Error(`Inference proxy exited before becoming healthy (${code})`) }); child.unref()
   for (let i = 0; i < 100; i++) { await sleep(50); const runtime = await healthy(c); if (runtime) return runtime; if (startError) throw startError }
   throw new Error('Inference proxy did not become healthy; Agent configuration was not changed')
 }
@@ -264,6 +279,18 @@ let isMain = false
 try { isMain = Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === self } catch {}
 if (isMain) {
   const [command, insightDir, agents, ...args] = process.argv.slice(2)
+  if (command === 'daemon' && process.platform === 'win32') {
+    const logFile = path.join(insightDir, 'inference-proxy', 'daemon.log')
+    fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 })
+    const writeLog = (chunk, encoding, callback) => {
+      if (typeof encoding === 'function') callback = encoding
+      fs.appendFileSync(logFile, chunk, { encoding: typeof encoding === 'string' ? encoding : 'utf8', mode: 0o600 })
+      callback?.()
+      return true
+    }
+    process.stdout.write = writeLog
+    process.stderr.write = writeLog
+  }
   const options = { insightDir, nodePath: process.execPath, agents: (agents || 'opencode').split(','), args, onBackup: item => {
     process.stderr.write(`配置：${item.file}\n首次原件：${item.original}\n最新原始地址备份：${item.latest}\n`)
   } }
