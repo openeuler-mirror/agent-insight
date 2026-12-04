@@ -736,7 +736,7 @@ export default function CodingDemoPage() {
   }, [fallback]);
 
   // 未登录时不依赖软导航：直接整页跳到登录页，避免隧道/软导航失败后停在 401。
-  const needsSignIn = !data && (loadStatus === 401 || loadStatus === 403 || (authReady && !user));
+  const needsSignIn = !data && (loadStatus === 401 || (authReady && !user));
   useEffect(() => {
     if (!needsSignIn) return;
     window.location.replace(getApiUrl(`/login?returnTo=${encodeURIComponent('/demo/coding')}`));
@@ -786,10 +786,17 @@ export default function CodingDemoPage() {
               </div>
             </section>
           ) : (
-            <p className="inline-flex items-center gap-2 text-sm text-foreground-secondary">
-              <Loader2 className="size-4 animate-spin" />
-              {copy.loading}
-            </p>
+            <div className="flex items-center gap-3 text-sm text-foreground-secondary">
+              <p className="inline-flex items-center gap-2">
+                <Loader2 className="size-4 animate-spin" />
+                {copy.loading}
+              </p>
+              {!authReady && (
+                <Link className="text-primary underline" href="/login?returnTo=%2Fdemo%2Fcoding">
+                  {copy.signIn}
+                </Link>
+              )}
+            </div>
           )}
         </PageContainer>
       </>

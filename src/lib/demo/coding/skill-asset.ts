@@ -186,7 +186,7 @@ export async function loadDemoSkillArtifact(user: string, name: string, version:
     }
   })();
   const relativePaths = listed.length ? listed : ['SKILL.md'];
-  const storage = getSkillVersionStorageDir(skill.id, version);
+  const storage = row.assetPath || getSkillVersionStorageDir(skill.id, version);
   const files: DemoArtifactFile[] = [];
   for (const relative of relativePaths) {
     const clean = relative.replace(/^\/+/, '');

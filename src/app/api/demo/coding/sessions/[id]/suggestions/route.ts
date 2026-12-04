@@ -4,7 +4,7 @@ import { getDemoSuggestions } from '@/lib/demo/coding/service';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  return demoResponse('demo-coding-suggestions', async () => {
+  return demoResponse(req, 'demo-coding-suggestions', async () => {
     const { id } = await params;
     const url = new URL(req.url);
     const user = await demoUser(req, url.searchParams.get('user'));

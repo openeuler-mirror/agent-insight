@@ -100,7 +100,7 @@ class MariaDBMigrationTests(MariaDBFixture, unittest.TestCase):
         self.store.initialize()
         self.store.initialize()
         self.assertEqual(self.store.inspect(), 'ready')
-        self.assertEqual(self.store.migration_plan()['current_version'], 23)
+        self.assertEqual(self.store.migration_plan()['current_version'], len(load_migrations('mariadb')))
         with self.store.read_transaction() as con:
             row = con.execute('SELECT DATABASE(), @@GLOBAL.sql_mode, @@SESSION.sql_mode').fetchone()
             self.assertEqual(row[0], self.mariadb_name)
@@ -167,7 +167,7 @@ class MariaDBMigrationTests(MariaDBFixture, unittest.TestCase):
         with self.assertRaisesRegex(StorageError, 'locked source'):
             self.store.migrate(backup_manifest=manifest)
         manifest['source_evidence'] = self.store.source_evidence()
-        self.assertEqual(self.store.migrate(backup_manifest=manifest)['current_version'], 23)
+        self.assertEqual(self.store.migrate(backup_manifest=manifest)['current_version'], len(load_migrations('mariadb')))
         with self.store.read_transaction() as con:
             self.assertEqual(tuple(con.execute('SELECT * FROM workspaces WHERE workspace_id=?', ('history',)).fetchone()), tuple(row))
             self.assertEqual(con.execute('SELECT release_id FROM asset_releases').fetchone()[0], 'release-1')
@@ -238,7 +238,7 @@ class MariaDBBinlogTests(MariaDBFixture, unittest.TestCase):
         self.assertEqual(self.store.inspect(), 'ready')
         self.store.create_workspace('workspace', 'Workspace')
         IAMStore(self.store).create_principal('principal', 'principal', 'Principal')
-        self.assertEqual(self.store.migration_plan()['current_version'], 23)
+        self.assertEqual(self.store.migration_plan()['current_version'], len(load_migrations('mariadb')))
 
     def test_statement_binlog_is_rejected_before_ddl(self):
         if not self.logging or self.format != 'STATEMENT':

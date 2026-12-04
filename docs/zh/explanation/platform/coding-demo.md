@@ -50,6 +50,9 @@ Trace 在 OpenCode 会话结束后才上传入库，所以第 1 轮的 Trace 入
 
 ## 数据生命周期
 
+Storage Core 的事务库保存示例会话、运行记录和客户端命令回执。页面读取会话时根据已提交的回执推进向导。Trace 查询、诊断与标签使用各自的 Storage Core 接口。
+
+
 ```
 DemoSession（一次完整示例）
   ├─ baseline
@@ -62,7 +65,7 @@ DemoSession（一次完整示例）
 - 重跑不覆盖旧 Run；对比默认取每个版本最新一次，历史全部保留。
 - 每轮运行前按 Run 记录拉取 Skill 版本，避免重跑混用新旧版本。
 - 重置默认保留 Run 与 Trace；删除 Trace 需要二次确认，并按 session 精确级联。
-- `TraceThread` 没有现有清理路径，删除后保留，页面会说明。
+- 确认删除后，平台向 Storage Core 提交该会话关联的 Trace 删除请求。清理由 Core 执行，示例运行记录保留。
 
 ## 三方对比口径
 

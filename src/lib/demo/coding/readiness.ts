@@ -17,6 +17,7 @@
 import { prisma } from '@/lib/storage/prisma';
 import { deriveStatus, parseCapabilities } from '@/lib/reliability/client-registry';
 import { getUserSettings } from '@/lib/storage/server-config';
+import { readDemoCore } from './core';
 import type { DemoClientView, DemoReadiness } from './types';
 
 const DEMO_ACTION = 'RUN_DEMO_STEP';
@@ -53,7 +54,7 @@ export async function listDemoClients(user: string): Promise<DemoClientView[]> {
 
 export async function buildReadiness(user: string, selectedClientId?: string | null): Promise<DemoReadiness> {
   const [traceCount, settings, clients] = await Promise.all([
-    prisma.execution.count({ where: { user, isSubagent: false } }),
+    readDemoCore<{ stats: { total: number } }>('observe/data', { traceUser: user, paginated: '1', listPart: 'stats' }).then(result => result.stats.total),
     getUserSettings(user),
     listDemoClients(user),
   ]);

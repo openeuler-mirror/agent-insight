@@ -155,7 +155,8 @@ class PlatformControls:
         if 'user' in result and result['user'] not in (None,username):raise Forbidden('Control owner label differs')
         if old:
             for field in ('id','clientId','commandId','deploymentId','configRef','credentialHash','tokenHash'):
-                if field in old and result.get(field)!=old[field] and not (kind=='reliabilityInstallToken' and field=='clientId' and old[field] is None):raise Conflict('Control identity cannot change')
+                assignable = (kind,field) in {('reliabilityInstallToken','clientId'),('demoRun','commandId')} and old.get(field) is None
+                if field in old and result.get(field)!=old[field] and not assignable:raise Conflict('Control identity cannot change')
         if kind=='evaluation' and result.get('type') not in (None,'static'):raise Forbidden('Dynamic evaluations use the typed result store')
         if kind=='skillIssue' and result.get('source') not in (None,'static','feedback'):raise Forbidden('Dynamic issues use the typed issue store')
         if kind=='reliabilityCommand':

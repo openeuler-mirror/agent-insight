@@ -15,6 +15,7 @@
  */
 
 import { prisma } from '@/lib/storage/prisma';
+import { listDemoTraceTree, readDemoCore } from './core';
 import { createInitialState } from './state-machine';
 import { loadDemoSession, demoError } from './service';
 
@@ -42,59 +43,14 @@ export async function resetDemoSession(
   const counts: Record<string, number> = {};
   const notes: string[] = [];
   if (deleteTraces) {
-    const taskIds = Array.from(new Set(loaded.runs.map(run => run.taskId).filter(Boolean) as string[]));
-    const seedExecutionIds = Array.from(new Set(loaded.runs.map(run => run.executionId).filter(Boolean) as string[]));
-    const roots = await prisma.execution.findMany({
-      where: {
-        user,
-        OR: [
-          ...(seedExecutionIds.length ? [{ id: { in: seedExecutionIds } }] : []),
-          ...(taskIds.length ? [{ taskId: { in: taskIds }, isSubagent: false }] : []),
-        ],
-      },
-      select: { id: true, taskId: true, rootExecutionId: true },
-    });
-    const rootIds = roots.map((row: any) => row.id);
-    const children = rootIds.length
-      ? await prisma.execution.findMany({
-        where: { user, OR: [{ rootExecutionId: { in: rootIds } }, { parentExecutionId: { in: rootIds } }] },
-        select: { id: true },
-      })
-      : [];
-    const executionIds = Array.from(new Set([...rootIds, ...children.map((row: any) => row.id)]));
-    const allTaskIds = Array.from(new Set([
-      ...taskIds,
-      ...roots.map((row: any) => row.taskId).filter(Boolean) as string[],
-    ]));
-
-    if (executionIds.length) {
-      const [diagnosis, reports, analyses, traceEvaluations, executionTags, executionSkills, evaluations] = await Promise.all([
-        prisma.diagnosisRun.deleteMany({ where: { user, executionId: { in: executionIds } } }),
-        prisma.agentDebugReport.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.agentDebugSkillsAnalysis.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.traceEvaluation.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.executionTag.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.executionSkill.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.evaluation.deleteMany({ where: { executionId: { in: executionIds } } }),
-      ]);
-      counts.diagnosisRuns = diagnosis.count;
-      counts.agentDebugReports = reports.count;
-      counts.agentDebugSkillsAnalyses = analyses.count;
-      counts.traceEvaluations = traceEvaluations.count;
-      counts.executionTags = executionTags.count;
-      counts.executionSkills = executionSkills.count;
-      counts.evaluations = evaluations.count;
+    const references = [...new Set<string>(loaded.runs.flatMap(run => [run.taskId, run.executionId]).filter(Boolean))];
+    const sources = await listDemoTraceTree(user, references);
+    counts.executions = 0;
+    for (const execution of sources.reverse()) {
+      const result = await readDemoCore<{ count: number }>('observe/data', {}, 'DELETE', { upload_id: execution.id });
+      counts.executions += result.count;
     }
-    if (allTaskIds.length) {
-      const sessions = await prisma.session.deleteMany({ where: { taskId: { in: allTaskIds } } });
-      counts.sessions = sessions.count;
-    }
-    if (executionIds.length) {
-      const executions = await prisma.execution.deleteMany({ where: { id: { in: executionIds } } });
-      counts.executions = executions.count;
-    }
-    notes.push('TraceThread 没有现有清理路径，本次保留。');
-    notes.push('评测 Case 等用户资产不受影响，仅解除与本次 Trace 的关联。');
+    notes.push('Trace 由 Storage Core 删除，相关数据按平台清理流程处理。');
   }
 
   await prisma.demoSession.update({

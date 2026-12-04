@@ -89,16 +89,5 @@ export async function handleCommandStatus(input: {
     })
   }
 
-  if (applied && action === 'RUN_DEMO_STEP') {
-    const { handleDemoCommandReceipt } = await import('@/lib/demo/coding/service')
-    await handleDemoCommandReceipt({
-      commandId: input.commandId,
-      status: input.status,
-      resultJson: input.result ? JSON.stringify(input.result) : null,
-      errorCode: input.error?.code,
-      errorMessage: input.error?.message,
-    })
-  }
-
   return { ok: true }
 }

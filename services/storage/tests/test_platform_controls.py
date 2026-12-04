@@ -23,6 +23,27 @@ class PlatformControlTests(unittest.TestCase):
         rows=self.read('registeredAgent',ids=['a'],body=True)['rows'];self.assertEqual(rows[0]['data']['user'],'alice')
         with self.assertRaises(ValueError):self.read('registeredAgent',where={'user':'alice'})
         with self.assertRaises(ValueError):self.read('not_a_model')
+    def test_coding_demo_controls_are_private_and_bind_command_once(self):
+        controls = self.service()
+        self.assertEqual(self.read('demoSession', metadata={'user': 'alice'})['rows'], [])
+        self.write([
+            {'kind': 'demoSession', 'method': 'create', 'data': {'id': 'demo_test', 'user': 'alice'}},
+            {'kind': 'demoRun', 'method': 'create', 'data': {
+                'id': 'run_test', 'sessionId': 'demo_test', 'user': 'alice', 'step': 'baseline', 'version': 'none',
+            }},
+        ])
+        session = self.read('demoSession', ids=['demo_test'], body=True)['rows'][0]
+        self.assertEqual(session['data']['stateJson'], '{}')
+        run = self.read('demoRun', parents=['demo_test'], body=True)['rows'][0]
+        self.assertEqual(run['data']['status'], 'pending')
+        with self.assertRaises(Forbidden):
+            controls.dispatch(self.bob, 'w', 'records_read', {'kind': 'demoRun', 'ids': ['run_test']}, trusted=True)
+        self.write([{'kind': 'demoRun', 'method': 'update', 'record_id': 'run_test',
+                     'data': {'commandId': 'demo_command'}}], operation_key='bind-demo')
+        with self.assertRaises(Conflict):
+            self.write([{'kind': 'demoRun', 'method': 'update', 'record_id': 'run_test',
+                         'data': {'commandId': 'other_command'}}], operation_key='rebind-demo')
+
     def test_authorized_id_with_unmatched_metadata_is_empty_not_denied(self):
         self.write([{'kind':'skillTriggerEvalSet','method':'create','data':{'id':'draft','user':'alice','skillName':'checking','version':1,'status':'ready','itemsJson':'[]'}}])
         self.assertEqual(self.read('skillTriggerEvalSet',ids=['draft'],metadata={'status':'drafting'})['rows'],[])
