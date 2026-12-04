@@ -658,6 +658,9 @@ export function ExperimentWizard({
   const [agentName, setAgentName] = useState('');
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [traceGenerationDiagnostics, setTraceGenerationDiagnostics] = useState<Array<{ clientId?: string; host?: string; platform?: string; code: string; message: string }>>([]);
+  const agentListWarnings = traceGenerationDiagnostics.filter(item =>
+    item.code === 'AGENT_LIST_UNAVAILABLE' || item.code === 'HISTORICAL_TRACE_UNAVAILABLE');
+  const agentProbeDiagnostics = traceGenerationDiagnostics.filter(item => !agentListWarnings.includes(item));
   const [wizardDatasets, setWizardDatasets] = useState<DatasetOption[]>([]);
   const [wizardDatasetsLoaded, setWizardDatasetsLoaded] = useState(false);
   const [selectedDatasetId, setSelectedDatasetId] = useState('');
@@ -940,7 +943,8 @@ export function ExperimentWizard({
     }
     const requestId = ++agentsRequestIdRef.current;
     const result = (async () => {
-      const response = await apiFetch(`/api/experiments/agents?user=${encodeURIComponent(user)}`);
+      const query = new URLSearchParams({ user });
+      const response = await apiFetch(`/api/experiments/agents?${query}`);
       if (!response.ok) throw new Error('Agent 列表刷新失败');
       const data = await response.json();
       const updated: AgentOption[] = Array.isArray(data?.agents) ? data.agents : [];
@@ -953,6 +957,11 @@ export function ExperimentWizard({
     pendingAgents.current = { user, requestId, result };
     try {
       return await result;
+    } catch (error) {
+      if (agentsRequestIdRef.current === requestId) {
+        setTraceGenerationDiagnostics([{ code: 'AGENT_LIST_UNAVAILABLE', message: 'Agent 列表加载失败，稍后会自动重试。' }]);
+      }
+      throw error;
     } finally {
       if (pendingAgents.current?.requestId === requestId) pendingAgents.current = null;
     }
@@ -2360,9 +2369,12 @@ export function ExperimentWizard({
                     {isBenchmarkDataset ? '候选来自客户端上报。选择题目和主机后，下一步会检查运行环境。'
                       : '候选项为具有历史 Trace 的 Agent 与所有在线客户端可执行 Agent 的并集'}
                   </div>
-                  {!isBenchmarkDataset && agents.length === 0 && traceGenerationDiagnostics.length > 0 && (
+                  {agentListWarnings.filter(item => !isBenchmarkDataset || item.code === 'AGENT_LIST_UNAVAILABLE').map(item => (
+                    <div key={item.code} role="status" style={FIELD_HINT}>{item.message}</div>
+                  ))}
+                  {!isBenchmarkDataset && agents.length === 0 && agentProbeDiagnostics.length > 0 && (
                     <ul aria-label="Agent 探测诊断" style={{ fontSize: 12, color: 'var(--foreground-secondary)', paddingLeft: 18 }}>
-                      {traceGenerationDiagnostics.map((item, index) => (
+                      {agentProbeDiagnostics.map((item, index) => (
                         <li key={index}>{item.host ? `${item.host}：` : ''}{item.message}</li>
                       ))}
                     </ul>
@@ -2736,9 +2748,9 @@ export function ExperimentWizard({
                       ))}
                     </ul>
                   )}
-                  {!isBenchmarkDataset && !isReliabilityDataset && traceGenerationDiagnostics.length > 0 && (
+                  {!isBenchmarkDataset && !isReliabilityDataset && agentProbeDiagnostics.length > 0 && (
                     <ul aria-label="Trace 生成客户端诊断" style={{ margin: '10px 0 0', paddingLeft: 20 }}>
-                      {traceGenerationDiagnostics.filter(item => !item.platform || !selectedAgent?.frameworks.length || selectedAgent.frameworks.includes(item.platform)).map((item, index) => (
+                      {agentProbeDiagnostics.filter(item => !item.platform || !selectedAgent?.frameworks.length || selectedAgent.frameworks.includes(item.platform)).map((item, index) => (
                         <li key={`${item.clientId || item.code}:${item.platform || ''}:${index}`}>
                           {item.host ? `${item.host}${item.platform ? ` · ${item.platform}` : ''}：` : ''}{item.message}
                         </li>

@@ -42,7 +42,7 @@ benchmarks:
 
 自动导入支持导出为标准单步 Harbor Task 目录的题集。若导出包根目录带有 `dataset.toml`，当前入口会拒绝导入。只想手动导入一道本地 Task，可以用接入指南里的导入命令。[本地 Task 导入](onboard-custom-benchmark.md) · [SWE-bench Verified 配置](deploy-swe-bench.md)
 
-启用了 Hub 自动导入时，用之后启动平台的同一账号运行 `npm install`，即可准备平台的 Harbor CLI。已有兼容的 CLI 会直接复用。需要自动安装时，请让平台账号能使用 `uv` 或 Python 3.12+ 并访问软件包源。安装完成后可直接进入第 2 步。
+启用了 Hub 自动导入时，用之后启动平台的同一账号运行 `npm install`，即可提前准备平台的 Harbor CLI。首次下载时会复用托管运行时或 `PATH` 中的兼容 CLI，并在缺少兼容版本时准备托管运行时。需要安装时，请让平台账号能使用 `uv` 或 Python 3.12+ 并访问软件包源。题集已登记且快照完好时会直接复用。
 
 ## 2. 启动平台并确认导入
 
@@ -55,6 +55,25 @@ bash scripts/start.sh
 打开平台页面并登录。默认端口为 `3000`。要长期更换端口，请在 `~/.agent-insight/.env`（自定义安装目录时为 `$AGENT_INSIGHT_HOME/.env`）设置 `AGENT_INSIGHT_PORT` 后重新启动。
 
 在「评测数据集」打开目标题集，核对题数和任务标识。安装执行客户端后，按第 4 步用一道题确认能作答和评分。[单题验收](#4-用一道题验收)
+
+### systemd 直接启动 Web
+
+Web 单元直接运行 standalone `server.js` 时，为它启用独立的[题集导入单元](../../../../../deploy/systemd/agent-insight-benchmark-import@.service)。导入任务随 Web 启动，等待 Web 单元启动后运行。下载或登记失败会记录在导入单元日志里，Web 可继续提供服务。
+
+以 `agent-insight-web.service` 为例，安装模板后编辑实例 `agent-insight-benchmark-import@agent-insight-web.service` 的 drop-in。用实际 Web 单元名替换示例中的 `agent-insight-web`。
+
+```bash
+sudo install -m 0644 deploy/systemd/agent-insight-benchmark-import@.service /etc/systemd/system/
+sudo systemctl edit agent-insight-benchmark-import@agent-insight-web.service
+```
+
+在 `[Service]` 中将 `User`、`WorkingDirectory` 和 `PATH` 配成实际的运行账号、已安装 Node 依赖的源码目录以及 Node 路径。使用与 Web 一致的 `AGENT_INSIGHT_HOME`。若 Web 显式设置了 `AGENT_INSIGHT_CONFIG_DIR`、`AGENT_INSIGHT_STORAGE_CORE_URL` 或 `AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE`，在导入单元里也设置相同值。如果 Web 通过 `BindReadOnlyPaths` 读取 `.env` 或 Core 控制密钥，导入单元也要配置对应挂载。部署后先确认 Core 版本包含平台预置题集登记接口。
+
+```bash
+sudo systemctl enable agent-insight-benchmark-import@agent-insight-web.service
+sudo systemctl start --no-block agent-insight-benchmark-import@agent-insight-web.service
+journalctl -u agent-insight-benchmark-import@agent-insight-web.service -n 50
+```
 
 ### 导入失败时重试
 

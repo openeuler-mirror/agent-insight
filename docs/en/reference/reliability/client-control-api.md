@@ -53,7 +53,7 @@ Device paths below use the prefix `/api/reliability/client/v1`.
 
 All except registration require device credentials. `observedIp` comes from the connection and cannot be overridden in the body. Platform capability entries can contain `id/version/models/agents/actions`, `runExperimentCase`, `runBenchmarkCase`, and parameter definitions. `faultInjection.ready: false` disables that capability without preventing the entire client from coming online.
 
-Re-registration with the same user and `machineId` reuses the record and rotates the credential, revoking the previous one. When `previousClientId` identifies a binding being replaced, the old record is unbound and its credentials are revoked while history is retained. Registration/rebinding and installation-token consumption share one transaction. A consumed token cannot retrieve the original credential through another POST; retain the first response and use the installer flow to recover from a lost response.
+Re-registration with the same user and `machineId` reuses the live client record and rotates the credential, revoking the previous one. If only an archived client record from a migration exists, registration creates a new client and preserves the archived record. When `previousClientId` identifies a binding being replaced, the old record is unbound and its credentials are revoked while history is retained. Registration/rebinding and installation-token consumption share one transaction. A consumed token cannot retrieve the original credential through another POST; retain the first response and use the installer flow to recover from a lost response.
 
 ## Client configuration and synchronization
 

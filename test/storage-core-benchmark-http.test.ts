@@ -33,6 +33,9 @@ const {retryCoreBenchmarkCase}=require('@/lib/benchmark/core-retry');
 const {createBenchmarkExperiment}=require('@/lib/benchmark/experiment-service');
 const {startBenchmarkExperiment}=require('@/lib/benchmark/scheduler');
 const {POST:genericRunRoute}=require('@/app/api/experiments/[id]/run/route');
+const {POST:genericCreateRoute}=require('@/app/api/experiments/route');
+const {POST:environmentPrepareRoute}=require('@/app/api/experiments/environment-preparations/route');
+const {resolveReuseEnvironment}=require('@/lib/engine/experiment/reuse-environment');
 const {POST:retryResultRoute}=require('@/app/api/experiments/[id]/results/[resultId]/retry/route');
 const {getBenchmarkExperimentResult}=require('@/lib/benchmark/experiment-result-service');
 const {prisma}=require('@/lib/storage/prisma');
@@ -123,7 +126,34 @@ const require=createRequire(import.meta.url);process.env.AGENT_INSIGHT_STORAGE_C
   const request=new Request('http://localhost/api/experiments',{method:'POST',headers:{authorization:'Bearer '+settings.token,'content-type':'application/json'},body:'{}'});
   await withCoreExperiments(request,async()=>{
    await benchmarkCoreRpc('dataset_import',{dataset_id:'dataset',adapter_key:manifest.adapterKey,source:{datasetVersion:dataset.datasetVersion},public_dataset:{id:'public',name:'Fixture',datasetKind:'benchmark',description:'',fields:[],tags:[],cases:[{id:'dc',input:'public question',expectedOutput:'',trajectory:'',evaluationFocus:'',tags:[],values:{}}]},cases:[{id:'dc',ordinal:0,externalCaseId:'fixture',publicPayload:reference,privatePayload:{},rawCase:{...reference,input:'A public test question'}}],operation_key:'dataset'});
-   const created=await createBenchmarkExperiment({user:'alice',name:'HTTP Benchmark',datasetId:'dataset',agentEvalDatasetId:'public',clientId:'device',caseSelection:{mode:'all'},...(supplemental?{evaluatorIds:['preset-agent-trace-quality']}:{}),frozenCustomEvaluators:{schemaVersion:1,cards:{}},runConfig:{platform:'harbor',agent:'oracle',model:'fixture/model',agentTimeoutSeconds:30}});const experimentId=created.id;
+   const created=await createBenchmarkExperiment({user:'alice',name:'HTTP Benchmark',datasetId:'dataset',agentEvalDatasetId:'public',clientId:'device',caseSelection:{mode:'all'},...(supplemental?{evaluatorIds:['preset-agent-trace-quality']}:{}),frozenCustomEvaluators:{schemaVersion:1,cards:{}},runConfig:{platform:'harbor',agent:'oracle',model:'fixture/model',agentTimeoutSeconds:30}});let experimentId=created.id;
+   if(caseIndex===0){
+    const headers={authorization:'Bearer '+settings!.token,'content-type':'application/json','idempotency-key':'same-config-fixture'};
+    const prepare=new Request(platform!.origin+'/api/experiments/environment-preparations',{method:'POST',headers,
+      body:JSON.stringify({sourceExperimentId:created.id,requestId:'same-config-fixture'})});
+    await prisma.reliabilityClient.update({where:{clientId:'device'},data:{lastSeenAt:new Date(0)}});
+    const offline=await withCoreExperiments(prepare,()=>environmentPrepareRoute(prepare));
+    assert.equal(offline.status,409,await offline.clone().text());
+    assert.equal((await offline.json()).error.code,'CLIENT_OFFLINE');
+    await prisma.reliabilityClient.update({where:{clientId:'device'},data:{lastSeenAt:new Date()}});
+    const selection=await withCoreExperiments(prepare,()=>resolveReuseEnvironment('alice',created.id));
+    assert.deepEqual(selection.caseIds,['dc']);
+    assert.equal(selection.timeoutSeconds,30);
+    const clone=()=> {
+      const request=new Request(platform!.origin+'/api/experiments',{method:'POST',headers,
+        body:JSON.stringify({createMode:'same-config',sourceExperimentId:created.id})});
+      return withCoreExperiments(request,()=>genericCreateRoute(request));
+    };
+    const result=await clone();
+    assert.equal(result.status,201,await result.clone().text());
+    const cloned=await result.json();
+    assert.notEqual(cloned.id,created.id);
+    assert.equal((await (await clone()).json()).id,cloned.id);
+    const frozen=await requireCoreExperimentContext().rpc('read',{experiment_id:cloned.id});
+    assert.equal(frozen.experiment.sourceExperimentId,created.id);
+    assert.equal(frozen.experiment.cases.length,1);
+    experimentId=cloned.id;
+   }
    let started:Awaited<ReturnType<typeof startBenchmarkExperiment>>;
    if(!recoverInterruptedRaw&&!supplemental&&!retry&&!cancel&&!caseRetry){
     const runRequest=new Request(platform!.origin+'/api/experiments/'+experimentId+'/run',{method:'POST',headers:{authorization:'Bearer '+settings!.token,'content-type':'application/json'},body:'{}'});const context=requireCoreExperimentContext();

@@ -23,7 +23,7 @@ import { loadPresetEnvironment } from './preset-environment'
 import { resolveAgentInsightDataPath } from '../../src/lib/env'
 import { readHarborPreset } from '../../src/lib/benchmark/preset-catalog'
 import { runtimePackageRoot } from '../../src/lib/runtime/package-root'
-import { platformHarborCli } from './platform-harbor.cjs'
+import { ensurePlatformHarborCli } from './platform-harbor.cjs'
 
 function optionalString(entry: Record<string, unknown>, key: string): string | undefined {
   const value = entry[key]
@@ -82,9 +82,9 @@ async function main() {
 
       let sourcePath: string
       if (hub && hubPackage) {
+        harborCli ??= await ensurePlatformHarborCli()
         exportDir = await fs.mkdtemp(path.join(os.tmpdir(), 'insight-harbor-hub-'))
         console.log(`[Harbor 自动导入] 从 Hub 下载 ${hub}…`)
-        harborCli ??= await platformHarborCli()
         const download = spawn(harborCli, ['datasets', 'download', hub, '--export', '--output-dir', exportDir], { stdio: 'inherit' })
         await new Promise<void>((resolve, reject) => {
           download.once('error', error => reject((error as NodeJS.ErrnoException).code === 'ENOENT'

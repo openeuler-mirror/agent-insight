@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { freezeReliabilityConfig, loadReliabilityCatalog, reliabilityRunRequest } from '@/lib/benchmark/reliability-catalog'
 import { reliabilitySlots } from '@/lib/benchmark/reliability-slots'
+import { readBenchmarkReuseConfig } from '@/lib/benchmark/reuse'
 
 const clientId = 'reliability-client'
 
@@ -51,4 +52,28 @@ test('the environment context carries the catalog version and rejects anything e
     assert.throws(() => validateContext({ ...context, experiment: { ...context.experiment, reliability } }),
       (error: { code?: string }) => error.code === 'ENVIRONMENT_CONTEXT_INVALID')
   }
+})
+
+test('reusing a reliability experiment restores one dataset case per active set of trials', () => {
+  const runConfig = { platform: 'opencode', agent: 'build', model: 'provider/model', harborAgentTimeoutOverrideSeconds: 90 }
+  const snapshot = {
+    datasetId: 'benchmark-dataset',
+    agentEvalDatasetId: 'public-dataset',
+    datasetContentHash: `sha256:${'a'.repeat(64)}`,
+    clientId,
+    caseIds: ['case-1', 'case-2'],
+    runConfig: {
+      ...runConfig,
+      reliability: { classes: ['FAULT'], conditions: { 'tool-timeout': 'FAULT' } },
+    },
+    coreAssets: { schemaVersion: 1, evaluators: {}, releases: {} },
+  }
+  const trials = [{ benchmarkDatasetCaseId: 'case-2' }, { benchmarkDatasetCaseId: 'case-2' }]
+
+  const reused = readBenchmarkReuseConfig(snapshot, trials)
+  assert.deepEqual(reused.caseIds, ['case-2'])
+  assert.deepEqual(reused.runConfig.reliability, { classes: ['FAULT'], conditions: ['tool-timeout'] })
+  assert.equal(reused.runConfig.agentTimeoutSeconds, 90)
+  assert.throws(() => readBenchmarkReuseConfig({ ...snapshot, runConfig }, trials),
+    (error: { code?: string }) => error.code === 'SOURCE_ENVIRONMENT_INCOMPLETE')
 })

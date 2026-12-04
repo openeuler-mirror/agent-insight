@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from services.storage.tests import test_datasets as fixture
 from services.storage.iam import Forbidden,Unauthorized
@@ -112,6 +113,17 @@ class BenchmarkCoreTests(unittest.TestCase):
         with self.control.read_transaction() as con:
             binding=con.execute('SELECT * FROM benchmark_experiment_bindings').fetchone();self.assertNotEqual(binding['public_release_id'],binding['private_release_id'])
             self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],1)
+
+    def test_same_config_create_rejects_a_changed_dataset_in_the_creation_transaction(self):
+        self.save_dataset()
+        with self.assertRaisesRegex(Conflict, 'Dataset version changed'):
+            self.invoke(
+                'create', dataset_id='bench', expected_dataset_content_hash='sha256:'+'0'*64,
+                experiment={'id':'bexp','name':'Same config'}, adapter={'key':'fixture'},
+                operation_key='same-config',
+            )
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],0)
 
     def start(self):
         self.create();return self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',executor_callback_origin='http://localhost:3000',operation_key='start',**({'frozen_evaluators':{key:{'id':key,'origin':'custom'} for key in self.supplemental_evaluators}} if getattr(self,'supplemental_evaluators',[]) else {}))
@@ -287,6 +299,24 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
         self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
         self.assertEqual(callback('execution_complete',**data)['status'],'submitted')
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'partial')
+
+    def test_harbor_job_failure_settles_scoring_slots_without_recovery_worker(self):
+        leader,members,callback=self.snapshot_job()
+        finish={'job_id':leader,'cleanup':{'status':'succeeded'},
+                'error':{'code':'HARBOR_JOB_FAILED','message':'Job startup failed'}}
+        outcome=callback('harbor_job_finish',**finish)
+        self.assertEqual(outcome['unfinishedCases'],len(members))
+        self.assertEqual(callback('harbor_job_finish',**finish),outcome)
+
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'failed')
+        self.assertEqual({run['status'] for run in snapshot['benchmark_runs']},{'execution_failed'})
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM work_items WHERE status IN ('queued','running')").fetchone()[0],0)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM result_receipts").fetchone()[0],len(members))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox_events WHERE event_type='benchmark.failure.classification.requested.v1' AND state<>'sent'").fetchone()[0],0)
 
     def test_harbor_job_projects_trial_starts_independently_of_job_progress(self):
         leader,members,callback=self.snapshot_job()
@@ -445,6 +475,10 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(snapshot['experiment']['benchmarkBinding']['expectedCaseCount'],1)
         run=snapshot['benchmark_runs'][0];self.assertEqual(run['status'],'evaluated');self.assertEqual(run['datasetCase']['externalCaseId'],'external');self.assertEqual(run['experimentCase']['results'][0]['score'],80)
         self.assertEqual(json.loads(run['evaluations'][0]['normalizedResultJson']),normalized)
+        artifact = run['artifacts'][0]
+        with self.control.read_transaction() as con:
+            created_at_ms = con.execute('SELECT created_at_ms FROM benchmark_artifacts WHERE artifact_id=?', (artifact['id'],)).fetchone()[0]
+        self.assertEqual(round(datetime.fromisoformat(artifact['createdAt']).timestamp() * 1000), created_at_ms)
         text=json.dumps(view);self.assertNotIn('PRIVATE GOLD',text);self.assertNotIn('bcap_',text);self.assertNotIn('private_release_id',text)
 
     def test_benchmark_publish_execution_slot_keeps_native_projection_empty_and_owner_scope(self):

@@ -219,7 +219,10 @@ class BenchmarkStore:
                 'maxInjections': frozen['maxInjections'], 'catalogVersion': frozen['catalogVersion']}
 
     def _create_tx(self,con,token,ws,scope,body):
-        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id']);private=self._private_dataset(con,head)
+        self.iam._workspace(scope,ws,'execute');head=self._dataset(con,token,ws,body['dataset_id'])
+        if 'expected_dataset_content_hash' in body and body['expected_dataset_content_hash'] != 'sha256:'+head['content_hash']:
+            raise Conflict('Benchmark Dataset version changed')
+        private=self._private_dataset(con,head)
         value=copy.deepcopy(body.get('experiment'));selection=body.get('selection',{'mode':'all'});config=copy.deepcopy(body.get('run_config',{}));adapter=copy.deepcopy(body.get('adapter'))
         if not isinstance(value,dict) or not isinstance(adapter,dict) or adapter.get('key')!=head['adapter_key'] or not isinstance(config,dict):raise ValueError('Verified Benchmark Experiment configuration required')
         cases=private['cases'];chosen=selection.get('caseIds') if selection.get('mode')=='explicit' else [row['id'] for row in cases] if selection.get('mode')=='all' else None
@@ -830,8 +833,12 @@ class BenchmarkStore:
         state='submitted' if completion['status']=='succeeded' else 'execution_failed';row=self._job_bump(con,row,protocol_state=state,completion_hash=digest,completion_ref=ref);now=self.control.clock();status='done' if state=='submitted' else 'failed'
         con.execute('UPDATE work_attempts SET status=?,finished_at_ms=? WHERE workspace_id=? AND attempt_id=?',(status,now,row['workspace_id'],attempt['attempt_id']));con.execute('UPDATE work_items SET status=?,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']));con.execute('UPDATE experiment_result_slots SET status=?,revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND work_item_id=?',(status,now,row['workspace_id'],row['work_item_id']))
         if state=='execution_failed':
-            self._seal_failure_tx(con,row,'execution')
-            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']));self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
+            failure_source=self._seal_failure_tx(con,row,'execution')
+            con.execute("UPDATE experiment_result_slots SET status='failed',revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND case_id=? AND work_item_id IS NULL AND selected_result_id IS NULL",(now,row['workspace_id'],row['case_id']))
+            if group:
+                self._classify_failure_tx(con,row,scope,failure_source)
+            else:
+                self.experiments._settle(con,row['workspace_id'],row['experiment_id'])
         self._outbox(con,row,'benchmark.execution.completed.v1',{'job_id':row['job_id'],'completion_hash':digest,'completion_ref':ref,'needs_evaluation':state=='submitted'})
         return {'accepted':True,'status':state}
 
@@ -1565,7 +1572,15 @@ class BenchmarkStore:
         jobs_by_id={job['job_id']:job for job in jobs}
         trial_reporting={}
         def artifacts(job):
-            return [{'id':a['artifact_id'],'name':a['name'],'kind':a['kind'],'mediaType':a['media_type'],'sha256':'sha256:'+a['content_hash'],'sizeBytes':a['size_bytes']} for a in con.execute('SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',(ws,job['job_id']))]
+            rows = con.execute(
+                'SELECT * FROM benchmark_artifacts WHERE workspace_id=? AND job_id=? ORDER BY created_at_ms,artifact_id',
+                (ws, job['job_id']),
+            )
+            return [{
+                'id': artifact['artifact_id'], 'name': artifact['name'], 'kind': artifact['kind'],
+                'mediaType': artifact['media_type'], 'sha256': 'sha256:' + artifact['content_hash'],
+                'sizeBytes': artifact['size_bytes'], 'createdAt': _iso(artifact['created_at_ms']),
+            } for artifact in rows]
         def runtime(job,completion,diagnostic):
             attempt=con.execute('SELECT * FROM work_attempts WHERE workspace_id=? AND work_item_id=? ORDER BY attempt_no DESC LIMIT 1',(ws,job['work_item_id'])).fetchone();error=completion.get('error');error=error if isinstance(error,dict) else {}
             return {'createdAt':_iso(job['created_at_ms']),'updatedAt':_iso(job['updated_at_ms']),'startedAt':_iso(attempt['started_at_ms']) if attempt else None,'finishedAt':_iso(attempt['finished_at_ms']) if attempt and attempt['finished_at_ms'] is not None else None,'lastProgressAt':diagnostic.get('occurredAt'),'progressJson':_json(diagnostic) if diagnostic and owner else None,'failureCode':error.get('code') or completion.get('failureCode') or diagnostic.get('failureCode'),'failureMessage':(error.get('message') or completion.get('failureMessage') or diagnostic.get('failureMessage')) if owner else None}

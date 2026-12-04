@@ -31,6 +31,8 @@ Use an account with access to the Agent and an existing Trace. If the evaluator 
 5. Choose the no-variable single-group type (**无变量 · 单组**).
 6. Continue to Trace source (**下一步：Trace 来源**).
 
+If the history lookup fails, the wizard shows a notice and keeps Agents available from online clients. If the whole list fails to load, the wizard shows a notice and retries automatically.
+
 ## Step 2: Select an existing Trace
 
 Choose **Select Trace (选择 Trace)**. Narrow the list by search, time, or user tags, then choose one record whose input and output are easy to verify. Continue to expected output (**下一步：预期答案**).

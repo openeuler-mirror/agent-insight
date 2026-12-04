@@ -17,7 +17,8 @@
 import { prisma } from '@/lib/storage/prisma'
 import { ReliabilityError } from '@/lib/reliability/client-registry'
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
-import { benchmarkCoreRpc, benchmarkReadSource, withCoreBenchmarkReadView } from '@/lib/benchmark/core-store'
+import { benchmarkCoreRpc } from '@/lib/benchmark/core-store'
+import { assertBenchmarkReuseDataset, readBenchmarkReuseConfig } from '@/lib/benchmark/reuse'
 import { ensureCoreExperimentReadView, experimentReadSource, requireCoreExperimentContext } from '@/lib/storage-core/experiments'
 import { findAgentDataset } from '@/server/agent_datasets_storage'
 import { readExperimentDatasetCaseBinding } from './dataset-case-binding'
@@ -46,27 +47,26 @@ export async function resolveReuseEnvironment(user: string, sourceExperimentId: 
   if (!source) throw new ReliabilityError('SOURCE_EXPERIMENT_NOT_FOUND', '原实验不存在或无权访问', 404)
   const snapshot = object(source.configSnapshotJson)
   if (source.scope === 'benchmark') {
-    const binding = usesCore
-      ? await withCoreBenchmarkReadView(sourceExperimentId, async () => (await benchmarkReadSource(store).experiment.findFirst(selectionQuery))?.benchmarkBinding)
-      : source.benchmarkBinding
+    if (usesCore) {
+      const frozen = readBenchmarkReuseConfig(snapshot, source.cases)
+      const dataset = await benchmarkCoreRpc<{ agentEvalDatasetId: string; contentHash: string }>('dataset_read', { dataset_id: frozen.datasetId })
+      if (dataset.agentEvalDatasetId !== frozen.agentEvalDatasetId) incomplete()
+      assertBenchmarkReuseDataset(dataset.contentHash, frozen.datasetContentHash)
+      const { platform, agent, model, agentOptions, agentTimeoutSeconds, executionConcurrency, reliability } = frozen.runConfig
+      return { datasetId: frozen.agentEvalDatasetId, clientId: frozen.clientId, platform, agent, model, agentOptions,
+        caseIds: frozen.caseIds, mode: 'generate',
+        timeoutSeconds: Math.max(30, Math.min(3600, agentTimeoutSeconds ?? DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS)),
+        concurrency: executionConcurrency, ...(reliability ? { reliability: true } : {}) }
+    }
+    const binding = source.benchmarkBinding
     if (!binding) incomplete()
-    const config = object(usesCore ? snapshot.runConfig : binding.runConfigJson)
+    const config = object(binding.runConfigJson)
     if (config.submissionSource === 'imported') throw new ReliabilityError('IMPORTED_EXPERIMENT', '历史导入提交实验不支持同配置运行', 409)
-    const benchmarkDatasetId = usesCore ? snapshot.datasetId : binding.datasetId
-    if (typeof benchmarkDatasetId !== 'string' || !benchmarkDatasetId) incomplete()
-    const typedDataset = usesCore ? await benchmarkCoreRpc<{ agentEvalDatasetId: string; cases: Array<{ id: string }> }>(
-      'dataset_load', { dataset_id: benchmarkDatasetId },
-    ) : null
-    const datasetId = usesCore ? typedDataset?.agentEvalDatasetId
-      : (await store.agentEvalDataset.findFirst({ where: { benchmarkDataset: { id: binding.datasetId }, user: { in: benchmarkDatasetOwners(user) } } }))?.id
+    const datasetId = (await store.agentEvalDataset.findFirst({ where: { benchmarkDataset: { id: binding.datasetId }, user: { in: benchmarkDatasetOwners(user) } } }))?.id
     if (!datasetId) incomplete()
     const selection = object(binding.selectionJson)
-    const frozenCaseIds = usesCore ? strings(snapshot.caseIds) : strings(selection.caseIds)
-    const cases = (usesCore ? frozenCaseIds.length > 0 : selection.mode === 'explicit')
-      ? frozenCaseIds
-      : (typedDataset?.cases ?? await store.benchmarkDatasetCase.findMany({
-        where: { datasetId: benchmarkDatasetId }, orderBy: { ordinal: 'asc' }, select: { id: true },
-      })).map((item: { id: string }) => item.id)
+    const cases = selection.mode === 'explicit' ? strings(selection.caseIds)
+      : (await store.benchmarkDatasetCase.findMany({ where: { datasetId: binding.datasetId }, orderBy: { ordinal: 'asc' }, select: { id: true } })).map((item: { id: string }) => item.id)
     // Benchmark 快照的 timeoutSeconds 是整条 Trial 的保护时限。
     const answerBudget = config.harborAgentTimeoutOverrideSeconds
       ?? (binding.adapterKey === 'harbor' ? undefined : config.timeoutSeconds)

@@ -29,6 +29,8 @@ npx tsx scripts/benchmark/install-dataset.ts --source /path/to/pallets__flask-50
 
 在向导选择数据集、在线客户端、Agent 和模型。每题在所选客户端完成一次作答和评分，平台从该 Trial 展示结果。单题重跑会重新调用 Agent。评分依赖下载超时时，可在 Case 详情查看「评分失败」及失败原因，均分只计入成功产出分数的结果。
 
+同一批次的题目共享一个 Harbor Job。若 Job 提前退出，未提交 Trial 的 Case 会结束为「处理失败」，已收到的 Trial 继续评分。使用本机 OpenCode 时，客户端按每道题的沙箱架构选择挂载的可执行文件，并在作答前校验来源和版本。
+
 ## SWE-bench Verified 下载源
 
 官方 Verified Hub 题集和题号完全匹配官方 Verified 清单的本地题集，共用 `executor.yaml` 中的 Verified 镜像规则。已有的完整本地题集在更新平台和客户端后，下次派题时自动识别，无需重新导入。匹配时接受原始题号和带 `swe-bench/` 前缀的题号。[官方 Verified 清单版本](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)

@@ -18,12 +18,11 @@ import {randomUUID} from 'node:crypto'
  */
 
 import { readSavedOptions } from './runtime-options'
-import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from './constants'
 import { customEvaluatorsForReuse } from '@/lib/evaluators/evaluator-skill-service'
 import { prisma } from '@/lib/storage/prisma'
-import { parseStoredEvaluatorExecutionConfig } from '@/lib/evaluators/evaluator-execution-config'
-import { parseStoredEvaluatorRunConfigs } from '@/lib/evaluators/evaluator-run-config'
 import { createBenchmarkExperiment } from '@/lib/benchmark/experiment-service'
+import { readBenchmarkReuseConfig } from '@/lib/benchmark/reuse'
+import { ReliabilityError } from '@/lib/reliability/client-registry'
 import { assertTraceGenerationTarget, loadTraceGenerationRetryRequest } from '@/lib/engine/experiment/trace-generation'
 import { defaultExperimentName, defaultSkillExperimentName } from '@/lib/engine/experiment/experiment-name'
 import { cloneWorkbenchExperimentFromFrozenConfig } from '@/lib/skill-workbench/experiment-service'
@@ -66,12 +65,29 @@ async function cloneCoreExperimentFromFrozenConfig(input:{sourceExperimentId:str
   const source=row.experiment
   if(!source)throw Object.assign(new Error('source experiment not found'),{status:404})
   const snapshot=parseObject(typeof source.configSnapshotJson==='string'?source.configSnapshotJson:null)
+  if (source.scope === 'benchmark') {
+    const frozen = readBenchmarkReuseConfig(snapshot, source.cases)
+    const evaluatorIds = parseStringArray(String(source.evaluatorIdsJson || ''))
+    if (!evaluatorIds.length || evaluatorIds.some(id => !Object.hasOwn(frozen.coreAssets.evaluators, id))
+      || typeof source.evaluatorConfigsJson !== 'string') {
+      throw new ReliabilityError('SOURCE_EVALUATOR_CONFIG_INCOMPLETE', '原实验缺少评估器冻结配置，请使用“复用评测配置”重新确认。', 409)
+    }
+    const created = await createBenchmarkExperiment({
+      user: input.user, name: defaultExperimentName(), agentName: String(source.agentName || frozen.runConfig.agent),
+      datasetId: frozen.datasetId, agentEvalDatasetId: frozen.agentEvalDatasetId,
+      caseSelection: { mode: 'explicit', caseIds: frozen.caseIds },
+      clientId: frozen.clientId, runConfig: frozen.runConfig, evaluatorIds,
+      frozenCustomEvaluators: await customEvaluatorsForReuse(input.user, evaluatorIds, snapshot),
+      reuse: {
+        sourceExperimentId: input.sourceExperimentId, datasetContentHash: frozen.datasetContentHash,
+        evaluatorConfigsJson: source.evaluatorConfigsJson, coreAssets: frozen.coreAssets,
+      },
+    })
+    return { id: created.id, scope: 'benchmark' }
+  }
   const assets=snapshot.coreAssets as {schemaVersion?:unknown;evaluators?:unknown;releases?:unknown}|undefined
   if(!assets||assets.schemaVersion!==1||!assets.evaluators||!assets.releases)throw Object.assign(new Error('Frozen core Experiment assets unavailable'),{status:409})
   if(source.scope==='skill-workbench'&&snapshot.grayscaleTaskId)return cloneWorkbenchExperimentFromFrozenConfig(input.user,String(source.id))
-  if (source.scope === 'benchmark') {
-    return cloneCoreReliabilityExperiment(input.user, source, snapshot)
-  }
   if(source.scope==='skill-workbench'&&(snapshot.traceSource==='generate'||source.preset!=='use-case'))throw Object.assign(new Error('原 Skill 实验缺少冻结的任务配置，请通过复用同配置重新确认'),{status:409})
   const rawCases=Array.isArray(source.cases)?source.cases as Array<Record<string,unknown>>:[]
   const cases=rawCases.filter(item=>!item.deletedAt)
@@ -103,55 +119,4 @@ async function cloneCoreExperimentFromFrozenConfig(input:{sourceExperimentId:str
   if(typeof created?.experiment?.id!=='string')throw Object.assign(new Error('Frozen-config clone receipt unavailable'),{status:503})
   if(source.type==='llm')await autoPairGroups(created.experiment.id)
   return {id:created.experiment.id,scope:typeof source.scope==='string'?source.scope:''}
-}
-
-
-function objectRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-}
-
-/** Recreate a reliability experiment from its saved dataset selection and perturbation choices. */
-async function cloneCoreReliabilityExperiment(
-  user: string,
-  source: Record<string, unknown>,
-  snapshot: Record<string, unknown>,
-) {
-  const config = objectRecord(snapshot.runConfig)
-  const reliability = objectRecord(config.reliability)
-  if (!Array.isArray(reliability.classes)) {
-    throw Object.assign(new Error('Frozen-config clone requires the matching Benchmark domain'), { status: 503 })
-  }
-  const caseIds = Array.isArray(snapshot.caseIds) ? [...new Set(snapshot.caseIds.map(String))] : []
-  if (!caseIds.length || typeof snapshot.datasetId !== 'string' || typeof snapshot.clientId !== 'string') {
-    throw Object.assign(new Error('原可靠性实验缺少可复用的题目或执行客户端'), { status: 409 })
-  }
-  const evaluatorIds = parseStringArray(String(source.evaluatorIdsJson || '[]'))
-  const storedConfigs = typeof source.evaluatorConfigsJson === 'string' ? source.evaluatorConfigsJson : undefined
-  const result = await createBenchmarkExperiment({
-    sourceExperimentId: String(source.id),
-    user,
-    name: defaultExperimentName(),
-    agentName: typeof source.agentName === 'string' ? source.agentName : undefined,
-    datasetId: snapshot.datasetId,
-    agentEvalDatasetId: typeof snapshot.agentEvalDatasetId === 'string' ? snapshot.agentEvalDatasetId : undefined,
-    caseSelection: { mode: 'explicit', caseIds },
-    clientId: snapshot.clientId,
-    evaluatorIds,
-    evaluatorConfigs: parseStoredEvaluatorRunConfigs(storedConfigs, evaluatorIds),
-    evaluatorExecutionConfig: parseStoredEvaluatorExecutionConfig(storedConfigs)?.config,
-    frozenCustomEvaluators: await customEvaluatorsForReuse(user, evaluatorIds, snapshot),
-    runConfig: {
-      platform: String(config.platform || ''),
-      agent: String(config.agent || ''),
-      model: typeof config.model === 'string' ? config.model : undefined,
-      agentTimeoutSeconds: typeof config.harborAgentTimeoutOverrideSeconds === 'number'
-        ? config.harborAgentTimeoutOverrideSeconds : DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS,
-      executionConcurrency: typeof config.executionConcurrency === 'number' ? config.executionConcurrency : undefined,
-      reliability: {
-        classes: reliability.classes,
-        conditions: reliability.conditions ? Object.keys(objectRecord(reliability.conditions)) : undefined,
-      },
-    },
-  })
-  return { id: result.id, scope: 'benchmark' }
 }

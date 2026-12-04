@@ -37,6 +37,7 @@ import { platformBenchmarkConfig } from './project-config'
 import { freezeReliabilityConfig, loadReliabilityCatalog } from './reliability-catalog'
 import { reliabilitySlots, type ReliabilitySlot } from './reliability-slots'
 import { benchmarkEvaluatorId, getBenchmarkAdapter } from './adapter-registry'
+import { assertBenchmarkReuseDataset } from './reuse'
 import { harborExecutionBudget } from './harbor-adapter'
 import { prepareExperimentEvaluatorConfigs } from '@/lib/evaluators/evaluator-execution-config.server'
 import { EvaluatorRunConfigValidationError } from '@/lib/evaluators/evaluator-run-config'
@@ -47,7 +48,12 @@ type BenchmarkCaseSelection =
 
 export type CreateBenchmarkExperimentInput = {
   frozenCustomEvaluators?: CustomSnapshots
-  sourceExperimentId?: string
+  reuse?: {
+    sourceExperimentId: string
+    datasetContentHash: string
+    evaluatorConfigsJson: string
+    coreAssets: { schemaVersion: 1; evaluators: Record<string, unknown>; releases: Record<string, unknown> }
+  }
   user: string
   name: string
   agentName?: string
@@ -163,6 +169,7 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   if (!dataset || dataset.status !== 'ready') {
     throw new BenchmarkProtocolError('BENCHMARK_DATASET_NOT_FOUND', 'Benchmark 数据集不存在或未就绪', 404)
   }
+  if (input.reuse) assertBenchmarkReuseDataset(dataset.contentHash, input.reuse.datasetContentHash)
   if (dataset.adapterKey !== 'harbor') {
     throw new BenchmarkProtocolError('BENCHMARK_EVALUATOR_RETIRED', '此 Benchmark 的原评分服务已下线，请选择当前题集', 410)
   }
@@ -276,7 +283,8 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   const customEvaluatorSnapshots = input.frozenCustomEvaluators ?? await freezeCustomEvaluators(user, evaluatorIds)
   let evaluatorConfigsJson: string
   try {
-    evaluatorConfigsJson = await prepareExperimentEvaluatorConfigs(user, evaluatorIds, input.evaluatorConfigs, input.evaluatorExecutionConfig)
+    evaluatorConfigsJson = input.reuse?.evaluatorConfigsJson ??
+      await prepareExperimentEvaluatorConfigs(user, evaluatorIds, input.evaluatorConfigs, input.evaluatorExecutionConfig)
   } catch (error) {
     if (error instanceof EvaluatorRunConfigValidationError) throw new BenchmarkProtocolError('EVALUATOR_CONFIG_INVALID', error.message, 400)
     throw error
@@ -285,11 +293,19 @@ async function createBenchmarkExperimentInternal(input: CreateBenchmarkExperimen
   if(usesCoreBenchmark()){
     const context=requireCoreExperimentContext();const id='bexp_'+(await import('node:crypto')).createHash('sha256').update(JSON.stringify([context.actor.workspace,context.actor.principal,context.operationKey])).digest('hex').slice(0,32)
     if(input.agentEvalDatasetId&&input.agentEvalDatasetId!==dataset.agentEvalDatasetId)throw new BenchmarkProtocolError('BENCHMARK_DATASET_MISMATCH','公开数据集与Benchmark绑定不一致',409)
-    const frozen=await freezeExperimentAssets(context,{evaluatorIdsJson:JSON.stringify(evaluatorIds.filter(id=>!id.startsWith('benchmark:'))),configSnapshotJson:JSON.stringify({agentEvalDatasetId:dataset.agentEvalDatasetId})})
-    const assets=JSON.parse(String(frozen.configSnapshotJson));assets.coreAssets.evaluators[benchmarkEvaluatorId(dataset.adapterKey)]={origin:'benchmark',adapter:adapter.manifest,implementation_version:'benchmark-adapter/v1'}
+    const assets = input.reuse ? { coreAssets: input.reuse.coreAssets } : JSON.parse(String(
+      (await freezeExperimentAssets(context, {
+        evaluatorIdsJson: JSON.stringify(evaluatorIds.filter(id => !id.startsWith('benchmark:'))),
+        configSnapshotJson: JSON.stringify({ agentEvalDatasetId: dataset.agentEvalDatasetId }),
+      })).configSnapshotJson,
+    ))
+    if (!input.reuse) assets.coreAssets.evaluators[benchmarkEvaluatorId(dataset.adapterKey)] = {
+      origin: 'benchmark', adapter: adapter.manifest, implementation_version: 'benchmark-adapter/v1',
+    }
     return benchmarkCoreRpc<{id:string;status:string;caseCount:number}>('create',{
       dataset_id:dataset.id,selection:input.caseSelection,run_config:{...runConfig,clientId,legacyOwner:context.actor.username},adapter:{...adapter.manifest,key:adapter.manifest.adapterKey,evaluatorId:benchmarkEvaluatorId(dataset.adapterKey)},
-      experiment:{id,user,name,sourceExperimentId:input.sourceExperimentId,type:'single',agentName:canonicalExperimentAgentName(platform,input.agentName?.trim()||agent),evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson,status:'draft',scope:'benchmark',configSnapshotJson:JSON.stringify({...assets,...(agentLabel && agentLabel !== agent ? { agentLabel } : {}),...(dataset.adapterKey === 'harbor' ? { primaryMetric: { key: 'reward', label: 'Reward', aggregation: 'mean' } } : {}),...(imported?{submissionSource:'imported'}:{}),customEvaluatorSnapshots,datasetId:dataset.id,agentEvalDatasetId:input.agentEvalDatasetId||dataset.agentEvalDatasetId,datasetContentHash:dataset.contentHash,adapterKey:dataset.adapterKey,evaluatorKey:adapter.manifest.evaluation.evaluatorKey,clientId,evaluatorIds,traceSource:'generate',caseIds:cases.map(row=>row.id),runConfig})},
+      ...(input.reuse ? { expected_dataset_content_hash: input.reuse.datasetContentHash } : {}),
+      experiment:{id,user,name,type:'single',agentName:canonicalExperimentAgentName(platform,input.agentName?.trim()||agent),evaluatorIdsJson:JSON.stringify(evaluatorIds),evaluatorConfigsJson,status:'draft',scope:'benchmark',...(input.reuse ? {sourceExperimentId:input.reuse.sourceExperimentId} : {}),configSnapshotJson:JSON.stringify({...assets,...(agentLabel && agentLabel !== agent ? { agentLabel } : {}),...(dataset.adapterKey === 'harbor' ? { primaryMetric: { key: 'reward', label: 'Reward', aggregation: 'mean' } } : {}),...(imported?{submissionSource:'imported'}:{}),customEvaluatorSnapshots,datasetId:dataset.id,agentEvalDatasetId:input.agentEvalDatasetId||dataset.agentEvalDatasetId,datasetContentHash:dataset.contentHash,adapterKey:dataset.adapterKey,evaluatorKey:adapter.manifest.evaluation.evaluatorKey,clientId,evaluatorIds,traceSource:'generate',caseIds:cases.map(row=>row.id),runConfig})},
       operation_request:context.body,
     })
   }

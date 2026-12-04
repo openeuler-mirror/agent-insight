@@ -50,6 +50,7 @@ import { createComparisonExperiment, autoPairGroups } from '@/lib/engine/experim
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { datasetCaseContentHash } from '@/lib/engine/experiment/dataset-case-snapshot';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
+import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { createBenchmarkExperiment, type CreateBenchmarkExperimentInput } from '@/lib/benchmark/experiment-service';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
 import { getEvaluatorMeta } from '@/lib/evaluators/registry';
@@ -267,7 +268,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'sourceExperimentId is required' }, { status: 400 });
       }
       if (requestedVersions) throw new EvaluationAssetError('按原条件复测不能覆盖资产版本，请通过复用配置明确切换版本');
-      const source = await prisma.experiment.findFirst({ where: { id: sourceExperimentId, user: username }, select: { configSnapshotJson: true } });
+      const source = context
+        ? (await context.rpc('read', { experiment_id: sourceExperimentId }) as { experiment: { configSnapshotJson?: string } }).experiment
+        : await prisma.experiment.findFirst({ where: { id: sourceExperimentId, user: username }, select: { configSnapshotJson: true } });
       if (source?.configSnapshotJson) {
         let snapshot: Record<string, unknown> = {};
         try { snapshot = JSON.parse(source.configSnapshotJson); } catch { /* Original clone validation handles legacy snapshots. */ }
@@ -278,6 +281,8 @@ export async function POST(req: Request) {
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
         return NextResponse.json(cloned, { status: 201 });
       } catch (error) {
+        if(error instanceof ReliabilityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status});
+        if(error instanceof BenchmarkProtocolError)return benchmarkErrorResponse(error,'benchmark/experiments/same-config');
         if(getCoreExperimentContext()&&error&&typeof error==='object'&&'status'in error)return coreExperimentFailure(error);
         const message = error instanceof Error ? error.message : '复制实验配置失败';
         return NextResponse.json({ error: message }, { status: message === 'source experiment not found' ? 404 : 409 });

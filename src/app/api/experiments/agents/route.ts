@@ -1,6 +1,6 @@
 import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
 import {withCoreExperimentMutationRoute,getCoreExperimentContext,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
-import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
+import {requestCore} from '@/lib/storage-core/server';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *
@@ -42,9 +42,9 @@ export async function GET(req: Request):Promise<Response> {
     const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
 
     const [grouped, faultInjectionTargets, genericTraceAvailability] = await Promise.all([
-      getCoreExperimentContext()?withCoreReadRetry(req, () => {
-        bindCoreReadIdentity(requireCoreExperimentContext().actor);
-        return coreAgentGroups();
+      getCoreExperimentContext()?coreAgentGroups(req).catch(error => {
+        console.warn('[Experiment Agent History]', error);
+        return null;
       }):prisma.execution.groupBy({
       by: ['agentName', 'framework'],
       where: {
@@ -78,7 +78,7 @@ export async function GET(req: Request):Promise<Response> {
       targets: CandidateTarget[];
     };
     const byName = new Map<string, Candidate>();
-    for (const row of grouped) {
+    for (const row of grouped ?? []) {
       const framework = String(row.framework || '').trim();
       const name = canonicalExperimentAgentName(framework, String(row.agentName || ''));
       if (!name) continue;
@@ -184,15 +184,35 @@ export async function GET(req: Request):Promise<Response> {
         })),
       }));
 
-    return NextResponse.json({ agents, traceGenerationDiagnostics: genericTraceAvailability.diagnostics });
+    const traceGenerationDiagnostics = [...genericTraceAvailability.diagnostics];
+    if (grouped === null) {
+      traceGenerationDiagnostics.unshift({
+        code: 'HISTORICAL_TRACE_UNAVAILABLE',
+        message: '历史 Trace 候选暂时无法加载。你可以继续选择在线客户端的 Agent。',
+      });
+    }
+    return NextResponse.json({ agents, traceGenerationDiagnostics });
   } catch (error) {
     console.error('[Experiment Agents Error]', error);
     return NextResponse.json({ error: 'Failed to load agents' }, { status: 500 });
   }
 }
 
-async function coreAgentGroups(){
- const records=await readCoreExperimentTraces(requireCoreExperimentContext(),new URLSearchParams({ownership:'user'}));const groups=new Map<string,{agentName:string;framework:string;_count:{agentName:number}}>();
- for(const row of records){if(!row.agentName)continue;const key=JSON.stringify([row.agentName,row.framework]);const group=groups.get(key)||{agentName:String(row.agentName),framework:String(row.framework||''),_count:{agentName:0}};group._count.agentName++;groups.set(key,group);}
- return [...groups.values()].sort((a,b)=>b._count.agentName-a._count.agentName||a.agentName.localeCompare(b.agentName)||a.framework.localeCompare(b.framework)).slice(0,200);
+async function coreAgentGroups(req: Request) {
+  const { actor, options } = requireCoreExperimentContext();
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(8_000)]);
+  return withCoreReadRetry(new Request(req, { signal }), async () => {
+    bindCoreReadIdentity(actor);
+    const query = new URLSearchParams({ workspace_id: actor.workspace, ownership: 'user', summary: 'agentGroups' });
+    const { data } = await requestCore(`/v1/compat/observe/data?${query}`, {
+      token: actor.token, signal, responseLimit: 1024 * 1024,
+    }, options.fetcher || fetch);
+    const groups = (data.value as { agentGroups?: unknown } | undefined)?.agentGroups;
+    if (!Array.isArray(groups) || groups.length > 200 || !groups.every(group =>
+      group && typeof group.agentName === 'string' && typeof group.framework === 'string' &&
+      Number.isSafeInteger(group.traces) && group.traces > 0)) {
+      throw new Error('Invalid historical Agent summary');
+    }
+    return groups.map(({ agentName, framework, traces }) => ({ agentName, framework, _count: { agentName: traces } }));
+  });
 }
