@@ -17,6 +17,8 @@
 
 SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
 
+升级可见摘要或恢复备份时，先停用访问两库的旧版 API。恢复时使用同一时间点的事务库和 ClickHouse 备份，再执行 `npm run observation:migrate`。同步版本缺失或不一致时，查询会沿用回执校验路径，迁移命令会重建可见摘要索引。
+
 ## 源码安装
 
 准备 Node.js 22.13 或以上、npm、Bash 和一个可连接的 ClickHouse。构建完整的客户端安装包还需要 Python 3.11 或以上及 pip。已有安装产物时，可在 `.env` 中指定 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY`。

@@ -4,6 +4,7 @@ import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytica
 import type { SummaryBasis } from '../application/trace-revision';
 import type { createTraceSummaryProjection } from './clickhouse-trace-summaries';
 import { readSummaryInputs } from './trace-summary-versions';
+import { markTraceVisibilityDirty } from './trace-visibility-projection';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
@@ -81,6 +82,7 @@ export function createObservationDeletionRecords(runner: TransactionRunner<Works
       await session.executeMany(deleteAnnotations, positions);
       if (!item.spanIds) await session.execute(deleteTags, key);
     }
+    if (entries.length) await markTraceVisibilityDirty(session, context, traceIds);
   });
   const claimPurge = operations.transaction('claim-purge', async (session, context, token: string) => {
     const [row] = (await session.execute(claim, { projectId: context.projectId, token })).rows;

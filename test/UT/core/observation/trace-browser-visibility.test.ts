@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
+import type { ClickHouseHttp } from '../../../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
+import type { Statement, TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
+import type { TraceVisibilityReader } from '../../../../packages/core/observation/application/trace-visibility';
+import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
+
+const context: WorkspaceContext = { projectId: 'project', workspaceId: 'workspace', principalId: 'member', requestId: 'request' };
+const checkpoint = { epoch: '4', generation: 'generation' };
+const traceId = '00000000000000000000000000000001';
+const fact = {
+  trace_key: traceId, execution_key: traceId, timestamp_ms: 100, page_value: 100,
+  summary_revision: 'projected-revision', visibility_observed_ip: '192.0.2.1',
+};
+
+function fixture(visibility: TraceVisibilityReader, owner: string | undefined, projection: 'rows'|'empty'|'unavailable' = 'rows') {
+  const statements: string[] = [];
+  const queries: Array<{ projected: boolean; sql: string; params: Record<string, string>; tables: readonly string[] }> = [];
+  const runner: TransactionRunner<WorkspaceContext> = {
+    async read(_context, work) {
+      return work({
+        async query<P,R>(statement: Statement<'read',P,R>): Promise<readonly R[]> {
+          statements.push(statement.name);
+          return (statement.name === 'observation.browser.published'
+            ? [{ trace_id: traceId, receipt_id: 'receipt', observed_ip: '192.0.2.2' }]
+            : []) as unknown as R[];
+        },
+      });
+    },
+    async transaction() { throw new Error('Unexpected write'); },
+  };
+  const clickhouse: ClickHouseHttp = {
+    async execute(sql, params, _rows, external) {
+      const projected = sql.includes('observation_trace_visibility');
+      queries.push({ projected, sql, params: params ?? {}, tables: Object.keys(external ?? {}) });
+      if (projected && projection === 'unavailable') throw new Error('Projection unavailable');
+      if (projected && projection === 'empty') return '';
+      if (sql.includes('count() AS total')) return JSON.stringify({ total: 1, failed: 0, avg_ms: 1, tools: 0, tool_errors: 0 });
+      if (sql.includes('count() AS count')) return JSON.stringify({ value: 'owner', count: 1 });
+      return JSON.stringify(fact);
+    },
+  };
+  return { index: createClickHouseTraceBrowserIndex(runner, clickhouse, () => owner, visibility), statements, queries };
+}
+
+const stable: TraceVisibilityReader = { async current() { return checkpoint; }, async isCurrent() { return true; } };
+
+test('verified owner visibility serves list and aggregates from the projected revision, retaining overlays and tags', async () => {
+  const data = fixture(stable, 'bound-account');
+  const filter = { limit: 2, query: 'needle', tagIds: ['label'] };
+  const page = await data.index.page(context, filter);
+  assert.equal(page.items[0].traceRevision, 'projected-revision');
+  assert.equal(page.items[0].observedIp, '192.0.2.1');
+  assert.equal((await data.index.statistics(context, filter)).total, 1);
+  assert.deepEqual(await data.index.facetValues(context, filter, 'agentName'), [{ value: 'owner', count: 1 }]);
+  assert.equal(data.queries.length, 3);
+  for (const query of data.queries) {
+    assert.equal(query.projected, true);
+    assert.deepEqual(query.tables, ['overlays', 'qualified_tags', 'ras_faults']);
+    assert.equal(query.params.visibility_owner, 'bound-account');
+    assert.equal(query.params.visibility_generation, checkpoint.generation);
+  }
+  assert.deepEqual([...new Set(data.statements)], ['observation.browser.overlays','observation.browser.tags']);
+});
+
+test('project viewers select the merged revision without supplying an owner', async () => {
+  const data = fixture(stable, undefined);
+  await data.index.page(context, { limit: 2, query: 'needle' });
+  assert.equal(data.queries[0].projected, true);
+  assert.match(data.queries[0].sql, /project_revision/);
+  assert.equal(data.queries[0].params.visibility_owner, undefined);
+});
+
+test('visibility changes while reading, or projection errors, fall back to the exact transactional scope', async () => {
+  for (const [visibility, projection] of [
+    [{ ...stable, async isCurrent() { return false; } }, 'rows'],
+    [stable, 'unavailable'],
+  ] as const) {
+    const data = fixture(visibility, 'member', projection);
+    const page = await data.index.page(context, { limit: 2, query: 'needle' });
+    assert.deepEqual(data.queries.map(query => query.projected), [true, false]);
+    assert.ok(data.statements.includes('observation.browser.published'));
+    assert.equal(page.items[0].observedIp, '192.0.2.2');
+    assert.notEqual(page.items[0].traceRevision, 'projected-revision');
+  }
+});
+
+test('a missing visibility checkpoint uses the exact scope directly', async () => {
+  const data = fixture({ ...stable, async current() { return undefined; } }, 'member');
+  const summary = await data.index.statistics(context, { limit: 2 });
+  assert.equal(summary.total, 1);
+  assert.deepEqual(data.queries.map(query => query.projected), [false]);
+  assert.ok(data.statements.includes('observation.browser.published'));
+});
+
+
+test('an empty projection result is only returned when the checkpoint still matches', async () => {
+  for (const valid of [true, false]) {
+    const data = fixture({ ...stable, async isCurrent() { return valid; } }, 'member', 'empty');
+    const page = await data.index.page(context, { limit: 2, query: 'needle' });
+    assert.equal(page.items.length, valid ? 0 : 1);
+    assert.deepEqual(data.queries.map(query => query.projected), valid ? [true] : [true, false]);
+    assert.equal(data.statements.includes('observation.browser.published'), !valid);
+  }
+});

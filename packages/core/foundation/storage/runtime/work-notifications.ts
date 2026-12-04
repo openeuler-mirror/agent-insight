@@ -2,7 +2,7 @@ import { defineStatement } from './statements';
 import type { WriteSession } from '../interfaces/transactional/session';
 
 const channel = 'agent_insight_work';
-const queues = ['trace-index', 'ordinary-experiment', 'device-execution', 'skill-optimization'] as const;
+const queues = ['trace-index', 'trace-visibility', 'ordinary-experiment', 'device-execution', 'skill-optimization'] as const;
 export type WorkQueue = typeof queues[number];
 export const workChannel = channel;
 export const workNotification = defineStatement<'write', WorkQueue, never>(

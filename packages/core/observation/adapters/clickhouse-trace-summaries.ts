@@ -80,7 +80,8 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
   };
 }
 
-export const storedExecutionFactsSql = `WITH facts AS (
+export function storedExecutionFacts(visibleRevisions?: string) {
+  return `WITH facts AS (
   SELECT s.* REPLACE (
     coalesce(overlay.query_text,s.input_text) AS input_text,
     coalesce(overlay.final_result,s.output_text) AS output_text,
@@ -88,11 +89,16 @@ export const storedExecutionFactsSql = `WITH facts AS (
     multiIf(overlay.score >= 0.8,'passed',overlay.score < 0.8,'failed',overlay.state IN ('queued','running'),'evaluating','unscored') AS score_status,
     overlay.score AS answer_score, if(overlay.score IS NULL,NULL,overlay.score>=0.8) AS answer_correct,
     if(ras.task_id != '', 'abnormal', s.anomaly) AS anomaly
-  )
+  )${visibleRevisions ? ', visibility.observed_ip AS visibility_observed_ip' : ''}
   FROM (
     SELECT * FROM observation_trace_summaries FINAL WHERE project_id={project:String}
-      AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
+      ${visibleRevisions ? '' : 'AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)'}
   ) AS s
+  ${visibleRevisions ? `ALL INNER JOIN (${visibleRevisions}) AS visibility
+    ON s.trace_key=visibility.trace_id AND toString(s.summary_revision)=visibility.revision` : ''}
   LEFT ANY JOIN overlays AS overlay ON s.execution_key=overlay.execution_id
   LEFT ANY JOIN ras_faults AS ras ON s.task_key=ras.task_id
 )`;
+}
+
+export const storedExecutionFactsSql = storedExecutionFacts();

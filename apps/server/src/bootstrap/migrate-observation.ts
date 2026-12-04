@@ -4,6 +4,7 @@ import { createLogger } from '../../../../packages/core/foundation/common/loggin
 import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
 import { createPlatformStorage, migratePlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
 import { createTraceSummaryProjection } from '../../../../packages/core/observation/adapters/clickhouse-trace-summaries';
+import { createTraceVisibilityProjection } from '../../../../packages/core/observation/adapters/trace-visibility-projection';
 import { databaseConfig, loggingConfig, storageAdapters } from './config';
 
 async function migrate() {
@@ -26,10 +27,10 @@ async function migrate() {
       ...configuration, artifactDirectory: process.env.OBS_ARTIFACT_DIRECTORY ?? process.cwd(), adapters: storageAdapters(),
     });
     try {
-      const summaries = createTraceSummaryProjection(storage.transactional.runner, storage.analytical.client);
-      await summaries.backfill({
-        projectId: DEFAULT_PROJECT_ID, workspaceId: DEFAULT_PROJECT_ID, principalId: 'storage-migration', requestId,
-      });
+      const { transactional: { runner }, analytical: { client } } = storage;
+      const context = { projectId: DEFAULT_PROJECT_ID, workspaceId: DEFAULT_PROJECT_ID, principalId: 'storage-migration', requestId };
+      await createTraceSummaryProjection(runner, client).backfill(context);
+      await createTraceVisibilityProjection(runner, client).backfill(context);
     } finally {
       await storage.close();
     }

@@ -203,6 +203,7 @@ import { createRasEventRecords } from '../../../../packages/core/observation/ada
 import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
+import { createTraceVisibilityProjection } from '../../../../packages/core/observation/adapters/trace-visibility-projection';
 import { createTraceSummaryProjection } from '../../../../packages/core/observation/adapters/clickhouse-trace-summaries';
 import { createIndexedObservationBrowser } from '../../../../packages/core/observation/application/indexed-browser';
 import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
@@ -317,6 +318,7 @@ const authorizeCapture = async (...[req, requestedProject, requestId]: Parameter
 const projectAdmin = (principalId: string) => principalId === 'observation-api' || !!accountService?.hasAdminRole(principalId);
 const traceReadPrincipal = (context: WorkspaceContext) => projectAdmin(context.principalId) ? undefined : context.principalId;
 const traceSummaries = createTraceSummaryProjection(runner, projector);
+const traceVisibility = createTraceVisibilityProjection(runner, projector);
 const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
   artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare);
 const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
@@ -1035,7 +1037,7 @@ const persistFinalResult = corrections.transaction('save-final-result', async (d
   return executionAnnotations.patchIn(db, context, executionId, { finalResult: output, rejudgeJobId: job.id });
 });
 const indexedBrowser = createIndexedObservationBrowser({
-  browserIndex: createClickHouseTraceBrowserIndex(runner, projector, traceReadPrincipal),
+  browserIndex: createClickHouseTraceBrowserIndex(runner, projector, traceReadPrincipal, traceVisibility),
   observation: service, traceTags: traceTagRecords, readBindings: traceTagRecords.listIndexedBindings, ras: rasRecords,
   annotations: executionAnnotations,
   readCorrections: evaluationJobs.readCorrectionOutcomes,
@@ -1253,15 +1255,17 @@ function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => P
 }
 
 const traceWorker = wakeableWorker('observation-worker', service.workOnce);
+const traceVisibilityWorker = wakeableWorker('trace-visibility-worker', traceVisibility.workOnce);
 const experimentWorker = wakeableWorker('evaluation-worker', experiments.workOnce);
 const diagnosisOptimizationWorker = wakeableWorker('skill-optimization-worker',
   createEvaluationTaskWorker(diagnosisCopilot.workerRecords, reporter, leaseMs, diagnosisCopilot.handlers));
-const wakeWorkers = () => { traceWorker.wake(); experimentWorker.wake(); diagnosisOptimizationWorker.wake(); };
+const wakeWorkers = () => { traceWorker.wake(); traceVisibilityWorker.wake(); experimentWorker.wake(); diagnosisOptimizationWorker.wake(); };
 const workFallback = setInterval(wakeWorkers, workFallbackMs).unref();
 const workListener = storage.transactional.listenForWork({
   wake(queue) {
     switch (queue) {
       case 'trace-index': traceWorker.wake(); break;
+      case 'trace-visibility': traceVisibilityWorker.wake(); break;
       case 'ordinary-experiment': experimentWorker.wake(); break;
       case 'device-execution': deviceSocket.wake(); break;
       case 'skill-optimization': diagnosisOptimizationWorker.wake(); break;
@@ -1296,7 +1300,7 @@ function shutdown() {
   shutdownSignal.abort();
   clearInterval(workFallback);
   const stopping = Promise.all([workers, deviceSocket.close(), workListener.close(), traceWorker.close(), experimentWorker.close(),
-    diagnosisOptimizationWorker.close()]);
+    diagnosisOptimizationWorker.close(), traceVisibilityWorker.close()]);
   server.close(() => { void stopping.finally(() => storage.close()); });
 }
 process.once('SIGTERM', shutdown);

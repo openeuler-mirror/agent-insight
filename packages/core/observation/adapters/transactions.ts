@@ -12,6 +12,7 @@ import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog } from '
 import type { TraceEvidence } from '../interfaces/trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
 import { readSummaryInputs } from './trace-summary-versions';
+import { markTraceVisibilityDirty } from './trace-visibility-projection';
 
 type QueryInput<K extends keyof Catalog> = Catalog[K]['input'] & { projectId: string };
 type TraceReadScope = { readonly principalId?: string };
@@ -85,6 +86,11 @@ const finish = statement<'write', QueryInput<'observation.finish'>, never>(
     input.errorId ?? null,input.retryMs ?? 0,
   ],
 );
+const batchTraces = statement<'read', QueryInput<'observation.finish'>, { trace_id: string }>(
+  'read', 'observation.trace-visibility.batch-traces',
+  'SELECT trace_id FROM observation_trace_batches WHERE project_id=$1 AND receipt_id=$2 ORDER BY trace_id',
+  input => [input.projectId, input.id],
+);
 type SnapshotScope = { projectId: string; principalId: string; key: string };
 const findSnapshot = statement<'read', SnapshotScope, { evidence: string }>(
   'read', 'observation.find-snapshot', `SELECT evidence FROM observation_trace_snapshots
@@ -140,7 +146,12 @@ const handlers = {
       const current = await readSummaryInputs(session, { ...scope, pendingReceipt: input.id });
       if (current.signature !== input.summaryBasis.signature) retryMs = 0;
     }
-    return (await session.execute(finish, { ...input, projectId: context.projectId, retryMs })).affectedRows === 1;
+    const finished = (await session.execute(finish, { ...input, projectId: context.projectId, retryMs })).affectedRows === 1;
+    if (finished && retryMs === undefined && !input.errorId) {
+      const traces = await session.query(batchTraces, { ...input, projectId: context.projectId });
+      await markTraceVisibilityDirty(session, context, traces.map(row => row.trace_id));
+    }
+    return finished;
   } },
   'observation.snapshot-save': {
     guards: [{ resource: 'observation_trace_snapshots', keyFields: ['project_id', 'principal_id', 'operation_key'], strategy: 'unique-key' }],
