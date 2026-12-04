@@ -1,0 +1,60 @@
+# 部署 Agent Insight
+
+平台支持源码安装和镜像安装。两种方式共用仓库根目录的 `.env.example`。启动脚本读取部署目录下的 `.env`，首次启动时从模板生成配置和随机管理员初始密码。部署目录默认取命令执行目录，也可以作为脚本的第一个参数传入。
+
+**事务库默认是 SQLite。分析库必须有 ClickHouse。** SQLite 文件随平台运行，放在持久数据目录。ClickHouse 可以使用已有服务，也可以在镜像安装时由 Compose 启动。
+
+## 选择数据库
+
+| 用途 | 配置 | 默认行为 |
+| --- | --- | --- |
+| SQLite | `SQLITE_PATH` | 留空时在部署数据目录创建 `platform.sqlite3` |
+| PostgreSQL | `POSTGRESQL_URL` | 填现有目标库的连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| openGauss | `OPENGAUSS_URL` | 填兼容 PostgreSQL 协议的目标库连接串，例如 `postgresql://platform@example.invalid:5432/agent_insight` |
+| ClickHouse | `CLICKHOUSE_URL`，以及 `CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、`CLICKHOUSE_PASSWORD` | 源码启动时空地址使用 `http://127.0.0.1:8123`。镜像启动脚本在地址为空时使用配套 ClickHouse 容器 |
+
+使用外置事务库时，先创建目标库并给平台账号授予执行建表和升级所需的权限。PostgreSQL 和 openGauss 的连接串只能选一个。连接错误会终止初始化。已有部署还可使用 `OBS_DATABASE_URL` 和原有 `OBS_CLICKHOUSE_*` 配置。
+
+SQLite 默认用于单机部署。新库文件和旧 `master` 的 `witty_insight.db` 使用不同的 schema，旧数据需要单独导入。切换事务库的连接配置也需要单独迁移数据。ClickHouse 继续保存 Trace、Span 和分析数据。
+
+## 源码安装
+
+准备 Node.js 22.13 或以上、npm、Bash 和一个可连接的 ClickHouse。构建完整的客户端安装包还需要 Python 3.11 或以上及 pip。已有安装产物时，可在 `.env` 中指定 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY`。
+
+在仓库根目录执行启动脚本。
+
+```sh
+bash scripts/start-source.sh
+```
+
+脚本首次运行会生成 `.env`。需要提前配置外置库时，可先运行 `bash scripts/prepare-deployment-env.sh .env source` 生成含初始密码和 `OBS_TOKEN` 的配置，填写连接参数后再启动。默认账号名是 `admin`，初始密码见 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。如果本机已经有 ClickHouse，默认来源是 `http://127.0.0.1:8123`，其他地址填入 `CLICKHOUSE_URL`。自行部署时，按官方指南安装 ClickHouse 并配置认证。[ClickHouse 官方部署指南](https://clickhouse.com/docs/install)
+
+脚本分别安装平台和 Web 的 npm 依赖，生成客户端安装产物并构建 Web，然后执行数据库迁移。API 的 `/ready` 通过后启动 Web。默认入口是 `http://127.0.0.1:4311`。文件产物放在 `data/artifacts/`，日志从 `logs/` 查看。可以通过 `PLATFORM_DATA_DIRECTORY`、`PLATFORM_LOG_DIRECTORY` 指定路径。远程访问时配置 HTTPS 入口，并把 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的源。
+
+## 镜像安装
+
+安装机需要 Docker Engine 和 Docker Compose v2。使用对应架构的同版本 Web 镜像和 API 镜像。在仓库根目录构建两张本地镜像并启动。
+
+```sh
+docker build -f deploy/images/Dockerfile --target api -t agent-insight-api:local .
+docker build -f deploy/images/Dockerfile --target web -t agent-insight-web:local .
+bash scripts/start-image.sh
+```
+
+已有发布镜像时，通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像。离线安装可先使用 `docker load` 加载平台和 ClickHouse 镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
+
+镜像启动脚本在未配置外置 ClickHouse 时启用配套 ClickHouse 容器，从镜像仓库拉取缺少的镜像。首次生成的 `.env` 已包含配套 ClickHouse 的账号和随机密码。沿用已有 `.env` 时，填写 `CLICKHOUSE_USER` 和 `CLICKHOUSE_PASSWORD` 以启用配套容器，或填写 `CLICKHOUSE_URL` 及对应认证参数以连接已有服务。外置数据库地址要能从容器内访问。Compose 在数据库可用后运行一次迁移容器，迁移成功后启动 API 和 Web。SQLite 与文件产物使用 `platform-data` 卷，配套 ClickHouse 使用自己的 `clickhouse-data` 卷。SQLite 的自定义路径应位于 API 容器挂载的数据目录内。在仓库根目录部署后，可以用下面的命令查看 API 和 Web 日志。
+
+```sh
+AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --env-file .env -f deploy/compose/platform.yaml logs api web
+```
+
+默认发布口仅绑定宿主机的回环地址。远程访问时配置 HTTPS 入口，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为实际公开地址，并让入口代理转发 HTTP 和设备 WebSocket。客户端从公开的平台地址生成安装命令。
+
+## 安装采集器
+
+登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。需要接受实验任务的设备另行配置设备执行能力。平台配置与客户端配置分别保存在各自设备上。
+
+## 数据库依赖怎么交付
+
+单机镜像安装可以随 Compose 提供必要的数据库服务，一键启动后各自使用持久卷。已有数据库的部署由用户填写连接信息，安装脚本负责验证和迁移。源码安装提供 ClickHouse 安装和连接指导，平台脚本检查数据库是否可用。Langfuse 也提供配套数据库的 Compose 环境，并支持连接用户自有的 ClickHouse。[Langfuse Compose](https://langfuse.com/self-hosting/deployment/docker-compose) · [使用自有 ClickHouse](https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse)

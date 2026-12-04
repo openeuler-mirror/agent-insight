@@ -4,17 +4,25 @@ import { createClickHouseHttp, createClickHouseReadiness } from '../adapters/ana
 import { migrateClickHouse, requireClickHouseSchema } from '../adapters/analytical/clickhouse/maintenance';
 import { createFilesystemArtifactStore } from '../adapters/artifacts/filesystem';
 import { createMemoryCache } from '../adapters/cache/memory';
+import { openGaussStatement } from '../adapters/transactional/opengauss/statements';
+import { openGaussMigrationSql } from '../adapters/transactional/opengauss/migration-sql';
 import { migratePostgres } from '../adapters/transactional/postgresql/maintenance';
 import { createPostgresReadiness } from '../adapters/transactional/postgresql/readiness';
 import { createPostgresWireRunner } from '../adapters/transactional/postgresql/session';
 import { listenForPostgresWork } from '../adapters/transactional/postgresql/work-notifications';
+import { createSqliteRunner } from '../adapters/transactional/sqlite/session';
+import { migrateSqlite } from '../adapters/transactional/sqlite/maintenance';
+import { createLocalWorkNotifications, type WorkListener } from './work-notifications';
 import { createStorageRuntime } from './index';
 import { readSchemaPlan, type SchemaMigration } from '../schema/schema-plan';
 
 const schemaDirectory = resolve(__dirname, '../schema');
 
-interface DatabaseConfig {
-  readonly databaseUrl: string;
+type TransactionalDatabase =
+  | { readonly adapter: 'sqlite'; readonly filename: string }
+  | { readonly adapter: 'postgresql' | 'opengauss'; readonly connectionString: string };
+
+type DatabaseConfig = ({ readonly transactional: TransactionalDatabase } | { readonly databaseUrl: string }) & {
   readonly clickhouseUrl: string;
   readonly clickhouseDatabase: string;
   readonly clickhouseCredentials?: { user: string; password: string };
@@ -27,27 +35,47 @@ interface AdapterNames {
   readonly cache?: string;
 }
 
-function plans() {
+function transactionDatabase(config: DatabaseConfig, requested?: string): TransactionalDatabase {
+  const database = 'transactional' in config ? config.transactional
+    : { adapter: 'postgresql' as const, connectionString: config.databaseUrl };
+  if (requested && requested !== database.adapter) throw new Error('Transaction database configuration conflict');
+  return database;
+}
+
+function plans(adapter: TransactionalDatabase['adapter']) {
+  const dialect = adapter === 'sqlite' ? 'sqlite' : 'opengauss';
   return {
-    transactional: readSchemaPlan(resolve(schemaDirectory, 'transactional/opengauss/upgrades')),
+    transactional: readSchemaPlan(resolve(schemaDirectory, 'transactional', dialect, 'upgrades')),
     analytical: readSchemaPlan(resolve(schemaDirectory, 'analytical/clickhouse/upgrades')),
+  };
+}
+
+type TransactionConfig = { database: TransactionalDatabase; schema: readonly SchemaMigration[] };
+
+function postgres({ database, schema }: TransactionConfig) {
+  if (database.adapter === 'sqlite') throw new Error('Expected an external transaction database');
+  const { connectionString } = database;
+  const runner = createPostgresWireRunner<WorkspaceContext>(connectionString, schema,
+    database.adapter === 'opengauss' ? openGaussStatement : undefined);
+  const readiness = createPostgresReadiness(connectionString, schema);
+  return {
+    store: {
+      runner, check: readiness.check,
+      listenForWork: (listener: WorkListener) => listenForPostgresWork(connectionString, listener),
+    },
+    close: async () => { await Promise.all([runner.close(), readiness.close()]); },
   };
 }
 
 const providers = {
   transactional: {
-    postgresql({ connectionString, schema }: { connectionString: string; schema: readonly SchemaMigration[] }) {
-      const runner = createPostgresWireRunner<WorkspaceContext>(connectionString, schema);
-      const readiness = createPostgresReadiness(connectionString, schema);
-      return {
-        store: {
-          runner, check: readiness.check,
-          listenForWork(listener: Parameters<typeof listenForPostgresWork>[1]) {
-            return listenForPostgresWork(connectionString, listener);
-          },
-        },
-        close: async () => { await Promise.all([runner.close(), readiness.close()]); },
-      };
+    postgresql: postgres,
+    opengauss: postgres,
+    sqlite({ database, schema }: TransactionConfig) {
+      if (database.adapter !== 'sqlite') throw new Error('Expected a SQLite database path');
+      const notifications = createLocalWorkNotifications();
+      const runner = createSqliteRunner<WorkspaceContext>(database.filename, schema, notifications.publish);
+      return { store: { runner, check: runner.check, listenForWork: notifications.listen }, close: runner.close };
     },
   },
   analytical: {
@@ -84,10 +112,10 @@ export function createPlatformStorage(config: DatabaseConfig & {
   artifactDirectory: string;
   adapters?: AdapterNames;
 }) {
-  const schema = plans();
+  const database = transactionDatabase(config, config.adapters?.transactional);
+  const schema = plans(database.adapter);
   return createStorageRuntime<RuntimeStores, RuntimeConfigs>(providers, {
-    transactional: { adapter: config.adapters?.transactional ?? 'postgresql',
-      config: { connectionString: config.databaseUrl, schema: schema.transactional } },
+    transactional: { adapter: database.adapter, config: { database, schema: schema.transactional } },
     analytical: { adapter: config.adapters?.analytical ?? 'clickhouse', config: {
       origin: config.clickhouseUrl, database: config.clickhouseDatabase, credentials: config.clickhouseCredentials, schema: schema.analytical,
     } },
@@ -97,10 +125,19 @@ export function createPlatformStorage(config: DatabaseConfig & {
 }
 
 export async function migratePlatformStorage(config: DatabaseConfig, adapters: Pick<AdapterNames, 'transactional' | 'analytical'> = {}) {
-  if ((adapters.transactional && adapters.transactional !== 'postgresql') ||
-      (adapters.analytical && adapters.analytical !== 'clickhouse')) throw new Error('No registered migration provider for the selected database');
-  const schema = plans();
-  await migratePostgres(config.databaseUrl, schema.transactional, () => migrateClickHouse({
+  const database = transactionDatabase(config, adapters.transactional);
+  if (adapters.analytical && adapters.analytical !== 'clickhouse') {
+    throw new Error('No registered migration provider for the selected analytics database');
+  }
+  const schema = plans(database.adapter);
+  const migrateAnalytics = () => migrateClickHouse({
     origin: config.clickhouseUrl, database: config.clickhouseDatabase, credentials: config.clickhouseCredentials, schema: schema.analytical,
-  }));
+  });
+  if (database.adapter === 'sqlite') {
+    await migrateSqlite(database.filename, schema.transactional);
+    await migrateAnalytics();
+  } else {
+    await migratePostgres(database.connectionString, schema.transactional, migrateAnalytics,
+      database.adapter === 'opengauss' ? openGaussMigrationSql : undefined);
+  }
 }

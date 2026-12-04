@@ -248,7 +248,7 @@ agent-insight/
 │           │   │   ├── transactional/
 │           │   │   │   ├── postgresql/       # 当前装配的 PostgreSQL 协议实现
 │           │   │   │   ├── opengauss/        # 独立适配器预留位置
-│           │   │   │   └── sqlite/           # 独立适配器预留位置
+│           │   │   │   └── sqlite/           # 单机本地事务库
 │           │   │   ├── analytical/clickhouse/
 │           │   │   ├── artifacts/filesystem/
 │           │   │   └── cache/memory/
@@ -257,7 +257,7 @@ agent-insight/
 │           │   │   ├── transactional/
 │           │   │   │   ├── opengauss/upgrades/  # 当前 PostgreSQL 协议适配器使用的 SQL
 │           │   │   │   ├── postgresql/upgrades/ # 预留位置
-│           │   │   │   └── sqlite/upgrades/     # 预留位置
+│           │   │   │   └── sqlite/upgrades/     # SQLite 基线与后续迁移
 │           │   │   └── analytical/clickhouse/upgrades/
 │           │   └── migration_tools/        # 跨库或旧模型的数据导出、转换、回填和校验
 │           └── common/                         # 各业务模块共同使用的能力
@@ -733,6 +733,8 @@ dev 基线的 PostgreSQL 事务入口使用 `schema_meta` 上同一行的排他�
 | T3 初建重放 / T4 认领与最后一个名额 | 同键同内容返回原回执，异内容冲突。两个领取者或两个实验竞争最后一个名额，仅一个有效占用。 |
 | T5 采集 | 并发入队遵守队首和容量，重复批次返回原回执；删除和迟到 Span 交错后不复活 Trace，indexed 可与 CH 事实核对。 |
 | T6 生命周期与权限 / T7 迁移与回滚 | 取消或撤权后旧代次和旧权限均不能生效。迁移与业务写双向互斥，多表中途失败后版本、额度、回执全部回滚。 |
+
+本地部署默认选择 SQLite。选择外置事务库由 `POSTGRESQL_URL` 或 `OPENGAUSS_URL` 决定，已配置连接失败时停止初始化。SQLite 使用独立的 schema 迁移和单写事务，将任务唤醒记录在当前事务中，提交成功后发送进程内通知。启动补查和低频扫描负责补投。数据文件归单机持久目录，跨主机部署使用共享外置事务库。旧库导入独立于启动迁移。
 
 ### 5.3 多架构镜像和部署文件放在哪里
 

@@ -13,7 +13,7 @@ async function migrate() {
   try {
     configuration = databaseConfig();
   } catch (error) {
-    const safeMessage = error instanceof Error && /^(Invalid OBS_[A-Z_]+|OBS_[A-Z_]+ is required)$/.test(error.message)
+    const safeMessage = error instanceof Error && /^(Invalid [A-Z_]+|[A-Z_]+ is required|POSTGRESQL_URL and OPENGAUSS_URL conflict|Transaction database configuration conflict|External transaction database URL is required)$/.test(error.message)
       ? error.message : 'Storage migration configuration is invalid.';
     reporter.capture(new ApplicationError({ code: 'STORAGE_MIGRATION_CONFIG_INVALID', category: 'invalid-input', retryable: false, safeMessage }),
       { requestId, module: 'storage-migration', instanceId: process.env.OBS_INSTANCE_ID });

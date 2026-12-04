@@ -1,5 +1,7 @@
 # Develop and review modules in the frontend/backend refactor
 
+See the [platform deployment guide](../../../zh/how-to/platform/deploy.md) for source and image startup, the default SQLite database, external transactional databases, and the required ClickHouse service.
+
 The [Chinese guide](../../../zh/how-to/platform/refactor-module-boundaries.md) specifies the repository rules for code under apps, packages/core and extensions.
 
 | Change | Owner and review criterion |

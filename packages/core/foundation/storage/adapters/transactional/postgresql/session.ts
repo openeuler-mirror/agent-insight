@@ -13,7 +13,7 @@ export { defineStatement } from '../../../runtime/statements';
 
 type Kind = 'read' | 'lock' | 'write';
 
-function createSession(client: PoolClient, signal?: AbortSignal) {
+function createSession(client: PoolClient, rewrite: (sql: string) => string, signal?: AbortSignal) {
   let active = true;
   async function exec<P, R>(statement: Statement<Kind, P, R>, input: P, kind: Kind, suffix = '') {
     const binding = readSqlBinding(statement);
@@ -21,7 +21,7 @@ function createSession(client: PoolClient, signal?: AbortSignal) {
     if (signal?.aborted) throw normalizeStorageTransactionFailure(signal.reason, 'work', true);
     const params = binding.params(input);
     try {
-      const result = await client.query<QueryResultRow>(binding.sql + suffix, params);
+      const result = await client.query<QueryResultRow>(rewrite(binding.sql) + suffix, params);
       return { rows: result.rows as R[], affectedRows: result.rowCount ?? 0 };
     } catch (error) {
       throw normalizeStorageTransactionFailure(error, 'work', signal?.aborted);
@@ -53,7 +53,7 @@ function createSession(client: PoolClient, signal?: AbortSignal) {
 }
 
 export function createPostgresWireRunner<C extends RequestContext>(
-  connectionString: string, schema?: readonly SchemaMigration[],
+  connectionString: string, schema?: readonly SchemaMigration[], rewrite: (sql: string) => string = sql => sql,
 ): TransactionRunner<C> & { close(): Promise<void> } {
   const pool = new Pool({ connectionString, connectionTimeoutMillis: 2500, max: 12 });
   pool.on('error', () => {
@@ -67,7 +67,7 @@ export function createPostgresWireRunner<C extends RequestContext>(
     } catch (error) {
       throw normalizeStorageTransactionFailure(error, 'connect', context.signal?.aborted);
     }
-    const session = createSession(client, context.signal);
+    const session = createSession(client, rewrite, context.signal);
     let phase: 'begin' | 'work' | 'commit' = 'begin';
     let broken = false;
     const markBroken = () => { broken = true; };

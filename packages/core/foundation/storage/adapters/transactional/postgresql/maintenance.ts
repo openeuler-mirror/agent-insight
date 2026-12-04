@@ -5,6 +5,7 @@ import { migrationTable, readSchemaHistory, schemaMigrationLock } from './schema
 
 export async function migratePostgres(
   connectionString: string, plan: readonly SchemaMigration[], migrateAnalytical: () => Promise<void>,
+  migrationSql: (sql: string) => string = sql => sql,
 ): Promise<void> {
   const connection = new Client({ connectionString, connectionTimeoutMillis: 3000 });
   try {
@@ -18,7 +19,7 @@ export async function migratePostgres(
       const history = await readSchemaHistory(connection);
       assertSchemaHistory(history, plan);
       for (const migration of plan.slice(history.length)) {
-        await connection.query(migration.sql);
+        await connection.query(migrationSql(migration.sql));
         await connection.query(`INSERT INTO ${migrationTable} (version, checksum) VALUES ($1,$2)`,
           [migration.version, migration.checksum]);
       }

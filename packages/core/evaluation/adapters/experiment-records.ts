@@ -1,4 +1,4 @@
-import { notifyWork } from '../../foundation/storage/adapters/transactional/postgresql/work-notifications';
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';

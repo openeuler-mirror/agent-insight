@@ -1,7 +1,7 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { TransactionalStore } from '../../foundation/storage';
-import { notifyWork } from '../../foundation/storage/adapters/transactional/postgresql/work-notifications';
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { createTransactionalStore } from '../../foundation/storage/runtime/operation-host';
 import type { StorageOperationRegistry } from '../../foundation/storage/interfaces/operation-registry';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';

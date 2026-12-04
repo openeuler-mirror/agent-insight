@@ -1,5 +1,5 @@
 import { hasStorageUniqueConflict } from '../../storage/runtime/transaction-failure';
-import { notifyWork } from '../../storage/adapters/transactional/postgresql/work-notifications';
+import { notifyWork } from '../../storage/runtime/work-notifications';
 import type { CallContext } from '../../common/context/call-context';
 import type { Envelope, HandlerResult } from '../../device-protocol';
 import { deviceEvaluationKind } from '../../device-protocol/evaluation-execution';

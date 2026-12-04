@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,7 +59,7 @@ async function start(t, env) {
 
 test('dataset versions, retries and scope stay consistent across two platform instances', { timeout: 160_000 }, async t => {
   const engine = process.env.OBS_TEST_TRANSACTIONAL ?? 'postgresql';
-  assert.ok(['postgresql', 'opengauss'].includes(engine));
+  assert.ok(['postgresql', 'opengauss', 'sqlite'].includes(engine));
   if (engine === 'opengauss') assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
   const project = 'datasets-st-' + randomUUID().slice(0, 12);
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
@@ -69,19 +69,25 @@ test('dataset versions, retries and scope stay consistent across two platform in
       { cwd: root, env: composeEnv, encoding: 'utf-8', timeout: 90_000 });
   }
   t.after(() => compose('down', '-v', '--timeout', '3'));
-  compose('up', '-d', '--wait', '--wait-timeout', '75', engine, 'clickhouse');
-  const database = compose('port', engine, '5432').trim();
+  const temporary = await mkdtemp(join(tmpdir(), 'agent-insight-datasets-st-'));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const sqlService = engine === 'sqlite' ? [] : [engine];
+  compose('up', '-d', '--wait', '--wait-timeout', '75', ...sqlService, 'clickhouse');
+  const database = engine === 'sqlite' ? undefined : compose('port', engine, '5432').trim();
   const analytical = compose('port', 'clickhouse', '8123').trim();
   const token = randomUUID();
   const env = {
     ...process.env,
-    OBS_DATABASE_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation',
+    POSTGRESQL_URL: engine === 'postgresql' ? 'postgresql://omm@' + database + '/postgres' : '',
+    OPENGAUSS_URL: engine === 'opengauss' ? 'postgresql://obs_test:AcceptanceOnly9-@' + database + '/observation' : '',
+    OBS_DATABASE_URL: '', OBS_TRANSACTIONAL_ADAPTER: '',
+    SQLITE_PATH: join(temporary, 'platform.sqlite3'),
     OBS_CLICKHOUSE_URL: 'http://' + analytical, OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
     PROJECT_ID: 'default', OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
     EVALUATION_BENCHMARK_MOCK: '1',
-    OBS_ARTIFACT_DIRECTORY: await mkdtemp(join(tmpdir(), 'agent-insight-datasets-st-')),
+    OBS_ARTIFACT_DIRECTORY: join(temporary, 'artifacts'),
   };
-  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
+  execFileSync('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000, stdio: 'inherit' });
   const [first, second] = await Promise.all([start(t, env), start(t, env)]);
   const { origin: a } = first;
   const { origin: b } = second;
@@ -94,7 +100,9 @@ test('dataset versions, retries and scope stay consistent across two platform in
     if (body) headers['Content-Type'] = 'application/json';
     if (ndjson) headers['Content-Type'] = 'application/x-ndjson';
     const response = await fetch(origin + route, { method, headers, body: ndjson ?? (body && JSON.stringify(body)), signal: AbortSignal.timeout(8000) });
-    return [response.status, response.status === 204 ? undefined : await response.json()];
+    const result = response.status === 204 ? undefined : await response.json();
+    assert.ok(response.status < 500, [method ?? 'GET', route, JSON.stringify(result), first.log(), second.log()].join('\n'));
+    return [response.status, result];
   }
 
   const [catalogStatus, catalog] = await request(a, '/v1/projects/default/evaluation/evaluators');

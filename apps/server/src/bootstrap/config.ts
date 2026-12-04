@@ -13,14 +13,30 @@ export function positiveInt(name: string, fallback: number, min = 1, max = Numbe
   return result;
 }
 
-export function databaseConfig() {
-  const clickhouseDatabase = process.env.OBS_CLICKHOUSE_DATABASE ?? 'default';
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clickhouseDatabase)) throw new Error('Invalid OBS_CLICKHOUSE_DATABASE');
-  const user = process.env.OBS_CLICKHOUSE_USER;
-  const password = process.env.OBS_CLICKHOUSE_PASSWORD;
-  if (password && !user) throw new Error('OBS_CLICKHOUSE_USER is required');
-  return { databaseUrl: required('OBS_DATABASE_URL'), clickhouseUrl: required('OBS_CLICKHOUSE_URL'),
-    clickhouseDatabase, clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };
+export function databaseConfig(env: NodeJS.ProcessEnv = process.env) {
+  const clickhouseDatabase = env.CLICKHOUSE_DATABASE || env.OBS_CLICKHOUSE_DATABASE || 'default';
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clickhouseDatabase)) throw new Error('Invalid CLICKHOUSE_DATABASE');
+  const user = env.CLICKHOUSE_USER || env.OBS_CLICKHOUSE_USER;
+  const password = env.CLICKHOUSE_PASSWORD || env.OBS_CLICKHOUSE_PASSWORD;
+  if (password && !user) throw new Error('CLICKHOUSE_USER is required');
+  const clickhouseUrl = env.CLICKHOUSE_URL || env.OBS_CLICKHOUSE_URL;
+  if (!clickhouseUrl) throw new Error('CLICKHOUSE_URL is required');
+
+  const postgres = env.POSTGRESQL_URL;
+  const gauss = env.OPENGAUSS_URL;
+  const configured = env.OBS_TRANSACTIONAL_ADAPTER;
+  if (postgres && gauss) throw new Error('POSTGRESQL_URL and OPENGAUSS_URL conflict');
+  if (configured && !['sqlite', 'postgresql', 'opengauss'].includes(configured)) {
+    throw new Error('Invalid OBS_TRANSACTIONAL_ADAPTER');
+  }
+  const external = gauss || postgres || env.OBS_DATABASE_URL;
+  const adapter = gauss || (!postgres && configured === 'opengauss') ? 'opengauss' : 'postgresql';
+  if (configured && external && configured !== adapter) throw new Error('Transaction database configuration conflict');
+  if (!external && configured && configured !== 'sqlite') throw new Error('External transaction database URL is required');
+  const transactional = external ? { adapter: adapter as 'postgresql' | 'opengauss', connectionString: external }
+    : { adapter: 'sqlite' as const, filename: env.SQLITE_PATH || 'data/platform.sqlite3' };
+  return { transactional, clickhouseUrl, clickhouseDatabase,
+    clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };
 }
 
 export function storageAdapters() {

@@ -110,9 +110,14 @@ function openCodeTrace(input, { timestamp = Date.now(), agent = 'build', status 
 test('ordinary watch scores each new matching OpenCode Trace once across replicas and fences a held judgement on stop',
   { timeout: 130_000 }, async t => {
     const project = 'default';
+    const engine = process.env.OBS_TEST_TRANSACTIONAL || 'postgresql';
+    const sqlite = engine === 'sqlite';
+    const gauss = engine === 'opengauss';
+    assert.ok(sqlite || gauss || engine === 'postgresql');
+    if (gauss) assert.ok(process.env.OBS_TEST_OPENGAUSS_ARCHIVE, 'Provide the local openGauss Lite package');
     const stack = 'ordinary-watch-st-' + randomUUID().slice(0, 12);
     const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
-      'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args], {
+      'deploy/compose/observation-acceptance.yaml', ...engine === 'postgresql' ? ['--profile', 'postgresql'] : [], ...args], {
       cwd: root, env: { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' }, encoding: 'utf8', timeout: 75_000,
     }).trim();
     const cleanups = [];
@@ -120,7 +125,7 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
       try { for (const cleanup of cleanups.reverse()) await cleanup(); }
       finally { compose('down', '-v', '--timeout', '3'); }
     });
-    compose('up', '-d', '--wait', '--wait-timeout', '60', 'postgresql', 'clickhouse');
+    compose('up', '-d', '--wait', '--wait-timeout', '60', ...sqlite ? [] : [engine], 'clickhouse');
     const directory = await mkdtemp(join(tmpdir(), 'agent-insight-ordinary-watch-'));
     cleanups.push(() => rm(directory, { recursive: true, force: true }));
     const heldInput = 'Hold the second eligible watch judgement.';
@@ -131,7 +136,9 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const password = randomUUID() + 'Pw1';
     const env = {
       PATH: process.env.PATH, LANG: 'en_US.UTF-8',
-      OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432') + '/postgres',
+      ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') }
+        : gauss ? { OPENGAUSS_URL: 'postgresql://obs_test:AcceptanceOnly9-@' + compose('port', engine, '5432') + '/observation' }
+          : { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', engine, '5432') + '/postgres' }),
       OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123'), OBS_CLICKHOUSE_DATABASE: 'default',
       OBS_ARTIFACT_DIRECTORY: directory, PROJECT_ID: project, OBS_TOKEN: token,
       OBS_HOST: '127.0.0.1', OBS_LEASE_MS: '2000', OBS_LOG_DIRECTORY: '',

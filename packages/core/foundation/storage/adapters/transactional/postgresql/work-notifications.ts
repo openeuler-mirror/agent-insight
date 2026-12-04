@@ -1,30 +1,7 @@
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
-import { defineStatement } from '../../../runtime/statements';
-import type { WriteSession } from '../../../interfaces/transactional/session';
-
-const channel = 'agent_insight_work';
-const queues = ['trace-index', 'ordinary-experiment', 'device-execution', 'skill-optimization'] as const;
-type WorkQueue = typeof queues[number];
-
-const notify = defineStatement<'write', WorkQueue, never>(
-  'write', 'storage.notify-work', 'SELECT pg_notify($1, $2)', queue => [channel, queue],
-);
-
-export async function notifyWork(session: WriteSession, queue: WorkQueue) {
-  await session.execute(notify, queue);
-}
-
-interface WorkListener {
-  wake(queue: WorkQueue): void;
-  subscribed(): void;
-  onError(error: unknown): void;
-}
-
-function isWorkQueue(value: string | undefined): value is WorkQueue {
-  return queues.some(queue => queue === value);
-}
+import { isWorkQueue, workChannel as channel, type WorkListener } from '../../../runtime/work-notifications';
 
 export function listenForPostgresWork(connectionString: string, listener: WorkListener) {
   const shutdown = new AbortController();
