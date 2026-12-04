@@ -1598,12 +1598,17 @@ export function ExperimentWizard({
   };
 
   // ③ 从数据集导入：Trace 输入包含数据集输入时回填，已标注的默认跳过（保护人工标注）
+  // 这里不能带 view=reference：该投影只回 id/input/expectedOutput/evaluationFocus/tags，不含
+  // case.values，会让 matchDatasetCases 的 Tool/Skill 目录那一路恒匹配 0 条（expectedOutput 在
+  // 投影里，故预期答案仍能匹配，表现为「数据集匹配上了却仍提示未提供 available_tools」）。
+  // 完整视图走 recordFromDbRow → normalizeCases，保留 values；列表的 caseCount 缺失时已有
+  // cases.length 兜底。
   const openImport = () => {
     setDatasetHint('');
     setImportOpen(true);
     if (versionedFlow && datasetVersionSelection) setDatasetHint('已固定版本的 Case 只导入本次答案，逐轮与 Tool/Skill 配置沿用所选版本。');
     if (!user) return;
-    apiFetch(`/api/agent-datasets?user=${encodeURIComponent(user)}&view=reference`)
+    apiFetch(`/api/agent-datasets?user=${encodeURIComponent(user)}`)
       .then((r) => (r.ok ? r.json() : []))
       .then((d) => setDatasets(Array.isArray(d) ? d : []))
       .catch(() => setDatasets([]));
