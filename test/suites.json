@@ -121,6 +121,7 @@
     "test/jiuwen-task-content.test.ts",
     "test/jiuwen-task-coordinator-tools.test.ts",
     "test/jiuwen-task-per-step-tokens.test.ts",
+    "test/jiuwen-team-member-attribution.test.ts",
     "test/jiuwen-trace-lifecycle.test.ts",
     "test/l1-replay-codex-rollout.test.ts",
     "test/langfuse-trace-fidelity.test.ts",

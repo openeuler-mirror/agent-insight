@@ -20,6 +20,8 @@ Opening traces from an Agent overview card selects that Agent and its matching s
 
 For xiaoO Benchmark runs, open the trace from the Case and select the first LLM node to read the recorded task instruction under **Input → Current input**.
 
+In a JiuwenSwarm team trace, expand an identified member to see its model calls, tools and skills, even when the team shares one session. A member whose parent is a common team container appears under the leader. When a member names another member as its parent and a matching task dispatch is present, it appears under that caller. Membership alone does not count as a task spawn. Replaying the same trace through the collector preserves the member's session ID across username changes within the same workspace and authenticated principal. Paged trace views preserve the same member names and call ownership.
+
 New accounts no longer receive built-in example traces, and startup removes examples injected by older versions. If any remain, an administrator's all-user list shows at most three, preferring the administrator's own records. Other users' real traces remain visible. Selecting a specific user or opening a trace directly still shows that user's complete records.
 
 ## Batch importing traces
