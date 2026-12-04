@@ -25,12 +25,13 @@ import { toDemoError } from './service';
 
 export async function demoUser(req: Request, explicitUser?: string | null): Promise<string> {
   const username = getCoreExperimentContext()?.actor.username ?? getCoreControlContext()?.actor.username ?? (await resolveUser(req, explicitUser)).username;
-  if (!username) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
+  const requestedUser = typeof explicitUser === 'string' ? explicitUser.trim() : null;
+  if (!username || (requestedUser && requestedUser !== username)) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
   return username;
 }
 
 function withDemoRequest<T>(request: Request, handler: () => Promise<T>): Promise<T> {
-  return /^Bearer dc_/.test(request.headers.get('authorization') || '')
+  return /^Bearer\s+dc_/i.test(request.headers.get('authorization') || '')
     ? withCoreControlDevice(request, handler)
     : withCoreExperiments(request, handler);
 }

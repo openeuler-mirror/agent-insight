@@ -11,7 +11,7 @@ export async function POST(
   return demoResponse(req, 'demo-coding-run-report', async () => {
     const { id, runId } = await params;
     const body = await req.json().catch(() => ({}));
-    const hasDevice = /^Bearer\s+/i.test(req.headers.get('authorization') || '');
+    const hasDevice = /^Bearer\s+dc_/i.test(req.headers.get('authorization') || '');
     const identity = hasDevice
       ? await authenticateDevice(req)
       : { user: await demoUser(req, body?.user), clientId: null as string | null };

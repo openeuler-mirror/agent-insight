@@ -98,3 +98,43 @@ test('a standalone write retries a rejected batch while explicit transactions su
   assert.equal(batches, 3);
  }, { fetcher });
 });
+
+test('Coding Demo landing route loads empty state from Storage Core and rejects mismatched owners', async () => {
+ const directory = await mkdtemp(path.join(tmpdir(), 'control-coding-demo-'));
+ process.env.AGENT_INSIGHT_STORAGE_CORE_URL = 'http://127.0.0.1:49023';
+ process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE = path.join(directory, 'controller');
+ await writeFile(process.env.AGENT_INSIGHT_STORAGE_CORE_CONTROLLER_FILE, 'e'.repeat(64), { mode: 0o600 });
+ const original = globalThis.fetch;
+ const kinds: string[] = [];
+ globalThis.fetch = async (input, init) => {
+  const url = new URL(String(input));
+  if (url.pathname === '/v1/auth/me') {
+   return Response.json({ principal_id: 'alice', username: 'alice', workspace_id: 'w', workspaces: [{ workspace_id: 'w' }] });
+  }
+  assert.equal(url.searchParams.get('workspace_id'), 'w');
+  if (url.pathname === '/v1/compat/observe/data') {
+   assert.equal(url.searchParams.get('traceUser'), 'alice');
+   return Response.json({ value: { stats: { total: 0 } } });
+  }
+  assert.equal(url.pathname, '/v1/compat/platform-control');
+  const query = JSON.parse(String(init?.body));
+  assert.equal(query.action, 'records_read');
+  kinds.push(query.kind);
+  return Response.json({ value: { scope_revision: '0', rows: [] } });
+ };
+ try {
+  const { GET } = await import('../src/app/api/demo/coding/route');
+  const request = (suffix = '') => new Request('http://localhost/api/demo/coding' + suffix, {
+   headers: { authorization: 'Bearer api_' + 'e'.repeat(43) },
+  });
+  const empty = await GET(request());
+  assert.equal(empty.status, 200);
+  const value = await empty.json();
+  assert.equal(value.session, null);
+  assert.deepEqual(value.readiness.access, { ready: false, traceCount: 0, reason: '还没有收到任何 Trace，请先完成客户端接入' });
+  assert.deepEqual(kinds.sort(), ['demoSession', 'reliabilityClient', 'userSettings'].sort());
+  assert.equal((await GET(request('?user=bob'))).status, 401);
+ } finally {
+  globalThis.fetch = original;
+ }
+});
