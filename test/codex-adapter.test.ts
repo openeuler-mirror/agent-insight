@@ -19,6 +19,7 @@ import test from "node:test"
 import { createRequire } from "node:module"
 
 import { buildAgentCallTree } from "../src/lib/engine/observability/agent-trace"
+import { traceSpanTokenCount } from "../src/lib/engine/observability/opencode-derived-metrics"
 import { getAdapter } from "../src/lib/ingest/adapters/registry"
 import { aggregateOtelTraceEvents } from "../src/lib/ingest/otel/aggregate"
 import { getOtelTraceAdapter } from "../src/lib/ingest/otel/adapter-registry"
@@ -63,6 +64,28 @@ test("Codex OTLP adapter matches first-party framework attributes before generic
   assert.equal(adapter.id, "codex")
   assert.equal(getAdapter("codex").descriptor.label, "Codex")
 })
+test("Codex Token Top 5 distinguishes omitted usage, reported zero and positive counters through OTLP", () => {
+  const inputs = [undefined, { input: 0, output: 0 }, { total: 0 }, { input: 9, output: 3 }]
+  const calls = inputs.map((usage, index) => canonical({
+    eventId: `call-${index}`, spanId: (index + 2).toString().repeat(16),
+    parentSpanId: "1".repeat(16), kind: "llm", name: "llm.model", output: `reply ${index}`,
+    startTimeMs: 1_700_000_000_100 + index * 20,
+    endTimeMs: 1_700_000_000_110 + index * 20,
+    usage,
+  }))
+  const input = [canonical({ eventId: "agent", spanId: "1".repeat(16), kind: "agent",
+    name: "agent.codex", input: "inspect usage", endTimeMs: 1_700_000_000_300 }), ...calls]
+  for (const events of [normalize(input), input as unknown as OtelTraceEvent[]]) {
+    const record = aggregateOtelTraceEvents("codex-session", events)
+    assert.ok(record)
+    const tree = buildAgentCallTree(record.interactions)
+    assert.ok(tree)
+    const llmCalls = tree.events.filter(event => event.kind === "llm")
+    assert.deepEqual(llmCalls.map(event => traceSpanTokenCount(event.usage, "codex")), [undefined, 0, 0, 12])
+    assert.equal(record.tokens, 12)
+  }
+})
+
 test("Codex adapter accepts collector canonical events before OTLP normalization", () => {
   const agent = "c".repeat(16)
   const llm = "d".repeat(16)
