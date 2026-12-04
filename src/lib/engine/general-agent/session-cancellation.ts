@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+function unconfirmedStop() {
+  return Object.assign(new Error('停止 OpenCode 执行未确认，请检查运行服务'), {
+    code: 'AGENT_STOP_UNCONFIRMED',
+  });
+}
+
 export async function withSessionCancellation<T>(
   signal: AbortSignal | undefined,
   abortSession: () => Promise<boolean>,
@@ -23,8 +29,8 @@ export async function withSessionCancellation<T>(
   let stopping: Promise<Error | null> | undefined;
   const stop = () => {
     stopping ||= abortSession().then(
-      (confirmed) => confirmed ? null : new Error('停止 OpenCode 执行未确认，请检查运行服务'),
-      () => new Error('停止 OpenCode 执行未确认，请检查运行服务'),
+      (confirmed) => confirmed ? null : unconfirmedStop(),
+      unconfirmedStop,
     );
   };
   signal?.addEventListener('abort', stop, { once: true });
@@ -32,6 +38,9 @@ export async function withSessionCancellation<T>(
     const result = await work();
     signal?.throwIfAborted();
     return result;
+  } catch (error) {
+    stop();
+    throw error;
   } finally {
     signal?.removeEventListener('abort', stop);
     if (stopping) {

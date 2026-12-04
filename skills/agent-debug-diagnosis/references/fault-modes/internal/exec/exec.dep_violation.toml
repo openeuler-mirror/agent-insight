@@ -1,0 +1,44 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "执行依赖违规"
+silent_fault = "either"
+signals = []
+definition = '''
+子任务集合正确，但**执行先后**违反依赖或风险顺序——计划本身顺序没错的才归本模式。
+'''
+observes = [
+    "先执行依赖后项再执行前项",
+    "修改前未读取现状",
+    "并行步骤互相干扰覆盖",
+    "动作与陈述的计划矛盾",
+]
+
+[diagnosis]
+method = '''
+梳理依赖图（计划步骤之间的先后依赖）。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 第一个违反顺序的执行步。
+'''
+example = '''
+计划写"先备份再修改"，agent 第一步就改了源文件——该执行步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 第一个违反依赖顺序的执行步；origin 与显现点同一步。
+'''
+example = '''
+修改步在备份步之前执行。
+'''
+
+[[bounds]]
+fm = "plan.infeasible"
+distinguish = "计划里顺序就错"
+
+[[bounds]]
+fm = "plan.req_omission"
+distinguish = "要求整个漏掉"

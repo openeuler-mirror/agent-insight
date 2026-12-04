@@ -33,7 +33,7 @@ export interface ComparisonRun {
   executionId: string | null;
   acceptance: DemoAcceptance | null;
   execution?: ComparisonExecution | null;
-  findings?: { total: number; risk: number; cost: number } | null;
+  findings?: { total: number; risk: number; cost: number | null } | null;
   missingReason?: string;
 }
 

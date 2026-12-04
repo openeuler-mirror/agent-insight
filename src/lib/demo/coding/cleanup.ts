@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
+import { demoExecution, demoTraceRequest, exportAgentDebugTraceBundle } from './trace';
 import { prisma } from '@/lib/storage/prisma';
+import { history, deleteHistoryRuns } from '@/lib/diagnosis/runs';
+import { isActiveRun } from '@/lib/diagnosis/storage';
 import { createInitialState } from './state-machine';
 import { loadDemoSession, demoError } from './service';
 
@@ -44,56 +47,38 @@ export async function resetDemoSession(
   if (deleteTraces) {
     const taskIds = Array.from(new Set(loaded.runs.map(run => run.taskId).filter(Boolean) as string[]));
     const seedExecutionIds = Array.from(new Set(loaded.runs.map(run => run.executionId).filter(Boolean) as string[]));
-    const roots = await prisma.execution.findMany({
-      where: {
-        user,
-        OR: [
-          ...(seedExecutionIds.length ? [{ id: { in: seedExecutionIds } }] : []),
-          ...(taskIds.length ? [{ taskId: { in: taskIds }, isSubagent: false }] : []),
-        ],
-      },
-      select: { id: true, taskId: true, rootExecutionId: true },
-    });
-    const rootIds = roots.map((row: any) => row.id);
-    const children = rootIds.length
-      ? await prisma.execution.findMany({
-        where: { user, OR: [{ rootExecutionId: { in: rootIds } }, { parentExecutionId: { in: rootIds } }] },
-        select: { id: true },
-      })
-      : [];
-    const executionIds = Array.from(new Set([...rootIds, ...children.map((row: any) => row.id)]));
-    const allTaskIds = Array.from(new Set([
-      ...taskIds,
-      ...roots.map((row: any) => row.taskId).filter(Boolean) as string[],
-    ]));
-
-    if (executionIds.length) {
-      const [diagnosis, reports, analyses, traceEvaluations, executionTags, executionSkills, evaluations] = await Promise.all([
-        prisma.diagnosisRun.deleteMany({ where: { user, executionId: { in: executionIds } } }),
-        prisma.agentDebugReport.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.agentDebugSkillsAnalysis.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.traceEvaluation.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.executionTag.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.executionSkill.deleteMany({ where: { executionId: { in: executionIds } } }),
-        prisma.evaluation.deleteMany({ where: { executionId: { in: executionIds } } }),
-      ]);
-      counts.diagnosisRuns = diagnosis.count;
-      counts.agentDebugReports = reports.count;
-      counts.agentDebugSkillsAnalyses = analyses.count;
-      counts.traceEvaluations = traceEvaluations.count;
-      counts.executionTags = executionTags.count;
-      counts.executionSkills = executionSkills.count;
-      counts.evaluations = evaluations.count;
+    const roots = new Set(seedExecutionIds);
+    for (const taskId of taskIds) {
+      const execution = await demoExecution({ taskId });
+      if (execution) roots.add(execution.id);
     }
-    if (allTaskIds.length) {
-      const sessions = await prisma.session.deleteMany({ where: { taskId: { in: allTaskIds } } });
-      counts.sessions = sessions.count;
+    const plans = await Promise.all([...roots].map(async id => {
+      const ids = new Set([id]);
+      try {
+        const bundle = await exportAgentDebugTraceBundle(id);
+        for (const node of bundle.executions) ids.add(node.execution.id);
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
+      const runs = [...ids].flatMap(executionId => history(user, executionId, true));
+      if (runs.some(run => isActiveRun(run.status))) {
+        throw demoError('DEMO_DIAGNOSIS_ACTIVE', '请先终止诊断后再删除示例 Trace', 409);
+      }
+      return { id, runIds: [...new Set(runs.map(run => run.runId))] };
+    }));
+    counts.diagnosisRuns = 0;
+    counts.executions = 0;
+    for (const { id, runIds } of plans) {
+      try {
+        const result = await demoTraceRequest('/v1/compat/observe/data', 'DELETE', { upload_id: id });
+        counts.executions += Number(result.count) || 0;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
+      const deleted = deleteHistoryRuns(user, runIds);
+      if (!deleted) throw demoError('DEMO_DIAGNOSIS_ACTIVE', '请先终止诊断后再删除示例 Trace', 409);
+      counts.diagnosisRuns += deleted.deletedRunIds.length;
     }
-    if (executionIds.length) {
-      const executions = await prisma.execution.deleteMany({ where: { id: { in: executionIds } } });
-      counts.executions = executions.count;
-    }
-    notes.push('TraceThread 没有现有清理路径，本次保留。');
     notes.push('评测 Case 等用户资产不受影响，仅解除与本次 Trace 的关联。');
   }
 

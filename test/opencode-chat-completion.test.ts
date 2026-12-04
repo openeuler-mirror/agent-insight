@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Module from 'node:module';
+import { withSessionCancellation } from '@/lib/engine/general-agent/session-cancellation';
 let AgentInsight: typeof import('@/lib/engine/skill-generation/opencode-agent-cli/opencode-client')['AgentInsight'];
 test.before(async () => {
   const loader = Module as unknown as { _load: (...args: any[]) => any }, original = loader._load;
@@ -62,6 +63,18 @@ for (const finish of ['stop', undefined]) test(`authoritative ${finish || 'idle 
 test('idle with a partial snapshot is a timeout, not success', async () => {
   const partial = snapshot({ time: {} });const f = fixture(fullEvents(), partial);
   await assert.rejects(f.client.chat(session, payload, {}, { streamTimeoutMs: 300 }), { code: 'AGENT_TIMEOUT' });
+});
+test('the real chat deadline also aborts the remote session through its owner', async () => {
+  const f = fixture([], []);
+  let stops = 0;
+  (f.client as any).client.session.abort = async (request: any) => {
+    assert.equal(request.path.id, session);
+    stops++;
+    return { data: true };
+  };
+  await assert.rejects(withSessionCancellation(undefined, () => f.client.abortSession(session),
+    () => f.client.chat(session, payload, {}, { streamTimeoutMs: 30 })), { code: 'AGENT_TIMEOUT' });
+  assert.equal(stops, 1);
 });
 test('a completed tool-call round is not final completion', async () => {
   const f = fixture(fullEvents('tool-calls'), snapshot({ finish: 'tool-calls' }));
@@ -181,6 +194,64 @@ test('explicit stop can finish a tool task without a final prose message', async
   const result = await f.client.chat(session, payload, { onTool: e => calls.push(e) }, { streamTimeoutMs: 2000 });
   assert.equal(result.text, '');assert.equal(calls.at(-1).output, 'complete report');
 });
+
+const submissionEvents = () => [message('user', user), message('assistant', assistant), ...['running', 'completed'].map(status => ({
+  type: 'message.part.updated', properties: { part: { sessionID: session, messageID: assistant, id: 'finalize', type: 'tool',
+    tool: 'bash', state: { status, input: { command: 'submit' }, ...(status === 'completed' ? { output: 'artifact receipt' } : {}) } } },
+}))];
+
+test('verified tool artifacts finish the chat without waiting for another model message', async () => {
+  const f = fixture(submissionEvents(), []);
+  const cancelled = new AbortController();
+  const stopRequested = Promise.withResolvers<void>();
+  const acknowledge = Promise.withResolvers<boolean>();
+  const operation = f.client.chat(session, payload, {}, { signal: cancelled.signal, streamTimeoutMs: 2000,
+    finishAfterTool: {
+      verify: async event => event.output === 'artifact receipt',
+      stop: () => { stopRequested.resolve(); return acknowledge.promise; },
+    } });
+  let settled = false;
+  const result = operation.then(value => { settled = true; return value; });
+  await Promise.race([stopRequested.promise, result]);
+  assert.equal(settled, false);
+  acknowledge.resolve(true);
+  assert.equal((await result).stats.toolCallCount, 1);
+  assert.equal(cancelled.signal.aborted, false);
+});
+
+test('verified tool artifacts can finish when only the completed tool event arrived', async () => {
+  const f = fixture(submissionEvents().filter((_, index) => index !== 2), []);
+  const result = await f.client.chat(session, payload, {}, { streamTimeoutMs: 2000,
+    finishAfterTool: { verify: async () => true, stop: async () => true },
+  });
+  assert.equal(result.text, '');
+});
+
+test('an unverified tool result cannot stop the model or finish the chat', async () => {
+  const f = fixture(submissionEvents(), []);
+  await assert.rejects(f.client.chat(session, payload, {}, { streamTimeoutMs: 300,
+    finishAfterTool: { verify: async () => false, stop: async () => assert.fail('unverified artifacts must not stop the model') },
+  }), { code: 'AGENT_TIMEOUT' });
+});
+
+test('tool completion requires the remote stop acknowledgement', async () => {
+  const f = fixture(submissionEvents(), []);
+  await assert.rejects(f.client.chat(session, payload, {}, { streamTimeoutMs: 2000,
+    finishAfterTool: { verify: async () => true, stop: async () => false },
+  }), { code: 'AGENT_STOP_UNCONFIRMED' });
+});
+
+test('user cancellation while verifying tool artifacts cannot become successful completion', async () => {
+  const f = fixture(submissionEvents(), []);
+  const cancelled = new AbortController();
+  await assert.rejects(f.client.chat(session, payload, {}, { signal: cancelled.signal, streamTimeoutMs: 2000,
+    finishAfterTool: {
+      verify: async () => { cancelled.abort(); return true; },
+      stop: async () => assert.fail('the cancellation path owns stopping'),
+    },
+  }), { code: 'EXECUTION_CANCELLED' });
+});
+
 test('an unknown pending SSE tool cannot be discarded by an unrelated completed snapshot', async () => {
   const running = { type: 'message.part.updated', properties: { part: { id: 'unknown', sessionID: session, messageID: assistant, type: 'tool', tool: 'bash', state: { status: 'running' } } } };
   const f = fixture([message('user', user), running, ...fullEvents('stop').slice(1)], snapshot({ finish: 'stop' }));

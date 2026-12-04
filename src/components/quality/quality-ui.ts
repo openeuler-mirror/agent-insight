@@ -49,7 +49,7 @@ export function fmtNum(n: number | null | undefined, digits = 1): string {
     return (Math.round(n * 10 ** digits) / 10 ** digits).toString();
 }
 
-/** agent-debug 认知模块 → 展示标签与配色（与智能诊断模块口径一致）。 */
+/** 诊断模块 → 展示标签与配色（与故障诊断模块口径一致）。 */
 export const MODULE_LABEL: Record<string, string> = {
     planning: 'Planning·规划',
     action: 'Action·执行',

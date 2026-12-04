@@ -197,7 +197,7 @@ test('QwenCode adapter aggregates an agent span and its tool span', () => {
   assert.equal(record.user, 'admin');
   assert.equal(record.model, 'qwen3.7-plus');
   assert.equal(record.query, 'Read package.json');
-  assert.equal(record.latency, 2);
+  assert.equal(record.latency, 2000);
   assert.equal(new Date(record.timestamp as Date).getTime(), 3_000);
   assert.equal(record.tokens, 125);
   assert.equal(record.llm_call_count, 1);
@@ -286,7 +286,7 @@ test('QwenCode adapter aggregates Qwen native OTLP GenAI spans', () => {
   assert.equal(record.query, 'Read package.json');
   assert.equal(record.model, 'qwen3-coder');
   assert.equal(record.tokens, 23);
-  assert.equal(record.latency, 5);
+  assert.equal(record.latency, 5000);
   assert.equal(record.llm_call_count, 1);
   assert.equal(record.tool_call_count, 1);
   assert.match(JSON.stringify(record.interactions), /The package is agent-insight/);

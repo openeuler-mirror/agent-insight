@@ -69,10 +69,10 @@ export function CaseDiagnosisInput({
     selectionKey: string;
     requestKey: string;
   } | null>(null);
-  const [error, setError] = useState<{ selectionKey: string; message: string } | null>(null);
+  const [error, setError] = useState<{ selectionKey: string; message: string; code?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const [runs, setRuns] = useState<Array<{ id: string; status: string; createdAt: string }>>([]);
+  const [runs, setRuns] = useState<Array<{ id: string; status: string; createdAt: string; href?: string }>>([]);
   const url = `/api/experiments/${encodeURIComponent(experimentId)}/cases/${encodeURIComponent(caseId)}/diagnoses`;
   const [retry, setRetry] = useState(0);
   const selectedResults = selectedResultIds
@@ -87,7 +87,7 @@ export function CaseDiagnosisInput({
       .sort((a, b) => a.id.localeCompare(b.id)),
   });
   const activePreview = preview?.selectionKey === selectionKey ? preview : null;
-  const visibleError = error?.selectionKey === selectionKey ? error.message : '';
+  const visibleError = error?.selectionKey === selectionKey ? error : null;
   const preparing = traceAvailable && selectedResults.length > 0 && !activePreview && !visibleError;
   const completedCount = results.filter((result) => result.status === 'done').length;
 
@@ -140,9 +140,12 @@ export function CaseDiagnosisInput({
         body: JSON.stringify({ resultIds: selectedResultIds, requestKey: activePreview.requestKey, expectedInputHash: activePreview.inputHash }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      if (!response.ok) {
+        setError({ selectionKey, message: data.error || (zh ? '操作失败' : 'Request failed'), code: data.code });
+        return;
+      }
       setPreview(null);
-      router.push(`/fault?runId=${encodeURIComponent(data.runId)}`);
+      router.push('/agent-debug?runId=' + encodeURIComponent(data.runId));
     } catch (caught) {
       setError({ selectionKey, message: caught instanceof Error ? caught.message : (zh ? '操作失败' : 'Request failed') });
     } finally {
@@ -158,7 +161,7 @@ export function CaseDiagnosisInput({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <Sparkles className="size-4 text-primary" aria-hidden="true" />
-            <h3 className="text-sm font-medium">{zh ? '智能诊断' : 'Diagnosis'}</h3>
+            <h3 className="text-sm font-medium">{zh ? '故障诊断' : 'Diagnosis'}</h3>
             <span className="text-xs text-foreground-muted">
               {zh ? `已选 ${selectedResults.length} 项评测结果` : `${selectedResults.length} results selected`}
             </span>
@@ -209,10 +212,16 @@ export function CaseDiagnosisInput({
 
       {visibleError && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-t border-error-border bg-error-subtle px-4 py-3 text-xs text-error">
-          <span>{visibleError}</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>
-            {zh ? '重试' : 'Retry'}
-          </Button>
+          <span>{visibleError.message}</span>
+          {visibleError.code === 'DIAGNOSIS_MODEL_REQUIRED' ? (
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/modelconfig/registry">{zh ? '打开模型注册' : 'Open model registry'}</Link>
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setRetry(value => value + 1)}>
+              {zh ? '重试' : 'Retry'}
+            </Button>
+          )}
         </div>
       )}
 
@@ -230,7 +239,7 @@ export function CaseDiagnosisInput({
               return (
                 <Link
                   key={run.id}
-                  href={`/fault?runId=${encodeURIComponent(run.id)}`}
+                  href={run.href ?? '/agent-debug?runId=' + encodeURIComponent(run.id)}
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-foreground hover:bg-background-secondary"
                 >
                   <span>{zh ? '诊断记录' : 'Diagnosis'} · {formatTime(run.createdAt, zh)}</span>

@@ -16,7 +16,7 @@ def snapshot(task='provider-session',answer='answer'):
     interactions=[{'role':'user','content':'question','timeInfo':{'created':1794441600000},'_providerMessageId':'message-user','_providerMessage':raw[0]},
                   {'role':'assistant','content':answer,'timeInfo':{'created':1794441601000,'completed':1794441602000},'usage':{'input':4,'output':2},'tool_calls':[{'id':'call-search','function':{'name':'search','arguments':'{"q":"x"}'},'state':'completed','output':'found'}],
                    '_providerMessageId':'message-assistant','_providerMessage':raw[1]}]
-    return {'record':{'task_id':task,'upload_id':task,'user':'forged','agentName':'fault-diagnosis-agent','framework':'opencode','query':'question','final_result':answer,'timestamp':'2026-11-12T00:00:00Z','trace_started_at':'2026-11-12T00:00:00Z','trace_completed_at':'2026-11-12T00:00:02Z','interactions':interactions,'failures':[]},'rawMessages':raw}
+    return {'record':{'task_id':task,'upload_id':task,'user':'forged','agentName':'agent-debug','framework':'opencode','query':'question','final_result':answer,'timestamp':'2026-11-12T00:00:00Z','trace_started_at':'2026-11-12T00:00:00Z','trace_completed_at':'2026-11-12T00:00:02Z','interactions':interactions,'failures':[]},'rawMessages':raw}
 
 
 class AgentTraceTests(unittest.TestCase):

@@ -155,7 +155,9 @@ class PlatformControls:
         if 'user' in result and result['user'] not in (None,username):raise Forbidden('Control owner label differs')
         if old:
             for field in ('id','clientId','commandId','deploymentId','configRef','credentialHash','tokenHash'):
-                if field in old and result.get(field)!=old[field] and not (kind=='reliabilityInstallToken' and field=='clientId' and old[field] is None):raise Conflict('Control identity cannot change')
+                if field in old and result.get(field)!=old[field]:
+                    initial_binding=old[field] is None and (kind,field) in {('reliabilityInstallToken','clientId'),('demoRun','commandId')}
+                    if not initial_binding:raise Conflict('Control identity cannot change')
         if kind=='evaluation' and result.get('type') not in (None,'static'):raise Forbidden('Dynamic evaluations use the typed result store')
         if kind=='skillIssue' and result.get('source') not in (None,'static','feedback'):raise Forbidden('Dynamic issues use the typed issue store')
         if kind=='reliabilityCommand':
@@ -613,7 +615,7 @@ class PlatformControls:
                     self._bump_scope(con,workspace,scope.principal_id,username,'reliabilityClientCredential')
                 return {'principal':scope.principal_id,'workspace':workspace,'username':username,'client_id':client}
             action=value.pop('action',None);value.pop('access',None);value.pop('required_capabilities',None)
-            kinds={'reliabilityClient','reliabilityClientCredential','reliabilityCommand','reliabilityClientConfig','reliabilityConfigSnapshot','reliabilityConfigDelivery','reliabilityConfigLoad','skillDeployment','skillDeploymentEvent'} if cap['type']=='device' else {'reliabilityInstallToken','reliabilityClient','reliabilityClientCredential'}
+            kinds={'reliabilityClient','reliabilityClientCredential','reliabilityCommand','reliabilityClientConfig','reliabilityConfigSnapshot','reliabilityConfigDelivery','reliabilityConfigLoad','skillDeployment','skillDeploymentEvent','demoSession','demoRun','skill','skillVersion'} if cap['type']=='device' else {'reliabilityInstallToken','reliabilityClient','reliabilityClientCredential'}
             if action=='scope':raise Forbidden('Device cannot become an execution actor')
             if action=='records_read':
                 kind=value.get('kind')
@@ -623,8 +625,8 @@ class PlatformControls:
                     metadata=value.setdefault('metadata',{})
                     if kind=='reliabilityClient':value['ids']=[cap['client_record_id']]
                     elif kind=='reliabilityClientCredential':value['ids']=[cap['credential_record_id']]
-                    elif kind not in {'reliabilityConfigSnapshot','skillDeploymentEvent','reliabilityConfigLoad'}:metadata['clientId']=client
-                    elif not value.get('ids') and not metadata:raise Forbidden('Selected device dependency required')
+                    elif kind not in {'reliabilityConfigSnapshot','skillDeploymentEvent','reliabilityConfigLoad','skill','skillVersion'}:metadata['clientId']=client
+                    elif kind not in {'skill','skillVersion'} and not value.get('ids') and not metadata:raise Forbidden('Selected device dependency required')
                 elif kind=='reliabilityInstallToken':value['ids']=[row['record_id']]
                 if device_read:
                     grant = self.iam._workspace(scope, workspace, 'write')
@@ -633,7 +635,7 @@ class PlatformControls:
                 if value.get('legacy_username')!=username:raise Forbidden('Capability owner label differs')
                 for operation in value.get('operations',[]):
                     kind=operation.get('kind')
-                    if kind not in kinds:raise Forbidden('Capability mutation kind is restricted')
+                    if kind not in kinds or kind in {'skill','skillVersion'}:raise Forbidden('Capability mutation kind is restricted')
                     current=self._row(con,workspace,kind,operation.get('record_id')) if operation.get('method')!='create' else None
                     if not current and cap.get('peer') and operation.get('method')!='create':
                         candidate=self._row(con,cap['peer']['workspace'],kind,operation.get('record_id'))
@@ -651,6 +653,10 @@ class PlatformControls:
                             if not current or prior.get('clientId')!=client or data.get('clientId',prior.get('clientId'))!=client:raise Forbidden('Device control target differs')
                             immutable={'reliabilityCommand':['action','payloadJson','expiresAt','user','commandId'],'reliabilityConfigDelivery':['configRef','user','deliveryId'],'skillDeployment':['user','deploymentId','targetJson','artifactJson','commandId','skillName','skillVersion']}[kind]
                             if any(data.get(field,prior.get(field))!=prior.get(field) for field in immutable if field in prior):raise Forbidden('Device control definition is immutable')
+                        elif kind in {'demoSession','demoRun'}:
+                            allowed={'demoRun':{'status','taskId','acceptanceJson','errorCode','errorMessage','completedAt'},'demoSession':{'status','currentStep','stateJson','baselineJson','updatedAt'}}[kind]
+                            changed={field for field,value in data.items() if value!=prior.get(field)}
+                            if not current or prior.get('clientId')!=client or operation.get('method')!='update' or changed-allowed:raise Forbidden('Device demo result target differs')
                         elif kind in {'reliabilityClientConfig','reliabilityConfigSnapshot'}:raise Forbidden('Device cannot edit published configuration')
                         elif data.get('clientId',client)!=client:raise Forbidden('Device target differs')
                     elif current and self._peer_record(current):
@@ -674,6 +680,10 @@ class PlatformControls:
         if kind=='reliabilityClient':return row['record_id']==cap['client_record_id']
         if kind=='reliabilityClientCredential':return row['record_id']==cap['credential_record_id']
         if 'clientId' in data:return data['clientId']==client
+        if kind=='skill':return data.get('name')=='patchCodingAgent'
+        if kind=='skillVersion':
+            parent=self._find_reference(con,row['workspace_id'],'skill',['id'],[data.get('skillId')])
+            return parent is not None and parent['owner_principal_id']==row['owner_principal_id'] and json.loads(parent['metadata_json']).get('name')=='patchCodingAgent'
         if kind=='reliabilityConfigSnapshot':
             deliveries=con.execute("SELECT metadata_json FROM platform_control_records WHERE workspace_id=? AND owner_principal_id=? AND kind='reliabilityConfigDelivery' AND state='active'",(row['workspace_id'],row['owner_principal_id'])).fetchall()
             return any((lambda entry:entry.get('clientId')==client and entry.get('configRef')==data.get('configRef'))(json.loads(item[0])) for item in deliveries)

@@ -20,7 +20,7 @@ App Router。页面位于 `src/app` 下。主仪表盘位于 `(main)` 路由组�
 | `/(main)/agents` | `AgentsPage` (`(main)/agents/page.tsx`) | 已注册/已观测的 agents |
 | `/(main)/trace` | `TracePage` (`(main)/trace/page.tsx`) | trace 列表 + 详情；SQLite 列表在数据库执行普通与计算字段的过滤、排序、分页及统计，详情先加载轻量 interaction 结构并按需读取完整内容；支持标签、列筛选、跨页多选，并通过统一的 `TraceBackflowDialog` 单条或批量回流到评测数据集 |
 | `/(main)/task-insight` | `TaskInsightPage` (`(main)/task-insight/page.tsx`) | Token 与任务分析：按任务类型/用户拆 Token 与成本，识别长时任务并给出夜间调度建议 |
-| `/(main)/fault` | `FaultPage` (`(main)/fault/page.tsx`) | 故障诊断 |
+| `/(main)/agent-debug` | `AgentDebugPage` (`(main)/agent-debug/page.tsx`) | 故障诊断 |
 | `/(main)/dataset`, `/(main)/dataset/[id]` | `DatasetPage`, `DatasetDataItemsRoutePage` | 评测数据集；列表读取不含 cases 的摘要视图，编辑和详情再按需加载完整记录；详情页按字段 schema 渲染动态列，支持新增字段和逐条编辑字段值；本地导入的隐藏文件控件常驻页面，菜单关闭不会中断文件选择 |
 | `/(main)/eval`, `/(main)/eval/run/[runId]`, `/(main)/eval/trajectory/*` | `EvalPage`, `RunDetailPage`, `TrajectoryDetailPage`/`TrajectoryTracePage` | 评测运行与轨迹视图 |
 | `/(main)/skill-eval`, `/(main)/skill-eval/grayscale`, `/(main)/skill-eval/trigger/[skillName]`, `/(main)/skill-eval/_batch` | `SkillAnalysisPage`, `GrayscalePage`, `SkillEvalTriggerPage`, `BatchEvaluation` | Skill 分析：静态、A/B、触发、批量 |
@@ -56,7 +56,7 @@ API 路由处理器位于其旁的 `src/app/api/**/route.ts` 下——见 [file-
 ├─ 实验                         → /experiments
 ├─ 评测数据集                   → /dataset
 └─ 评估器                       → /metrics
-诊断分析                       → /fault
+故障诊断                       → /fault
 持续优化 (groupSkills)
 └─ Skill 工作台                → /skills
 配置 (configGroup)
@@ -74,7 +74,7 @@ Skill 在持续优化分组中只有一个正式入口，进入统一对话工�
 
 | 侧边栏显示名 | 实际路由 | 备注 |
 |---|---|---|
-| 诊断分析 | `/fault` | 复用既有智能诊断页，非独立 `/diagnosis` |
+| 故障诊断 | `/agent-debug` | 轨迹画像、异常分析与根因报告 |
 | 评估器 | `/metrics` | 评测器中心（`MetricsPage` + `metrics/evaluators/[id]`） |
 | Skill | `/skills` | 对话工作台；会话固定 Skill、推进工作版本，右侧选择器可旁路浏览其他资产 |
 | Skill 管理中心 | `/config/skills` | 原 SkillHub 资产列表与版本管理 |
@@ -84,7 +84,7 @@ Skill 在持续优化分组中只有一个正式入口，进入统一对话工�
 
 | 状态 | 路由 | 说明 |
 |---|---|---|
-| ✅ 侧边栏直达 | `/dashboard` `/quickstart` `/agents` `/trace` `/version-analysis` `/experiments` `/dataset` `/metrics` `/fault` `/skills` `/config/skills` `/modelconfig/registry` `/modelconfig/web-search` `/accessconfig/install` | `/version-analysis` 是版本能力统一入口；`/skills` 为工作台，`/config/skills` 为长期资产管理 |
+| ✅ 侧边栏直达 | `/dashboard` `/quickstart` `/agents` `/trace` `/version-analysis` `/experiments` `/dataset` `/metrics` `/agent-debug` `/skills` `/config/skills` `/modelconfig/registry` `/modelconfig/web-search` `/accessconfig/install` | `/version-analysis` 是版本能力统一入口；`/skills` 为工作台，`/config/skills` 为长期资产管理 |
 | 🔁 页签或页面内可达 | `/version-management`、`/skill-generator` `/skill-eval` `/skill-opt`、`/skill-history` `/skill-detail`、`/details`、`/skill-opt/[name]/[version]`、`/infra` | 由版本或 Skill 页签及父页面跳转。推理基础设施入口在快速开始页 |
 | 🚫 存在但未挂导航 | `/skill-workbench` `/quality` `/eval` `/memory` `/optapi` `/security` `/skill-release` `/modelconfig`(index) `/accessconfig/{channels,webhooks,health}` `/config/runtimes` `/config/agent-runtime` | `/skill-workbench` 是 `/skills` 的兼容别名。Agent 运行时设置可以通过地址直接访问 |
 
@@ -105,19 +105,9 @@ Skill 在持续优化分组中只有一个正式入口，进入统一对话工�
 
 - **应用外壳** — `shell/{AppSidebar,AppTopBar,PageContainer,PageHeader,providers}.tsx`。页面在 `<PageContainer>` 内渲染（左对齐、全幅——不要手写居中）。
 - **评测** — `eval/*`（`Dashboard`、`SkillEvaluation`、`TrajectoryEvalCenter`、`EvaluationRunDetailView`、`ExecutionRecordsTable`、`EvaluatorFindingsView`）以及 `evaluation/*`（`EvaluationContent`、`EvaluationFindings`）。
-- **可观测性** — `observe/{AgentTraceView,TraceDrawer,AgentDebugCard,VersionWorkspaceTabs}.tsx`（trace 树由 `buildAgentCallTree` 渲染）。Trace 列表主体在 `app/(main)/trace/page.tsx`，列宽存 `trace.columnWidths.v1`，列显隐存 `trace.columnVisibility.v1`；用户标签列默认显示，系统标签列默认隐藏；隐藏用户标签列后，操作列不再提供标签编辑入口。筛选栏的用户标签下拉支持版本/业务标签混合多选，按类型及名称前缀聚类；前缀作为无框行标题，标签以可换行的胶囊横向排列。多个标签使用 AND 语义并写入 `tagIds` URL 参数。`version-workspace-navigation.ts` 定义版本分析与版本管理两个页签的路由归属；页面分别位于 `app/(main)/version-analysis/page.tsx` 与 `app/(main)/version-management/page.tsx`。
-  - `AgentDebugCard` 使用持续挂载的纵向模块卡与独立 Skills 核验区。模块收到首条真实事件后按到达顺序出现，默认展开；后续段落追加到同一卡片，保留用户折叠状态，不自动滚动。没有过程内容或报告证据的模块收在紧凑提示行；切换 Execution 或重试到新 run 时重置展示。`DiagnosisProgressFeed` 标注来源、接收时间和真实 Trace 引用，默认展示最近四段，历史可展开。
-  - 模块标签由 `getModuleActivity` 与 `DiagnosisModuleStatus` 投影已有事件，不改变诊断调度。该模块 `analysis/stage.started` 驱动蓝色检查状态，以 1.1 秒周期旋转；`update` 保留本轮状态，`completed/failed/skipped` 停止旋转。单独的 `evidence` 或全局工具事件不推断检查开始。已开始或仅收到证据/阶段更新的模块 60 秒没有新事件均显示琥珀色等待标签，以 2.4 秒周期缓慢旋转（表示等待更新，不推断正在检查），并在卡片标题区域保留模块最近更新时间；状态读取失败或 `progress.unavailable` 显示红色未知状态并停止旋转，最终报告覆盖过程态。新内容按同一 `runId` 的递增 `seq` 播放 700ms 标签提示；初次恢复历史、重复轮询与跨运行记录不播放。动效限于标签，使用共享令牌，并遵循 `prefers-reduced-motion`；模块身份图标静止；完成采用绿色静态图标，完成不等于检查正常。颜色复用共享 `StatusBadge` 状态样式，不在页面增加颜色说明栏。
-  - `SkillsAnalysisSection` 的外层折叠控制完整正文，包括过程、报告和历史入口；通过 `aria-controls` 关联内容容器，隐藏时保留内部展开状态。新任务进入 running 时默认展开，后续轮询与请求响应不能覆盖用户手动收起。完成时报告优先，过程移入默认折叠的历史区；收起时仅保留标题摘要及必要的异常提示。
-  - `observe/agent-debug-presentation.ts` 从最终报告提取模块结论；`progress` 只承载待最终报告确认的阶段内容。`stepRecords` 是被诊断任务的执行证据，不能据此推断诊断成功。缺失结论、整次跳过、提前结束、后台失败和状态读取失败分别展示。运行中主诊断与 Skills 继续使用原有三秒轮询；主诊断请求失败保留过程并继续查询，请求版本隔离重试前的迟到响应。
-  - 顶部同时显示最近真实进展时间与最近成功查询时间；超过一分钟没有新事件提示等待，不靠心跳、时间或固定顺序生成进度。过程写入异常与达到保留上限分别提示。中途失败保留已收到的段落，最终报告返回后作为结论真源，阶段内容仍可回看。旧缓存没有 `progress` 时仍能展示报告，不补造历史过程。
-  - 列表保留可见页面的五秒静默刷新、Goal Plus worker 折叠和多选标签；当前请求未结束时跳过自动刷新，切换筛选/分页或卸载时通过 `AbortController` 取消旧请求。请求序号拦截迟到响应，最新请求完成后统一释放加载状态，避免慢请求被轮询替换后一直显示骨架。当前页使用 `listPart=records`，成功后独立加载 `listPart=stats`，统计每 30 秒检查刷新且不重叠；切换筛选清除旧统计并忽略迟到响应。统计未知时分页由 `hasMore` 驱动，不伪造总数；HTTP 错误明确提示，后台刷新失败保留已有记录，统计失败不清空列表。
-  - Trace 列表内详情并行请求 Session 与轻量 Execution 元数据，状态更新不等待大正文，执行中/超时以及父子关系待就绪时继续轮询，已结束且关系就绪后停止。父子 Trace 导航按 taskId 精确匹配，取消旧请求并用请求序号丢弃迟到响应；加载期间不展示上一个 Trace。
-  - Trace 页面、顶部搜索栏与筛选侧栏通过 `src/lib/client/trace-facets.ts` 共享同一用户、同一字段正在进行的筛选项请求，统一读取 JSON 后分发给各调用方。请求成功或失败后即释放，不缓存已完成结果；后续打开筛选仍重新取数，各组件继续独立处理卸载与失败。列表请求和全局 `apiFetch` 不参与这一去重。
-  - `lib/client/use-trace-filter-memory.ts` 通过共享 nuqs parser 管理筛选记忆，写入按部署前缀及账号隔离的 `sessionStorage`（`trace.filters.v1:<prefix>:<user>`）。仅首次进入不带查询参数的 `/trace` 时批量恢复，显式 URL 优先；列表等待恢复完成后请求，避免先按默认条件加载。只保存筛选，不保存分页、排序或 `taskId`；重置批量清空筛选并移除记忆，损坏或不可用的存储不阻塞列表。
-  - 列表点击详情与导入后的“打开 Trace”仅在这两类导航动作上给 `setTaskIdParam` 指定 `history: 'push'`，保留列表 URL 中的筛选和分页，支持浏览器后退/前进。页面内“返回列表”继续使用 `replace`；无效 `taskId` 保留目标 URL 并显示重试/返回列表，避免静默跳回列表；筛选参数与全局 `NuqsAdapter` 的默认历史策略不变。父子 Trace 之间继续通过 `router.push` 导航。
-  - Trace ID 使用 `IdChip` 的自适应宽度模式；可排序表头使用统一双三角图标。子 Agent 展开/收起复用 `TermPopover` 提示，根 Agent 保持展开；`slowOnly` 使用严格 `duration > 60000` 的事件筛选，锁定耗时选择但保留 Agent 层级上下文。
-  - `ContentModal` 为 `SmartViewer` 启用 `fullContent`，展开弹窗 JSON 全部层级并显示完整长字符串和大数组，普通内联预览保持限长。共享 `copy-text.ts` 优先 Clipboard API，回退 textarea 放在当前聚焦的 dialog/alertdialog 内，兼容焦点锁；清理后恢复原焦点。
+- **可观测性** — `observe/{AgentTraceView,TraceDrawer,VersionWorkspaceTabs}.tsx`（trace 树由 `buildAgentCallTree` 渲染）。Trace 列表主体在 `app/(main)/trace/page.tsx`，列宽存 `trace.columnWidths.v1`，列显隐存 `trace.columnVisibility.v1`；用户标签列默认显示，系统标签列默认隐藏；隐藏用户标签列后，操作列不再提供标签编辑入口。筛选栏的用户标签下拉支持版本/业务标签混合多选，按类型及名称前缀聚类；前缀作为无框行标题，标签以可换行的胶囊横向排列。多个标签使用 AND 语义并写入 `tagIds` URL 参数。`version-workspace-navigation.ts` 定义版本分析与版本管理两个页签的路由归属；页面分别位于 `app/(main)/version-analysis/page.tsx` 与 `app/(main)/version-management/page.tsx`。
+  - 故障诊断位于 `app/(main)/agent-debug/`，通过轨迹画像、异常分析和根因报告三个页签展示 JSON 诊断产物。
+
 - **Skills** — `skills/*`（`SkillCatalogV2`、`SkillDiagnosis`、`SkillRegistry`、`SkillWorkspaceTabs`）、`skill-generator/*`；`skill-workspace-navigation.ts` 定义四个页签的路由归属。
 - **Skill 工作台** — `skill-workbench/*` 通过 `/api/skill-workbench` 与 `/api/skill-management` BFF 编排旧引擎。`SkillWorkbenchShell` 把顶部 `Skill + version` 作为右栏资产上下文，详情、正式评估、实验和优化记录都跟随版本切换；正式评估和实验不要求或创建过程会话，顶部切换也不会改变左侧过程会话。生成/优化会话只保存过程，未发布草稿仍由 `sessionId` 隔离；当前过程会话同时写入 `/skills?sessionId=...`，初始化、历史选择、新建以及浏览器前进后退都以该参数为准，无效 ID 不回退最近会话。同一过程会话进入优化后，`OptimizationConversation` 在原单滚动区内先投影 `GenerationHistory`，再展示各轮优化消息与原位结果卡，不创建第二个输入框或嵌套滚动区；发布导致 `source` 变更也不会隐藏生成消息。`GenerationConversation` 与 `OptimizationConversation` 复用 `ConversationProcessDisclosure` 渲染思考和工具过程：状态行默认折叠，展开后分别显示完整思考文本或限高可滚动的命令结果，运行、成功和失败状态只使用共享设计令牌。左侧 Copilot 宽度由可拖拽分隔条控制并写入浏览器本地存储；历史会话由带文字的顶部按钮控制，并以临时浮层覆盖在对话区上方，不参与布局宽度计算；点击遮罩、选择会话、新建对话或按 `Escape` 后收起。历史列表使用独立滚动容器，消息块对任意长文本强制断行。生成完成会选中草稿并打开详情，发布后再切换为正式资产。生成/优化 SSE 只是发起页的低延迟投影；服务端为当前 Agent 消息串行合并 checkpoint，最终 flush 完成后才提交任务终态。其他页面通过同源通知快速发现任务，并以 1 秒运行轮询、4 秒空闲轮询从服务端追赶，同源通知不承载正文且不是数据真源。优化候选发布或放弃后会广播 `optimization-record-changed`，旁观页立即从服务端重载会话、记录与版本目录；空闲轮询还会比较记录的 `id/status/publishedVersion/updatedAt` 指纹作为漏通知兜底。优化流首次收到 `verify_progress` 或 `verify_ok` 时，会串行持久化任务第 3 步“执行质量校验”，使刷新页和旁观页使用与发起页相同的阶段真值。固定“Skill 优化”动作先调用 `/api/skill-opt/plan` 聚合全部未解决问题，再把 `planId` 交给旧优化 bridge；归并计划、编辑范围保护、结构/脚本真值/行为三层自验证和 repair 事件都会投影并持久化到 `OptimizationConversation`。每次优化运行先创建稳定 `runId/taskId/recordId`，并把同一个不可见 `optimization_meta` block 写入触发它的用户消息和对应 Agent 消息；时间线只按这组结构化标识在每轮问题下原位渲染进度、候选摘要和操作按钮，不再按创建时间推测。缺少标识的存量记录独立标为“未关联的历史优化记录”。候选随后执行快照静态质量规则；界面将优化执行失败、候选质量未通过和候选已发布分开显示，避免跨轮状态混淆。`OptimizationRecordsPanel` 使用记录列表 + 报告详情布局，以 `vN → vN+1` 展示顶部所选基线版本的记录、Monaco 行级 diff、来源会话、阻断问题以及修复、放弃和发布动作；质量规则通过后可从左侧卡片或右侧报告直接发布下一版本，Skill 实验不再提供新建候选复测入口。发布确认使用站内模态框；发布后工作台切换到新正式版本，同时创建新基线的优化会话并复制可见消息历史，旧优化会话及旧 plan 保留为审计边界。`StaticEvaluationPanel` 将评估器执行状态与质量门禁状态分开显示；`ExperimentPanel` 内嵌同一 `ExperimentWizard`，Skill 实验按当前用户、Skill 与版本过滤；创建页与 `SkillExperimentResult` 都通过 `useEvaluatorLookup` 使用评估器注册表中的 canonical 名称，冻结快照只保存稳定 ID，存量快照展示时同样按注册表解析。A/B 结果由 `ab-comparison.ts` 按 Case 交集配对聚合，只有两侧均有综合分的 Case 才进入组均分、胜负统计和逐评估器双色分解；单侧结果归入未配对。`SkillExperimentResult` 对 A/B 展示双组综合分和胜负筛选的配对表；运行中只显示固定进度与单条明细，顶部双组均分、评估器聚合条和胜负结论保持占位，全部执行和结果行收敛后再一次发布。表格每侧只聚合综合、结果、轨迹三类得分，长文本默认两行截断并可点击展开，明细容器同时提供横向与纵向滚动，数据集顶层 `expectedOutput` 会映射为参考输出。A/B 每侧的详情入口通过执行 taskId 映射回 backing `ExperimentCase`，复用标准 `ExperimentCaseDetail`，重试则复用灰度任务的单侧重评能力；重评期间保留上一版稳定分。触发分析与用例分析继续使用带纵向滚动的单组详情。所有详情始终留在工作台右侧；全局实验仍保留原路由与导航。样式仅使用共享令牌。
 - **Skill 会话与资产上下文** — 会话固定 `skillName`，并在本会话发布成功后推进 `workVersion`；历史任务仍记录各轮精确基线。历史浮层直接展示 `skillName + workVersion`，长名称复用 `TruncateText` 做单行省略与完整名称提示。顶部 `Skill + version` 控制右栏四个页签，即使与会话版本不一致也可查看和运行正式评估、实验并查看该基线的优化记录。左侧空会话的管理中心入口通过 session context BFF 完成首次绑定；点击历史会话、生成或优化入口会恢复/切换到其精确工作版本。
