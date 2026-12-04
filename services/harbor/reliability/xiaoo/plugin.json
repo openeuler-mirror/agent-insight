@@ -1,6 +1,0 @@
-[
-  {"id": "insight_reliability_xiaoo_tool_pre", "hook_point": "*.Tool.*.pre", "command": "python3 /opt/reliability/xiaoo/bridge.py"},
-  {"id": "insight_reliability_xiaoo_tool_post", "hook_point": "*.Tool.*.post", "command": "python3 /opt/reliability/xiaoo/bridge.py"},
-  {"id": "insight_reliability_xiaoo_llm_pre", "hook_point": "*.Llm.complete.pre", "command": "python3 /opt/reliability/xiaoo/bridge.py"},
-  {"id": "insight_reliability_xiaoo_llm_error", "hook_point": "*.Llm.complete.error", "command": "python3 /opt/reliability/xiaoo/bridge.py"}
-]

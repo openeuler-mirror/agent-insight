@@ -40,7 +40,6 @@ else:
     from reliability.evidence import CONTRACT, EVIDENCE_FILES, read_lines, summarize
 
 RELIABLE_OPENCODE_MOUNTED_IMPORT = "reliability.agents:ReliableOpenCodeMounted"
-RELIABLE_XIAOO_MOUNTED_IMPORT = "reliability.agents:ReliableXiaoOMounted"
 
 
 def read_json(path):
@@ -485,19 +484,16 @@ def trial_mirror_arguments(settings, task, harness_args):
     return args
 
 
-def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, xiaoo_mounted=False, agent_config=None, public=None):
+def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, agent_config=None, public=None):
     agent = identifier(request["agent"])
     native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
     reliability = request.get("reliability")
     if reliability is not None:
-        if native_agent:
-            agent_spec = RELIABLE_OPENCODE_MOUNTED_IMPORT
-        elif agent == XIAOO_AGENT and xiaoo_mounted:
-            agent_spec = RELIABLE_XIAOO_MOUNTED_IMPORT
-        else:
-            raise ValueError("可靠性评测需要挂载执行机上的 OpenCode 或 xiaoO")
+        if not native_agent:
+            raise ValueError("可靠性扰动目前只支持挂载运行的本机 OpenCode")
         condition, rules = requested_rules(reliability)
+        agent_spec = RELIABLE_OPENCODE_MOUNTED_IMPORT
     if agent_config is None:
         args = ["-a", agent_spec, "-m", request["model"]]
     else:
@@ -562,7 +558,6 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     config = harbor_agent_timeout_config(agent_timeout_seconds) if agent_timeout_seconds is not None else None
     agent_options, env = agent_run_options(
         request, api_key_name, base_url, model_env, mounted,
-        xiaoo_mounted=agent == XIAOO_AGENT and any(arg.startswith("binary_source=") for arg in harness_args),
         agent_config=config["agents"][0] if config else None, public=public,
     )
     args = [harbor_cli, "run", "-p", str(public.resolve()), *agent_options,
@@ -667,12 +662,9 @@ def collect_trial_submission(request, run, trial, mounted, harness_args, model_e
     return receipt
 
 
-# Agent logs kept in the submission, with separate filenames for truncated copies.
-AGENT_FILES = {
-    "opencode.txt": "opencode.tail.txt",
-    "opencode-server.log": "opencode-server.tail.log",
-    "xiaoo-stderr.log": "xiaoo-stderr.tail.log",
-}
+# Agent files kept in the submission, each with the name used when only its tail is kept:
+# OpenCode's JSON output, and OpenCode's own log copied out of the sandbox session.
+AGENT_FILES = {"opencode.txt": "opencode.tail.txt", "opencode-server.log": "opencode-server.tail.log"}
 AGENT_OUTPUT_LIMIT = 4 * 1024 * 1024
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)
 
@@ -740,20 +732,14 @@ def matches_agent(result, request):
             or (result.get("agent_info") or {}).get("version") != kwargs.get("version")
         ):
             return False
-    identity = dispatched_agent
     custom_import = CUSTOM_AGENTS.get(dispatched_agent)
-    if dispatched_agent == XIAOO_AGENT and "reliability" in request:
-        identity = "reliable-xiaoo-mounted"
-        custom_import = RELIABLE_XIAOO_MOUNTED_IMPORT
-        if not config.get("kwargs", {}).get("binary_source"):
-            return False
     if not custom_import:
         return name == request["agent"] and not import_path
     # Harbor can record a custom class in either field, depending on the CLI version.
     known_adapter = (name == custom_import and not import_path) or (
-        import_path == custom_import and name in (None, identity)
+        import_path == custom_import and name in (None, dispatched_agent)
     )
-    return known_adapter and (result.get("agent_info") or {}).get("name") == identity
+    return known_adapter and (result.get("agent_info") or {}).get("name") == dispatched_agent
 
 
 def trial_rewards(result):
@@ -1021,9 +1007,7 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
                 if configured != model:
                     raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
                 profile = work / "xiaoo-profile"
-                stage_xiaoo_profile(
-                    local, profile, config_path, instruction, llm, reliability="reliability" in request,
-                )
+                stage_xiaoo_profile(local, profile, config_path, instruction, llm)
             if job:
                 job.profiles[profile_key] = (local, profile)
 

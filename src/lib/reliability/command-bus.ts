@@ -26,7 +26,7 @@ import { mergeTraceFacts } from '@/lib/trace-reference'
 
 import { prisma } from '@/lib/storage/prisma'
 import { ReliabilityError } from '@/lib/reliability/client-registry'
-import { ACTION as ENVIRONMENT_ACTION, RECEIPT_TIMEOUT_MS, validateContext, contextDigest } from '../../../packages/benchmark-protocol/environment.cjs'
+import { ACTION as ENVIRONMENT_ACTION, validateContext, contextDigest } from '../../../packages/benchmark-protocol/environment.cjs'
 
 export const WHITELISTED_ACTIONS = [
   'APPLY_CLIENT_CONFIG',
@@ -165,11 +165,9 @@ export function assertPayloadSafe(action: CommandAction, payload: Record<string,
   }
 }
 
-export function ackTimeoutMs(action?: string): number {
+export function ackTimeoutMs(): number {
   const sec = Number(process.env.AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC || 5)
-  const configured = Math.max(1, Number.isFinite(sec) ? sec : 5) * 1000
-  // Keep preparation open for the full client receipt attempt.
-  return action === ENVIRONMENT_ACTION ? Math.max(configured, RECEIPT_TIMEOUT_MS) : configured
+  return Math.max(1, Number.isFinite(sec) ? sec : 5) * 1000
 }
 
 export function commandTtlMs(): number {
@@ -269,11 +267,7 @@ export async function sweepUnackedCommands(user?: string): Promise<number> {
     where: {
       ...(user ? { user } : {}),
       status: 'SENT',
-      receivedAt: null,
-      OR: [
-        { action: { not: ENVIRONMENT_ACTION }, sentAt: { lt: cutoff } },
-        { action: ENVIRONMENT_ACTION, sentAt: { lt: new Date(Date.now() - ackTimeoutMs(ENVIRONMENT_ACTION)) } },
-      ],
+      sentAt: { lt: cutoff },
     },
     data: {
       status: 'DELIVERY_FAILED',
@@ -410,25 +404,14 @@ export async function claimNextCommand(clientId: string, options: { signal?: Abo
     orderBy: { createdAt: 'asc' },
   })
   if (!command || options.signal?.aborted) return null
-  const sentAt = new Date()
   const claimed = await prisma.reliabilityCommand.updateMany({
-    where: { commandId: command.commandId, clientId, status: 'CREATED', expiresAt: { gt: sentAt } },
-    data: { status: 'SENT', sentAt, channel: 'poll' },
+    where: { commandId: command.commandId, clientId, status: 'CREATED', expiresAt: { gt: new Date() } },
+    data: { status: 'SENT', sentAt: new Date(), channel: 'poll' },
   }).then(undefined, (error: unknown) => {
     if ((error as { status?: number })?.status === 409) return { count: 0 }
     throw error
   })
-  if (!claimed.count) return null
-  if (options.signal?.aborted) {
-    if (command.action === ENVIRONMENT_ACTION) {
-      // This poll never returned the frame. Release only its unacknowledged claim.
-      await prisma.reliabilityCommand.updateMany({
-        where: { commandId: command.commandId, clientId, status: 'SENT', receivedAt: null, sentAt, channel: 'poll' },
-        data: { status: 'CREATED', sentAt: null, channel: null },
-      })
-    }
-    return null
-  }
+  if (!claimed.count || options.signal?.aborted) return null
   return {
     type: 'COMMAND',
     commandId: command.commandId,
@@ -439,19 +422,13 @@ export async function claimNextCommand(clientId: string, options: { signal?: Abo
   }
 }
 
-export async function getCommand(commandId: string, store = prisma) {
-  const command = await store.reliabilityCommand.findUnique({ where: { commandId } })
-  if (command?.status !== 'SENT' || !command.sentAt || command.receivedAt) return command
-  const cutoff = new Date(Date.now() - ackTimeoutMs(command.action))
-  if (command.sentAt >= cutoff) return command
-  try {
-    await store.reliabilityCommand.updateMany({
-      where: { commandId, status: 'SENT', sentAt: { lt: cutoff }, receivedAt: null },
-      data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT', errorMessage: '指令已发送但未在 ACK 窗口内收到 RECEIVED', completedAt: new Date() },
-    })
-  } catch (error) {
-    // A newer receipt can commit while the Core is settling the overdue claim.
-    if ((error as { status?: number })?.status !== 409) throw error
-  }
-  return store.reliabilityCommand.findUnique({ where: { commandId } })
+export async function getCommand(commandId: string) {
+  const command = await prisma.reliabilityCommand.findUnique({ where: { commandId } })
+  const cutoff = new Date(Date.now() - ackTimeoutMs())
+  if (command?.status !== 'SENT' || !command.sentAt || command.sentAt >= cutoff) return command
+  await prisma.reliabilityCommand.updateMany({
+    where: { commandId, status: 'SENT', sentAt: { lt: cutoff }, receivedAt: null },
+    data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT', errorMessage: '指令已发送但未在 ACK 窗口内收到 RECEIVED', completedAt: new Date() },
+  })
+  return prisma.reliabilityCommand.findUnique({ where: { commandId } })
 }

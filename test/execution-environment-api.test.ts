@@ -30,7 +30,7 @@ const database = createIsolatedDatabase()
 const { prismaRaw: control } = require('../src/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
 const { createInstallToken, registerClient } = require('../src/lib/reliability/client-registry') as typeof import('@/lib/reliability/client-registry')
 const { createEnvironmentPreparation, getEnvironmentPreparation } = require('../src/lib/engine/experiment/environment-preparation') as typeof import('@/lib/engine/experiment/environment-preparation')
-const { applyCommandStatus, assertPayloadSafe, claimNextCommand } = require('../src/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
+const { applyCommandStatus, assertPayloadSafe } = require('../src/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
 const { ACTION, PROTOCOL, contextDigest } = require('../packages/benchmark-protocol/environment.cjs')
 
 const user = 'environment-api-test'
@@ -149,37 +149,15 @@ test('legacy multiline dataset Cases without ids remain selectable for environme
   assert.equal(task.state, 'checking')
 })
 
-test('preparation honors the client receipt window and retries use a new ID after the delivery fails', async () => {
+test('preparation ACK keeps its short deadline and a retry does not reuse an unacknowledged task', async () => {
   const input = await fixture()
   const first = await createEnvironmentPreparation(user, input, store, dispatch)
-  await store.reliabilityCommand.update({ where: { commandId: first.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 10_000) } })
-  assert.equal((await getEnvironmentPreparation(user, first.taskId, store)).state, 'checking')
-  await store.reliabilityCommand.update({ where: { commandId: first.taskId }, data: { sentAt: new Date(Date.now() - 120_000) } })
+  await store.reliabilityCommand.update({ where: { commandId: first.taskId }, data: { status: 'SENT', sentAt: new Date(Date.now() - 60000) } })
   const failed = await getEnvironmentPreparation(user, first.taskId, store)
   assert.equal(failed.state, 'failed')
-  assert.equal(failed.issues[0].code, 'ACK_TIMEOUT')
   assert.match(failed.message, /未确认收到/)
-  assert.equal((await store.reliabilityCommand.findUnique({ where: { commandId: first.taskId } }))?.status, 'DELIVERY_FAILED')
   const retry = await createEnvironmentPreparation(user, { ...input, requestId: 'ack-retry-0000' }, store, dispatch)
   assert.notEqual(retry.taskId, first.taskId)
-})
-
-test('a disconnected poll releases its prepared command for the next live poll', async () => {
-  const input = await fixture()
-  const task = await createEnvironmentPreparation(user, input, store, dispatch)
-  const controller = new AbortController()
-  const delegate = store.reliabilityCommand
-  const update = delegate.updateMany
-  delegate.updateMany = (async args => {
-    const result = await update.call(delegate, args)
-    if (args?.data.status === 'SENT') controller.abort()
-    return result
-  }) as typeof delegate.updateMany
-  try {
-    assert.equal(await claimNextCommand(input.clientId, { signal: controller.signal }), null)
-    assert.equal((await delegate.findUnique({ where: { commandId: task.taskId } }))?.status, 'CREATED')
-  } finally { delegate.updateMany = update }
-  assert.equal((await claimNextCommand(input.clientId))?.commandId, task.taskId)
 })
 
 test('ready results become invalid when dataset contents or host health change', async () => {

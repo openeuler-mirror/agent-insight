@@ -5,7 +5,7 @@ const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { promisify } = require('node:util')
 const { benchmarkRuntime, runtimeBootstrap, installBenchmarkRuntime } = require('../benchmark-runtime.cjs')
-const { harborAgentForTarget, isHostOpenCodeAgent, supportsHarborReliability } = require('../protocol.cjs')
+const { harborAgentForTarget, isHostOpenCodeAgent } = require('../protocol.cjs')
 const run = promisify(execFile)
 const adapterDirs = ['../../harbor', '../../../../harbor'].map(dir => path.resolve(__dirname, dir))
 const customAgents = new Map([
@@ -24,9 +24,6 @@ async function checkEnvironment(context, services) {
   const legacy = context.platform === 'harbor'
   const agent = legacy ? context.agent : harborAgentForTarget(context.platform, context.agent)
   if (!agent) return unavailable('所选 Agent 尚未接入 Benchmark 执行环境。请选择其他 Agent。')
-
-  const wanted = context.experiment?.reliability?.catalogVersion
-  if (wanted && !supportsHarborReliability(agent)) return unavailable('可靠性评测支持本机 OpenCode 和 xiaoO。')
 
   const local = isHostOpenCodeAgent(agent)
   if (local) {
@@ -66,13 +63,9 @@ async function checkEnvironment(context, services) {
     } catch {
       return unavailable('所选 Agent 的 Benchmark 执行适配无法加载，请检查客户端组件版本。')
     }
+    const wanted = context.experiment?.reliability?.catalogVersion
     if (wanted) {
-      if (agent === 'xiaoo') {
-        const hasBridge = existsSync(path.join(adapterDir, 'reliability', 'xiaoo', 'plugin.json'))
-        const hasAdapter = hasBridge && await run(runtime.cli, ['agent', 'schema', 'reliability.agents:ReliableXiaoOMounted', '--json'], { timeout: 5000, env })
-          .then(() => true, () => false)
-        if (!hasAdapter) return unavailable('客户端缺少 xiaoO 的可靠性评测组件，请升级客户端。')
-      }
+      if (!local) return unavailable('可靠性评测当前只支持本机 OpenCode。')
       if (!existsSync(path.join(adapterDir, 'reliability', '__init__.py'))) return unavailable('客户端缺少可靠性扰动组件，请升级客户端。')
       const version = await run(runtime.python, [path.join(adapterDir, 'benchmark.py'), 'reliability-catalog'], { timeout: 10_000, env })
         .then(({ stdout }) => JSON.parse(stdout.trim().split('\n').at(-1)).version, () => '')

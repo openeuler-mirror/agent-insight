@@ -99,39 +99,9 @@ test('restored terminal tasks are checked again and uncertain POST retries prese
   }
   const ids: string[] = []
   const view = harness(async (_url, options) => { ids.push(JSON.parse(String(options?.body)).requestId); if (ids.length === 1) throw new Error('connection interrupted'); return task('ready') })
-  assert.equal(await view.render().check(), true)
-  assert.equal(ids.length, 2)
-  assert.equal(ids[0], ids[1])
-})
-
-test('lost delivery can be retried without another click; a temporary status failure reads the same task again', async () => {
-  const ids: string[] = []
-  const reads: string[] = []
-  const view = harness(async (url, options) => {
-    if (options?.method === 'POST') {
-      ids.push(JSON.parse(String(options.body)).requestId)
-      return task('checking')
-    }
-    reads.push(url)
-    if (reads.length === 1) return new Response('{}', { status: 503 })
-    if (ids.length === 1) return new Response(JSON.stringify({ taskId: 'task', contextDigest: 'digest', state: 'failed', issues: [{ code: 'ACK_TIMEOUT' }] }))
-    return task('ready')
-  })
-  assert.equal(await view.render().check(), true)
-  assert.equal(ids.length, 2)
-  assert.notEqual(ids[0], ids[1])
-  assert.equal(reads[0], reads[1])
-})
-
-test('exhausted delivery retries surface an error instead of advancing the wizard', async () => {
-  let posts = 0
-  const view = harness(async (_url, options) => {
-    if (options?.method === 'POST') posts++
-    return new Response(JSON.stringify({ taskId: 'task', contextDigest: 'digest', state: 'failed', message: '未收到确认', issues: [{ code: 'ACK_TIMEOUT' }] }))
-  })
   assert.equal(await view.render().check(), false)
-  assert.equal(view.render().message, '未收到确认')
-  assert.equal(posts, 3)
+  assert.equal(await view.render().check(), true)
+  assert.equal(ids[0], ids[1])
 })
 
 test('late results cannot advance a changed selection or overwrite its saved task', async () => {

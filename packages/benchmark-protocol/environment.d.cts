@@ -17,7 +17,6 @@
 export const PROTOCOL: 'execution-environment/v1'
 export const ACTION: 'PREPARE_EXECUTION_ENVIRONMENT'
 export const TIMEOUT_MS: number
-export const RECEIPT_TIMEOUT_MS: number
 export type EnvironmentContext = {
   protocol: typeof PROTOCOL
   clientId: string
@@ -41,5 +40,4 @@ export function validateContext(value: unknown): EnvironmentContext
 export function contextDigest(value: EnvironmentContext): string
 export function preparationMessage(state: string, durationHint?: string): string
 export function isHostOpenCodeAgent(agent: unknown): boolean
-export function supportsHarborReliability(agent: unknown): boolean
 export function harborAgentForTarget(platform: string, agent: string): string | null

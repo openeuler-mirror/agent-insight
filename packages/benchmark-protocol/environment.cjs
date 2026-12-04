@@ -20,7 +20,6 @@ const { digest } = require('./execution.cjs')
 const PROTOCOL = 'execution-environment/v1'
 const ACTION = 'PREPARE_EXECUTION_ENVIRONMENT'
 const TIMEOUT_MS = 45 * 60 * 1000
-const RECEIPT_TIMEOUT_MS = 30_000
 const key = /^[a-z][a-z0-9-]{0,63}$/
 const text = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value)
 function invalid() { throw Object.assign(new Error('执行环境请求不合法，请重新选择数据集和执行主机'), { code: 'ENVIRONMENT_CONTEXT_INVALID' }) }
@@ -51,10 +50,6 @@ function validateContext(value) {
 }
 const isHostOpenCodeAgent = agent => /^opencode-host\.[A-Za-z0-9_.-]{1,114}$/.test(agent)
 
-function supportsHarborReliability(agent) {
-  return isHostOpenCodeAgent(agent) || agent === 'xiaoo'
-}
-
 function harborAgentForTarget(platform, agent) {
   if (platform === 'opencode' && /^[A-Za-z0-9_.-]{1,114}$/.test(agent)) return `opencode-host.${agent}`
   if (platform === 'xiaoo' && agent === 'defaultagent') return 'xiaoo'
@@ -73,4 +68,4 @@ function preparationMessage(state, durationHint) {
     : durationHint === 'minutes' ? '正在准备运行环境，可能需要几分钟。完成后将自动进入下一步。' : '正在准备运行环境…'
   return ''
 }
-module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, RECEIPT_TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget, isHostOpenCodeAgent, supportsHarborReliability }
+module.exports = { PROTOCOL, ACTION, TIMEOUT_MS, validateContext, contextDigest, preparationMessage, harborAgentForTarget, isHostOpenCodeAgent }
