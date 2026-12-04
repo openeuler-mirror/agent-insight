@@ -34,6 +34,8 @@ Choose **Select Trace (选择 Trace)**. Narrow the list by search, time, or user
 
 Avoid watch mode for the first run. Watch mode continuously evaluates later Traces and is better introduced after a controlled example works.
 
+JiuwenSwarm enterprise Agents match existing Traces through their authorized-directory names while retaining stable execution IDs. If a name mapping is missing, update and restart the Insight resident client and wait for capability refresh. Same-named Agents across instances/groups share candidate Traces within the same Insight user. See [existing Trace selection, Chinese](../../../zh/how-to/evaluation/experiments.md#选择已有-trace).
+
 To generate a new JiuwenSwarm Trace, prepare a dataset with a task input and keep the Gateway, AgentServer, OTLP collector, and Agent Insight client online. Select `main_agent` and the dataset, choose **Generate Trace**, then select the client host, a model configured in the Gateway (or **Platform default**), and a Case. The client sends the task to a fresh JiuwenSwarm session. See the [experiment guide, Chinese](../../../zh/how-to/evaluation/experiments.md#生成新-trace) for setup and troubleshooting.
 
 ## Step 3: Provide reference output when needed

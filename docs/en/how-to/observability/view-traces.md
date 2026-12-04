@@ -6,9 +6,11 @@ Collector records retain their source namespace. Timestamp lists, statistics and
 
 ## Viewing traces
 
+For accounts with access to multiple users, the user filter counts published traces visible to the current account.
+
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
 
-If records fail to load, click the outlined **Retry** button above the list. It shows **Retrying…** and is temporarily disabled while the request is pending. Success restores the list; failure shows **Retry failed. Please try again later.** and enables another attempt. Automatic refresh remains in the background without showing the manual retry state.
+The list automatically retries brief network and service failures. If the initial load still fails, select **Retry**. A background refresh keeps the last successful page and shows its update time if the delay persists. Expired sessions and permission errors clear the records. Visible lists refresh about every 5 seconds for running traces, every 15 seconds otherwise, and every 30 seconds once stable. Repeated failures extend the interval up to 60 seconds.
 
 Trace detail loads up to 50 Span structures on opening and up to 50 more per batch as you scroll near the end of the call tree. If the tree is too short to scroll, select **Show more calls**.
 
@@ -54,3 +56,7 @@ Native summary/checkpoint text is now stored separately after redaction and load
 Events defaults to the whole session, with an optional before-this-request interval filter. Context source details are collapsed; content loads when expanded. Timed-out reads are cancelled and their peers disposed. At most two uncooperative underlying reads are retained; the next session can recover after one hang, while two persistent hangs stop further admission until completion or plugin recovery.
 
 Detail tabs stay at the top of the panel. Request identity belongs inside the content area, so switching tabs does not insert a header above the tab bar.
+
+## Dashboard trends and refresh
+
+The dashboard counts executions in the selected window and the preceding window of the same duration. Imported sessions without an execution remain in storage and do not contribute to these metrics. While summaries are being prepared, the dashboard shows available metrics and resumes comparisons once both windows are complete. A temporary refresh failure shows the time of the last successful read. The page retries automatically and reloads when you switch accounts or time windows.

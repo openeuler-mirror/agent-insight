@@ -57,6 +57,8 @@ export function browserApiIdentityHeaders(url:string):Record<string,string>{
   try{key=localStorage.getItem('api_key');}catch{return {};}
   return key?{'x-witty-api-key':key}:{};
 }
+import { fetchTracePage } from './trace-refresh';
+
 export async function apiFetch(url: string, options?: RequestInit): Promise<Response> {
   const fullUrl = URL_PREFIX + url;
   const headers = new Headers(options?.headers);
@@ -124,6 +126,10 @@ export async function apiFetch(url: string, options?: RequestInit): Promise<Resp
     options?.signal?.throwIfAborted();
     if(busyIdentity&&(localStorage.getItem('api_key')!==busyIdentity.key||localStorage.getItem('user_id')!==busyIdentity.user))throw new Error('登录身份已变化，请重新加载');
   };
+  if (method==='GET' && pathname==='/api/observe/data' &&
+      ['records','stats'].includes(new URLSearchParams(url.split('?')[1]).get('listPart') || '')) {
+    return fetchTracePage(fullUrl,{...options,headers},checkBusyIdentity);
+  }
   const busyDeadline=Date.now()+15_000;
   let response = await fetch(fullUrl, { ...options, headers });
   for(let retry=0;method==='GET'&&response.status===503&&response.headers.get('x-storage-retry')==='core-busy'&&retry<3;retry++){

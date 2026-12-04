@@ -100,6 +100,24 @@ class TraceListQueryTests(unittest.TestCase):
         result=query_trace_list(Facts(),'w',routes,ListPlan('stats',filters={'subagents':'main'}))['stats']
         self.assertEqual(result,{'total':201,'failedCount':3,'avgLatencyMs':1000/201,'toolErrorRate':1.0})
 
+    def test_user_facet_counts_only_published_authorized_routes(self):
+        class Facts:
+            def _scope(self, *_):
+                pass
+
+            def _request(self, sql, **_):
+                if sql.startswith('SELECT countIf'):
+                    return b'{"incompatible":0}'
+                assert sql.startswith('SELECT trace_id FROM obs_trace_current FINAL')
+                return b'{"trace_id":"a"}\n{"trace_id":"b"}'
+
+        routes = [dict(trace_id=t, trace_bucket='2026-11-25', created_at_ms=1,
+                       owner_login=login, owner_principal_id='p') for t, login in
+                  [('a', 'alice'), ('b', None), ('unpublished', 'alice')]]
+        plan = ListPlan.parse({'facet':'values', 'column':'user'}, 100)
+        self.assertEqual(query_trace_list(Facts(), 'w', routes, plan),
+                         [{'value':'alice', 'count':1}, {'value':'p', 'count':1}])
+
     def test_empty_aggregate_is_zero(self):
         self.assertEqual(query_trace_list(None,'w',[],ListPlan('stats')),{'stats':{'total':0,'failedCount':0,'avgLatencyMs':0,'toolErrorRate':0}})
 

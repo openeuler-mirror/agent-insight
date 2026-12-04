@@ -62,6 +62,8 @@ changefreq: monthly
 
 首次运行不建议使用监听模式。监听模式适合持续评测后续产生的新 Trace。
 
+JiuwenSwarm 企业账号会按所选 Agent 的授权目录名称匹配已有 Trace，执行 ID 保持不变。若提示缺少名称映射，请更新并重启 Insight 常驻客户端后等待能力刷新；同一用户下不同实例或群组的同名 Agent 共享候选 Trace。详见[选择已有 Trace](../../how-to/evaluation/experiments.md#选择已有-trace)。
+
 要用 JiuwenSwarm 生成新的 Trace，请先准备一个含任务输入的数据集，并确保 Gateway、AgentServer、OTLP 采集链路及 Agent Insight 客户端在线。第一步选择 `main_agent` 和数据集，第二步选择 **生成 Trace**、该客户端的运行主机及 Gateway 已配置的模型（也可选 **平台默认**），再勾选 Case。任务会发送到新的 JiuwenSwarm 会话；具体配置与故障排查见[实验操作指南](../../how-to/evaluation/experiments.md#生成新-trace)。
 
 ## 步骤三：处理预期输出

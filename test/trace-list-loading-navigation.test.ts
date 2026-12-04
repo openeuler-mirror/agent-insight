@@ -93,6 +93,9 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         setListRetryState: (value: string) => { listRetryState = value; },
         setLoading: (value: boolean) => { loading = value; },
         setReloadKey: (update: (current: number) => number) => { reloadKey = update(reloadKey); },
+        poll: {current:{next:0,last:0,failures:0,unchanged:0,signature:''}},
+        setStaleSince: () => {}, setAccessError: () => {}, clearPrivateData: () => {},
+        refreshDelay: () => 0,
         TRACE_LIST_REFRESH_MS: 5_000,
         window: { setInterval: (callback: () => void) => { tick = callback; return 1; }, clearInterval: () => {} },
         document: { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} },
@@ -117,7 +120,7 @@ function listHarness(initialFiltersReady = true, overrides: Record<string, unkno
         error: () => listError,
         retryState: () => listRetryState,
         retryButton: () => renderToString(expression(retryButton, {
-            ...scope, React, Button, RefreshCw, listRetryState,
+            ...scope, React, Button, RefreshCw, listRetryState, accessError:0,
             t: (key: string) => ({ 'tracePage.retry': '重试', 'tracePage.retrying': '重试中…' }[key] || key),
         })),
         retry: () => {
@@ -306,7 +309,7 @@ test('statistics refresh independently, avoid overlapping requests and ignore ob
     let loading = false;
     let tick!: () => void;
     const scope = {
-        statsRequest: '/api/observe/data?listPart=stats', apiKey: null,
+        statsRequest: '/api/observe/data?listPart=stats', apiKey: null, setStatsStale: (value:boolean) => {error=value;},
         setStats: (value: unknown) => { stats = value; },
         setStatsError: (value: boolean) => { error = value; },
         setStatsLoading: (value: boolean) => { loading = value; },
@@ -478,4 +481,17 @@ test('switching away from an exact execution clears its identity in the same his
     assert.equal(updates.length, 1);
     assert.equal(updates[0].options.history, 'push');
     assert.equal(updates[0].queryString, '?taskId=trace-456');
+});
+
+test('a failed background update preserves the successful page without an error screen',async()=>{
+    const h=listHarness();
+    await h.resolve(0,'kept');
+    h.tick();
+    await h.reject(1);
+    assert.deepEqual(h.records(),[{task_id:'kept'}]);
+    assert.equal(h.error(),false);
+    h.tick();
+    await h.resolve(2,'updated');
+    assert.deepEqual(h.records(),[{task_id:'updated'}]);
+    h.unmount();
 });

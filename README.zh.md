@@ -64,41 +64,33 @@
   <img src="docs/images/architecture.png" alt="Agent-Insight 架构图" />
 </p>
 
-### Agent Insight 在 openJiuwen 架构中的位置
-
-Agent Insight 是 openJiuwen 架构中负责观测、评测、诊断和优化的组件，对应下图右下方的高亮区域。
-
-<p align="center">
-  <img src="docs/images/openjiuwen-architecture.png" alt="openJiuwen 整体架构，右下方高亮显示 Agent Insight" />
-</p>
-
 ---
 
 ## 🔌 支持平台
 
 Agent Insight 已接入以下 Agent 平台，更多平台持续接入中：
 
-| Agent 框架              | 采集方式       |
-|:--------------------- |:---------- |
-| OpenCode              | 原生插件       |
-| Claude Code           | OTLP 上报    |
-| Qwen Code             | Hook 采集器   |
-| QwenPaw               | Hook 插件     |
-| Hermes                | 原生插件       |
-| Trae IDE              | VS Code 插件 |
-| JiuwenSwarm           | OTLP 上报    |
-| LangChain / Langgraph | OTLP 上报    |
-| LlamaIndex            | OTLP 上报    |
-| Dify（Workflow / Agent 轨迹） | OTLP 上报 |
-| OpenClaw              | OTLP 上报    |
-| Codex                 | Hook 采集器   |
-| Pi Agent              | Hook 采集器   |
-| Qoder CN              | 原生插件       |
-| DeepSeek Harness      | 原生插件       |
-| xiaoO                 | Hook 采集器   |
-| CodeAgent             | OTLP 上报    |
-| AcTrail               | OTLP 上报    |
-| WorkBuddy             | 文件采集器     |
+| Agent 框架                  | 采集方式       |
+|:------------------------- |:---------- |
+| OpenCode                  | 原生插件       |
+| Claude Code               | OTLP 上报    |
+| Qwen Code                 | Hook 采集器   |
+| QwenPaw                   | Hook 插件    |
+| Hermes                    | 原生插件       |
+| Trae IDE                  | VS Code 插件 |
+| JiuwenSwarm               | OTLP 上报    |
+| LangChain / Langgraph     | OTLP 上报    |
+| LlamaIndex                | OTLP 上报    |
+| Dify（Workflow / Agent 轨迹） | OTLP 上报    |
+| OpenClaw                  | OTLP 上报    |
+| Codex                     | Hook 采集器   |
+| Pi Agent                  | Hook 采集器   |
+| Qoder CN                  | 原生插件       |
+| DeepSeek Harness          | 原生插件       |
+| xiaoO                     | Hook 采集器   |
+| CodeAgent                 | OTLP 上报    |
+| AcTrail                   | OTLP 上报    |
+| WorkBuddy                 | 文件采集器      |
 
 ## 🚀 快速开始
 
@@ -347,9 +339,9 @@ Agent Insight 目前处于**活跃开发和维护**阶段。`master` 是主要�
 
 请根据 PR 的目标社区选择对应的 CLA 和贡献指南：**向 openEuler 社区提交贡献，就签署 openEuler CLA；向 openJiuwen 社区提交贡献，就签署 openJiuwen CLA。**
 
-| 目标社区与仓库 | CLA 签署入口 | 社区贡献指南 |
-| --- | --- | --- |
-| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight) | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0) | [openEuler 贡献指南](https://www.openeuler.org/zh/community/contribution/detail.html) |
+| 目标社区与仓库                                                                  | CLA 签署入口                                                                   | 社区贡献指南                                                                             |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [openEuler/agent-insight](https://gitcode.com/openeuler/agent-insight)   | [openEuler CLA](https://clasign.osinfra.cn/sign/6983225bdcbb19710248ccf0)  | [openEuler 贡献指南](https://www.openeuler.org/zh/community/contribution/detail.html)  |
 | [openJiuwen/agent-insight](https://gitcode.com/openJiuwen/agent-insight) | [openJiuwen CLA](https://clasign.osinfra.cn/sign/68ee0908765718ad08bab9ee) | [openJiuwen 贡献指南](https://gitcode.com/openJiuwen/community/blob/main/README_CN.md) |
 
 1. 在目标社区仓库的 Issue 中反馈问题，附上版本、复现步骤和已脱敏日志；较大的功能改动请先讨论方案。

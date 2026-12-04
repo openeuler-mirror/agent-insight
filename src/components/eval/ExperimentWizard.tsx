@@ -686,6 +686,7 @@ export function ExperimentWizard({
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [tracesLoading, setTracesLoading] = useState(false);
+  const [traceLoadError, setTraceLoadError] = useState('');
   const [selectingAll, setSelectingAll] = useState(false);
   const [selected, setSelected] = useState<Map<string, SelectedCase>>(new Map());
   const [selectedGenerated, setSelectedGenerated] = useState<Map<string, SelectedCase>>(new Map());
@@ -1422,17 +1423,20 @@ export function ExperimentWizard({
     if (!user || !agentName) return;
     const requestId = ++traceRequestIdRef.current;
     setTracesLoading(true);
+    setTraceLoadError('');
     try {
       const res = await apiFetch(traceQuery(p, PAGE_SIZE));
       const data = await res.json();
       if (traceRequestIdRef.current !== requestId) return;
+      if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : '加载 Trace 失败，请稍后重试');
       setTraces(Array.isArray(data?.items) ? data.items : []);
       setTotal(Number(data?.total) || 0);
       setPage(p);
-    } catch {
+    } catch (error) {
       if (traceRequestIdRef.current !== requestId) return;
       setTraces([]);
       setTotal(0);
+      setTraceLoadError(error instanceof Error ? error.message : '加载 Trace 失败，请稍后重试');
     } finally {
       if (traceRequestIdRef.current === requestId) setTracesLoading(false);
     }
@@ -1441,7 +1445,10 @@ export function ExperimentWizard({
   useEffect(() => {
     if (step !== 2 || traceMode !== 'existing') return;
     const timer = window.setTimeout(() => void loadTraces(1), 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      traceRequestIdRef.current += 1;
+    };
   }, [loadTraces, step, traceMode]);
 
   const goTo = (s: number) => {
@@ -1466,6 +1473,7 @@ export function ExperimentWizard({
       ? '全部时间'
       : TIME_PRESETS.find((item) => item.value === timePreset)?.label || '时间';
   const hasActiveTraceFilters = !!traceSearch || timePreset !== 'all' || selectedTagIds.size > 0;
+  const emptyTraceMessage = hasActiveTraceFilters ? '没有符合当前筛选条件的 Trace' : '该 Agent 暂无 Trace';
   const versionTags = traceTags.filter((tag) => tag.kind === 'version');
   const businessTags = traceTags.filter((tag) => tag.kind === 'business');
   const selectedTraceTags = traceTags.filter((tag) => selectedTagIds.has(tag.id));
@@ -1515,7 +1523,9 @@ export function ExperimentWizard({
 
   const selectAllPages = async () => {
     if (!user || !agentName) return;
+    const requestId = traceRequestIdRef.current;
     setSelectingAll(true);
+    setTraceLoadError('');
     try {
       // API 单页上限 100（服务端保护），分批拉到 SELECT_ALL_CAP 为止
       const target = Math.min(total, SELECT_ALL_CAP);
@@ -1523,8 +1533,9 @@ export function ExperimentWizard({
       const all: TraceItem[] = [];
       for (let p = 1; all.length < target; p++) {
         const res = await apiFetch(traceQuery(p, batch));
-        if (!res.ok) break;
         const data = await res.json();
+        if (traceRequestIdRef.current !== requestId) return;
+        if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : '选择全部 Trace 失败，请稍后重试');
         const items: TraceItem[] = Array.isArray(data.items) ? data.items : [];
         if (!items.length) break;
         all.push(...items);
@@ -1535,6 +1546,10 @@ export function ExperimentWizard({
         all.slice(0, target).forEach((t) => { if (!next.has(t.id)) next.set(t.id, toSelectedCase(t)); });
         return next;
       });
+    } catch (error) {
+      if (traceRequestIdRef.current === requestId) {
+        setTraceLoadError(error instanceof Error ? error.message : '选择全部 Trace 失败，请稍后重试');
+      }
     } finally {
       setSelectingAll(false);
     }
@@ -3077,6 +3092,7 @@ export function ExperimentWizard({
               )}
             </div>
 
+            {traceLoadError && <div role="alert" style={{ padding: '10px 14px', fontSize: 12, color: 'var(--error)' }}>{traceLoadError}</div>}
             <div style={{
               display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
               padding: '10px 14px', borderBottom: '1px solid var(--border)',
@@ -3341,7 +3357,7 @@ export function ExperimentWizard({
                     <tr><td colSpan={6} style={{ ...TD, borderBottom: 'none', textAlign: 'center', color: 'var(--foreground-muted)' }}>加载中…</td></tr>
                   ) : traces.length === 0 ? (
                     <tr><td colSpan={6} style={{ ...TD, borderBottom: 'none', textAlign: 'center', color: 'var(--foreground-muted)' }}>
-                      {hasActiveTraceFilters ? '没有符合当前筛选条件的 Trace' : '该 Agent 暂无 Trace'}
+                      {traceLoadError ? 'Trace 加载失败，请查看上方提示' : emptyTraceMessage}
                     </td></tr>
                   ) : traces.map((t, i) => {
                     const last = i === traces.length - 1;

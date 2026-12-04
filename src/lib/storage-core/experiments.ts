@@ -10,7 +10,7 @@ import {randomUUID} from 'node:crypto';
 import {compatibilityContext,isVerifiedCoreBackgroundActor,type CoreBackgroundActor,type CompatibilityOptions} from './compat';
 import {readCoreBytes,requestCore} from './server';
 
-export interface ExperimentActor {token:string;workspace:string;principal:string;username:string}
+export interface ExperimentActor {token:string;workspace:string;principal:string;username:string;principalUsername?:string|null}
 export interface CoreExperimentContext {
  triggerRoute?:boolean;
  frozenStartModelSelection?:Record<string,unknown>|null;cancelSignal?:AbortSignal;compatibilityRoute?:boolean;recordCoreTrace?:import('@/lib/engine/evaluation/evaluator-execution-recorder').CoreTraceRecorder;readView?:PrismaClient;actor:ExperimentActor;request:Request;options:CompatibilityOptions;operationKey:string;body:Record<string,unknown>;
@@ -28,6 +28,7 @@ export function requireCoreExperimentContext():CoreExperimentContext {
 }
 export function runWithCoreExperimentContext<T>(context:CoreExperimentContext,action:()=>Promise<T>):Promise<T>{return contexts.run(context,()=>runWithCoreControlActor(context.actor,context.options,action));}
 export function coreExperimentFailure(cause:unknown):Response {
+ if (cause instanceof Error && 'code' in cause && cause.code === 'JIUWEN_TRACE_AGENT_NAME_MISSING') return Response.json({error:cause.message,code:cause.code},{status:409,headers:{'cache-control':'no-store'}});
  const status=cause&&typeof cause==='object'&&'status'in cause&&typeof cause.status==='number'&&[400,401,403,404,409,410,413,422,428,429,503].includes(cause.status)?cause.status:502;
  const messages:Record<number,string>={400:'实验请求参数无效',401:'请重新登录后操作',403:'无权访问该实验',404:'未找到实验或评测结果',409:'实验数据或运行状态已更新，请刷新后重试',410:'实验请求已过期',413:'实验数据超过当前请求预算',422:'实验输入或来源尚不可用',428:'缺少数据版本，请重新加载后再试',429:'实验任务已满，请稍后重试',503:'实验存储服务暂时不可用'};
  return Response.json({error:messages[status]||'实验存储请求失败'},{status,headers:{'cache-control':'no-store'}});

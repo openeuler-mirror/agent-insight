@@ -162,9 +162,16 @@ class TraceMetadata:
     def list_tags(self,token,ws,kind=None):
         if kind not in (None,'version','business'):raise ValueError('invalid tag kind')
         with self.control.read_transaction() as con:
-            scope,grant=self._scope(con,token,ws);counts=self._counts(con,scope,grant,ws)
-            return [self._dto(row,counts.get(row['tag_id'],0)) for row in self._tag_rows(con,ws,kind=kind)
-                if self._privileged(grant) or row['owner_principal_id']==scope.principal_id or counts.get(row['tag_id'],0)]
+            scope, grant = self._scope(con, token, ws)
+            def load():
+                counts = self._counts(con, scope, grant, ws)
+                return [self._dto(row, counts.get(row['tag_id'], 0)) for row in self._tag_rows(con, ws, kind=kind)
+                        if self._privileged(grant) or row['owner_principal_id'] == scope.principal_id or counts.get(row['tag_id'], 0)]
+            if getattr(self.control, 'backend', None) != 'postgresql':
+                return load()
+            from .trace_refresh import shared_reads
+            version = con.execute('SELECT txid_current_snapshot()::text').fetchone()[0]
+            return shared_reads.read(('tags', self.control, ws, scope.principal_id, scope.fingerprint, version, kind), 15, load)
 
     @staticmethod
     def _tag_fields(payload,old=None):

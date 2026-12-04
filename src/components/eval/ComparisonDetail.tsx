@@ -65,7 +65,10 @@ function Banner({ detail }: { detail: ComparisonDetailData }) {
 
   let text: string;
   let level: 'info' | 'warning';
-  if (pairing.degraded) {
+  if (pairing.mappingWarning) {
+    level = 'warning';
+    text = `当前显示已保存的配对结果。${pairing.mappingWarning}`;
+  } else if (pairing.degraded) {
     level = 'warning';
     const pct = (pairing.comparableRate * 100).toFixed(0);
     text = `对比可信度有限（可比率 ${pct}%，低于阈值）`;

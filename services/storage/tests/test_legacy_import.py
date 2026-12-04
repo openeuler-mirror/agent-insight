@@ -138,6 +138,15 @@ class LegacyImportTests(unittest.TestCase):
         self.assertIsNone(source['execution'])
         self.assertEqual(json.loads(source['session_json'])['id'], 'headless')
 
+        from services.storage.trace_service import TraceQueries
+        from services.storage.trace_analytics import TraceAnalytics
+        queries=TraceQueries(self.control,facts,cursor_secret=b'private-dashboard-test-cursor-secret')
+        analytics=TraceAnalytics(queries,None)
+        page=analytics.read(self.token,'w',include_ras=False,selection={'from_ms':0,'split_ms':1})
+        self.assertEqual((page['items'],page['pending'],page['unavailable_count']),([],[],0))
+        self.assertEqual(len(page['checked_sources']),1)
+        analytics.validate_trend_pages(self.token,'w',[{'items':page['checked_sources'],'outcome':page['outcome_read_token']}])
+
     def test_thread_events_and_exact_skill_origin_resolve_to_real_imported_trace(self):
         self.legacy_rows('TraceThread', [{'id': 'thread', 'framework': 'pi-agent', 'sourceThreadId': 'native-thread',
             'user': 'old-alice', 'startedAt': 1700000000000, 'updatedAt': 1700000001000, 'metadataJson': '{"keep":true}'}])

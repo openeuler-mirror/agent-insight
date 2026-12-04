@@ -1,5 +1,4 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
-import {withCoreExperimentMutationRoute,getCoreExperimentContext,requireCoreExperimentContext} from '@/lib/storage-core/experiments';
+import {withCoreExperimentMutationRoute,requireCoreExperimentContext,type CoreExperimentContext} from '@/lib/storage-core/experiments';
 import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
@@ -20,11 +19,9 @@ import {readCoreExperimentTraces} from '@/lib/storage-core/experiment-traces';
 import type { RuntimeDefinition } from '../../../../../packages/agent-runtime/index.cjs';
 // 实验向导 ① 步：候选 Agent 下拉 —— distinct Execution.agentName（root trace），按出现次数降序。
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/storage/prisma';
 import { resolveUser } from '@/lib/auth/auth';
-import { buildExecutionOwnershipWhere } from '@/lib/agent-ownership';
 import { listWorkerExecutionTargets } from '@/lib/fault-injection/worker-protocol';
-import { listClientTraceGenerationAvailability } from '@/lib/engine/experiment/execution-targets';
+import { ExperimentTraceAgentError, isJiuwenEnterpriseAgent, listClientTraceGenerationAvailability, loadExperimentTraceAgentResolver } from '@/lib/engine/experiment/execution-targets';
 import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
 import { listBenchmarkExecutionTargets } from '@/lib/benchmark/execution-targets';
 import { canonicalExperimentAgentName } from '@/lib/engine/experiment/agent-identity';
@@ -32,32 +29,22 @@ import { bindCoreReadIdentity, withCoreReadRetry } from '@/lib/storage-core/read
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: Request):Promise<Response> {
-  if(isStorageCoreEnabled()&&!getCoreExperimentContext()?.compatibilityRoute)return withCoreExperimentMutationRoute(req,GET);
+export function GET(req: Request): Promise<Response> {
+  return withCoreExperimentMutationRoute(req, listAgents);
+}
+
+async function listAgents(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const { username } = await resolveUser(req, url.searchParams.get('user'));
     if (!username) {
       return NextResponse.json({ error: 'user is required' }, { status: 401 });
     }
-    const userFilter = username ? { user: username } : {};
-    const userOwnershipWhere = getCoreExperimentContext()?{}:await buildExecutionOwnershipWhere('user');
-
     const [grouped, faultInjectionTargets, genericTraceAvailability, benchmarkTargets] = await Promise.all([
-      getCoreExperimentContext()?withCoreReadRetry(req, () => {
-        bindCoreReadIdentity(requireCoreExperimentContext().actor);
-        return coreAgentGroups();
-      }):prisma.execution.groupBy({
-      by: ['agentName', 'framework'],
-      where: {
-        ...userFilter,
-        isSubagent: false,
-        agentName: { not: null },
-        AND: [userOwnershipWhere],
-      },
-      _count: { agentName: true },
-      orderBy: { _count: { agentName: 'desc' } },
-      take: 200,
+      withCoreReadRetry(req, () => {
+        const context = requireCoreExperimentContext();
+        bindCoreReadIdentity(context.actor);
+        return coreAgentGroups(context);
       }),
       listWorkerExecutionTargets(username),
       listClientTraceGenerationAvailability(username),
@@ -91,7 +78,7 @@ export async function GET(req: Request):Promise<Response> {
       targets: CandidateTarget[];
     };
     const byName = new Map<string, Candidate>();
-    for (const row of grouped) {
+    for (const row of grouped.slice(0, 200)) {
       const framework = String(row.framework || '').trim();
       const name = canonicalExperimentAgentName(framework, String(row.agentName || ''));
       if (!name) continue;
@@ -208,6 +195,24 @@ export async function GET(req: Request):Promise<Response> {
       }
     }
 
+    const enterpriseCandidates = Array.from(byName.values()).filter(candidate => isJiuwenEnterpriseAgent(candidate.name));
+    if (enterpriseCandidates.length) {
+      const resolveTraceAgent = await loadExperimentTraceAgentResolver(username);
+      const countsByName = new Map(grouped.filter(row => row.framework === 'jiuwenswarm')
+        .map(row => [row.agentName, row.ownTraces]));
+      for (const candidate of enterpriseCandidates) {
+        candidate.traces = 0;
+        try {
+          const scope = resolveTraceAgent(candidate.name);
+          candidate.traces = countsByName.get(scope.agentName) || 0;
+        } catch (error) {
+          if (!(error instanceof ExperimentTraceAgentError)) throw error;
+          genericTraceAvailability.diagnostics.push({ platform: 'jiuwenswarm', code: error.code,
+            message: `${candidate.targets[0]?.agentLabel || candidate.name}：${error.message}` });
+        }
+      }
+    }
+
     const hasRunnableJiuwen = Array.from(byName.values()).some((candidate) =>
       candidate.targets.some((target) => target.platform === 'jiuwenswarm' && target.supportsGenericTrace));
     const agents = Array.from(byName.values())
@@ -257,8 +262,16 @@ export async function GET(req: Request):Promise<Response> {
   }
 }
 
-async function coreAgentGroups(){
- const records=await readCoreExperimentTraces(requireCoreExperimentContext(),new URLSearchParams({ownership:'user'}));const groups=new Map<string,{agentName:string;framework:string;_count:{agentName:number}}>();
- for(const row of records){if(!row.agentName)continue;const key=JSON.stringify([row.agentName,row.framework]);const group=groups.get(key)||{agentName:String(row.agentName),framework:String(row.framework||''),_count:{agentName:0}};group._count.agentName++;groups.set(key,group);}
- return [...groups.values()].sort((a,b)=>b._count.agentName-a._count.agentName||a.agentName.localeCompare(b.agentName)||a.framework.localeCompare(b.framework)).slice(0,200);
+async function coreAgentGroups(context: CoreExperimentContext) {
+  const records = await readCoreExperimentTraces(context, new URLSearchParams({ownership: 'user'}));
+  const groups = new Map<string, {agentName: string; framework: string; ownTraces: number; _count: {agentName: number}}>();
+  for (const row of records) {
+    if (!row.agentName) continue;
+    const key = JSON.stringify([row.agentName, row.framework]);
+    const group = groups.get(key) || {agentName: String(row.agentName), framework: String(row.framework || ''), ownTraces: 0, _count: {agentName: 0}};
+    group._count.agentName++;
+    if (row.user === (context.actor.principalUsername || context.actor.username)) group.ownTraces++;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a,b) => b._count.agentName - a._count.agentName || a.agentName.localeCompare(b.agentName) || a.framework.localeCompare(b.framework));
 }
