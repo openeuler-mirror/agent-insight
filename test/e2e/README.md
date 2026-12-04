@@ -27,7 +27,7 @@
 
 先安装项目依赖。测试使用支持 `node:sqlite` 和 TypeScript 类型剥离的 Node；当前本地验证 Node 23.10.0，Linux 测试镜像采用 Node 24。浏览器和原生客户端使用独立依赖。
 
-每个场景先在独立的应用目录启动 ClickHouse 和 Storage Core，再启动 Web。事务库由 Core 初始化。首次运行从项目固定的官方发布下载并校验 ClickHouse。如果 Runner 已预置同版本二进制，可以通过 `E2E_CLICKHOUSE_BINARY` 指定绝对路径，也可以用 `E2E_CLICKHOUSE_PACKAGE_DIR` 指定经过校验的离线包目录。`E2E_STORAGE_PYTHON` 可以指定已安装 PyYAML 的 Python 3.11 或更新版本。E2E 应用将回执窗口设为 25 秒、通用命令有效期设为 90 秒，缓冲 Runner 上的落库延迟。场景仍验证客户端真实回执。清理阶段按启动记录回收 Web、Core 和 ClickHouse。
+每个场景先在独立的应用目录启动 ClickHouse 和 Storage Core，再启动 Web。事务库由 Core 初始化。PR 门禁镜像通过 `E2E_CLICKHOUSE_BINARY` 提供预装的项目固定版本，启动时校验版本。其他环境可以用同一变量指定同版本二进制的绝对路径，或用 `E2E_CLICKHOUSE_PACKAGE_DIR` 提供官方离线包。没有提供安装源时，首次运行会从项目固定的官方发布下载并校验 ClickHouse。`E2E_STORAGE_PYTHON` 可以指定已安装 PyYAML 的 Python 3.11 或更新版本。E2E 应用将回执窗口设为 25 秒、通用命令有效期设为 90 秒，缓冲 Runner 上的落库延迟。场景仍验证客户端真实回执。清理阶段按启动记录回收 Web、Core 和 ClickHouse。
 
 ```bash
 node test/e2e/run.mjs --prepare
