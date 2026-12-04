@@ -137,7 +137,7 @@ test('安装页为已选框架生成 yes=1，并单独保留 LlamaIndex Python �
   assert.doesNotMatch(page, /\.\/install\.sh --(?:pi|codex)/);
   assert.match(page, /frameworks\.includes\('llamaindex'\) \? 'llamaindexPromptPython=1' : ''/);
   assert.match(page, /apiKey, authReady/);
-  assert.match(page, /if \(!authReady \|\| !apiKey\)/);
+  assert.match(page, /if \(host && authReady && apiKey && !langchainSelected\)/);
   assert.doesNotMatch(page, /localStorage/);
 });
 
