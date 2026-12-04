@@ -42,9 +42,31 @@ export interface OptimizationIteration extends OptimizationDraft {
   draftNumber: number;
 }
 
+export type DiagnosisBehaviorEvent =
+  | { kind: 'behavior'; sequence: number; status: 'running' }
+  | { kind: 'behavior'; sequence: number; status: 'completed'; result: import('./skill-candidates').CandidateRetest }
+  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' }
+  | { kind: 'behavior'; sequence: number; status: 'failed'; error: ApiError };
+
+export type DiagnosisRunEvent =
+  | { kind: 'tool'; sequence: number; tool: string; path?: string; status: 'completed' | 'error' }
+  | { kind: 'files'; sequence: number; files: { path: string; change: 'added' | 'updated' | 'removed' }[] }
+  | { kind: 'verification'; sequence: number; verification: OptimizationDraftVerification }
+  | DiagnosisBehaviorEvent;
+
+export interface DiagnosisOptimizationRun {
+  id: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  events: DiagnosisRunEvent[];
+  candidateId?: string;
+  error?: ApiError;
+}
+
 export interface OptimizationSession extends OptimizationSessionSummary {
   messages: { id: string; role: 'user' | 'agent'; content: string; verification?: OptimizationDraftVerification }[];
   iterations: OptimizationIteration[];
+  diagnosisSource?: { id: string; workbenchId: string; constraints?: string; experimentId?: string };
+  diagnosisRun?: DiagnosisOptimizationRun;
 }
 
 export type PlanItemRoute = 'core' | 'reference' | 'backlog';
@@ -62,6 +84,7 @@ export interface OptimizationPlanItem {
   route: PlanItemRoute;
   status: 'pending' | 'dismissed' | 'deferred' | 'conflict' | 'applied';
   targetFile?: string | null;
+  sourceFinding?: { index: number; code?: string; evidence?: { traceId?: string; artifact: { id: string } }[] };
 }
 export interface OptimizationPlan {
   id: string;

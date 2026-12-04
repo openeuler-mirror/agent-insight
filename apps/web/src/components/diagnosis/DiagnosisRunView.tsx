@@ -16,7 +16,7 @@ import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { AgentDebugModuleEvidence, AgentDebugReportContent } from './AgentDebugReportContent';
 import { DiagnosisTaskSummary } from './DiagnosisTaskSummary';
-import { DiagnosisOptimizationDraft } from './DiagnosisOptimizationDraft';
+import { DiagnosisOptimizationDraft, diagnosisOptimizationHistoryAnchor } from './DiagnosisOptimizationDraft';
 import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { ExecutionHistory } from './FaultHistory';
@@ -247,6 +247,10 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </div>}
         {!run && error === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.diagnosis-run-view.loading-diagnosis-task')}</p>}
         {run && <>
+          {run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+            {translate('diagnosis.runParity.viewOptimizationHistory')}<ChevronDown className="size-4" aria-hidden />
+          </a>}
           {run.caseSnapshot && <>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <Link className="break-words text-primary hover:underline"

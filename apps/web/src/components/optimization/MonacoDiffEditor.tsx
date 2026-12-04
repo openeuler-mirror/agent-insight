@@ -16,8 +16,8 @@
 
 'use client';
 
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { loader, type Monaco } from '@monaco-editor/react';
 import { useI18n } from '@/i18n/provider';
 
 function detectDiffLanguage(path: string): string {
@@ -45,43 +45,60 @@ export function MonacoDiffEditor({
   fallback: ReactNode;
 }) {
   const { t } = useI18n();
-  const editorRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<ReturnType<Monaco['editor']['createDiffEditor']> | null>(null);
+  const [ready, setReady] = useState(false);
+  const options = useMemo(() => ({
+    fontSize: 12,
+    readOnly: true,
+    renderSideBySide: mode === 'split',
+    originalAriaLabel: t('optimization.skillCandidateRecords.before'),
+    modifiedAriaLabel: t('optimization.skillCandidateRecords.after'),
+    useInlineViewWhenSpaceIsLimited: false,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    automaticLayout: true,
+    wordWrap: 'on' as const,
+    renderOverviewRuler: false,
+    scrollbar: { useShadows: false },
+  }), [mode, t]);
 
-  useLayoutEffect(() => () => {
-    const editor = editorRef.current;
-    const model = editor?.getModel();
-    if (editor && model) {
-      // The wrapper otherwise disposes models while the DiffEditor still references them.
-      editor.setModel(null);
-      model.original.dispose();
-      model.modified.dispose();
-    }
-    editorRef.current = null;
-  }, []);
+  useEffect(() => {
+    const node = container.current;
+    if (!node) return;
+    setReady(false);
+    const loading = loader.init();
+    let active = true;
+    let dispose: (() => void) | undefined;
+    void loading.then(monaco => {
+      if (!active) return;
+      const language = detectDiffLanguage(path);
+      const original = monaco.editor.createModel(before, language);
+      const modified = monaco.editor.createModel(after, language);
+      const editor = monaco.editor.createDiffEditor(node, { theme: 'light' });
+      editorRef.current = editor;
+      editor.setModel({ original, modified });
+      dispose = () => {
+        editorRef.current = null;
+        editor.dispose();
+        original.dispose();
+        modified.dispose();
+      };
+      setReady(true);
+    }, () => { /* The line preview remains available if Monaco fails to load. */ });
+    return () => {
+      active = false;
+      if (dispose) dispose();
+      else loading.cancel();
+    };
+  }, [path, before, after]);
 
-  return (
-    <DiffEditor
-      height={324}
-      language={detectDiffLanguage(path)}
-      original={before}
-      modified={after}
-      loading={fallback}
-      onMount={editor => { editorRef.current = editor; }}
-      theme="light"
-      options={{
-        fontSize: 12,
-        readOnly: true,
-        renderSideBySide: mode === 'split',
-        originalAriaLabel: t('optimization.skillCandidateRecords.before'),
-        modifiedAriaLabel: t('optimization.skillCandidateRecords.after'),
-        useInlineViewWhenSpaceIsLimited: false,
-        minimap: { enabled: false },
-        scrollBeyondLastLine: false,
-        automaticLayout: true,
-        wordWrap: 'on',
-        renderOverviewRuler: false,
-        scrollbar: { useShadows: false },
-      }}
-    />
-  );
+  useEffect(() => {
+    if (ready) editorRef.current?.updateOptions(options);
+  }, [ready, options]);
+
+  return <>
+    <div ref={container} className="h-[324px] w-full" hidden={!ready} />
+    {!ready && fallback}
+  </>;
 }

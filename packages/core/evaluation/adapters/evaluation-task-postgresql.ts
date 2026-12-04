@@ -65,6 +65,11 @@ const claim = statement<'write', Project & { token: string; kinds: readonly stri
 const renew = statement<'write', Lease & { leaseMs: number }, never>('write', 'evaluation.task-renew',
   `UPDATE evaluation_task_jobs SET lease_until=clock_timestamp()+($5::integer*interval '1 millisecond') WHERE ${leased}`,
   q => [...leaseValues(q), q.leaseMs]);
+const appendView = statement<'write', Lease & { event: unknown; limit: number }, never>('write', 'evaluation.task-append-view',
+  `UPDATE evaluation_task_jobs SET view_json=(view_json::jsonb || jsonb_build_array(
+    $5::jsonb || jsonb_build_object('sequence', jsonb_array_length(view_json::jsonb)+1)))::text
+    WHERE ${leased} AND jsonb_array_length(view_json::jsonb)<$6`,
+  q => [...leaseValues(q), JSON.stringify(q.event), q.limit]);
 const finish = statement<'write', Lease & { outcome: { result: unknown } | { error: ApiError } }, never>('write', 'evaluation.task-finish',
   `UPDATE evaluation_task_jobs SET state=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_until=NULL WHERE ${leased}`,
   q => [...leaseValues(q), 'error' in q.outcome ? 'failed' : 'succeeded',
@@ -99,7 +104,12 @@ function view(row: Row): EvaluationTaskRecord {
   };
 }
 
-export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceContext>): EvaluationTaskRecords & { enqueueIn: typeof enqueueIn } {
+export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceContext>): EvaluationTaskRecords & {
+  enqueueIn: typeof enqueueIn;
+  finishIn: typeof finishIn;
+  readIn: typeof readIn;
+  appendView(context: WorkspaceContext, task: ClaimedEvaluationTask, event: unknown, limit: number): Promise<boolean>;
+} {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.task');
   const replayOperation = storage.snapshot('replay',
     (db, context, op: Pick<EvaluationTaskAdmission, "kind" | "key" | "fingerprint">) =>
@@ -107,10 +117,11 @@ export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceC
   const enqueueOperation = storage.transaction('enqueue',
     (db, context, spec: EvaluationTaskAdmission) =>
       enqueueIn(db, context, spec));
-  const readOperation = storage.snapshot('read', async (db, context, kind: string, id: string) => {
+  async function readIn(db: ReadSession, context: WorkspaceContext, kind: string, id: string) {
     const [row] = await db.query(read, { ...owner(context), kind, id });
     return row && view(row);
-  });
+  }
+  const readOperation = storage.snapshot('read', readIn);
   const readOutcomesOperation = storage.snapshot('read-outcomes',
     async (db, context, kind: string, ids: readonly string[]) =>
       (await db.query(outcomes, { ...owner(context), kind, ids })).map(row => ({
@@ -165,9 +176,13 @@ export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceC
   const renewOperation = storage.transaction('renew',
     async (db, context, task: ClaimedEvaluationTask, leaseMs: number) =>
       (await db.execute(renew, { ...project(context), id: task.id, token: task.token, leaseMs })).affectedRows === 1);
-  const finishOperation = storage.transaction('finish',
-    async (db, context, task: ClaimedEvaluationTask, outcome: { result: unknown; } | { error: ApiError; }) =>
-      (await db.execute(finish, { ...project(context), id: task.id, token: task.token, outcome })).affectedRows === 1);
+  const appendViewOperation = storage.transaction('append-view',
+    async (db, context, task: ClaimedEvaluationTask, event: unknown, limit: number) =>
+      (await db.execute(appendView, { ...project(context), id: task.id, token: task.token, event, limit })).affectedRows === 1);
+  async function finishIn(db: WriteSession, context: WorkspaceContext, task: ClaimedEvaluationTask, outcome: { result: unknown } | { error: ApiError }) {
+    return (await db.execute(finish, { ...project(context), id: task.id, token: task.token, outcome })).affectedRows === 1;
+  }
+  const finishOperation = storage.transaction('finish', finishIn);
 
   async function replay(db: ReadSession, query: Operation & { fingerprint: string }) {
     const [row] = await db.query(previous, query);
@@ -193,7 +208,7 @@ export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceC
   }
 
   return {
-    enqueueIn,
+    enqueueIn, finishIn, readIn, appendView: appendViewOperation,
     replay: replayOperation,
     enqueue: enqueueOperation,
     read: readOperation,

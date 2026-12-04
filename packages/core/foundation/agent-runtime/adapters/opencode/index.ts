@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
-import type { AgentRuntimeProvider } from '../..';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import type { CallContext } from '../../../common/context/call-context';
+import type { AgentRuntimeInput, AgentRuntimeProvider } from '../..';
 import type { ErrorCategory } from '../../../common/errors/error-code';
 import { ApplicationError } from '../../../common/errors/runtime';
 
@@ -19,6 +21,7 @@ const maximumProcessBytes = 1024 * 1024;
 const defaultTimeoutMs = 120_000;
 const maximumTimeoutMs = 300_000;
 const denyAll = [{ action: '*', resource: '*', effect: 'deny' }];
+const maximumWorkspaceBytes = 512 * 1024;
 const denyIntegrations = [{ action: 'integration.use', resource: '*', effect: 'deny' }];
 
 function runtimeError(code: string, category: ErrorCategory, message: string, retryable = false) {
@@ -98,7 +101,7 @@ interface ExecutionEnvironment {
   readonly signal?: AbortSignal;
 }
 
-function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?: string): Promise<Buffer> {
+function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?: string, onLine?: (line: string) => Promise<void>): Promise<Buffer> {
   const remaining = environment.deadline - Date.now();
   if (environment.signal?.aborted) return Promise.reject(cancelled());
   if (remaining <= 0) return Promise.reject(timedOut());
@@ -111,6 +114,9 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
     });
     const chunks: Buffer[] = [];
     let bytes = 0;
+    const decoder = new StringDecoder('utf8');
+    let partial = '';
+    let receipts = Promise.resolve();
     let failure: ApplicationError | undefined;
     const terminate = (error: ApplicationError) => {
       failure ??= error;
@@ -125,12 +131,24 @@ function runStandalone(args: string[], environment: ExecutionEnvironment, stdin?
     };
     child.stdout.on('data', (chunk: Buffer) => {
       count(chunk);
-      if (!failure) chunks.push(chunk);
+      if (failure) return;
+      chunks.push(chunk);
+      if (onLine) {
+        const lines = (partial + decoder.write(chunk)).split('\n');
+        partial = lines.pop() ?? '';
+        for (const line of lines) {
+          receipts = receipts.then(() => onLine(line)).catch(() => terminate(processFailure()));
+        }
+      }
     });
     child.stderr.on('data', count);
     child.stdin.on('error', () => terminate(processFailure()));
     child.on('error', () => terminate(processFailure()));
-    child.on('close', code => {
+    child.on('close', async code => {
+      await receipts;
+      if (onLine && partial.trim() && !failure) {
+        try { await onLine(partial + decoder.end()); } catch { terminate(processFailure()); }
+      }
       clearTimeout(timer);
       environment.signal?.removeEventListener('abort', abort);
       if (failure || code !== 0) reject(failure ?? processFailure());
@@ -154,7 +172,7 @@ function verifyConfig(output: Buffer, configPath: string, configDirectory: strin
   }
 }
 
-function assistantResult(output: Buffer) {
+function assistantResult(output: Buffer, tools = false) {
   try {
     const textByMessage = new Map<string, string[]>();
     let sawStep = false;
@@ -166,7 +184,7 @@ function assistantResult(output: Buffer) {
       const event = record(JSON.parse(line));
       if (!event || typeof event.sessionID !== 'string' || !event.sessionID ||
           (sessionId && event.sessionID !== sessionId) ||
-          event.type === 'error' || event.type === 'tool_use' || event.type === 'tool') throw processFailure();
+          event.type === 'error' || (!tools && (event.type === 'tool_use' || event.type === 'tool'))) throw processFailure();
       sessionId = event.sessionID;
       const part = record(event.part);
       if (typeof part?.messageID !== 'string' || !part.messageID) throw processFailure();
@@ -180,6 +198,7 @@ function assistantResult(output: Buffer) {
       if (event.type === 'step_start') {
         sawStep = true;
         completedMessage = undefined;
+        completedTextMessage = undefined;
       }
       if (event.type === 'step_finish') {
         sawStep = true;
@@ -187,7 +206,7 @@ function assistantResult(output: Buffer) {
       }
     }
     // OpenCode v2 can emit only the finalized text event on a completed run.
-    if (!sawStep) completedMessage = completedTextMessage;
+    if (!sawStep || tools && !completedMessage) completedMessage = completedTextMessage;
     const text = completedMessage ? textByMessage.get(completedMessage)?.join('') : undefined;
     if (!text?.trim() || !sessionId) throw processFailure();
     return { text, sessionId };
@@ -196,63 +215,136 @@ function assistantResult(output: Buffer) {
   }
 }
 
-export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimeProvider {
+export interface OpenCodeWorkspaceInput {
+  prompt: string;
+  files: Readonly<Record<string, string>>;
+  writable: readonly string[];
+  onTool(event: { kind: 'tool'; tool: string; path?: string; status: 'completed' | 'error' }): Promise<void>;
+}
+
+function workspacePaths(input: OpenCodeWorkspaceInput) {
+  const paths = [...new Set([...Object.keys(input.files), ...input.writable])];
+  if (!input.writable.length || paths.some(path => !/^[A-Za-z0-9_. /-]+$/.test(path) ||
+    path.split('/').some(part => part === '.' || part === '..' || !part || part.startsWith('.'))) ||
+    paths.some(path => paths.some(other => other.startsWith(path + '/'))) ||
+    Object.values(input.files).reduce((size, file) => size + Buffer.byteLength(file), 0) > maximumWorkspaceBytes) {
+    throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'The Skill files cannot be staged in the OpenCode workspace.');
+  }
+  return paths;
+}
+
+export function createOpenCodeRuntime(options: OpenCodeOptions): AgentRuntimeProvider & {
+  runWorkspace(context: CallContext, input: OpenCodeWorkspaceInput): Promise<{ text: string; files: Record<string, string> }>;
+} {
   const config = isolatedConfig(options);
+  async function execute(context: CallContext, input: AgentRuntimeInput, workspace?: OpenCodeWorkspaceInput) {
+    const timeout = input.timeoutMs ?? defaultTimeoutMs;
+    if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
+        !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > maximumPromptBytes ||
+        !Number.isSafeInteger(timeout) || timeout < 1 || timeout > maximumTimeoutMs) {
+      throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
+    }
+    if (context.signal?.aborted) throw cancelled();
+    const model = input.model ?? options.model;
+    const baseConfig = model === options.model ? config : isolatedConfig({ ...options, model });
+    const paths = workspace ? workspacePaths(workspace) : [];
+    const permissions = workspace ? [
+      ...denyAll,
+      ...paths.map(resource => ({ action: 'read', resource, effect: 'allow' })),
+      ...workspace.writable.map(resource => ({ action: 'edit', resource, effect: 'allow' })),
+    ] : denyAll;
+    const executionConfig = workspace ? { ...baseConfig, permissions, agents: { build: { permissions } } } : baseConfig;
+    const deadline = Date.now() + timeout;
+    const temp = await mkdtemp(join(tmpdir(), 'insight-opencode-'));
+    try {
+      const root = await realpath(temp);
+      const cwd = join(root, 'work');
+      const configDirectory = join(root, 'config');
+      const temporary = join(root, 'tmp');
+      const configPath = join(configDirectory, 'opencode.json');
+      await Promise.all([cwd, configDirectory, temporary].map(directory => mkdir(directory, { mode: 0o700 })));
+      if (workspace) {
+        for (const [path, content] of Object.entries(workspace.files)) {
+          const target = join(cwd, path);
+          await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+          await writeFile(target, content, { mode: 0o600 });
+        }
+      }
+      await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
+      const environment: ExecutionEnvironment = {
+        binary: options.binary, cwd, deadline, signal: context.signal,
+        env: {
+          PATH: '/usr/bin:/bin',
+          HOME: root,
+          USERPROFILE: root,
+          PWD: cwd,
+          TMPDIR: temporary,
+          XDG_CONFIG_HOME: configDirectory,
+          XDG_DATA_HOME: join(root, 'data'),
+          XDG_STATE_HOME: join(root, 'state'),
+          XDG_CACHE_HOME: join(root, 'cache'),
+          OPENCODE_TEST_HOME: root,
+          OPENCODE_CONFIG: configPath,
+          OPENCODE_CONFIG_DIR: configDirectory,
+          OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
+          OPENCODE_CONFIG_PROJECT_DISABLE: 'true',
+          OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
+          OPENCODE_DISABLE_CLAUDE_CODE: 'true',
+          OPENCODE_DISABLE_MODELS_FETCH: 'true',
+          OPENCODE_DISABLE_AUTOUPDATE: 'true',
+        },
+      };
+      verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
+      let receiptCount = 0;
+      const onTool = workspace && (async (line: string) => {
+        if (!line.trim() || receiptCount >= 80) return;
+        const event = record(JSON.parse(line));
+        if (event?.type !== 'tool_use' && event?.type !== 'tool') return;
+        const part = record(event.part);
+        const state = record(part?.state);
+        if ((state?.status !== 'completed' && state?.status !== 'error') ||
+            typeof part?.tool !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(part.tool)) return;
+        const toolInput = record(state.input);
+        const target = toolInput?.filePath ?? toolInput?.path;
+        const path = typeof target === 'string' ? relative(cwd, resolve(cwd, target)) : undefined;
+        receiptCount++;
+        await workspace.onTool({ kind: 'tool', tool: part.tool, path: path && paths.includes(path) ? path : undefined, status: state.status });
+      });
+      const output = await runStandalone([
+        'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build',
+        '--title', workspace ? 'Skill optimization' : 'Evaluation case',
+      ], environment, input.prompt, onTool);
+      const result = assistantResult(output, !!workspace);
+      const files: Record<string, string> = Object.create(null);
+      if (workspace) {
+        let bytes = 0;
+        for (const path of paths) {
+          const target = join(cwd, path);
+          const info = await lstat(target).catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            return undefined;
+          });
+          if (!info) continue;
+          bytes += info.size;
+          if (!info.isFile() || bytes > maximumWorkspaceBytes || await realpath(target) !== target) throw processFailure();
+          files[path] = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(target));
+        }
+      }
+      return { ...result, files };
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
   return {
     key: 'opencode',
     version: '1.0.0',
     maximumTimeoutMs,
     async run(context, input) {
-      const timeout = input.timeoutMs ?? defaultTimeoutMs;
-      if (input.agentKey !== 'opencode' || input.inputs?.length || typeof input.prompt !== 'string' ||
-          !input.prompt.trim() || input.prompt.includes('\0') || Buffer.byteLength(input.prompt) > maximumPromptBytes ||
-          !Number.isSafeInteger(timeout) || timeout < 1 || timeout > maximumTimeoutMs) {
-        throw runtimeError('AGENT_RUNTIME_INPUT_INVALID', 'invalid-input', 'OpenCode 执行输入无效。');
-      }
-      if (context.signal?.aborted) throw cancelled();
-      const model = input.model ?? options.model;
-      const executionConfig = model === options.model ? config : isolatedConfig({ ...options, model });
-      const deadline = Date.now() + timeout;
-      const temp = await mkdtemp(join(tmpdir(), 'insight-opencode-'));
-      try {
-        const root = await realpath(temp);
-        const cwd = join(root, 'work');
-        const configDirectory = join(root, 'config');
-        const temporary = join(root, 'tmp');
-        const configPath = join(configDirectory, 'opencode.json');
-        await Promise.all([cwd, configDirectory, temporary].map(directory => mkdir(directory, { mode: 0o700 })));
-        await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
-        const environment: ExecutionEnvironment = {
-          binary: options.binary, cwd, deadline, signal: context.signal,
-          env: {
-            PATH: '/usr/bin:/bin',
-            HOME: root,
-            USERPROFILE: root,
-            PWD: cwd,
-            TMPDIR: temporary,
-            XDG_CONFIG_HOME: configDirectory,
-            XDG_DATA_HOME: join(root, 'data'),
-            XDG_STATE_HOME: join(root, 'state'),
-            XDG_CACHE_HOME: join(root, 'cache'),
-            OPENCODE_TEST_HOME: root,
-            OPENCODE_CONFIG: configPath,
-            OPENCODE_CONFIG_DIR: configDirectory,
-            OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
-            OPENCODE_CONFIG_PROJECT_DISABLE: 'true',
-            OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-            OPENCODE_DISABLE_CLAUDE_CODE: 'true',
-            OPENCODE_DISABLE_MODELS_FETCH: 'true',
-            OPENCODE_DISABLE_AUTOUPDATE: 'true',
-          },
-        };
-        verifyConfig(await runStandalone(['api', '--standalone', 'config.get'], environment), configPath, configDirectory);
-        const output = await runStandalone([
-          'run', '--standalone', '--format', 'json', '--model', model, '--agent', 'build', '--title', 'Evaluation case',
-        ], environment, input.prompt);
-        return { ...assistantResult(output), artifacts: [] };
-      } finally {
-        await rm(temp, { recursive: true, force: true });
-      }
+      const { text, sessionId } = await execute(context, input);
+      return { text, sessionId, artifacts: [] };
+    },
+    runWorkspace(context, workspace) {
+      return execute(context, { agentKey: 'opencode', prompt: workspace.prompt }, workspace);
     },
   };
 }

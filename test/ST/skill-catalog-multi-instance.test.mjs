@@ -89,6 +89,7 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
   const providerRequests = [];
   let enterpriseArchive;
   let heldComparison;
+  let heldOptimization;
   if (process.env.EXPERIMENT_TEST_OPENCODE_BINARY) {
     const provider = createHttpServer(async (request, response) => {
       if (request.method === 'GET' && request.url?.startsWith('/enterprise/')) {
@@ -132,7 +133,24 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
         heldComparison = undefined;
         await release;
       }
-      const generated = comparing
+      const optimizing = fixturePrompt.includes('confirmed diagnosis optimization');
+      const replyToTool = optimizing && body.messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_skill_edit');
+      if (replyToTool && heldOptimization) await heldOptimization;
+      if (optimizing && !replyToTool) {
+        const tool = body.tools?.find(item => item.function.name === 'write');
+        const properties = tool?.function.parameters.properties ?? {};
+        const args = { [Object.hasOwn(properties, 'filePath') ? 'filePath' : 'path']: 'SKILL.md',
+          content: '---\nname: order-status\ndescription: Check source records before completion\n---\n\n1. Validate the order reference.\n2. Return the source status.\n' };
+        assert.ok(tool, JSON.stringify(body.tools?.map(item => item.function.name)));
+        for (const [delta, finish_reason] of [[{ role: 'assistant', tool_calls: [{ index: 0, id: 'call_skill_edit',
+          type: 'function', function: { name: 'write', arguments: JSON.stringify(args) } }] }, null], [{}, 'tool_calls']]) {
+          response.write('data: ' + JSON.stringify({ id: 'copilot-tool-fixture', object: 'chat.completion.chunk', model: body.model,
+            choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+        }
+        response.end('data: [DONE]\n\n');
+        return;
+      }
+      const generated = optimizing ? 'Validated the order reference before returning its status.' : comparing
         ? (fixturePrompt.includes('Candidate sends shipped results') ? 'Shipped' : 'Delayed')
         : fixturePrompt.includes('Return only the complete SKILL.md')
         ? '---\nname: provider-workspace\ndescription: Provider-generated fixture\n---\n\n# Provider result\n\n1. Read the reference.\n'
@@ -667,10 +685,122 @@ test('Skill assets, release verification and Trace diagnosis survive platform in
     const wrongAsset = await call(a, '/' + name + '/versions/' + applied[0].version.version);
     await optimize(a, '/candidates', 'POST', { ...direct, skill: wrongAsset.skill }, 409, 'wrong-diagnosis-base');
     await optimize(b, '/candidates', 'POST', { ...direct, selection: { findings: [0] } }, 409, 'unsupported-diagnosis-finding');
+    const workbenchPath = '/skill-workbench/sessions';
+    const requestsBeforeImport = providerRequests.length;
+    const imported = await Promise.all([a, b].map(origin => optimize(origin, workbenchPath, 'POST', direct, 201)));
+    const { session: reviewSession } = imported[0];
+    assert.deepEqual(imported[1], imported[0]);
+    assert.equal(reviewSession.activeView, 'optimization');
+    assert.equal(reviewSession.workVersion, 2);
+    assert.match(reviewSession.optSessionId, /^skill-opt-session-/);
+    const { plan: importedPlan } = await optimize(b, '/skill-opt/plan?sessionId=' + reviewSession.optSessionId);
+    assert.equal(importedPlan.status, 'draft');
+    assert.equal(importedPlan.items.length, 1);
+    assert.equal(importedPlan.items[0].sourceFinding.index, findingIndex);
+    const { session: beforeConfirm } = await optimize(a, '/skill-opt/sessions/' + reviewSession.optSessionId);
+    assert.equal(beforeConfirm.diagnosisSource.id, skillDiagnosis.id);
+    assert.equal(beforeConfirm.diagnosisRun, undefined);
+    assert.deepEqual(beforeConfirm.iterations, []);
+    assert.equal(providerRequests.length, requestsBeforeImport);
+    assert.deepEqual((await optimize(b, '/skill-sessions?kind=workbench&diagnosisId=' + skillDiagnosis.id))
+      .sessions.map(session => session.id), [reviewSession.id]);
+    await optimize(a, workbenchPath, 'POST', { ...direct, skill: wrongAsset.skill }, 409);
+    await optimize(a, '/skill-opt/chat', 'POST', { threadId: reviewSession.optSessionId, skillName: name,
+      baseVersion: 2, userFeedback: 'Skip review' }, 409);
+    const runAction = workbenchPath + '/' + reviewSession.id + '/optimization';
+    const readRun = async origin => (await optimize(origin, '/skill-opt/sessions/' + reviewSession.optSessionId)).session;
+    const executePlan = { action: 'execute-diagnosis-plan', planId: importedPlan.id };
+    await optimize(a, runAction, 'POST', { ...executePlan, planId: 'different-plan' }, 404);
+    let releaseOptimization;
+    heldOptimization = new Promise(resolve => { releaseOptimization = resolve; });
+    t.after(releaseOptimization);
+    try {
+      const receipts = await Promise.all([a, b].map(origin => optimize(origin, runAction, 'POST', executePlan, 202)));
+      assert.equal(receipts[0].run.id, receipts[1].run.id);
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const ongoing = (await readRun(b)).diagnosisRun;
+        if (ongoing.events.some(event => event.kind === 'tool' && event.status === 'completed')) break;
+        assert.equal(ongoing.error, undefined, JSON.stringify(ongoing));
+        assert.ok(attempt < 119, JSON.stringify(ongoing));
+        await delay(100);
+      }
+      const inProgress = await readRun(a);
+      assert.equal(inProgress.diagnosisRun.state, 'running');
+      assert.deepEqual(inProgress.diagnosisRun, (await readRun(b)).diagnosisRun);
+      assert.deepEqual(inProgress.iterations, []);
+      assert.equal(inProgress.diagnosisRun.events[0].path, 'SKILL.md');
+    } finally { releaseOptimization(); }
+    let completed;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      completed = await readRun(b);
+      if (completed.diagnosisRun.state === 'succeeded') break;
+      assert.equal(completed.diagnosisRun.error, undefined, JSON.stringify(completed.diagnosisRun));
+      assert.ok(attempt < 119, JSON.stringify(completed.diagnosisRun));
+      await delay(100);
+    }
+    assert.deepEqual(completed.diagnosisRun.events.map(event => event.kind), ['tool', 'files', 'verification', 'behavior']);
+    assert.deepEqual(completed.diagnosisRun.events.map(event => event.sequence), [1, 2, 3, 4]);
+    assert.deepEqual(completed.diagnosisRun.events.at(-1), { kind: 'behavior', sequence: 4, status: 'skipped', reason: 'no-source' });
+    const completedCandidate = (await optimize(b, candidatePath + '?version=2')).records
+      .find(record => record.id === completed.diagnosisRun.candidateId);
+    assert.ok(completedCandidate);
+    assert.equal(new Date(completedCandidate.createdAt).toISOString(), completedCandidate.createdAt);
+    assert.match(completed.iterations[0].files['SKILL.md'], /Validate the order reference/);
+    assert.equal((await readRun(a)).iterations.length, 1);
+    assert.equal((await optimize(a, runAction, 'POST', executePlan, 202)).run.id, completed.diagnosisRun.id);
+    const sync = { action: 'sync', sourceKind: 'user' };
+    const savedDraft = await optimize(a, runAction, 'POST', sync, 200);
+    assert.equal(savedDraft.record.id, completedCandidate.id);
+    assert.equal(savedDraft.record.createdAt, completedCandidate.createdAt);
+    assert.equal(savedDraft.record.sourceDiagnosisId, skillDiagnosis.id);
+    assert.equal(savedDraft.record.status, 'pending_retest');
+    assert.equal((await optimize(b, runAction, 'POST', sync, 200)).record.id, savedDraft.record.id);
+
+    const { session: separate } = await optimize(a, workbenchPath, 'POST',
+      { ...direct, selection: { ...direct.selection, constraints: 'Keep output stable.' } }, 201);
+    const { plan: separatePlan } = await optimize(b, '/skill-opt/plan?sessionId=' + separate.optSessionId);
+    const separateAction = workbenchPath + '/' + separate.id + '/optimization';
+    const separateDetail = '/skill-opt/sessions/' + separate.optSessionId;
+    const separateConfirm = { action: 'execute-diagnosis-plan', planId: separatePlan.id };
+    let separateCandidateId;
+    let releaseCancelled;
+    heldOptimization = new Promise(resolve => { releaseCancelled = resolve; });
+    t.after(releaseCancelled);
+    try {
+      const started = await optimize(a, separateAction, 'POST', separateConfirm, 202);
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const ongoing = (await optimize(b, separateDetail)).session.diagnosisRun;
+        if (ongoing.events.some(event => event.kind === 'tool')) break;
+        assert.ok(attempt < 119 && !ongoing.error, JSON.stringify(ongoing));
+        await delay(100);
+      }
+      const stopped = await optimize(b, separateAction, 'POST', { action: 'cancel-diagnosis-run', runId: started.run.id });
+      assert.equal(stopped.run.state, 'cancelled');
+      releaseCancelled();
+      assert.deepEqual((await optimize(a, separateDetail)).session.iterations, []);
+      heldOptimization = undefined;
+      const retry = await optimize(a, separateAction, 'POST', separateConfirm, 202);
+      assert.notEqual(retry.run.id, started.run.id);
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const reread = (await optimize(b, separateDetail)).session;
+        if (reread.diagnosisRun.state === 'succeeded') {
+          assert.equal(reread.iterations.length, 1);
+          assert.equal(reread.diagnosisRun.id, retry.run.id);
+          separateCandidateId = reread.diagnosisRun.candidateId;
+          assert.ok(separateCandidateId);
+          break;
+        }
+        assert.ok(attempt < 119 && !reread.diagnosisRun.error, JSON.stringify(reread.diagnosisRun));
+        await delay(100);
+      }
+    } finally { releaseCancelled(); heldOptimization = undefined; }
     const selectedCandidate = await optimize(a, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal');
     assert.deepEqual(await optimize(b, '/candidates', 'POST', direct, 201, 'selected-diagnosis-proposal'), selectedCandidate);
     const selectedReport = (await optimize(b, candidatePath + '?version=2')).records.find(item => item.id === selectedCandidate.id);
     assert.equal(selectedReport?.sourceDiagnosisId, skillDiagnosis.id);
+    const diagnosisRecords = candidatePath + '?version=2&diagnosisId=' + encodeURIComponent(skillDiagnosis.id);
+    assert.deepEqual((await optimize(a, diagnosisRecords)).records.map(item => item.id).sort(), [selectedReport.id, savedDraft.record.id, separateCandidateId].sort());
+    assert.deepEqual((await optimize(b, candidatePath + '?version=2&diagnosisId=missing-run')).records, []);
     assert.ok(!selectedReport.diff.some(file => file.path === 'references/evidence.md'));
     assert.deepEqual(selectedReport.verification.restoredPaths, ['references/evidence.md']);
     assert.deepEqual(selectedReport.verification.missingReferences, []);

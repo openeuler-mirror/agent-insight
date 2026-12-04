@@ -92,14 +92,14 @@ function readDraft(body: ObjectBody): SkillDraft {
   };
 }
 
-function reference(input: unknown): SkillReference {
+export function reference(input: unknown): SkillReference {
   const body = object(input, 'asset');
   const digest = text(body.digest, 'asset.digest');
   if (!/^sha256:[0-9a-f]{64}$/i.test(digest)) throw invalid('asset.digest');
   return { id: text(body.id, 'asset.id'), revision: text(body.revision, 'asset.revision'), digest };
 }
 
-function findingSelection(input: unknown) {
+export function findingSelection(input: unknown) {
   const body = object(input, 'selection');
   const { findings, constraints } = body;
   if (Object.keys(body).some(key => key !== 'findings' && key !== 'constraints') ||
@@ -407,8 +407,9 @@ export function createSkillOptimizationController(service: SkillCatalogService |
   if (candidatesService) {
     routes.push(
       { method: 'GET', path: exact(candidates), async handle(context, [name], _req, query) {
+        const diagnosisId = query.has('diagnosisId') ? text(query.get('diagnosisId'), 'diagnosisId') : undefined;
         return [200, { records: await candidatesService.listCandidates(context, skillName(name), positive(query.get('version'), 'version'),
-          optionalText(query.get('sessionId'), 'sessionId')) }];
+          optionalText(query.get('sessionId'), 'sessionId'), diagnosisId) }];
       } },
       { method: 'POST', path: exact(candidates), async handle(context, [name], req) {
         const body = await read(req);

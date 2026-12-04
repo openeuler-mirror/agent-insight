@@ -1,5 +1,6 @@
 import { createUiError } from '../../i18n/client-message';
 import { requestJson, requestResponse } from './json-request';
+import type { DiagnosisOptimizationRun } from './skill-optimization-session';
 import { skillDirectoryForm, type SkillDirectoryFile } from './skill-library';
 
 export type WorkbenchView = 'detail' | 'evaluation' | 'experiment' | 'optimization';
@@ -26,6 +27,7 @@ export interface WorkbenchSessionSummary {
   title: string;
   skillName: string | null;
   workVersion: number | null;
+  diagnosisId?: string;
   source: 'generated' | 'uploaded' | 'management' | null;
   stage: 'empty' | 'preparing' | 'ready' | 'busy';
   updatedAt: string;
@@ -78,8 +80,9 @@ export function createSkillWorkbenchClient(transport: typeof fetch = fetch) {
   }
 
   return {
-    async listSessions(projectId: string, signal?: AbortSignal): Promise<WorkbenchSessionSummary[]> {
-      const body = await requestJson(transport, base(projectId) + '/skill-sessions?kind=workbench', signal) as {
+    async listSessions(projectId: string, signal?: AbortSignal, diagnosisId?: string): Promise<WorkbenchSessionSummary[]> {
+      const query = new URLSearchParams({ kind: 'workbench', ...(diagnosisId && { diagnosisId }) });
+      const body = await requestJson(transport, base(projectId) + '/skill-sessions?' + query, signal) as {
         kind?: unknown; sessions?: WorkbenchSessionSummary[];
       } | null;
       if (body?.kind !== 'workbench' || !Array.isArray(body.sessions) || !body.sessions.every(isSummary)) throw responseError();
@@ -121,6 +124,17 @@ export function createSkillWorkbenchClient(transport: typeof fetch = fetch) {
       if (!body?.generation?.id || typeof body.generation.id !== 'string') throw responseError();
       return body.generation.id;
     },
+    async importDiagnosisPlan(projectId: string, diagnosisId: string, skill: { id: string; revision: string; digest: string },
+      selection: { findings: number[]; constraints?: string }, signal?: AbortSignal) {
+      return readSession(await write(sessions(projectId), json('POST', { diagnosisId, skill, selection }), signal));
+    },
+    async diagnosisOptimization(projectId: string, id: string, action:
+      { action: 'execute-diagnosis-plan'; planId: string } | { action: 'cancel-diagnosis-run'; runId: string }, signal?: AbortSignal) {
+      const body = await write(sessionPath(projectId, id) + '/optimization', json('POST', action), signal) as
+        { run?: DiagnosisOptimizationRun } | null;
+      if (!body?.run?.id || !Array.isArray(body.run.events)) throw responseError();
+      return body.run;
+    },
     async beginOptimization(projectId: string, id: string, signal?: AbortSignal) {
       const body = await write(sessionPath(projectId, id) + '/optimization', json('POST', {}), signal) as
         { optSessionId?: string; session?: WorkbenchSession } | null;
@@ -147,6 +161,13 @@ export function createSkillWorkbenchClient(transport: typeof fetch = fetch) {
         action: 'sync', sourceKind: 'user',
       }), signal);
       return readSession(body, id);
+    },
+    async saveDiagnosisCandidate(projectId: string, id: string, signal?: AbortSignal) {
+      const body = await write(sessionPath(projectId, id) + '/optimization', json('POST', {
+        action: 'sync', sourceKind: 'user',
+      }), signal) as { record?: { id?: string } } | null;
+      if (typeof body?.record?.id !== 'string') throw responseError();
+      return body.record.id;
     },
     async cancelOptimization(projectId: string, id: string, taskId: string, signal?: AbortSignal): Promise<void> {
       const body = await write(sessionPath(projectId, id) + '/optimization', json('POST', { action: 'cancel', taskId }), signal) as

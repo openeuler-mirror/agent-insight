@@ -59,7 +59,7 @@ function summary(record: RepairRecord): WorkbenchRepairSessionSummary {
 
 function repairCandidate(record: RepairRecord): WorkbenchRepairCandidate {
   const status = active(record.status) ? 'optimizing' : record.status === 'publishing' ? 'retest_passed' : record.status;
-  return { id: record.id, baseVersion: record.asset.version, candidateVersionLabel: 'v' + record.asset.version + '-repair',
+  return { id: record.id, createdAt: record.createdAt, baseVersion: record.asset.version, candidateVersionLabel: 'v' + record.asset.version + '-repair',
     status, publishedVersion: record.publishedVersion, hasRetestableSource: true, error: record.error,
     summary: record.candidate?.summary ?? 'Repair of the recorded static findings.',
     ...(record.candidate && { diff: Object.entries(record.candidate.files).filter(([file, after]) => record.baselineFiles[file] !== after)

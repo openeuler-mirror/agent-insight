@@ -3,8 +3,8 @@
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
-import { Download } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Download, Undo2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { createSkillCandidateClient, type CandidateRetest, type SkillCandidate, type SkillCandidateStatus } from '@/lib/api/skill-candidates';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -13,6 +13,7 @@ import { createSkillLibraryClient } from '@/lib/api/skill-library';
 import { downloadSkillZip } from '@/lib/optimization/download-skill-zip';
 import { cn } from '@/lib/utils';
 import { CandidateDiffPreview } from './CandidateDiffPreview';
+import type { OptimizationIteration } from '@/lib/api/skill-optimization-session';
 import { DraftVerification } from './DraftVerification';
 
 const api = createSkillCandidateClient();
@@ -123,7 +124,31 @@ function CandidatePublishDialog({ projectId, name, record, busy, publishing, fai
 type CandidatePublication = { record: SkillCandidate; trigger: HTMLButtonElement };
 type CandidateAction = 'retest' | 'publish' | 'abandon' | 'passed' | 'failed' | 'activate' | 'download';
 
-export function SkillCandidateRecords({ projectId, name, version, sessionId, revision, workbench = false, previewVisible = true }: {
+export interface CandidateRequest {
+  id: string;
+  publishTrigger?: HTMLButtonElement;
+}
+
+export interface WorkbenchDraftHistory {
+  sessionId: string;
+  candidateId?: string;
+  entries: readonly OptimizationIteration[];
+  baselineFiles: Readonly<Record<string, string>>;
+  selectedNumber?: number;
+  select(draftNumber?: number): void;
+  render(draft: OptimizationIteration): ReactNode;
+  onCandidateMatch?(record?: SkillCandidate): void;
+}
+
+function candidateMatchesDraft(record: SkillCandidate, draft: OptimizationIteration, baseline: Readonly<Record<string, string>>) {
+  if (record.summary !== draft.summary || !record.diff?.length) return false;
+  const changed = new Set([...Object.keys(baseline), ...Object.keys(draft.files)]
+    .filter(path => baseline[path] !== draft.files[path]));
+  return changed.size === record.diff.length && record.diff.every(file =>
+    changed.has(file.path) && (file.after ?? undefined) === draft.files[file.path]);
+}
+
+export function SkillCandidateRecords({ projectId, name, version, sessionId, revision, workbench = false, previewVisible = true, draftHistory, requestedCandidate }: {
   projectId: string;
   name: string;
   version: number;
@@ -131,9 +156,17 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
   revision?: number;
   workbench?: boolean;
   previewVisible?: boolean;
+  draftHistory?: WorkbenchDraftHistory;
+  requestedCandidate?: CandidateRequest;
 }) {
   const { t, localeTag } = useI18n();
   const [records, setRecords] = useState<SkillCandidate[]>();
+  const [sessionCandidateIds, setSessionCandidateIds] = useState<ReadonlySet<string>>();
+  const draftCandidateId = draftHistory?.candidateId;
+  const draftSessionId = draftCandidateId ? undefined : draftHistory?.sessionId;
+  useEffect(() => {
+    if (requestedCandidate) selectRecord(requestedCandidate.id);
+  }, [requestedCandidate]);
   const [publishedSkill, setPublishedSkill] = useState<OptimizationSkill>();
   const [failure, setFailure] = useState<{ error: unknown }>();
   const [readFailure, setReadFailure] = useState<{ error: unknown }>();
@@ -156,6 +189,16 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
   const operation = useRef<AbortController | null>(null);
   const publishing = useCallback(() => Boolean(operation.current), []);
   const returnFocus = useRef<CandidatePublication>(undefined);
+  const handledPublication = useRef<CandidateRequest>(undefined);
+  useEffect(() => {
+    const trigger = requestedCandidate?.publishTrigger;
+    if (!trigger || handledPublication.current === requestedCandidate || pending) return;
+    const record = records?.find(item => item.id === requestedCandidate.id);
+    if (record?.status !== 'retest_passed') return;
+    handledPublication.current = requestedCandidate;
+    setPublishFailure(undefined);
+    setPublication({ record, trigger });
+  }, [pending, records, requestedCandidate]);
   useEffect(() => () => operation.current?.abort(), []);
   useEffect(() => {
     if (workbench) return;
@@ -193,22 +236,26 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
     const controller = new AbortController();
     const signal = controller.signal;
     setReading(true);
-    api.list(projectId, name, version, sessionId, signal).then(items => {
-      if (!signal.aborted) {
-        setRecords(items);
-        setReadFailure(undefined);
-      }
-    }, error => {
-      if (signal.aborted) return;
-      if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
-        setRecords(undefined);
-        setPublishedSkill(undefined);
-        setPublication(undefined);
-      }
-      setReadFailure({ error });
-    }).finally(() => { if (!signal.aborted) setReading(false); });
+    const scoped = draftSessionId ? api.list(projectId, name, version, { sessionId: draftSessionId }, signal) : undefined;
+    Promise.all([api.list(projectId, name, version, { sessionId }, signal), scoped?.catch(() => undefined)])
+      .then(([items, sessionCandidates]) => {
+        if (!signal.aborted) {
+          setRecords(items);
+          setSessionCandidateIds(sessionCandidates && new Set(sessionCandidates.map(item => item.id)));
+          setReadFailure(undefined);
+        }
+      }, error => {
+        if (signal.aborted) return;
+        if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
+          setRecords(undefined);
+          setSessionCandidateIds(undefined);
+          setPublishedSkill(undefined);
+          setPublication(undefined);
+        }
+        setReadFailure({ error });
+      }).finally(() => { if (!signal.aborted) setReading(false); });
     return () => controller.abort();
-  }, [projectId, name, version, sessionId, refresh, revision, poll]);
+  }, [projectId, name, version, sessionId, refresh, revision, poll, draftSessionId, draftCandidateId, requestedCandidate]);
   useEffect(() => {
     if (!hasActiveCandidate || reading || !retryRead || pending || !previewVisible) return;
     let timer: number | undefined;
@@ -311,7 +358,29 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
   }
 
   const labels = statusLabels(t);
-  const selected = records?.find(record => record.id === selectedRecordId) ?? records?.[0];
+  const draftMatches = new Map<number, SkillCandidate>();
+  if (draftHistory) {
+    const { entries, baselineFiles } = draftHistory;
+    const latest = entries.at(-1);
+    for (const draft of entries) {
+      const candidate = draft === latest && draftCandidateId
+        ? records?.find(record => record.id === draftCandidateId)
+        : records?.find(record => sessionCandidateIds?.has(record.id) && candidateMatchesDraft(record, draft, baselineFiles));
+      if (candidate) draftMatches.set(draft.draftNumber, candidate);
+    }
+  }
+  const latestDraftNumber = draftHistory?.entries.at(-1)?.draftNumber;
+  const matchedCandidate = latestDraftNumber === undefined ? undefined : draftMatches.get(latestDraftNumber);
+  const onCandidateMatch = draftHistory?.onCandidateMatch;
+  useEffect(() => { onCandidateMatch?.(matchedCandidate); }, [onCandidateMatch, matchedCandidate]);
+  const drafts = draftHistory?.entries.filter(draft => !draftMatches.has(draft.draftNumber)) ?? [];
+  const chosenNumber = draftHistory?.selectedNumber;
+  const matched = chosenNumber === undefined ? undefined : draftMatches.get(chosenNumber);
+  const selected = matched ?? records?.find(record => record.id === selectedRecordId) ?? records?.[0];
+  const selectedDraft = drafts.find(draft => draft.draftNumber === chosenNumber) ?? (selected ? undefined : drafts[0]);
+  const recordCount = (records?.length ?? 0) + drafts.length;
+  const historyLabel = t('optimization.skillCandidateRecords.allRecords', { count: recordCount.toLocaleString(localeTag) });
+  const candidateTime = new Intl.DateTimeFormat(localeTag, { dateStyle: 'short', timeStyle: 'medium' });
   const targetVersion = (record: SkillCandidate) => record.publishedVersion == null
     ? record.candidateVersionLabel : `v${record.publishedVersion}`;
   const transition = (record: SkillCandidate) => `v${record.baseVersion} → ${targetVersion(record)}`;
@@ -326,6 +395,52 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
     const status = recordStatus(record);
     const retest = status === 'retesting' ? undefined : record.retest;
     const retestExperimentId = status === 'retesting' ? undefined : retest?.experimentId ?? record.retestExperimentId;
+    const quality = record.verification
+      ? record.verification.blockingFindings || record.verification.missingReferences.length ? 'staticQualityFailed' : 'staticQualityPassed'
+      : 'staticQualityUnavailable';
+    const sources = <div className="flex flex-wrap items-center gap-2 text-xs">
+        {record.sourceDiagnosisId && <Link className="text-primary hover:underline"
+          href={`/diagnosis-runs/${encodeURIComponent(record.sourceDiagnosisId)}`}>{t('optimization.skillCandidateRecords.sourceDiagnosis')}</Link>}
+        {record.sourceExperimentId && <ExperimentLink id={record.sourceExperimentId} label={t('optimization.skillCandidateRecords.sourceExperiment')} />}
+        {retestExperimentId && retestExperimentId !== record.sourceExperimentId &&
+          <ExperimentLink id={retestExperimentId} label={t('optimization.skillCandidateRecords.retestExperiment')} />}
+        {record.publishedVersion != null && <Link className="text-primary hover:underline" data-published-candidate
+          href={`/skill-detail?${new URLSearchParams({ name, version: String(record.publishedVersion) })}`}>{t('optimization.skillCandidateRecords.viewPublishedV')}{record.publishedVersion}
+        </Link>}
+      </div>;
+    const actions = <div className="flex flex-wrap items-center gap-2">
+        {workbench && record.publishedVersion != null && <Button type="button" size="sm" variant="outline" disabled={!!pending}
+          onClick={() => void act(record, 'download')}>
+          <Download className="size-3.5" aria-hidden />
+          {t('optimization.skillCandidateRecords.downloadPublishedZip', { version: record.publishedVersion })}
+        </Button>}
+        {verification && publishedSkill?.canManage && !activeVersion && <>
+          {verification.status !== 'passed' && <Button size="sm" variant="outline" disabled={!!pending}
+            onClick={() => void act(record, 'passed')}>{t('optimization.skillCandidateRecords.recordVerificationPassed')}</Button>}
+          {verification.status !== 'failed' && <Button size="sm" variant="outline" disabled={!!pending}
+            onClick={() => void act(record, 'failed')}>{t('optimization.skillCandidateRecords.recordVerificationFailed')}</Button>}
+          {verification.status === 'passed' && <Button size="sm" variant="outline" disabled={!!pending}
+            onClick={() => void act(record, 'activate')}>{t('optimization.skillCandidateRecords.activatePublishedVersion')}</Button>}
+        </>}
+        {actionable.has(record.status) && <>
+          {record.hasRetestableSource && <Button size="sm" variant="outline" disabled={!!pending}
+            onClick={() => void act(record, 'retest')}>{t(status === 'retesting'
+              ? 'optimization.skillCandidateRecords.retestInProgress'
+              : workbench ? 'optimization.skillCandidateRecords.retestFromSource' : 'optimization.skillCandidateRecords.retest')}</Button>}
+          <Button size="sm" variant={workbench ? 'default' : 'outline'} className={workbench ? 'h-8 px-3 font-medium' : undefined}
+            disabled={!!pending || Boolean(record.sourceDiagnosisId && status !== 'retest_passed')} onClick={event => {
+              setPublishFailure(undefined);
+              setPublication({ record, trigger: event.currentTarget });
+            }}>
+            {workbench && <Upload className="size-3.5" aria-hidden />}
+            {workbench ? t('optimization.skillCandidateRecords.publishCandidateVersion', { version: record.candidateVersionLabel })
+              : t('optimization.skillCandidateRecords.publishForValidation')}
+          </Button>
+          <Button size="sm" variant="outline" disabled={!!pending} onClick={() => void act(record, 'abandon')}>
+            {workbench && <Undo2 className="size-3.5" aria-hidden />}{t('optimization.skillCandidateRecords.abandonCandidate')}
+          </Button>
+        </>}
+      </div>;
     return <li key={workbench ? 'selected' : record.id} id={record.id} data-candidate-report={workbench ? '' : undefined}
       className={cn('min-w-0 scroll-mt-4 text-sm',
         workbench ? 'space-y-3 p-4' : 'space-y-2 rounded-md border border-border p-3 target:border-primary')}>
@@ -336,6 +451,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
         tabIndex={record.id === locatedCandidateId ? -1 : undefined}
         className="break-words font-medium">{record.candidateVersionLabel} · {labels[status]}</h4>}
       {workbench ? <>
+        {actions}
         <section className="overflow-hidden rounded-md border border-border">
           <h5 className="border-b border-border bg-background-secondary px-3 py-1.5 text-xs font-medium text-foreground-muted">
             {t('optimization.skillCandidateRecords.optimizationSummary')}
@@ -344,10 +460,11 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
             {record.summary || '—'}
           </p>
         </section>
-        <dl className="grid grid-cols-2 gap-2">
+        <dl className="grid grid-cols-3 gap-2">
           {([
             ['optimization.skillCandidateRecords.baseline', `v${record.baseVersion}`],
             ['optimization.skillCandidateRecords.candidate', targetVersion(record)],
+            ['optimization.skillCandidateRecords.staticQuality', t('optimization.skillCandidateRecords.' + quality)],
           ] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-md border border-border p-2">
             <dt className="text-xs text-foreground-muted">{t(label)}</dt>
             <dd className="mt-1 break-all font-medium">{value}</dd>
@@ -371,39 +488,8 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
           <p className="p-4 text-center text-xs text-foreground-muted">{t('optimization.parity.noFileChanges')}</p>
         </section>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {record.sourceDiagnosisId && <Link className="text-primary hover:underline"
-          href={`/diagnosis-runs/${encodeURIComponent(record.sourceDiagnosisId)}`}>{t('optimization.skillCandidateRecords.sourceDiagnosis')}</Link>}
-        {record.sourceExperimentId && <ExperimentLink id={record.sourceExperimentId} label={t('optimization.skillCandidateRecords.sourceExperiment')} />}
-        {retestExperimentId && retestExperimentId !== record.sourceExperimentId &&
-          <ExperimentLink id={retestExperimentId} label={t('optimization.skillCandidateRecords.retestExperiment')} />}
-        {record.publishedVersion != null && <Link className="text-primary hover:underline" data-published-candidate
-          href={`/skill-detail?${new URLSearchParams({ name, version: String(record.publishedVersion) })}`}>{t('optimization.skillCandidateRecords.viewPublishedV')}{record.publishedVersion}
-        </Link>}
-        {workbench && record.publishedVersion != null && <Button type="button" size="sm" variant="outline" disabled={!!pending}
-          onClick={() => void act(record, 'download')}>
-          <Download className="size-3.5" aria-hidden />
-          {t('optimization.skillCandidateRecords.downloadPublishedZip', { version: record.publishedVersion })}
-        </Button>}
-        {verification && publishedSkill?.canManage && !activeVersion && <>
-          {verification.status !== 'passed' && <Button size="sm" variant="outline" disabled={!!pending}
-            onClick={() => void act(record, 'passed')}>{t('optimization.skillCandidateRecords.recordVerificationPassed')}</Button>}
-          {verification.status !== 'failed' && <Button size="sm" variant="outline" disabled={!!pending}
-            onClick={() => void act(record, 'failed')}>{t('optimization.skillCandidateRecords.recordVerificationFailed')}</Button>}
-          {verification.status === 'passed' && <Button size="sm" variant="outline" disabled={!!pending}
-            onClick={() => void act(record, 'activate')}>{t('optimization.skillCandidateRecords.activatePublishedVersion')}</Button>}
-        </>}
-        {actionable.has(record.status) && <>
-          {record.hasRetestableSource && <Button size="sm" variant="outline" disabled={!!pending}
-            onClick={() => void act(record, 'retest')}>{t(status === 'retesting'
-              ? 'optimization.skillCandidateRecords.retestInProgress' : 'optimization.skillCandidateRecords.retest')}</Button>}
-          <Button size="sm" variant="outline" disabled={!!pending} onClick={event => {
-            setPublishFailure(undefined);
-            setPublication({ record, trigger: event.currentTarget });
-          }}>{t('optimization.skillCandidateRecords.publishForValidation')}</Button>
-          <Button size="sm" variant="outline" disabled={!!pending} onClick={() => void act(record, 'abandon')}>{t('optimization.skillCandidateRecords.abandonCandidate')}</Button>
-        </>}
-      </div>
+      {sources}
+      {!workbench && actions}
       {pending?.id === record.id && <p role="status" className="text-foreground-muted">{t('optimization.skillCandidateRecords.processingCandidate')}</p>}
       {latestOutcome?.publishedVersion !== undefined && <p role="status">
         {t('optimization.skillCandidateRecords.publishedV')}{latestOutcome.publishedVersion}{t('optimization.skillCandidateRecords.awaitingExternalValidation')}
@@ -414,7 +500,7 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
 
   return <section className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">{t(workbench ? 'skillWorkbench.copilot.optimization' : 'optimization.skillCandidateRecords.optimizationCandidates')}</h3>
+      <h3 className="text-sm font-semibold">{t(workbench ? 'skillWorkbench.copilot.optimization' : 'optimization.skillCandidateRecords.optimizationCandidates')}</h3>
       <Button size="sm" variant="outline" disabled={!!pending} onClick={() => setRefresh(value => value + 1)}>{t('optimization.skillCandidateRecords.refreshCandidates')}</Button>
     </div>
     {readFailure && <p role="alert" className="break-words text-sm text-error">{errorMessage(readFailure.error)}</p>}
@@ -423,29 +509,41 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
     {records && linkedCandidateId && !locatedCandidateId && !readFailure &&
       <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillCandidateRecords.linkedReportUnavailable')}</p>}
     {!records && !readFailure && <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillCandidateRecords.loadingCandidates')}</p>}
-    {records?.length === 0 && <p className="text-sm text-foreground-muted">{t('optimization.skillCandidateRecords.thisVersionHasNoCandidates')}</p>}
-    {selected && records && (workbench ? <div className="@container overflow-hidden rounded-lg border border-border bg-card">
-      <div className="grid min-w-0 @min-[630px]:grid-cols-[280px_minmax(0,1fr)]">
-        <nav aria-label={t('optimization.skillCandidateRecords.allRecords', { count: records.length.toLocaleString(localeTag) })}
-          className="max-h-52 overflow-y-auto border-b border-border bg-background-secondary p-2 @min-[630px]:max-h-none @min-[630px]:border-r @min-[630px]:border-b-0">
-          <p className="px-2 py-1.5 text-xs text-foreground-muted">
-            {t('optimization.skillCandidateRecords.allRecords', { count: records.length.toLocaleString(localeTag) })}
-          </p>
+    {records && !recordCount && <p className="text-sm text-foreground-muted">{t('optimization.skillCandidateRecords.thisVersionHasNoCandidates')}</p>}
+    {workbench && <p className="text-xs text-foreground-muted">{t('optimization.skillCandidateRecords.workbenchHistoryHint')}</p>}
+    {workbench && recordCount > 0 && <div className="@container overflow-hidden rounded-lg border border-border bg-card">
+      <div className="grid min-w-0 @min-[520px]:grid-cols-[minmax(160px,34%)_minmax(0,1fr)]">
+        <nav aria-label={historyLabel}
+          className="max-h-52 overflow-y-auto border-b border-border bg-background-secondary p-2 @min-[520px]:max-h-none @min-[520px]:border-r @min-[520px]:border-b-0">
+          <p className="px-2 py-1.5 text-xs text-foreground-muted">{historyLabel}</p>
           <div className="space-y-1">
-            {records.map(record => <button key={record.id} type="button" data-candidate-record={record.id}
-              aria-pressed={record.id === selected.id} onClick={() => selectRecord(record.id)}
+            {drafts.map(draft => <button key={draft.draftNumber} type="button"
+              aria-pressed={draft.draftNumber === selectedDraft?.draftNumber} onClick={() => draftHistory?.select(draft.draftNumber)}
+              className="block w-full rounded-md border border-transparent p-2 text-left text-xs hover:bg-card aria-pressed:border-primary aria-pressed:bg-card">
+              <strong>v{version} → {t('optimization.diagnosisCopilot.draftLabel', { number: draft.draftNumber })}</strong>
+              <span className="mt-1 line-clamp-2 break-words text-foreground-muted">{draft.summary}</span>
+            </button>)}
+            {records?.map(record => <button key={record.id} type="button" data-candidate-record={record.id}
+              aria-pressed={!selectedDraft && record.id === selected?.id} onClick={() => {
+                selectRecord(record.id);
+                draftHistory?.select(undefined);
+              }}
               className="block w-full rounded-md border border-transparent p-2 text-left text-xs hover:bg-card aria-pressed:border-primary aria-pressed:bg-card">
               <span className="flex flex-wrap items-center gap-1.5">
                 <strong className="break-all">{transition(record)}</strong>
                 <span className="rounded bg-background-secondary px-1 text-foreground-muted">{labels[recordStatus(record)]}</span>
               </span>
               <span className="mt-1 line-clamp-2 break-words text-foreground-muted">{record.summary}</span>
+              {record.createdAt && <time className="mt-1 block text-foreground-muted" dateTime={record.createdAt}>
+                {candidateTime.format(new Date(record.createdAt))}
+              </time>}
             </button>)}
           </div>
         </nav>
-        <ul className="min-w-0">{renderRecord(selected)}</ul>
+        {selectedDraft ? draftHistory?.render(selectedDraft) : selected && <ul className="min-w-0">{renderRecord(selected)}</ul>}
       </div>
-    </div> : <ul className="space-y-2">{records.map(renderRecord)}</ul>)}
+    </div>}
+    {!workbench && records && records.length > 0 && <ul className="space-y-2">{records.map(renderRecord)}</ul>}
     {publication && <CandidatePublishDialog key={publication.record.id} projectId={projectId} name={name} record={publication.record}
       busy={pending?.id === publication.record.id} publishing={publishing} failure={publishFailure} close={closePublication}
       confirm={() => void act(publication.record, 'publish')} />}

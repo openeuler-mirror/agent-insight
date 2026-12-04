@@ -16,6 +16,7 @@ export type StoredOptimizationSession = OptimizationSession & {
   applied: Record<number, SkillPublication>;
   draftSequence: number;
   revision: number;
+  diagnosisRunId?: string;
 };
 
 type PublishDraft = (files: SkillFiles, summary: string) => Promise<SkillPublication>;
@@ -41,8 +42,8 @@ function conflict(message: string) {
 }
 
 function visible(row: StoredOptimizationSession): OptimizationSession {
-  const { id, title, skillName, baseVersion, updatedAt, messages, iterations } = row;
-  return { id, title, skillName, baseVersion, updatedAt, messages, iterations };
+  const { id, title, skillName, baseVersion, updatedAt, messages, iterations, diagnosisSource } = row;
+  return { id, title, skillName, baseVersion, updatedAt, messages, iterations, diagnosisSource };
 }
 
 function modelDraft(text: string, base: SkillFiles, pending: ReadonlySet<string>) {
@@ -68,6 +69,7 @@ export function createSkillOptimizationSessions(options: {
   records: OptimizationSessionStore;
   inspect(files: SkillFiles): SkillInspection;
   resolution: (skillId: string, version: number) => SettingDocument<Record<string, string>>;
+  readDiagnosisRun?: (context: WorkspaceContext, id: string) => Promise<OptimizationSession['diagnosisRun']>;
   complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
 }): SkillOptimizationSessions {
   const { catalog, records } = options;
@@ -114,17 +116,27 @@ export function createSkillOptimizationSessions(options: {
       await records.insert(context, draft);
       return visible(draft);
     },
-    async getSession(input, id) { return visible(await records.read(contextOf(input), id)); },
+    async getSession(input, id) {
+      const context = contextOf(input);
+      const row = await records.read(context, id);
+      const diagnosisRun = row.diagnosisRunId && options.readDiagnosisRun ? await options.readDiagnosisRun(context, row.diagnosisRunId) : undefined;
+      return { ...visible(row), diagnosisRun };
+    },
     renameSession(input, id, title) {
       if (!title.trim() || title.length > 120) throw invalid('title');
       return records.update(contextOf(input), id, row => { row.title = title.trim(); return visible(row); });
     },
-    closeSession(input, id) { return records.remove(contextOf(input), id); },
+    async closeSession(input, id) {
+      const context = contextOf(input);
+      if ((await records.read(context, id)).diagnosisSource) throw conflict('The session is linked to a diagnosis.');
+      return records.remove(context, id);
+    },
     async getPlan(input, id) { return (await records.read(contextOf(input), id)).plan ?? null; },
     async createPlan(input, id, name, version) {
       const context = contextOf(input);
       const row = await records.read(context, id);
       checkSession(row, name, version);
+      if (row.diagnosisSource && row.plan) return row.plan;
       if (row.plan?.status === 'draft') return row.plan;
       const { base, issues } = await issuesOf(context, name, version, false);
       if (row.base.id !== base.skill.id || row.base.digest !== base.skill.digest) throw missing();
@@ -142,6 +154,7 @@ export function createSkillOptimizationSessions(options: {
       return records.update(contextOf(input), sessionId, row => {
         const item = row.plan?.items.find(candidate => candidate.id === id);
         if (!item) throw missing();
+        if (row.diagnosisRunId) throw conflict('The diagnosis optimization plan is already confirmed.');
         if (item.status === 'applied' || row.plan?.status === 'applied') throw conflict('The plan has already been applied.');
         if (change.route !== undefined) {
           item.route = change.route;
@@ -156,6 +169,7 @@ export function createSkillOptimizationSessions(options: {
       const context = contextOf(input);
       const row = await records.read(context, command.threadId);
       checkSession(row, command.skillName, command.baseVersion);
+      if (row.diagnosisSource) throw conflict('Confirm the diagnosis plan in Skill Copilot before execution.');
       if (command.planId && row.plan?.id !== command.planId) throw missing();
       if (row.messages.length >= 128) throw conflict('The optimization session has reached its message capacity.');
       const base = await baseOf(context, row);
@@ -190,6 +204,7 @@ export function createSkillOptimizationSessions(options: {
     saveIteration(input, id, draft) {
       const files = skillFiles(draft.files);
       return records.update(contextOf(input), id, row => {
+        if (row.diagnosisSource) throw conflict('Diagnosis drafts are saved by the optimization task.');
         if (row.iterations.length >= 64) throw conflict('The optimization session has reached its draft capacity.');
         if (draft.appliedPlanItemIds?.some(item => !row.plan?.items.some(value => value.id === item && value.status === 'pending' && value.route !== 'backlog'))) {
           throw invalid('appliedPlanItemIds');

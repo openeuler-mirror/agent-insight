@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type {
-  CandidateInput, CandidateRetest, DiagnosisFindingSelection, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
-  SkillReference, SkillRetestPlan,
+  CandidateInput, CandidateRetest, DiagnosisFindingSelection, DiagnosisOptimizationFinding, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
+  SkillReference, SkillRetestPlan, SkillDraftVerification, SkillDraft, DiagnosisOptimizationSource,
 } from '../interfaces/skill-optimization-service';
 import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
@@ -31,7 +31,7 @@ export type StoredCandidate = Omit<SkillCandidate, 'diff' | 'status'> & {
 type PublishCandidate = () => Promise<SkillPublication>;
 export interface CandidateStore {
   get(context: WorkspaceContext, id: string): Promise<StoredCandidate | undefined>;
-  list(context: WorkspaceContext, skillId: string, version: number, sessionId?: string): Promise<StoredCandidate[]>;
+  list(context: WorkspaceContext, skillId: string, version: number, sessionId?: string, diagnosisId?: string): Promise<StoredCandidate[]>;
   put(context: WorkspaceContext, entry: StoredCandidate): Promise<StoredCandidate>;
   update<Result>(context: WorkspaceContext, id: string, transform: (entry: StoredCandidate, publish: PublishCandidate) => Result | Promise<Result>): Promise<Result>;
 }
@@ -46,17 +46,20 @@ export type SkillCandidateService = Pick<SkillOptimizationService,
 
 export interface OptimizationDiagnosis {
   readonly findings: readonly string[];
-  readonly recordedFindings?: readonly {
-    readonly index: number;
+  readonly recordedFindings?: readonly (DiagnosisOptimizationFinding & {
     readonly explanation: string;
     readonly skill: { readonly name: string; readonly version: number; readonly digest?: string };
-  }[];
+  })[];
   readonly sourceExperimentId?: string;
 }
 
 export function selectedDiagnosisFindings(diagnosis: OptimizationDiagnosis, baseline: { name: string; version: number; digest: string },
   selection?: DiagnosisFindingSelection): readonly string[] {
-  if (!selection) return diagnosis.findings;
+  return selection ? recordedDiagnosisFindings(diagnosis, baseline, selection).map(finding => finding.explanation) : diagnosis.findings;
+}
+
+export function recordedDiagnosisFindings(diagnosis: OptimizationDiagnosis, baseline: { name: string; version: number; digest: string },
+  selection: DiagnosisFindingSelection) {
   if (!selection.findings.length || selection.findings.length > 30 ||
     selection.findings.some(index => !Number.isSafeInteger(index) || index < 0) ||
     new Set(selection.findings).size !== selection.findings.length) throw invalid('findings');
@@ -69,8 +72,36 @@ export function selectedDiagnosisFindings(diagnosis: OptimizationDiagnosis, base
     if (!finding || finding.skill.name !== baseline.name || finding.skill.version !== baseline.version || finding.skill.digest !== baseline.digest) {
       throw conflict('The selected finding is not linked to this recorded Skill version.');
     }
-    return finding.explanation;
+    return finding;
   });
+}
+
+function newCandidate(input: Pick<StoredCandidate, 'id' | 'name' | 'base' | 'baseVersion' | 'summary' | 'original' | 'files' |
+  'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId' | 'verification'>): StoredCandidate {
+  if (filesDigest(input.original) === filesDigest(input.files)) throw conflict('The candidate is identical to the base Skill.');
+  return { ...input, status: 'pending_retest', candidateVersionLabel: 'v' + input.baseVersion + '-candidate' };
+}
+
+const candidateKey = (sessionId: string, base: SkillReference, summary: string, files: SkillFiles,
+  sourceKind: CandidateInput['sourceKind'], experimentId?: string, staticEvaluationId?: string) =>
+  fingerprint([sessionId, base, summary, filesDigest(files), sourceKind, experimentId, staticEvaluationId]);
+
+export function diagnosisCandidate(input: {
+  sessionId: string; name: string; base: SkillReference; version: number; original: SkillFiles;
+  draft: SkillDraft & { verification: SkillDraftVerification }; source: DiagnosisOptimizationSource;
+}): StoredCandidate {
+  const { sessionId, name, base, version, original, draft, source } = input;
+  const key = candidateKey(sessionId, base, draft.summary, draft.files, 'user', source.experimentId);
+  const candidate = newCandidate({
+    id: candidatePrefix + key.slice(0, 48), fingerprint: key, name, base, baseVersion: version, original, files: draft.files,
+    summary: draft.summary, verification: draft.verification, sessionId, sourceExperimentId: source.experimentId,
+    diagnosisId: source.id, hasRetestableSource: Boolean(source.experimentId),
+  });
+  if (candidate.verification?.missingReferences.length || candidate.verification?.blockingFindings) {
+    candidate.status = 'optimization_failed';
+    candidate.hasRetestableSource = false;
+  }
+  return candidate;
 }
 
 export function createSkillCandidates(options: {
@@ -94,11 +125,6 @@ export function createSkillCandidates(options: {
     if (!entry || (name !== undefined && entry.name !== name)) throw missing();
     return entry;
   }
-  function make(input: Pick<StoredCandidate, 'id' | 'name' | 'base' | 'baseVersion' | 'summary' | 'original' | 'files' |
-    'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId' | 'verification'>): StoredCandidate {
-    if (filesDigest(input.original) === filesDigest(input.files)) throw conflict('The candidate is identical to the base Skill.');
-    return { ...input, status: 'pending_retest', candidateVersionLabel: 'v' + input.baseVersion + '-candidate' };
-  }
   async function effective(context: WorkspaceContext, entry: StoredCandidate) {
     if (!closed(entry) && (entry.lease?.expiresAt ?? 0) > Date.now()) {
       return { ...entry, retest: undefined, retestError: undefined, status: 'retesting' as const };
@@ -118,11 +144,11 @@ export function createSkillCandidates(options: {
   }
   function visible(entry: Omit<StoredCandidate, 'status'> & Pick<SkillCandidate, 'status'>): SkillCandidate {
     const { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId,
-      diagnosisId, retest, publishedVersion, verification } = entry;
+      diagnosisId, retest, publishedVersion, verification, createdAt } = entry;
     const paths = [...new Set([...Object.keys(entry.original), ...Object.keys(entry.files)])].sort();
     const diff = paths.filter(path => entry.original[path] !== entry.files[path]).map(path =>
       ({ path, before: entry.original[path], after: entry.files[path] }));
-    return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion,
+    return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion, createdAt,
       ...(diagnosisId && { sourceDiagnosisId: diagnosisId }), ...(retest && { retest }),
       ...(verification && { verification }), error: entry.retestError, diff };
   }
@@ -147,7 +173,7 @@ export function createSkillCandidates(options: {
       if (!findings.length) throw conflict('The diagnosis has no findings to address.');
       const proposal = await options.generate(context, { original: base.files, findings, ...(selection?.constraints && { constraints: selection.constraints }) });
       const verification = verifyDraftFiles(proposal.files, options.inspect(proposal.files).highIssueCount, proposal.restoredPaths);
-      const stored = await records.put(context, make({ id, name: base.name, base: asset, baseVersion: base.version,
+      const stored = await records.put(context, newCandidate({ id, name: base.name, base: asset, baseVersion: base.version,
         original: base.files, files: proposal.files, summary: proposal.summary, fingerprint: expected, verification,
         hasRetestableSource: !!diagnosis.sourceExperimentId, diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
       assertFingerprint(stored, expected);
@@ -158,7 +184,9 @@ export function createSkillCandidates(options: {
       const entry = await candidate(context, id);
       const lease = randomUUID();
       await records.update(context, id, row => {
-        if (closed(row) || (row.lease?.expiresAt ?? 0) > Date.now()) throw conflict('The candidate is unavailable for retest.');
+        if (closed(row) || row.status === 'optimization_failed' || (row.lease?.expiresAt ?? 0) > Date.now()) {
+          throw conflict('The candidate is unavailable for retest.');
+        }
         row.lease = { token: lease, expiresAt: Date.now() + 120_000 };
       });
       try {
@@ -174,14 +202,14 @@ export function createSkillCandidates(options: {
         await records.update(context, id, row => { if (row.lease?.token === lease) row.lease = undefined; });
       }
     },
-    async listCandidates(input, name, version, sessionId) {
+    async listCandidates(input, name, version, sessionId, diagnosisId) {
       const context = scope(input);
       const base = await catalog.getVersion(context, name, version, false);
       if (sessionId) {
         const session = await options.getSession(context, sessionId);
         if (session.skillName !== name || session.baseVersion !== version) throw missing();
       }
-      return Promise.all((await records.list(context, base.skill.id, version, sessionId)).map(async entry => visible(await effective(context, entry))));
+      return Promise.all((await records.list(context, base.skill.id, version, sessionId, diagnosisId)).map(async entry => visible(await effective(context, entry))));
     },
     async createCandidate(input, name, draft) {
       const context = scope(input);
@@ -189,12 +217,21 @@ export function createSkillCandidates(options: {
       if (session.skillName !== name || session.baseVersion !== draft.baseVersion) throw missing();
       const version = await catalog.getVersion(context, name, draft.baseVersion, true);
       const files = skillFiles(draft.candidateFiles);
-      const key = fingerprint([draft.sessionId, version.skill, draft.summary, filesDigest(files), draft.sourceKind,
-        draft.sourceExperimentId, draft.staticEvaluationId]);
-      const id = candidatePrefix + key.slice(0, 48);
+      const saved = session.diagnosisSource && session.iterations.find(iteration =>
+        iteration.summary === draft.summary && filesDigest(iteration.files) === filesDigest(files));
+      if (session.diagnosisSource && !saved) {
+        throw conflict('Save the completed Copilot draft before creating its candidate.');
+      }
+      if (session.diagnosisSource) {
+        const verification = verifyDraftFiles(files, options.inspect(files).highIssueCount);
+        const entry = diagnosisCandidate({ sessionId: draft.sessionId, name, base: version.skill, version: draft.baseVersion,
+          original: version.fileContents!, draft: { files, summary: draft.summary, verification }, source: session.diagnosisSource });
+        return visible(await records.put(context, entry));
+      }
+      const key = candidateKey(draft.sessionId, version.skill, draft.summary, files, draft.sourceKind, draft.sourceExperimentId, draft.staticEvaluationId);
       const hasRetestableSource = await options.inspectSource(context, name, draft);
-      return visible(await records.put(context, make({ id, name, base: version.skill, baseVersion: draft.baseVersion,
-        original: version.fileContents!, files, summary: draft.summary, fingerprint: key, hasRetestableSource,
+      return visible(await records.put(context, newCandidate({ id: candidatePrefix + key.slice(0, 48), name, base: version.skill,
+        baseVersion: draft.baseVersion, original: version.fileContents!, files, summary: draft.summary, fingerprint: key, hasRetestableSource,
         sessionId: draft.sessionId, staticEvaluationId: draft.staticEvaluationId, sourceExperimentId: draft.sourceExperimentId })));
     },
     async retestCandidate(input, name, id) {

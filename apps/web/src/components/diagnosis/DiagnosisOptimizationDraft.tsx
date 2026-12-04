@@ -1,15 +1,23 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, ChevronDown, FileText, LockKeyhole, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useInsightRead } from '@/components/evaluation/InsightReadState';
 import { useI18n } from '@/i18n/provider';
 import type { DiagnosisRun, DiagnosisSkillBaseline } from '@/lib/api/diagnosis';
-import { createCandidateRequestKey, createOptimizationClient, type SkillVersionFiles } from '@/lib/api/optimization';
+import { createOptimizationClient, type SkillVersionFiles } from '@/lib/api/optimization';
+import { createSkillCandidateClient } from '@/lib/api/skill-candidates';
+import { createSkillWorkbenchClient } from '@/lib/api/skill-workbench';
 import { errorMessage } from '@/lib/errors/api-request';
 
 const api = createOptimizationClient();
+const workbench = createSkillWorkbenchClient();
+const workbenchHref = (id: string) => '/skill-workbench?' + new URLSearchParams({ sessionId: id });
+const candidates = createSkillCandidateClient();
+export const diagnosisOptimizationHistoryAnchor = 'diagnosis-optimization-history';
 const skillVersionKey = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version]);
 const baselineKey = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version, skill.digest]);
 const findingLimit = 30;
@@ -134,8 +142,50 @@ function FindingMultiSelect({ findings, eligible, selected, disabled, onChange, 
   </div>;
 }
 
+function candidateHref(name: string, version: number, candidateId: string) {
+  return '/skill-opt/' + encodeURIComponent(name) + '/' + version + '#' + encodeURIComponent(candidateId);
+}
+
+function SavedDiagnosisCandidates({ projectId, diagnosisId, name, version }: {
+  projectId: string; diagnosisId: string; name: string; version: number;
+}) {
+  const { t, localeTag } = useI18n();
+  const [retry, setRetry] = useState(0);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const records = await candidates.list(projectId, name, version, { diagnosisId }, signal);
+    return records.filter(record => record.sourceDiagnosisId === diagnosisId);
+  }, [projectId, name, version, diagnosisId, retry]);
+  const state = useInsightRead(read);
+  const key = 'diagnosis.runParity.';
+  if (!state) return <p role="status" className="text-xs text-foreground-muted">{t(key + 'loadingSavedDrafts')}</p>;
+  if ('error' in state) return <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-error">
+    <span>{t(key + 'failedToReadDrafts')} · {errorMessage(state.error)}</span>
+    <Button type="button" size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>{t('diagnosis.fault-history.reload')}</Button>
+  </div>;
+  if (!state.data?.length) return null;
+
+  return <div className="space-y-2 border-t border-border pt-3">
+    <h4 className="text-xs font-medium">{t(key + 'savedDrafts')}</h4>
+    <ul className="divide-y divide-border">
+      {state.data.map(record => <li key={record.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+        <Link href={candidateHref(name, version, record.id)} prefetch={false} className="min-w-0 break-words text-primary hover:underline">
+          {record.summary || record.candidateVersionLabel}
+        </Link>
+        {record.retest && record.status !== 'retesting' && <span className="text-xs text-foreground-muted">
+          {t('optimization.skillCandidateRecords.retestSummary', {
+            result: t(record.retest.passed ? 'optimization.skillCandidateRecords.passed' : 'optimization.skillCandidateRecords.failed'),
+            before: record.retest.sourceScore.toLocaleString(localeTag, { maximumFractionDigits: 2 }),
+            after: record.retest.candidateScore.toLocaleString(localeTag, { maximumFractionDigits: 2 }),
+          })}
+        </span>}
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: string; run: DiagnosisRun }) {
-  const { t } = useI18n();
+  const { t, localeTag } = useI18n();
+  const router = useRouter();
   const findings = (run.findings ?? []).map((finding, index) => ({ ...finding, index }));
   const skills = recordedBaselines(run);
   const [chosen, setChosen] = useState('');
@@ -144,15 +194,17 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
   const [constraints, setConstraints] = useState('');
   const [failure, setFailure] = useState('');
   const [retry, setRetry] = useState(0);
-  const [candidateId, setCandidateId] = useState<string>();
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [workbenchId, setWorkbenchId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
-  const replay = useRef<{ input: string; key: string } | null>(null);
   const chosenKey = skills.length === 1 ? skills[0][0] : chosen;
   const baseline = skills.find(([key]) => key === chosenKey)?.[1];
   const baselineName = baseline?.name;
   const baselineVersion = baseline?.version;
   const baselineDigest = baseline?.digest;
+  const savedPlans = useInsightRead(useCallback((signal: AbortSignal) =>
+    workbench.listSessions(projectId, signal, run.id), [projectId, run.id, historyRetry]));
   const scope = JSON.stringify([projectId, chosenKey]);
   const check = baselineCheck?.scope === scope ? baselineCheck : undefined;
   const version = check?.status === 'verified' ? check.snapshot : undefined;
@@ -190,23 +242,24 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
     setBaselineCheck(undefined);
     setSelected([]);
     setConstraints('');
-    setCandidateId(undefined);
+    setWorkbenchId(undefined);
     setFailure('');
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!version || reason || operation.current || candidateId) return;
+    if (!version || reason || operation.current || workbenchId) return;
     const selection = { findings: [...selected].sort((left, right) => left - right), constraints: constraints.trim() || undefined };
-    const input = JSON.stringify([version.skill, selection]);
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
     setFailure('');
     try {
-      if (replay.current?.input !== input) replay.current = { input, key: createCandidateRequestKey() };
-      const result = await api.proposeCandidate(projectId, run.id, version.skill, replay.current.key, selection, controller.signal);
-      if (!controller.signal.aborted) setCandidateId(result.id);
+      const session = await workbench.importDiagnosisPlan(projectId, run.id, version.skill, selection, controller.signal);
+      if (!controller.signal.aborted) {
+        setWorkbenchId(session.id);
+        router.push(workbenchHref(session.id));
+      }
     } catch (error) {
       if (!controller.signal.aborted) setFailure(errorMessage(error));
     } finally {
@@ -227,6 +280,31 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
         <CheckCircle2 className="size-3.5" aria-hidden />{t(key + 'baselineReady')}
       </span>}
     </header>
+    <section id={diagnosisOptimizationHistoryAnchor} className="scroll-mt-4 space-y-3 border-b border-border px-5 py-4">
+      <h3 className="font-medium">{t(key + 'optimizationHistory')}</h3>
+      {!savedPlans && <p role="status" className="text-xs text-foreground-muted">{t(key + 'loadingCopilotHistory')}</p>}
+      {savedPlans?.error !== undefined && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-error">
+        <span>{t(key + 'failedToReadCopilotHistory')} · {errorMessage(savedPlans.error)}</span>
+        <Button size="sm" variant="outline" onClick={() => setHistoryRetry(value => value + 1)}>
+          {t('diagnosis.fault-history.reload')}
+        </Button>
+      </div>}
+      {savedPlans?.data && (savedPlans.data.length ? <ul className="divide-y divide-border">
+        {savedPlans.data.map(plan => <li key={plan.id}>
+          <Link href={workbenchHref(plan.id)} prefetch={false}
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded py-2 text-primary hover:underline">
+            <span className="min-w-0 break-words font-medium">{plan.title}</span>
+            {Number.isFinite(Date.parse(plan.updatedAt)) && <time dateTime={plan.updatedAt} className="text-xs text-foreground-muted">
+              {new Date(plan.updatedAt).toLocaleString(localeTag, { dateStyle: 'medium', timeStyle: 'short' })}
+            </time>}
+            <span className="text-xs">{t(key + 'openCopilotPlan')}</span>
+          </Link>
+        </li>)}
+      </ul> : <p className="text-xs text-foreground-muted">{t(key + 'noCopilotHistory')}</p>)}
+      {baseline && <SavedDiagnosisCandidates projectId={projectId} diagnosisId={run.id}
+        name={baseline.name} version={baseline.version} />}
+      {!baseline && skills.length > 1 && <p className="text-xs text-foreground-muted">{t(key + 'chooseSkillForCandidateHistory')}</p>}
+    </section>
     <form className="space-y-4 bg-background-secondary p-5" onSubmit={submit}>
       {skills.length ? <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0">
@@ -255,7 +333,7 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
           </div>
         </div>
       </div> : <p className="rounded-md border border-border bg-card p-4 text-foreground-secondary">{t(key + 'noRecordedSkill')}</p>}
-      <FindingMultiSelect key={chosenKey} findings={findings} eligible={eligible} selected={selected} disabled={busy || !!candidateId}
+      <FindingMultiSelect key={chosenKey} findings={findings} eligible={eligible} selected={selected} disabled={busy || !!workbenchId}
         emptyReason={run.debugReport?.skippedReason} onChange={setSelected} />
       {!!skills.length && !baseline && <p className="p-5 text-xs text-foreground-muted">{t(key + 'selectSkillToInspect')}</p>}
       {baseline && <>
@@ -284,17 +362,18 @@ export function DiagnosisOptimizationDraft({ projectId, run }: { projectId: stri
             {t(key + 'constraints')}<span className="font-normal text-foreground-muted">{t(key + 'constraintsOptional')}</span>
           </span>
           <textarea className="mt-2 min-h-24 w-full rounded-md border border-border bg-background p-3 text-sm" rows={3} value={constraints}
-            placeholder={t(key + 'constraintsExample')} maxLength={8000} disabled={busy || !!candidateId} onChange={event => setConstraints(event.target.value)} />
+            placeholder={t(key + 'constraintsExample')} maxLength={8000} disabled={busy || !!workbenchId} onChange={event => setConstraints(event.target.value)} />
         </label>
         {failure && <p role="alert" className="break-words text-xs text-error">{failure}</p>}
         <footer className="-mx-5 -mb-5 mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-5 py-4">
           <div className="min-w-0 flex-1">
             <p className="text-xs">{t(key + 'findingsCount', { count: selected.length })}{' · '}{t(key + 'executionVersion')}{' v' + baselineVersion}</p>
+            {version && !reason && <p className="mt-1 text-xs text-foreground-muted">{t(key + 'reviewPlanInCopilot')}</p>}
             {version && reason && <p className="mt-1 text-xs text-foreground-muted" aria-live="polite">{reason}</p>}
           </div>
-          {candidateId ? <Button size="sm" asChild>
-            <Link href={'/skill-opt/' + encodeURIComponent(baseline.name) + '/' + baselineVersion + '#' + encodeURIComponent(candidateId)}>
-              {t(key + 'openDraft')}<ArrowRight className="size-4" aria-hidden />
+          {workbenchId ? <Button size="sm" asChild>
+            <Link href={workbenchHref(workbenchId)}>
+              {t(key + 'openCopilotPlan')}<ArrowRight className="size-4" aria-hidden />
             </Link>
           </Button> : <Button size="sm" type="submit" disabled={busy || !!reason}>
             {busy ? t('platform.accountProvisioning.submitting') : t(key + 'optimizationDraft')}<ArrowRight className="size-4" aria-hidden />

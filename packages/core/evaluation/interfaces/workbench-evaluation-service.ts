@@ -72,6 +72,7 @@ export interface WorkbenchSessionSummary {
   readonly workVersion: number | null;
   readonly source: 'management' | 'uploaded' | 'generated' | null;
   readonly stage: 'empty' | 'ready' | 'busy';
+  readonly diagnosisId?: string;
   readonly updatedAt: string;
 }
 
@@ -211,6 +212,7 @@ export interface WorkbenchRepairPlan {
 
 export interface WorkbenchRepairCandidate {
   readonly id: string;
+  readonly createdAt?: string;
   readonly baseVersion: number;
   readonly candidateVersionLabel: string;
   readonly status: 'optimizing' | 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned' | 'optimization_failed' | 'optimization_cancelled';

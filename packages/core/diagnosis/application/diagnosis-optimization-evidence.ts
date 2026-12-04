@@ -5,7 +5,7 @@ export function diagnosisOptimizationEvidence(run: DiagnosisRun, sourceExperimen
   return {
     findings: findings.map(finding => finding.explanation),
     recordedFindings: findings.flatMap((finding, index) => finding.skill?.digest ?
-      [{ index, explanation: finding.explanation, skill: finding.skill }] : []),
+      [{ index, explanation: finding.explanation, skill: finding.skill, code: finding.code, evidence: finding.evidence }] : []),
     sourceExperimentId,
   };
 }

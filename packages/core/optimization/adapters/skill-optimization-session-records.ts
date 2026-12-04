@@ -7,7 +7,7 @@ import { missing, skillWorkspaceError } from '../validation/skill-workspace-inpu
 import type { OptimizationSessionStore, StoredOptimizationSession } from '../application/skill-optimization-sessions';
 import type { createSkillCatalogRecords } from './skill-catalog-records';
 
-type SessionDetails = Pick<StoredOptimizationSession, 'messages' | 'iterations' | 'base' | 'plan' | 'applied' | 'draftSequence'>;
+type SessionDetails = Pick<StoredOptimizationSession, 'messages' | 'iterations' | 'base' | 'plan' | 'applied' | 'draftSequence' | 'diagnosisSource' | 'diagnosisRunId'>;
 
 type Scope = { projectId: string; workspaceId: string; principalId: string };
 type SessionKey = Scope & { id: string };
@@ -20,6 +20,7 @@ const values = (input: Scope) => [input.projectId, input.workspaceId, input.prin
 const keyValues = (input: SessionKey) => [...values(input), input.id];
 const details = (record: StoredOptimizationSession) => JSON.stringify({
   base: record.base, messages: record.messages, iterations: record.iterations, plan: record.plan, applied: record.applied, draftSequence: record.draftSequence,
+  diagnosisSource: record.diagnosisSource, diagnosisRunId: record.diagnosisRunId,
 } satisfies SessionDetails);
 const byId = 'SELECT ' + columns + ', details, revision FROM optimization_sessions WHERE ' + owner + ' AND id=$4';
 const read = sql<'read', SessionKey, SessionRow>('read', 'optimization.sessions.read', byId, keyValues);
@@ -29,7 +30,7 @@ const list = sql<'read', VersionKey, SummaryRow>('read', 'optimization.sessions.
   input => [...values(input), input.skillId, input.version]);
 const insert = sql<'write', Scope & { record: StoredOptimizationSession }, never>('write', 'optimization.sessions.insert',
   `INSERT INTO optimization_sessions (project_id, workspace_id, owner_id, id, skill_id, skill_name, base_version, title, updated_at, details)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
   ({ record, ...input }) => [...values(input), record.id, record.base.id, record.skillName, record.baseVersion, record.title,
     record.updatedAt, details(record)]);
 const save = sql<'write', Scope & { record: StoredOptimizationSession }, never>('write', 'optimization.sessions.save',
@@ -48,19 +49,20 @@ function fromRow(row?: SessionRow): StoredOptimizationSession {
 }
 
 export function createSkillOptimizationSessionRecords(runner: TransactionRunner<WorkspaceContext>,
-  publish: ReturnType<typeof createSkillCatalogRecords>['publishOptimizationDraft']): OptimizationSessionStore {
+  publish: ReturnType<typeof createSkillCatalogRecords>['publishOptimizationDraft']) {
   const operations = registerTransactions(runner, 'workspace', 'optimization.skill-sessions');
   const runList = operations.snapshot('list', async (
     db, context, skillId: string, version: number,
   ) => (await db.query(list, { ...context, skillId, version })).map(summary));
-  const runInsert = operations.transaction('insert', async (
-    db, context, record: StoredOptimizationSession,
-  ) => { await db.execute(insert, { ...context, record }); });
+  async function insertIn(db: WriteSession, context: WorkspaceContext, record: StoredOptimizationSession) {
+    return Boolean((await db.execute(insert, { ...context, record })).affectedRows);
+  }
+  const runInsert = operations.transaction('insert', insertIn);
   const runRead = operations.snapshot('read', async (db, context, id: string) => fromRow((await db.query(read, { ...context, id }))[0]));
-  const runUpdate = operations.transaction('update', async <Result>(
+  async function updateIn<Result>(
     db: WriteSession, context: WorkspaceContext, id: string,
     work: (session: StoredOptimizationSession, publish: (files: SkillFiles, summary: string) => Promise<SkillPublication>) => Result | Promise<Result>,
-  ) => {
+  ) {
     const record = fromRow((await db.lockRows(lock, { ...context, id }, 'exclusive'))[0]);
     record.updatedAt = new Date().toISOString();
     const result = await work(record, (files, summary) => publish(db, context, record.skillName, record.base, files, summary));
@@ -70,12 +72,14 @@ export function createSkillOptimizationSessionRecords(runner: TransactionRunner<
     }
     await db.execute(save, { ...context, record });
     return result;
-  });
+  }
+  const runUpdate = operations.transaction('update', updateIn);
   const runRemove = operations.transaction('remove', async (db, context, id: string) => {
     if (!(await db.execute(remove, { ...context, id })).affectedRows) throw missing();
   });
 
   return {
+    insertIn, updateIn,
     async list(context: WorkspaceContext, skillId: string, version: number) {
       return runList(context, skillId, version);
     },
@@ -85,7 +89,8 @@ export function createSkillOptimizationSessionRecords(runner: TransactionRunner<
     async read(context: WorkspaceContext, id: string) {
       return runRead(context, id);
     },
-    async update(context, id, work) {
+    async update<Result>(context: WorkspaceContext, id: string,
+      work: (session: StoredOptimizationSession, publish: (files: SkillFiles, summary: string) => Promise<SkillPublication>) => Result | Promise<Result>) {
       return runUpdate(context, id, work);
     },
     async remove(context: WorkspaceContext, id: string) {

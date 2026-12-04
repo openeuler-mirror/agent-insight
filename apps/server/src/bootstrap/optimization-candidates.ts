@@ -81,6 +81,12 @@ export function composeOptimizationCandidates(options: {
       throw error('CANDIDATE_CONTAINS_CREDENTIALS', 'Remove embedded credentials from both Skill snapshots before using a model.');
     }
   }
+  async function retestFromSource(context: WorkspaceContext, candidate: StoredCandidate) {
+    if (!candidate.sourceExperimentId) throw error('CANDIDATE_SOURCE_INVALID', 'The candidate has no source experiment.');
+    const input = snapshots(candidate);
+    assertNoCredentials(input);
+    return comparison.compare(context, input, await source(context, candidate.sourceExperimentId, candidate.name, candidate.baseVersion));
+  }
   const candidates = createSkillCandidates({
     catalog: options.catalog, records: options.records, getSession: options.sessions.getSession, diagnose: options.diagnose,
     inspect: scanWorkbenchStatic,
@@ -107,11 +113,7 @@ export function composeOptimizationCandidates(options: {
         (await options.quality.list(context, { kind: 'static', asset: { name, version: input.baseVersion }, limit: 1 })).length > 0;
     },
     async retest(context, candidate) {
-      if (candidate.sourceExperimentId) {
-        const input = snapshots(candidate);
-        assertNoCredentials(input);
-        return comparison.compare(context, input, await source(context, candidate.sourceExperimentId, candidate.name, candidate.baseVersion));
-      }
+      if (candidate.sourceExperimentId) return retestFromSource(context, candidate);
       const base = scanWorkbenchStatic(candidate.original);
       const updated = scanWorkbenchStatic(candidate.files);
       const mean = (scores: typeof base.scores) => (scores.security + scores.structure) / 2;
@@ -153,5 +155,5 @@ export function composeOptimizationCandidates(options: {
       return comparison.compare({ ...context, principalId: task.ownerId }, snapshots, plan);
     },
   };
-  return { candidates, handlers };
+  return { candidates, handlers, retestFromSource };
 }

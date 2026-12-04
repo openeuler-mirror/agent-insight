@@ -247,7 +247,7 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const files = skillFiles({ ...base.files, 'SKILL.md': base.files['SKILL.md'] + '\n\n## Diagnosis recommendations\n\n' +
         notes.map(note => '- ' + note).join('\n') + '\n' });
       const candidateId = id('candidate');
-      const candidate: SkillCandidate = { id: candidateId, baseVersion: number, candidateVersionLabel: 'v' + number + '-candidate',
+      const candidate: SkillCandidate = { id: candidateId, createdAt: timestamp(), baseVersion: number, candidateVersionLabel: 'v' + number + '-candidate',
         status: 'pending_retest', summary: notes[0].slice(0, 256), hasRetestableSource: true, sourceDiagnosisId: diagnosisId,
         diff: [{ path: 'SKILL.md', before: base.files['SKILL.md'], after: files['SKILL.md'] }] };
       state.candidates.set(candidateId, { skillName: skill.name, sessionId: '', value: candidate, files });
@@ -519,12 +519,12 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       }
       return count;
     },
-    async listCandidates(context, name, version, sessionId) {
+    async listCandidates(context, name, version, sessionId, diagnosisId) {
       const state = scope(context);
       versionOf(getSkill(state, name), version);
       if (sessionId !== undefined) checkSession(getSession(state, sessionId), name, version);
       return structuredClone([...state.candidates.values()].filter(row => row.skillName === name && row.value.baseVersion === version &&
-        (!sessionId || row.sessionId === sessionId)).map(row => row.value));
+        (!sessionId || row.sessionId === sessionId) && (!diagnosisId || row.value.sourceDiagnosisId === diagnosisId)).map(row => row.value));
     },
     async createCandidate(context, name, input) {
       const state = scope(context);
@@ -536,7 +536,7 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const paths = new Set([...Object.keys(base), ...Object.keys(files)]);
       const diff = [...paths].filter(path => base[path] !== files[path]).map(path => ({ path, before: base[path], after: files[path] }));
       if (!diff.length) throw conflict('The candidate does not differ from the base Skill.');
-      const entry: SkillCandidate = { id: id('candidate'), baseVersion: input.baseVersion, status: 'pending_retest',
+      const entry: SkillCandidate = { id: id('candidate'), createdAt: timestamp(), baseVersion: input.baseVersion, status: 'pending_retest',
         summary: input.summary, candidateVersionLabel: 'v' + input.baseVersion + '-candidate', hasRetestableSource: true,
         ...(input.sourceExperimentId && { sourceExperimentId: input.sourceExperimentId }), diff };
       state.candidates.set(entry.id, { skillName: name, sessionId: session.value.id, value: entry, files });

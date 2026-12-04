@@ -398,8 +398,8 @@ export function createNativeWorkbench(options: {
 
   const implementation: Pick<WorkbenchService, BaseMethods> & WorkbenchComparisonService = {
     async listSessions(context) {
-      return (await records.listSessions(workspace(context))).map(({ id, title, skillName, workVersion, source, stage, updatedAt }) =>
-        ({ id, title, skillName, workVersion, source, stage, updatedAt }));
+      return (await records.listSessions(workspace(context))).map(({ id, title, skillName, workVersion, source, stage, updatedAt, diagnosisId }) =>
+        ({ id, title, skillName, workVersion, source, stage, updatedAt, diagnosisId }));
     },
     createSession(context, title) {
       return records.createSession(workspace(context), {
@@ -427,6 +427,7 @@ export function createNativeWorkbench(options: {
       return records.updateSession(workspace(context), id, session => {
         const linked = session.skillName === attachment.name && session.workVersion === attachment.version &&
           hash(session.files) === hash(attachment.files);
+        if (session.diagnosisId && !linked) throw conflict('A diagnosis session uses its recorded Skill version.');
         const result: WorkbenchSession = { ...session, skillName: attachment.name, workVersion: attachment.version, files: attachment.files,
           stage: 'ready', source: attachment.source, updatedAt: now(),
           ...(linked ? {} : { optSessionId: undefined }) };

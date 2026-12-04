@@ -25,6 +25,9 @@
           },
           {
             "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/DiagnosisId"
           }
         ],
         "responses": {
@@ -331,6 +334,16 @@
         },
         "description": "查询工作台草稿时按所选会话限定候选；正式版本省略。"
       },
+      "DiagnosisId": {
+        "in": "query",
+        "name": "diagnosisId",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "description": "只读取当前调用者在所选基线版本上由该诊断生成的候选。"
+      },
       "CandidateId": {
         "in": "path",
         "name": "recordId",
@@ -368,6 +381,11 @@
           },
           "candidateVersionLabel": {
             "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "候选首次保存的时间。"
           },
           "status": {
             "type": "string",

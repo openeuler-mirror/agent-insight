@@ -139,7 +139,36 @@ export interface OptimizationSessionSummary {
 export interface OptimizationSession extends OptimizationSessionSummary {
   messages: { id: string; role: 'user' | 'agent'; content: string; verification?: SkillDraftVerification }[];
   iterations: SkillIteration[];
+  diagnosisSource?: DiagnosisOptimizationSource;
+  diagnosisRun?: DiagnosisOptimizationRun;
 }
+export interface DiagnosisOptimizationSource {
+  id: string;
+  workbenchId: string;
+  constraints?: string;
+  experimentId?: string;
+}
+export interface DiagnosisOptimizationFinding {
+  index: number;
+  code?: string;
+  evidence?: readonly { traceId?: string; artifact: { id: string; revision: string; digest: string } }[];
+}
+export type DiagnosisOptimizationEvent =
+  | { kind: 'tool'; sequence: number; tool: string; path?: string; status: 'completed' | 'error' }
+  | { kind: 'files'; sequence: number; files: { path: string; change: 'added' | 'updated' | 'removed' }[] }
+  | { kind: 'verification'; sequence: number; verification: SkillDraftVerification }
+  | { kind: 'behavior'; sequence: number; status: 'running' }
+  | { kind: 'behavior'; sequence: number; status: 'completed'; result: CandidateRetest }
+  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' }
+  | { kind: 'behavior'; sequence: number; status: 'failed'; error: import('../../foundation/common/errors/safe-error').ApiError };
+export interface DiagnosisOptimizationRun {
+  id: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  events: DiagnosisOptimizationEvent[];
+  candidateId?: string;
+  error?: import('../../foundation/common/errors/safe-error').ApiError;
+}
+
 export type PlanItemUpdate = {
   route?: 'core' | 'reference' | 'backlog';
   status?: 'pending' | 'dismissed' | 'deferred';
@@ -148,6 +177,7 @@ export type PlanItemUpdate = {
 export interface PlanItem {
   id: string; rank: number; title: string; route: NonNullable<PlanItemUpdate['route']>;
   status: NonNullable<PlanItemUpdate['status']> | 'applied'; rationale?: string; targetFile?: string | null;
+  sourceFinding?: DiagnosisOptimizationFinding;
 }
 export interface OptimizationPlan { id: string; status: 'draft' | 'applied'; items: PlanItem[] }
 export interface SkillPublication { skill: SkillSummary; version: SkillVersionSummary }
@@ -159,7 +189,8 @@ export interface CandidateInput {
 }
 export interface SkillCandidate {
   id: string; baseVersion: number; candidateVersionLabel: string; summary: string;
-  status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned';
+  status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned' | 'optimization_failed';
+  createdAt?: string;
   hasRetestableSource: boolean;
   sourceDiagnosisId?: string;
   verification?: SkillDraftVerification;
@@ -170,6 +201,12 @@ export interface SkillCandidate {
   diff: { path: string; before?: string; after?: string }[];
 }
 export interface CandidateRetest { experimentId: string | null; sourceScore: number; candidateScore: number; passed: boolean }
+
+export interface DiagnosisPlanRequest {
+  diagnosisId: string;
+  skill: SkillReference;
+  selection: DiagnosisFindingSelection;
+}
 
 export interface DiagnosisFindingSelection {
   readonly findings: readonly number[];
@@ -203,7 +240,7 @@ export interface SkillOptimizationService {
   applyIteration(context: CallContext, id: string, draftNumber: number): Promise<SkillPublication>;
   listPoints(context: CallContext, name: string, version: number, includeResolved: boolean): Promise<OptimizationPoint[]>;
   resolvePoints(context: CallContext, name: string, id: string, pointIds: readonly string[]): Promise<number>;
-  listCandidates(context: CallContext, name: string, version: number, sessionId?: string): Promise<SkillCandidate[]>;
+  listCandidates(context: CallContext, name: string, version: number, sessionId?: string, diagnosisId?: string): Promise<SkillCandidate[]>;
   createCandidate(context: CallContext, name: string, input: CandidateInput): Promise<SkillCandidate>;
   retestCandidate(context: CallContext, name: string, id: string): Promise<CandidateRetest>;
   publishCandidate(context: CallContext, name: string, id: string): Promise<SkillPublication>;

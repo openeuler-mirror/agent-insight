@@ -45,13 +45,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateSession"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CreateSession"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportDiagnosisPlan"
+                  }
+                ]
               }
             }
           }
         },
         "x-implementation-status": "implemented",
-        "x-native-scope": "工作台会话、上传草稿、版本发布及生成链接使用持久化仓库。"
+        "x-native-scope": "创建工作台会话，或按诊断来源、已验证执行版本和所选发现保存关联的草案计划。相同选择可跨实例重放。"
       }
     },
     "/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/context": {
@@ -334,6 +341,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/OptimizationCancel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DiagnosisRunEnvelope"
                     }
                   ]
                 }
@@ -341,11 +351,18 @@
             }
           },
           "202": {
-            "description": "已提交或复用静态质量修复任务",
+            "description": "已提交或复用静态质量修复或诊断优化任务",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaticQualityRepairAccepted"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StaticQualityRepairAccepted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DiagnosisRunEnvelope"
+                    }
+                  ]
                 }
               }
             }
@@ -367,8 +384,8 @@
             }
           }
         },
-        "description": "创建、同步或停止现有优化会话。repair-static-quality 校验本次评测、已绑定版本和当前工作快照，使用高风险问题启动优化并复验生成的候选。候选由用户审核、另行发布。执行修复时必须提供 Idempotency-Key。",
-        "x-native-scope": "支持静态修复、取消、发起独立优化及将已保存的草稿同步为待复测候选。"
+        "description": "创建、同步或停止现有优化会话。repair-static-quality 校验本次评测、已绑定版本和当前工作快照，使用高风险问题启动优化并复验生成的候选。候选由用户审核、另行发布。执行修复时必须提供 Idempotency-Key。 execute-diagnosis-plan 确认已保存的诊断计划，登记持久作业。cancel-diagnosis-run 停止当前作业。",
+        "x-native-scope": "支持静态修复、取消、发起独立优化及将已保存的草稿同步为待复测候选。 诊断优化由配置的 OpenCode 在固定 Skill 副本上执行。"
       }
     }
   },
@@ -429,7 +446,10 @@
             "maxLength": 120
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ]
       },
       "BindSession": {
         "type": "object",
@@ -709,6 +729,12 @@
                 "minLength": 1
               }
             }
+          },
+          {
+            "$ref": "#/components/schemas/ConfirmDiagnosisPlan"
+          },
+          {
+            "$ref": "#/components/schemas/CancelDiagnosisRun"
           }
         ]
       },
@@ -819,6 +845,119 @@
             "type": "boolean"
           }
         }
+      },
+      "ImportDiagnosisPlan": {
+        "type": "object",
+        "required": [
+          "diagnosisId",
+          "skill",
+          "selection"
+        ],
+        "properties": {
+          "diagnosisId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "skill": {
+            "type": "object",
+            "required": [
+              "id",
+              "revision",
+              "digest"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 1
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-fA-F]{64}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "selection": {
+            "type": "object",
+            "required": [
+              "findings"
+            ],
+            "properties": {
+              "findings": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "constraints": {
+                "type": "string",
+                "maxLength": 8000
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfirmDiagnosisPlan": {
+        "type": "object",
+        "required": [
+          "action",
+          "planId"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "execute-diagnosis-plan"
+            ]
+          },
+          "planId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "CancelDiagnosisRun": {
+        "type": "object",
+        "required": [
+          "action",
+          "runId"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "cancel-diagnosis-run"
+            ]
+          },
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiagnosisRunEnvelope": {
+        "type": "object",
+        "required": [
+          "run"
+        ],
+        "properties": {
+          "run": {
+            "$ref": "./skill-optimization-session.openapi.json#/components/schemas/DiagnosisRun"
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

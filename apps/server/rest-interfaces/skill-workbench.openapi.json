@@ -358,6 +358,11 @@
               "busy"
             ]
           },
+          "diagnosisId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "从诊断导入时记录来源报告。"
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time"

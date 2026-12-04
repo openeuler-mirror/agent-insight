@@ -8,18 +8,18 @@ import { ApiRequestError } from '@/lib/errors/api-request';
 
 export const copilotTranscriptClass = 'min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pb-3 overscroll-contain [scrollbar-gutter:stable]';
 
-export function CopilotMessage({ role, content, streaming, agentLabel, children }: {
-  role: string; content: string; streaming?: boolean; agentLabel?: string; children?: ReactNode;
+export function CopilotMessage({ role, content, streaming, agentLabel, visibleAgentLabel, children }: {
+  role: string; content: string; streaming?: boolean; agentLabel?: string; visibleAgentLabel?: string; children?: ReactNode;
 }) {
   const { t } = useI18n();
   const user = role === 'user';
   const agent = role === 'agent' || role === 'assistant';
-  return <li aria-busy={streaming} aria-label={user ? t('optimization.skillGenerator.you') : agent ? agentLabel ?? t('skillWorkbench.skillWorkbench.assistant') : role}
+  return <li aria-busy={streaming} aria-label={user ? t('optimization.skillGenerator.you') : agent ? agentLabel ?? visibleAgentLabel ?? t('skillWorkbench.skillWorkbench.assistant') : role}
     className={user
       ? 'ml-8 min-w-0 max-w-full overflow-hidden rounded-lg bg-primary px-3 py-2 text-xs leading-5 text-primary-foreground'
       : 'min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card px-3 py-3'}>
     {!user && <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-foreground-muted">
-      <Bot className="size-3.5" aria-hidden />{agent ? 'Skill Agent' : role}
+      <Bot className="size-3.5" aria-hidden />{agent ? visibleAgentLabel ?? 'Skill Agent' : role}
     </div>}
     {content && <p className="whitespace-pre-wrap break-words text-xs leading-5 [overflow-wrap:anywhere]">{content}</p>}
     {children}

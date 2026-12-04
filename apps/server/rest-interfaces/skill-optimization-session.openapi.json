@@ -611,6 +611,34 @@
                     "items": {
                       "$ref": "#/components/schemas/Iteration"
                     }
+                  },
+                  "diagnosisSource": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "workbenchId"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "workbenchId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "constraints": {
+                        "type": "string"
+                      },
+                      "experimentId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "diagnosisRun": {
+                    "$ref": "#/components/schemas/DiagnosisRun"
                   }
                 }
               }
@@ -764,6 +792,62 @@
               "conflict",
               "applied"
             ]
+          },
+          "sourceFinding": {
+            "type": "object",
+            "required": [
+              "index"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifact"
+                  ],
+                  "properties": {
+                    "traceId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "artifact": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "revision",
+                        "digest"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "revision": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "digest": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
           }
         }
       },
@@ -917,23 +1001,64 @@
       "DraftVerification": {
         "type": "object",
         "description": "生成时保留的原文件及结构检查结果。行为复测另行记录。",
-        "required": ["restoredPaths", "missingReferences", "blockingFindings"],
+        "required": [
+          "restoredPaths",
+          "missingReferences",
+          "blockingFindings"
+        ],
         "properties": {
-          "restoredPaths": { "type": "array", "items": { "type": "string" } },
-          "missingReferences": { "type": "array", "items": { "type": "string" } },
-          "blockingFindings": { "type": "integer", "minimum": 0 }
+          "restoredPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingReferences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockingFindings": {
+            "type": "integer",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
       "GeneratedDraft": {
         "type": "object",
-        "required": ["summary", "files"],
+        "required": [
+          "summary",
+          "files"
+        ],
         "properties": {
-          "summary": { "type": "string" },
-          "files": { "type": "object", "additionalProperties": { "type": "string" } },
-          "resolvedIssueIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-          "appliedPlanItemIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-          "verification": { "$ref": "#/components/schemas/DraftVerification" }
+          "summary": {
+            "type": "string"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "resolvedIssueIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "appliedPlanItemIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "verification": {
+            "$ref": "#/components/schemas/DraftVerification"
+          }
         },
         "additionalProperties": false
       },
@@ -1084,6 +1209,282 @@
             "minimum": 0
           }
         }
+      },
+      "DiagnosisRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "events"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "candidateId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "与本轮优化结果一同保存的候选 ID。"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "sequence",
+                    "tool",
+                    "status"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "tool"
+                      ]
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "tool": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "completed",
+                        "error"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "sequence",
+                    "files"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "files"
+                      ]
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "path",
+                          "change"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "change": {
+                            "type": "string",
+                            "enum": [
+                              "added",
+                              "updated",
+                              "removed"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "sequence",
+                    "verification"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "verification"
+                      ]
+                    },
+                    "sequence": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "verification": {
+                      "$ref": "#/components/schemas/DraftVerification"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                { "$ref": "#/components/schemas/DiagnosisBehaviorEvent" }
+              ]
+            }
+          },
+          "error": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiagnosisBehaviorEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sequence",
+              "status"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "behavior"
+                ]
+              },
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sequence",
+              "status",
+              "result"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "behavior"
+                ]
+              },
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed"
+                ]
+              },
+              "result": {
+                "$ref": "./skill-candidates.openapi.json#/components/schemas/RetestOutcome"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sequence",
+              "status",
+              "reason"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "behavior"
+                ]
+              },
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "skipped"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "no-source",
+                  "static-check-failed"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "sequence",
+              "status",
+              "error"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "behavior"
+                ]
+              },
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "error": {
+                "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       }
     }
   }

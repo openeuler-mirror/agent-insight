@@ -26,8 +26,10 @@ const operations = 'evaluation_workbench_operations';
 const ownedSession = 'SELECT body_json FROM ' + sessions + ' WHERE ' + owned + ' AND session_id=$4';
 const readSession = statement<'read', Key, Row>('read', 'workbench.get-session', ownedSession, keyValues);
 const lockSession = statement<'lock', Key, Row>('lock', 'workbench.lock-session', ownedSession, keyValues);
-const sessionList = statement<'read', Owner, Row>('read', 'workbench.list-sessions',
-  'SELECT body_json FROM ' + sessions + ' WHERE ' + owned + ' ORDER BY updated_at DESC,session_id DESC LIMIT 200', ownedValues);
+const sessionList = statement<'read', Owner & { diagnosisId?: string }, Row>('read', 'workbench.list-sessions',
+  'SELECT body_json FROM ' + sessions + ' WHERE ' + owned +
+  " AND ($4::text IS NULL OR body_json::jsonb->>'diagnosisId'=$4) ORDER BY updated_at DESC,session_id DESC LIMIT 200",
+  query => [...ownedValues(query), query.diagnosisId ?? null]);
 const createSession = statement<'write', Key & { session: WorkbenchSession }, never>('write', 'workbench.create-session',
   'INSERT INTO ' + sessions + '(project_id,workspace_id,owner_id,session_id,body_json) VALUES($1,$2,$3,$4,$5)',
   key => [...keyValues(key), JSON.stringify(key.session)]);
@@ -91,17 +93,24 @@ async function saveReceipt<R>(session: WriteSession, operation: StoredOp, result
   return prior;
 }
 
-export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchRecords {
+export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchRecords & {
+  listSessions(context: WorkspaceContext, diagnosisId?: string): Promise<readonly WorkbenchSession[]>;
+  getSessionIn(db: ReadSession, context: WorkspaceContext, id: string): Promise<WorkbenchSession>;
+  createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession): Promise<WorkbenchSession>;
+} {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.workbench');
-  const createSessionOperation = storage.transaction('create-session',
-    (db, context, session: WorkbenchSession) =>
-      db.execute(createSession, { ...owner(context), id: session.id, session }));
+  async function createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession) {
+    await db.execute(createSession, { ...owner(context), id: session.id, session });
+    return session;
+  }
+  const createSessionOperation = storage.transaction('create-session', createSessionIn);
   const listSessionsOperation = storage.snapshot('list-sessions',
-    async (db, context) =>
-      (await db.query(sessionList, owner(context))).map(parsed<WorkbenchSession>));
-  const getSessionOperation = storage.snapshot('get-session',
-    async (db, context, id: string) =>
-      parsed<WorkbenchSession>((await db.query(readSession, { ...owner(context), id }))[0]));
+    async (db, context, diagnosisId?: string) =>
+      (await db.query(sessionList, { ...owner(context), diagnosisId })).map(parsed<WorkbenchSession>));
+  async function getSessionIn(db: ReadSession, context: WorkspaceContext, id: string) {
+    return parsed<WorkbenchSession>((await db.query(readSession, { ...owner(context), id }))[0]);
+  }
+  const getSessionOperation = storage.snapshot('get-session', getSessionIn);
   const createExperimentOperation = storage.transaction('create-experiment',
     async (db, _context, scope: Owner, operation: WorkbenchOperation, experiment: NativeWorkbenchExperiment) => {
       const result = await saveReceipt(db, { ...scope, ...operation }, experiment);
@@ -165,6 +174,7 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
   });
 
   return {
+    createSessionIn, getSessionIn,
     async createSession(context, session) {
       await createSessionOperation(context, session);
       return session;

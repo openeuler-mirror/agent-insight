@@ -9,6 +9,7 @@ export type SkillCandidateStatus = 'optimizing' | 'pending_retest' | 'retesting'
 export interface SkillCandidate {
   id: string;
   baseVersion: number;
+  createdAt?: string;
   candidateVersionLabel: string;
   status: SkillCandidateStatus;
   summary: string;
@@ -55,11 +56,14 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
   }
 
   return {
-    async list(projectId: string, name: string, version: number, sessionId?: string, signal?: AbortSignal): Promise<SkillCandidate[]> {
-      const query = new URLSearchParams({ version: String(version), ...(sessionId && { sessionId }) });
+    async list(projectId: string, name: string, version: number, filter: { sessionId?: string; diagnosisId?: string } = {},
+      signal?: AbortSignal): Promise<SkillCandidate[]> {
+      const { sessionId, diagnosisId } = filter;
+      const query = new URLSearchParams({ version: String(version), ...(sessionId && { sessionId }), ...(diagnosisId && { diagnosisId }) });
       const body = await requestJson(transport, path(projectId, name) + '?' + query, signal) as { records?: SkillCandidate[] } | null;
       if (!Array.isArray(body?.records) || body.records.some(record => typeof record?.id !== 'string' ||
           record.baseVersion !== version || typeof record.hasRetestableSource !== 'boolean' ||
+          (record.createdAt !== undefined && (typeof record.createdAt !== 'string' || !Number.isFinite(Date.parse(record.createdAt)))) ||
           (record.sourceDiagnosisId !== undefined && (typeof record.sourceDiagnosisId !== 'string' || !record.sourceDiagnosisId.trim())) ||
           (record.verification !== undefined && !isDraftVerification(record.verification)) ||
           (record.retest !== undefined && !isRetestOutcome(record.retest)))) throw responseError();

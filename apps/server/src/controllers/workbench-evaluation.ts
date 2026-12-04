@@ -9,7 +9,9 @@ import type { GrayscaleTaskDraft } from '../../../../packages/core/evaluation/in
 import { evaluationPage } from './evaluation-requests';
 import type { WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
 import type { WorkbenchWorkspaceService } from '../../../../packages/core/optimization/interfaces/workbench-workspace-service';
-import { readSkillDirectory } from './skill-optimization';
+import type { DiagnosisPlanRequest, DiagnosisOptimizationRun } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
+import type { WorkbenchSession, WorkbenchSessionSummary } from '../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
+import { findingSelection, readSkillDirectory, reference } from './skill-optimization';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
@@ -97,6 +99,12 @@ export type WorkbenchControllerService = Omit<WorkbenchService, FixtureOperation
 export function createWorkbenchEvaluationController(
   service: WorkbenchControllerService, authorize: ProjectRequest, maxBodyBytes: number,
   scope: { ids: Record<'session' | 'dataset' | 'experiment' | 'execution' | 'repair' | 'watchTrace', string>; skillName?: string; workspace?: WorkbenchWorkspaceService; native?: boolean;
+    diagnosisCopilot?: {
+      list(context: CallContext, diagnosisId: string): Promise<readonly WorkbenchSessionSummary[]>;
+      importPlan(context: CallContext, request: DiagnosisPlanRequest): Promise<WorkbenchSession>;
+      start(context: CallContext, workbenchId: string, planId: string): Promise<DiagnosisOptimizationRun>;
+      cancel(context: CallContext, workbenchId: string, runId: string): Promise<DiagnosisOptimizationRun>;
+    };
     optimization?: Pick<import('../../../../packages/core/optimization/interfaces/skill-optimization-service').SkillOptimizationSessions, 'listSessions' | 'listPoints'> },
   feedback?: Pick<ExperimentFeedbackService, 'withScoreAdjustments'>,
 ) {
@@ -180,11 +188,21 @@ export function createWorkbenchEvaluationController(
       if (!service.generateTriggerDataset) throw unavailable();
       return [201, { dataset: await service.generateTriggerDataset(context, name, workbenchOptionalText(body.modelConfigId), key) }];
     } },
-    { method: 'GET', path: /^\/optimization\/skill-sessions$/, query: query => query.get('kind') === 'workbench', async handle(context) {
-      return [200, { kind: 'workbench', sessions: await service.listSessions(context) }];
+    { method: 'GET', path: /^\/optimization\/skill-sessions$/, query: query => query.get('kind') === 'workbench', async handle(context, _args, _req, query) {
+      const diagnosisId = query.get('diagnosisId');
+      const sessions = diagnosisId !== null
+        ? await scope.diagnosisCopilot?.list(context, workbenchText(diagnosisId)) ?? []
+        : await service.listSessions(context);
+      return [200, { kind: 'workbench', sessions }];
     } },
     { method: 'POST', path: /^\/optimization\/skill-workbench\/sessions$/, async handle(context, _args, req) {
       const body = await read(req);
+      if (body.diagnosisId !== undefined) {
+        if (!scope.diagnosisCopilot) throw unavailable();
+        return [201, { session: await scope.diagnosisCopilot.importPlan(context, {
+          diagnosisId: workbenchText(body.diagnosisId), skill: reference(body.skill), selection: findingSelection(body.selection),
+        }) }];
+      }
       return [201, { session: await service.createSession(context, workbenchText(body.title, 120)) }];
     } },
     { method: 'GET', path: sessionPath, async handle(context, [id]) {
@@ -214,6 +232,12 @@ export function createWorkbenchEvaluationController(
     } },
     { method: 'POST', path: workbenchOptimization, async handle(context, [id], req) {
       const body = await read(req);
+      if (body.action === 'execute-diagnosis-plan' && Object.keys(body).length === 2 && scope.diagnosisCopilot) {
+        return [202, { run: await scope.diagnosisCopilot.start(context, id, workbenchText(body.planId)) }];
+      }
+      if (body.action === 'cancel-diagnosis-run' && Object.keys(body).length === 2 && scope.diagnosisCopilot) {
+        return [200, { run: await scope.diagnosisCopilot.cancel(context, id, workbenchText(body.runId)) }];
+      }
       if (body.action === 'repair-static-quality') {
         if (Object.keys(body).length !== 2) throw invalidWorkbench();
         return [202, await service.repairStaticQuality(context, id, workbenchText(body.staticEvaluationId), operationKey(req))];
@@ -249,7 +273,8 @@ export function createWorkbenchEvaluationController(
       async handle(context, _args, _req, query) {
         return [200, { plan: await service.getRepairPlan(context, workbenchText(query.get('sessionId'))) }];
       } },
-    { method: 'GET', path: new RegExp(skillOptimization + '$'), async handle(context, [name], _req, query) {
+    { method: 'GET', path: new RegExp(skillOptimization + '$'), query: query => !query.has('diagnosisId'),
+      async handle(context, [name], _req, query) {
       return [200, { records: await service.listRepairCandidates(context, { name, version: workbenchVersion(query.get('version')),
         sessionId: workbenchOptionalText(query.get('sessionId') ?? undefined) }) }];
     } },

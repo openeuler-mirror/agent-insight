@@ -1,5 +1,7 @@
 'use client';
 
+import type { SkillCandidate } from '@/lib/api/skill-candidates';
+
 import { createUiError } from '@/i18n/client-message';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -16,11 +18,11 @@ import { WorkbenchAssetPicker } from './WorkbenchAssetPicker';
 import { SkillDirectoryUpload } from '@/components/skills/SkillLibraryActions';
 import { SkillGenerator } from '@/components/optimization/SkillGenerator';
 import { SkillOptimizationSessions, type OptimizationStartRequest } from '@/components/optimization/SkillOptimizationSessions';
-import { SkillCandidateRecords } from '@/components/optimization/SkillCandidateRecords';
+import { SkillCandidateRecords, type CandidateRequest, type WorkbenchDraftHistory } from '@/components/optimization/SkillCandidateRecords';
 import { Button } from '@/components/ui/button';
 import { createSkillWorkbenchClient, type WorkbenchSession, type WorkbenchSessionSummary, type WorkbenchView } from '@/lib/api/skill-workbench';
 import { createSkillLibraryClient } from '@/lib/api/skill-library';
-import { skillOptimizationFeedbackLimit, type OptimizationIteration } from '@/lib/api/skill-optimization-session';
+import { skillOptimizationFeedbackLimit, type OptimizationDraftVerification, type OptimizationIteration } from '@/lib/api/skill-optimization-session';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { WorkbenchStaticQuality } from './WorkbenchStaticQuality';
 import { WorkbenchExperiments } from './WorkbenchExperiments';
@@ -187,10 +189,23 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
   const generationAction = useWorkbenchAction();
   const optimizationAction = useWorkbenchAction();
   const [optimizationStart, setOptimizationStart] = useState<OptimizationStartRequest>();
-  const [optimizationDrafts, setOptimizationDrafts] = useState<{ sessionId: string; drafts?: OptimizationIteration[] }>();
+  const [optimizationDrafts, setOptimizationDrafts] = useState<{
+    sessionId: string; drafts?: OptimizationIteration[]; completed?: boolean; verification?: OptimizationDraftVerification; candidateId?: string;
+  }>();
+  const [requestedCandidate, requestCandidate] = useState<CandidateRequest>();
+  const [existingCandidate, setExistingCandidate] = useState<SkillCandidate>();
   const [selectedDraft, selectDraft] = useState<{ sessionId: string; draftNumber: number }>();
   const draftTrigger = useRef<HTMLButtonElement>(null);
-  const readDrafts = useCallback((sessionId: string, drafts?: OptimizationIteration[]) => setOptimizationDrafts({ sessionId, drafts }), []);
+  const shownDraft = useRef('');
+  const readDrafts = useCallback((sessionId: string, drafts?: OptimizationIteration[], showLatest?: boolean, verification?: OptimizationDraftVerification, candidateId?: string) => {
+    setOptimizationDrafts({ sessionId, drafts, completed: showLatest, verification, candidateId });
+    const draft = showLatest && drafts?.at(-1);
+    if (!draft) return;
+    const key = sessionId + ':' + draft.draftNumber;
+    if (shownDraft.current === key) return;
+    shownDraft.current = key;
+    selectDraft({ sessionId, draftNumber: draft.draftNumber });
+  }, []);
   const reload = useCallback(() => refresh(value => value + 1), []);
   useEffect(() => {
     if (revision === 0 && initiallyLoaded.current) return;
@@ -242,7 +257,8 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
     task => task.type === 'optimization' && (task.status === 'pending' || task.status === 'running'),
   );
   const canOptimize = Boolean(optSessionId) || source === 'management';
-  const drafts = optimizationDrafts?.sessionId === optSessionId ? optimizationDrafts?.drafts : undefined;
+  const draftState = optimizationDrafts?.sessionId === optSessionId ? optimizationDrafts : undefined;
+  const drafts = draftState?.drafts;
   const currentDraft = selectedDraft && selectedDraft.sessionId === optSessionId
     ? drafts?.find(draft => draft.draftNumber === selectedDraft.draftNumber) : undefined;
 
@@ -302,6 +318,12 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
           selectDraft({ sessionId, draftNumber });
           openSessionView('optimization');
         }}
+        existingCandidate={existingCandidate}
+        onOpenCandidate={(candidateId, publishTrigger) => {
+          selectDraft(undefined);
+          requestCandidate({ id: candidateId, publishTrigger });
+          openSessionView('optimization');
+        }}
         onResolved={reload} startRequest={optimizationStart} onStartConsumed={() => setOptimizationStart(undefined)}
         quickActions={(submit, busy) => quickActions(() => { openSessionView(); submit(); }, busy)} />}
       {!conversationView && <SessionActions key={contextKey} projectId={projectId} session={session}
@@ -315,13 +337,22 @@ function SessionDetail({ projectId, id, initialSession, onChanged, copilotHeader
     </div>;
   }
 
-  const draftReport = currentDraft && drafts && skillName && workVersion !== null ? <WorkbenchDraftReport
+  const diagnosisHistory: WorkbenchDraftHistory | undefined = session.diagnosisId && draftState?.completed &&
+    optSessionId && skillName && workVersion !== null ? {
+      sessionId: optSessionId, entries: drafts ?? [], baselineFiles: session.files, selectedNumber: currentDraft?.draftNumber,
+      candidateId: draftState.candidateId, onCandidateMatch: setExistingCandidate,
+      select: number => selectDraft(number === undefined ? undefined : { sessionId: optSessionId, draftNumber: number }),
+      render: draft => <WorkbenchDraftReport projectId={projectId} name={skillName} version={workVersion} selected={draft}
+        drafts={drafts ?? []} baselineFiles={session.files} verification={draftState.verification}
+        onSelect={number => selectDraft({ sessionId: optSessionId, draftNumber: number })} onClose={closeDraftReport} />,
+    } : undefined;
+  const draftReport = !session.diagnosisId && currentDraft && drafts && skillName && workVersion !== null ? <WorkbenchDraftReport
     projectId={projectId} name={skillName} version={workVersion} selected={currentDraft} drafts={drafts}
     onClose={closeDraftReport} onSelect={draftNumber => {
       if (optSessionId) selectDraft({ sessionId: optSessionId, draftNumber });
     }} /> : undefined;
   return <WorkbenchWorkspace projectId={projectId} session={session} generationBusy={generationBusy || optimizationAction.pending}
-    draftReport={draftReport}
+    draftReport={draftReport} diagnosisHistory={diagnosisHistory} requestedCandidate={requestedCandidate}
     reload={reload} onSessionChanged={replaceSession}
     onViewChanged={activeView => {
       sessionRead.current?.abort();
@@ -376,10 +407,12 @@ function useDraftQualityRevision(files: WorkbenchSession['files'] | undefined) {
   return snapshot.revision;
 }
 
-function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = false, reload, onSessionChanged, onViewChanged, renderLayout }: {
+function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory, requestedCandidate, generationBusy = false, reload, onSessionChanged, onViewChanged, renderLayout }: {
   projectId: string;
   session?: WorkbenchSession;
   draftReport?: ReactNode;
+  diagnosisHistory?: WorkbenchDraftHistory;
+  requestedCandidate?: CandidateRequest;
   generationBusy?: boolean;
   reload?: () => void;
   onSessionChanged?: (session: WorkbenchSession) => void;
@@ -406,7 +439,8 @@ function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = 
   const contextKey = JSON.stringify([workbenchSessionId, asset?.name, asset?.version, registered]);
   const qualityRevision = useDraftQualityRevision(registered ? undefined : sessionAsset?.files);
   const qualityKey = contextKey + ':' + qualityRevision;
-  const fileAsset = active === 'detail' ? asset : undefined;
+  const showingDiagnosisBaseline = !independent && active === 'optimization' && !!session?.diagnosisId && !diagnosisHistory;
+  const fileAsset = active === 'detail' || showingDiagnosisBaseline ? asset : undefined;
   const assetLabel = asset ? `${asset.name} · v${asset.version}` : '';
   const sessionLabel = sessionAsset ? `${sessionAsset.name} · v${sessionAsset.version}` : undefined;
   const repairTask = !independent && session?.optSessionId ? session.tasks.find(task =>
@@ -512,7 +546,7 @@ function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = 
       {sessionAsset && <Button size="sm" variant="outline" disabled={viewAction.pending}
         className="h-6 px-2 text-[11px]"
         onClick={() => setIndependent(undefined)}>{t('skillWorkbench.copilot.returnToSession')}</Button>}
-      {session && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]"
+      {session && !session.diagnosisId && <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]"
         disabled={viewAction.pending || generationBusy || session.stage === 'busy'} onClick={() => void viewAction.run(async signal => {
           const value = await api.bind(projectId, session.id, independent.name, independent.version, signal);
           if (!signal.aborted) { setIndependent(undefined); onSessionChanged?.(value); }
@@ -526,12 +560,12 @@ function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = 
           {t('skillWorkbench.copilot.retryCatalog')}
         </Button>
       </div>}
-      {active === 'detail' && (fileAsset ? <SkillDetailWorkspace files={fileAsset.files} actions={<>
+      {(active === 'detail' || showingDiagnosisBaseline) && (fileAsset ? <SkillDetailWorkspace files={fileAsset.files} actions={<>
         {registered && <Link href={`/skill-detail?${new URLSearchParams({ name: fileAsset.name, version: String(fileAsset.version) })}`}
           className="max-w-48 truncate text-xs font-medium text-primary hover:underline" title={assetLabel}>
           {assetLabel}
         </Link>}
-        {draftActions && <WorkbenchStaticQuality key={qualityKey} projectId={projectId} name={fileAsset.name} version={fileAsset.version}
+        {!showingDiagnosisBaseline && draftActions && <WorkbenchStaticQuality key={qualityKey} projectId={projectId} name={fileAsset.name} version={fileAsset.version}
           sessionId={workbenchSessionId} workbenchSessionId={workbenchSessionId} savedRepairTask={repairTask} onChanged={reload} toolbar={draftActions} />}
       </>} /> : <WorkbenchEmpty />)}
       {active === 'evaluation' && asset && <WorkbenchStaticQuality key={qualityKey} projectId={projectId} name={asset.name} version={asset.version}
@@ -541,9 +575,10 @@ function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = 
         name={asset.name} version={asset.version} sessionId={workbenchSessionId} onChanged={reload} /> :
         <p className="text-sm text-foreground-muted">{t('skillWorkbench.skillWorkbench.publishTheDraftOrLinkAPublishedVersion')}</p>)}
       {showingDraftReport && draftReport}
-      {active === 'optimization' && asset && !showingDraftReport && <SkillCandidateRecords key={contextKey}
+      {active === 'optimization' && asset && !showingDraftReport && !showingDiagnosisBaseline && <SkillCandidateRecords key={contextKey}
         projectId={projectId} name={asset.name} version={asset.version} sessionId={registered ? undefined : workbenchSessionId}
-        revision={session?.updatedAt ? Date.parse(session.updatedAt) : undefined} workbench />}
+        revision={session?.updatedAt ? Date.parse(session.updatedAt) : undefined}
+        draftHistory={independent ? undefined : diagnosisHistory} requestedCandidate={independent ? undefined : requestedCandidate} workbench />}
       {!independent && sessionAsset && session?.tasks.length ? <section
         className={cn('space-y-2', fileAsset && 'max-h-36 shrink-0 overflow-y-auto overscroll-contain border-t border-border px-4 py-3')}>
         <h3 className="font-medium">{t('skillWorkbench.skillWorkbench.taskProgress')}</h3>
@@ -563,7 +598,8 @@ function WorkbenchWorkspace({ projectId, session, draftReport, generationBusy = 
       </section> : null}
     </div>
   </>;
-  return renderLayout ? renderLayout(workspace, openSessionView, viewAction.pending, showingDraftReport) : workspace;
+  return renderLayout ? renderLayout(workspace, openSessionView, viewAction.pending,
+    showingDraftReport || Boolean(!independent && active === 'optimization' && diagnosisHistory)) : workspace;
 }
 
 function WorkbenchEmpty() {

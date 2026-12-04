@@ -1,6 +1,7 @@
 import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';
 import { createTaskModelController } from '../controllers/task-model';
 import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
+import { composeDiagnosisCopilot } from './diagnosis-copilot';
 import { composeOptimizationCandidates } from './optimization-candidates';
 import { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
@@ -733,8 +734,10 @@ async function readDiagnosisSkillDigest(context: WorkspaceContext, name: string,
     throw error;
   }
 }
+const optimizationSessionRecords = createSkillOptimizationSessionRecords(runner, nativeSkillCatalog.publishOptimizationDraft);
 const nativeOptimization = createSkillOptimizationSessions({
-  projectId, catalog: nativeSkillCatalog, records: createSkillOptimizationSessionRecords(runner, nativeSkillCatalog.publishOptimizationDraft),
+  projectId, catalog: nativeSkillCatalog, records: optimizationSessionRecords,
+  readDiagnosisRun: (context, id) => diagnosisCopilot.readRun(context, id),
   inspect: scanWorkbenchStatic,
   resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
   complete: completeWorkspaceText,
@@ -749,20 +752,22 @@ const persistedDiagnosisReports = {
   getRun: (context: WorkspaceContext, id: string) => (caseDiagnosisJobs.matchesRunId(id) ? caseDiagnosisJobs : traceDiagnosisRecords).getRun(context, id),
 };
 const nativeWorkbenchRecords = createWorkbenchRecords(runner);
+async function readDiagnosisOptimizationSource(context: WorkspaceContext, id: string) {
+  if (caseDiagnosisJobs.matchesRunId(id)) return diagnosisOptimizationEvidence(await caseDiagnosisJobs.getRun(context, id));
+  if (id.startsWith(agentDebugDiagnosisPrefix)) {
+    const run = await debugRecords.get<DiagnosisRun>(context, 'imported', id);
+    if (!run) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', 'The diagnosis run was not found.');
+    return diagnosisOptimizationEvidence(run);
+  }
+  return traceDiagnosisRecords.readOptimizationSource(context, id);
+}
+const nativeCandidateRecords = createCandidateRecords(runner, skillRecords.publishOptimizationDraft);
 const candidateComposition = composeOptimizationCandidates({
-  records: createCandidateRecords(runner, skillRecords.publishOptimizationDraft), tasks: evaluationTaskRecords,
+  records: nativeCandidateRecords, tasks: evaluationTaskRecords,
   workbench: nativeWorkbenchRecords, quality: createWorkbenchQualityRecords(runner),
   experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
   catalog: nativeSkillCatalog, sessions: nativeOptimization, complete: completeWorkspaceText, runtime,
-  async diagnose(context, id) {
-    if (caseDiagnosisJobs.matchesRunId(id)) return diagnosisOptimizationEvidence(await caseDiagnosisJobs.getRun(context, id));
-    if (id.startsWith(agentDebugDiagnosisPrefix)) {
-      const run = await debugRecords.get<DiagnosisRun>(context, 'imported', id);
-      if (!run) throw diagnosisError('DIAGNOSIS_RUN_NOT_FOUND', 'not-found', 'The diagnosis run was not found.');
-      return diagnosisOptimizationEvidence(run);
-    }
-    return traceDiagnosisRecords.readOptimizationSource(context, id);
-  },
+  diagnose: readDiagnosisOptimizationSource,
   comparison: createCandidateComparison({
     datasets, evaluators, runtime,
     async readEvidence(context, traceId, reference) {
@@ -770,6 +775,14 @@ const candidateComposition = composeOptimizationCandidates({
       return readTraceSnapshotSpans(context, artifacts, snapshot.artifact, snapshot.traceId);
     },
   }),
+});
+const diagnosisCopilot = composeDiagnosisCopilot({
+  projectId, runner, workbench: nativeWorkbenchRecords, sessions: optimizationSessionRecords, candidates: nativeCandidateRecords,
+  tasks: evaluationTaskRecords, runtime, diagnose: readDiagnosisOptimizationSource, resolveVersion: nativeSkillCatalog.resolveVersion,
+  retest: candidateComposition.retestFromSource,
+  reportRetestError: (error, context, jobId) => reporter.capture(error, {
+    requestId: context.requestId, module: 'optimization-diagnosis-retest', jobId, instanceId,
+  }).response,
 });
 const nativeOptimizationCatalog = { ...nativeSkillCatalog, ...nativeOptimization, ...candidateComposition.candidates };
 const skillCatalog = skillOptimization ?? nativeSkillCatalog;
@@ -952,7 +965,7 @@ const workbenchController = workbench
     ids: workbenchMockIds, skillName: workbenchMockSkillName,
     workspace: skillOptimization && skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization, skillGenerator) : undefined,
   } : {
-    ids: workbenchNativeIds, native: true,
+    ids: workbenchNativeIds, native: true, diagnosisCopilot,
     workspace: skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization ?? nativeOptimizationCatalog, skillGenerator) : undefined,
     optimization: skillOptimization ?? nativeOptimization,
   }, workbenchMockEnabled ? fixtureFeedback : undefined) : undefined;
@@ -1241,7 +1254,9 @@ function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => P
 
 const traceWorker = wakeableWorker('observation-worker', service.workOnce);
 const experimentWorker = wakeableWorker('evaluation-worker', experiments.workOnce);
-const wakeWorkers = () => { traceWorker.wake(); experimentWorker.wake(); };
+const diagnosisOptimizationWorker = wakeableWorker('skill-optimization-worker',
+  createEvaluationTaskWorker(diagnosisCopilot.workerRecords, reporter, leaseMs, diagnosisCopilot.handlers));
+const wakeWorkers = () => { traceWorker.wake(); experimentWorker.wake(); diagnosisOptimizationWorker.wake(); };
 const workFallback = setInterval(wakeWorkers, workFallbackMs).unref();
 const workListener = storage.transactional.listenForWork({
   wake(queue) {
@@ -1249,6 +1264,7 @@ const workListener = storage.transactional.listenForWork({
       case 'trace-index': traceWorker.wake(); break;
       case 'ordinary-experiment': experimentWorker.wake(); break;
       case 'device-execution': deviceSocket.wake(); break;
+      case 'skill-optimization': diagnosisOptimizationWorker.wake(); break;
     }
   },
   subscribed() { wakeWorkers(); deviceSocket.wake(); },
@@ -1279,7 +1295,8 @@ function shutdown() {
   running = false;
   shutdownSignal.abort();
   clearInterval(workFallback);
-  const stopping = Promise.all([workers, deviceSocket.close(), workListener.close(), traceWorker.close(), experimentWorker.close()]);
+  const stopping = Promise.all([workers, deviceSocket.close(), workListener.close(), traceWorker.close(), experimentWorker.close(),
+    diagnosisOptimizationWorker.close()]);
   server.close(() => { void stopping.finally(() => storage.close()); });
 }
 process.once('SIGTERM', shutdown);
