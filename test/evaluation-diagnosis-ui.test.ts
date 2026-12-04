@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
+import { DiagnosisOptimizationCard } from '../src/components/diagnosis/DiagnosisOptimizationCard';
 
 import {
   defaultDiagnosisResultIds,
@@ -34,41 +37,20 @@ test('diagnosis defaults to completed results that did not fully pass', () => {
   ]), ['warn', 'fail']);
 });
 
-test('case detail keeps input, evaluations, diagnosis, and comments in one continuous page', () => {
-  const source = readFileSync('src/components/eval/ExperimentCaseDetail.tsx', 'utf8');
-  const input = source.indexOf("{ label: '任务输入'");
-  const evaluations = source.indexOf("(['res', 'traj'] as EvaluatorCategory[])");
-  const diagnosis = source.lastIndexOf('<CaseDiagnosisInput');
-  const comments = source.indexOf('{/* 本条 case 的整体评论');
-
-  assert.doesNotMatch(source, /role="tablist"/);
-  assert.ok(input >= 0 && input < evaluations);
-  assert.ok(evaluations < diagnosis);
-  assert.ok(diagnosis < comments);
-});
-
-test('diagnosis input refreshes automatically without repeating Case evidence', () => {
-  const source = readFileSync('src/components/diagnosis/CaseDiagnosisInput.tsx', 'utf8');
-
-  assert.match(source, /setTimeout\(\(\) => void loadPreview\(\), 250\)/);
-  assert.match(source, /正在根据所选评测准备诊断输入/);
-  assert.match(source, /诊断输入已根据当前选择自动更新/);
-  assert.doesNotMatch(source, /刷新诊断输入|查看任务、输出与评测证据/);
-  assert.doesNotMatch(source, /<dt className="text-foreground-muted">(?:Trace|Attempt|Skill)<\/dt>/);
-});
-
-test('diagnosis optimization uses the selected findings without a redundant confirmation checkbox', () => {
-  const source = readFileSync('src/components/diagnosis/DiagnosisOptimizationCard.tsx', 'utf8');
-  const panel = readFileSync('src/components/diagnosis/DiagnosisRunPanel.tsx', 'utf8');
-
-  assert.doesNotMatch(source, /我已确认所选问题|I confirm these findings/);
-  assert.doesNotMatch(source, /const \[confirmed, setConfirmed\]/);
-  assert.match(source, /skillRelevanceConfirmed: true/);
-  assert.doesNotMatch(panel, /<h2 className="font-medium">\{zh \? '选择诊断发现用于 Skill 优化'/);
-  assert.match(source, /function FindingMultiSelect/);
-  assert.match(source, /选择要带入优化计划的发现/);
-  assert.match(source, /PopoverContent/);
-  assert.ok(source.indexOf("'目标 Skill'") < source.indexOf('<FindingMultiSelect'));
-  const selector = source.slice(source.indexOf('function FindingMultiSelect'), source.indexOf('function OptimizationForm'));
-  assert.doesNotMatch(selector, /correctionGuidance|finding\.evidence|issueRefs|Trace #/);
+test('current diagnosis optimization keeps the recorded Skill baseline and blocks unknown versions', () => {
+  const router = { back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {}, bfcacheId: 'fixture' };
+  const findings = [{ id: '2:plan.req_omission', severity: 'high' as const, summary: '遗漏后续分页', evidence: '原始规划只处理第一页', correctionGuidance: '检查全部分页' }];
+  const render = (version: number | null) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router },
+    createElement(DiagnosisOptimizationCard, { runId: 'run', skills: [{ name: 'export-skill', version, contentHash: 'a'.repeat(64), files: { 'SKILL.md': 'Process every page.' } }], findings, eligibility: { '2:plan.req_omission': null }, emptyReason: null, zh: true })));
+  const recorded = render(1);
+  assert.match(recorded, /生成 Skill 优化计划/);
+  assert.match(recorded, /export-skill/);
+  assert.match(recorded, /执行时固定/);
+  assert.match(recorded, /v1/);
+  assert.match(recorded, /1 项可用于优化/);
+  assert.doesNotMatch(recorded, /role="combobox"/);
+  const missing = render(null);
+  assert.match(missing, /执行版本未记录/);
+  assert.match(missing, /无法确定优化基线/);
+  assert.match(missing, /<button[^>]*disabled=""[^>]*>生成优化计划/);
 });

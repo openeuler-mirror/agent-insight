@@ -895,7 +895,7 @@ export function ExperimentCaseDetail({
                               {r.status === 'done' && (
                                 <input
                                   type="checkbox"
-                                  aria-label={`将${evaluatorName}加入智能诊断`}
+                                  aria-label={`将${evaluatorName}加入故障诊断`}
                                   disabled={diagnosisBusy}
                                   checked={diagnosisSelected}
                                   onChange={(event) => toggleDiagnosisResult(r.id, event.target.checked)}
@@ -990,7 +990,7 @@ export function ExperimentCaseDetail({
                               >
                                 <input
                                   type="checkbox"
-                                  aria-label={`将${lookup.nameOf(r.evaluatorId)}加入智能诊断`}
+                                  aria-label={`将${lookup.nameOf(r.evaluatorId)}加入故障诊断`}
                                   disabled={diagnosisBusy}
                                   checked={diagnosisSelected}
                                   onChange={(event) => toggleDiagnosisResult(r.id, event.target.checked)}

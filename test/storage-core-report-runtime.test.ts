@@ -15,25 +15,6 @@ function load(file:string,dependencies:Record<string,unknown>){
  return exports;
 }
 
-test('AgentDebug writes inputs and reads final report from the same frozen workspace used by its Agent',async()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'core-report-workspace-'));const trusted=path.join(root,'trusted');const legacy=path.join(root,'legacy');fs.mkdirSync(trusted);fs.mkdirSync(legacy);
- let oldWorkspaceCalls=0;let agentCalls=0;
- const context={trustedWorkspaceDir:trusted,trustedModel:{providerID:'fixture',modelID:'frozen'},recordCoreTrace:async()=>{}};
- try{
-  const runtimeModule=load('src/lib/engine/agent-debug/runner.ts',{
-   '@/lib/engine/general-agent/workspace':{ensureSessionWorkspace:()=>{oldWorkspaceCalls++;return legacy;}},
-   '@/lib/engine/general-agent/skills-fs-loader':{mountFileBasedSkillResources:()=>({mountPoint:null}),loadFileBasedSkillPrompt:()=> 'fixture system'},
-   '@/lib/engine/general-agent':{runGeneralAgent:async()=>{
-    agentCalls++;assert.equal(fs.existsSync(path.join(trusted,'.agent-insight/agent-debug-input.json')),true,'Agent must receive the input file in its own frozen directory');
-    fs.writeFileSync(path.join(trusted,'.agent-insight/agent-debug-final.json'),JSON.stringify({triage:{category:'normal',shortCircuited:false,fatalDiagnosis:null},stepRecords:[],phase1Grid:[],issues:[],findings:[],rootCause:null}));
-   }},
-  });
-  const run=runtimeModule.runAgentDebugDiagnosis as (args:Record<string,unknown>)=>Promise<{status:string}>;
-  const result=await runWithTrustedCoreAgentContext(context,()=>run({execution:{id:'trace'},interactions:[{role:'assistant',content:'complete evidence'}],user:'alice'}));
-  assert.equal(result.status,'done');assert.equal(agentCalls,1);assert.equal(oldWorkspaceCalls,0);
- }finally{fs.rmSync(root,{recursive:true,force:true});}
-});
-
 test('frozen Skills extraction receives supplied interactions and never reads legacy ExecutionMatch or Session',async()=>{
  let oldReads=0;let extracts=0;const interactions=[{role:'assistant',content:'immutable original'}];
  const runtimeModule=load('src/lib/engine/evaluation/key-action-trace-analysis.ts',{

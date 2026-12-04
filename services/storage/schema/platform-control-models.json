@@ -5089,6 +5089,287 @@
           "id"
         ]
       ]
+    },
+    "demoSession": {
+      "name": "DemoSession",
+      "fields": {
+        "id": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "factory": "id"
+          },
+          "updated": false,
+          "unique": false,
+          "id": true
+        },
+        "user": {
+          "type": "String",
+          "nullable": false,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "scenario": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "value": "coding"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "clientId": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "status": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "value": "active"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "currentStep": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "value": "access"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "stateJson": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "value": "{}"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "baselineJson": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "skillName": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "createdAt": {
+          "type": "DateTime",
+          "nullable": false,
+          "default": {
+            "factory": "now"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "updatedAt": {
+          "type": "DateTime",
+          "nullable": false,
+          "default": null,
+          "updated": true,
+          "unique": false,
+          "id": false
+        }
+      },
+      "relations": {
+        "runs": {
+          "model": "demoRun",
+          "many": true
+        }
+      },
+      "unique": [
+        [
+          "id"
+        ]
+      ]
+    },
+    "demoRun": {
+      "name": "DemoRun",
+      "fields": {
+        "id": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "factory": "id"
+          },
+          "updated": false,
+          "unique": false,
+          "id": true
+        },
+        "sessionId": {
+          "type": "String",
+          "nullable": false,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "user": {
+          "type": "String",
+          "nullable": false,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "clientId": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "step": {
+          "type": "String",
+          "nullable": false,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "version": {
+          "type": "String",
+          "nullable": false,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "skillName": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "skillVersion": {
+          "type": "Int",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "taskId": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "executionId": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "commandId": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "status": {
+          "type": "String",
+          "nullable": false,
+          "default": {
+            "value": "pending"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "acceptanceJson": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "errorCode": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "errorMessage": {
+          "type": "String",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "startedAt": {
+          "type": "DateTime",
+          "nullable": false,
+          "default": {
+            "factory": "now"
+          },
+          "updated": false,
+          "unique": false,
+          "id": false
+        },
+        "completedAt": {
+          "type": "DateTime",
+          "nullable": true,
+          "default": null,
+          "updated": false,
+          "unique": false,
+          "id": false
+        }
+      },
+      "relations": {
+        "session": {
+          "model": "demoSession",
+          "many": false,
+          "fields": [
+            "sessionId"
+          ],
+          "references": [
+            "id"
+          ],
+          "cascade": true
+        }
+      },
+      "unique": [
+        [
+          "id"
+        ]
+      ]
     }
   }
 }

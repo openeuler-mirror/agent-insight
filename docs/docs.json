@@ -255,12 +255,6 @@
                 ]
               },
               {
-                "group": "诊断",
-                "pages": [
-                  "zh/explanation/diagnosis/agent-debug/diagnosis-loop-analysis"
-                ]
-              },
-              {
                 "group": "优化",
                 "pages": [
                   "zh/explanation/optimization/skills/generation-pipeline",

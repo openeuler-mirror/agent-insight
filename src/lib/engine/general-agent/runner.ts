@@ -43,7 +43,6 @@ import { loadServerModelForUser } from './server-model-config';
 import {
   buildPermissionsForWorkspace,
   ensureSessionWorkspace,
-  ensureUserWorkspace,
 } from './workspace';
 import { deploySkillToWorkspace } from './skill-workspace-deployer';
 import { tagOpencodeSession } from '@/lib/internal-agent-tag';
@@ -213,6 +212,7 @@ export interface RunGeneralAgentInput {
   chatOptions?: ChatOptions;
   /** 用户取消须等待服务端 session abort 确认，不能只断开流。 */
   cancelSignal?: AbortSignal;
+  finishAfterTool?: NonNullable<ChatOptions['finishAfterTool']>['verify'];
   timeoutMs?: number;
   /** 连续多久没有非心跳事件就中止底层 prompt；0 或未传表示不启用。 */
   progressTimeoutMs?: number;
@@ -360,14 +360,13 @@ async function runGeneralAgentWithClient(
 ): Promise<RunGeneralAgentResult> {
 
   // ── Workspace 先行确定（skill 部署依赖 workspaceDir，需要在 skill 处理前就 ensure）──
-  if(!input.trustedWorkspaceDir)ensureUserWorkspace(user);
   const sessionTag =
     input.workspaceTag || input.sessionId || `task-${Date.now()}-${randomUUID().slice(0, 8)}`;
   let workspaceDir:string;
   if(input.trustedWorkspaceDir){
     if(!isAbsolute(input.trustedWorkspaceDir) || lstatSync(input.trustedWorkspaceDir).isSymbolicLink() || !lstatSync(input.trustedWorkspaceDir).isDirectory())throw new Error('Trusted workspace must be a real absolute directory');
     workspaceDir=realpathSync(input.trustedWorkspaceDir);
-  }else workspaceDir=ensureSessionWorkspace(user,sessionTag);
+  }else workspaceDir=ensureSessionWorkspace(user, sessionTag);
 
   // 系统提示词基础部分（来自 caller 传入的额外指令，如灰度测评的自动化约束）
   const baseSystemInstruction: string | undefined = input.system?.trim() || undefined;
@@ -566,11 +565,14 @@ async function runGeneralAgentWithClient(
     },
   };
 
+  let stopping: Promise<boolean> | undefined;
+  const stopSession = () => stopping ??= client.abortSession(sessionId);
   const chatOptions: ChatOptions = {
     streamTimeoutMs: input.timeoutMs ?? 5 * 60 * 1000,
     idleTimeoutMs: 60_000,
     ...(input.chatOptions || {}),
     ...(progressController ? { signal: progressController.signal } : {}),
+    ...(input.finishAfterTool ? { finishAfterTool: { verify: input.finishAfterTool, stop: stopSession } } : {}),
   };
 
   console.log('[general-agent] calling client.chat, sessionId:', sessionId);
@@ -578,7 +580,7 @@ async function runGeneralAgentWithClient(
   resetProgressWatchdog();
   const result = await (async () => {
     try {
-      const response = await withSessionCancellation(input.cancelSignal, () => client.abortSession(sessionId),
+      const response = await withSessionCancellation(input.cancelSignal, stopSession,
         () => client.chat(sessionId, payload, mergedHandlers, chatOptions));
       if (progressTimedOut) throw createAgentRunError('AGENT_TIMEOUT', `general agent made no progress for ${progressTimeoutMs}ms`);
       return response;

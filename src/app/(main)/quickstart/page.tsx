@@ -68,7 +68,7 @@ const copy = {
   zh: {
     title: '快速开始',
     kicker: '推荐使用路径',
-    description: '沿着平台推荐流程，从 Agent 接入开始，逐步完成运行观测、评估验证、诊断分析与持续优化。',
+    description: '沿着平台推荐流程，从 Agent 接入开始，逐步完成运行观测、评估验证、故障诊断与持续优化。',
     scope: '5 个阶段 · 11 个能力',
     stage: '阶段',
     advice: '推荐动作',
@@ -148,13 +148,13 @@ const quickstartStages: Record<'zh' | 'en', QuickstartStage[]> = {
     },
     {
       key: 'diagnose',
-      label: '诊断分析',
+      label: '故障诊断',
       hint: '定位异常根因',
       description: '围绕异常 Trace 统一查看故障现象、根因结论和处理建议，缩短问题定位时间。',
       advice: '从异常或评估失败样本进入诊断，先确认根因证据，再决定调整客户端、Agent 还是 Skill。',
       icon: ScanSearch,
       capabilities: [
-        { name: '诊断分析', description: '沿用现有智能诊断能力，分析故障链路并查看根因结论与处理建议。', href: '/fault', icon: ScanSearch },
+        { name: '故障诊断', description: '沿用现有故障诊断能力，分析故障链路并查看根因结论与处理建议。', href: '/agent-debug', icon: ScanSearch },
       ],
     },
     {
@@ -205,7 +205,7 @@ const quickstartStages: Record<'zh' | 'en', QuickstartStage[]> = {
       description: 'Inspect abnormal Traces, root-cause conclusions, and remediation guidance in one place.',
       advice: 'Start from an abnormal or failed sample, verify the evidence, then decide whether to adjust the client, Agent, or Skill.',
       capabilities: [
-        { name: 'Diagnosis', description: 'Use the existing intelligent diagnosis page for root causes and guidance.', href: '/fault', icon: ScanSearch },
+        { name: 'Diagnosis', description: 'Use the existing intelligent diagnosis page for root causes and guidance.', href: '/agent-debug', icon: ScanSearch },
       ],
     },
     {

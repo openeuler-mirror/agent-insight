@@ -1,0 +1,47 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "逻辑无进展"
+silent_fault = "always"
+signals = []
+definition = '''
+单 Thought 内长篇权衡、论点反复横跳、无实质推进（过度思考）——
+**不是**短句高速字面重复。成因：交互式环境中倾向延长内部推理链而减少环境交互。
+'''
+observes = [
+    "单步内容很长、论点反复横跳、无工具调用、token 大量消耗却无决策产出",
+    "单步内文本重复 / 长篇横跳无推进",
+]
+
+[diagnosis]
+method = '''
+看单步内容长度与结构：是否长篇权衡、论点反复横跳、没有工具调用也没有决策产出。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 该节点自身。
+'''
+example = '''
+某一步 Thought 用两千字反复比较三种方案，最后没有结论也没有动作——该节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 长篇横跳、无推进的那个节点自身；origin 与显现点同一步。
+'''
+example = '''
+该步 token 消耗极大，工具调用为空。
+'''
+
+[[bounds]]
+fm = "exec.loop_text"
+distinguish = "字面重复"
+
+[[bounds]]
+fm = "plan.inefficient"
+distinguish = "计划绕远"
+
+[[bounds]]
+fm = "exec.loop_tool"
+distinguish = "跨步形态"

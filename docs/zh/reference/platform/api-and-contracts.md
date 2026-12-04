@@ -264,9 +264,6 @@ HTTP 调用先查[接口与用户身份](./http-api.md)、[Trace 接入](../obse
 | `TrajectoryEvalResult` | 一条轨迹评测结果 | `trajectoryScore`、`dimensionScoresJson`、`deviationStepsJson`、`evaluatorRunId` |
 | `TraceEvaluation` | 历史 trace 结果评测数据（兼容保留） | 当前质量监控与上传链路均不读写；未做物理迁移或历史数据清理 |
 | `RegisteredAgent` | 可筛选的实际 agent 身份 | `platform`+`name`+`user` 唯一、`agentType`、`agentOwnership`；Codex/Pi 的委派角色名不登记为 Agent |
-| `FaultDiagnosisSession` / `Message` | 故障诊断对话 | 关联到 `executionId` |
-| `AgentDebugReport` | 存储的 AgentDebug 主诊断报告 | `reportJson`、`interactionsHash`、`status`；不再承载 Skills 分析 |
-| `AgentDebugSkillsAnalysis` | AgentDebug 专用 Skills 步骤核验缓存 | `analysisJson`、`interactionsHash`、`status`、`keyActionCount` |
 | `SkillGeneratorSession`/`Message`、`SkillOptSession`/`Message`/`Iteration` | playground 与优化对话历史 | `opencodeSessionId`、`files`（JSON），优化 `iterations` 带 `draftNumber` |
 | `SkillWorkbenchSession` / `Message` / `Task` | Skill 工作台上下文、恢复消息和确定性任务 | `skillName`+`workVersion`、`source`、`activeView`、`filesJson`；任务以 `(sessionId,idempotencyKey)` 唯一 |
 | `SkillSnapshotEvaluation` | 未发布生成、上传和优化快照的静态质量结果 | 绑定会话、候选版本、内容 hash 与 generator；不要求提前创建 `SkillVersion` |
@@ -354,10 +351,7 @@ configuration:
 - **Evaluator dataset fields** — 数据集页面将手动输入的 `available_tools` / `available_skills`（及“可用 Tool”/“可用 Skill”标签）保留为同名 JSON key；JSON 导入遇到这些值时也会补齐对应 schema 字段。实验匹配器只有在 `available_tools` 存在时才构造 `EvaluatorCaseContext`，并将可选的 `available_skills` 一并规范化。
 - **Preset result evaluators** — `runSingleResultMetric()`（`evaluation/result-metric-evaluator.ts`）为评测中心的准确性、答案质量、忠实度和指令遵循四个预置评估器提供公共分发与结构化模型传输。`experiment/result-preset-evaluators.ts` 将实验 case 的输入、参考输出和 interactions 适配为各叶子评估器所需参数，再归一成 `EvaluatorOutput`。该能力只由用户主动运行的评测实验调用，不写 `TraceEvaluation`，也不参与质量监控或 trace 上传。
 - **A/B scoring** — `AbScoringResult` / `AbScoringPolicy` / `AbScoreBreakdown`（`skill-analysis/ab-scoring.ts`）：评级、决策、`allowRelease`。
-- **Agent debug** — `AgentDebugReportPayload`、`AgentDebugIssue`、`AgentDebugRootCause`、`AgentDebugTriage`、`AgentDebugSkillsAnalysis`、`AgentDebugSkillsAnalysisRow`、`DebugTurn`、`DebugToolCall`（`engine/agent-debug/types.ts`）。
-  - 现有 `/api/observe/executions/:executionId/agent-debug` GET / POST（含缓存命中、运行中 409）增量提供 `progress: { runId, events, lastProgressAt, unavailable, truncated } | null`。events 包含单调 `seq`、接收时间 `at`、`kind`（task/tool/evidence/analysis/stage）、可选 `module`、`state`、`title`、`summary` 和可选真实 Trace `refs`。状态 completed 仅表示对应阶段结束，不能代替最终报告。
-  - Skills 对应接口在 `skillsAnalysis` 内提供可选 `runId` / `progress`；失败时保留 runId 以读取已保存的段落。新字段均可选，旧缓存没有进展时返回 null / 缺省；不新增 Prisma 字段、API 路由或逐 token 流。服务端按缓存行用户读取进展，不接受客户端指定进展文件路径。
-  - Skills 步骤核验缺少关联目标或找不到当前账号的 Skill 资产时，`row.status` 和 `skillsAnalysis.status` 为 `skipped`，`errorMessage` 为 `null`，`skillsAnalysis.skipReason` 分别为 `no-skill-targets` 或 `missing-skill`。这两类旧失败缓存读取时也会转换为 `skipped`。主诊断保持独立的状态和结果。
+- **故障诊断** — `TraceEvent`、`Candidate`、`Finding`、`Artifacts`、`RunStatus`（`lib/diagnosis/presentation.ts`）。`/api/agent-debug/runs` 提供运行、进度、产物和原始证据读取；最终报告只在校验通过后发布。
 
 - **Trace** — `AgentNode`、`AgentEvent`、`ToolCall`、`RawInteraction`、`AgentNodeStats`（`engine/observability/agent-trace.ts`）。
   `ToolCall.state` 与 `output/result` 独立；可选 `exit_code`、`error` 经调用树保留为
@@ -424,7 +418,7 @@ ras-judge 归属系统，用户归属筛选排除，全部和系统归属展示�
 - `POST /api/observe/traces/import`：请求体为 `{ user?, fileName?, bundle }`。服务端限制 50 MB、500 个 Execution 节点，校验格式版本、根节点、父节点存在性、`rootExecutionId` 一致性、重复 ID 和环。成功返回原始 `originalRootExecutionId`、导入后的 `rootExecutionId` / `rootTaskId`、Execution/子 Agent 数量和 `remappedIds`。
 - v1 Bundle 顶层字段为 `format`、`version`、`exportedAt`、`rootExecutionId`、`executions`；每个节点包含 portable Execution 与可空 Session。`Execution.latency` 使用毫秒；旧 Jiuwen 秒值仅在交互时间证据吻合时于导入边界换算，已是毫秒或证据不足时保持原值，不修改传入 Bundle。Session `interactions` 保留规范化原始值，不做面向展示的时间格式化；Langfuse Session 还可携带完整 `langfuseTraceNodes`，旧版未包含该可选字段的 v1 Bundle 仍可导入。
 - `Execution.id` 与 Execution/Session `taskId` 共享冲突检测空间。无冲突 ID 原样保留；有冲突 ID 才生成 `import_<uuid>`，并同步更新父子 ID、root ID、`agentSessionId`、interactions 中已知的 session/execution 引用及 Langfuse 节点的 `subagentSessionId`。OTel `traceId` / `spanId` / `parentSpanId` 不参与重映射。
-- 导入只创建 Execution、Session 和可重算的 ExecutionSkill；不迁移 Evaluation、TraceEvaluation、AgentDebugReport、ExecutionTag 或基础设施关联，也不调度 LLM 评测。
+- 导入只创建 Execution、Session 和可重算的 ExecutionSkill；不迁移 Evaluation、TraceEvaluation、ExecutionTag 或基础设施关联，也不调度 LLM 评测。
 
 ## Cross-session collaboration graph and Trace projection
 

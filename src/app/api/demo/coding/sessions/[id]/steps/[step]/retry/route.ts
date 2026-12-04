@@ -8,7 +8,7 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string; step: string }> },
 ) {
-  return demoResponse('demo-coding-step-retry', async () => {
+  return demoResponse(req, 'demo-coding-step-retry', async () => {
     const { id, step } = await params;
     const body = await req.json().catch(() => ({}));
     const user = await demoUser(req, body?.user);

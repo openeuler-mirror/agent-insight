@@ -4,7 +4,7 @@ import { parseDemoSkillDownloadKind, readDemoSkillDownload } from '@/lib/demo/co
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  return demoFileResponse('demo-coding-skill-download', async () => {
+  return demoFileResponse(req, 'demo-coding-skill-download', async () => {
     const url = new URL(req.url);
     const user = await demoUser(req, url.searchParams.get('user'));
     const kind = parseDemoSkillDownloadKind(url.searchParams.get('kind'));

@@ -111,15 +111,17 @@ Jiuwen 企业 Agent 手动追加和监听追加都会在写入前核对当前目
 
 | 请求 | 行为 |
 | --- | --- |
-| GET /api/experiments/:id/cases/:caseId/diagnoses | 最近十条诊断记录 |
+| GET /api/experiments/:id/cases/:caseId/diagnoses | 当前 Case 的故障诊断记录，包含运行 ID、状态和详情链接 |
 | POST 同一路径 | resultIds + preview=true 预览输入。确认时提交 requestKey 和 expectedInputHash，返回 runId。新的 requestKey 创建新任务，不按输入内容复用历史；相同 requestKey 和输入的重试返回同一任务。force 参数兼容旧客户端，新任务不再需要该参数。输入变化返回 409，无有效被测轨迹返回 422 |
-| GET /api/diagnosis-runs/:runId | 状态、输入摘要、进展、最终发现及不可导入原因 |
-| POST /api/diagnosis-runs/from-trace | 按 executionId 与 generatedAt 冻结现有最终报告，校验执行内容未变化 |
+| GET /api/agent-debug/runs?runId=… | 当前运行的 status、error、ready 和候选核查进展 |
+| GET /api/agent-debug/runs?runId=…&input=1 | 本次运行冻结的评测输入与 Skill 基线元数据 |
+| GET /api/agent-debug/runs?runId=…&artifact=output | 已校验并发布的根因报告 |
+| POST /api/agent-debug/runs | 使用 executionId 发起 Trace 诊断；可选 anchors 和 UUID v4 runId，返回 202 和运行记录 |
 | GET /api/skills/by-name/:name/diagnosis-inputs?version=N | 核验有权限的 Skill 基线，返回文件和内容哈希 |
 | POST /api/skills/by-name/:name/diagnosis-inputs | 提交 runId、findingIds、baseVersion、expectedContentHash、skillRelevanceConfirmed、constraints；baseVersion 必须等于执行时版本，expectedContentHash 必须匹配执行快照及对应历史版本。执行版本或快照哈希缺失返回 409，baselineVerified 不能绕过校验。返回工作台 sessionId |
 
 同一用户的相同导入选择与约束可复用草案。Trace、报告和评测快照独立于原诊断缓存。单次快照上限 16 MiB；超限时返回错误，不截掉证据后继续执行。
 
-前端使用返回的 runId 打开 `/fault?runId=…`，通过 GET `/api/diagnosis-runs/:runId` 读取该运行的证据、进度和报告，与仅 Trace 诊断的报告读取相互独立。旧 `/diagnosis-runs/:runId` 页面链接重定向到统一界面。
+前端使用返回的 runId 打开 `/agent-debug?runId=…`。实验 Case 与 Trace 诊断均通过 `/api/agent-debug/runs` 读取各自运行的输入、进度和报告。页面操作见[故障诊断指南](../../how-to/diagnosis/agent-debug/diagnosis.md)。
 
-诊断最终报告严格解析完整 JSON，并校验必要字段与发现引用。`phase1Grid` 和 `issues` 的模块允许 `memory`、`reflection`、`planning`、`action`、`system` 及 `others`，与 Skill 报告协议一致；其他问题的证据与引用保留，不增加第六个认知模块。解析、读取或结构校验失败通过诊断运行的 `status=failed` 和 `errorMessage` 返回，不保存为成功空报告；结构合法的 `findings: []` 不等于证明执行正常。历史记录修复需要另行核对与确认。
+诊断使用内置 `agent-debug-diagnosis` Skill，最终报告 `output.json` 通过校验后才发布；发现按步骤的 `fm_list` 保存故障模式、发展过程、证据和修复建议。失败运行通过 `status=failed` 和 `error` 返回原因，不保存为成功空报告；合法空报告 `[]` 不等于证明执行正常。生成优化草案时，所选发现必须有可追溯的根因证据和 Skill 修复建议，外部工具故障不能直接进入 Skill 修改。

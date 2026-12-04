@@ -65,7 +65,7 @@ changefreq: "monthly"
 
 ## 诊断
 
-- [智能诊断](./diagnosis/agent-debug/diagnosis.md)（含评测输入冻结、诊断发现与 Skill 基线核验）
+- [故障诊断](./diagnosis/agent-debug/diagnosis.md)（含评测输入冻结、诊断发现与 Skill 基线核验）
 
 ## 优化
 

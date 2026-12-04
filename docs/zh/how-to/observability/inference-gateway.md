@@ -9,7 +9,7 @@ description: "为 OpenCode 和 Qoder CN CLI 显式配置本地模型转发，关
 
 ## 1. 安装采集组件
 
-在运行 Agent 的客户端，从平台「客户端安装」页获取并执行对应命令。Unix/macOS/Linux 客户端需要 curl、sh 和 Node.js 20+。转发进程运行在客户端，只监听 `127.0.0.1`，无需在平台服务器开放模型代理端口。Windows 暂未提供此 Shell 接入流程。
+在运行 Agent 的客户端，从平台「客户端安装」页获取并执行对应命令。Unix/macOS/Linux 客户端需要 curl、sh 和 Node.js 20+。转发进程运行在客户端，只监听 `127.0.0.1`，无需在平台服务器开放模型代理端口。Windows 支持 Windows PowerShell 5.1/PowerShell 7 与 Node.js 20+；选择 OpenCode 或 Qoder 时，普通安装与 auto 安装都会准备转发组件。
 
 转发组件是可选项。其下载或准备失败只会告警，不会中断采集安装；组件下载设置了连接和总时限。出现告警后可照常使用原有采集，待平台连接恢复后重新安装，再按需显式启用模型转发。
 
@@ -24,6 +24,27 @@ sh ~/.agent-insight/model-proxy.sh qoder
 # 两种同时配置
 sh ~/.agent-insight/model-proxy.sh opencode,qoder
 ```
+
+### Windows PowerShell 入口
+
+标准输出和错误输出按字节并发透传，退出前等待输出完成，保留 UTF-8 内容和底层命令退出码。
+
+安装脚本下载本批次的版本元数据与组件，检查 SHA-256、长度、JS 和 PowerShell 语法，在隔离目录执行 prepare，再发布版本目录、共同定位模块和 `model-proxy.ps1`，最后切换 `inference-runtime.json`。不要求管理员权限或创建符号链接。无清单的旧安装仍兼容原有 `inference-runtime/` 目录。
+
+安装与重装均不接管模型地址，也不重启已启用的旧网关。组件准备成功后，按终端提示显式配置。下载、校验、prepare 或发布失败只告警，采集安装继续；发布失败会恢复已替换的稳定入口并保留旧清单、旧版本目录。服务更新造成摘要不一致时，重新运行安装以取得一致批次。已发布的旧版本不自动删除。
+
+在 Agent 项目目录中运行，支持 Windows PowerShell 5.1 和 PowerShell 7：
+
+```powershell
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" opencode
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" qoder --config-dir 'D:\Agent Config'
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" 'opencode,qoder'
+& "$env:USERPROFILE\.agent-insight\model-proxy.ps1" status
+```
+
+入口优先使用 `AGENT_INSIGHT_HOME`，未设置时以入口脚本所在目录为安装目录；自定义安装时也应使用对应位置的脚本。相对安装路径按当前 PowerShell 工作目录解析，入口不会切换项目目录。需要传递 JSON、空字符串或复杂参数时，使用 PowerShell 字符串数组并以 `@数组变量` 展开。
+
+入口只读取清单中的 Node 路径用于启动，共同定位模块负责版本和路径校验。清单指定的 Node 不可用时明确失败，不回退 PATH；只有旧目录安装允许旧 `node-path` 失效时回退 PATH Node。要求 Node.js 20+。成功返回 0，参数错误返回 2，入口错误返回 1；底层配置命令的非零退出码原样返回。`status` 不触发配置改写。
 
 自定义了 `AGENT_INSIGHT_HOME` 时用对应目录替换 `~/.agent-insight`。命令会先备份配置，登记原始模型服务地址，启动本地转发进程，再将支持的 base URL 替换为本地地址；凭据仍由 Agent 原配置提供。终端会打印每份配置的备份位置及未支持的字段。备份可能包含模型密钥，请按凭据文件保管。
 

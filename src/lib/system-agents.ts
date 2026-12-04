@@ -15,7 +15,7 @@
  */
 
 import { prismaRaw } from '@/lib/storage/prisma';
-import { SYSTEM_AGENT_NAME_SET } from '@/lib/system-agent-names';
+import { AGENT_DEBUG_AGENT_NAME, AGENT_DEBUG_PREVIOUS_NAMES, SYSTEM_AGENT_NAME_SET } from '@/lib/system-agent-names';
 
 /**
  * 系统内置 Agent 注册表。
@@ -68,10 +68,11 @@ export const SYSTEM_AGENTS: SystemAgentDefinition[] = [
   },
   {
     platform: 'opencode',
-    name: 'fault-diagnosis-agent',
-    description: '内置：故障定位详情页中的 OpenCode 智能诊断对话 Agent',
+    name: AGENT_DEBUG_AGENT_NAME,
+    description: '内置：基于 agent-debug-diagnosis Skill 的故障诊断 Agent',
     agentType: 'main',
-    traceSkill: 'fault-diagnosis',
+    traceSkill: 'agent-debug-diagnosis',
+    previousNames: [...AGENT_DEBUG_PREVIOUS_NAMES],
   },
   {
     platform: 'opencode',
