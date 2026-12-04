@@ -1,6 +1,7 @@
 from contextlib import closing
 import concurrent.futures
 import importlib
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -80,6 +81,16 @@ class ControlTests(unittest.TestCase):
                     self.assertEqual(connect.call_count, 2)
                 with self.assertRaises(sqlite3.ProgrammingError):
                     first.execute('SELECT 1')
+
+    def test_read_connection_scope_rejects_replacement_after_last_transaction(self):
+        replacement = self.path.with_name('replacement.db')
+        self.api.SQLiteControlStore(replacement).initialize()
+
+        with self.assertRaisesRegex(self.api.StorageError, 'SQLite target changed during read'):
+            with self.store.reuse_read_connections():
+                with self.store.read_transaction() as con:
+                    self.assertEqual(con.execute('SELECT COUNT(*) FROM workspaces').fetchone()[0], 2)
+                os.replace(replacement, self.path)
 
     def test_release_is_immutable_and_alias_is_scoped_and_cas(self):
         r = self.release()

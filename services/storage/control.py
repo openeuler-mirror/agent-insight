@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 import time
 import uuid
@@ -339,31 +340,39 @@ class SQLiteControlStore(ControlOperations):
         except Exception as exc:
             raise StorageError('backup or schema migration failed; source transaction rolled back') from exc
 
+    def _database_identity(self):
+        try:
+            file = self.path.stat()
+        except OSError as exc:
+            raise StorageError('SQLite target changed during read') from exc
+        if not stat.S_ISREG(file.st_mode):
+            raise StorageError('SQLite target changed during read')
+        return file.st_dev, file.st_ino
+
     @contextmanager
     def reuse_read_connections(self):
-        if not self.path.is_file():
-            raise StorageError('initialize an explicit new target before reading')
-        file = self.path.stat()
+        identity = self._database_identity()
         idle = []
-        token = self._read_connections.set(((file.st_dev, file.st_ino), idle))
+        token = self._read_connections.set((identity, idle))
         try:
             yield
         finally:
             self._read_connections.reset(token)
             for con in idle:
                 con.close()
+        if self._database_identity() != identity:
+            raise StorageError('SQLite target changed during read')
 
     @contextmanager
     def read_transaction(self):
-        if not self.path.is_file():
-            raise StorageError('initialize an explicit new target before reading')
         scope = self._read_connections.get()
         idle = None
         if scope is not None:
             identity, idle = scope
-            file = self.path.stat()
-            if identity != (file.st_dev, file.st_ino):
+            if self._database_identity() != identity:
                 raise StorageError('SQLite target changed during read')
+        elif not self.path.is_file():
+            raise StorageError('initialize an explicit new target before reading')
         con = idle.pop() if idle else sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=10, isolation_level=None)
         con.row_factory = sqlite3.Row
         try:

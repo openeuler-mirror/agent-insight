@@ -391,7 +391,9 @@ Core 详情打开时返回最多 50 个 Span 结构，向下滚动到已加载�
 
 ## Trace 列表连接与查询复用
 
-PostgreSQL Storage Core 默认使用进程级公共连接池。登录后的请求借用连接，事务结束后归还；退出浏览器不关闭公共连接，也不自动撤销供其他客户端使用的 API Key。读事务仍为 `REPEATABLE READ READ ONLY`，异常连接淘汰后按需补建。SQLite、openGauss 和 ClickHouse HTTP 传输保持原连接模式。
+PostgreSQL Storage Core 默认使用进程级公共连接池。登录后的请求借用连接，事务结束后归还；退出浏览器不关闭公共连接，也不自动撤销供其他客户端使用的 API Key。读事务仍为 `REPEATABLE READ READ ONLY`，异常连接淘汰后按需补建。openGauss 和 ClickHouse HTTP 传输保持原连接模式。
+
+Trace 列表的 `records` 和 `stats` 可在单次列表读取内复用 SQLite 连接。通过 `control.endpoint` 接入时，SQLite 服务也需升级才能复用。每个事务仍重新建立读快照，并用启动时加载的迁移清单核验数据库中的迁移历史。列表结果组装完成后会再次检查数据库文件身份，发现文件已更换就中止读取。对接旧版 SQLite 服务时，每个事务仍单独建连。从备份恢复前，应先停止服务并关闭 SQLite 连接。
 
 普通 Trace 列表在数据库分页后批量补充当前页信息；普通统计和框架、来源、Agent 选项在数据库聚合。评估结果覆盖、历史来源、高级筛选及无法等价表达的字段会明确退回兼容路径，可能仍需遍历记录。根 Span 属性只在摘要需要执行元数据时读取，不加载全部子 Span。详情首次及后续每批最多 50 个结构 Span。
 
