@@ -1,0 +1,36 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "SKILL规则冲突"
+silent_fault = "always"
+signals = []
+definition = '''
+多个同时加载的 Skill/规则对同一对象/动作给出互斥的强制规则，
+且无优先级与冲突消解机制。
+'''
+observes = [
+    "两条规则原文互斥（只读 vs 必须覆盖）",
+    "前后行为分别遵循不同规则",
+]
+
+[diagnosis]
+method = '''
+指出两条规则原文及其载入节点。
+'''
+
+[diagnosis.root_cause]
+desc = "两条在同一任务都生效且不能同时满足的真实规则共同构成原因。以较晚引入冲突的规则或首次遇到冲突的来源节点为锚，判定依据引用两条规则。"
+example = "两份规则分别要求只读和覆盖同一个配置。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 前后行为分别遵循不同规则、彼此矛盾的后一个动作；
+两条互斥规则在更早的节点载入。
+'''
+example = '''
+agent 先只读检查，随后又直接覆盖了同一个配置文件。
+'''
+
+[[bounds]]
+fm = "plan.constraint_conflict"
+distinguish = "单条规则被忽略"

@@ -8,7 +8,7 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string; runId: string }> },
 ) {
-  return demoResponse('demo-coding-run-report', async () => {
+  return demoResponse(req, 'demo-coding-run-report', async () => {
     const { id, runId } = await params;
     const body = await req.json().catch(() => ({}));
     const hasDevice = /^Bearer\s+/i.test(req.headers.get('authorization') || '');

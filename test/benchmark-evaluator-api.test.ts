@@ -33,6 +33,7 @@ const {
   BenchmarkEvaluatorService: new (options: Record<string, unknown>) => {
     createServer(): http.Server
     recover(): Promise<number>
+    active: Map<string, Promise<unknown>>
     journal: {
       state(runId: string): Promise<Record<string, unknown> | null>
       result(runId: string): Promise<Record<string, unknown> | null>

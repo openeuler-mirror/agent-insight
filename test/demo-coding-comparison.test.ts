@@ -80,22 +80,21 @@ test('未通过轮次计入无效消耗，通过轮次为 0', () => {
   assert.equal(v1.trace.rootCount, 1);
 });
 
-test('诊断建议优先风险类，忽略无建议条目', () => {
-  const report = JSON.stringify({
-    findings: [
-      { id: 'f1', impact: 'quality_degrading', summary: '普通问题', evidence: 'e', correctionGuidance: 'g1' },
-      { id: 'f2', impact: 'risk', summary: '风险', evidence: 'e', correctionGuidance: 'g2' },
-      { id: 'f3', impact: 'recovered_cost', summary: '消耗', evidence: 'e', correctionGuidance: 'g3' },
-      { id: 'f4', impact: 'risk', summary: '无建议', evidence: 'e', correctionGuidance: '   ' },
-    ],
+test('故障诊断建议仅采纳有根因证据的 Skill 修复，按严重程度排序', () => {
+  const finding = (name: string, level: string, mode = 'plan.test', dimension = 'skill', root = true) => ({
+    name, fm_type: mode, level, confidence: '高', silent: false, lifecycle: 'active' as const,
+    development: { manifestation: { step_index: 0, event_id: 'e0', note: '表现' },
+      root_cause: root ? { step_index: 0, event_id: 'e0', note: '根因' } : null },
+    evidence: [{ event_id: 'e0', quote: '原始证据' }],
+    fix: { actions: [{ dimension, action: '修改 Skill' }], verification: '复测' },
   });
-  const result = extractSuggestions(report);
-  assert.deepEqual(result.findings.map(item => item.id), ['f2', 'f3', 'f1']);
+  const artifacts = { trajectory: { goal: '任务', events: [{ step_index: 0, event_id: 'e0' }] }, output: [{ step_index: 0, fm_list: [
+    finding('低风险', '低'), finding('高风险', '高'), finding('工具故障', '高', 'tool.test'),
+    finding('无证据', '高', 'plan.missing', 'skill', false), finding('非 Skill 修复', '高', 'plan.other', 'runtime'),
+  ] }] };
+  assert.deepEqual(extractSuggestions(artifacts as any).findings.map(item => item.summary), ['高风险', '低风险']);
 });
-
-test('没有报告或没有建议时给出明确原因', () => {
+test('没有诊断报告或没有建议时给出明确原因', () => {
   assert.ok(extractSuggestions(null).reason);
-  const result = extractSuggestions(JSON.stringify({ findings: [] }));
-  assert.equal(result.findings.length, 0);
-  assert.ok(result.reason);
+  assert.ok(extractSuggestions({ output: [] }).reason);
 });

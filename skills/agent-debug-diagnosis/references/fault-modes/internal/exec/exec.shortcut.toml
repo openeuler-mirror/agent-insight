@@ -1,0 +1,44 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "捷径执行"
+silent_fault = "always"
+signals = []
+definition = '''
+按规划的计划执行，却有一至几步**没执行**——尤其依赖链中间的验证步骤被跳过，
+后续基于不完整的前置结果继续。
+'''
+observes = [
+    "计划/todo 条目在 [起点,候选] 内找不到对应实现动作",
+    "依赖链中间步骤缺失",
+]
+
+[diagnosis]
+method = '''
+以计划条目为锚检索实现动作 → 缺失即命中。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+根因锚定在跳过必要动作的决策步骤，说明写明被跳过的步骤原文。
+判定依据引用确立该步骤的计划和显示该步骤未完成的现实状态。
+'''
+example = '''
+计划写"运行测试后再提交"，agent 直接提交——缺失区间为 [计划确立步, 显现点]。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 基于不完整前置结果继续推进的那一步（被跳过的验证步骤之后的首个动作）。
+'''
+example = '''
+提交步之前找不到任何测试运行。
+'''
+
+[[bounds]]
+fm = "plan.req_omission"
+distinguish = "要求从未进计划"
+
+[[bounds]]
+fm = "exec.goal_drift"
+distinguish = "转向新目标"

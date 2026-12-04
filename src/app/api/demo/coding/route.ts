@@ -5,7 +5,7 @@ import { buildReadiness } from '@/lib/demo/coding/readiness';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  return demoResponse('demo-coding', async () => {
+  return demoResponse(req, 'demo-coding', async () => {
     const url = new URL(req.url);
     const user = await demoUser(req, url.searchParams.get('user'));
     const session = await getCurrentDemoSession(user);

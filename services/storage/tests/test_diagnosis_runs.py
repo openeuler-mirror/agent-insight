@@ -73,6 +73,47 @@ class DiagnosisRunTests(unittest.TestCase):
         self.assertEqual(value['snapshot']['case']['referenceOutput'],'答案');self.assertEqual(value['snapshot']['skills'][0]['files'],{'SKILL.md':'# Frozen'})
         self.assertEqual(value['snapshot']['interactions'][0]['opaque'],{'扩展':[1,2]});self.assertEqual(len(value['input_hash']),64)
         self.assertNotIn(self.token,json.dumps(value));self.assertNotIn(str(self.control.artifact_directory),json.dumps(value))
+    def test_agent_debug_publishes_fenced_report_for_original_case_retest(self):
+        from services.storage.diagnosis_runs import DiagnosisRuns, AGENT_DEBUG_GENERATOR
+        self.prepare()
+        source = self.source() | {'source_kind': 'experiment', 'generator': AGENT_DEBUG_GENERATOR, 'bundle_hash': 'a'*64}
+        preview = self.call('preview', **source)
+        changed = self.call('preview', **(source | {'bundle_hash': 'b'*64}))
+        self.assertNotEqual(preview['input_hash'], changed['input_hash'])
+        with self.assertRaises(Conflict):
+            self.call('submit', **(source | {'bundle_hash': 'b'*64}), request_key='agent-debug:case', expected_input_hash=preview['input_hash'])
+        run = self.call('submit', **source, request_key='agent-debug:case', expected_input_hash=preview['input_hash'])
+        receipt = self.call('lookup_submission', **source, request_key='agent-debug:case', expected_input_hash=preview['input_hash'])
+        self.assertEqual(receipt['result']['id'], run['id'])
+        untrusted = DiagnosisRuns(self.control, self.exp, self.evidence)
+        with self.assertRaises(Forbidden):
+            untrusted.dispatch('claim', self.token, 'w', {'diagnosis_id': run['id'], 'worker_id': 'untrusted'})
+        claim = self.call('claim', diagnosis_id=run['id'], worker_id='agent-debug')
+        handle = self.handle(claim)
+        self.assertIsNone(self.call('claim', diagnosis_id=run['id'], worker_id='another-worker'))
+        work = self.call('load_work', **handle)
+        self.assertEqual(work['runplan']['config']['bundle_hash'], source['bundle_hash'])
+        with self.assertRaises(ValueError):
+            self.call('complete', **handle, report={'findings': []}, operation_key='wrong-schema')
+        report = {'schema': 'agent-debug', 'artifacts': {'output': []}}
+        published = self.call('complete', **handle, report=report, operation_key='publish-report')
+        self.assertEqual(published['report'], report)
+        self.assertEqual(self.call('read', diagnosis_id=run['id'])['report'], report)
+        self.assertEqual(self.call('complete', **handle, report=report, operation_key='publish-report')['status'], 'done')
+        verified = self.call('verify_source', diagnosis_id=run['id'])
+        self.assertEqual(verified['input_hash'], preview['input_hash'])
+        self.assertEqual(verified['snapshot']['case']['id'], 'case')
+        self.assertTrue(verified['source_model_selection_consistent'])
+        metadata = self.call('list')[0]
+        self.assertEqual(metadata['execution_id'], 'root')
+        self.assertNotIn('title', metadata)
+        for key in ('snapshot', 'report', 'progress'):
+            self.assertIsNone(metadata[key])
+        trace_id = self.metadata.resolve(self.token, 'w', 'root', 'execution')['trace_id']
+        self.metadata.patch(self.token, 'w', trace_id, {'label': 'changed'})
+        with self.assertRaises(Conflict):
+            self.call('verify_source', diagnosis_id=run['id'])
+
     def test_submit_replay_precedes_source_preparation_and_different_input_conflicts(self):
         self.prepare();run=self.submit()
         self.metadata.patch(self.token,'w',self.metadata.resolve(self.token,'w','root','execution')['trace_id'],{'label':'changed'})

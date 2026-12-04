@@ -138,5 +138,5 @@ test('旧会话里的「查看执行」进度被迁移到第 1 轮或诊断', ()
   });
   const state = parseState(stored);
   assert.equal(state.currentStep, 'diagnose');
-  assert.equal(state.steps.inspect, undefined);
+  assert.equal(Object.hasOwn(state.steps, 'inspect'), false);
 });

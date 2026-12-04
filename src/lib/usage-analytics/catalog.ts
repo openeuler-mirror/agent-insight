@@ -55,7 +55,6 @@ export const USAGE_FEATURES: UsageFeatureDefinition[] = [
             s('trace.tag.bind', '绑定标签到 Trace', 'POST/PUT /api/observe/executions/[id]/tags 成功'),
             s('trace.tag.unbind', '解绑 Trace 标签', 'DELETE /api/observe/executions/[id]/tags 成功'),
             s('trace.draft.save', '存为数据集草稿', 'POST /api/agent-datasets/trace-drafts 成功'),
-            s('trace.agent.debug', '发起 Agent 调试分析', 'POST /api/observe/executions/[id]/agent-debug 成功创建任务'),
         ],
     },
     {
@@ -68,12 +67,11 @@ export const USAGE_FEATURES: UsageFeatureDefinition[] = [
     },
     {
         key: 'fault',
-        labelKey: 'nav.fault',
-        label: '诊断分析',
+        labelKey: 'nav.agentDebug',
+        label: '故障诊断',
         uses: [
             c('fault.history.view', '查看已诊断历史', '用户主动选择历史记录且详情成功加载；列表轮询不计'),
-            s('fault.diagnosis.run', '启动诊断', '/api/fault/diagnosis/stream 成功创建诊断任务'),
-            s('fault.message.send', '继续诊断对话', '用户消息被服务端接受；流式 token 不重复计'),
+            s('fault.diagnosis.run', '启动诊断', '故障诊断服务成功创建诊断任务'),
         ],
     },
     {

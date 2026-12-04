@@ -62,6 +62,7 @@ function fixture(options: { score?: number; mutateSource?: boolean; mutateDatase
     },
   };
   const dependencies: Record<string, unknown> = {
+    '@/lib/diagnosis/core-run': { AGENT_DEBUG_GENERATOR: 'agent-debug-diagnosis:report' },
     'node:crypto': crypto,
     '@/lib/storage/server-config': {},
     '@/lib/storage/prisma': { prismaRaw: db },
@@ -83,7 +84,7 @@ function fixture(options: { score?: number; mutateSource?: boolean; mutateDatase
     './diagnosis-consumer': {
       readCoreDiagnosis: async (id: string) => {
         assert.equal(id, 'run');
-        return { id, status: 'done', experiment_id: 'source', case_id: 'case', source_model_selection_consistent: true, input_hash: 'diagnosis-input', snapshot: frozen };
+        return { id, status: 'done', generator: 'agent-debug-diagnosis:report', report: { schema: 'agent-debug', artifacts: {} }, experiment_id: 'source', case_id: 'case', source_model_selection_consistent: true, input_hash: 'diagnosis-input', snapshot: frozen };
       },
       verifyCoreDiagnosisSource: async () => ({ historical_origin: false }),
     },

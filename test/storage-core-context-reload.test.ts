@@ -22,7 +22,6 @@ function modules(file:string){
 for(const [file,run,get] of [
  ['src/lib/storage-core/datasets.ts','withCoreDatasets','getCoreDatasetContext'],
  ['src/lib/storage-core/evaluators.ts','withCoreEvaluators','getCoreEvaluatorContext'],
- ['src/lib/storage-core/reports.ts','withCoreReports','getCoreReportContext'],
 ])test('independent module instances share only the active request scope: '+file,async()=>{
  const [first,second]=modules(file);assert.equal(second[get](),undefined);
  await first[run](new Request('http://localhost/internal'),async()=>{
