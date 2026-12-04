@@ -24,6 +24,8 @@ Collector 记录保留原始来源标记。默认时间排序的列表、统计�
 
 列表页承担“发现样本”和“缩小范围”两类工作，适合先从大量执行记录中筛出值得进入详情的 Trace。
 
+JiuwenSwarm 的主 Trace 使用默认名称 `main_agent` 时，列表的 **Agent** 列显示 `jiuwenswarm`。自定义 Agent 名称按采集值显示。
+
 首次打开或更换筛选条件时，列表会自动重试短暂的网络或服务故障。重试耗尽后可点击 **重试**。同一页后台刷新遇到短暂故障时会保留上次成功加载的记录，持续延迟时显示上次更新时间。登录过期或权限不足时会清空记录并提示原因。
 
 使用管理员账号查看时，Trace 列表默认展示所有用户的数据，包括未归属用户的记录；列表默认显示 **用户** 列，可在“列设置”中隐藏或调整列宽。筛选区的 **用户** 默认选择“全部用户”，下拉列出已有 Trace 的账号；选定账号后，列表和顶部统计一起按该账号收敛，可与时间、框架等条件组合。该选择会保存在链接和当前标签页的筛选记忆中，“重置筛选”恢复全部用户。用户筛选不改变管理员的全局查看权限，也不改变仪表盘的全量统计范围。普通用户只展示本人 Trace，列表不显示用户列。筛选、顶部统计、详情和导出沿用同一可见范围，Trace 的原所属用户不变。
@@ -252,6 +254,8 @@ JiuwenSwarm 复用平台统一的子 Agent Trace 机制。同一条 OTLP Trace �
 Langfuse / LangGraph Trace 继续使用原有的 Agent Trace 界面，并把根请求中的用户问题和完整 observation 投影为其中的 USER、AGENT、CHAIN、LLM 和 TOOL 行。CHAIN 保留业务步骤的父子关系和展开层级，不再混入 TASK；点击后可在右侧查看输入和输出。`langfuse-langgraph` Trace 详情中所有识别为 JSON 的内容默认展开全部对象和数组层级，仍可手动收起；其他框架沿用默认折叠深度。点击 LLM 节点时，Input 直接使用该 generation 上报的 request messages：`system`、`user`、`assistant` 和真实工具结果会按原始角色与顺序分开显示，旧轮次放入 History，本轮新增用户消息或工具结果放入 Current input；被上报为 `role=tool` 的可用工具 schema 不会冒充工具结果，LLM Output 中的真实工具调用则会以 Assistant 工具调用及参数展示。相邻 CHAIN 节点的 input/output 不会被当成模型对话历史。子 Agent 行和右侧“子 Agent”卡片上的 **Trace** 按钮可直接进入该子 Agent 的独立执行详情；目标执行不存在时，页面会提示未找到，而不会继续停留在父 Trace 造成无响应的错觉。平台保留该 trace 中每个 span 的名称、类型、原始父节点、状态、耗时和 token；`summarizer`、业务检索等有正文的节点即使耗时为 0 也会显示。`LangGraph`、`model`、`tools` 等有子节点的重复包装层默认折叠，其可见子节点会提升到最近的业务父节点；没有子节点但包含独立 input/output 的包装节点仍会显示。该展示规则只作用于 Langfuse 数据，不改变其他框架的 Trace。
 
 AcTrail Trace 的 LLM Input 同样直接使用每次模型请求上报的完整消息，而不是从相邻事件猜测。内容块会先整理成可读文本，系统提示和旧轮次放入 History；本轮工具交互按调用标识显示为一组 Assistant 工具调用与 User 工具结果，不会因为旧消息的正文发生轻微变化而把多轮历史混入 Current input。单条消息及历史条数仍有上限保护。AcTrail 没有单独上报某个工具结果时，平台会从后续模型请求中按相同工具调用标识回填结果，并将其后连续的文本块一起作为输出。失败的模型调用会显示 AcTrail 实际上报的 HTTP 状态码和原因，例如 `LLM 调用失败：HTTP 404 Not Found`。Agent 名称优先使用 AcTrail 明确上报的名称；如果只上报了 `agent identity process-*` 这类进程占位名，平台会在请求信息足够明确时识别实际 Agent，例如 `claude-cli` 显示为 `Claude Code`。
+
+在 xiaoO Benchmark 的 Case 中打开 Trace，选择第一个 LLM 节点，可在 **Input → Current input** 查看已采集的题目正文。
 
 Langfuse 按已结束 span 增量上报时，子 Agent 可能早于应用根 span 到达。平台会等待可确认的顶层 span 后再生成主 Trace，避免把 `intent-agent` 等子 Agent 临时显示为主 Agent。
 

@@ -322,6 +322,8 @@ class DatasetStore:
 
     def _save_tx(self,con,token,ws,prepared,*,operation_key,expected_revision=None,operation_kind='save',operation_result=None,operation_request=None,allow_generated=False,allow_readonly=False):
         value=prepared['record']; identity=value['id']; request=prepared['request'] if operation_request is None else operation_request
+        if re.fullmatch(r'public_bp_[0-9a-f]{64}',identity):
+            raise Forbidden('Platform preset identity is reserved')
         self._lock_operation(con,token,ws,identity,operation_kind,operation_key)
         digest=self._operation(operation_kind,operation_key,request); old_receipt=self._receipt_tx(con,token,ws,operation_kind,operation_key,digest)
         if old_receipt:
@@ -347,13 +349,18 @@ class DatasetStore:
                 if head is None or expected!=head['revision']: raise Conflict('Dataset changed concurrently')
         readonly=value['datasetKind']=='benchmark' or value['name']=='可靠性故障注入评测集（内置）' or (value['datasetKind']=='reliability' and any('内置' in tag for tag in value['tags']))
         if readonly and not allow_readonly and value['datasetKind']=='benchmark': raise Forbidden('Benchmark requires its provisioning protocol')
+        return self._persist_record_tx(con,ws,prepared,scope.principal_id,head,readonly,allow_generated,operation_result,
+                                       receipt=(scope,operation_kind,operation_key,digest))
+
+    def _persist_record_tx(self,con,ws,prepared,owner,head,readonly,allow_generated=False,operation_result=None,receipt=None):
+        value=prepared['record'];identity=value['id']
         now=max(self.control.clock(),head['updated_at_ms'] if head else 0); number=revision(head['revision']+1) if head else 1
         asset=head['asset_id'] if head else str(uuid.uuid5(uuid.NAMESPACE_URL,canonical_json(['dataset',ws,identity])))
         draft=head['draft_id'] if head else str(uuid.uuid5(uuid.NAMESPACE_URL,canonical_json(['dataset-draft',ws,identity])))
         release=str(uuid.uuid5(uuid.NAMESPACE_URL,canonical_json(['dataset-release',ws,asset,number,prepared['root']['hash']])))
         if head is None:
             con.execute('INSERT INTO asset_identities(workspace_id,asset_id,kind,name,created_at_ms,updated_at_ms) VALUES(?,?,\'dataset\',?,?,?)',(ws,asset,'dataset:'+asset,now,now))
-            self.iam._record_resource(con,ws,'asset',asset,scope.principal_id,'private',invalidate_policy=False)
+            self.iam._record_resource(con,ws,'asset',asset,owner,'private',invalidate_policy=False)
         generation_source=value.get('generationSource') if allow_generated else head['generation_source'] if head else None
         generation_status=value.get('generationStatus') if allow_generated else head['generation_status'] if head else None
         small={'format':'dataset-manifest-ref/v1','hash':prepared['root']['hash'],'ref':prepared['root']['ref'],'case_count':len(value['cases'])}
@@ -363,7 +370,7 @@ class DatasetStore:
             changed=con.execute('UPDATE asset_drafts SET manifest_json=?,edit_revision=?,updated_at_ms=? WHERE workspace_id=? AND draft_id=? AND edit_revision=?',(canonical_json(small),number,now,ws,draft,prior_draft))
             if changed.rowcount!=1: raise Conflict('Dataset draft changed concurrently')
         else: con.execute('INSERT INTO asset_drafts(workspace_id,draft_id,asset_id,branch_name,manifest_json,edit_revision,created_at_ms,updated_at_ms) VALUES(?,?,?,\'main\',?,1,?,?)',(ws,draft,asset,canonical_json(small),now,now))
-        con.execute('INSERT INTO asset_releases(workspace_id,release_id,asset_id,version_label,content_hash,manifest_ref,schema_version,publisher_id,created_at_ms) VALUES(?,?,?,?,?,?,1,?,?)',(ws,release,asset,str(number),prepared['root']['hash'],prepared['root']['ref'],scope.principal_id,now))
+        con.execute('INSERT INTO asset_releases(workspace_id,release_id,asset_id,version_label,content_hash,manifest_ref,schema_version,publisher_id,created_at_ms) VALUES(?,?,?,?,?,?,1,?,?)',(ws,release,asset,str(number),prepared['root']['hash'],prepared['root']['ref'],owner,now))
         con.execute('INSERT INTO asset_release_seals(workspace_id,release_id,asset_id,dependency_count,created_at_ms) VALUES(?,?,?,0,?)',(ws,release,asset,now))
         if head:
             alias=con.execute("SELECT etag FROM asset_aliases WHERE workspace_id=? AND asset_id=? AND alias='latest'",(ws,asset)).fetchone()
@@ -371,12 +378,14 @@ class DatasetStore:
             con.execute('UPDATE dataset_compat_heads SET release_id=?,manifest_hash=?,manifest_ref=?,revision=?,read_only=?,generation_source=?,generation_status=?,updated_at_ms=? WHERE workspace_id=? AND dataset_id=?',(release,prepared['root']['hash'],prepared['root']['ref'],number,int(readonly),generation_source,generation_status,now,ws,identity))
         else:
             con.execute("INSERT INTO asset_aliases(workspace_id,asset_id,alias,release_id,etag,created_at_ms,updated_at_ms) VALUES(?,?,'latest',?,1,?,?)",(ws,asset,release,now,now))
-            con.execute('INSERT INTO dataset_compat_heads(workspace_id,dataset_id,asset_id,draft_id,release_id,manifest_hash,manifest_ref,read_only,generation_source,generation_status,created_by,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(ws,identity,asset,draft,release,prepared['root']['hash'],prepared['root']['ref'],int(readonly),generation_source,generation_status,scope.principal_id,now,now))
+            con.execute('INSERT INTO dataset_compat_heads(workspace_id,dataset_id,asset_id,draft_id,release_id,manifest_hash,manifest_ref,read_only,generation_source,generation_status,created_by,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(ws,identity,asset,draft,release,prepared['root']['hash'],prepared['root']['ref'],int(readonly),generation_source,generation_status,owner,now,now))
         self._artifacts_tx(con,ws,prepared['artifacts'])
         head=dict(con.execute('SELECT * FROM dataset_compat_heads WHERE workspace_id=? AND dataset_id=?',(ws,identity)).fetchone()); meta=self._meta(head,self._owner(con,ws,asset))
         if operation_result is not None: meta['operation_result']=copy.deepcopy(operation_result)
         _bounded(meta,MAX_METADATA_BYTES)
-        self._write_receipt(con,scope,ws,operation_kind,operation_key,digest,head,prepared['root'],meta)
+        if receipt:
+            scope,kind,key,digest=receipt
+            self._write_receipt(con,scope,ws,kind,key,digest,head,prepared['root'],meta)
         self._queue_projection_tx(con,ws,asset,release,prepared['root']['hash'],prepared['root']['ref'],head['lifecycle_revision'],now)
         # Prepared bodies are already in memory; no payload reads are needed by a caller's job transaction.
         dto=copy.deepcopy(value); dto.update(user=meta['owner'],createdAt=_iso(head['created_at_ms']),updatedAt=_iso(now))

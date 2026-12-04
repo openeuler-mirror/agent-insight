@@ -14,23 +14,25 @@
  * limitations under the License.
  */
 
+import type { BenchmarkManifest } from '../../../packages/benchmark-protocol/src/contracts'
+import { resolveAgentOptions } from '../../../packages/agent-runtime/index.cjs'
 import type { ReliabilityClient } from '@prisma/client'
 
-import type { BenchmarkManifest } from '../../../packages/benchmark-protocol/src/contracts'
+import { listReportedAgentPlatforms } from '@/lib/engine/experiment/execution-targets'
 import { DEFAULT_BINDINGS, type ExecutionProfile } from '../../../packages/benchmark-protocol/execution.cjs'
-import { resolveAgentOptions, type RuntimeDefinition } from '../../../packages/agent-runtime/index.cjs'
+import type { RuntimeDefinition } from '../../../packages/agent-runtime/index.cjs'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import {
   deriveServiceHealth,
   deriveStatus,
   parseCapabilities,
+  type ClientPlatformCapability,
   type ClientStatus,
   type ServiceHealth,
 } from '@/lib/reliability/client-registry'
 import { prisma } from '@/lib/storage/prisma'
 
 export type BenchmarkExecutionTarget = {
-  executionProfile?: ExecutionProfile
   clientId: string
   name: string
   hostname: string | null
@@ -39,6 +41,8 @@ export type BenchmarkExecutionTarget = {
   platform: string
   agents: string[]
   models: string[]
+  executionProfile?: ExecutionProfile
+  agentCatalog?: ClientPlatformCapability['agentCatalog']
   parameterDefinitions: RuntimeDefinition[]
   status: ClientStatus
   serviceHealth: ServiceHealth
@@ -47,6 +51,83 @@ export type BenchmarkExecutionTarget = {
   unavailableReasons: string[]
   missingCapabilities: string[]
   lastSeenAt: Date
+}
+
+function inspectPlatforms(client: ReliabilityClient, legacy = false): BenchmarkExecutionTarget[] {
+  const capabilities = parseCapabilities(client.capabilitiesJson)
+  const status = deriveStatus(client)
+  const serviceHealth = deriveServiceHealth(client)
+  const platforms = legacy
+    ? capabilities.platforms.filter(platform => platform.id === 'harbor')
+    : listReportedAgentPlatforms(capabilities)
+  const unavailableReasons = [
+    ...(status !== 'online' ? [`客户端状态不可用：${status}`] : []),
+    ...(serviceHealth !== 'healthy' ? ['客户端服务未就绪'] : []),
+  ]
+  return platforms.map(platform => ({
+    clientId: client.clientId,
+    name: client.name,
+    hostname: client.hostname,
+    os: client.os,
+    arch: client.arch,
+    platform: platform.id,
+    agents: (platform.agents || []).filter(agent => !platform.agentCatalog
+      || platform.agentCatalog.some(entry => entry.id === agent && entry.ready)),
+    models: [...new Set(platform.models || [])],
+    agentCatalog: platform.agentCatalog,
+    parameterDefinitions: platform.parameterDefinitions || [],
+    status,
+    serviceHealth,
+    ready: unavailableReasons.length === 0,
+    canPrepare: capabilities.actions?.includes('PREPARE_EXECUTION_ENVIRONMENT') === true,
+    unavailableReasons,
+    missingCapabilities: [],
+    lastSeenAt: client.lastSeenAt,
+  }))
+}
+
+export function inspectBenchmarkExecutionTargets(client: ReliabilityClient, manifest?: BenchmarkManifest): BenchmarkExecutionTarget[] {
+  return manifest && manifest.adapterKey !== 'harbor' ? inspectLegacyBenchmarkTargets(client, manifest) : inspectPlatforms(client)
+}
+
+export async function listBenchmarkExecutionTargets(
+  user: string,
+  manifest?: BenchmarkManifest,
+): Promise<BenchmarkExecutionTarget[]> {
+  const clients = await prisma.reliabilityClient.findMany({
+    where: { user, unboundAt: null },
+    orderBy: { lastSeenAt: 'desc' },
+    take: 100,
+  }) as ReliabilityClient[]
+  return clients.flatMap(client => inspectBenchmarkExecutionTargets(client, manifest))
+}
+
+export function assertBenchmarkExecutionTarget(
+  client: ReliabilityClient,
+  targetOrManifest: { platform: string; agent: string } | BenchmarkManifest,
+  request?: { platform: string; agent: string; agentOptions?: unknown },
+): BenchmarkExecutionTarget {
+  const manifest = 'adapterKey' in targetOrManifest ? targetOrManifest : undefined
+  if (manifest && manifest.adapterKey !== 'harbor') return assertLegacyBenchmarkTarget(client, manifest, request!)
+  const input = request ?? targetOrManifest as { platform: string; agent: string }
+  const target = inspectPlatforms(client, input.platform === 'harbor').find(item => (
+    item.platform === input.platform && item.agents.includes(input.agent)
+  ))
+  if (!target) {
+    throw new BenchmarkProtocolError(
+      'EXECUTION_TARGET_UNAVAILABLE',
+      '所选客户端未上报该 Agent，请刷新后重新选择',
+      409,
+    )
+  }
+  if (!target.ready) {
+    throw new BenchmarkProtocolError(
+      'EXECUTOR_NOT_READY',
+      target.unavailableReasons.join('；') || '执行客户端当前不可用',
+      409,
+    )
+  }
+  return target
 }
 
 function componentReady(value: unknown): boolean {
@@ -59,7 +140,7 @@ export function benchmarkAgentRuntimeCapability(platform: string): string {
   return `agent-runtime/${platform}/v1`
 }
 
-export function inspectBenchmarkExecutionTargets(
+function inspectLegacyBenchmarkTargets(
   client: ReliabilityClient,
   manifest: BenchmarkManifest,
 ): BenchmarkExecutionTarget[] {
@@ -129,24 +210,12 @@ export function inspectBenchmarkExecutionTargets(
   })
 }
 
-export async function listBenchmarkExecutionTargets(
-  user: string,
-  manifest: BenchmarkManifest,
-): Promise<BenchmarkExecutionTarget[]> {
-  const clients = await prisma.reliabilityClient.findMany({
-    where: { user, unboundAt: null },
-    orderBy: { lastSeenAt: 'desc' },
-    take: 100,
-  }) as ReliabilityClient[]
-  return clients.flatMap(client => inspectBenchmarkExecutionTargets(client, manifest))
-}
-
-export function assertBenchmarkExecutionTarget(
+function assertLegacyBenchmarkTarget(
   client: ReliabilityClient,
   manifest: BenchmarkManifest,
   input: { platform: string; agent: string; agentOptions?: unknown },
 ): BenchmarkExecutionTarget {
-  const target = inspectBenchmarkExecutionTargets(client, manifest).find(item => (
+  const target = inspectLegacyBenchmarkTargets(client, manifest).find(item => (
     item.platform === input.platform && item.agents.includes(input.agent)
   ))
   if (!target) {

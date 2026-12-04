@@ -53,6 +53,37 @@ function functionValue<T>(name: string, scope: Record<string, unknown>): T {
     const node = findNode(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
     return evaluate<T>(node.getText(ast), { getAgentActiveDurationMs, ...scope });
 }
+
+test('the first xiaoO Benchmark LLM turn displays the saved user prompt', () => {
+    const prompt = 'Require a non-empty name for Blueprints\n\nRaise a ValueError for an empty name.';
+    const requestMessages = [{ role: 'user', content: prompt }];
+    const first = { kind: 'llm', interactionIndex: 0, interaction: { requestMessages } };
+    const second = { kind: 'llm', interactionIndex: 1, interaction: { requestMessages } };
+    const promptMessagesFromRequest = functionValue('promptMessagesFromRequest', {
+        normalizePromptRole: functionValue('normalizePromptRole', {}),
+        requestMessageContent: functionValue('requestMessageContent', {}),
+        requestMessageToolCalls: functionValue('requestMessageToolCalls', {}),
+    });
+    const buildLlmPromptSnapshot = functionValue('buildLlmPromptSnapshot', {
+        promptMessagesFromRequest,
+        buildInputMessagesForLlmIndex: () => ({ inputMessages: [] }),
+    });
+    function snapshot(framework: string, agentName: string, event = first) {
+        return variable<{ inputMessages: typeof requestMessages; repeatedPrefixCount: number }>('snapshot', {
+            event, node: { agentName, events: [first, second] }, interactions: [], framework,
+            useMemo: (read: () => unknown) => read(),
+            buildLlmPromptSnapshot,
+            reportedRequestMessagesSourceForFramework: functionValue('reportedRequestMessagesSourceForFramework', {}),
+        });
+    }
+    const benchmark = snapshot('harbor', 'xiaoo');
+    assert.deepEqual(benchmark.inputMessages.map(({ role, content }) => ({ role, content })), requestMessages);
+    assert.equal(benchmark.repeatedPrefixCount, 0);
+    assert.deepEqual(snapshot('xiaoo', 'xiaoo').inputMessages, []);
+    assert.deepEqual(snapshot('harbor', 'opencode').inputMessages, []);
+    assert.deepEqual(snapshot('harbor', 'xiaoo', second).inputMessages, []);
+});
+
 function expansion(initial: string[]) {
     let keys = new Set(initial);
     const scope = {

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from services.storage.tests import test_datasets as fixture
 from services.storage.iam import Forbidden,Unauthorized
@@ -50,6 +51,24 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(self.save_dataset(),value)
         with self.control.read_transaction() as con:self.assertEqual(con.execute('SELECT COUNT(*) FROM benchmark_dataset_heads').fetchone()[0],1)
 
+    def test_preset_reuses_previous_shared_import_and_keeps_case_ids(self):
+        import hashlib
+        from services.storage.benchmark_presets import catalog_request, ensure_workspace_presets
+        body=self.dataset()
+        body.update(adapter_key='harbor',source={'datasetVersion':'b'*64},content_hash='sha256:'+'a'*64)
+        old=self.service().dispatch('dataset_import',self.admin,'w',
+                                    {**body,'share_workspace':True,'operation_key':'old'})
+        identity='bp_'+hashlib.sha256(body['public_dataset']['name'].encode()).hexdigest()
+        body['dataset_id']=identity
+        body['public_dataset']['id']='public_'+identity
+        body['cases'][0]['id']=body['public_dataset']['cases'][0]['id']='new-case-id'
+        catalog_request(self.control,{'action':'register','preset':body})
+        ensure_workspace_presets(self.control,self.viewer,'w')
+        rows=self.service().dispatch('dataset_list',self.viewer,'w')
+        self.assertEqual([row['id'] for row in rows],[old['id']])
+        loaded=self.service().dispatch('dataset_load',self.viewer,'w',{'dataset_id':old['id']})
+        self.assertEqual(loaded['cases'][0]['id'],'dc')
+
     def test_create_atomically_binds_frozen_public_and_private_releases_and_preserves_old_tables(self):
         result=self.create();self.assertEqual(result['id'],'bexp');self.assertEqual(result['caseCount'],1)
         from services.storage.experiments import ExperimentStore
@@ -58,6 +77,17 @@ class BenchmarkCoreTests(unittest.TestCase):
         with self.control.read_transaction() as con:
             binding=con.execute('SELECT * FROM benchmark_experiment_bindings').fetchone();self.assertNotEqual(binding['public_release_id'],binding['private_release_id'])
             self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],1)
+
+    def test_same_config_create_rejects_a_changed_dataset_in_the_creation_transaction(self):
+        self.save_dataset()
+        with self.assertRaisesRegex(Conflict, 'Dataset version changed'):
+            self.invoke(
+                'create', dataset_id='bench', expected_dataset_content_hash='sha256:'+'0'*64,
+                experiment={'id':'bexp','name':'Same config'}, adapter={'key':'fixture'},
+                operation_key='same-config',
+            )
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM experiment_heads').fetchone()[0],0)
 
     def start(self):
         self.create();return self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',executor_callback_origin='http://localhost:3000',operation_key='start',**({'frozen_evaluators':{key:{'id':key,'origin':'custom'} for key in self.supplemental_evaluators}} if getattr(self,'supplemental_evaluators',[]) else {}))
@@ -92,6 +122,234 @@ class BenchmarkCoreTests(unittest.TestCase):
         with self.assertRaises(Forbidden):service.callback('progress',token,{'job_id':'another','progress':progress},verified_device_client_id='client')
         self.iam.revoke_credential(self.token)
         with self.assertRaises(Unauthorized):service.callback('progress',token,{'job_id':claim['job_id'],'progress':progress},verified_device_client_id='client')
+
+    def snapshot_job(self,supplemental=False):
+        evaluators=['benchmark:harbor']+(['judge'] if supplemental else [])
+
+        dataset = self.dataset()
+        version = 'b'*64
+        hub = 'demo/set'
+        dataset.update(adapter_key='harbor', source={'hub':hub,'datasetVersion':version})
+        for index in range(3):
+            key = ('dc','dc-fast','dc-unselected')[index]
+            task = 'demo/task-'+str(index)
+            projection = dataset['public_dataset']['cases'][0]|{'id':key}
+            case = dataset['cases'][0]|{'id':key,'ordinal':index,'externalCaseId':task,
+                                     'publicPayload':{'taskId':task,'datasetVersion':version}}
+            if index:
+                dataset['public_dataset']['cases'].append(projection)
+                dataset['cases'].append(case)
+            else:
+                dataset['cases'][0] = case
+        self.invoke('dataset_import',**dataset,operation_key='hub-import')
+        self.invoke('create',dataset_id='bench',experiment={'id':'bexp','name':'Hub','scope':'benchmark',
+                    'evaluatorIdsJson':json.dumps(evaluators),'cases':[]},selection={'mode':'explicit','caseIds':['dc','dc-fast']},
+                    run_config={'platform':'harbor','agent':'opencode','clientId':'client','legacyOwner':'alice',
+                                'model':'demo/model','timeoutSeconds':30,'harborSnapshotJob':True,'harborSnapshotTrace':True,'executionConcurrency':2},
+                    adapter={'key':'harbor','evaluatorId':'benchmark:harbor','requiredArtifacts':[],
+                             'evaluation':{'evaluatorKey':'harbor','defaultTimeoutSeconds':30}},operation_key='hub-create')
+        started=self.invoke('start',experiment_id='bexp',public_callback_origin='http://localhost:3000',
+                            executor_callback_origin='http://localhost:3000',operation_key='hub-start',
+                            frozen_evaluators={'judge':{'id':'judge','origin':'custom'}} if supplemental else {})
+        claim=self.invoke('claim',job_id=started['runId'],worker_id='controller')
+        leader=claim['job_id']
+        work=self.invoke('load_work',**claim)
+        members=[{'runId':row['runId'],'taskId':'demo/task-'+str(index),'datasetVersion':version,'publicHash':'c'*64}
+                 for index,row in enumerate(work['harbor_group'])]
+        self.assertEqual(len(members),2)
+        request={'runId':leader,'requestDigest':'sha256:'+'d'*64,'clientId':'client','timeoutSeconds':30,
+                 'callbackBaseUrl':'http://localhost:3000/api/benchmark/v1/runs/'+leader,
+                 'task':{'workspace':{'harborJob':{'source':'snapshot','hub':hub,'cases':members,'executionConcurrency':2}},
+                         'agentConfig':{'agent':'opencode','model':'demo/model'}}}
+        self.invoke('checkpoint',**claim,request=request,operation_key='hub-dispatch')
+        capability=self.invoke('load_dispatch',**claim)['request']['callbackHeaders']['x-agent-insight-callback-token']
+        service=self.service()
+
+        def callback(action, **body):
+            return service.callback(action,capability,body,verified_device_client_id='client')
+
+        return leader,members,callback
+
+    def score_snapshot_case(self, leader, early, callback, facts=None):
+        import base64
+        import hashlib
+
+        service=self.service()
+        raw=b'{"result":"trial"}'
+        digest='sha256:'+hashlib.sha256(raw).hexdigest()
+        upload={'job_id':early,'harbor_job_id':leader,'name':'harbor-trial.json','media_type':'application/json',
+                'bytes_base64':base64.b64encode(raw).decode(),'expected_sha256':digest}
+        artifact=callback('artifact_put',**upload)
+        with self.assertRaises(Forbidden):
+            callback('artifact_put',**(upload|{'job_id':'foreign-case'}))
+        completion={'kind':'execution','status':'succeeded','artifacts':[
+            {'artifactId':artifact['artifactId'],'name':upload['name'],'sha256':digest}],
+                    'runFacts':facts or {},'cleanup':{'status':'succeeded'}}
+        data={'job_id':early,'harbor_job_id':leader,'completion':completion}
+        self.assertEqual(callback('execution_complete',**data)['status'],'submitted')
+        self.assertEqual(callback('execution_complete',**data)['status'],'submitted')
+        early_work=callback('load_next_work',job_id=early,harbor_job_id=leader)
+        evaluation_id='heval_'+early.removeprefix('erun_')
+        evaluation_request={'runId':evaluation_id,'requestDigest':'sha256:'+'e'*64,
+                            'platformBaseUrl':'http://localhost:3000','timeoutSeconds':30,
+                            'callbackBaseUrl':'http://localhost:3000/api/benchmark/v1/evaluations/'+evaluation_id,
+                            'evaluationJob':{'protocolVersion':'benchmark-evaluation/v1','evaluationId':evaluation_id,
+                                             'executionRunId':early,
+                                             'context':{'experimentId':'bexp','caseId':early_work['handle']['case_id'],
+                                                        'datasetContentHash':early_work['binding']['dataset_content_hash']},
+                                             'benchmark':{'key':'harbor'},'evaluator':{'key':'harbor'},
+                                             'limits':{'timeoutSeconds':30},
+                                             'artifacts':[{'artifactId':artifact['artifactId'],'name':upload['name'],
+                                                           'mediaType':'application/json','sizeBytes':len(raw),'sha256':digest}]}}
+        callback('evaluation_prepare',job_id=early,harbor_job_id=leader,request=evaluation_request)
+        evaluator=callback('load_child_dispatch',job_id=early,harbor_job_id=leader,child_job_id=evaluation_id)
+        evaluator_token=evaluator['request']['callbackHeaders']['x-agent-insight-callback-token']
+        scored=service.callback('evaluation_complete',evaluator_token,{'job_id':evaluation_id,
+                                'completion':{'status':'completed','rawResult':{'reward':0.75},
+                                              'evidenceArtifactIds':[],'runtimeFacts':{},'cleanup':{'status':'succeeded'}}})
+        service.callback('normalize_commit',evaluator_token,{'job_id':evaluation_id,
+                         'raw_completion_hash':scored['completion_hash'],
+                         'normalized':{'status':'done','score':75,'summary':'','points':[],'evidence':{},
+                                       'nativeMetrics':{'reward':0.75}}})
+        return early_work,evaluation_id,data
+
+    def test_harbor_job_accepts_each_case_before_job_cleanup(self):
+        leader,members,callback=self.snapshot_job()
+        hub='demo/set'
+        service=self.service()
+
+        self.assertEqual(callback('harbor_job_tasks',job_id=leader,harbor_job_id=leader),
+                         [member|{'agent':'opencode','model':'demo/model','hub':hub} for member in members])
+        with self.assertRaises(Forbidden):
+            callback('harbor_job_tasks',job_id=members[1]['runId'],harbor_job_id=leader)
+        with self.assertRaises(Forbidden):
+            callback('harbor_job_tasks',job_id=leader)
+        for member in members:
+            frozen=callback('harbor_job_task',job_id=member['runId'],harbor_job_id=leader)
+            self.assertEqual(frozen,member|{'agent':'opencode','model':'demo/model','hub':hub})
+        with self.assertRaises(Forbidden):
+            callback('harbor_job_task',job_id='outside-selection',harbor_job_id=leader)
+        with self.assertRaises(Forbidden):
+            callback('harbor_job_task',job_id=leader)
+
+        early_work,_,data=self.score_snapshot_case(leader,members[1]['runId'],callback)
+        self.assertEqual(early_work['harbor_case']['taskId'],members[1]['taskId'])
+        with self.control.read_transaction() as con:
+            row=dict(con.execute('SELECT * FROM benchmark_jobs WHERE job_id=?',(leader,)).fetchone())
+            self.assertIsNone(row['completion_hash'])
+            self.assertFalse(service._cleanup_complete(con,row))
+            result=con.execute('SELECT * FROM result_receipts WHERE case_key=?',(early_work['handle']['case_id'],)).fetchone()
+            self.assertEqual(service._load(result['content_hash'],result['artifact_ref'])['result']['score'],75)
+        finish={'job_id':leader,'cleanup':{'status':'succeeded'},'error':None}
+        self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
+        self.assertEqual(callback('harbor_job_finish',**finish)['unfinishedCases'],1)
+        self.assertEqual(callback('execution_complete',**data)['status'],'submitted')
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'partial')
+
+    def test_harbor_job_failure_settles_scoring_slots_without_recovery_worker(self):
+        leader,members,callback=self.snapshot_job()
+        finish={'job_id':leader,'cleanup':{'status':'succeeded'},
+                'error':{'code':'HARBOR_JOB_FAILED','message':'Job startup failed'}}
+        outcome=callback('harbor_job_finish',**finish)
+        self.assertEqual(outcome['unfinishedCases'],len(members))
+        self.assertEqual(callback('harbor_job_finish',**finish),outcome)
+
+        snapshot=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'],'failed')
+        self.assertEqual({run['status'] for run in snapshot['benchmark_runs']},{'execution_failed'})
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM work_items WHERE status IN ('queued','running')").fetchone()[0],0)
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM result_receipts").fetchone()[0],len(members))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox_events WHERE event_type='benchmark.failure.classification.requested.v1' AND state<>'sent'").fetchone()[0],0)
+
+    def test_harbor_job_projects_trial_starts_independently_of_job_progress(self):
+        leader,members,callback=self.snapshot_job()
+        member=next(case['runId'] for case in members if case['runId']!=leader)
+        started='2026-12-03T01:00:01.000Z'
+
+        def facts():
+            runs=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]['benchmark_runs']
+            return {run['id']:json.loads(run['runFactsJson']) for run in runs}
+
+        def progress(job_id, detail, *, scoped=False):
+            return callback('progress',job_id=job_id,**({'harbor_job_id':leader} if scoped else {}),
+                            progress={'kind':'execution','stage':'agent_running','occurredAt':started,'progress':detail})
+
+        self.assertNotIn('harborTrialStartedAt',facts()[member])
+        progress(leader,{'reportsHarborTrialStarts':True})
+        self.assertIsNone(facts()[leader]['harborTrialStartedAt'])
+        self.assertIsNone(facts()[member]['harborTrialStartedAt'])
+        progress(member,{'harborTrialStartedAt':started},scoped=True)
+        progress(member,{'harborTrialStartedAt':'2026-12-03T01:00:02.000Z'},scoped=True)
+        progress(member,{},scoped=True)
+        self.assertIsNone(facts()[leader]['harborTrialStartedAt'])
+        self.assertEqual(facts()[member]['harborTrialStartedAt'],started)
+        progress(leader,{'harborTrialStartedAt':started},scoped=True)
+        self.assertEqual(facts()[leader]['harborTrialStartedAt'],started)
+        self.score_snapshot_case(leader,member,callback)
+        with self.assertRaises(Conflict):
+            progress(member,{'harborTrialStartedAt':started},scoped=True)
+        self.assertEqual(facts()[member]['harborTrialStartedAt'],started)
+
+    def test_harbor_job_continues_the_scored_case_when_its_trace_is_indexed(self):
+        from services.storage.authorized import AuthorizedStorage
+        from services.storage.benchmark_core import BenchmarkTracePending
+        from services.storage.experiments import ExperimentStore
+        from services.storage.observations import ObservationIngest
+        from services.storage.tests.test_observations import packet
+        from services.storage.tests.test_trace_transfer import MemoryFacts
+        from services.storage.trace_evidence import TraceEvidence
+        from services.storage.trace_service import TraceQueries
+
+        facts=MemoryFacts()
+        ingest=ObservationIngest(self.control,facts)
+        trace_id=ingest.accept(self.token,'w',packet())['trace_ids'][0]
+        self.evidence=TraceEvidence(TraceQueries(self.control,facts,cursor_secret=b'benchmark-supplemental-test-cursor'),
+                                    AuthorizedStorage(self.iam,facts))
+        leader,members,callback=self.snapshot_job(supplemental=True)
+        early=members[1]['runId']
+        work,evaluation,_=self.score_snapshot_case(leader,early,callback,{'agent':'opencode','harborTraceStatus':'queued'})
+        intent=next(value for value in self.invoke('claim_intents',worker_id='trace-worker',limit=10)
+                    if value['job']['job_id']==evaluation)
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM result_receipts').fetchone()[0],1)
+        with self.assertRaises(BenchmarkTracePending):
+            self.invoke('finish_intent',**intent['handle'],operation='prepare_continuation',operation_key='trace-wait')
+        self.invoke('finish_intent',**intent['handle'],operation='defer',reason='STORAGE_UNAVAILABLE',operation_key='defer-trace')
+        callback('progress',job_id=early,harbor_job_id=leader,progress={
+            'kind':'execution','stage':'agent_running','occurredAt':'2026-12-03T00:00:00Z',
+            'progress':{'harborTraceStatus':'accepted','traceId':trace_id}})
+        intent=next(value for value in self.invoke('claim_intents',worker_id='trace-worker',limit=10)
+                    if value['job']['job_id']==evaluation)
+        with self.assertRaises(BenchmarkTracePending):
+            self.invoke('finish_intent',**intent['handle'],operation='prepare_continuation',operation_key='trace-indexing')
+        ingest.work_once('trace-indexer')
+        result=self.invoke('finish_intent',**intent['handle'],operation='prepare_continuation',operation_key='trace-ready')
+        self.assertFalse(result['missing_trace'])
+        store=ExperimentStore(self.control,self.evidence)
+        handle=store.dispatch('claim',self.token,'w',{'experiment_id':'bexp','run_id':result['run_id'],'worker_id':'supplemental'})
+        loaded=store.dispatch('load_work',self.token,'w',handle)
+        self.assertEqual(handle['case_id'],work['handle']['case_id'])
+        self.assertEqual(loaded['frozen_trace_evidence']['manifest']['trace_id'],trace_id)
+        with self.control.read_transaction() as con:
+            self.assertIsNone(con.execute('SELECT completion_hash FROM benchmark_jobs WHERE job_id=?',(leader,)).fetchone()[0])
+
+    def test_harbor_job_trace_timeout_keeps_the_primary_score(self):
+        from services.storage.benchmark_core import SUPPLEMENTAL_TRACE_WAIT_MS
+        leader,members,callback=self.snapshot_job(supplemental=True)
+        _,evaluation,_=self.score_snapshot_case(leader,members[1]['runId'],callback,{'agent':'opencode','harborTraceStatus':'queued'})
+        self.now+=SUPPLEMENTAL_TRACE_WAIT_MS
+        intent=next(value for value in self.invoke('claim_intents',worker_id='trace-timeout',limit=10)
+                    if value['job']['job_id']==evaluation)
+        result=self.invoke('finish_intent',**intent['handle'],operation='prepare_continuation',operation_key='trace-timeout')
+        self.assertTrue(result['missing_trace'])
+        with self.control.read_transaction() as con:
+            rows=con.execute("SELECT * FROM result_receipts ORDER BY evaluator_slot").fetchall()
+            answers={row['evaluator_slot']:self.service()._load(row['content_hash'],row['artifact_ref'])['result'] for row in rows}
+        self.assertEqual(answers['benchmark:harbor']['score'],75)
+        self.assertIsNone(answers['judge']['score'])
+        self.assertIn('Trace 入库超时',answers['judge']['summary'])
 
     def upload(self):
         import base64,hashlib
@@ -162,6 +420,10 @@ class BenchmarkCoreTests(unittest.TestCase):
         self.assertEqual(snapshot['experiment']['benchmarkBinding']['expectedCaseCount'],1)
         run=snapshot['benchmark_runs'][0];self.assertEqual(run['status'],'evaluated');self.assertEqual(run['datasetCase']['externalCaseId'],'external');self.assertEqual(run['experimentCase']['results'][0]['score'],80)
         self.assertEqual(json.loads(run['evaluations'][0]['normalizedResultJson']),normalized)
+        artifact = run['artifacts'][0]
+        with self.control.read_transaction() as con:
+            created_at_ms = con.execute('SELECT created_at_ms FROM benchmark_artifacts WHERE artifact_id=?', (artifact['id'],)).fetchone()[0]
+        self.assertEqual(round(datetime.fromisoformat(artifact['createdAt']).timestamp() * 1000), created_at_ms)
         text=json.dumps(view);self.assertNotIn('PRIVATE GOLD',text);self.assertNotIn('bcap_',text);self.assertNotIn('private_release_id',text)
 
     def test_benchmark_publish_execution_slot_keeps_native_projection_empty_and_owner_scope(self):
@@ -295,6 +557,43 @@ class BenchmarkCoreTests(unittest.TestCase):
         resumed=self.invoke('resume_work',job_id=first['job_id']);self.assertEqual(resumed['handle'],first)
         with self.control.read_transaction() as con:self.assertEqual(con.execute('SELECT COUNT(*) FROM work_attempts').fetchone()[0],1)
 
+    def test_execution_claims_share_workspace_and_principal_limits_across_experiments(self):
+        service = self.service()
+        limits = {'maxPendingEvaluations': 2, 'maxPendingEvaluationsPerUser': 1}
+        adapter = {'key': 'fixture', 'evaluatorId': 'benchmark:fixture', 'requiredArtifacts': [],
+                   'evaluation': {'evaluatorKey': 'fixture', 'defaultTimeoutSeconds': 30}}
+
+        def start(token, experiment):
+            source = self.dataset()
+            source['dataset_id'] = experiment + '-dataset'
+            source['public_dataset']['id'] = experiment + '-public'
+            dataset = service.dispatch('dataset_import', token, 'w', {**source, 'operation_key': experiment + '-import'})
+            service.dispatch('create', token, 'w', {
+                'dataset_id': dataset['id'], 'experiment': {'id': experiment, 'name': experiment,
+                    'evaluatorIdsJson': '["benchmark:fixture"]'}, 'adapter': adapter, 'operation_key': experiment + '-create',
+            })
+            return service.dispatch('start', token, 'w', {
+                'experiment_id': experiment, 'scheduler_limits': limits, 'operation_key': experiment + '-start',
+                'public_callback_origin': 'http://localhost:3000', 'executor_callback_origin': 'http://localhost:3000',
+            })['runId']
+
+        def claim(token, job_id):
+            return service.dispatch('claim', token, 'w', {'job_id': job_id, 'worker_id': 'quota-worker'})
+
+        first = start(self.token, 'alice-one')
+        second = start(self.token, 'alice-two')
+        other = start(self.bob, 'bob-one')
+        third_owner = start(self.admin, 'admin-one')
+        handle = claim(self.token, first)
+        self.assertIsNotNone(handle)
+        self.assertIsNone(claim(self.token, second))
+        self.assertIsNotNone(claim(self.bob, other))
+        self.assertIsNone(claim(self.admin, third_owner))
+
+        self.invoke('dispatch_checkpoint', **handle, state='failed', preparation_failed=True, operation_key='release-alice-slot')
+        self.assertIsNotNone(claim(self.token, second))
+        self.assertIsNone(claim(self.admin, third_owner))
+
     def shared_source(self,finished=False):
         from unittest.mock import patch
         service=self.service();dataset=service.dispatch('dataset_import',self.bob,'w',self.dataset()|{'operation_key':'bob-shared-source'})
@@ -324,11 +623,65 @@ class BenchmarkCoreTests(unittest.TestCase):
         with patch.object(self,'invoke',side_effect=with_profile):claim,_=self.seal()
         self.assertEqual(claim['lease_until_ms']-self.now,(1800+30+120+300)*1000)
 
-    def test_resume_only_cannot_create_a_new_run_after_the_last_job_finishes(self):
-        handle,capability,_=self.evaluation();accepted=self.service().callback('evaluation_complete',capability,{'job_id':handle['job_id'],'completion':{'status':'completed','rawResult':{},'evidenceArtifactIds':[],'runtimeFacts':{},'cleanup':{'controller':{'status':'succeeded'}}}})
-        self.service().callback('normalize_commit',capability,{'job_id':handle['job_id'],'raw_completion_hash':accepted['completion_hash'],'normalized':{'status':'done','summary':'done','score':10,'points':[],'evidence':{},'nativeMetrics':{}}})
-        value=self.invoke('start',experiment_id='bexp',resume_only=True,expected_runplan_id=handle['run_id'],operation_key='resume-after-complete');self.assertEqual(value['status'],'idle')
-        with self.control.read_transaction() as con:self.assertEqual(con.execute('SELECT COUNT(*) FROM runs').fetchone()[0],1)
+    def test_zero_score_completes_experiment_and_resume_cannot_create_another_run(self):
+        handle, capability, _ = self.evaluation()
+        service = self.service()
+        completion = {'status': 'completed', 'rawResult': {}, 'evidenceArtifactIds': [],
+                      'runtimeFacts': {}, 'cleanup': {'controller': {'status': 'succeeded'}}}
+        accepted = service.callback('evaluation_complete', capability, {'job_id': handle['job_id'], 'completion': completion})
+        pending = self.invoke('read_view', experiment_id='bexp')['snapshots'][0]['experiment']
+        self.assertEqual(pending['status'], 'running')
+        service.callback('normalize_commit', capability, {
+            'job_id': handle['job_id'], 'raw_completion_hash': accepted['completion_hash'],
+            'normalized': {'status': 'done', 'verdict': 'fail', 'summary': 'Score is zero',
+                           'score': 0, 'points': [], 'evidence': {}, 'nativeMetrics': {}},
+        })
+        settled = self.invoke('read_view', experiment_id='bexp')['snapshots'][0]['experiment']
+        self.assertEqual(settled['status'], 'done')
+        self.assertEqual(settled['cases'][0]['results'][0]['score'], 0)
+        resumed = self.invoke('start', experiment_id='bexp', resume_only=True,
+                              expected_runplan_id=handle['run_id'], operation_key='resume-after-complete')
+        self.assertEqual(resumed['status'], 'idle')
+        with self.control.read_transaction() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM runs').fetchone()[0], 1)
+
+    def test_completed_evaluation_and_failed_execution_settle_as_partial(self):
+        from unittest.mock import patch
+
+        dataset = self.dataset()
+        dataset['cases'].append({**dataset['cases'][0], 'id': 'dc2', 'ordinal': 1, 'externalCaseId': 'external2'})
+        dataset['public_dataset']['cases'].append({**dataset['public_dataset']['cases'][0], 'id': 'dc2'})
+        with patch.object(self, 'dataset', return_value=dataset):
+            handle, capability, _ = self.evaluation()
+        service = self.service()
+        completion = {'status': 'completed', 'rawResult': {}, 'evidenceArtifactIds': [],
+                      'runtimeFacts': {}, 'cleanup': {'controller': {'status': 'succeeded'}}}
+        accepted = service.callback('evaluation_complete', capability, {'job_id': handle['job_id'], 'completion': completion})
+        service.callback('normalize_commit', capability, {
+            'job_id': handle['job_id'], 'raw_completion_hash': accepted['completion_hash'],
+            'normalized': {'status': 'done', 'verdict': 'pass', 'summary': 'Passed', 'score': 100,
+                           'points': [], 'evidence': {}, 'nativeMetrics': {}},
+        })
+
+        jobs = self.invoke('list_jobs', experiment_id='bexp')
+        failed_job = next(job for job in jobs if job['kind'] == 'execute' and job['case_id'] != handle['case_id'])
+        failed = self.invoke('claim', job_id=failed_job['job_id'], worker_id='controller')
+        request = {'runId': failed['job_id'], 'requestDigest': 'sha256:' + 'd' * 64, 'clientId': 'client',
+                   'timeoutSeconds': 30, 'callbackBaseUrl': 'http://localhost:3000/api/benchmark/v1/runs/' + failed['job_id']}
+        self.invoke('checkpoint', **failed, request=request, operation_key='seal-failed-dispatch')
+        failed_capability = self.invoke('load_dispatch', **failed)['request']['callbackHeaders']['x-agent-insight-callback-token']
+        error = {'code': 'MODEL_PREFLIGHT_TIMEOUT', 'message': 'Model preflight timed out'}
+        service.callback('execution_complete', failed_capability, {
+            'job_id': failed['job_id'], 'completion': {'kind': 'execution', 'status': 'failed',
+            'artifacts': [], 'runFacts': {}, 'cleanup': {'status': 'succeeded'}, 'error': error},
+        }, verified_device_client_id='client')
+        self.classify_pending_failure()
+
+        snapshot = self.invoke('read_view', experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(snapshot['experiment']['status'], 'partial')
+        failed_run = next(run for run in snapshot['benchmark_runs'] if run['id'] == failed['job_id'])
+        self.assertEqual(failed_run['failureCode'], error['code'])
+        self.assertEqual(failed_run['failureMessage'], error['message'])
 
     def test_draft_results_project_all_pending_cases_without_creating_a_fake_runplan(self):
         self.create();view=self.invoke('read_view',experiment_id='bexp');run=view['snapshots'][0]['benchmark_runs'][0];self.assertEqual(run['status'],'pending');self.assertEqual(run['datasetCase']['externalCaseId'],'external')
@@ -535,6 +888,31 @@ class BenchmarkCoreTests(unittest.TestCase):
     def normalized_evaluation(self):
         handle,cap,_=self.evaluation();raw={'status':'completed','rawResult':{},'evidenceArtifactIds':[],'runtimeFacts':{},'cleanup':{'controller':{'status':'succeeded'}}};accepted=self.service().callback('evaluation_complete',cap,{'job_id':handle['job_id'],'completion':raw});self.service().callback('normalize_commit',cap,{'job_id':handle['job_id'],'raw_completion_hash':accepted['completion_hash'],'normalized':{'status':'done','score':80,'summary':'first primary','points':[],'evidence':{}}});return handle,cap
 
+    def test_recovery_settles_retired_evaluation_without_dispatch(self):
+        handle, capability, _ = self.evaluation()
+        from unittest.mock import patch
+        with patch('services.storage.benchmark_core.RETIRED_ADAPTERS',('fixture','swe-bench')):
+            self.assertEqual(self.invoke('claim_intents',worker_id='retirement',limit=1),[])
+            self.assertEqual(self.invoke('claim_intents',worker_id='retirement',limit=1),[])
+        view=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        self.assertEqual(view['experiment']['status'],'partial')
+        run=view['benchmark_runs'][0]
+        self.assertEqual(run['evaluations'][0]['failureCode'],'BENCHMARK_EVALUATOR_RETIRED')
+        self.assertTrue(run['artifacts'])
+        with self.assertRaises(Conflict):
+            self.service().callback('evaluation_complete',capability,{'job_id':handle['job_id'],'completion':{'status':'completed','rawResult':{},'evidenceArtifactIds':[],'runtimeFacts':{},'cleanup':{'controller':{'status':'succeeded'}}}})
+
+    def test_recovery_keeps_scored_history_from_retired_evaluator(self):
+        handle,_=self.normalized_evaluation()
+        from unittest.mock import patch
+        with patch('services.storage.benchmark_core.RETIRED_ADAPTERS',('fixture','zsoft-l1')):
+            self.invoke('claim_intents',worker_id='retirement',limit=1)
+        view=self.invoke('read_view',experiment_id='bexp')['snapshots'][0]
+        results=view['experiment']['cases'][0]['results']
+        self.assertEqual(next(result for result in results if result['evaluatorId']=='benchmark:fixture')['score'],80)
+        self.assertTrue(view['benchmark_runs'][0]['artifacts'])
+        self.assertEqual(next(job for job in self.invoke('list_jobs',experiment_id='bexp') if job['job_id']==handle['job_id'])['protocol_state'],'completed')
+
     def test_evaluation_retry_creates_new_frozen_plan_and_job_without_rerunning_agent_or_overwriting_history(self):
         import copy
         handle,cap=self.normalized_evaluation()
@@ -707,5 +1085,5 @@ class BenchmarkCoreTests(unittest.TestCase):
         with patch.object(self,'start',side_effect=bounded_start),patch.object(self,'dataset',return_value=data):handle,_,_=self.evaluation()
         other=next(row for row in self.invoke('list_jobs',experiment_id='bexp') if row['kind']=='execute' and row['case_id']!=handle['case_id']);record=self.invoke('cancel_request',experiment_id='bexp',mode='case_remove',case_id=handle['case_id'],operation_key='remove-harness')['cancellation']
         self.assertIsNone(self.invoke('claim',job_id=other['job_id'],worker_id='harness-budget-full'))
-        target=next(value for value in json.loads(record['targetsJson']) if value['kind']=='evaluation');proof={'transport':'evaluator-http','base_url':target['baseUrl'],'run_id':target['runId'],'request_digest':target['requestDigest'],'http_status':202,'result':{'runId':target['runId'],'status':'cancelled'}};self.invoke('cleanup_confirm',experiment_id='bexp',cancellation_id=record['id'],expected_revision=record['revision'],target_id=target['jobId'],proof=proof,operation_key='confirm-harness-cleanup')
+        target=next(value for value in json.loads(record['targetsJson']) if value['kind']=='evaluation');proof={'transport':'platform-evaluation','run_id':target['runId'],'request_digest':target['requestDigest']};self.invoke('cleanup_confirm',experiment_id='bexp',cancellation_id=record['id'],expected_revision=record['revision'],target_id=target['jobId'],proof=proof,operation_key='confirm-harness-cleanup')
         self.assertIsNotNone(self.invoke('claim',job_id=other['job_id'],worker_id='harness-budget-released'))

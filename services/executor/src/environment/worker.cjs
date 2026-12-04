@@ -48,7 +48,8 @@ process.once('message', async ({ context: input, cfg, lease }) => {
     const services = createServices({ cfg, client, signal: controller.signal })
     const result = await (lease.checkOnly ? checkEnvironment : prepareEnvironment)(context, services,
       async progress => { if (process.connected) process.send({ progress }, () => {}) })
-    await finish(result.state === 'ready' ? { ...result, ...services.capabilityUpdate() } : result, 0)
+    await finish(result.state === 'ready' && context.dataset.adapterKey !== 'harbor'
+      ? { ...result, ...services.capabilityUpdate() } : result, 0)
   } catch (cause) {
     const code = cause.code || 'ENVIRONMENT_PREPARATION_FAILED'
     const message = /^(?:ENVIRONMENT_|MODEL_)/.test(code) ? cause.message : '运行环境准备失败，请检查执行机网络、磁盘和权限后再次点击“下一步”。'

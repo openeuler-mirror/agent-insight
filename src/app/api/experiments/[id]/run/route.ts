@@ -39,7 +39,7 @@ import { startComparisonRun } from '@/lib/engine/experiment/comparison-runner';
 import { prisma } from '@/lib/storage/prisma';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
 import { startBenchmarkExperiment } from '@/lib/benchmark/scheduler';
-import { defaultEvaluatorRuntimeConfigProvider } from '@/lib/benchmark/evaluator-runtime-config';
+import { executorCallbackBaseUrl } from '@/lib/benchmark/executor-callback';
 import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants';
 import { assertFrozenAgentTarget, assertFrozenFiDispatch, requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
 import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
@@ -50,7 +50,7 @@ function callbackServiceBaseUrls(req: Request): {
   publicCallbackOrigin: string;
   executorCallbackOrigin: string;
 } {
-  const runtimeConfig = defaultEvaluatorRuntimeConfigProvider.snapshot();
+
   const url = new URL(req.url);
   const host = req.headers.get('x-forwarded-host') || url.host;
   const protocol = req.headers.get('x-forwarded-proto') || url.protocol.replace(':', '');
@@ -58,7 +58,7 @@ function callbackServiceBaseUrls(req: Request): {
   const publicCallbackOrigin = `${protocol}://${host}${prefix}`;
   return {
     publicCallbackOrigin,
-    executorCallbackOrigin: runtimeConfig.executorCallbackBaseUrl || publicCallbackOrigin,
+    executorCallbackOrigin: executorCallbackBaseUrl() || publicCallbackOrigin,
   };
 }
 

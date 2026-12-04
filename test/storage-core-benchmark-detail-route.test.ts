@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import AdmZip from 'adm-zip';
 import {createIsolatedDatabase} from './helpers/isolated-database';
 const database=createIsolatedDatabase();
 import {prisma} from './helpers/historical-prisma';
@@ -30,7 +32,39 @@ test('original generic Benchmark detail reads the authorized typed runtime proje
  try{const request=new Request('http://localhost/api/experiments/bexp',{headers:{authorization:'Bearer api_'+'B'.repeat(43)}});const response=await withCoreExperimentReadRoute(request,input=>GET(input,{params:Promise.resolve({id:'bexp'})}),{fetcher});assert.equal(response.status,200,await response.clone().text());const detail=await response.json();assert.equal(detail.id,'bexp');assert.equal(detail.cases.length,1);assert.equal(detail.results[0].score,80);const benchmark=detail.cases[0].benchmark;assert.ok(benchmark);assert.ok(benchmark.progressDetails.createdAt);assert.ok(benchmark.progressDetails.finishedAt);assert.ok(benchmark.progressDetails.evaluation.createdAt);assert.ok(benchmark.progressDetails.evaluation.finishedAt);assert.equal(benchmark.progressDetails.evaluation.stage,'running_harness');assert.equal(benchmark.submissions.length,1);assert.equal(benchmark.evidenceArtifacts.length,1);assert.deepEqual(benchmark.publicPayload,{input:'public input'});
  const submission=benchmark.submissions[0];const evidence=benchmark.evidenceArtifacts[0];
  const submissionRequest=new Request('http://localhost'+submission.contentUrl,{headers:request.headers});const submissionResponse=await withCoreExperiments(submissionRequest,()=>submissionContent(submissionRequest,{params:Promise.resolve({artifactId:submission.artifactId})}),{fetcher});assert.equal(submissionResponse.status,200);assert.equal(await submissionResponse.text(),'public submission\n');
- const evaluationId=views.benchmark.snapshots[0].benchmark_runs[0].evaluations[0].id;const evaluationRequest=new Request('http://localhost'+evidence.contentUrl,{headers:request.headers});const evaluationResponse=await withCoreExperiments(evaluationRequest,()=>evaluationContent(evaluationRequest,{params:Promise.resolve({evaluationId,artifactId:evidence.artifactId})}),{fetcher});assert.equal(evaluationResponse.status,200);assert.deepEqual(await evaluationResponse.json(),{actualScore:80});assert.ok(calls.includes('/v1/compat/benchmarks:read_view'));assert.equal(JSON.stringify(detail).includes('PRIVATE GOLD'),false);assert.equal(await prisma.experiment.count(),0);assert.equal(await prisma.benchmarkCaseRun.count(),0);}finally{if(old.mode===undefined)delete process.env.AGENT_INSIGHT_TRACE_STORAGE;else process.env.AGENT_INSIGHT_TRACE_STORAGE=old.mode;if(old.url===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_URL;else process.env.AGENT_INSIGHT_STORAGE_CORE_URL=old.url;}
+ const uploaded = new AdmZip();
+ uploaded.addFile('submission/verifier/reward.txt', Buffer.from('1\n'));
+ uploaded.addFile('submission/result.json', Buffer.from('{}'));
+ const uploadedBytes = uploaded.toBuffer();
+ views.artifacts[submission.artifactId] = {
+   name: 'answer.zip',
+   mediaType: 'application/zip',
+   bytes_base64: uploadedBytes.toString('base64'),
+   sha256: 'sha256:' + createHash('sha256').update(uploadedBytes).digest('hex'),
+   sizeBytes: uploadedBytes.length,
+ };
+ const archiveRequest = new Request(submissionRequest.url + '?view=verifier-zip', {headers: request.headers});
+ const archiveResponse = await withCoreExperiments(archiveRequest, () => submissionContent(archiveRequest, {
+   params: Promise.resolve({artifactId: submission.artifactId}),
+ }), {fetcher});
+ assert.equal(archiveResponse.status, 200, await archiveResponse.clone().text());
+ const verifierOnly = new AdmZip(Buffer.from(await archiveResponse.arrayBuffer()));
+ assert.deepEqual(verifierOnly.getEntries().map(entry => entry.entryName), ['verifier/reward.txt']);
+ const evaluationId=views.benchmark.snapshots[0].benchmark_runs[0].evaluations[0].id;const evaluationRequest=new Request('http://localhost'+evidence.contentUrl,{headers:request.headers});const evaluationResponse=await withCoreExperiments(evaluationRequest,()=>evaluationContent(evaluationRequest,{params:Promise.resolve({evaluationId,artifactId:evidence.artifactId})}),{fetcher});assert.equal(evaluationResponse.status,200);assert.deepEqual(await evaluationResponse.json(),{actualScore:80});
+ const zipRequest = new Request(evaluationRequest.url + '?view=verifier-zip&experimentId=bexp', {headers: request.headers});
+ const zipResponse = await withCoreExperiments(zipRequest, () => evaluationContent(zipRequest, {
+   params: Promise.resolve({evaluationId, artifactId: evidence.artifactId}),
+ }), {fetcher});
+ assert.equal(zipResponse.status, 200, await zipResponse.clone().text());
+ assert.equal(zipResponse.headers.get('content-type'), 'application/zip');
+ const zip = new AdmZip(Buffer.from(await zipResponse.arrayBuffer()));
+ assert.deepEqual(zip.getEntries().map(entry => entry.entryName), ['verifier/report.json']);
+ assert.deepEqual(JSON.parse(zip.readAsText('verifier/report.json')), {actualScore: 80});
+ const mismatched = await withCoreExperiments(zipRequest, () => evaluationContent(zipRequest, {
+   params: Promise.resolve({evaluationId, artifactId: submission.artifactId}),
+ }), {fetcher});
+ assert.equal(mismatched.status, 404);
+ assert.ok(calls.includes('/v1/compat/benchmarks:read_view'));assert.equal(JSON.stringify(detail).includes('PRIVATE GOLD'),false);assert.equal(await prisma.experiment.count(),0);assert.equal(await prisma.benchmarkCaseRun.count(),0);}finally{if(old.mode===undefined)delete process.env.AGENT_INSIGHT_TRACE_STORAGE;else process.env.AGENT_INSIGHT_TRACE_STORAGE=old.mode;if(old.url===undefined)delete process.env.AGENT_INSIGHT_STORAGE_CORE_URL;else process.env.AGENT_INSIGHT_STORAGE_CORE_URL=old.url;}
 });
 
 test('Benchmark detail refuses incomplete typed coverage before invoking the original handler',async()=>{

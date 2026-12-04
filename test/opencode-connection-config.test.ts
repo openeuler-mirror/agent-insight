@@ -27,7 +27,7 @@ import { withOpenCodePluginDependencies, writeOpenCodePluginDependencies } from 
 test.beforeEach(t => { withOpenCodePluginDependencies(t as TestContext); });
 
 const require = createRequire(import.meta.url);
-const { loadOpenCodeConnectionConfig: load, checkOpenCodeModelConfig: checkModel, checkOpenCodeModelConfigAsync: checkModelAsync, parseJsonc } = require('../scripts/opencode-connection-config.cjs');
+const { loadOpenCodeConnectionConfig: load, checkOpenCodeModelConfig: checkModel, checkOpenCodeModelConfigAsync: checkModelAsync, resolveHarborHostOpenCode, parseJsonc } = require('../scripts/opencode-connection-config.cjs');
 const { prepareSkillExperimentWorkspace: prepare } = require('../scripts/skill-experiment-workspace.cjs');
 const selection = { agent: 'build', model: 'test/model', trigger: true };
 const raw = (key: string) => ({ provider: { test: { npm: '@ai-sdk/openai-compatible', options: { apiKey: key, baseURL: 'https://example.test/v1' } } } });
@@ -80,6 +80,28 @@ process.exit(Number(process.env.FIXTURE_EXIT || 0));
     run: (sel = selection) => load(executable, sel, options),
     check: (sel = selection) => checkModel(executable, sel, options) };
 }
+
+test('挂载模式允许以原生权限选择禁止编辑的 plan Agent', async t => {
+  const f = fixture(t);
+  const permissions = [{ action: 'edit', effect: 'deny' }];
+  const agent = { mode: 'primary', system: 'Plan the task', permissions };
+  const responses = {
+    'agent.list': { data: [{ id: 'plan', ...agent }] },
+    'model.list': { data: [{ providerID: 'test', id: 'model', enabled: true, package: '@opencode/ai/providers/openai-compatible',
+      settings: { apiKey: 'test-key' } }] },
+    'config.get': { data: [{ type: 'document', path: f.configFile, info: { agents: { plan: agent }, websearch: { provider: 'exa' } } }] },
+  };
+  f.write(f.changeFile, `const replies = ${JSON.stringify(responses)};
+const result = replies[process.argv.at(-1)];
+if (!result) process.exit(1);
+console.log(JSON.stringify(result));
+process.exit(0);`);
+  const connection = await resolveHarborHostOpenCode(f.executable, '2.2.0', 'opencode-host.plan', 'test/model', f.options);
+  assert.equal(connection.hostOpenCode.agent, 'plan');
+  assert.equal(connection.hostOpenCode.definition.system, agent.system);
+  assert.deepEqual(connection.hostOpenCode.profile.settings.agents.plan.permissions, permissions);
+  assert.deepEqual(connection.hostOpenCode.profile.settings.websearch, { provider: 'exa' });
+});
 
 test('v2 共用同步与异步预检，执行前不会回退 v1 配置解析且保留错误分类', async t => {
   const f = fixture(t, { data: [{ providerID: 'test', id: 'model', enabled: true }] });
@@ -239,7 +261,7 @@ test('原生内置 Provider 可由原生目录确认，不要求出现在自定�
   assert.equal(f.check({ ...selection, model: '' }).model, 'native/model');
 });
 
-test('普通、Skill 和 Benchmark 的环境适配器复用公共检查；执行前同样拦截无效模型', async t => {
+test('普通和 Skill 实验的环境适配器复用公共检查；执行前同样拦截无效模型', async t => {
   const f = fixture(t);
   const priorPath = process.env.PATH, priorHome = process.env.AGENT_INSIGHT_HOME;
   process.env.PATH = `${f.root}:${priorPath || ''}`; process.env.AGENT_INSIGHT_HOME = f.root;
@@ -253,13 +275,13 @@ test('普通、Skill 和 Benchmark 的环境适配器复用公共检查；执行
     assert.deepEqual(await services.checkAgent(context), []);
     f.write(f.outputFile, { provider: { test: { ...raw('private-key').provider.test, models: { model: {} } } } });
     f.write(f.modelsFile, 'test/other\n');
-    for (const adapter of ['generic', 'swe-bench', 'zsoft-l1']) {
-      const result = await loadEnvironmentAdapter(adapter).checkEnvironment(context, { ...services, executionBinding: () => null, checkZsoftSource: async () => [] });
+    {
+      const result = await loadEnvironmentAdapter('generic').checkEnvironment(context, services);
       assert.deepEqual(result.issues, []);
     }
     f.write(f.outputFile, masked);
-    for (const adapter of ['generic', 'swe-bench', 'zsoft-l1']) {
-      const result = await loadEnvironmentAdapter(adapter).checkEnvironment(context, { ...services, executionBinding: () => null, checkZsoftSource: async () => [] });
+    {
+      const result = await loadEnvironmentAdapter('generic').checkEnvironment(context, services);
       assert.equal(result.issues[0].code, 'MODEL_UNAVAILABLE');
     }
     f.write(f.modelsFile, 'test/model\n');

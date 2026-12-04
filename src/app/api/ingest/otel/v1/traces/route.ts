@@ -28,7 +28,7 @@ import { jiuwenServiceName } from '@/lib/ingest/otel/jiuwen/aggregate';
 import { ingestJiuwenOtlp } from '@/lib/ingest/otel/jiuwen/ingest';
 import { partitionCodeAgentOtlpPayload } from '@/lib/ingest/codeagent-otel/detect';
 import { isolateQwenCodeOtelEvent, isQwenCodeOtelEvent } from '@/lib/ingest/otel/adapters/qwencode';
-import { db } from '@/lib/storage/prisma';
+import { db, prisma } from '@/lib/storage/prisma';
 import { NextResponse } from 'next/server';
 
 type LangfuseCredentials = {

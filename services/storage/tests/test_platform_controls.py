@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from services.storage.control import Conflict, StorageError
 from services.storage.iam import Forbidden
+from services.storage.legacy_history import INERT_SOURCE, control_history_key
 from services.storage.tests import test_collector_sources as source_tests
 from services.storage.tests import test_backend_authorization, test_mariadb
 
@@ -188,6 +189,54 @@ class PlatformControlTests(unittest.TestCase):
         self.service().capability_dispatch(value)
         with self.assertRaises(Forbidden):self.service().capability_dispatch({'action':'identity','capability':capability})
         self.assertEqual(self.service().capability_dispatch({'action':'identity','capability':{'type':'device','credential_hash':'d'*64}})['client_id'],'new')
+
+    def test_registration_releases_historical_machine_key_atomically(self):
+        kind = 'reliabilityClient'
+        client = {'id':'old','clientId':'old','user':'alice','name':'machine','machineId':'machine-1','lastSeenAt':'2026-11-17T00:00:00.000Z'}
+        self.write([
+            {'kind':kind,'method':'create','data':client},
+            {'kind':'reliabilityClientCredential','method':'create','data':{'id':'old-credential','clientId':'old','credentialHash':'a'*64}},
+            {'kind':'reliabilityInstallToken','method':'create','data':{'id':'install','tokenHash':'c'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}},
+        ])
+        with self.control.transaction() as con:
+            con.execute('INSERT INTO inbox_receipts VALUES(?,?,?,?,?)',
+                        ('w',INERT_SOURCE,control_history_key(kind,'old'),'a'*64,self.control.clock()))
+        old = self.read(kind,ids=['old'],body=True)['rows'][0]
+        capability = {'type':'install','token_hash':'c'*64}
+        lookup = {'action':'records_read','capability':capability,'kind':kind,'metadata':{'machineId':'machine-1'}}
+        self.assertEqual(self.service().capability_dispatch(lookup)['rows'],[])
+
+        batch = {'action':'records_batch','capability':capability,'legacy_username':'alice','operation_key':'register','operations':[
+            {'kind':kind,'method':'create','data':{**client,'id':'new','clientId':'new'}},
+            {'kind':'reliabilityClientCredential','method':'create','data':{'id':'new-credential','clientId':'new','credentialHash':'a'*64}},
+            {'kind':'reliabilityInstallToken','method':'update','record_id':'install','data':{'consumedAt':'2026-11-17T00:00:00.000Z','clientId':'new'}},
+        ]}
+        with self.assertRaises(Conflict):
+            self.service().capability_dispatch(batch)
+        self.assertEqual(self.read(kind,ids=['old'],body=True)['rows'],[old])
+        self.assertEqual(self.service().capability_dispatch(lookup)['rows'],[])
+
+        batch['operations'][1]['data']['credentialHash'] = 'd'*64
+        self.service().capability_dispatch(batch)
+        self.assertEqual(self.read(kind,ids=['old'],body=True)['rows'][0]['data'],old['data'])
+        with self.assertRaises(Forbidden):
+            self.service().capability_dispatch({'action':'identity','capability':{'type':'device','credential_hash':'a'*64}})
+        device = {'type':'device','credential_hash':'d'*64}
+        self.assertEqual(self.service().capability_dispatch({'action':'identity','capability':device})['client_id'],'new')
+        self.service().capability_dispatch({
+            'action':'records_batch','capability':device,'legacy_username':'alice','operation_key':'heartbeat',
+            'operations':[{'kind':kind,'method':'update','record_id':'new','data':{'lastSeenAt':'2026-11-17T00:01:00.000Z','status':'online'}}],
+        })
+        self.assertEqual(self.read(kind,ids=['new'])['rows'][0]['data']['lastSeenAt'],'2026-11-17T00:01:00.000Z')
+
+        self.write([{'kind':'reliabilityInstallToken','method':'create','data':{'id':'retry','tokenHash':'b'*64,'user':'alice','expiresAt':'2026-11-19T00:00:00.000Z'}}],operation_key='retry')
+        retry = {'type':'install','token_hash':'b'*64}
+        rows = self.service().capability_dispatch({**lookup,'capability':retry})['rows']
+        self.assertEqual([row['data']['clientId'] for row in rows],['new'])
+        with self.assertRaises(Conflict):
+            self.service().capability_dispatch({**batch,'capability':retry,'operation_key':'duplicate','operations':[
+                {'kind':kind,'method':'create','data':{**client,'id':'duplicate','clientId':'duplicate'}},
+            ]})
 
     def test_one_active_task_and_unrelated_kind_does_not_invalidate_settings_cas(self):
         revision=self.read('userSettings')['scope_revision'];self.client_capability()

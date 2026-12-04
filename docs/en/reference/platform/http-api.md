@@ -17,10 +17,10 @@ This page is the entry point for existing HTTP interfaces. Identity handling and
 | Reliability clients | Registration, device credentials, configuration, and control receipts | [Reliability client and control API](../reliability/client-control-api.md) |
 | Trace ingestion | Receive collector or OTel exporter data | [Trace HTTP ingestion](../observability/trace-ingestion.md) |
 | Built-in evaluators | Return one evaluation result to the platform | [Evaluator output](../evaluation/evaluator-output.md) |
-| Independent Benchmark Evaluator | Execute official Benchmark judging jobs dispatched by the platform | [Benchmark evaluation protocol](../evaluation/benchmark-protocol.md) |
+| Harbor Benchmark | Client execution and grading, result delivery, and Case reruns | [Benchmark evaluation protocol](../evaluation/benchmark-protocol.md) |
 | Engine functions and data models | Repository development and extension | [Internal contracts, Chinese](../../../zh/reference/platform/api-and-contracts.md) |
 
-Prefix URLs with the deployment address, including any configured subpath. The platform's default port `3000` is separate from the independent Evaluator port. See [runtime configuration](./configuration.md).
+Prefix URLs with the deployment address, including any configured subpath. The platform uses port `3000` by default. [Runtime configuration](./configuration.md)
 
 ## Platform user resolution
 

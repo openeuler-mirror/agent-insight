@@ -38,7 +38,6 @@ import {
 import { prisma } from '@/lib/storage/prisma';
 import { randomUUID } from 'node:crypto';
 import { startBenchmarkExperiment } from '@/lib/benchmark/scheduler';
-import { defaultEvaluatorRuntimeConfigProvider } from '@/lib/benchmark/evaluator-runtime-config';
 import { DEFAULT_EXPERIMENT_AGENT_TIMEOUT_SECONDS } from '@/lib/engine/experiment/constants';
 import { requireExperimentVersionActor } from '@/lib/evaluation-assets/experiment-versions';
 import { EvaluationAssetError } from '@/lib/evaluation-assets/types';

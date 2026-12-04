@@ -423,25 +423,10 @@ test('client advertises benchmark components without an inbound executor endpoin
     { fiPackageRoot: '/definitely/not/here', maxParallelFi: 5 },
     { refresh: true },
   )
-  assert.deepEqual(capabilities.components['git-workspace/v1'], { ready: true })
-  assert.deepEqual(capabilities.components['git-patch/v1'], { ready: true })
-})
-
-test('benchmark executor runtime registration follows trace-safe client platforms', () => {
-  assert.deepEqual(client.benchmarkAgentPlatformsFromCapabilities({
-    platforms: [
-      { id: 'opencode', runExperimentCase: { version: 2, returnsTraceId: true } },
-      { id: 'codex', runExperimentCase: { version: 2, returnsTraceId: true } },
-      { id: 'xiaoo', runExperimentCase: { version: 2, returnsTraceId: false } },
-      { id: 'offline-runtime', runExperimentCase: { version: 2, returnsTraceId: true } },
-    ],
-    components: {
-      'agent-runtime/opencode/v1': { ready: true },
-      'agent-runtime/codex/v1': { ready: true },
-      'agent-runtime/xiaoo/v1': { ready: true },
-      'agent-runtime/offline-runtime/v1': { ready: false },
-    },
-  }), ['opencode', 'codex'])
+  assert.deepEqual(capabilities.components['harbor/v1'], { supported: true })
+  assert.equal(capabilities.platforms.some(platform => platform.id === 'harbor'), false)
+  assert.equal(capabilities.components['git-workspace/v1'], undefined)
+  assert.equal(capabilities.components['git-patch/v1'], undefined)
 })
 
 test('model ids normalize from strings and objects alike', () => {
@@ -483,7 +468,8 @@ test('manual and automatic capability refresh bypass the cached probe', () => {
     'utf8',
   )
   assert.match(source, /REFRESH_CAPABILITIES[\s\S]*?refreshCapabilityReports\(cfg, \{ force: true \}\)/)
-  assert.match(source, /Promise\.all\(\[probeFaultInjectionIsolated\(cfg\), refreshPiModelCatalog\(\)[\s\S]*?\]\)[\s\S]*?cacheSuccessfulProbe\(fi\)[\s\S]*?syncBenchmarkExecutorCapabilities\(benchmarkExecutor, capabilities\)[\s\S]*?reportCapabilities\(cfg, capabilities\)/)
+  assert.match(source, /Promise\.all\(\[\s*probeFaultInjectionIsolated\(cfg\), refreshPiModelCatalog\(\)[\s\S]*?\]\)[\s\S]*?cacheSuccessfulProbe\(fi\)[\s\S]*?reportCapabilities\(cfg, capabilities\)/)
+  assert.doesNotMatch(source, /harbor\.inspectHarbor|listHarborHostOpenCodeAgents/)
   assert.match(source, /const refreshCapabilities[\s\S]*?refreshCapabilityReports\(cfg, \{ force: true \}\)/)
   assert.match(source, /setTimeout\([\s\S]*?setInterval\(refreshCapabilities, CAPABILITY_DISCOVERY_SCAN_MS\)[\s\S]*?CAPABILITY_DISCOVERY_SCAN_MS \/ 2/)
 })
@@ -604,7 +590,7 @@ test('capability probe runs outside the daemon event loop', () => {
   assert.match(source, /function probeFaultInjectionIsolated[\s\S]*?spawn\(process\.execPath, \[__filename, FI_PROBE_CHILD_ARG\]/)
   assert.match(source, /probeFaultInjectionIsolated[\s\S]*?detached: process\.platform !== 'win32'/)
   assert.match(source, /inventory probe child timed out[\s\S]*?signalProcessTree|signalProcessTree[\s\S]*?inventory probe child timed out/)
-  assert.match(source, /buildCapabilities\(cfg, \{[\s\S]*?initial inventory pending/)
+  assert.match(source, /initialCapabilityRefresh = refreshCapabilityReports\(cfg, \{ force: true \}\)/)
   assert.match(source, /initialCapabilityRefresh\.then\(\(\) => fiLoop\(cfg\)\)/)
   assert.match(source, /process\.argv\.includes\(FI_PROBE_CHILD_ARG\)[\s\S]*?probeFaultInjection\(cfg\)/)
 })
@@ -1320,7 +1306,7 @@ test('server client bundle includes the managed FI runtime helper', () => {
     path.join(process.cwd(), 'src/app/api/ingest/setup/bundle/route.ts'),
     'utf8',
   )
-  assert.match(source, /scripts\/lib\/fi-python-runtime\.js/)
+  assert.match(source, /scripts\/lib\/fi-python-runtime\.cjs/)
   assert.match(source, /services\/executor\/src/)
 })
 

@@ -9,6 +9,14 @@ const failure = (code, message) => Object.assign(new Error(message), { code })
 const unavailable = reason => ({ enterprise: true, ready: false, canResolveTraceId: false, agents: [], models: [], agentCatalog: [], reason })
 const safeString = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value)
 
+function disambiguateLabels(records, suffix) {
+  const counts = new Map()
+  for (const { entry } of records) counts.set(entry.label, (counts.get(entry.label) || 0) + 1)
+  for (const record of records) {
+    if (counts.get(record.entry.label) > 1) record.entry.label += ` · ${suffix(record)}`
+  }
+}
+
 function createEnterpriseWs(options = {}) {
   const configFile = () => options.configFile || process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG || path.join(getAgentInsightHome(), 'client', 'jiuwen-enterprise.json')
   let state, fingerprint, capability, discoveredAt = 0, enabled = false
@@ -123,19 +131,29 @@ function createEnterpriseWs(options = {}) {
       // Bound concurrent connections even when the account has many authorized Agents.
       for (let start = 0; start < rows.length; start += 4) {
         entries.push(...await Promise.all(rows.slice(start, start + 4).map(async c => {
+          const groupName = typeof c.group_name === 'string' ? c.group_name.trim() : ''
+          const organization = groupName === '无组织' ? '' : groupName
           const traceAgentName = safeString(c.agent_name) ? c.agent_name.trim() : ''
-          const entry = { id: key(c, snapshot), label: `${c.agent_name || 'Agent'} · ${c.jiuwenclaw_name || c.jiuwenclaw_id} · ${c.group_name || c.group_id}`,
-            ...(traceAgentName && Array.from(traceAgentName).length <= 128 ? { traceAgentName } : {}), models: [], ready: false }
+          const entry = {
+            id: key(c, snapshot),
+            label: [c.agent_name || 'Agent', organization].filter(Boolean).join(' · '),
+            ...(traceAgentName && Array.from(traceAgentName).length <= 128 ? { traceAgentName } : {}),
+            models: [],
+            ready: false,
+          }
           try { const found = await catalog(target(c, snapshot)); entry.models = found.models; entry.ready = found.models.length > 0; if (!entry.ready) entry.unavailableReason = '目标 Agent 没有可用模型' }
           catch { entry.unavailableReason = '目标 Agent WebSocket 或模型目录不可用' }
-          return entry
+          return { entry, instanceName: c.jiuwenclaw_name || c.jiuwenclaw_id }
         })))
       }
       assertCurrent(snapshot)
-      const agentCatalog = [...new Map(entries.map(e => [e.id, e])).values()]
-      const counts = new Map()
-      for (const item of agentCatalog) counts.set(item.label, (counts.get(item.label) || 0) + 1)
-      for (const item of agentCatalog) if (counts.get(item.label) > 1) item.label += ` · ${item.id.slice(-8)}`
+      const records = [...new Map(entries.map(record => [record.entry.id, record])).values()]
+      disambiguateLabels(records, record => record.instanceName)
+      disambiguateLabels(records, record => record.entry.id.slice(-8))
+      const agentCatalog = records.map(({ entry }) => ({
+        ...entry,
+        label: `${entry.label} · JiuwenSwarm Enterprise`,
+      }))
       capability = { enterprise: true, ready: agentCatalog.some(e => e.ready), canResolveTraceId: true, agents: agentCatalog.map(e => e.id), models: [], agentCatalog,
         reason: !agentCatalog.length ? '账号没有授权 Agent，请在 JiuwenSwarm 管理面授予使用权限' : agentCatalog.every(e => !e.ready) ? '所有授权 Agent 的模型或 WebSocket 均未就绪' : undefined }
       discoveredAt = Date.now()

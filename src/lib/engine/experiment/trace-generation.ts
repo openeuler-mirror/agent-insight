@@ -36,7 +36,7 @@ import { dispatchCommand } from '@/lib/reliability/control-dispatch';
 import { hasUsableTraceInteractions } from '@/lib/engine/experiment/fi-orchestrate';
 import type { SkillExecutionSnapshot } from '@/lib/skill-workbench/execution-target';
 import { executionModelMatches } from '@/lib/skill-workbench/execution-model';
-import { readJiuwenSessionIndex } from '@/lib/ingest/otel/jiuwen/spool';
+import { readJiuwenSessionIndex, singleJiuwenTraceId } from '@/lib/ingest/otel/jiuwen/spool';
 import { isTraceGenerationFailureRetryable } from './trace-retry-policy';
 import { normalizeConversationTurns, toExecutionConversation, executionConversationSchema, type ExecutionConversation } from '@/lib/evaluation-conversation';
 import { replayConversation } from './conversation-evidence';
@@ -173,12 +173,8 @@ export async function traceIdFromCompletedCommand(resultJson: string | null | un
   if (!/^web_[A-Za-z0-9_-]{8,100}$/.test(sessionId)) return null;
   const deadline = Date.now() + timeoutMs;
   do {
-    const index = readJiuwenSessionIndex();
-    const keys = index.sessionToKeys.get(sessionId);
-    if (keys?.size === 1 && !index.multiTraceSessions.has(sessionId)) {
-      const key = [...keys][0];
-      if (/^[a-f0-9]{32}$/.test(key)) return `jiuwen-${key}`;
-    }
+    const traceId = singleJiuwenTraceId(readJiuwenSessionIndex(), sessionId);
+    if (traceId) return traceId;
     if (Date.now() >= deadline) return null;
     await sleep(1_000);
   } while (true);

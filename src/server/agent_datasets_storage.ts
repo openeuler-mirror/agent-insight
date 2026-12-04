@@ -26,6 +26,7 @@ import {
   type RootCauseItem,
 } from '@/lib/dataset-case-root-causes';
 import { SYSTEM_BENCHMARK_DATASET_OWNER } from '@/lib/benchmark/dataset-ownership';
+import { withoutBenchmarkImportTag } from '@/lib/benchmark/presentation';
 import { normalizeConversationTurns, type ConversationTurn } from '@/lib/evaluation-conversation';
 import { ensureAssetVersion, withEvaluationAssetTransaction } from '@/lib/evaluation-assets/store';
 import { EvaluationAssetError, type AssetTransaction } from '@/lib/evaluation-assets/types';
@@ -258,7 +259,8 @@ export function normalizeFields(value: unknown, kind: DatasetKind): DatasetField
     return [{
       id: String(obj.id || key).trim() || key,
       key,
-      label: String(obj.label || key).trim() || key,
+      label: kind === 'benchmark' && key === 'externalCaseId' && obj.label === 'Harbor Task'
+        ? '任务标识' : String(obj.label || key).trim() || key,
       type,
       path: String(obj.path || '').trim() || undefined,
       displayType,
@@ -497,6 +499,7 @@ function recordFromDbRow(row: {
   } catch {
     casesRaw = [];
   }
+  const datasetTags = normalizeTags(tags);
   return {
     id: row.id,
     generationSource: row.generationSource,
@@ -506,7 +509,7 @@ function recordFromDbRow(row: {
     description: row.description,
     targetAgent: row.targetAgent,
     targetSkill: row.targetSkill ?? '',
-    tags: normalizeTags(tags),
+    tags: row.datasetKind === 'benchmark' ? withoutBenchmarkImportTag(datasetTags) : datasetTags,
     fields: normalizeFields(fieldsRaw, normalizeDatasetKind(row.datasetKind)),
     cases: row.generationSource === 'trace' ? normalizeTraceCases(casesRaw) : normalizeCases(casesRaw),
     datasetKind: normalizeDatasetKind(row.datasetKind),
@@ -535,6 +538,7 @@ function summaryFromDbRow(row: {
   let fields: unknown = [];
   try { tags = JSON.parse(row.tagsJson || '[]'); } catch { tags = []; }
   try { fields = JSON.parse(row.fieldsJson || '[]'); } catch { fields = []; }
+  const datasetTags = normalizeTags(tags);
   return {
     id: row.id,
     generationSource: row.generationSource,
@@ -544,7 +548,7 @@ function summaryFromDbRow(row: {
     description: row.description,
     targetAgent: row.targetAgent,
     targetSkill: row.targetSkill ?? '',
-    tags: normalizeTags(tags),
+    tags: row.datasetKind === 'benchmark' ? withoutBenchmarkImportTag(datasetTags) : datasetTags,
     fields: normalizeFields(fields, normalizeDatasetKind(row.datasetKind)),
     datasetKind: normalizeDatasetKind(row.datasetKind),
     caseCount: row.caseCount,

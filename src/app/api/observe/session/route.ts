@@ -298,7 +298,7 @@ export async function GET(request: Request) {
     const response=await sessionRequest(request);
     if(taskId&&response.ok)await revalidateCoreSession(taskId);
     return response;
-  }));}catch(error){const status=Number((error as {status?:number}).status)||503;return NextResponse.json({error:status===409?'Session changed; retry the request':'Session storage unavailable'},{status:[400,401,403,404,409,413,503].includes(status)?status:503});}
+  }));}catch(error){const status=Number((error as {status?:number}).status)||503;return NextResponse.json({error:status===409?'Session changed; retry the request':'Session storage unavailable'},{status:[400,401,403,404,409,413,503].includes(status)?status:503,headers:{'Cache-Control':'no-store'}});}
 }
 async function sessionRequest(request:Request){
     const { searchParams } = new URL(request.url);

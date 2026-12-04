@@ -26,7 +26,6 @@ import { RuntimeOptionsFields } from '../src/components/eval/RuntimeOptionsField
 import { normalizeAgentOptions, optionsToInputs, parseOptionInputs, resolveAgentOptions, validateDefinition } from '../packages/agent-runtime/index.cjs'
 import { loadRuntimeDefinitions, runtimeInvocationOptions } from '../packages/agent-runtime/loader.cjs'
 import { readSavedOptions, runtimeOptionsState } from '../src/lib/engine/experiment/runtime-options'
-import { normalizeBenchmarkAgentOptions } from '../packages/benchmark-protocol/src/contracts'
 import { assertBenchmarkExecutionTarget } from '../src/lib/benchmark/execution-targets'
 
 const definition = loadRuntimeDefinitions().find(item => item.descriptor.runtimeKey === 'mcts')!.descriptor
@@ -78,7 +77,6 @@ test('form follows target identity, preserves full JSON and blocks malformed JSO
 test('platform accepts generic values while the MCTS client validates its native CLI inputs', () => {
   for (const value of [[], 'flags', { mcts: { 'max-iters': 5 } }, { other: {} }, { ...options(), args: [] }]) {
     assert.throws(() => normalizeAgentOptions(value))
-    assert.throws(() => normalizeBenchmarkAgentOptions(value), { code: 'AGENT_OPTIONS_INVALID' })
     assert.equal(readSavedOptions(value), undefined)
   }
   for (const values of [{ 'max-iters': 0 }, { branching: -1 }, { 'max-turns-init': 1.5 },
@@ -99,24 +97,6 @@ test('platform accepts generic values while the MCTS client validates its native
     assert.throws(() => runtimeInvocationOptions('pi-mcts', 'pi-mcts', options({ [key]: 'override' })))
   }
   assert.throws(() => runtimeInvocationOptions('opencode', 'build', options()), { code: 'AGENT_DEFINITION_CHANGED' })
-})
-
-test('execution target requires a matching client definition and rejects changed digests', () => {
-  const manifest = { requiredCapabilities: ['git-workspace/v1', 'git-patch/v1'] }
-  for (const platform of ['pi-mcts', 'xiao-mcts']) {
-    for (const supported of [false, true]) {
-      const client = { clientId: 'fixture', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(), unboundAt: null,
-        capabilitiesJson: JSON.stringify({ actions: ['RUN_BENCHMARK_CASE'], platforms: [{ id: platform, agents: [platform],
-          parameterDefinitions: supported ? [definition] : [], runBenchmarkCase: { version: 1, returnsTraceId: true } }],
-        components: { 'git-workspace/v1': true, 'git-patch/v1': true, [`agent-runtime/${platform}/v1`]: true } }) }
-      const target = { platform, agent: platform, agentOptions: options() }
-      if (supported) {
-        assert.deepEqual(assertBenchmarkExecutionTarget(client as never, manifest as never, target).parameterDefinitions, [definition])
-        assert.throws(() => assertBenchmarkExecutionTarget(client as never, manifest as never, { ...target,
-          agentOptions: { ...options(), definitionDigest: `sha256:${'f'.repeat(64)}` } }), { code: 'AGENT_DEFINITION_CHANGED' })
-      } else assert.throws(() => assertBenchmarkExecutionTarget(client as never, manifest as never, target), { code: 'CLIENT_UPGRADE_REQUIRED' })
-    }
-  }
 })
 
 test('local templates preserve null, final client validation rejects it and template revisions preserve frozen options', t => {

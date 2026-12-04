@@ -16,10 +16,10 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listBenchmarkAdapters } from '@/lib/benchmark/adapter-registry';
 import {
+  benchmarkDatasetEvaluatorCards,
   benchmarkEvaluatorCard,
-  benchmarkEvaluatorCardsFromManifests,
+  benchmarkEvaluatorDisplayName,
 } from '@/lib/evaluators/benchmark-evaluator-cards';
 
 import {
@@ -56,33 +56,36 @@ test('evidence tree retains root files and groups nested files without merging e
   assert.equal(flat[0].item?.artifact.name, 'evaluation.json');
 });
 
-test('Benchmark evaluator catalog projects public card data from installed packages', () => {
-  const [manifest] = listBenchmarkAdapters();
-  const [card] = benchmarkEvaluatorCardsFromManifests([manifest]);
-  assert.equal(card.id, `benchmark:${manifest.evaluation.evaluatorKey}`);
-  assert.equal(card.name, manifest.presentation?.evaluator?.displayName);
-  assert.equal(card.outputDescription, manifest.presentation?.evaluator?.outputDescription);
+test('Harbor evaluator card labels the Benchmark scope', () => {
+  const card = benchmarkEvaluatorCard({ evaluatorKey: 'harbor', benchmarkName: 'Harbor' });
+  assert.equal(card.id, 'benchmark:harbor');
+  assert.equal(card.name, 'Benchmark Evaluator');
   assert.deepEqual(card.targetTypes, ['Benchmark']);
-  assert.deepEqual(card.scenarios, [manifest.displayName]);
-  assert.equal('schemas' in card, false);
-  assert.equal('evaluation' in card, false);
-  assert.deepEqual(card, benchmarkEvaluatorCard({
-    evaluatorKey: manifest.evaluation.evaluatorKey,
-    benchmarkName: manifest.displayName,
-    presentation: manifest.presentation,
-  }));
+  assert.equal(benchmarkEvaluatorDisplayName('SWE-bench Verified (Harbor)'), 'SWE-bench Verified Evaluator');
+});
 
-  const another = {
-    ...manifest,
-    adapterKey: 'another-benchmark',
-    displayName: 'Another Benchmark',
-    evaluation: { ...manifest.evaluation, evaluatorKey: 'another-evaluator' },
+test('preset catalog lists each ready Harbor dataset under its own evaluator card', () => {
+  const benchmark = {
+    adapterKey: 'harbor',
+    evaluatorKey: 'harbor',
+    displayName: 'SWE-bench Verified · Harbor',
+    status: 'ready',
   };
-  assert.deepEqual(
-    benchmarkEvaluatorCardsFromManifests([manifest, another]).map((item) => item.id),
-    [card.id, 'benchmark:another-evaluator'],
-  );
-  assert.throws(() => benchmarkEvaluatorCardsFromManifests([manifest, manifest]), /evaluatorKey 重复/);
+  const cards = benchmarkDatasetEvaluatorCards([
+    { id: 'swe', benchmark },
+    { id: 'other', benchmark: { ...benchmark, displayName: 'Another Benchmark' } },
+    { id: 'same-name', benchmark },
+    { id: 'importing', benchmark: { ...benchmark, status: 'importing' } },
+    { id: 'legacy', benchmark: { ...benchmark, adapterKey: 'legacy' } },
+    { id: 'ordinary' },
+  ]);
+  assert.deepEqual(cards.map(({ id, name }) => [id, name]), [
+    ['benchmark:harbor:swe', 'SWE-bench Verified Evaluator'],
+    ['benchmark:harbor:other', 'Another Benchmark Evaluator'],
+    ['benchmark:harbor:same-name', 'SWE-bench Verified Evaluator'],
+  ]);
+  assert.deepEqual(cards[0].scenarios, ['SWE-bench Verified']);
+  assert.doesNotMatch(cards[0].runtimeNote || '', /harbor/i);
 });
 
 test('Benchmark Presentation formats values without reading Evidence', () => {

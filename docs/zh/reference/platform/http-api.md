@@ -17,10 +17,10 @@ changefreq: "monthly"
 | 可靠性客户端 API | 注册、设备凭证、配置与控制回执 | [可靠性客户端与控制接口](../reliability/client-control-api.md) |
 | Trace 接入 API | 接收采集器或 OTel 导出器数据 | [Trace HTTP 接入](../observability/trace-ingestion.md) |
 | 平台内置评估器 | 将单次评估结果交给平台 | [评估器输出](../evaluation/evaluator-output.md) |
-| 独立 Benchmark Evaluator | 平台派发官方 Benchmark 评判任务 | [Benchmark 评测协议](../evaluation/benchmark-protocol.md) |
+| Harbor Benchmark | 客户端作答评分、结果归档与单题重跑 | [Benchmark 评测协议](../evaluation/benchmark-protocol.md) |
 | 内部引擎函数、数据模型 | 仓内开发与扩展 | [API 与内部契约](./api-and-contracts.md) |
 
-URL 使用部署地址作为前缀；若部署在子路径下，还需包含实际配置的路径前缀。平台默认端口 `3000` 与独立 Evaluator 端口是不同配置，见[运行配置](./configuration.md)。
+URL 使用部署地址作为前缀；若部署在子路径下，还需包含实际配置的路径前缀。平台默认端口为 `3000`。[运行配置](./configuration.md)
 
 ## 平台用户解析
 

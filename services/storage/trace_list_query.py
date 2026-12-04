@@ -28,6 +28,14 @@ class UseCompatibility(Exception):
     pass
 
 
+def agent_group_summary(groups):
+    ranked = sorted(groups.items(), key=lambda item: (-item[1], *item[0]))
+    return {'agentGroups': [
+        {'agentName': agent, 'framework': framework, 'traces': count}
+        for (agent, framework), count in ranked[:200]
+    ]}
+
+
 @dataclasses.dataclass
 class ListPlan:
     mode: str
@@ -49,6 +57,8 @@ class ListPlan:
             mode = 'facet'
         elif params.get('summary') == 'agents':
             mode = 'agents'
+        elif params.get('summary') == 'agentGroups':
+            mode = 'agentGroups'
         elif facet is not None or params.get('summary') is not None:
             raise UseCompatibility('unsupported_facet')
         elif mode not in ('records','stats') or not _flag(params.get('paginated')):

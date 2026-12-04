@@ -22,48 +22,39 @@ import { BenchmarkArtifactContent } from '../src/components/eval/BenchmarkArtifa
 import { canPreviewBenchmarkArtifact, isMarkdownBenchmarkArtifact, resolveBenchmarkArtifactPreview } from '../src/lib/benchmark/presentation';
 import { BenchmarkArtifactActions } from '../src/components/eval/BenchmarkArtifactActions';
 
-test('benchmark evidence directories render as keyboard-accessible expandable folders with file actions', () => {
-  const artifact = (name: string, mediaType = 'text/plain') => ({ name, kind: 'test-output', mediaType, sizeBytes: 0, contentUrl: '/artifact' });
+test('Benchmark evidence renders one ZIP action and hides the submission and evidence file list', () => {
+  const artifact = (name: string, kind: string) => ({ name, kind, mediaType: 'application/octet-stream', sizeBytes: 1, contentUrl: '/artifact' });
   const html = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
-    user: 'synthetic', submissions: [artifact('poc')],
-    evidence: [artifact('evaluation.json', 'application/json'), artifact('judge-evidence/nested/vuln.stderr'), artifact('public-feedback/generator.json', 'application/json'), artifact('official-output.zip', 'application/zip')],
+    user: 'synthetic',
+    experimentId: 'experiment',
+    completed: true,
+    submissions: [artifact('answer.zip', 'submission')],
+    evidence: [artifact('verifier/report.json', 'verifier'), artifact('verifier/reward.txt', 'verifier')],
   }));
-  assert.equal((html.match(/<details/g) || []).length, 3);
-  assert.match(html, /<summary[^>]*>judge-evidence\//);
-  assert.match(html, /<summary[^>]*>nested\//);
-  assert.match(html, /<summary[^>]*>public-feedback\//);
-  assert.match(html, /vuln.stderr/);
-  assert.equal((html.match(/>查看<\/button>/g) || []).length, 4);
-  assert.equal((html.match(/>下载<\/button>/g) || []).length, 5);
-  assert.match(html, /0 B/);
+  assert.equal((html.match(/<button/g) || []).length, 1);
+  assert.match(html, /下载评测证据（ZIP）/);
+  assert.doesNotMatch(html, /answer\.zip|report\.json|reward\.txt|运行记录|<details/);
 });
 
-test('flat SWE-bench artifacts keep their existing labels and actions without folders', () => {
-  const artifact = (name: string, kind: string) => ({ name, kind, mediaType: 'text/plain', sizeBytes: 12, contentUrl: '/artifact' });
-  const html = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
-    user: 'synthetic', submissions: [artifact('model.patch', 'submission')],
-    evidence: [artifact('report.json', 'official-report'), artifact('test_output.txt', 'test-output'), artifact('run_instance.log', 'harness-log')],
-    presentation: { artifacts: [{ source: 'evidence', kind: 'official-report', label: '报告输出', order: 20 }] },
+test('standalone scoring evidence remains downloadable, and unrelated artifacts hide the action', () => {
+  const artifact = (name: string, kind: string, evidenceSource?: string) => ({
+    name, kind, evidenceSource, mediaType: 'text/plain', sizeBytes: 0, contentUrl: '/artifact',
+  });
+  const props = {
+    user: 'synthetic',
+    experimentId: 'experiment',
+    completed: false,
+    submissions: [artifact('answer.zip', 'submission')],
+  };
+  const standalone = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
+    ...props, evidence: [artifact('test-stdout.txt', 'verifier')],
   }));
-  assert.equal(html.includes('<details'), false);
-  assert.match(html, /报告输出/);
-  assert.match(html, /model.patch/);
-  assert.match(html, /test_output.txt/);
-  assert.match(html, /run_instance.log/);
+  assert.match(standalone, /下载评测证据（ZIP）/);
+  const unrelated = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
+    ...props, evidence: [artifact('stderr.log', 'test-output', 'platform'), artifact('run.log', 'harness-log')],
+  }));
+  assert.equal(unrelated, '');
 });
-
-test('evidence UI preserves Unicode names and distinguishes declared provenance from unverified kinds', () => {
-  const artifact = (name: string, evidenceSource?: string) => ({ name, evidenceSource, kind: 'official-report', mediaType: 'application/json', sizeBytes: 2, contentUrl: '/artifact' })
-  const html = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
-    user: 'synthetic', submissions: [],
-    evidence: [artifact('官方目录/测试 结果.json', 'official-file'), artifact('controller/stderr.log', 'platform'), artifact('legacy.json')],
-  }))
-  assert.match(html, /测试 结果.json/)
-  assert.match(html, /官方文件（接入声明）/)
-  assert.match(html, /平台诊断/)
-  assert.match(html, /来源未声明/)
-})
-
 
 test('Markdown evidence is recognized by MIME or original filename, without guessing from other text', () => {
   for (const artifact of [
@@ -99,7 +90,7 @@ test('Markdown preview does not activate embedded HTML or unsafe link protocols'
   assert.match(html, /href="https:\/\/example.com\/report"/);
 });
 
-test('HTML, CSV and JSONL use shared format detection and expose a view action', () => {
+test('HTML, CSV and JSONL use shared format detection', () => {
   const files = [
     { name: 'report.HTML', mediaType: 'application/octet-stream', format: 'html', renderer: 'html' },
     { name: 'scores.dat', mediaType: 'TEXT/CSV; charset=utf-8', format: 'csv', renderer: 'csv' },
@@ -109,11 +100,6 @@ test('HTML, CSV and JSONL use shared format detection and expose a view action',
   for (const { name, mediaType, format, renderer } of files) {
     assert.deepEqual(resolveBenchmarkArtifactPreview({ name, mediaType }), { format, renderer, load: 'text' });
   }
-  const html = renderToStaticMarkup(createElement(BenchmarkArtifactActions, {
-    user: 'synthetic', submissions: [],
-    evidence: files.map(({ name, mediaType }) => ({ name, mediaType, sizeBytes: 1, kind: 'test-output', contentUrl: '/artifact' })),
-  }));
-  assert.equal((html.match(/>查看<\/button>/g) || []).length, files.length);
 });
 
 test('HTML allows inline scripts only inside the sandboxed frame', () => {

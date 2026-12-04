@@ -18,6 +18,7 @@
 
 
 import Link from 'next/link';
+import { publicTraceId, traceTarget } from '@/lib/trace-reference';
 import { traceRelationsPending } from '@/lib/trace/parent-agent';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useMemo, useRef, useState, Suspense } from 'react';
@@ -114,6 +115,7 @@ interface TraceUserTag {
 interface Execution {
     timestamp: string;
     framework?: string;
+    is_subagent?: boolean;
     traceThreadId?: string;
     trace_thread_id?: string;
     sourceExecutionId?: string;
@@ -325,6 +327,8 @@ function ReliabilityAnomalyChip({
 function getFrameworkLabel(framework?: string | null): string {
     const value = String(framework || '').trim();
     switch (value.toLowerCase()) {
+        case 'harbor':
+            return 'Benchmark';
         case 'langfuse-langgraph':
             return 'Langfuse-Langgraph';
         case 'opencode':
@@ -643,7 +647,8 @@ function TracePageContent() {
     const [sortDir, setSortDir] = useQueryState('dir', parseAsString.withDefault('desc'));
     const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
     const [pageSize, setPageSize] = useQueryState('size', parseAsInteger.withDefault(20));
-    const [{ taskId: taskIdParam, executionId: executionIdParam }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, step: parseAsString, workflowTaskId: parseAsString });
+    const [{ taskId: taskIdParam, executionId, benchmarkRunId }, setTraceTarget] = useQueryStates({ taskId: parseAsString, executionId: parseAsString, benchmarkRunId: parseAsString, step: parseAsString, workflowTaskId: parseAsString });
+    const executionIdParam = executionId || (benchmarkRunId && /^erun_[a-f0-9]{32}$/.test(benchmarkRunId) ? `harbor:${benchmarkRunId}` : null);
     const [search, setSearch] = useQueryState('q', traceFilterParsers.q);
     const [showFilters, setShowFilters] = useState(false);
     const [clausesRaw, setClausesRaw] = useQueryState('f', traceFilterParsers.f);
@@ -795,7 +800,8 @@ function TracePageContent() {
     const handleSelectExecution = useCallback((e: Execution | null) => {
         setSelectedExecution(e);
         const id = e ? (e.task_id || e.upload_id || null) : null;
-        void setTraceTarget({ taskId: id, executionId: null, step: null, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
+        const target = traceTarget(id, id && publicTraceId(id) !== id ? e?.upload_id : null);
+        void setTraceTarget({ ...target, step: null, workflowTaskId: null }, { history: id ? 'push' : 'replace' });
         if (id) reportTraceDetailView(id);
     }, [setTraceTarget, reportTraceDetailView]);
 
@@ -1195,7 +1201,7 @@ function TracePageContent() {
     ];
     const frameworkOptions: SelectOption[] = [
         { value: 'all', label: t('common.all') },
-        ...frameworks.map(f => ({ value: f, label: f })),
+        ...frameworks.map(f => ({ value: f, label: getFrameworkLabel(f) })),
     ];
     const sourceOptions: SelectOption[] = [
         { value: 'all', label: t('common.all') },
@@ -1635,7 +1641,7 @@ function TracePageContent() {
                                 sources={selectedTraces.map(item => ({
                                     taskId: item.task_id || item.upload_id || '',
                                     executionId: item.upload_id,
-                                    label: item.query || item.task_id || item.upload_id || 'Trace',
+                                    label: item.query || publicTraceId(item.task_id || item.upload_id || 'Trace'),
                                 }))}
                                 onSaved={clearTraceSelection}
                             />
@@ -1695,8 +1701,12 @@ function TraceDetailView({
             && session?.taskId === taskId && session.difyProjection?.linkedTraces > 0 && !params.has('workflowTaskId')) {
             params.set('workflowTaskId', taskId);
         }
-        params.set('taskId', newTaskId);
         params.delete('step');
+        params.delete('benchmarkRunId');
+        params.delete('taskId');
+        const visibleId = publicTraceId(newTaskId);
+        if (visibleId === newTaskId) params.set('taskId', newTaskId);
+        else params.set('benchmarkRunId', visibleId);
         params.delete('executionId');
         router.push(`${window.location.pathname}?${params.toString()}`, { scroll: false });
     }, [router, searchParams, taskId, execution.framework, session]);
@@ -1921,7 +1931,7 @@ function TraceDetailView({
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = filenameMatch?.[1] || ('trace-' + safeFilenameSegment(taskId) + '.json');
+            link.download = filenameMatch?.[1] || ('trace-' + safeFilenameSegment(publicTraceId(taskId)) + '.json');
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -1969,7 +1979,7 @@ function TraceDetailView({
                         SUB-AGENT{subagentType ? ` · ${subagentType}` : ''}
                     </span>
                 )}
-                <IdChip value={taskId} head={8} tail={6} />
+                <IdChip value={publicTraceId(taskId)} head={8} tail={6} />
                 <StatusBadge
                     title={execStatus === 'timed_out' ? t('tracePage.statusTimedOutHint') : undefined}
                     status={execStatus === 'running' ? 'running' : execStatus === 'failed' ? 'error' : execStatus === 'interrupted' ? 'cancelled' : execStatus === 'timed_out' ? 'warning' : 'success'}
@@ -2088,7 +2098,7 @@ function TraceDetailView({
                     sources={[{
                         taskId,
                         executionId: execution.upload_id,
-                        label: execution.query || taskId,
+                        label: execution.query || publicTraceId(taskId),
                     }]}
                 />
             )}
@@ -2368,7 +2378,7 @@ function Row({
             </Td>
             {columnVisibility.traceId && (
                 <Td>
-                    <IdChip value={id} adaptive />
+                    <IdChip value={publicTraceId(id)} adaptive />
                 </Td>
             )}
             {columnVisibility.user && (
@@ -2388,7 +2398,10 @@ function Row({
             {columnVisibility.agent && (
                 <Td>
                     <TruncateText className="text-foreground text-sm">
-                        {getAgentDisplayName(e.agent || (e.agents && e.agents.length > 0 ? e.agents[0] : null) || e.framework || '-')}
+                        {getAgentDisplayName(
+                            e.agent || e.agents?.[0] || getFrameworkLabel(e.framework) || '-',
+                            e.is_subagent ? undefined : e.framework,
+                        )}
                     </TruncateText>
                     {sourceKind && (
                         <span className="mt-0.5 block text-[11px] text-foreground-muted">

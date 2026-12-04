@@ -6,7 +6,7 @@ import math
 
 from .collector_sources import NAMESPACE, CollectorSourcePending
 from .contracts import content_hash, identifier
-from .trace_list_query import BATCH_SIZE, UseCompatibility
+from .trace_list_query import BATCH_SIZE, UseCompatibility, agent_group_summary
 
 
 def literal(value):
@@ -106,6 +106,11 @@ def query_trace_list(store, workspace, routes, plan):
             row = json.loads(store._request(sql,parameters=params))
             for key in ('total','failedCount','toolCalls','toolErrors'):totals[key] += int(row[key])
             totals['latencySum'] += float(row['latencySum'])
+        elif plan.mode == 'agentGroups':
+            sql = "SELECT agent_name,framework,count() AS count"+base+" AND agent_name!='' GROUP BY agent_name,framework FORMAT JSONEachRow"
+            for line in store._request(sql,parameters=params).splitlines():
+                row = json.loads(line)
+                facets[(row['agent_name'],row['framework'])] += int(row['count'])
         elif plan.mode == 'facet' and plan.facet == 'user':
             owners = {route['trace_id']: route['owner_login'] or route['owner_principal_id'] for route in group}
             sql = 'SELECT trace_id' + base + ' FORMAT JSONEachRow'
@@ -120,6 +125,7 @@ def query_trace_list(store, workspace, routes, plan):
                     row=json.loads(line);facets[row['value']] += int(row['count'])
     if plan.mode == 'records':return {'rows':records}
     if plan.mode == 'agents':return {'agents':sorted(value for value in facets if value)}
+    if plan.mode == 'agentGroups':return agent_group_summary(facets)
     if plan.mode == 'facet':return [{'value':value,'count':count} for value,count in sorted(facets.items(),key=lambda item:(-item[1],item[0]))]
     return {'stats':dict(total=totals['total'],failedCount=totals['failedCount'],avgLatencyMs=totals['latencySum']/totals['total'] if totals['total'] else 0,
                          toolErrorRate=math.floor(totals['toolErrors']/totals['toolCalls']*1000+.5)/10 if totals['toolCalls'] else 0)}

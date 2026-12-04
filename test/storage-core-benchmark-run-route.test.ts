@@ -10,7 +10,7 @@ function fixture(status:string,result:unknown,executorCallbackBaseUrl?:string){
  const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,require:(id:string)=>({
   './experiments':{requireCoreExperimentContext:()=>context},
   '@/lib/benchmark/scheduler':{startBenchmarkExperiment:async(input:Record<string,unknown>)=>{calls.push(input);return result;}},
-  '@/lib/benchmark/evaluator-runtime-config':{defaultEvaluatorRuntimeConfigProvider:{snapshot:()=>({executorCallbackBaseUrl})}},
+  '@/lib/benchmark/executor-callback-config':{defaultExecutorCallbackConfigProvider:{snapshot:()=>({executorCallbackBaseUrl})}},
   '@/lib/usage-analytics/collector':{recordUsageEvent:(event:{eventKey:string})=>usage.push(event.eventKey)},
  }[id]??{}),console,Response,URL,process:{env:{NEXT_PUBLIC_URL_PREFIX:'/insight/'}},Symbol,Set});
  return {calls,usage,run:(module.exports as {runCoreExperimentRoute:(id:string)=>Promise<Response>}).runCoreExperimentRoute};

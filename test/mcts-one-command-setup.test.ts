@@ -30,7 +30,6 @@ import { isMctsRepoPath, mctsInstallCommand } from '@/lib/ingest/setup/mcts-inst
 const require = createRequire(import.meta.url);
 const { readMctsEnvFile, saveMctsRepoDir, mctsPaths, mctsUpstream } = require('../services/executor/src/mcts-config.cjs');
 const { loadConfig } = require('../scripts/agent-trace-collectors/mcts-xgovernor-proxy/run.cjs');
-const { probeMctsBenchmarkRuntime } = require('../services/executor/src/mcts-runtime.cjs');
 const repository = process.cwd();
 
 async function execute(command: string, env: NodeJS.ProcessEnv, cwd: string) {
@@ -136,10 +135,6 @@ test('one copied command persists configuration before client startup, supports 
     const original = await fs.readFile(f.configEnv, 'utf8');
     const wrapper = path.join(f.env.HOME!, '.local/bin/agent-insight-mcts-run');
     await fs.rm(path.join(f.insight, 'collectors/shared'), { recursive: true });
-    assert.deepEqual(probeMctsBenchmarkRuntime({
-        mctsRepoDir: f.repoDir,
-        mctsTraceLauncher: path.join(f.insight, 'collectors/mcts-xgovernor-proxy/run.cjs'),
-    }), { ready: true });
     const result = await execute(`'${wrapper}' --strict -- bash testcases_union/run_union.sh`, f.env, f.repoDir);
     assert.equal(result.code, 0, result.stderr);
     const injected = /PYTHON_PROXY=(http:\/\/127\.0\.0\.1:\d+)/.exec(result.stdout)?.[1];

@@ -19,7 +19,7 @@
 Hook points (plugin.json — must be 4 dot-separated segments):
   - ``*.Chat.message.received`` → note user
   - ``*.Tool.*.post`` → note tool
-  - ``*.Llm.complete.post`` → assistant completion text (Insight ⓪)
+  - ``*.Llm.complete.post`` → assistant completion and token usage
   - ``*.Session.lifecycle.state`` → flush OTLP on idle/complete
 
 ``stream_delta`` is gateway-invoked on the RAS hooker for ① only and cannot be
@@ -400,8 +400,11 @@ def handle_llm_complete_post(payload: dict[str, Any]) -> dict[str, Any]:
         )
         return {"result": "accept"}
     text = extract_llm_completion_text(payload)
-    if text:
-        _safe(otel_trace.note_stream, sid, text, channel="llm_output")
+    response = payload.get("response")
+    message = response.get("message") if isinstance(response, dict) else None
+    usage = message.get("usage") if isinstance(message, dict) else None
+    has_tools = isinstance(message, dict) and bool(message.get("tool_calls"))
+    _safe(otel_trace.note_completion, sid, text, usage, has_tools=has_tools)
     return {"result": "accept"}
 
 

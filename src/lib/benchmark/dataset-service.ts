@@ -15,6 +15,7 @@
  */
 
 import {createHash} from 'node:crypto'
+import { presetDatasetId, registerHarborPreset } from './preset-catalog'
 import {benchmarkCoreContext,benchmarkCoreRpc,usesCoreBenchmark} from './core-store'
 import { recordPublishedDatasetVersion } from '@/server/agent_datasets_storage'
 import { randomUUID } from 'node:crypto'
@@ -34,7 +35,9 @@ type ImportBenchmarkDatasetInput = {
   user: string
   name: string
   description?: string
-  adapterKey: string
+  adapterKey?: string
+  createOnly?: boolean
+  shareWorkspace?: boolean
   source?: Record<string, JsonValue>
   cases: unknown[]
 }
@@ -59,8 +62,8 @@ function datasetFieldKey(path: string): string {
 }
 
 export function buildBenchmarkDatasetFields(
-  adapterKey: string,
-  adapter: ReturnType<typeof getBenchmarkAdapter>,
+  adapterKey = 'harbor',
+  adapter = getBenchmarkAdapter(adapterKey),
 ): JsonValue {
   const columns = adapter.manifest.presentation?.caseTable.columns || []
   const fields: Array<Record<string, JsonValue>> = []
@@ -112,12 +115,13 @@ export function buildBenchmarkDatasetFields(
   return fields as JsonValue
 }
 
-export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput): Promise<{
+export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput, destination?: 'platform-preset'): Promise<{
   id: string
   contentHash: string
   caseCount: number
   reused: boolean
 }> {
+  const adapterKey = input.adapterKey || 'harbor'
   const user = input.user.trim()
   const name = input.name.trim()
   if (!user || !name) {
@@ -127,13 +131,13 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     throw new BenchmarkProtocolError('DATASET_EMPTY', 'Benchmark 数据集至少包含一个 Case', 400)
   }
 
-  const original={user,name,description:input.description||'',adapterKey:input.adapterKey,source:input.source||{},cases:input.cases}
-  if(usesCoreBenchmark()){
+  const original={user,name,description:input.description||'',adapterKey,source:input.source||{},cases:input.cases,...(input.createOnly ? { createOnly: true } : {}),...(input.shareWorkspace ? { shareWorkspace: true } : {})}
+  if(destination !== 'platform-preset' && usesCoreBenchmark()){
     const context=benchmarkCoreContext();if(user!==context.actor.username)throw new BenchmarkProtocolError('DATASET_ACTOR_MISMATCH','数据集用户与当前身份不一致',403)
     const prior=await benchmarkCoreRpc<{id:string;contentHash:string;caseCount:number}|null>('lookup_operation',{kind:'dataset_import',operation_key:context.operationKey,operation_request:original})
     if(prior)return {id:prior.id,contentHash:prior.contentHash,caseCount:prior.caseCount,reused:true}
   }
-  const adapter = getBenchmarkAdapter(input.adapterKey)
+  const adapter = getBenchmarkAdapter(adapterKey)
   const seenCaseIds = new Set<string>()
   const rows = input.cases.map((rawCase, ordinal) => {
     const split = adapter.validateAndSplitCase(rawCase)
@@ -179,7 +183,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     },
   }))
   const publicCasesJson = canonicalJson(publicCases)
-  const fieldsJson = canonicalJson(buildBenchmarkDatasetFields(input.adapterKey, adapter))
+  const fieldsJson = canonicalJson(buildBenchmarkDatasetFields(adapterKey, adapter))
   const referenceCasesJson = canonicalJson(
     publicCases.map(({ id, input: caseInput, expectedOutput, evaluationFocus, tags }) => ({
       id,
@@ -203,21 +207,26 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
   const sourceProfile = typeof input.source?.profileKey === 'string' ? input.source.profileKey : ''
   const datasetTags = [adapter.manifest.displayName, sourceProfile].filter(Boolean)
 
-  if(usesCoreBenchmark()){
-    const context=benchmarkCoreContext();if(user!==context.actor.username)throw new BenchmarkProtocolError('DATASET_ACTOR_MISMATCH','数据集用户与当前身份不一致',403)
-    const id='bd_'+createHash('sha256').update(JSON.stringify([context.actor.workspace,context.actor.principal,context.operationKey,input.adapterKey,contentHash])).digest('hex').slice(0,32)
+  if (destination === 'platform-preset' || usesCoreBenchmark()) {
+    const context = destination === 'platform-preset' ? undefined : benchmarkCoreContext()
+    const id = context
+      ? 'bd_'+createHash('sha256').update(JSON.stringify([context.actor.workspace,context.actor.principal,context.operationKey,adapterKey,contentHash])).digest('hex').slice(0,32)
+      : presetDatasetId(name)
     const caseId=(ordinal:number)=>'bdc_'+createHash('sha256').update(id+':'+ordinal).digest('hex').slice(0,32)
-    const result=await benchmarkCoreRpc<{id:string;contentHash:string;caseCount:number}>('dataset_import',{
-      dataset_id:id,adapter_key:input.adapterKey,content_hash:contentHash,source:input.source||{},
+    const payload = {
+      dataset_id:id,adapter_key:adapterKey,content_hash:contentHash,source:input.source||{},
+      ...(input.createOnly ? { create_only: true } : {}),
+      ...(input.shareWorkspace ? { share_workspace: true } : {}),
       public_dataset:{id:'public_'+id,name,description:input.description||'',datasetKind:'benchmark',tags:datasetTags,fields:JSON.parse(fieldsJson),cases:publicCases.map((row,index)=>({...row,id:caseId(index)}))},
       cases:rows.map((row,index)=>({id:caseId(index),externalCaseId:row.externalCaseId,ordinal:index,rawCase:JSON.parse(row.rawCaseJson),publicPayload:JSON.parse(row.publicPayloadJson),privatePayload:JSON.parse(row.privatePayloadJson)})),
-      operation_request:original,
-    })
+    }
+    if (destination === 'platform-preset') return registerHarborPreset(payload)
+    const result=await benchmarkCoreRpc<{id:string;contentHash:string;caseCount:number}>('dataset_import',{...payload, operation_request:original})
     return {id:result.id,contentHash:result.contentHash,caseCount:result.caseCount,reused:result.id!==id}
   }
 
   const sameContent = await prisma.benchmarkDataset.findFirst({
-    where: { user, adapterKey: input.adapterKey, contentHash },
+    where: { user, adapterKey: adapterKey, contentHash },
   })
   if (sameContent) {
     if (sameContent.status !== 'ready') {
@@ -238,7 +247,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
     where: { user_name: { user, name } },
     include: { _count: { select: { bindings: true } } },
   })
-  if (existing?.contentHash === contentHash && existing.adapterKey === input.adapterKey) {
+  if (existing?.contentHash === contentHash && existing.adapterKey === adapterKey) {
     return { id: existing.id, contentHash, caseCount: existing.caseCount, reused: true }
   }
   if (existing?._count.bindings) {
@@ -271,7 +280,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
       const dataset = await tx.benchmarkDataset.update({
         where: { id: existing.id },
         data: {
-          adapterKey: input.adapterKey,
+          adapterKey: adapterKey,
           contentHash,
           status: 'ready',
           caseCount: rows.length,
@@ -304,7 +313,7 @@ export async function importBenchmarkDataset(input: ImportBenchmarkDatasetInput)
         agentEvalDatasetId,
         user,
         name,
-        adapterKey: input.adapterKey,
+        adapterKey: adapterKey,
         contentHash,
         status: 'ready',
         caseCount: rows.length,

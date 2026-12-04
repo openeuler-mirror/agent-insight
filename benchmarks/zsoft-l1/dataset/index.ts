@@ -22,7 +22,7 @@ import { promisify } from 'node:util'
 import { type BenchmarkDatasetLoader, type JsonValue } from '../../../packages/benchmark-protocol/src/contracts'
 import { BenchmarkProtocolError } from '../../../packages/benchmark-protocol/src/errors'
 import type { ZsoftCase } from '../adapter'
-import { fingerprintSource } from '../evaluator/source-identity.cjs'
+import { fingerprintSource } from './source-identity.cjs'
 
 const execFileAsync = promisify(execFile)
 

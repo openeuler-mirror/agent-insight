@@ -235,7 +235,7 @@ class LegacyTraceList:
         return {'records':output,'page':page,'pageSize':size,'hasMore':len(selected)>size,'canViewAllTraces':grant.role in ('owner','admin')}
 
     def read(self,token,workspace,params):
-        from .trace_list_query import optimized_read
+        from .trace_list_query import agent_group_summary, optimized_read
         optimized=optimized_read(self,token,workspace,params)
         if optimized is not None:return optimized
         paged=self._native_record_page(token,workspace,params)
@@ -339,6 +339,9 @@ class LegacyTraceList:
             return (value is not None,value if value is not None else 0,row['task_id'])
         selected.sort(key=order,reverse=direction=='desc')
         if params.get('summary')=='agents':return finish({'agents':sorted({r['agentName'] for r in selected if r.get('agentName')})})
+        if params.get('summary')=='agentGroups':
+            groups = collections.Counter((r['agentName'],r.get('framework') or '') for r in selected if r.get('agentName'))
+            return finish(agent_group_summary(groups))
         if params.get('summary')=='traceIds':return finish({'traceIds':list(dict.fromkeys(r['task_id'] for r in selected))})
         latencies=[r['latency'] for r in selected if r['latency'] is not None]
         calls=sum(int(r.get('tool_call_count') or 0) for r in selected);errors=sum(int(r.get('tool_call_error_count') or 0) for r in selected)

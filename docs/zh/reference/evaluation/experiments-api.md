@@ -12,6 +12,7 @@ changefreq: "monthly"
 | 接口 | 参数与响应 |
 | --- | --- |
 | `GET /api/experiments` | 查询 `limit`（默认 `20`，范围 `1`～`100`）、`offset`（默认 `0`）、可选 `skillName`；返回 `{ items, total, limit, offset }`。普通列表排除逻辑删除、草稿及若干 Skill 专属 scope |
+| `GET /api/experiments/agents` | 返回 `{ agents, traceGenerationDiagnostics }`。Storage Core 按 Agent 和框架聚合当前账号可访问的主 Trace。历史聚合失败时仍返回在线客户端候选，并带 `HISTORICAL_TRACE_UNAVAILABLE` 诊断。 |
 | `GET /api/experiments/:id` | 返回实验详情，包含 Case、评估结果和阶段信息；返回字段会按实验类别变化，不应复用列表 item 类型解析所有详情 |
 | `GET /api/experiments/cancellations` | 返回当前用户最多 100 条 `pending` 取消记录：`{ cancellations }`，不是全部历史取消列表 |
 

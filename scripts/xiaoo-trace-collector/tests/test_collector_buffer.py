@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import otel_trace  # noqa: E402
+import hooker_main  # noqa: E402
 from otel_spans import SessionSpanBuffer  # noqa: E402
 
 
@@ -86,6 +87,39 @@ class CollectorBufferTests(unittest.TestCase):
             __import__("json").loads(path.read_text(encoding="utf-8"))
         )
         self.assertEqual(loaded.user_text, "persist me")
+
+    def test_completion_usage_survives_reload_and_attaches_once_per_llm_call(self) -> None:
+        sid = "xiaoo:usage-run"
+        with patch.object(hooker_main, "resolve_session_key", return_value=sid):
+            hooker_main.handle_llm_complete_post({"response": {"message": {
+                "text": None,
+                "tool_calls": [{"call_id": "first"}, {"call_id": "second"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24},
+            }}})
+            for call_id in ("first", "second"):
+                otel_trace.note_tool(sid, {"call": {"tool_name": "bash", "call_id": call_id}})
+            hooker_main.handle_llm_complete_post({"response": {"message": {
+                "text": "done",
+                "usage": {"prompt_tokens": 45, "completion_tokens": 0, "total_tokens": 45},
+            }}})
+            hooker_main.handle_llm_complete_post({"response": {"message": {"text": "no usage"}}})
+        buf = otel_trace._load_persisted("usage-run")
+        spans = buf.build_resource_spans()["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        models = [span for span in spans if span["name"].startswith("llm ")]
+        tools = [span for span in spans if span["name"].startswith("tool ")]
+        self.assertEqual(len(models), 3)
+        self.assertEqual(len(tools), 2)
+        self.assertTrue(all(span["parentSpanId"] == models[0]["spanId"] for span in tools))
+        usage_attrs = [
+            {attr["key"]: attr["value"]["intValue"] for attr in span["attributes"]
+             if attr["key"].startswith("gen_ai.usage.")}
+            for span in models
+        ]
+        self.assertEqual(usage_attrs, [
+            {"gen_ai.usage.input_tokens": "20", "gen_ai.usage.output_tokens": "4", "gen_ai.usage.total_tokens": "24"},
+            {"gen_ai.usage.input_tokens": "45", "gen_ai.usage.output_tokens": "0", "gen_ai.usage.total_tokens": "45"},
+            {},
+        ])
 
     def test_lifecycle_flush_flag(self) -> None:
         self.assertTrue(

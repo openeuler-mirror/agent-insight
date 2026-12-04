@@ -609,6 +609,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 value,error=self.body(max_bytes=128*1024*1024)
                 if error:self.reply(error,{'error':'Bounded Benchmark JSON required'});return
                 action=value.get('action');verified=False
+                if action in {'dataset_list','dataset_read','dataset_load','create'}:
+                    from .benchmark_presets import ensure_workspace_presets
+                    ensure_workspace_presets(runtime.control,token,workspace,None if action=='dataset_list' else value.get('dataset_id',''))
                 if action in {'dataset_import','create','start','checkpoint','dispatch_checkpoint','evaluation_prepare','retry_case','retry_evaluation','continuation_finish','load_work','load_dispatch','resume_work','claim_intents','finish_intent','classify_failure','import_submissions','prepare_evaluation_retry','prepare_case_retry','cancel_request','cancel_load','cancel_dispatch_bind','cleanup_confirm','cancel_control'}:
                     principal=runtime.iam.scope(token).principal_id
                     verified=verify_controller_proof(runtime.controller_key_file,'experiment-frozen-assets/v1',principal,workspace,self.request_body_hash,self.headers.get('x-storage-controller-proof'))
@@ -657,6 +660,9 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
                 value,error=self.body(max_bytes=64*1024*1024)
                 if error:self.reply(error,{'error':'JSON body required or Dataset exceeds budget'});return
                 datasets=DatasetStore(runtime.control);action=value.get('action')
+                if path==['datasets'] and action in {'list','get','versions'}:
+                    from .benchmark_presets import ensure_workspace_presets
+                    ensure_workspace_presets(runtime.control,token,workspace,None if action=='list' else value.get('dataset_id',''))
                 if path==['datasets','generation']:
                     from .dataset_generation import DatasetGeneration
                     result=DatasetGeneration(runtime.control,datasets,runtime.queries,runtime.authorized).dispatch(token,workspace,action,value)
@@ -822,6 +828,14 @@ def create_server(runtime, *, host='127.0.0.1', port=0):
             if self.command=='GET' and pieces==['v1','health']:
                 status, health = runtime.readiness()
                 self.reply(status, {**health,'http':self.server.http_metrics()});return
+            if self.command=='POST' and pieces==['v1','compat','benchmarks'] and params=={'catalog':'platform'}:
+                from .benchmark_presets import catalog_request
+                from .controller_protocol import verify_controller_proof
+                value,error=self.body(max_bytes=128*1024*1024)
+                if error:self.reply(error,{'error':'Bounded preset JSON required'});return
+                if not verify_controller_proof(runtime.controller_key_file,'benchmark-presets/v1','platform-presets','platform-presets',self.request_body_hash,self.headers.get('x-storage-controller-proof')):
+                    raise Forbidden('Platform preset controller required')
+                self.reply(200,{'value':catalog_request(runtime.control,value)});return
             if self.command=='POST' and pieces==['v1','compat','platform-control-capability']:
                 from .controller_protocol import verify_controller_proof
                 from .platform_controls import PlatformControls
