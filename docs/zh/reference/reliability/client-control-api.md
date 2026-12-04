@@ -134,6 +134,8 @@ WebSocket `/api/reliability/client/v1/control` 由 `scripts/control-server.js` �
 
 WebSocket 写入成功只表示写入 socket，送达需客户端 `RECEIVED`。ACK 窗口默认 5 秒（`AGENT_INSIGHT_RAS_ACK_TIMEOUT_SEC`，最小 1 秒）；通用命令 TTL 默认 30 秒（`AGENT_INSIGHT_RAS_COMMAND_TTL_SEC`，最小 5 秒），具体执行任务可覆盖 TTL。客户端的 `RECEIVED` HTTP 请求以命令剩余有效期为等待上限，最长 30 秒。执行任务等待命令状态时会检查该命令的 ACK 截止，未确认的 `SENT` 会转为 `DELIVERY_FAILED/ACK_TIMEOUT`，无需查询客户端列表触发。已确认或运行中的指令不受此 ACK 清理影响；收到 ACK 后响应丢失时，客户端不执行，已记录的 `RECEIVED` 按任务原有 TTL 和超时机制收敛，不以丢失 ACK 为由重发可能已运行的工作。不能因网络中断就无限重复同步或假定进程已退出。
 
+环境检查的 ACK 窗口至少为 30 秒。客户端对暂时失败的 ACK 会重试同一指令，向导只在平台确认检查送达失败后，最多重新派发两次。
+
 ## 用户级 RAS 能力配置
 
 这些接口管理用户 × 平台的 capability envelope，与客户端配置 revision/不可变快照是不同层。`GET/PUT /api/agent-ras/config` 都要求可解析用户，仅从请求读取 Key，不接受正文显式 user 选择。

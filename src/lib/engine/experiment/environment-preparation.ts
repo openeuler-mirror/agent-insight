@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/storage/prisma'
 import { ReliabilityError, deriveStatus, deriveServiceHealth, parseCapabilities } from '@/lib/reliability/client-registry'
 import { dispatchCommand } from '@/lib/reliability/control-dispatch'
-import { ackTimeoutMs, markSent, type CommandFrame } from '@/lib/reliability/command-bus'
+import { ackTimeoutMs, getCommand, markSent, type CommandFrame } from '@/lib/reliability/command-bus'
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership'
 import { benchmarkCoreRpc } from '@/lib/benchmark/core-store'
 import { findAgentDataset } from '@/server/agent_datasets_storage'
@@ -53,7 +53,7 @@ export async function createReuseEnvironmentPreparation(user: string, body: unkn
   if (!selection) return { state: 'skipped' as const }
   return createEnvironmentPreparation(user, { ...selection, requestId: parsed.data.requestId }, store, dispatch)
 }
-type CommandRow = { commandId: string; user: string; clientId: string; action: string; status: string; payloadJson: string; resultJson: string | null; errorMessage: string | null; expiresAt: Date; createdAt: Date; sentAt?: Date | null }
+type CommandRow = { commandId: string; user: string; clientId: string; action: string; status: string; payloadJson: string; resultJson: string | null; errorMessage: string | null; errorCode?: string | null; expiresAt: Date; createdAt: Date; sentAt?: Date | null }
 type DatasetCase = { id?: string; input?: string; values?: Record<string, unknown> }
 function json(value: string | null): Record<string, unknown> { try { return JSON.parse(value || '{}') } catch { return {} } }
 
@@ -86,13 +86,14 @@ export function environmentTask(row: CommandRow): EnvironmentTask {
     : ['FAILED', 'EXPIRED', 'DELIVERY_FAILED', 'SUCCEEDED'].includes(row.status) ? 'failed'
     : result.state === 'preparing' ? 'preparing' : 'checking'
   if (!['ready', 'needs_action', 'failed'].includes(state) && row.expiresAt.getTime() <= Date.now()) state = 'failed'
-  const unacked = row.status === 'SENT' && row.sentAt && row.sentAt.getTime() < Date.now() - ackTimeoutMs()
-  if (unacked) state = 'failed'
+  if (row.status === 'DELIVERY_FAILED' && row.errorCode === 'ACK_TIMEOUT') {
+    issues.push({ code: 'ACK_TIMEOUT', message: '执行主机未确认收到检查请求，请确认客户端连接后再次点击“下一步”。' })
+  }
   const durationHint = ['first_install_minutes', 'minutes'].includes(String(result.durationHint)) ? result.durationHint as EnvironmentTask['durationHint'] : undefined
   return {
     taskId: row.commandId, contextDigest: String(payload.contextDigest || ''), state, durationHint, issues,
     message: state === 'needs_action' ? `${typeof result.hostname === 'string' ? `主机 ${result.hostname}：\n` : ''}${issues.map(item => item.message).join('\n') || '请在执行机完成所需配置，然后再次点击“下一步”。'}`
-      : state === 'failed' ? issues.map(item => item.message).join('\n') || row.errorMessage || (unacked ? '执行主机未确认收到检查请求，请确认客户端连接后再次点击“下一步”。' : '运行环境准备中断或超时，请检查执行机后再次点击“下一步”。')
+      : state === 'failed' ? issues.map(item => item.message).join('\n') || row.errorMessage || '运行环境准备中断或超时，请检查执行机后再次点击“下一步”。'
       : state === 'preparing' && durationHint === 'first_install_minutes' && context?.dataset?.adapterKey === 'harbor'
         ? '正在下载并安装 Benchmark 执行组件，首次准备可能需要几分钟。完成后将自动进入下一步。'
         : preparationMessage(state, durationHint),
@@ -141,13 +142,13 @@ export async function createEnvironmentPreparation(user: string, body: unknown, 
       experiment: { mode: input.mode, timeoutSeconds: input.timeoutSeconds, concurrency: input.concurrency, ...(reliability ? { reliability } : {}) } })
   } catch { throw new ReliabilityError('ENVIRONMENT_CONTEXT_INVALID', '执行配置不合法或选择范围过大，请调整后再次点击“下一步”。', 400) }
   const hash = contextDigest(context)
-  await store.reliabilityCommand.updateMany({ where: { user, action: ACTION, status: 'SENT', sentAt: { lt: new Date(Date.now() - ackTimeoutMs()) } },
-    data: { status: 'DELIVERY_FAILED', errorCode: 'ACK_TIMEOUT', errorMessage: '执行主机未确认收到检查请求，请确认客户端连接后重试。', completedAt: new Date() } })
   const commandId = `env_${createHash('sha256').update(`${user}\0${input.requestId}`).digest('hex').slice(0, 40)}`
   const existing = await store.reliabilityCommand.findUnique({ where: { commandId } })
   if (existing && json(existing.payloadJson).contextDigest !== hash) throw new ReliabilityError('ENVIRONMENT_REQUEST_CONFLICT', '该请求对应的执行配置已变化，请重新点击“下一步”。', 409)
-  const active = existing || await store.reliabilityCommand.findFirst({ where: { user, clientId: input.clientId, action: ACTION, status: { in: ['CREATED', 'SENT', 'RECEIVED', 'RUNNING'] }, expiresAt: { gt: new Date() }, payloadJson: { contains: hash } }, orderBy: { createdAt: 'desc' } })
-  const row = active || await store.reliabilityCommand.upsert({ where: { commandId }, update: {}, create: {
+  let active = existing || await store.reliabilityCommand.findFirst({ where: { user, clientId: input.clientId, action: ACTION, status: { in: ['CREATED', 'SENT', 'RECEIVED', 'RUNNING'] }, expiresAt: { gt: new Date() }, payloadJson: { contains: hash } }, orderBy: { createdAt: 'desc' } })
+  if (active && isOverdueDelivery(active)) active = await getCommand(active.commandId, store)
+  const reusable = existing ? active || existing : active && !['DELIVERY_FAILED', 'EXPIRED'].includes(active.status) ? active : null
+  const row = reusable || await store.reliabilityCommand.upsert({ where: { commandId }, update: {}, create: {
     commandId, user, clientId: input.clientId, action: ACTION, payloadJson: JSON.stringify({ context, contextDigest: hash }), status: 'CREATED', expiresAt: new Date(Date.now() + TIMEOUT_MS),
   } })
   if (row.status === 'CREATED') {
@@ -158,9 +159,18 @@ export async function createEnvironmentPreparation(user: string, body: unknown, 
   return environmentTask(row)
 }
 
+function isOverdueDelivery(row: CommandRow): boolean {
+  return row.status === 'SENT' && Boolean(row.sentAt && row.sentAt.getTime() < Date.now() - ackTimeoutMs(ACTION))
+}
+
 export async function getEnvironmentPreparation(user: string, taskId: string, store: Store = prisma): Promise<EnvironmentTask> {
-  const row = await store.reliabilityCommand.findFirst({ where: { commandId: taskId, user, action: ACTION, client: { user, unboundAt: null } }, include: { client: true } })
+  let row = await store.reliabilityCommand.findFirst({ where: { commandId: taskId, user, action: ACTION, client: { user, unboundAt: null } }, include: { client: true } })
   if (!row) throw new ReliabilityError('ENVIRONMENT_TASK_NOT_FOUND', '环境准备任务不存在或无权访问', 404)
+  if (isOverdueDelivery(row)) {
+    const settled = await getCommand(taskId, store)
+    if (!settled) throw new ReliabilityError('ENVIRONMENT_TASK_NOT_FOUND', '环境准备任务不存在或无权访问', 404)
+    row = { ...row, ...settled }
+  }
   const task = environmentTask(row)
   if (task.state === 'ready') {
     const context = json(row.payloadJson).context as EnvironmentContext

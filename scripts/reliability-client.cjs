@@ -1414,7 +1414,7 @@ async function executeAction(cfg, frame, sendStatus) {
   }
 
   if (action === 'PREPARE_EXECUTION_ENVIRONMENT') {
-    await sendStatus('RUNNING', { result: { state: 'checking' } })
+    // RECEIVED already keeps the wizard in checking; do not block local work on an extra status write.
     try {
       const { executePreparation, markPreparationReported } = require(path.join(path.dirname(require.resolve(executionRuntimePath())), 'environment/task-runner.cjs'))
       const result = await executePreparation(frame, { cfg, baseDir: CLIENT_HOME,
@@ -2697,7 +2697,7 @@ function recoverEnvironmentTasks(cfg) {
       Object.assign(cfg, loadConfig())
       await reportEnvironmentCapabilities(cfg, result)
     }
-    try { await sendCommandStatus(cfg, commandId, result.state === 'failed' ? 'FAILED' : 'SUCCEEDED', { result }, { spool: false }) }
+    try { await sendCommandStatus(cfg, commandId, result.state === 'failed' ? 'FAILED' : 'SUCCEEDED', { result }, { spool: false, timeoutMs: environmentReceiptTimeoutMs() }) }
     catch (cause) { if (![404, 410].includes(cause.status)) throw cause }
   }, { isActive: commandId => executingCommands.has(commandId), recheck: saved => {
     Object.assign(cfg, loadConfig())
@@ -2828,6 +2828,25 @@ async function sendCommandStatus(cfg, commandId, status, extra = {}, { spool = t
   }
 }
 
+function environmentReceiptTimeoutMs() {
+  const config = executionRuntimePath()
+  return config ? require(path.join(path.dirname(config), 'environment/protocol.cjs')).RECEIPT_TIMEOUT_MS : 30_000
+}
+
+/** Retry the same preparation receipt on transient failures within its original ACK budget. */
+async function acknowledgePreparation(cfg, commandId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await sendCommandStatus(cfg, commandId, 'RECEIVED', {}, {
+        spool: false, timeoutMs: Math.max(1, Math.min(10_000, deadline - Date.now())),
+      })
+    } catch (error) {
+      if (attempt === 2 || Date.now() >= deadline || (error.status && error.status < 500 && error.status !== 429)) throw error
+    }
+  }
+}
+
 /** 已处理过的 commandId —— 同一指令不得重复执行。 */
 const handledCommands = new Set()
 const executingCommands = new Set()
@@ -2845,8 +2864,12 @@ async function handleCommand(cfg, frame, sendVia) {
   const receiptTimeoutMs = Number.isFinite(remainingMs) ? Math.min(30_000, Math.max(1, remainingMs)) : 10_000
   const sendStatus = async (status, extra) => {
     try {
-      if (status === 'RECEIVED') await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false, timeoutMs: receiptTimeoutMs })
-      else if (frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false })
+      if (status === 'RECEIVED') {
+        if (frame.action === 'PREPARE_EXECUTION_ENVIRONMENT') await acknowledgePreparation(cfg, frame.commandId, Math.min(receiptTimeoutMs, environmentReceiptTimeoutMs()))
+        else await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false, timeoutMs: receiptTimeoutMs })
+      } else if (frame.action === 'PREPARE_EXECUTION_ENVIRONMENT' && ['SUCCEEDED', 'FAILED'].includes(status)) {
+        await sendCommandStatus(cfg, frame.commandId, status, extra, { spool: false, timeoutMs: environmentReceiptTimeoutMs() })
+      }
       else await sendVia(frame.commandId, status, extra)
       return true
     } catch (err) {
