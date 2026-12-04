@@ -2290,19 +2290,21 @@ export function ExperimentWizard({
                       : agent.traces > 0 || agent.executable).map((agent) => {
                       const isJiuwenEnterprise = agent.name.startsWith('jiuwen-ee-')
                         && agent.frameworks.includes(JIUWEN_AGENT_NAME);
-                      if (isJiuwenEnterprise && agent.label) {
-                        return <option key={agent.name} value={agent.name}>{agent.label}</option>;
-                      }
-                      const frameworks = agentFrameworkLabel(agent.frameworks);
                       const executableCount = isBenchmarkDataset
                         ? agent.targets.filter(target => target.reportedByClient).length
                         : agent.targets.length;
+                      const availabilityLabel = executableCount
+                        ? ` · ${isBenchmarkDataset ? '可选' : '可执行'} ${executableCount} 台` : '';
+                      if (isJiuwenEnterprise && agent.label) {
+                        return <option key={agent.name} value={agent.name}>{agent.label}{availabilityLabel}</option>;
+                      }
+                      const frameworks = agentFrameworkLabel(agent.frameworks);
                       return (
                         <option key={agent.name} value={agent.name}>
                           {agent.label || agent.name}
                           {frameworks && ` · ${frameworks}`}
                           {agent.traces ? ` · ${agent.traces} 条 Trace` : ''}
-                          {executableCount ? ` · ${isBenchmarkDataset ? '可选' : '可执行'} ${executableCount} 台` : ''}
+                          {availabilityLabel}
                         </option>
                       );
                     })}

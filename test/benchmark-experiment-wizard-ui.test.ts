@@ -29,7 +29,7 @@ test('Benchmark uses the shared Agent list and checks execution after cases are 
 
 test('Agent and client labels hide the internal Harbor execution platform', () => {
   const wizard = fs.readFileSync(path.join(process.cwd(), 'src/components/eval/ExperimentWizard.tsx'), 'utf8');
-  assert.match(wizard, /if \(isJiuwenEnterprise && agent\.label\) \{\s*return <option key=\{agent\.name\} value=\{agent\.name\}>\{agent\.label\}<\/option>/);
+  assert.match(wizard, /if \(isJiuwenEnterprise && agent\.label\) \{\s*return <option key=\{agent\.name\} value=\{agent\.name\}>\{agent\.label\}\{availabilityLabel\}<\/option>/);
   assert.match(wizard, /agentFrameworkLabel\(agent\.frameworks\)/);
   assert.match(wizard, /frameworks\.filter\(framework => framework !== 'harbor'\)/);
   assert.match(wizard, /\{frameworks && ` · \$\{frameworks\}`\}/);
