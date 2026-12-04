@@ -1,0 +1,24 @@
+label: Agent Insight User Guide
+isManual: true
+description: Install Agent Insight through an RPM package, connect agent runtime data, view execution traces, and run evaluations.
+sections:
+  - label: About Agent Insight
+    href: ./agent_insight_overview.md
+  - label: Installation and Maintenance
+    href: ./agent_insight_installation.md
+  - label: Quick Start
+    href: ./agent_insight_quickstart.md
+  - label: Logging In and Connecting the Agent
+    href: ./agent_insight_connection.md
+  - label: Registering a Model
+    href: ./agent_insight_models.md
+  - label: Trace
+    href: ./agent_insight_trace.md
+  - label: Managing Datasets
+    href: ./agent_insight_datasets.md
+  - label: Managing Evaluators
+    href: ./agent_insight_evaluators.md
+  - label: Running Evaluation Experiments
+    href: ./agent_insight_experiments.md
+  - label: FAQs
+    href: ./agent_insight_faq.md
