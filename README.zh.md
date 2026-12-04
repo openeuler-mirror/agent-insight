@@ -313,14 +313,6 @@ bash scripts/stop.sh
 | 04 | [评测设计实战](docs/zh/hands-on/04-evaluation-driven-gap.md) | 需求升级为完整版后设计考卷：评测集、自建评估器与实验，量化 V1 的交付缺口 |
 | 05 | [Skill 优化实战](docs/zh/hands-on/05-evaluation-driven-optimization.md) | 用附加诉求驱动平台 Skill 优化产出 V2，固定条件复测，从 0 分到 100 分 |
 
-<p align="center">
-  <img src="docs/zh/hands-on/images/r1-trace-overview-top.png" alt="Trace 详情概览与故障诊断入口" />
-</p>
-
-<p align="center">
-  <img src="docs/zh/hands-on/images/r2-exp-result.png" alt="实验详情：功能覆盖度 0 分、交付纪律 100 分" />
-</p>
-
 ---
 
 ## 📚 文档
