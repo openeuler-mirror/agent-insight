@@ -171,18 +171,19 @@ test('a late collected Trace is attached and tagged when the Core delegate retur
   assert.equal(resolved, 1, 'A linked Trace must not be looked up and tagged repeatedly');
 });
 
-function receiptFixture(overrides: Record<string, unknown> = {}) {
+function receiptFixture(overrides: Record<string, unknown> = {}, executionId?: string) {
+  const step = executionId ? 'round1' : 'baseline';
   const run = { id: 'run', sessionId: 'session', user: 'owner', clientId: 'client', commandId: 'command',
-    taskId: null, executionId: null, skillVersion: null, step: 'baseline', status: 'pending', acceptanceJson: null };
-  const row = { id: 'session', status: 'active', stateJson: JSON.stringify({ ...createInitialState(), currentStep: 'baseline', steps: { baseline: { status: 'running' } } }) };
+    taskId: null, executionId: null, skillVersion: null, step, status: 'pending', acceptanceJson: null };
+  const row = { id: 'session', status: 'active', stateJson: JSON.stringify({ ...createInitialState(), currentStep: step, steps: { [step]: { status: 'running' } } }) };
   const command: Record<string, unknown> = { commandId: 'command', user: 'owner', clientId: 'client', action: 'RUN_DEMO_STEP', status: 'SUCCEEDED',
-    payloadJson: JSON.stringify({ sessionId: 'session', runId: 'run', step: 'baseline' }),
+    payloadJson: JSON.stringify({ sessionId: 'session', runId: 'run', step }),
     resultJson: JSON.stringify({ acceptance: { passed: false, passedCount: 1, failedCount: 4 } }), ...overrides };
   const runs = [run];
   const behavior = { rejectSessionWrite: false };
   let writes = 0;
   const dependencies: Record<string, unknown> = {
-    'node:crypto': {}, './trace': {},
+    'node:crypto': {}, './trace': { demoExecution: async () => executionId ? { id: executionId } : null },
     '@/lib/storage-core/experiments': {},
     '@/lib/storage/prisma': { prisma: {
       demoSession: { findFirst: () => row, update: ({ data }: { data: object }) => {
@@ -304,12 +305,16 @@ test('Trace indexing can lag a Demo result without hiding unrelated storage fail
   assert.equal((await api.demoExecution({ taskId: 'native-session' }))?.id, 'collected');
 });
 
-function cleanupFixture() {
+function cleanupFixture(loadForDeletion?: typeof import('@/lib/demo/coding/service').loadDemoSessionForTraceDeletion) {
   const deleted = new Set<string>();
   const reports = new Map(['root-a', 'child-a', 'root-b', 'unrelated'].map(id => [id, { runId: 'diagnosis-' + id, executionId: id, rootId: id === 'child-a' ? 'root-a' : id, status: 'done' }]));
   const state = { failRoot: '', failExport: 0, resets: 0, authorized: true };
   const deletions: string[] = [];
   const reportDeletes: string[] = [];
+  async function loadSession(user: string, id: string) {
+    if (!state.authorized || user !== 'owner' || id !== 'session') throw Object.assign(new Error('not owned'), { status: 404 });
+    return { runs: [{ taskId: 'root-a', executionId: 'root-a' }, { taskId: 'root-b', executionId: 'root-b' }] };
+  }
   const dependencies: Record<string, unknown> = {
     './trace': {
       demoExecution: async ({ taskId }: { taskId: string }) => deleted.has(taskId) ? null : { id: taskId },
@@ -337,10 +342,8 @@ function cleanupFixture() {
     '@/lib/diagnosis/storage': { isActiveRun: (status: string) => ['queued', 'running', 'stopping'].includes(status) },
     './state-machine': { createInitialState },
     './service': {
-      loadDemoSession: async (user: string, id: string) => {
-        if (!state.authorized || user !== 'owner' || id !== 'session') throw Object.assign(new Error('not owned'), { status: 404 });
-        return { runs: [{ taskId: 'root-a', executionId: 'root-a' }, { taskId: 'root-b', executionId: 'root-b' }] };
-      },
+      loadDemoSessionForTraceDeletion: loadForDeletion ?? loadSession,
+      loadDemoSession: loadSession,
       demoError: (code: string, message: string, status: number) => Object.assign(new Error(message), { code, status }),
     },
   };
@@ -353,6 +356,33 @@ function cleanupFixture() {
   const api = module.exports as { resetDemoSession: typeof import('@/lib/demo/coding/cleanup').resetDemoSession };
   return { api, state, reports, deleted, deletions, reportDeletes };
 }
+
+test('confirmed reset deletes a Trace from a saved receipt without a preceding session read', async () => {
+  const receipt = receiptFixture({ resultJson: JSON.stringify({ taskId: 'root-a' }) }, 'root-a');
+  const loadForDeletion = receipt.api.loadDemoSessionForTraceDeletion as unknown as typeof import('@/lib/demo/coding/service').loadDemoSessionForTraceDeletion;
+  const f = cleanupFixture(loadForDeletion);
+  assert.equal(receipt.run.status, 'pending');
+  assert.equal(receipt.run.taskId, null);
+  const result = await f.api.resetDemoSession('owner', 'session', { deleteTraces: true, confirm: true });
+  assert.equal(receipt.run.status, 'succeeded');
+  assert.equal(receipt.run.taskId, 'root-a');
+  assert.equal(result.counts.executions, 2);
+  assert.deepEqual(f.deletions, ['root-a']);
+  assert.equal(f.state.resets, 1);
+});
+
+test('confirmed reset ignores a receipt for a different run in the same session', async () => {
+  const receipt = receiptFixture({
+    payloadJson: JSON.stringify({ sessionId: 'session', runId: 'other-run', step: 'round1' }),
+    resultJson: JSON.stringify({ taskId: 'root-a' }),
+  }, 'root-a');
+  const loadForDeletion = receipt.api.loadDemoSessionForTraceDeletion as unknown as typeof import('@/lib/demo/coding/service').loadDemoSessionForTraceDeletion;
+  const f = cleanupFixture(loadForDeletion);
+  const result = await f.api.resetDemoSession('owner', 'session', { deleteTraces: true, confirm: true });
+  assert.equal(receipt.run.status, 'pending');
+  assert.equal(result.counts.executions, 0);
+  assert.deepEqual(f.deletions, []);
+});
 
 test('Demo reset keeps traces by default and requires confirmation before deleting anything', async () => {
   const f = cleanupFixture();

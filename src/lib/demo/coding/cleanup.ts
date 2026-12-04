@@ -19,7 +19,7 @@ import { prisma } from '@/lib/storage/prisma';
 import { history, deleteHistoryRuns } from '@/lib/diagnosis/runs';
 import { isActiveRun } from '@/lib/diagnosis/storage';
 import { createInitialState } from './state-machine';
-import { loadDemoSession, demoError } from './service';
+import { loadDemoSession, loadDemoSessionForTraceDeletion, demoError } from './service';
 
 export const DEMO_DELETE_CONFIRMATION = 'DELETE DEMO TRACES';
 
@@ -35,7 +35,6 @@ export async function resetDemoSession(
   sessionId: string,
   input: { deleteTraces?: boolean; confirm?: string | boolean } = {},
 ): Promise<DemoResetResult> {
-  const loaded = await loadDemoSession(user, sessionId);
   const deleteTraces = Boolean(input.deleteTraces);
   // 页面用确认弹窗表达用户意图，提交 confirm: true；旧客户端仍可用确认短语。
   const confirmed = input.confirm === true || String(input.confirm || '').trim() === DEMO_DELETE_CONFIRMATION;
@@ -44,6 +43,7 @@ export async function resetDemoSession(
   }
   const counts: Record<string, number> = {};
   const notes: string[] = [];
+  const loaded = deleteTraces ? await loadDemoSessionForTraceDeletion(user, sessionId) : await loadDemoSession(user, sessionId);
   if (deleteTraces) {
     const taskIds = Array.from(new Set(loaded.runs.map(run => run.taskId).filter(Boolean) as string[]));
     const seedExecutionIds = Array.from(new Set(loaded.runs.map(run => run.executionId).filter(Boolean) as string[]));

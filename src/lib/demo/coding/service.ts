@@ -209,6 +209,34 @@ export async function getCurrentDemoSession(user: string): Promise<DemoSessionVi
   return state === view.state ? view : { ...view, state };
 }
 
+async function readDemoRunReceipt(user: string, run: DemoRun, statuses: string[]) {
+  if (!run.commandId || !run.clientId) return null;
+  const command = await prisma.reliabilityCommand.findFirst({ where: {
+    commandId: run.commandId, user, clientId: run.clientId, action: 'RUN_DEMO_STEP',
+    status: { in: statuses },
+  } });
+  if (!command) return null;
+  let payload: Record<string, unknown>;
+  try { payload = JSON.parse(command.payloadJson); } catch { return null; }
+  return payload?.sessionId === run.sessionId && payload.runId === run.id && payload.step === run.step ? command : null;
+}
+
+export async function loadDemoSessionForTraceDeletion(user: string, sessionId: string) {
+  const loaded = await loadDemoSession(user, sessionId);
+  for (const run of loaded.runs) {
+    if (run.executionId || run.taskId) continue;
+    const command = await readDemoRunReceipt(user, run, ['SUCCEEDED']);
+    if (!command) continue;
+    let result: unknown;
+    try { result = JSON.parse(command.resultJson || '{}'); } catch { continue; }
+    if (!result || typeof result !== 'object' || !('taskId' in result) || typeof result.taskId !== 'string' || !result.taskId) continue;
+    const updated = await saveCompletedRun(user, run, result);
+    run.taskId = updated.taskId;
+    run.executionId = updated.executionId;
+  }
+  return loaded;
+}
+
 async function reconcileDemoCommands(user: string, row: DemoSession, runs: DemoRun[]): Promise<boolean> {
   if (row.status === 'reset') return false;
   const state = parseState(row.stateJson);
@@ -217,15 +245,9 @@ async function reconcileDemoCommands(user: string, row: DemoSession, runs: DemoR
     const unfinished = ['pending', 'running'].includes(run.status)
       || state.steps[run.step as DemoStep]?.status === 'running'
       || (run.step === 'baseline' && run.status === 'succeeded' && !row.baselineJson);
-    if (!run.commandId || !run.clientId || !unfinished) continue;
-    const command = await prisma.reliabilityCommand.findFirst({ where: {
-      commandId: run.commandId, user, clientId: run.clientId, action: 'RUN_DEMO_STEP',
-      status: { in: ['SUCCEEDED', 'FAILED', 'EXPIRED', 'DELIVERY_FAILED'] },
-    } });
+    if (!unfinished) continue;
+    const command = await readDemoRunReceipt(user, run, ['SUCCEEDED', 'FAILED', 'EXPIRED', 'DELIVERY_FAILED']);
     if (!command) continue;
-    let payload: Record<string, unknown>;
-    try { payload = JSON.parse(command.payloadJson); } catch { continue; }
-    if (!payload || payload.sessionId !== row.id || payload.runId !== run.id || payload.step !== run.step) continue;
     // 命令回执与示例状态分开持久化；只用已保存且绑定一致的终态回执补齐中断的同步。
     if (command.status === 'SUCCEEDED') {
       let result: unknown = null;
@@ -311,13 +333,11 @@ export async function markDemoExecution(user: string, executionId: string | null
   await demoTraceRequest('/v1/compat/executions/' + encodeURIComponent(executionId) + '/tags', 'POST', { tagIds: [await ensureDemoTag(user)] });
 }
 
-async function completeRun(input: { user: string; run: DemoRun; result: unknown }): Promise<DemoRunView> {
-  const { user, run } = input;
-  const result = input.result && typeof input.result === 'object' ? input.result as Record<string, unknown> : {};
+async function saveCompletedRun(user: string, run: DemoRun, result: Record<string, unknown>): Promise<DemoRun> {
   const taskId = typeof result.taskId === 'string' ? result.taskId : null;
   const acceptance = result.acceptance && typeof result.acceptance === 'object' ? result.acceptance : null;
   const execution = await resolveRunExecution(user, taskId);
-  const updated = await prisma.demoRun.update({
+  return prisma.demoRun.update({
     where: { id: run.id },
     data: {
       status: 'succeeded',
@@ -330,6 +350,12 @@ async function completeRun(input: { user: string; run: DemoRun; result: unknown 
       errorMessage: null,
     },
   });
+}
+
+async function completeRun(input: { user: string; run: DemoRun; result: unknown }): Promise<DemoRunView> {
+  const { user, run } = input;
+  const result = input.result && typeof input.result === 'object' ? input.result as Record<string, unknown> : {};
+  const updated = await saveCompletedRun(user, run, result);
   try {
     const loaded = await loadDemoSession(user, run.sessionId);
     const step = run.step === 'verify' ? null : run.step as DemoStep;
@@ -342,8 +368,8 @@ async function completeRun(input: { user: string; run: DemoRun; result: unknown 
   if (updated.executionId) {
     await markDemoExecution(user, updated.executionId).catch(() => {});
   }
-  if (run.step === 'baseline' && acceptance) {
-    try { await prisma.demoSession.update({ where: { id: run.sessionId }, data: { baselineJson: JSON.stringify(acceptance) } }); } catch {}
+  if (run.step === 'baseline' && updated.acceptanceJson) {
+    try { await prisma.demoSession.update({ where: { id: run.sessionId }, data: { baselineJson: updated.acceptanceJson } }); } catch {}
   }
   return toRunView(updated);
 }
