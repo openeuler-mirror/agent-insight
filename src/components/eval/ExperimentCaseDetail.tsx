@@ -857,17 +857,18 @@ export function ExperimentCaseDetail({
                       );
                       const isBenchmarkEvaluator = isBenchmarkCase && r.evaluatorId.startsWith('benchmark:');
                       if (isBenchmarkEvaluator) {
-                        const evaluatorPresentation = caseRow.benchmark?.adapterKey === 'harbor'
-                          ? undefined : caseRow.benchmark?.presentation?.evaluator;
+                        const isHarbor = caseRow.benchmark?.adapterKey === 'harbor';
+                        const evaluatorPresentation = isHarbor ? undefined : caseRow.benchmark?.presentation?.evaluator;
                         const evaluatorName = evaluatorPresentation?.displayName
                           || benchmarkEvaluatorDisplayName(caseRow.benchmark?.displayName);
-                        const outcome = benchmarkEvaluatorOutcome(r);
+                        const outcome = benchmarkEvaluatorOutcome({ ...r, score: shownScore });
                         const outcomeTone = outcome.verdict ? VERDICT_CHIP[outcome.verdict] : failed ? VERDICT_CHIP.fail : undefined;
                         const metric = caseRow.benchmark?.primaryMetric;
                         const metricPresentation = caseRow.benchmark?.presentation?.result?.primaryMetric;
-                        const mappedMetrics = caseRow.benchmark?.adapterKey === 'harbor'
-                          ? presentHarborMetrics(caseRow.benchmark.nativeMetrics,
-                            (caseRow.benchmark.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions, metric)
+                        const mappedMetrics = isHarbor && r.status === 'done'
+                          ? presentHarborMetrics(caseRow.benchmark?.nativeMetrics,
+                            (caseRow.benchmark?.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions,
+                            { primary: metric, score: outcome.score })
                           : [];
                         const metricLabel = metricPresentation?.label
                           || (metric?.key === 'reward' ? '评测值' : metric?.key)
@@ -904,31 +905,53 @@ export function ExperimentCaseDetail({
                               <b style={{ fontSize: 12.5 }}>
                                 {evaluatorName}
                               </b>
+                              {isHarbor && (
+                                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs">
+                                  <span
+                                    className="rounded-full px-2 py-0.5 font-medium"
+                                    style={{
+                                      background: outcomeTone?.bg ?? 'var(--background-secondary)',
+                                      color: outcomeTone?.fg ?? 'var(--foreground-secondary)',
+                                    }}
+                                  >
+                                    {outcome.label}
+                                  </span>
+                                  {r.status === 'done' && (
+                                    <span className="whitespace-nowrap text-foreground-secondary">
+                                      {outcome.score === null ? '无百分制得分' : (
+                                        <>本题得分 <strong className="text-foreground tabular-nums">{Number(outcome.score.toFixed(2))} / 100</strong></>
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="grid gap-3 px-3 py-3">
-                              <div className="grid gap-1 text-sm">
-                                <span className="font-medium text-foreground-secondary">评测结果</span>
-                                {failed ? (
-                                  <EvaluationErrorNotice message={benchmarkFailureDisplayMessage(
-                                    r.errorMessage || '评测未产出结果。',
-                                    benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : caseRow.benchmark?.progressStage === 'preparing' ? 'prepare' : 'execution',
-                                  )} />
-                                ) : r.status === 'done' && mappedMetrics.length > 0 ? (
-                                  <dl className="m-0 grid gap-1">
-                                    {mappedMetrics.map(item => (
-                                      <div key={item.key} className="flex flex-wrap items-baseline gap-x-2 break-words">
-                                        <dt className="text-foreground-secondary">{item.label}</dt>
-                                        <dd className="m-0 font-semibold text-foreground">{item.text}</dd>
-                                      </div>
-                                    ))}
-                                  </dl>
-                                ) : (
-                                  <div className="flex flex-wrap items-baseline gap-x-2">
-                                    <span className="font-semibold" style={{ color: outcomeTone?.fg }}>{outcome.label}</span>
-                                    {r.status === 'done' && metric && <span>{metricLabel} {metricValue}</span>}
-                                  </div>
-                                )}
-                              </div>
+                            <div className="grid gap-3 px-3 py-3 empty:hidden">
+                              {(!isHarbor || failed || mappedMetrics.length > 0) && (
+                                <div className="grid gap-1 text-sm">
+                                  {!isHarbor && <span className="font-medium text-foreground-secondary">评测结果</span>}
+                                  {failed ? (
+                                    <EvaluationErrorNotice message={benchmarkFailureDisplayMessage(
+                                      r.errorMessage || '评测未产出结果。',
+                                      benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : caseRow.benchmark?.progressStage === 'preparing' ? 'prepare' : 'execution',
+                                    )} />
+                                  ) : isHarbor ? (
+                                    <dl className="m-0 grid gap-1">
+                                      {mappedMetrics.map(item => (
+                                        <div key={item.key} className="flex flex-wrap items-baseline gap-x-2 break-words">
+                                          <dt className="text-foreground-secondary">{item.label}</dt>
+                                          <dd className="m-0 font-semibold text-foreground">{item.text}</dd>
+                                        </div>
+                                      ))}
+                                    </dl>
+                                  ) : (
+                                    <div className="flex flex-wrap items-baseline gap-x-2">
+                                      <span className="font-semibold" style={{ color: outcomeTone?.fg }}>{outcome.label}</span>
+                                      {r.status === 'done' && metric && <span>{metricLabel} {metricValue}</span>}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {user && (
                                 <BenchmarkArtifactActions
                                   key={`${caseRow.benchmark?.runAttemptNo}:${caseRow.benchmark?.evaluationAttemptNo}`}

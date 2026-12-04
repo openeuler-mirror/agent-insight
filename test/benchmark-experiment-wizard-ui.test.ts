@@ -77,7 +77,9 @@ test('Benchmark result UI keeps generic submissions, points, and trend contracts
   assert.match(detail, /benchmarkCaseColumns\.map/);
   assert.match(detail, /benchmarkMetricPresentation\?\.trueLabel/);
   assert.match(caseDetail, /评测结果<\/span>/);
-  assert.doesNotMatch(caseDetail, /原始指标/);
+  assert.match(caseDetail, /本题得分.*\/ 100/);
+  assert.match(caseDetail, /无百分制得分/);
+  assert.doesNotMatch(caseDetail, /原始指标|其他指标/);
   assert.match(caseDetail, /\['res', 'traj'\].*\.map/);
   assert.match(caseDetail, /!rows\.length && !isBenchmarkCase/);
   assert.match(caseDetail, /本次实验未选择轨迹评估器/);

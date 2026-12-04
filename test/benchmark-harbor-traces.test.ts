@@ -85,7 +85,8 @@ test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to 
   })
   const updates: unknown[] = []
   const traceId = 'jiuwen-' + nativeId
-  let uploaded = 0
+  const receipts = [[], ['c3'.repeat(16)], [nativeId]]
+  let uploads = 0
   const delivery = new HarborTraceDelivery({
     baseDir: work,
     insightBaseUrl: 'http://insight.test',
@@ -99,8 +100,7 @@ test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to 
       assert.equal(new Headers(request.headers).get('x-witty-api-key'), 'test-key')
       assert.equal(new Headers(request.headers).get('content-type'), 'application/json')
       assert.match(Buffer.from(request.body as Buffer).toString(), /execute_tool write_file/)
-      return Response.json({ status: 'accepted', framework: 'jiuwenswarm', received: 1,
-        sessions: ++uploaded === 1 ? [] : [traceId] })
+      return Response.json({ status: 'accepted', framework: 'jiuwenswarm', received: 1, sessions: receipts[uploads++] })
     },
   })
   backend.traces = delivery
@@ -111,7 +111,12 @@ test('JiuwenSwarm uploads native OTLP and binds the platform-confirmed Trace to 
   assert.deepEqual(updates, [])
   delivery.kick()
   await delivery.pending
+  assert.deepEqual(updates, [])
+  delivery.kick()
+  await delivery.pending
   assert.deepEqual(updates, [{ harborTraceStatus: 'accepted', traceId }])
+  assert.equal(uploads, receipts.length)
+  await assert.rejects(fs.stat(path.join(work, 'harbor-traces', runId)), { code: 'ENOENT' })
 })
 
 test('Harbor Trace delivery resumes upload and acknowledgment across retries', async t => {
