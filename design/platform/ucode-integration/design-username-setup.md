@@ -58,7 +58,7 @@ ucode / 用户
 
 ## 5. 账号解析
 
-插入点在 [setup/route.ts](file:///d:/trae_pro/agent-insight-g/src/app/api/ingest/setup/route.ts#L2638) 读取 `key` 之后、校验 `key` 之前：
+插入点在 `src/app/api/ingest/setup/route.ts` 读取 `key` 之后、校验 `key` 之前：
 
 ```ts
 let apiKey = requestUrl.searchParams.get('key') || requestUrl.searchParams.get('apiKey') || '';
