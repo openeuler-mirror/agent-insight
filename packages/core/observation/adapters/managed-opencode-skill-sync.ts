@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { SkillCatalogService } from '../../optimization/skill-optimization-service';
-import { observationError } from '../observation-errors';
-import type { OpenCodeSkillSync } from '../collector-integration-service';
+import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
+import { observationError } from '../validation/observation-errors';
+import type { OpenCodeSkillSync } from '../interfaces/collector-integration-service';
 
 const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';

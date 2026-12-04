@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationTraceDetail } from '../../observation/trace-service';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
-import type { DatasetService } from '../dataset-service';
+import type { DatasetService } from '../interfaces/dataset-service';
 import { createTraceBackflow, type SelectBackflowExecutionTrace } from '../application/trace-backflow';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus,
   EvaluationPageQuery, EvaluationRequestService, TraceSource,
-} from '../evaluation-requests-service';
+} from '../interfaces/evaluation-requests-service';
 
 interface Job {
   readonly id: string;

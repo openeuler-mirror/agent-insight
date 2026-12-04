@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { projectFrameworkLogSpans } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
-import { parseObservedLogs } from '../../../../packages/core/observation/observation-telemetry-input';
+import { parseObservedLogs } from '../../../../packages/core/observation/validation/observation-telemetry-input';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = new URL('../../../../extensions/observation/agent-runtimes/deepseek-harness/index.js', import.meta.url);

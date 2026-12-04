@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../custom-evaluator-input';
-import type { CustomEvaluator, CustomEvaluatorService, CustomEvaluatorVersion, EvaluatorSkillFile, EvaluatorSkillFiles, EvaluatorSkillUpload } from '../custom-evaluator-service';
+import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../validation/custom-evaluator-input';
+import type { CustomEvaluator, CustomEvaluatorService, CustomEvaluatorVersion, EvaluatorSkillFile, EvaluatorSkillFiles, EvaluatorSkillUpload } from '../interfaces/custom-evaluator-service';
 
 interface EvaluatorRecord {
   versions: CustomEvaluatorVersion[];

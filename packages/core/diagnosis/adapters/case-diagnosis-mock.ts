@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
-import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../case-diagnosis-service';
-import type { DiagnosisService } from '../diagnosis-service';
+import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import type { DiagnosisService } from '../interfaces/diagnosis-service';
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

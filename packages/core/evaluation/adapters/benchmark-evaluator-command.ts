@@ -7,8 +7,8 @@ import { constants } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { benchmarkAdapterKeyPattern, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
-import { parseBenchmarkEvaluationCompletion } from '../benchmark-callback-input';
-import type { BenchmarkEvaluationCompletion, BenchmarkEvaluationDispatch, BenchmarkEvaluatorAdmissionService, BenchmarkScoringEnvelope } from '../benchmark-service';
+import { parseBenchmarkEvaluationCompletion } from '../validation/benchmark-callback-input';
+import type { BenchmarkEvaluationCompletion, BenchmarkEvaluationDispatch, BenchmarkEvaluatorAdmissionService, BenchmarkScoringEnvelope } from '../interfaces/benchmark-service';
 import {
   benchmarkCallbackUrl, benchmarkEndpoint, benchmarkResourceId, benchmarkServiceToken, benchmarkSha256, boundedBenchmarkBytes,
 } from './benchmark-evaluator-http';

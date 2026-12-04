@@ -1,11 +1,11 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { EvaluatorRegistry } from '../evaluation-service';
-import type { ExperimentExecutor } from '../experiment-service';
+import type { EvaluatorRegistry } from '../interfaces/evaluation-service';
+import type { ExperimentExecutor } from '../interfaces/experiment-service';
 import type {
   ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryRecords, ExperimentRetryService, ExperimentRetryTarget,
-} from '../experiment-retry-service';
-import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../experiment-input';
+} from '../interfaces/experiment-retry-service';
+import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
 import { managedExperimentResultId } from './experiment-management';
 import { evaluateExperimentCase, getExperimentEvaluators, type ExperimentTrajectoryReader } from './experiments';
 import { validateExperimentWatchEvaluators, type ScoreExperimentWatchCase } from './experiment-watch';

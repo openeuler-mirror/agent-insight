@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import {
   filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError,
-} from '../skill-workspace-input';
+} from '../validation/skill-workspace-input';
 import type {
   CandidateRetest, EnterpriseSkillSync, OptimizationPlan, OptimizationPoint, OptimizationSession, SkillCandidate, SkillDraft, SkillFiles,
   SkillFlow, SkillIteration, SkillOptimizationWorkspace, SkillPublication, SkillSummary, SkillVersionSummary,
-} from '../skill-optimization-service';
+} from '../interfaces/skill-optimization-service';
 import { archiveSkill } from './skill-archive';
 import { selectedDiagnosisFindings } from '../application/skill-candidates';
 

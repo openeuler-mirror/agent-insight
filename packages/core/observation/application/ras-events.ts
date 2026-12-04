@@ -1,4 +1,4 @@
-import type { RasEvent, RasEventInput, RasTaskSummary } from '../observation-ras-service';
+import type { RasEvent, RasEventInput, RasTaskSummary } from '../interfaces/observation-ras-service';
 
 export interface RasEventWithPayload {
   readonly row: RasEvent;

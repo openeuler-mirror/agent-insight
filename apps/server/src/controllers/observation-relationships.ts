@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../packages/core/observation/observation-relationship-input';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import type { ReportedCollaborationsService } from '../../../../packages/core/observation/observation-relationships-service';
+import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../packages/core/observation/validation/observation-relationship-input';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import type { ReportedCollaborationsService } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 function invalid() {

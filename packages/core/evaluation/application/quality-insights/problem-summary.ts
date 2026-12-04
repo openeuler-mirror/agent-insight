@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { QualityErrorNode, QualityProblem } from '../../quality-insight-service';
+import type { QualityErrorNode, QualityProblem } from '../../interfaces/quality-insight-service';
 import { MAX_PROBLEM_ITEMS } from './config';
 import type { TraceLite } from './types';
 

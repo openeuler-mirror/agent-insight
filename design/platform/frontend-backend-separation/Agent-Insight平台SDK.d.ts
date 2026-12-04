@@ -1,6 +1,6 @@
 /** 已落地的模块类型从源码导出。其他模块和 HTTP 客户端类型仍为设计草案。 */
 import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
-import type { EvaluationCaseContext } from '../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationCaseContext } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 export type { CallContext, RequestContext, WorkspaceContext } from '../../../packages/core/foundation/common/context/call-context';
 export type { Storage, StorageProvider, StorageOperation, TransactionalStore, AnalyticalStore, ArtifactStore, CacheStore }
   from '../../../packages/core/foundation/storage';
@@ -16,21 +16,21 @@ export type { ApiError } from '../../../packages/core/foundation/common/errors/s
 export type { AgentRuntimeInput, AgentRuntimeOutput, AgentRuntime, AgentRuntimeProvider } from '../../../packages/core/foundation/agent-runtime';
 export type { Ack, Envelope, HandlerResult, Messages, DeviceTransport, MessageHandler, MessageChannel } from '../../../packages/core/foundation/device-protocol';
 export type { DeviceCommandService, Delivery } from '../../../packages/core/foundation/device-commands/device-command-service';
-export type { TraceBatch, Receipt, TraceService, ObservationService, TraceTag, TraceTagDraft, TraceTagService, TraceTransferService, ObservationAdapter, ObservationProcessor } from '../../../packages/core/observation/trace-service';
+export type { TraceBatch, Receipt, TraceService, ObservationService, TraceTag, TraceTagDraft, TraceTagService, TraceTransferService, ObservationAdapter, ObservationProcessor } from '../../../packages/core/observation/interfaces/trace-service';
 
 
 export type { QuickstartGuideService, QuickstartGuideState } from '../../../packages/core/foundation/quickstart/quickstart-guide-service';
 export type { ExperimentFeedbackService, ExperimentScoreAdjustment, ExperimentComment, ExperimentCommentScope }
-  from '../../../packages/core/evaluation/experiment-feedback-service';
+  from '../../../packages/core/evaluation/interfaces/experiment-feedback-service';
 export type { AgentEvaluationVersionService, AgentEvaluationVersionDraft, AgentEvaluationVersion, AgentEvaluationVersionHistory }
-  from '../../../packages/core/evaluation/agent-evaluation-version-service';
+  from '../../../packages/core/evaluation/interfaces/agent-evaluation-version-service';
 export type { ExperimentService, ExperimentCatalogService, ExperimentListQuery, ExperimentListResult,
-  ExperimentPlan, ExperimentReport, ExperimentBaselinePoint, ScoreExperimentCase } from '../../../packages/core/evaluation/experiment-service';
-export type { EvaluatorInput, EvaluationCaseContext, EvaluationCapability } from '../../../packages/core/evaluation/evaluation-service';
+  ExperimentPlan, ExperimentReport, ExperimentBaselinePoint, ScoreExperimentCase } from '../../../packages/core/evaluation/interfaces/experiment-service';
+export type { EvaluatorInput, EvaluationCaseContext, EvaluationCapability } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 export type { CaseDiagnosisService, CaseDiagnosisStartInput, CaseDiagnosisTarget, CaseDiagnosisSnapshot }
-  from '../../../packages/core/diagnosis/case-diagnosis-service';
-export type { DiagnosisRunService, DiagnosisRun, DiagnosisModuleProgress } from '../../../packages/core/diagnosis/diagnosis-service';
-export type { SkillOptimizationService, DiagnosisFindingSelection } from '../../../packages/core/optimization/skill-optimization-service';
+  from '../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
+export type { DiagnosisRunService, DiagnosisRun, DiagnosisModuleProgress } from '../../../packages/core/diagnosis/interfaces/diagnosis-service';
+export type { SkillOptimizationService, DiagnosisFindingSelection } from '../../../packages/core/optimization/interfaces/skill-optimization-service';
 
 export interface Ref {
   readonly id: string;

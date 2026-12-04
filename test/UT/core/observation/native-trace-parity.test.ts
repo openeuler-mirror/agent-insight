@@ -9,7 +9,7 @@ import type { ObservationOperations } from '../../../../packages/core/observatio
 import { structureClaudeSubagents } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
 import { createObservation, traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { canonicalObservationJson, parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 test('preserves imported native call evidence without treating ordinary tools as Agents', () => {
   const started = '2026-11-28T01:00:00.000Z';

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { invalidEvaluationRequest, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { QualityInsightService } from '../../../../packages/core/evaluation/quality-insight-service';
+import { invalidEvaluationRequest, requestText } from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { QualityInsightService } from '../../../../packages/core/evaluation/interfaces/quality-insight-service';
 import { json, type ProjectRequest } from '../http/project-request';
 
 function dateParam(value: unknown) {

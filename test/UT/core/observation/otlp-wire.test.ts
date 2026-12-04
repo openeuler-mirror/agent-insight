@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { Writer } from 'protobufjs';
-import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/observation-telemetry-input';
-import { decodeOtlpWire } from '../../../../packages/core/observation/otlp-wire';
+import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/validation/observation-telemetry-input';
+import { decodeOtlpWire } from '../../../../packages/core/observation/adapters/otlp-wire';
 
 test('decodes gzipped OTLP Protobuf log records with log-to-trace identifiers', () => {
   const traceId = 'a1'.repeat(16);

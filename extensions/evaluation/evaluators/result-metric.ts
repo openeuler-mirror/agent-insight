@@ -1,6 +1,6 @@
 import type {
   EvaluationValue, Evaluator, EvaluatorInput, EvaluatorResult,
-} from '../../../packages/core/evaluation/evaluation-service';
+} from '../../../packages/core/evaluation/interfaces/evaluation-service';
 
 type MetricEvidence = Readonly<Record<string, unknown>>;
 type TextResult = { score: number; evidence: MetricEvidence } | { reason: string; evidence?: MetricEvidence };

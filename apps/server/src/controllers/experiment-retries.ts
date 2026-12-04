@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../../../../packages/core/evaluation/experiment-input';
-import type { ExperimentRetryService } from '../../../../packages/core/evaluation/experiment-retry-service';
+import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../../../../packages/core/evaluation/validation/experiment-input';
+import type { ExperimentRetryService } from '../../../../packages/core/evaluation/interfaces/experiment-retry-service';
 import { json, type ProjectRequest } from '../http/project-request';
 
 export function createExperimentRetryController(service: ExperimentRetryService, authorize: ProjectRequest) {

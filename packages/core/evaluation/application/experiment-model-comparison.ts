@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationSpan, ObservationTraceDetail } from '../../observation/trace-service';
-import { experimentError, maxExperimentCases } from '../experiment-input';
-import type { ExperimentModelComparison, ExperimentModelPair, ScoreExperimentCase } from '../experiment-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import { experimentError, maxExperimentCases } from '../validation/experiment-input';
+import type { ExperimentModelComparison, ExperimentModelPair, ScoreExperimentCase } from '../interfaces/experiment-service';
 
 const maxTraceCandidates = 1000;
 const text = (...values: unknown[]) => {

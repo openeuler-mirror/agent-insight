@@ -1,5 +1,5 @@
-import type { SkillFiles } from '../../optimization/skill-optimization-service';
-import type { WorkbenchStaticIssue } from '../workbench-evaluation-service';
+import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
+import type { WorkbenchStaticIssue } from '../interfaces/workbench-evaluation-service';
 
 export interface NativeStaticIssue extends WorkbenchStaticIssue {
   readonly path: string;

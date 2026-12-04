@@ -4,16 +4,16 @@ The [Chinese guide](../../../zh/how-to/platform/refactor-module-boundaries.md) s
 
 | Change | Owner and review criterion |
 | --- | --- |
-| HTTP contract and endpoint | Declare the operation under apps/server/rest-interfaces. Controllers map authenticated requests and results through public Core contracts and shared input validation. HTTP-only decoding belongs in `apps/server/src/http/`. The web app calls REST. |
-| Business method | Declare the public TypeScript contract in the owning module’s service file. Put authorization, transactions, use-case sequencing and internal rules in application. Callers depend on the public contract. |
-| Replaceable functionality | Declare the contract in the owning module. Add the implementation under extensions/module/category/key and declare it in the category registry. Bootstrap selects implementations. Host-specific conversions belong to the module’s adapters. |
+| HTTP contract and endpoint | Declare the operation under apps/server/rest-interfaces. Controllers use public Core contracts in `interfaces/` and reuse business input validation and error definitions from `validation/`. HTTP-only decoding belongs in `apps/server/src/http/`. The web app calls REST. |
+| Business method | Declare the public TypeScript contract under the owning module’s `packages/core/<module>/interfaces/` directory. Put authorization, transactions, use-case sequencing and internal storage contracts in `application/`. Callers import the public contract. |
+| Replaceable functionality | Declare the contract in the owning business module’s `interfaces/` directory. Add the implementation under extensions/module/category/key and declare it in the category registry. Bootstrap selects implementations. Host-specific conversions belong to the module’s adapters. |
 | Device and infrastructure contracts | Device commands address a specific client. The shared protocol defines envelopes, acknowledgements and results. Keep common types, storage drivers and the platform Agent runtime in their respective foundation modules. Foundation dependencies point inward. |
 | State and failure | Name the state owner, identifier, success condition and retry behavior. Persist accepted work, use idempotency keys on retry and verify ownership before completing a recovered job. Return a safe error code, error ID and request ID. |
 | Verification | Put unit tests under test/UT and end-to-end scenarios directly under test/ST. Update the contract, affected callers and documentation together. |
 
 The standalone Benchmark scorer shares the platform error format and logging policy. Browser-local errors send only the code and correlation ID to same-origin `POST /client-errors`. Delivery depends on Web reachability and rate limits.
 
-Use the [observation service](../../../../packages/core/observation/trace-service.ts) and [device protocol](../../../../packages/core/foundation/device-protocol/index.ts) as reference contracts.
+Use the [observation service](../../../../packages/core/observation/interfaces/trace-service.ts) and [device protocol](../../../../packages/core/foundation/device-protocol/index.ts) as reference contracts.
 
 Use PascalCase role names for interfaces, camelCase verbs for methods and kebab-case filenames. Public business services use Service. Replaceable components use a role such as Evaluator, Adapter, Processor, Store or Provider. Name inputs and results after their business meaning. Omit the I prefix and Interface suffix.
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { GoalPlusDetail, GoalPlusSnapshot, GoalPlusTraceLink } from '../observation-relationships-service';
+import type { GoalPlusDetail, GoalPlusSnapshot, GoalPlusTraceLink } from '../interfaces/observation-relationships-service';
 
 type Row = Readonly<Record<string, unknown>>;
 type Run = GoalPlusDetail['runs'][number];

@@ -9,7 +9,7 @@ import { hasStorageUniqueConflict } from '../../foundation/storage/transaction-f
 import type { OperationArgs, OperationResult, StorageOperation } from '../../foundation/storage/storage-interfaces/operations';
 import type { ReadSession, TransactionHandlers, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { AcceptedBatch, BatchRow, ObservationOperations as Catalog } from '../application/storage-operations';
-import type { TraceEvidence } from '../trace-service';
+import type { TraceEvidence } from '../interfaces/trace-service';
 import { lockTraceMutations, readTraceDeletions, receiptContainsDeleted } from './trace-deletion-records';
 import { readSummaryInputs } from './trace-summary-versions';
 

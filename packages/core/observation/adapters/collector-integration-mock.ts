@@ -1,9 +1,9 @@
-import type { SkillCatalogService } from '../../optimization/skill-optimization-service';
+import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
 import { buildOfflineModelReply } from '../../foundation/task-model/application/offline-model';
-import type { CaptureModelService } from '../capture-model-service';
-import { observationError } from '../observation-errors';
+import type { CaptureModelService } from '../interfaces/capture-model-service';
+import { observationError } from '../validation/observation-errors';
 import { createSkillSyncManifest } from '../application/skill-sync-manifest';
-import type { OpenCodeSkillSync } from '../collector-integration-service';
+import type { OpenCodeSkillSync } from '../interfaces/collector-integration-service';
 
 export { createLangfuseTraceIntake } from './langfuse-trace-intake';
 

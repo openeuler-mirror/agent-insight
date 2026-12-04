@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { LangfuseTraceIntake } from '../collector-integration-service';
-import type { OtlpTraceIntake } from '../trace-service';
+import type { LangfuseTraceIntake } from '../interfaces/collector-integration-service';
+import type { OtlpTraceIntake } from '../interfaces/trace-service';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest();
 

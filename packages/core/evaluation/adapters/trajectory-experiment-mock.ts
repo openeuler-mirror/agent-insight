@@ -1,12 +1,12 @@
 import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import { trajectoryError } from '../trajectory-evaluation-input';
-import type { DatasetVersion } from '../dataset-service';
-import type { EvaluationAsset } from '../evaluation-service';
-import type { CaseResult, ExperimentReport, ExperimentState } from '../experiment-service';
-import type { TrajectoryExperimentResult, TrajectoryExperimentService } from '../trajectory-experiment-service';
-import type { TrajectoryResult, TrajectoryRun } from '../trajectory-evaluation-service';
+import { trajectoryError } from '../validation/trajectory-evaluation-input';
+import type { DatasetVersion } from '../interfaces/dataset-service';
+import type { EvaluationAsset } from '../interfaces/evaluation-service';
+import type { CaseResult, ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
+import type { TrajectoryExperimentResult, TrajectoryExperimentService } from '../interfaces/trajectory-experiment-service';
+import type { TrajectoryResult, TrajectoryRun } from '../interfaces/trajectory-evaluation-service';
 import { createTrajectoryEvaluationSimulator, type TrajectoryEvaluationMockOptions } from './trajectory-evaluation-mock';
 
 const prefix = 'mock-trajectory-experiment-';

@@ -1,4 +1,4 @@
-import type { EvaluationValue } from '../../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationValue } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asStringArray, resultMetric, toScore } from '../result-metric';
 import { gradeF1Match } from './grader';
 

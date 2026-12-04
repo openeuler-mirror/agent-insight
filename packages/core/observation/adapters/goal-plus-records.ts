@@ -8,12 +8,12 @@ import {
   type GoalProjection, type GoalTraceIntent, type Resolution,
 } from '../application/goal-plus-projection';
 import { indexedExecutions } from '../application/indexed-observation';
-import { observationError } from '../observation-errors';
-import type { ObservedExecution } from '../observation-browser-service';
+import { observationError } from '../validation/observation-errors';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
 import type {
   CollaborationEvent, CollaborationNode, GoalPlusCollaborationProjection, GoalPlusSnapshot, GoalPlusTraceLink,
-} from '../observation-relationships-service';
-import type { ObservationTraceDetail } from '../trace-service';
+} from '../interfaces/observation-relationships-service';
+import type { ObservationTraceDetail } from '../interfaces/trace-service';
 
 type Owner = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;
 type SourceRow = { source_id: string; scan_completed_at: Date | null };

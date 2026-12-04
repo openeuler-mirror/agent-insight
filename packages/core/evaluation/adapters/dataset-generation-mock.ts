@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationService, ObservationTraceSummary } from '../../observation/trace-service';
-import { validateDatasetMetadata } from '../dataset-input';
-import { requestError } from '../evaluation-request-input';
+import type { ObservationService, ObservationTraceSummary } from '../../observation/interfaces/trace-service';
+import { validateDatasetMetadata } from '../validation/dataset-input';
+import { requestError } from '../validation/evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
-import type { DatasetDeletion, DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../dataset-generation-service';
-import type { DatasetCase, DatasetService, DatasetVersion } from '../dataset-service';
+import type { DatasetDeletion, DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../interfaces/dataset-generation-service';
+import type { DatasetCase, DatasetService, DatasetVersion } from '../interfaces/dataset-service';
 
 interface GenerationRow {
   dataset: DatasetVersion;

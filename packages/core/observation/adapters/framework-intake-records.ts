@@ -4,7 +4,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { frameworkDigest, type FrameworkIntakeLedger, type FrameworkSessionState } from '../application/stored-framework-intake';
-import type { FrameworkContextItem } from '../observation-framework-service';
+import type { FrameworkContextItem } from '../interfaces/observation-framework-service';
 
 type SessionKey = Pick<WorkspaceContext,'projectId'|'workspaceId'|'principalId'> & { id: string };
 const columns = 'project_id,workspace_id,principal_id,session_key';

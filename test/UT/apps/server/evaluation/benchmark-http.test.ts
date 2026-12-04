@@ -12,9 +12,9 @@ import { createExperimentController } from '../../../../../apps/server/src/contr
 import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
 import { createBenchmarkMock } from '../../../../../packages/core/evaluation/adapters/benchmark-mock';
 import { createExperimentCatalog } from '../../../../../packages/core/evaluation/application/experiment-catalog';
-import type { BenchmarkDataset, BenchmarkExperiment, BenchmarkReport, BenchmarkTarget, BenchmarkEnvironment } from '../../../../../packages/core/evaluation/benchmark-service';
-import type { DatasetService, DatasetVersion } from '../../../../../packages/core/evaluation/dataset-service';
-import type { ExperimentService } from '../../../../../packages/core/evaluation/experiment-service';
+import type { BenchmarkDataset, BenchmarkExperiment, BenchmarkReport, BenchmarkTarget, BenchmarkEnvironment } from '../../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { DatasetService, DatasetVersion } from '../../../../../packages/core/evaluation/interfaces/dataset-service';
+import type { ExperimentService } from '../../../../../packages/core/evaluation/interfaces/experiment-service';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
 import { createBuiltinEvaluatorRegistry } from '../../../../../extensions/evaluation/evaluators';

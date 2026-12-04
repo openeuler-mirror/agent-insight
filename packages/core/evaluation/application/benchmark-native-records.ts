@@ -1,9 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ExperimentBaselinePoint } from '../experiment-service';
+import type { ExperimentBaselinePoint } from '../interfaces/experiment-service';
 import type {
   BenchmarkArtifact, BenchmarkCaseResult, BenchmarkEnvironment, BenchmarkExperiment, BenchmarkManifest, BenchmarkNormalizedResult,
-} from '../benchmark-service';
+} from '../interfaces/benchmark-service';
 
 export interface NativeBenchmarkExperiment {
   experiment: BenchmarkExperiment;

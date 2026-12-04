@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   diagnosisError, diagnosisIdentifier, diagnosisInput, diagnosisQuestion, diagnosisSessionInput,
-} from '../../../../packages/core/diagnosis/diagnosis-input';
-import type { DiagnosisAnswer, DiagnosisRunService, ScopedDiagnosisService } from '../../../../packages/core/diagnosis/diagnosis-service';
+} from '../../../../packages/core/diagnosis/validation/diagnosis-input';
+import type { DiagnosisAnswer, DiagnosisRunService, ScopedDiagnosisService } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 const projectRoute = /^\/v1\/projects\/([a-zA-Z0-9_-]+)(\/diagnosis\/.*)$/;

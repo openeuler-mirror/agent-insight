@@ -114,7 +114,7 @@ import { createSkillUsage } from '../../../../packages/core/optimization/applica
 import { createExperimentManagementReader } from '../../../../packages/core/evaluation/application/experiment-management';
 import { createExperimentWatch } from '../../../../packages/core/evaluation/application/experiment-watch';
 import { createExperimentWatchRecords } from '../../../../packages/core/evaluation/adapters/experiment-watch-postgresql';
-import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/experiment-input';
+import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/validation/experiment-input';
 import { createObservationBrowserController } from '../controllers/observation-browser';
 import { createEvaluationRecordController, createEvaluationRequestsController, createExternalScoreImportsController, createTraceBackflowController } from '../controllers/evaluation-requests';
 import { createExternalScoreImports } from '../../../../packages/core/evaluation/adapters/external-score-postgresql';
@@ -170,8 +170,8 @@ import { createDiagnosisMock } from '../../../../packages/core/diagnosis/adapter
 import { createTraceDiagnostics } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { createCaseDiagnosisJobs } from '../../../../packages/core/diagnosis/application/case-diagnosis-jobs';
 import { diagnosisOptimizationEvidence } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
-import { diagnosisError } from '../../../../packages/core/diagnosis/diagnosis-input';
-import type { DiagnosisRun } from '../../../../packages/core/diagnosis/diagnosis-service';
+import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
+import type { DiagnosisRun } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { createTraceConversation, emptyTraceConversation } from '../../../../packages/core/diagnosis/application/trace-conversation';
 import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-records';
 import { createAgentDebugMock, mockAgentDebugRoutes } from '../../../../packages/core/diagnosis/adapters/agent-debug-mock';
@@ -191,7 +191,7 @@ import { createExperimentService } from '../../../../packages/core/evaluation/ap
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentRetryRecords } from '../../../../packages/core/evaluation/adapters/experiment-retry-postgresql';
 import { createExperimentRetryController } from '../controllers/experiment-retries';
-import type { ExperimentExecutor } from '../../../../packages/core/evaluation/experiment-service';
+import type { ExperimentExecutor } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import { evaluateNativeTrajectory, taskCompletion } from '../../../../packages/core/evaluation/application/trajectory-judge';
 import { createTraceTagMock } from '../../../../packages/core/observation/adapters/trace-tags-mock';
@@ -238,7 +238,7 @@ import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters }
 import { createPlatformStorage } from '../../../../packages/core/foundation/storage/platform-runtime';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/operation-host';
 import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
-import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/evaluation-task-records';
+import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/application/evaluation-task-records';
 
 const config = databaseConfig();
 const projectId = DEFAULT_PROJECT_ID;

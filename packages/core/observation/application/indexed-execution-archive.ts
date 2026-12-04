@@ -1,10 +1,10 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ExecutionArchiveService } from '../execution-archive-service';
-import type { ObservationBrowserService } from '../observation-browser-service';
-import type { ObservationRasService } from '../observation-ras-service';
-import type { ObservationService, ObservationSpan } from '../trace-service';
+import type { ExecutionArchiveService } from '../interfaces/execution-archive-service';
+import type { ObservationBrowserService } from '../interfaces/observation-browser-service';
+import type { ObservationRasService } from '../interfaces/observation-ras-service';
+import type { ObservationService, ObservationSpan } from '../interfaces/trace-service';
 import { indexedExecutions, splitIndexedExecution, text } from './indexed-observation';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { summarizeRasEvents } from './ras-events';
 import { executionReliabilityMarkers } from './execution-reliability-markers';
 

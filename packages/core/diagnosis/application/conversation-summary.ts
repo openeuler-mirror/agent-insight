@@ -1,4 +1,4 @@
-import type { DiagnosisConversation, DiagnosisSession, DiagnosisSessionSummary } from '../diagnosis-service';
+import type { DiagnosisConversation, DiagnosisSession, DiagnosisSessionSummary } from '../interfaces/diagnosis-service';
 
 export const diagnosisHistorySummaryLimit = 20;
 

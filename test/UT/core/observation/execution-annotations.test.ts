@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createIndexedObservationBrowser } from '../../../../packages/core/observation/application/indexed-browser';
 import type { ExecutionAnnotation, ExecutionAnnotationStore, ExecutionCorrectionOutcome } from '../../../../packages/core/observation/application/execution-annotations';
-import type { ObservationTraceDetail, TraceTagService } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail, TraceTagService } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const traceId = 'ab'.repeat(16);
 const timestamp = '2026-11-29T00:00:00.000Z';

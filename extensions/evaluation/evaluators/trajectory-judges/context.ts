@@ -1,5 +1,5 @@
-import type { EvaluatorInput } from '../../../../packages/core/evaluation/evaluation-service';
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { EvaluatorInput } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { evidenceText } from '../judge';
 import { enclosingAgent, firstText, isAgentSpan, isModelSpan, isToolSpan, toolIdentity, toolStatus, traceRoot } from '../trace-evidence';
 import type { InteractionPart, InteractionUsage, RawInteraction, ToolCall } from './agent-trace';

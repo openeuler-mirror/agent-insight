@@ -3,8 +3,8 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
-import type { EnterpriseSkillSync, SkillCatalogService, SkillFiles, SkillVersionReceipt } from '../skill-optimization-service';
-import { filesDigest, skillFiles, skillName, skillWorkspaceError } from '../skill-workspace-input';
+import type { EnterpriseSkillSync, SkillCatalogService, SkillFiles, SkillVersionReceipt } from '../interfaces/skill-optimization-service';
+import { filesDigest, skillFiles, skillName, skillWorkspaceError } from '../validation/skill-workspace-input';
 
 export interface EnterpriseSkillSource {
   list(context: CallContext): Promise<readonly { id: string; name: string; version: string }[]>;

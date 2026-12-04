@@ -1,4 +1,4 @@
-import type { Evaluator } from '../../../../packages/core/evaluation/evaluation-service';
+import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asEvaluatorResult } from '../judge';
 import { firstText, isToolSpan, readPinnedSpans, toolIdentity, toolStatus } from '../trace-evidence';
 import { evaluateSkillTriggerAnalysis, SKILL_TRIGGER_ANALYZER_EVALUATOR_ID } from './analysis';

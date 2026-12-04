@@ -2,8 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   evaluationOperationKey, evaluationTraceId, invalidEvaluationRequest, parseBackflow, parseEvaluationJob,
   parseEvaluationScores, parseTraceBackflowSource, requestError, requestText,
-} from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { EvaluationPageQuery, EvaluationRequestService } from '../../../../packages/core/evaluation/evaluation-requests-service';
+} from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { EvaluationPageQuery, EvaluationRequestService } from '../../../../packages/core/evaluation/interfaces/evaluation-requests-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 export async function readEvaluationRequest(req: IncomingMessage, maxBytes: number): Promise<unknown> {

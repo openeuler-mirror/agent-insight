@@ -69,7 +69,7 @@ test('recognized framework logs produce replay-safe Trace spans within the authe
     })]),
     resource('unrelated-service', [event('api_request', '1700000000000000070', { model: 'unrelated' })]),
   ] };
-  const published: { context: typeof context; spans: readonly import('../../../../packages/core/observation/trace-service').ObservationSpan[]; namespace?: string }[] = [];
+  const published: { context: typeof context; spans: readonly import('../../../../packages/core/observation/interfaces/trace-service').ObservationSpan[]; namespace?: string }[] = [];
   const app = createTelemetryIngestion({ async acceptOtlpExport() { return undefined; } }, createObservationTelemetryMock(), {
     async acceptSpans(who, spans, namespace) {
       published.push({ context: who, spans, namespace });

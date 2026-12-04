@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { workbenchError } from '../workbench-evaluation-input';
-import type { RepairRecord, WorkbenchQualityEntry as Entry, WorkbenchQualityQuery, WorkbenchQualityRecords } from '../workbench-quality-records';
+import { workbenchError } from '../validation/workbench-evaluation-input';
+import type { RepairRecord, WorkbenchQualityEntry as Entry, WorkbenchQualityQuery, WorkbenchQualityRecords } from '../application/workbench-quality-records';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string };
 type Selector = Scope & { id: string };

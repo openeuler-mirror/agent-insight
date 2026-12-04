@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { ExperimentListQuery } from '../experiment-service';
+import type { ExperimentListQuery } from '../interfaces/experiment-service';
 
 interface ListSelector { projectId: string; workspaceId: string; principalId: string; includeBenchmark: boolean }
 interface ListIndexRow { experiment_id: string; benchmark: boolean; total: string }

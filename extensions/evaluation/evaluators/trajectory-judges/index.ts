@@ -1,4 +1,4 @@
-import type { Evaluator } from '../../../../packages/core/evaluation/evaluation-service';
+import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { asEvaluatorResult, type BuiltinEvaluatorJudge, type PresetJudge } from '../judge';
 import type { EvaluatorOutput } from '../preset-output';

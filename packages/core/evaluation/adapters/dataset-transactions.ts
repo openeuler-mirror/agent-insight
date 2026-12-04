@@ -8,9 +8,9 @@ import { defineStatement as statement } from '../../foundation/storage/statement
 import type {
   ReadSession, TransactionRunner, WriteSession,
 } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { datasetError } from '../dataset-input';
+import { datasetError } from '../validation/dataset-input';
 import type { DatasetPersistence, DatasetWrite } from '../application/datasets';
-import type { DatasetCase, DatasetDraftSnapshot, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../dataset-service';
+import type { DatasetCase, DatasetDraftSnapshot, DatasetField, DatasetSummary, DatasetVersion, ManualDatasetKind } from '../interfaces/dataset-service';
 
 interface Scope {
   projectId: string;

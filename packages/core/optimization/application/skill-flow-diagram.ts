@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { SkillWorkflowDefinition } from '../skill-optimization-service';
+import type { SkillWorkflowDefinition } from '../interfaces/skill-optimization-service';
 
 function sanitizeMermaidLabel(label: string): string {
   return label

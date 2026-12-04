@@ -1,4 +1,4 @@
-import type { AgentSummary, FleetAgent, FleetBreakdowns, FleetMetrics, FleetReliability, FleetTrends, FleetWindow, ObservationDashboard, ObservedExecution } from '../observation-browser-service';
+import type { AgentSummary, FleetAgent, FleetBreakdowns, FleetMetrics, FleetReliability, FleetTrends, FleetWindow, ObservationDashboard, ObservedExecution } from '../interfaces/observation-browser-service';
 
 export const hour = 3600_000;
 export const day = 24 * hour;

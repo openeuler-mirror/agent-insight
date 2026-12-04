@@ -1,5 +1,5 @@
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
-import type { ProjectMembershipService } from '../../project-membership-service';
+import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
 
 export function createProjectMembershipMock(roleFor: (principalId: string) => 'admin' | 'member'): ProjectMembershipService {
   return {

@@ -4,8 +4,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { ConfigurationReparseRepository, ParseClaim } from '../application/evaluation-configuration-reparse';
-import { requestError } from '../evaluation-request-input';
-import type { EvaluationConfiguration } from '../evaluation-configuration-service';
+import { requestError } from '../validation/evaluation-request-input';
+import type { EvaluationConfiguration } from '../interfaces/evaluation-configuration-service';
 
 type Owner = WorkspaceContext & { owner: string };
 type Target = Owner & { id: string };

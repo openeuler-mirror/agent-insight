@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Page } from '../../foundation/common/shared-interfaces/pagination';
-import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFacetValue, TraceListStatistics, TraceSearchClause } from '../observation-browser-service';
-import { observationError } from '../observation-errors';
+import type { ExecutionSelector, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFacetValue, TraceListStatistics, TraceSearchClause } from '../interfaces/observation-browser-service';
+import { observationError } from '../validation/observation-errors';
 
 function clauseValue(row: ObservedExecution, column: string) {
   switch (column) {

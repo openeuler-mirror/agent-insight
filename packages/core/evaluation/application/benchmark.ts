@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { BenchmarkCaseResult, BenchmarkCaseState } from '../benchmark-service';
+import type { BenchmarkCaseResult, BenchmarkCaseState } from '../interfaces/benchmark-service';
 
 export const stableBenchmarkJson = (input: unknown) => JSON.stringify(input, (_, value) =>
   value && typeof value === 'object' && !Array.isArray(value) ?

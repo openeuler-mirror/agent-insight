@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createEvaluationBatchMock } from '../../../../packages/core/evaluation/adapters/evaluation-batch-mock';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 test('batch Mock rejects stale Trace revisions and limits stop requests to the owner', async () => {
   const base = { projectId: 'p', workspaceId: 'w', principalId: 'local', requestId: 'r' };

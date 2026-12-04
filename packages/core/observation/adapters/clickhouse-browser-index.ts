@@ -4,14 +4,14 @@ import { clickhouseArray, type ClickHouseExternalTable, type ClickHouseHttp } fr
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFilterOptions, TraceSearchClause } from '../interfaces/observation-browser-service';
 import { day, hour } from '../application/observation-fleet';
 import { traceFacetLimit } from '../application/observation-browser-query';
 import type { TraceBrowserIndex } from '../application/trace-browser-index';
-import { observationError, observationQueryInvalid } from '../observation-errors';
+import { observationError, observationQueryInvalid } from '../validation/observation-errors';
 import { splitIndexedExecution } from '../application/indexed-observation';
 import { summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
-import type { RasEvent } from '../observation-ras-service';
+import type { RasEvent } from '../interfaces/observation-ras-service';
 import { storedExecutionFactsSql } from './clickhouse-trace-summaries';
 import { summaryVersions } from './trace-summary-versions';
 

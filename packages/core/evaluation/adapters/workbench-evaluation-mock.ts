@@ -1,18 +1,18 @@
 import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
-import type { ObservationTraceDetail, ObservationTraceSummary } from '../../observation/trace-service';
+import type { ObservationTraceDetail, ObservationTraceSummary } from '../../observation/interfaces/trace-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import { traceValues } from '../application/evaluation-requests';
-import { invalidWorkbench, workbenchError } from '../workbench-evaluation-input';
-import type { AppendExperimentCase } from '../experiment-management-service';
-import type { DatasetCase, DatasetVersion } from '../dataset-service';
-import type { CaseResult, ExperimentPlan, ExperimentReport, ExperimentState } from '../experiment-service';
+import { invalidWorkbench, workbenchError } from '../validation/workbench-evaluation-input';
+import type { AppendExperimentCase } from '../interfaces/experiment-management-service';
+import type { DatasetCase, DatasetVersion } from '../interfaces/dataset-service';
+import type { CaseResult, ExperimentPlan, ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
 import type {
   WorkbenchAsset, WorkbenchCreatedExperiment, WorkbenchDataset, WorkbenchService,
   WorkbenchExecutionDetails, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchPreset, WorkbenchSession,
   WorkbenchStaticOverview, WorkbenchStaticRun, WorkbenchTask, WorkbenchStaticIssue,
   WorkbenchRepairPlan, WorkbenchRepairSession, WorkbenchRepairCandidate,
-} from '../workbench-evaluation-service';
+} from '../interfaces/workbench-evaluation-service';
 
 export const workbenchMockSkillName = 'workbench-mock-example';
 export const workbenchMockIds = {

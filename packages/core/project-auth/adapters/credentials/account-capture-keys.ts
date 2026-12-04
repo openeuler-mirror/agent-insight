@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { AccountCaptureKeys } from '../../account-session-service';
+import type { AccountCaptureKeys } from '../../interfaces/account-session-service';
 
 type CaptureAccount = { username: string; revision: number };
 

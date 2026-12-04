@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   evaluationOperationKey, evaluationTraceId, invalidEvaluationRequest, requestItems, requestObject, requestText,
-} from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { EvaluationBatchCommand, EvaluationBatchConfig, EvaluationBatchService } from '../../../../packages/core/evaluation/evaluation-batch-service';
-import { maxRecordedBatchText } from '../../../../packages/core/evaluation/evaluation-batch-service';
+} from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { EvaluationBatchCommand, EvaluationBatchConfig, EvaluationBatchService } from '../../../../packages/core/evaluation/interfaces/evaluation-batch-service';
+import { maxRecordedBatchText } from '../../../../packages/core/evaluation/interfaces/evaluation-batch-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationRequestId, readEvaluationRequest } from './evaluation-requests';
 

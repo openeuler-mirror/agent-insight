@@ -1,4 +1,4 @@
-import type { FaultModeService } from '../../fault-mode-service';
+import type { FaultModeService } from '../../interfaces/fault-mode-service';
 import catalog from './builtin-catalog.json';
 
 export function createBuiltinFaultModes(): FaultModeService {

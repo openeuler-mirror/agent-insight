@@ -1,11 +1,11 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { benchmarkError } from '../benchmark-input';
+import { benchmarkError } from '../validation/benchmark-input';
 import {
   benchmarkEvaluationStages, benchmarkExecutionStages,
   type BenchmarkArtifact, type BenchmarkArtifactContent, type BenchmarkArtifactReceipt, type BenchmarkCallbackContext,
   type BenchmarkCallbackKind, type BenchmarkCallbackProgress, type BenchmarkCallbackService, type BenchmarkCaseResult,
   type BenchmarkNormalizedResult,
-} from '../benchmark-service';
+} from '../interfaces/benchmark-service';
 
 export interface BenchmarkCallbackMockConfig {
   projectId: string;

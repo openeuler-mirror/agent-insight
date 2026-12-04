@@ -5,12 +5,13 @@ import type { CallContext, WorkspaceContext } from '../../foundation/common/cont
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ErrorDefinition } from '../../foundation/common/errors/error-code';
 import type { ArtifactStore } from '../../foundation/storage';
-import { initialGeneratorSettings } from '../skill-generator-service';
 import { archiveZip as archiveSkill } from '../../foundation/common/archives/zip';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { GeneratorAttachment, GeneratorChat, GeneratorCompletion, GeneratorSession, GeneratorSettings, GeneratorSummary, SkillGeneratorService } from '../skill-generator-service';
-import type { SkillCatalogService, SkillFiles } from '../skill-optimization-service';
-import { filePath, filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+import type { GeneratorAttachment, GeneratorChat, GeneratorCompletion, GeneratorSession, GeneratorSettings, GeneratorSummary, SkillGeneratorService } from '../interfaces/skill-generator-service';
+import type { SkillCatalogService, SkillFiles } from '../interfaces/skill-optimization-service';
+import { filePath, filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
+
+export const initialGeneratorSettings = (): GeneratorSettings => ({ modelConfigId: null, scenario: 'general', webSearchEnabled: false });
 
 export interface GeneratorFile {
   content: string;

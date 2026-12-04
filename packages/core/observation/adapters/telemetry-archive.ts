@@ -6,8 +6,8 @@ import type { ArtifactRef } from '../../foundation/common/shared-interfaces/arti
 import type { ArtifactStore } from '../../foundation/storage';
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { observationError } from '../observation-errors';
-import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../observation-telemetry-service';
+import { observationError } from '../validation/observation-errors';
+import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../interfaces/observation-telemetry-service';
 
 type TelemetryBatch = Pick<WorkspaceContext, 'projectId'|'workspaceId'|'principalId'> & {
   kind: 'logs' | 'metrics';

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import { caseDiagnosisError } from './case-diagnosis-mock';
-import type { DebugDraft, DebugHistoryEntry, DebugOutput, DebugWorkbenchService } from '../debug-workbench-service';
+import type { DebugDraft, DebugHistoryEntry, DebugOutput, DebugWorkbenchService } from '../interfaces/debug-workbench-service';
 
 interface StoredJob {
   started: number;

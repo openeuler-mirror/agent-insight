@@ -7,9 +7,9 @@ import type { Ack } from '../../foundation/device-protocol';
 import { deviceEvaluationKind, maximumDeviceEvaluationTraceSpans,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { ObservationService } from '../../observation/trace-service';
-import { experimentError } from '../experiment-input';
-import type { ExperimentExecutor } from '../experiment-service';
+import type { ObservationService } from '../../observation/interfaces/trace-service';
+import { experimentError } from '../validation/experiment-input';
+import type { ExperimentExecutor } from '../interfaces/experiment-service';
 
 const invalid = () => experimentError('DEVICE_TRACE_INVALID', 'invalid-input', '设备提交的 Trace 与该执行命令不匹配。');
 const stale = () => experimentError('DEVICE_COMMAND_ATTEMPT_STALE', 'conflict', '该命令的投递次数已经失效。');

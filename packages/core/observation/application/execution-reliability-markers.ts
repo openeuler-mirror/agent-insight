@@ -1,6 +1,6 @@
 import type {
   ExecutionRecoveryAction, ExecutionRecoveryResult, ExecutionReliabilityAnchor, ExecutionReliabilityMarker,
-} from '../execution-archive-service';
+} from '../interfaces/execution-archive-service';
 import type { RasEventWithPayload } from './ras-events';
 import { text } from './indexed-observation';
 

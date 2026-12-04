@@ -3,7 +3,7 @@ import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/operation-host';
 import { defineStatement as stmt } from '../../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../../foundation/storage/storage-interfaces/transaction-session';
-import type { ProjectMembershipService } from '../../project-membership-service';
+import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
 
 type MemberRow = { username: string; principal_id: string; is_admin: boolean };
 type Role = 'admin' | 'member';

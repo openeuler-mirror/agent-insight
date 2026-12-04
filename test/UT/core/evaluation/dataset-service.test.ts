@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
-import type { DatasetDraft } from '../../../../packages/core/evaluation/dataset-service';
+import type { DatasetDraft } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { DatasetPersistence } from '../../../../packages/core/evaluation/application/datasets';
 
 function errorCode(code: string) {

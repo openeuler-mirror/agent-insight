@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTrajectoryEvaluationMock } from '../../../../packages/core/evaluation/adapters/trajectory-evaluation-mock';
-import type { TrajectoryDraft } from '../../../../packages/core/evaluation/trajectory-evaluation-service';
+import type { TrajectoryDraft } from '../../../../packages/core/evaluation/interfaces/trajectory-evaluation-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
 

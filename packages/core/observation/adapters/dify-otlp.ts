@@ -1,4 +1,4 @@
-import type { ObservationValue } from '../trace-service';
+import type { ObservationValue } from '../interfaces/trace-service';
 
 const services = new Set(['langgenius/dify', 'dify-agent-trajectory']);
 const workflowRoots = new Set([

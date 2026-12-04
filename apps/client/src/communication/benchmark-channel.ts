@@ -1,4 +1,4 @@
-import type { BenchmarkArtifactReceipt, BenchmarkCallbackProgress, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkArtifactReceipt, BenchmarkCallbackProgress, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { createDeviceRequest, deviceIdPattern } from './device-request';
 

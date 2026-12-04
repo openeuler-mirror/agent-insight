@@ -1,4 +1,4 @@
-import type { EvaluationValue, EvaluatorRef, EvaluatorResult } from '../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationValue, EvaluatorRef, EvaluatorResult } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
 
 export interface BuiltinJudgeRequest {

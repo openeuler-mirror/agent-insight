@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { createBenchmarkEvaluatorDispatch } from '../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { BenchmarkEvaluationDispatch } from '../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkEvaluationDispatch } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 
 const job: BenchmarkEvaluationDispatch = {
   projectId: 'team-1', evaluationId: 'eval-1', executionRunId: 'run-1', experimentId: 'experiment-1', caseId: 'case-1',

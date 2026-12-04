@@ -4,10 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { serializeRasEvent, summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
-import type { ObservedExecution } from '../observation-browser-service';
-import type { ObservationRasService, RasEvent, RasEventInput } from '../observation-ras-service';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
+import type { ObservationRasService, RasEvent, RasEventInput } from '../interfaces/observation-ras-service';
 
 type Scope = Pick<WorkspaceContext,'projectId'|'workspaceId'>;
 type EventKey = Scope & { taskId: string; deliveryId: string };

@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 import { managedExperimentResultId } from '../application/experiment-management';
 import type { ManagedExperimentMutationsRepository, ManagedExperimentSnapshot } from '../application/managed-experiment-mutations';
-import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../experiment-service';
+import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 type Owner = { projectId: string; workspaceId: string; ownerId: string };
 type Scoped = Owner & { id: string };

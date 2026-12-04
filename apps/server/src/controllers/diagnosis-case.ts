@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { caseDiagnosisRequest, invalidCaseDiagnosis } from '../../../../packages/core/diagnosis/diagnosis-input';
-import type { CaseDiagnosisService } from '../../../../packages/core/diagnosis/case-diagnosis-service';
+import { caseDiagnosisRequest, invalidCaseDiagnosis } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
+import type { CaseDiagnosisService } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
 
 function identifier(value: string) {

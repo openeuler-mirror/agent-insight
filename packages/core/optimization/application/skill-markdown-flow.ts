@@ -1,5 +1,5 @@
-import type { SkillFlow } from '../skill-optimization-service';
-import { skillWorkspaceError } from '../skill-workspace-input';
+import type { SkillFlow } from '../interfaces/skill-optimization-service';
+import { skillWorkspaceError } from '../validation/skill-workspace-input';
 
 export function readMarkdownSkillFlow(content: string, timestamp: string): Extract<SkillFlow, { parsed: true }> {
   let delimiter = '';

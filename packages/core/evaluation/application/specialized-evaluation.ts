@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { SkillReference } from '../../optimization/skill-optimization-service';
-import type { DatasetService } from '../dataset-service';
-import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from '../evaluation-task-records';
-import type { SpecializedEvaluationService, StaticEvaluationRecord, TriggerCaseDraft, TriggerEvaluationRun, TriggerRunCommand, TriggerSet } from '../specialized-evaluation-service';
-import type { WorkbenchEvaluationService } from '../workbench-evaluation-service';
-import type { StaticRecord, WorkbenchQualityRecords } from '../workbench-quality-records';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+import type { SkillReference } from '../../optimization/interfaces/skill-optimization-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords } from './evaluation-task-records';
+import type { SpecializedEvaluationService, StaticEvaluationRecord, TriggerCaseDraft, TriggerEvaluationRun, TriggerRunCommand, TriggerSet } from '../interfaces/specialized-evaluation-service';
+import type { WorkbenchEvaluationService } from '../interfaces/workbench-evaluation-service';
+import type { StaticRecord, WorkbenchQualityRecords } from './workbench-quality-records';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
 
 export type EvaluationSkillReader = (context: CallContext, name: string, version?: number) =>

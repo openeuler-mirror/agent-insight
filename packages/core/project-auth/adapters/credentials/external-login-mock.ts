@@ -1,9 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
-import { safeLoginReturnPath } from '../../login-return';
-import type { ProjectIdentity } from '../../access-service';
-import type { AccountLogin, AccountSessionService } from '../../account-session-service';
-import type { ExternalLoginFixtureService, ExternalLoginMode } from '../../external-login-service';
+import { safeLoginReturnPath } from '../../validation/login-return';
+import type { ProjectIdentity } from '../../interfaces/access-service';
+import type { AccountLogin, AccountSessionService } from '../../interfaces/account-session-service';
+import type { ExternalLoginFixtureService, ExternalLoginMode } from '../../interfaces/external-login-service';
 
 const attemptDuration = 5 * 60_000;
 const completionDuration = 60_000;

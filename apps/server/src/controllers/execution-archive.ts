@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { ExecutionArchiveEntry, ExecutionArchiveService } from '../../../../packages/core/observation/execution-archive-service';
+import type { ExecutionArchiveEntry, ExecutionArchiveService } from '../../../../packages/core/observation/interfaces/execution-archive-service';
 import { json, type ProjectRequest } from '../http/project-request';
 
 const listKeys = new Set(['fields', 'view', 'scope', 'query', 'executionId', 'taskId', 'status', 'limit']);

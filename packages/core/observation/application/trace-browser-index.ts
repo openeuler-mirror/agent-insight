@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { Page } from '../../foundation/common/shared-interfaces/pagination';
-import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFacetValue, TraceListStatistics } from '../observation-browser-service';
+import type { ObservationDashboard, ObservedExecution, ObservedExecutionQuery, TraceFacetColumn, TraceFacetValue, TraceListStatistics } from '../interfaces/observation-browser-service';
 
 export interface TraceBrowserIndex {
   statistics(context: WorkspaceContext, query: ObservedExecutionQuery, includeFilterOptions?: boolean): Promise<TraceListStatistics>;

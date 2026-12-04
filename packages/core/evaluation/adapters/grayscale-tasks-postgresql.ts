@@ -2,7 +2,7 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 import type { GrayscaleTaskDefinition, GrayscaleTaskRepository } from '../application/grayscale-tasks';
 
 type Owner = { projectId: string; workspaceId: string; ownerId: string };

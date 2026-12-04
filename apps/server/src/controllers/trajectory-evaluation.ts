@@ -1,11 +1,11 @@
 import { experimentCaseQuery } from './experiment-management';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
-import type { DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
+import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
+import type { DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { TrajectoryExperimentService } from '../../../../packages/core/evaluation/trajectory-experiment-service';
-import { parseTrajectoryDraft, parseTrajectoryExperimentDraft, parseTrajectoryWatch } from '../../../../packages/core/evaluation/trajectory-evaluation-input';
-import type { EvaluationStopCounts, OwnedEvaluationStopService, TrajectoryEvaluationService } from '../../../../packages/core/evaluation/trajectory-evaluation-service';
+import type { TrajectoryExperimentService } from '../../../../packages/core/evaluation/interfaces/trajectory-experiment-service';
+import { parseTrajectoryDraft, parseTrajectoryExperimentDraft, parseTrajectoryWatch } from '../../../../packages/core/evaluation/validation/trajectory-evaluation-input';
+import type { EvaluationStopCounts, OwnedEvaluationStopService, TrajectoryEvaluationService } from '../../../../packages/core/evaluation/interfaces/trajectory-evaluation-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { BenchmarkEvaluatorAdmissionService } from '../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkEvaluatorAdmissionService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { ErrorReporter } from '../../../../packages/core/foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../../../packages/core/foundation/common/errors/error-code';
 import { ApplicationError, httpStatusForError } from '../../../../packages/core/foundation/common/errors/runtime';

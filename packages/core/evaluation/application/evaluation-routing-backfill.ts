@@ -3,8 +3,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
-import type { BackfillRoutingRequest, RoutingBackfill } from '../evaluation-configuration-service';
-import { requestError } from '../evaluation-request-input';
+import type { BackfillRoutingRequest, RoutingBackfill } from '../interfaces/evaluation-configuration-service';
+import { requestError } from '../validation/evaluation-request-input';
 
 type RoutingResult = RoutingBackfill['results'][number];
 export type RoutingCandidate = { id: string; query: string; owner: string; json: string };

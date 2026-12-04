@@ -2,14 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { filesDigest, skillFiles, skillName } from '../../optimization/skill-workspace-input';
-import type { SkillFiles } from '../../optimization/skill-optimization-service';
-import { qualityContext, type RepairRecord, type StaticRecord, type WorkbenchQualityRecords } from '../workbench-quality-records';
+import { filesDigest, skillFiles, skillName } from '../../optimization/validation/skill-workspace-input';
+import type { SkillFiles } from '../../optimization/interfaces/skill-optimization-service';
+import { qualityContext, type RepairRecord, type StaticRecord, type WorkbenchQualityRecords } from './workbench-quality-records';
 import type {
   WorkbenchAsset, WorkbenchService, WorkbenchRepairCandidate, WorkbenchRepairPlan, WorkbenchRepairSession,
   WorkbenchRepairSessionSummary, WorkbenchStaticOverview, WorkbenchStaticRun, WorkbenchTask,
-} from '../workbench-evaluation-service';
-import { workbenchError } from '../workbench-evaluation-input';
+} from '../interfaces/workbench-evaluation-service';
+import { workbenchError } from '../validation/workbench-evaluation-input';
 import { scanWorkbenchStatic } from './workbench-static-check';
 
 export const nativeWorkbenchRepairPrefix = 'wb-native-repair-';

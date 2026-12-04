@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationService } from '../../observation/trace-service';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+import type { ObservationService } from '../../observation/interfaces/trace-service';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from '../application/evaluation-requests';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluationBatchRow, EvaluationBatchService, EvaluationBatchTask } from '../evaluation-batch-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluationBatchRow, EvaluationBatchService, EvaluationBatchTask } from '../interfaces/evaluation-batch-service';
 
 interface StoredRow {
   row: EvaluationBatchRow;

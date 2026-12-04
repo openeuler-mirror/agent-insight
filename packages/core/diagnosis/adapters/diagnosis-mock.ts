@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { diagnosisError } from '../diagnosis-input';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { diagnosisHistorySummaryLimit, summarizeDiagnosisSession } from '../application/conversation-summary';
 import type {
   DiagnosisAnalyzerRef, DiagnosisAnswer, DiagnosisConversation, DiagnosisInput, DiagnosisRun, DiagnosisSession,
   ScopedDiagnosisService,
-} from '../diagnosis-service';
+} from '../interfaces/diagnosis-service';
 
 const runPrefix = 'mock-diagnosis-run-';
 const analyzerDefault: DiagnosisAnalyzerRef = { key: 'mock-trace-analysis', version: '1' };

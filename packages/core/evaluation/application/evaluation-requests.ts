@@ -1,6 +1,6 @@
-import type { ObservationTraceDetail } from '../../observation/trace-service';
-import type { DatasetValue } from '../dataset-service';
-import type { TraceCaseDraft } from '../evaluation-requests-service';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { DatasetValue } from '../interfaces/dataset-service';
+import type { TraceCaseDraft } from '../interfaces/evaluation-requests-service';
 
 export function traceValues(trace: ObservationTraceDetail): TraceCaseDraft['values'] {
   const spans = trace.spans;

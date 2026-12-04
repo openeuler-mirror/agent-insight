@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   invalidEvaluationRequest, parseEvaluationTraceSource, requestItems, requestObject, requestText,
-} from '../../../../packages/core/evaluation/evaluation-request-input';
-import { isOrdinaryExperimentId, parseExperimentRetryKey } from '../../../../packages/core/evaluation/experiment-input';
-import type { AppendExperimentCase, ManagedExperimentMutationService } from '../../../../packages/core/evaluation/experiment-management-service';
+} from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import { isOrdinaryExperimentId, parseExperimentRetryKey } from '../../../../packages/core/evaluation/validation/experiment-input';
+import type { AppendExperimentCase, ManagedExperimentMutationService } from '../../../../packages/core/evaluation/interfaces/experiment-management-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationPage, readEvaluationRequest } from './evaluation-requests';
 

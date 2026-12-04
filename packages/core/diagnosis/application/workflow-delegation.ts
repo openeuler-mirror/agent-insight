@@ -1,5 +1,5 @@
-import type { ObservationSpan } from '../../observation/trace-service';
-import type { DiagnosisSkillBaseline } from '../diagnosis-service';
+import type { ObservationSpan } from '../../observation/interfaces/trace-service';
+import type { DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
 
 type SkillRef = { name: string; version?: number };
 type DelegatedAgent = { spanId: string; agentName?: string; spanIds: string[]; skills: SkillRef[] };

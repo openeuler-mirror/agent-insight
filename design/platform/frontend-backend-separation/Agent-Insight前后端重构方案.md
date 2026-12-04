@@ -85,7 +85,7 @@ flowchart TB
 | `apps/web/` | 页面、组件、HTTP 请求和界面错误展示。 |
 | `apps/server/` | `rest-interfaces/` 放 OpenAPI；`controllers/` 接页面和设备的 HTTP 请求，设备领取命令、确认和回传结果的入口在 `clients.ts`，OTLP Trace 上报由 `traces.ts` 接收；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 接收本机管理命令，两种入口共用 `src/capabilities/` 中的业务能力。 |
-| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。模块的 `*-service.ts` 集中定义供其他模块调用的接口和供扩展作者实现的接口，`application/` 实现业务流程及其内部规则。 |
+| `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。五个业务模块的公开服务、扩展接口和调用所需类型统一放在各自的 `interfaces/`。业务流程和内部协作契约放 `application/`，共用入参校验放 `validation/`，格式转换和存储接入放 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |
 | `packages/core/foundation/` | 下设 device-commands、device-protocol、agent-runtime、quickstart、storage 和 common。common 集中提供上下文、分页、产物引用、错误与日志。 |
 | `extensions/` | 一级按所属模块划分，二级按扩展类型划分。每一类在自己的 registry.json 登记实现。 |
@@ -117,7 +117,7 @@ flowchart TB
 
 ### 2.5 完整项目目录树
 
-下图描述功能迁入后的目标结构。分支先登记目录和首批接口，具体页面、启动脚本、数据库驱动及部署文件由对应模块补齐。旧实现和历史迁移基线可在 Git 历史中查阅。
+下图描述功能迁入后的目录结构，业务模块列出具有代表性的接口和实现。旧实现和历史迁移基线可在 Git 历史中查阅。
 
 <details><summary>展开完整目标目录（含各模块文件）</summary>
 
@@ -161,51 +161,59 @@ agent-insight/
 ├── packages/
 │   └── core/
 │       ├── observation/
-│       │   ├── trace-service.ts  # TraceService；采集适配 ObservationAdapter、数据处理 ObservationProcessor
-│       │   └── application/
-│       │       ├── accept-trace.ts  # 保存上报原文，记录哪些批次已接收、哪些待写入分析库
-│       │       ├── reconcile-trace-batch.ts # 核对中断批次并恢复投递
-│       │       ├── list-traces.ts
-│       │       └── freeze-trace.ts
-│       ├── evaluation/
-│       │   ├── evaluation-service.ts  # 评测器及注册契约，实验和作业另有各自服务契约
+│       │   ├── interfaces/
+│       │   │   ├── trace-service.ts
+│       │   │   └── observation-browser-service.ts
 │       │   ├── application/
-│       │   │   ├── evaluation-jobs.ts
-│       │   │   ├── run-evaluation.ts       # 按 Case 执行与评分，更新评测作业进度
-│       │   │   ├── evaluation-backend.ts   # 需要隔离执行时，由评测模块调用
-│       │   │   ├── create-experiment.ts
-│       │   │   ├── start-experiment.ts  # 同一事务更新实验状态并创建首批任务
-│       │   │   ├── read-report.ts
-│       │   │   ├── evaluation-evidence-reader.ts # 宿主提供的证据读取接口
-│       │   │   └── dataset-catalog.ts           # 按登记版本读取 Case 的内部接口
+│       │   │   ├── observation.ts
+│       │   │   └── trace-browser-index.ts
+│       │   ├── validation/
+│       │   │   └── observation-telemetry-input.ts
 │       │   └── adapters/
-│       │       ├── evidence-reader.ts
-│       │       └── dataset-catalog.ts
+│       │       ├── otlp-wire.ts
+│       │       └── otlp-schema.json
+│       ├── evaluation/
+│       │   ├── interfaces/
+│       │   │   ├── evaluation-service.ts   # 评测器及注册契约
+│       │   │   ├── dataset-service.ts
+│       │   │   ├── experiment-service.ts
+│       │   │   └── evaluation-requests-service.ts
+│       │   ├── application/
+│       │   │   ├── experiments.ts
+│       │   │   └── evaluation-task-records.ts  # 用例与存储适配器之间的内部契约
+│       │   ├── validation/
+│       │   │   ├── dataset-input.ts
+│       │   │   └── dataset-jsonl.ts
+│       │   └── adapters/
+│       │       └── dataset-transactions.ts
 │       ├── diagnosis/
-│       │   ├── diagnosis-service.ts  # DiagnosisService；扩展接口 DiagnosisAnalyzer
-│       │   ├── adapters/
-│       │   │   └── evidence-reader.ts
-│       │   └── application/
-│       │       ├── analyze-evidence.ts
-│       │       ├── read-diagnosis.ts
-│       │       └── diagnosis-evidence-reader.ts  # 宿主提供的证据读取接口
+│       │   ├── interfaces/
+│       │   │   ├── diagnosis-service.ts
+│       │   │   └── case-diagnosis-service.ts
+│       │   ├── application/
+│       │   │   └── case-diagnosis-jobs.ts
+│       │   ├── validation/
+│       │   │   └── diagnosis-input.ts
+│       │   └── adapters/
 │       ├── optimization/
-│       │   ├── optimization-service.ts
-│       │   ├── adapters/
-│       │   │   └── skill-candidate-generator.ts  # 规划，抽取现有生成逻辑
-│       │   └── application/
-│       │       ├── propose-candidate.ts
-│       │       ├── retest.ts
-│       │       └── candidate-generator.ts   # 内部候选策略接口（规划）
-│       ├── project-auth/                 # 平台侧身份、项目成员和访问权限
-│       │   ├── access-service.ts         # 对其他模块提供身份识别、授权和成员查询接口
-│       │   ├── adapters/
-│       │   │   └── credentials/          # 按已配置的认证方式验证凭据，返回可信身份
-│       │   └── application/
-│       │       ├── get-identity.ts       # 调用凭据验证接口，取得调用方身份
-│       │       ├── authorize.ts          # 根据身份、项目和策略判断是否允许本次操作
-│       │       ├── list-members.ts       # 检查访问权限后列出项目成员
-│       │       └── credential-verifier.ts # 内部接口，由 adapters/credentials/ 实现
+│       │   ├── interfaces/
+│       │   │   ├── skill-optimization-service.ts
+│       │   │   └── skill-generator-service.ts
+│       │   ├── application/
+│       │   │   └── skill-candidates.ts
+│       │   ├── validation/
+│       │   │   └── skill-workspace-input.ts
+│       │   └── adapters/
+│       ├── project-auth/
+│       │   ├── interfaces/
+│       │   │   ├── access-service.ts
+│       │   │   └── account-session-service.ts
+│       │   ├── application/
+│       │   │   └── project-access.ts
+│       │   ├── validation/
+│       │   │   └── login-return.ts
+│       │   └── adapters/
+│       │       └── credentials/
 │       └── foundation/                 # 平台通用能力，子模块独立引用
 │           ├── quickstart/                # 当前调用者的快速开始进度
 │           │   └── quickstart-guide-service.ts
@@ -301,15 +309,16 @@ agent-insight/
 
 | 模块内位置 | 职责 |
 | --- | --- |
-| `*-service.ts` | 写模块的公开类型和方法签名。新增一种评估器时，在 `extensions/evaluation/evaluators/<名称>/` 编写实现并在该类注册表登记。沿用现有评分约定时无需改服务文件。 |
+| `interfaces/` | 在 `*-service.ts` 等文件声明模块公开的服务、扩展接口及相关输入输出类型。模块外的业务调用从对应契约导入。新增评估器时，在 `extensions/evaluation/evaluators/<名称>/` 编写实现并在该类注册表登记。 |
 | `application/` | 实现业务步骤、调用已选的扩展、决定事务范围。只在模块内部使用的协作接口随用例放置。简单规则可以写成同文件的函数。多个流程共用或需要独立测试的规则，在本目录按业务含义命名。例如 `delivery-state-rules.ts` 规定设备命令执行成功后，再收到“已收件”仍保留成功状态。 |
+| `validation/`（按需） | 维护调用方与模块共用的业务入参校验、错误定义和输入规范化。HTTP 路由参数与传输层解析归 `apps/server/src/http/`。 |
 | `adapters/`（按需） | 封装有独立职责的接入或转换，如验证外部凭据、按授权范围读取证据。与 dev 对接时，存储适配接入 Storage Core，数据库驱动和方言由存储宿主管理。 |
 
 ## 3. 模块接口怎么设计
 
 ### 3.1 哪些方法要提供给模块外的代码调用？
 
-**“公开”是相对于当前模块而言的。** 写进模块服务接口（`*-service.ts`）的方法，其他业务模块、平台 Controller 或本地 SDK 都可以按约定调用。是否给前端或外部系统提供 HTTP 路径，以及谁有权限调用，由 REST 和授权设计分别决定。
+**“公开”是相对于当前模块而言的。** 写进模块服务接口（`interfaces/*-service.ts`）的方法，其他业务模块、平台 Controller 或本地 SDK 都可以按约定调用。是否给前端或外部系统提供 HTTP 路径，以及谁有权限调用，由 REST 和授权设计分别决定。
 
 A、B、D 取自现有观测页，表中服务和函数名是重构建议。C 使用后文的工具调用顺序评估器作为扩展示例。
 
@@ -318,7 +327,7 @@ A、B、D 取自现有观测页，表中服务和函数名是重构建议。C �
 | **1. 找到调用者：谁要完成什么事？** | 用户在观测页选取同事发来的 Trace 文件，想把它保存到项目里供团队查看。 | 用户勾选项目里已有的 Trace，想把它们整理成评测用例。 | 用户为实验选定评估器。评测模块执行用例时，请它判断 Agent 是否先查询工单再更新工单。 | 用户打开 Trace 列表和观测看板，希望两处都按本人的权限读取数据。 |
 | **2. 说清成功结果：调用者在等什么？** | Trace 已保存，页面拿到导入结果即可提示成功。 | 用户先拿到可编辑的草稿，也可以放弃。只有确认保存后，才看到新增和跳过的用例数。 | 评测模块拿到单条用例的分数和理由，随后保存结果、更新实验进度。 | 列表返回一页可见记录，看板显示同一权限范围内的汇总。用户翻页只重查列表。 |
 | **3. 决定方法粒度：调用几次才能得到这个结果？** | 调用一次 `importTrace()`。观测模块在一次调用内完成权限检查、文件校验和保存。 | 分两次调用。先用 `prepareCaseFromTrace()` 生成草稿，等用户确认后再用 `saveCasesToDataset()` 写入评测集。 | 每条用例调用选定评估器的 `evaluate()` 一次。客户可以更换判分算法，平台沿用同一套实验执行流程。 | 列表和看板各有一个查询方法。两个实现都先确定调用者可读的批次，再分别分页或汇总。 |
-| **4. 确定归属：谁定义、谁实现、谁调用？** | **定义**　观测模块定义 `TraceTransferService.importTrace()`。<br>**实现**　观测模块的 `application/` 实现导入流程。<br>**调用**　观测页发起导入请求，由平台的 Trace 导入 Controller 调用该方法。 | **定义**　评测模块定义 `DatasetService.prepareCaseFromTrace()` 和 `DatasetService.saveCasesToDataset()`。<br>**实现**　评测模块的 `application/` 分别实现草稿生成和用例保存。<br>**调用**　观测页请求预览时，评测集 Controller 调用前者。用户确认加入后，Controller 再调用后者。 | **定义**　评测模块在 `evaluation-service.ts` 定义 `Evaluator.evaluate()`。<br>**实现**　客户在 `extensions/evaluation/evaluators/tool-order/` 实现算法，并在评估器目录的 `registry.json` 登记。<br>**调用**　评测模块的 `application/run-evaluation.ts` 按实验选定的版本调用该实现。 | **定义**　观测模块定义 `ObservationBrowserService.listExecutions()` 和 `ObservationBrowserService.getDashboard()`。<br>**实现**　观测模块的 `application/` 调用 ClickHouse 查询适配器。适配器内部的 `requestScope()` 负责取得可读范围。<br>**调用**　观测页通过 Controller 调用两个服务方法。查询适配器的列表和看板实现调用 `requestScope()`。 |
+| **4. 确定归属：谁定义、谁实现、谁调用？** | **定义**　观测模块定义 `TraceTransferService.importTrace()`。<br>**实现**　观测模块的 `application/` 实现导入流程。<br>**调用**　观测页发起导入请求，由平台的 Trace 导入 Controller 调用该方法。 | **定义**　评测模块定义 `DatasetService.prepareCaseFromTrace()` 和 `DatasetService.saveCasesToDataset()`。<br>**实现**　评测模块的 `application/` 分别实现草稿生成和用例保存。<br>**调用**　观测页请求预览时，评测集 Controller 调用前者。用户确认加入后，Controller 再调用后者。 | **定义**　评测模块在 `evaluation/interfaces/evaluation-service.ts` 定义 `Evaluator.evaluate()`。<br>**实现**　客户在 `extensions/evaluation/evaluators/tool-order/` 实现算法，并在评估器目录的 `registry.json` 登记。<br>**调用**　评测模块的 `application/run-evaluation.ts` 按实验选定的版本调用该实现。 | **定义**　观测模块定义 `ObservationBrowserService.listExecutions()` 和 `ObservationBrowserService.getDashboard()`。<br>**实现**　观测模块的 `application/` 调用 ClickHouse 查询适配器。适配器内部的 `requestScope()` 负责取得可读范围。<br>**调用**　观测页通过 Controller 调用两个服务方法。查询适配器的列表和看板实现调用 `requestScope()`。 |
 
 现有实现可核对 [Trace 文件导入](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/traces/import/route.ts#L46)、[观测页的加入评测数据集按钮](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L1264)、[从 Trace 生成草稿](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/agent-datasets/trace-drafts/route.ts#L70) 和 [确认后保存用例并显示结果](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/observe/TraceBackflowDialog.tsx#L388)。[现有 Trace 列表与统计如何使用同一批筛选结果](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/data/route.ts#L618)
 
@@ -329,14 +338,14 @@ A、B、D 取自现有观测页，表中服务和函数名是重构建议。C �
 | 位置 | 职责 | 在这次 Trace 导入中做什么 |
 | --- | --- | --- |
 | 平台 Controller（`apps/server/src/controllers/`） | 把 HTTP 请求转成方法调用，把调用结果转成 HTTP 响应。 | 从请求中取得已认证的调用者身份、目标项目和上传文件，调用 `importTrace()`。成功时把导入结果返回页面，失败时按统一错误格式返回错误码。 |
-| 观测模块的服务接口（`observation/trace-service.ts`） | 声明方法名、输入和返回结果，供调用方和实现方共同遵守。 | 在 `TraceTransferService` 中声明 `importTrace()`，约定调用方要提供调用上下文、目标项目和 Trace 数据包，成功返回表示 Trace 已保存到该项目。 |
+| 观测模块的服务接口（`observation/interfaces/trace-service.ts`） | 声明方法名、输入和返回结果，供调用方和实现方共同遵守。 | 在 `TraceTransferService` 中声明 `importTrace()`，约定调用方要提供调用上下文、目标项目和 Trace 数据包，成功返回表示 Trace 已保存到该项目。 |
 | 观测模块的 `application/` | 实现接口中声明的方法，按业务规则组织各个步骤。 | 实现 `importTrace()` 时，先检查调用者能否向该项目导入 Trace，再校验数据包。检查通过后调用存储能力保存 Trace，返回导入结果。其他模块直接调用这个方法，也会执行相同的检查。 |
 
 评审每个公开方法时，写清调用场景、方法名和参数、成功条件，以及失败后可以重试哪一步。例如导入已成功、页面刷新列表失败时，页面只需重试列表查询。
 
 ### 3.3 Trace 页面上的操作分别调用什么方法？
 
-下面用新版页面和已经定义的服务方法举例。列表和看板使用[观测浏览服务契约](../../../packages/core/observation/observation-browser-service.ts)，详情、导入和导出使用 [Trace 服务契约](../../../packages/core/observation/trace-service.ts)。[Trace 页面实现](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L835) · [SDK 草案](Agent-Insight平台SDK.d.ts)
+下面用新版页面和已经定义的服务方法举例。列表和看板使用[观测浏览服务契约](../../../packages/core/observation/interfaces/observation-browser-service.ts)，详情、导入和导出使用 [Trace 服务契约](../../../packages/core/observation/interfaces/trace-service.ts)。[Trace 页面实现](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/trace/page.tsx#L835) · [SDK 草案](Agent-Insight平台SDK.d.ts)
 
 | 用户做什么 | 后端提供什么方法 | 为什么这样分 |
 | --- | --- | --- |
@@ -781,7 +790,7 @@ Agent 概览的「评测版本」由评测模块提供。首次读取显示初�
 
 #### 第 2 步首批联调
 
-独立轨迹评测使用 [TrajectoryEvaluationService](../../../packages/core/evaluation/trajectory-evaluation-service.ts) 作为模块入口。REST 接口层校验项目身份、请求字段和幂等键，再调用相应的服务方法。启动平台时用 EVALUATION_TRAJECTORY_MOCK=1 显式装配内存实现，从 Skill 评测进入「独立轨迹批次」。该实现支持建立及追加批次、查询评分进度和结果、更新自动观测设置、删除批次和结果。它按项目和调用者隔离，重启后清空。评分结果由 Mock 生成。
+独立轨迹评测使用 [TrajectoryEvaluationService](../../../packages/core/evaluation/interfaces/trajectory-evaluation-service.ts) 作为模块入口。REST 接口层校验项目身份、请求字段和幂等键，再调用相应的服务方法。启动平台时用 EVALUATION_TRAJECTORY_MOCK=1 显式装配内存实现，从 Skill 评测进入「独立轨迹批次」。该实现支持建立及追加批次、查询评分进度和结果、更新自动观测设置、删除批次和结果。它按项目和调用者隔离，重启后清空。评分结果由 Mock 生成。
 
 #### 第 2 步优先能力联调
 

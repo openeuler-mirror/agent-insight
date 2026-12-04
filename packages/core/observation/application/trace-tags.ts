@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService, ObservationTraceSummary } from '../trace-service';
+import type { ObservationService, ObservationTraceSummary } from '../interfaces/trace-service';
 
 export type TraceTagExecutionLookup = (context: WorkspaceContext, executionId: string) => Promise<ObservationTraceSummary | undefined>;
 

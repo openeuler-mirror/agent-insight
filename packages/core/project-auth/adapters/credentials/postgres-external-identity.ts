@@ -4,9 +4,9 @@ import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../../foundation/storage/storage-interfaces/transaction-session';
-import { safeLoginReturnPath } from '../../login-return';
-import type { NativeExternalIdentityService } from '../../external-login-service';
-import type { AccountLogin } from '../../account-session-service';
+import { safeLoginReturnPath } from '../../validation/login-return';
+import type { NativeExternalIdentityService } from '../../interfaces/external-login-service';
+import type { AccountLogin } from '../../interfaces/account-session-service';
 import {
   externalStateInvalid, externalUnauthorized, identityHash, secureEndpoint, type ExternalIdentityProvider,
 } from './external-identity-providers';

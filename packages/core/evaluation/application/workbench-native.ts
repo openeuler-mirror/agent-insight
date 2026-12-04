@@ -4,17 +4,17 @@ import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService, ObservationTraceDetail } from '../../observation/trace-service';
-import type { SkillCatalogService } from '../../optimization/skill-optimization-service';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluationAsset, EvaluatorRef, EvaluatorRegistry, EvaluatorResult } from '../evaluation-service';
-import type { AppendExperimentCase } from '../experiment-management-service';
-import type { ExperimentReport, ExperimentState } from '../experiment-service';
+import type { ObservationService, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluationAsset, EvaluatorRef, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
+import type { AppendExperimentCase } from '../interfaces/experiment-management-service';
+import type { ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
 import type { WorkbenchAsset, WorkbenchComparisonService, WorkbenchCreatedExperiment, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchService,
-  WorkbenchSession, WorkbenchTask } from '../workbench-evaluation-service';
+  WorkbenchSession, WorkbenchTask } from '../interfaces/workbench-evaluation-service';
 import type { ExperimentEvidence } from './experiments';
 import { traceJobOutput } from './evaluation-jobs';
-import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../workbench-evaluation-input';
+import { workbenchCaseFieldLimit as fieldLimit, workbenchError } from '../validation/workbench-evaluation-input';
 import type { NativeWorkbenchCase, NativeWorkbenchExperiment, WorkbenchCaseTemplate, WorkbenchRecords } from './workbench-native-records';
 
 export const workbenchNativeIds = {

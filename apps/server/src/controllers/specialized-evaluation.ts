@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   evaluationOperationKey, invalidEvaluationRequest, requestItems, requestObject, requestText,
-} from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { SpecializedEvaluationService, TriggerCaseDraft } from '../../../../packages/core/evaluation/specialized-evaluation-service';
+} from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { SpecializedEvaluationService, TriggerCaseDraft } from '../../../../packages/core/evaluation/interfaces/specialized-evaluation-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationRequestId, readEvaluationRequest } from './evaluation-requests';
 

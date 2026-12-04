@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import type {
   SpecializedEvaluationService, StaticEvaluationRecord, TriggerCaseDraft, TriggerEvaluationRun, TriggerSet,
-} from '../specialized-evaluation-service';
+} from '../interfaces/specialized-evaluation-service';
 
 interface StoredSet {
   readonly set: TriggerSet;

@@ -1,11 +1,11 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { readObservationPage } from '../application/observation-browser-query';
 import type {
   CollaborationBindingInput, CollaborationEvent, CollaborationEventInput, ReportedCollaborationsService,
-} from '../observation-relationships-service';
-import type { ObservationService } from '../trace-service';
+} from '../interfaces/observation-relationships-service';
+import type { ObservationService } from '../interfaces/trace-service';
 
 interface ReceivedCollaboration {
   readonly createdAt: string;

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import { evaluationOperationKey, requestError } from '../evaluation-request-input';
-import type { EvaluationConfiguration, EvaluationConfigurationDraft, EvaluationConfigurationService, RoutingBackfill } from '../evaluation-configuration-service';
+import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
+import type { EvaluationConfiguration, EvaluationConfigurationDraft, EvaluationConfigurationService, RoutingBackfill } from '../interfaces/evaluation-configuration-service';
 
 interface StoredConfiguration {
   configuration: EvaluationConfiguration;

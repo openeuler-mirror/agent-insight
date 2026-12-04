@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { asRecord, enclosingAgent, firstText, isModelSpan, isToolSpan, toolIdentity, toolStatus, traceRoot } from '../trace-evidence';
 
 export interface ConversationEvidence {

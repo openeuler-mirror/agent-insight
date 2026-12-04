@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { ObservationService } from '../../observation/trace-service';
+import type { ObservationService } from '../../observation/interfaces/trace-service';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { DatasetService } from '../dataset-service';
-import type { ExperimentManagementReader } from '../experiment-management-service';
-import type { ExperimentRetryService } from '../experiment-retry-service';
-import type { ExperimentWatchService } from '../experiment-watch-service';
-import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../experiment-service';
-import { experimentError } from '../experiment-input';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { ExperimentManagementReader } from '../interfaces/experiment-management-service';
+import type { ExperimentRetryService } from '../interfaces/experiment-retry-service';
+import type { ExperimentWatchService } from '../interfaces/experiment-watch-service';
+import type { CaseResult, ExperimentService, FrozenExperimentPlan } from '../interfaces/experiment-service';
+import { experimentError } from '../validation/experiment-input';
 import { selectExperimentCasePage } from './experiment-case-page';
 
 export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'caseId' | 'evaluator'>) {

@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 import type { DatasetWrite } from '../application/datasets';
-import type { DatasetGenerationProgress, TraceDatasetGenerationConfig } from '../dataset-generation-service';
+import type { DatasetGenerationProgress, TraceDatasetGenerationConfig } from '../interfaces/dataset-generation-service';
 import { deleteGeneratedDataset, publishGeneratedDataset } from './dataset-transactions';
 
 type Project = { projectId: string; workspaceId: string };

@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { createBenchmarkWorker, openBenchmarkSpool } from '../../../../apps/client/src/bootstrap/benchmark-worker';
 import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
 import { createBenchmarkRunner } from '../../../../apps/client/src/handlers/benchmark-execution';
-import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 
 const call = promisify(execFile);
 const sha = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');

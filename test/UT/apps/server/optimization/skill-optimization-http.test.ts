@@ -11,7 +11,7 @@ import { json, type ProjectRequest } from '../../../../../apps/server/src/http/p
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createWorkbenchWorkspace } from '../../../../../packages/core/optimization/application/workbench-workspace';
 import { createSkillGeneratorMock } from '../../../../../packages/core/optimization/adapters/skill-generator-mock';
-import { missing } from '../../../../../packages/core/optimization/skill-workspace-input';
+import { missing } from '../../../../../packages/core/optimization/validation/skill-workspace-input';
 import { createSkillOptimizationMock } from '../../../../../packages/core/optimization/adapters/skill-optimization-mock';
 import { createSkillOptimizationSessions, type StoredOptimizationSession } from '../../../../../packages/core/optimization/application/skill-optimization-sessions';
 

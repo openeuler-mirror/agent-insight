@@ -1,4 +1,4 @@
-import type { ObservationValue } from '../trace-service';
+import type { ObservationValue } from '../interfaces/trace-service';
 
 const token = (value: unknown) => {
   const item = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;

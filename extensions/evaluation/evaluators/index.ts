@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { createEvaluatorRegistry } from '../../../packages/core/evaluation/application/evaluator-registry';
-import type { Evaluator } from '../../../packages/core/evaluation/evaluation-service';
+import { createEvaluatorRegistry } from './registry';
+import type { Evaluator } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { BuiltinEvaluatorJudge, BuiltinEvaluatorSearch } from './judge';
 import manifest from './registry.json';
 import type { ReadEvaluatorFaultEvents } from './trajectory-judges';

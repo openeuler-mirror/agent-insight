@@ -1,4 +1,4 @@
-import type { BehavioralVerificationSummary, CaseVerdict, VerificationService } from '../verification-service';
+import type { BehavioralVerificationSummary, CaseVerdict, VerificationService } from '../interfaces/verification-service';
 
 type MeasuredCase = CaseVerdict & { readonly base: number; readonly cand: number };
 const hasScores = (item: CaseVerdict): item is MeasuredCase => item.base !== null && item.cand !== null;

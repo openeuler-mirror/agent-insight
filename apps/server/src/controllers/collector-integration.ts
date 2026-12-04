@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { modelProtocolPath, parseOfflineModelRequest } from '../../../../packages/core/foundation/task-model/task-model-input';
-import type { CaptureModelService } from '../../../../packages/core/observation/capture-model-service';
+import type { CaptureModelService } from '../../../../packages/core/observation/interfaces/capture-model-service';
 import { sendOfflineModelReply } from '../http/offline-model-reply';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import type { LangfuseTraceIntake, OpenCodeSkillSync } from '../../../../packages/core/observation/collector-integration-service';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import type { LangfuseTraceIntake, OpenCodeSkillSync } from '../../../../packages/core/observation/interfaces/collector-integration-service';
 import { readOtlpPayload } from '../http/otlp-json';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
 

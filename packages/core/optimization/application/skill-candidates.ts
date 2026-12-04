@@ -4,8 +4,8 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import type {
   CandidateInput, CandidateRetest, DiagnosisFindingSelection, SkillCandidate, SkillCatalogService, SkillFiles, SkillOptimizationService, SkillPublication,
   SkillReference, SkillRetestPlan,
-} from '../skill-optimization-service';
-import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+} from '../interfaces/skill-optimization-service';
+import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
 export const candidatePrefix = 'skill-candidate-';

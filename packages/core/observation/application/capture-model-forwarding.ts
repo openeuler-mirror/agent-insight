@@ -1,6 +1,6 @@
 import type { ModelConfigurationService, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
-import type { CaptureModelService } from '../capture-model-service';
-import { observationError } from '../observation-errors';
+import type { CaptureModelService } from '../interfaces/capture-model-service';
+import { observationError } from '../validation/observation-errors';
 
 export function createCaptureModelForwarding(configuration: Pick<ModelConfigurationService, 'readSettings'> &
   ModelRequestForwarder | undefined): CaptureModelService {

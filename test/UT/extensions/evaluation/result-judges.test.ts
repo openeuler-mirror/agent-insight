@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createResultJudgeEvaluators } from '../../../../extensions/evaluation/evaluators/result-judges';
-import type { EvaluationValue } from '../../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationValue } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 
 const context = { projectId: 'local', principalId: 'tester', requestId: 'request' };
 const caseId = 'case';

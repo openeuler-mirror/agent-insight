@@ -5,8 +5,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { requestError } from '../evaluation-request-input';
-import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords, EvaluationTaskState } from '../evaluation-task-records';
+import { requestError } from '../validation/evaluation-request-input';
+import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords, EvaluationTaskState } from '../application/evaluation-task-records';
 
 type Project = { projectId: string; workspaceId: string };
 type Owner = Project & { ownerId: string };

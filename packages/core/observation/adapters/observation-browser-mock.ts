@@ -1,14 +1,14 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { buildVersionComparison, matchingVersionTrace, versionQuestion, versionTrace } from '../application/observation-version-analysis';
-import type { VersionAnalysisQuery } from '../observation-version-service';
+import type { VersionAnalysisQuery } from '../interfaces/observation-version-service';
 import { compareExecutions, matchesExecution, matchesSelector, readObservationPage, summarizeTraceFacet, summarizeTraceList } from '../application/observation-browser-query';
 import {
   aggregateFleetCollaboration, buildAgents, buildBreakdowns, buildDashboard, buildFleetAgent, buildReliability, buildTrends, groupAgentRecords, hour, windowTime,
 } from '../application/observation-fleet';
-import type { ObservationBrowserService, ObservedExecution, ObservedExecutionQuery } from '../observation-browser-service';
-import type { ObservationService, ObservationTraceSummary, TraceTagService } from '../trace-service';
+import type { ObservationBrowserService, ObservedExecution, ObservedExecutionQuery } from '../interfaces/observation-browser-service';
+import type { ObservationService, ObservationTraceSummary, TraceTagService } from '../interfaces/trace-service';
 
 type Reader = Pick<ObservationService, 'listTraces'> & Partial<Pick<ObservationService, 'getTraceDetail' | 'getNativeCollaboration'>>;
 interface MutableRun {

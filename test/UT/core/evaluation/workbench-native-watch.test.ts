@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import { createNativeWorkbench, matchWorkbenchTrace } from '../../../../packages/core/evaluation/application/workbench-native';
 import type { NativeWorkbenchExperiment } from '../../../../packages/core/evaluation/application/workbench-native-records';

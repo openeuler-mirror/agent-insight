@@ -1,5 +1,5 @@
-import type { CollaborationEvent, CollaborationNode, CollaborationPage } from '../observation-relationships-service';
-import type { ObservationSpan, ObservationTraceDetail } from '../trace-service';
+import type { CollaborationEvent, CollaborationNode, CollaborationPage } from '../interfaces/observation-relationships-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
 
 type Data = Record<string, unknown>;
 type NativeCall = { name: string; targets: Set<string>; failed: boolean; span: ObservationSpan; index: number };

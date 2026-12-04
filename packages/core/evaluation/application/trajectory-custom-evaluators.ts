@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { CustomEvaluatorService, EvaluationSkillReference } from '../custom-evaluator-service';
-import type { TrajectoryCustomEvaluation } from '../trajectory-evaluation-service';
-import { trajectoryError } from '../trajectory-evaluation-input';
+import type { CustomEvaluatorService, EvaluationSkillReference } from '../interfaces/custom-evaluator-service';
+import type { TrajectoryCustomEvaluation } from '../interfaces/trajectory-evaluation-service';
+import { trajectoryError } from '../validation/trajectory-evaluation-input';
 import type { TrajectoryJudge, TrajectoryJudgementInput } from './trajectory-judge';
 
 export interface PinnedTrajectoryEvaluator {

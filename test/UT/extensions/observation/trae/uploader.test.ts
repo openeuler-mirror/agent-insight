@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { SpoolReader } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/spool';
 import { UploadEngine } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/upload-engine';
-import { parseFrameworkUpload } from '../../../../../packages/core/observation/observation-framework-input';
+import { parseFrameworkUpload } from '../../../../../packages/core/observation/validation/observation-framework-input';
 
 test('Trae queues retry without new writes, acknowledge once, and upload appended events', async t => {
   const root = mkdtempSync(join(tmpdir(), 'trae-uploader-test-'));

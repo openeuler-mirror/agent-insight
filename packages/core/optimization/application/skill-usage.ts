@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationSpan, ObservationTraceDetail } from '../../observation/trace-service';
-import type { SkillVersionSummary } from '../skill-optimization-service';
-import { invalid, skillWorkspaceError } from '../skill-workspace-input';
+import type { ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { SkillVersionSummary } from '../interfaces/skill-optimization-service';
+import { invalid, skillWorkspaceError } from '../validation/skill-workspace-input';
 
 interface IndexedTraces {
   listIndexedTraceDetails(context: WorkspaceContext, page: { cursor: string; limit: number; ownReceiptsOnly: true }): Promise<{

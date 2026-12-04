@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
-import type { ExperimentDeviceTarget, ExperimentService } from '../experiment-service';
+import type { ExperimentDeviceTarget, ExperimentService } from '../interfaces/experiment-service';
 
 export function createExperimentDeviceTargets(
   devices: Pick<DeviceLifecycleService, 'listRegistered'>,

@@ -2,11 +2,11 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { benchmarkError } from '../benchmark-input';
+import { benchmarkError } from '../validation/benchmark-input';
 import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords,
 } from '../application/benchmark-native-records';
-import type { BenchmarkEnvironment, BenchmarkExperiment } from '../benchmark-service';
+import type { BenchmarkEnvironment, BenchmarkExperiment } from '../interfaces/benchmark-service';
 import { settledBenchmarkStates } from '../application/benchmark';
 
 type Owned = { projectId: string; workspaceId: string; principalId: string };

@@ -2,9 +2,9 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { SkillPublication } from '../skill-optimization-service';
+import type { SkillPublication } from '../interfaces/skill-optimization-service';
 import type { CandidateStore, StoredCandidate } from '../application/skill-candidates';
-import { missing } from '../skill-workspace-input';
+import { missing } from '../validation/skill-workspace-input';
 import type { createSkillCatalogRecords } from './skill-catalog-records';
 
 type Scope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;

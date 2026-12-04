@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection } from '../experiment-service';
-import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../workbench-evaluation-service';
+import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../interfaces/evaluation-service';
+import type { CaseTraceSelection } from '../interfaces/experiment-service';
+import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../interfaces/workbench-evaluation-service';
 
 export interface WorkbenchCaseTemplate {
   id: string;

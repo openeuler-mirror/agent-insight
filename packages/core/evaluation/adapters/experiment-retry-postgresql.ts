@@ -6,12 +6,12 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { managedExperimentResultId } from '../application/experiment-management';
-import { experimentError } from '../experiment-input';
-import type { EvaluatorRef } from '../evaluation-service';
+import { experimentError } from '../validation/experiment-input';
+import type { EvaluatorRef } from '../interfaces/evaluation-service';
 import type {
   ClaimedExperimentRetry, ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryRecords, ExperimentRetrySelection, ExperimentRetryState, ExperimentRetryTarget,
-} from '../experiment-retry-service';
-import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../experiment-service';
+} from '../interfaces/experiment-retry-service';
+import type { CaseResult, ExperimentState, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 interface Project { projectId: string; workspaceId: string }
 interface Scope extends Project { ownerId: string }

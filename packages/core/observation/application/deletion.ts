@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservedExecution } from '../observation-browser-service';
-import type { ObservationService, ObservationSpan } from '../trace-service';
-import { observationError } from '../observation-errors';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
+import type { ObservationService, ObservationSpan } from '../interfaces/trace-service';
+import { observationError } from '../validation/observation-errors';
 
 export interface TraceDeletion {
   traceId: string;

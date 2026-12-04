@@ -1,6 +1,6 @@
-import type { SkillCatalogService } from '../../optimization/skill-optimization-service';
-import type { OpenCodeSkillSync } from '../collector-integration-service';
-import { observationError } from '../observation-errors';
+import type { SkillCatalogService } from '../../optimization/interfaces/skill-optimization-service';
+import type { OpenCodeSkillSync } from '../interfaces/collector-integration-service';
+import { observationError } from '../validation/observation-errors';
 
 export function createSkillSyncManifest(catalog: Pick<SkillCatalogService, 'listSkills'>): Pick<OpenCodeSkillSync, 'listManifest'> {
   return {

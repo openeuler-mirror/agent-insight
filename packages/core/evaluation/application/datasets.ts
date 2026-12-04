@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { BenchmarkFaultMode } from '../benchmark-service';
+import type { BenchmarkFaultMode } from '../interfaces/benchmark-service';
 import type {
   DatasetCase, DatasetDocument, DatasetDraftService, DatasetDraftSnapshot, DatasetField, DatasetFieldType, DatasetService, DatasetSummary, DatasetValue, DatasetVersion,
-} from '../dataset-service';
-import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../dataset-input';
-import { conversationTurns } from '../dataset-jsonl';
+} from '../interfaces/dataset-service';
+import { datasetError, maxDatasetBytes, validateDatasetMetadata } from '../validation/dataset-input';
+import { conversationTurns } from '../validation/dataset-jsonl';
 
 export interface DatasetWrite {
   id: string;

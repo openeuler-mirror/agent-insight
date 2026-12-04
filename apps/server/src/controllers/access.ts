@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { AccessService } from '../../../../packages/core/project-auth/access-service';
-import type { ProjectMembershipService } from '../../../../packages/core/project-auth/project-membership-service';
+import type { AccessService } from '../../../../packages/core/project-auth/interfaces/access-service';
+import type { ProjectMembershipService } from '../../../../packages/core/project-auth/interfaces/project-membership-service';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
 
 const invalid = () => new ApplicationError({ code: 'PROJECT_ACCESS_INVALID', category: 'invalid-input',

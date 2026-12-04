@@ -1,5 +1,5 @@
-import type { FrameworkInteraction } from '../observation-framework-service';
-import type { ObservationValue } from '../trace-service';
+import type { FrameworkInteraction } from '../interfaces/observation-framework-service';
+import type { ObservationValue } from '../interfaces/trace-service';
 
 type Data = Readonly<Record<string, ObservationValue>>;
 type OpenCodeSnapshotSpan = {

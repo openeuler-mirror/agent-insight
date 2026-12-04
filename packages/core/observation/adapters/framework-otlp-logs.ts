@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservedLog } from '../observation-telemetry-service';
-import type { ObservationSpan, ObservationValue } from '../trace-service';
+import type { ObservedLog } from '../interfaces/observation-telemetry-service';
+import type { ObservationSpan, ObservationValue } from '../interfaces/trace-service';
 import { canonicalObservationJson, decodeOtlpAttributes, decodeOtlpValue } from '../application/trace-input';
 
 type Attributes = Readonly<Record<string, ObservationValue>>;

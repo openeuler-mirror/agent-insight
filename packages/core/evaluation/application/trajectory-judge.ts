@@ -1,7 +1,7 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { TrajectoryResult } from '../trajectory-evaluation-service';
-import { trajectoryError } from '../trajectory-evaluation-input';
+import type { TrajectoryResult } from '../interfaces/trajectory-evaluation-service';
+import { trajectoryError } from '../validation/trajectory-evaluation-input';
 
 export const trajectoryQuality = 'preset-agent-trace-quality';
 export const taskCompletion = 'preset-agent-task-completion';

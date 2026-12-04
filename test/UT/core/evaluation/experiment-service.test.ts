@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
-import { parseExperimentDraft } from '../../../../packages/core/evaluation/experiment-input';
+import { parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
 
 const dataset = { id: '8c4b940d-f183-4882-8814-0d73cf6a2af8', revision: '1', digest: 'sha256:' + 'a'.repeat(64) };
 const evaluators = [{ key: 'preset-text-exact-match', version: '1.0.0' }];
@@ -153,7 +153,7 @@ test('trajectory evaluators read a pinned Trace in ordinary experiments only', a
   const trajectory = { artifact, traceId: selection.traceId };
   const conversation = [{ input: 'Check the order', expectedOutput: 'Shipped' }];
   const skillTrigger = { expected: true, skillName: 'orders' };
-  const scorer: import('../../../../packages/core/evaluation/evaluation-service').Evaluator = {
+  const scorer: import('../../../../packages/core/evaluation/interfaces/evaluation-service').Evaluator = {
     key: 'trajectory', version: '1.0.0', required: ['trajectory'],
     async evaluate(scope, input, reader) {
       assert.deepEqual(input.trajectory, trajectory);

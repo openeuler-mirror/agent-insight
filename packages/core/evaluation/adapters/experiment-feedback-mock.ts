@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import { experimentCommentBody, feedbackError, parseHumanScoreChange } from '../experiment-feedback-input';
+import { experimentCommentBody, feedbackError, parseHumanScoreChange } from '../validation/experiment-feedback-input';
 import type {
   ExperimentComment, ExperimentCommentScope, ExperimentFeedbackService, ExperimentFeedbackTarget, ExperimentScoreAdjustment,
-} from '../experiment-feedback-service';
+} from '../interfaces/experiment-feedback-service';
 
 interface StoredComment extends Omit<ExperimentComment, 'canDelete'> {
   readonly scope: ExperimentCommentScope;

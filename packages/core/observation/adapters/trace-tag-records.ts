@@ -4,10 +4,10 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import type { TraceTagExecutionLookup } from '../application/trace-tags';
 import type { ExecutionAnnotationStore } from '../application/execution-annotations';
-import type { ExecutionTag, TraceTag, TraceTagDraft, TraceTagService } from '../trace-service';
+import type { ExecutionTag, TraceTag, TraceTagDraft, TraceTagService } from '../interfaces/trace-service';
 
 type TagScope = Pick<WorkspaceContext, 'projectId' | 'workspaceId' | 'principalId'>;
 type Tag = TagScope & { id: string };

@@ -1,4 +1,4 @@
-import type { ObservationSpan, OtlpIntakeMetadata, OtlpWireFormat, TraceEvidence, TraceStatus } from '../trace-service';
+import type { ObservationSpan, OtlpIntakeMetadata, OtlpWireFormat, TraceEvidence, TraceStatus } from '../interfaces/trace-service';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { StorageOperation } from '../../foundation/storage';
 import type { SummaryBasis } from './trace-revision';

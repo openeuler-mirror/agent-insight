@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/trace-service';
+import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import { detectSecurityHit } from '../application/quality-insights/dimension-scorer';
 import { traceValues } from '../application/evaluation-requests';
-import type { QualityExecution, QualityInsightService, QualitySelection } from '../quality-insight-service';
+import type { QualityExecution, QualityInsightService, QualitySelection } from '../interfaces/quality-insight-service';
 
 const time = 86_400_000;
 const status = (score: number) => score >= 90 ? '达标' as const : score >= 60 ? '关注' as const : '异常' as const;

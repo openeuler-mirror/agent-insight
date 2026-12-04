@@ -15,7 +15,7 @@
  */
 
 import { JudgeOutputParseError, type PresetJudge } from '../judge';
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { evaluateResultAccuracy } from './result-accuracy-evaluator';
 import { evaluateInstructionAdherence, type StructuredResultInvoker } from './instruction-adherence-evaluator';
 import { evaluateAnswerQuality } from './answer-quality-evaluator';

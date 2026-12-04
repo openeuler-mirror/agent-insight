@@ -1,4 +1,4 @@
-import type { DiagnosisRun } from '../diagnosis-service';
+import type { DiagnosisRun } from '../interfaces/diagnosis-service';
 
 export function diagnosisOptimizationEvidence(run: DiagnosisRun, sourceExperimentId = run.caseSnapshot?.experimentId) {
   const findings = run.state === 'completed' ? run.findings ?? [] : [];

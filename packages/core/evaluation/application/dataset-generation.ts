@@ -1,14 +1,14 @@
 import { setImmediate } from 'node:timers/promises';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ObservationTraceDetail } from '../../observation/trace-service';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { DatasetGenerationRecords } from '../adapters/dataset-generation-postgresql';
-import type { DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../dataset-generation-service';
-import type { DatasetDraft, DatasetService } from '../dataset-service';
+import type { DatasetGenerationProgress, GenerationWindow, TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../interfaces/dataset-generation-service';
+import type { DatasetDraft, DatasetService } from '../interfaces/dataset-service';
 import { hash, lexicalSteps, normalizeText, signatureSteps, taskType, type Candidate } from './dataset-sampling';
 import { PRODUCTION_POLICY, productionSampleSteps } from './dataset-sampling/production';
 import { prepareDatasetWrite } from './datasets';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 
 const stages = ['queued', 'read', 'dedup', 'stratify', 'sample', 'convert', 'save', 'complete', 'failed'] as const;
 const maxScanned = 5_000;

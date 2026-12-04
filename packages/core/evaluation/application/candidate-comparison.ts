@@ -1,11 +1,11 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { AgentRuntimeProvider } from '../../foundation/agent-runtime';
-import type { ObservationSpan } from '../../observation/trace-service';
-import type { CandidateRetest, SkillFiles, SkillReference, SkillRetestPlan } from '../../optimization/skill-optimization-service';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluationValue, EvaluatorRef, EvaluatorRegistry } from '../evaluation-service';
+import type { ObservationSpan } from '../../observation/interfaces/trace-service';
+import type { CandidateRetest, SkillFiles, SkillReference, SkillRetestPlan } from '../../optimization/interfaces/skill-optimization-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluationValue, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
-import { experimentError } from '../experiment-input';
+import { experimentError } from '../validation/experiment-input';
 
 export interface CandidateSnapshots {
   original: SkillFiles;

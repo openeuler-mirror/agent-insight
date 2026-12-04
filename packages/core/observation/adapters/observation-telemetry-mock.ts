@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../observation-telemetry-service';
+import type { ObservationTelemetryService, OtlpTelemetryEnvelope } from '../interfaces/observation-telemetry-service';
 
 function digest(envelope: OtlpTelemetryEnvelope) {
   return createHash('sha256').update(JSON.stringify(envelope)).digest('hex');

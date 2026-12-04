@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import type { ObservationService } from '../../../../packages/core/observation/trace-service';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import type { ObservationService } from '../../../../packages/core/observation/interfaces/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 import { readOtlpPayload } from '../http/otlp-json';
 import type { ObservedIpResolver } from '../http/observation-observed-ip';

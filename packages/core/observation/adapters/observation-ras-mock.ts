@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { serializeRasEvent as serialize, summarizeRasEvents as summarize } from '../application/ras-events';
-import { observationError } from '../observation-errors';
-import type { ObservationRasService, RasEvent, RasEventInput } from '../observation-ras-service';
+import { observationError } from '../validation/observation-errors';
+import type { ObservationRasService, RasEvent, RasEventInput } from '../interfaces/observation-ras-service';
 
 interface StoredEvent {
   fingerprint: string;

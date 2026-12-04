@@ -6,7 +6,7 @@ import type {
   ClientInstallDownloadService, InstallDownload, PersonalInstallService,
 } from '../../../../packages/core/foundation/device-management/client-install-download-service';
 import { deviceManagementError } from '../../../../packages/core/foundation/device-management/device-management-input';
-import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/account-session-service';
+import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import { bearerOf, json, type ProjectRequest } from '../http/project-request';
 
 function singleDownloadParameter(params: URLSearchParams, key: string) {

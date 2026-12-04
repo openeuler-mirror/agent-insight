@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
-import type { AccessService } from '../../../../packages/core/project-auth/access-service';
+import type { AccessService } from '../../../../packages/core/project-auth/interfaces/access-service';
 
 export function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

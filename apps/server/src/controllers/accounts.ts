@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AccountLogin, AccountSessionService } from '../../../../packages/core/project-auth/account-session-service';
+import type { AccountLogin, AccountSessionService } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import type {
   ExternalLoginFixtureService, ExternalLoginMode, NativeExternalIdentityService,
-} from '../../../../packages/core/project-auth/external-login-service';
+} from '../../../../packages/core/project-auth/interfaces/external-login-service';
 import type { ErrorReporter } from '../../../../packages/core/foundation/common/errors/app-error';
-import { safeLoginReturnPath } from '../../../../packages/core/project-auth/login-return';
+import { safeLoginReturnPath } from '../../../../packages/core/project-auth/validation/login-return';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonBody, readSessionCookie } from '../http/project-request';
 

@@ -1,11 +1,11 @@
 import { readOtlpPayload } from '../http/otlp-json';
-import { parseFrameworkSupplement, parseFrameworkUpload } from '../../../../packages/core/observation/observation-framework-input';
-import type { ObservationFrameworkService } from '../../../../packages/core/observation/observation-framework-service';
-import type { TelemetryIngestionService } from '../../../../packages/core/observation/telemetry-ingestion-service';
+import { parseFrameworkSupplement, parseFrameworkUpload } from '../../../../packages/core/observation/validation/observation-framework-input';
+import type { ObservationFrameworkService } from '../../../../packages/core/observation/interfaces/observation-framework-service';
+import type { TelemetryIngestionService } from '../../../../packages/core/observation/interfaces/telemetry-ingestion-service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import type { ObservationRasService, RasEventInput } from '../../../../packages/core/observation/observation-ras-service';
-import type { ObservationValue } from '../../../../packages/core/observation/trace-service';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import type { ObservationRasService, RasEventInput } from '../../../../packages/core/observation/interfaces/observation-ras-service';
+import type { ObservationValue } from '../../../../packages/core/observation/interfaces/trace-service';
 import { json, readJsonPayload, type CaptureProjectRequest, type ProjectRequest } from '../http/project-request';
 
 const preflightRoutes = new Set([

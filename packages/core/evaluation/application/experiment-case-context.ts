@@ -1,5 +1,5 @@
-import type { DatasetCase, DatasetValue } from '../dataset-service';
-import type { EvaluationCapability, EvaluationCaseContext } from '../evaluation-service';
+import type { DatasetCase, DatasetValue } from '../interfaces/dataset-service';
+import type { EvaluationCapability, EvaluationCaseContext } from '../interfaces/evaluation-service';
 
 function unpack(value: DatasetValue | undefined): DatasetValue | undefined {
   if (typeof value !== 'string') return value;

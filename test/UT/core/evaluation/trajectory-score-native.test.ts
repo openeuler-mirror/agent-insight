@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { createTrajectoryCustomEvaluatorResolver, judgeCustomTrajectory } from '../../../../packages/core/evaluation/application/trajectory-custom-evaluators';
 import { evaluateNativeTrajectory, trajectoryQuality, taskCompletion } from '../../../../packages/core/evaluation/application/trajectory-judge';
 import { createNativeTrajectory } from '../../../../packages/core/evaluation/application/trajectory-native';
-import type { CustomEvaluator } from '../../../../packages/core/evaluation/custom-evaluator-service';
-import type { StoredTrajectoryRun, TrajectoryEntry, TrajectoryRecords } from '../../../../packages/core/evaluation/trajectory-records';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { CustomEvaluator } from '../../../../packages/core/evaluation/interfaces/custom-evaluator-service';
+import type { StoredTrajectoryRun, TrajectoryEntry, TrajectoryRecords } from '../../../../packages/core/evaluation/application/trajectory-records';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const context = { projectId: 'p', workspaceId: 'p', principalId: 'actor', requestId: 'unit' };
 const evidence = { caseInput: 'Get order status', output: 'Sent', expectedOutput: 'Sent',

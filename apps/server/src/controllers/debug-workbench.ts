@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { diagnosisError } from '../../../../packages/core/diagnosis/diagnosis-input';
-import type { DebugDraft, DebugHistoryDraft, DebugWorkbenchService } from '../../../../packages/core/diagnosis/debug-workbench-service';
+import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
+import type { DebugDraft, DebugHistoryDraft, DebugWorkbenchService } from '../../../../packages/core/diagnosis/interfaces/debug-workbench-service';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
 
 function invalid(): never {

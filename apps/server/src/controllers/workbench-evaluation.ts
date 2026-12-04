@@ -3,12 +3,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   invalidWorkbench, workbenchCaseIds, workbenchError, workbenchExperimentCommand, workbenchObject,
   workbenchOptionalText, workbenchStaticCommand, workbenchText, workbenchVersion, workbenchView,
-} from '../../../../packages/core/evaluation/workbench-evaluation-input';
-import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
-import type { GrayscaleTaskDraft } from '../../../../packages/core/evaluation/grayscale-task-service';
+} from '../../../../packages/core/evaluation/validation/workbench-evaluation-input';
+import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
+import type { GrayscaleTaskDraft } from '../../../../packages/core/evaluation/interfaces/grayscale-task-service';
 import { evaluationPage } from './evaluation-requests';
-import type { WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../packages/core/evaluation/workbench-evaluation-service';
-import type { WorkbenchWorkspaceService } from '../../../../packages/core/optimization/workbench-workspace-service';
+import type { WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
+import type { WorkbenchWorkspaceService } from '../../../../packages/core/optimization/interfaces/workbench-workspace-service';
 import { readSkillDirectory } from './skill-optimization';
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
@@ -97,7 +97,7 @@ export type WorkbenchControllerService = Omit<WorkbenchService, FixtureOperation
 export function createWorkbenchEvaluationController(
   service: WorkbenchControllerService, authorize: ProjectRequest, maxBodyBytes: number,
   scope: { ids: Record<'session' | 'dataset' | 'experiment' | 'execution' | 'repair' | 'watchTrace', string>; skillName?: string; workspace?: WorkbenchWorkspaceService; native?: boolean;
-    optimization?: Pick<import('../../../../packages/core/optimization/skill-optimization-service').SkillOptimizationSessions, 'listSessions' | 'listPoints'> },
+    optimization?: Pick<import('../../../../packages/core/optimization/interfaces/skill-optimization-service').SkillOptimizationSessions, 'listSessions' | 'listPoints'> },
   feedback?: Pick<ExperimentFeedbackService, 'withScoreAdjustments'>,
 ) {
   const read = (req: IncomingMessage) => requestBody(req, maxBodyBytes);

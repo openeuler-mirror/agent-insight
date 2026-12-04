@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { SkillBenchmarkGeneration, SkillBenchmarkSamples } from '../benchmark-service';
-import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../evaluation-configuration-service';
-import { requestError } from '../evaluation-request-input';
+import type { SkillBenchmarkGeneration, SkillBenchmarkSamples } from '../interfaces/benchmark-service';
+import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../interfaces/evaluation-configuration-service';
+import { requestError } from '../validation/evaluation-request-input';
 import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
 import type { EvaluationSkillReader } from './specialized-evaluation';
 

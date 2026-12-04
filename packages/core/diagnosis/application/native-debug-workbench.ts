@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { AgentDebugRecords } from '../adapters/agent-debug-records';
-import type { DebugDraft, DebugHistoryEntry, DebugJob, DebugOutput, DebugWorkbenchService } from '../debug-workbench-service';
+import type { DebugDraft, DebugHistoryEntry, DebugJob, DebugOutput, DebugWorkbenchService } from '../interfaces/debug-workbench-service';
 import { debugDigest } from './agent-debug-evidence';
-import { diagnosisError } from '../diagnosis-input';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
 
 interface RuntimeResult { text: string; traceId?: string; sessionId?: string; tokenUsage?: number }

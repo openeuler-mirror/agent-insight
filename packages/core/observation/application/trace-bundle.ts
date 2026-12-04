@@ -1,4 +1,4 @@
-import type { ObservationSpan } from '../trace-service';
+import type { ObservationSpan } from '../interfaces/trace-service';
 
 export const traceBundleFormat = 'agent-insight.trace-bundle';
 export const normalizedTraceBundleVersion = 2;

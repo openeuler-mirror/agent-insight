@@ -1,4 +1,4 @@
-import type { Evaluator } from '../../../../packages/core/evaluation/evaluation-service';
+import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asEvaluatorResult, evidenceText, type BuiltinEvaluatorJudge, type BuiltinEvaluatorSearch, type PresetJudge } from '../judge';
 import type { EvaluatorOutput } from '../preset-output';
 import { readPinnedSpans } from '../trace-evidence';

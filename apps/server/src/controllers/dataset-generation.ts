@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../../../../packages/core/evaluation/dataset-generation-service';
+import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { TraceDatasetGenerationConfig, TraceDatasetGenerationService } from '../../../../packages/core/evaluation/interfaces/dataset-generation-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationRequestId, readEvaluationRequest } from './evaluation-requests';
 

@@ -9,7 +9,7 @@ import { createObservedIpResolver } from '../../../../../apps/server/src/http/ob
 import { createProjectAccess } from '../../../../../apps/server/src/http/project-request';
 import { createErrorReporter } from '../../../../../packages/core/foundation/common/errors/runtime';
 import type { LogFields } from '../../../../../packages/core/foundation/common/logging/logger';
-import { observationError } from '../../../../../packages/core/observation/observation-errors';
+import { observationError } from '../../../../../packages/core/observation/validation/observation-errors';
 import { createAccessService } from '../../../../../packages/core/project-auth/application/project-access';
 
 const origin = 'https://collector.example';

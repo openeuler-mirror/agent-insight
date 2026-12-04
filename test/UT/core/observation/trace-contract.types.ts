@@ -3,7 +3,7 @@ import type {
 } from '../../../../design/platform/frontend-backend-separation/Agent-Insight平台SDK';
 import type { ArtifactRef } from '../../../../packages/core/foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceTransport } from '../../../../packages/core/foundation/device-protocol';
-import type { TraceBatch } from '../../../../packages/core/observation/trace-service';
+import type { TraceBatch } from '../../../../packages/core/observation/interfaces/trace-service';
 
 /** 供 tsc 检查的调用示例，覆盖 SDK 导出、平台身份、版本化证据与设备收件确认。 */
 export async function readEvidence(

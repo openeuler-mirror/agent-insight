@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../trajectory-evaluation-input';
+import { trajectoryError, trajectoryResultMissing, trajectoryRunMissing } from '../validation/trajectory-evaluation-input';
 import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import { trajectoryDatasetVersion } from '../application/trajectory-views';
-import type { DatasetVersion } from '../dataset-service';
-import type { TrajectoryResult, TrajectoryResultQuery, TrajectoryRunQuery } from '../trajectory-evaluation-service';
-import type { ClaimedTrajectory, StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords } from '../trajectory-records';
+import type { DatasetVersion } from '../interfaces/dataset-service';
+import type { TrajectoryResult, TrajectoryResultQuery, TrajectoryRunQuery } from '../interfaces/trajectory-evaluation-service';
+import type { ClaimedTrajectory, StoredTrajectoryRun, TrajectoryEntry, TrajectoryKind, TrajectoryRecords } from '../application/trajectory-records';
 
 interface Scope { projectId: string; workspaceId: string; ownerId: string; kind: TrajectoryKind }
 type Run = Scope & { id: string };

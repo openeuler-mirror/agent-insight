@@ -4,7 +4,7 @@ import { normalizeCodexCollectorTrace, reconcileCodexCollectorSpan } from '../ad
 import { normalizeDifyOtlpAttributes } from '../adapters/dify-otlp';
 import { normalizeAcTrailOtlpAttributes } from '../adapters/actrail-otlp';
 import { declaredOtlpFramework, normalizeCollectorOtlpAttributes } from '../adapters/collector-otlp-attributes';
-import type { ObservationSpan, ObservationValue, TraceImportResult } from '../trace-service';
+import type { ObservationSpan, ObservationValue, TraceImportResult } from '../interfaces/trace-service';
 import { normalizedTraceBundleVersion, traceBundleFormat } from './trace-bundle';
 
 type RecordValue = Record<string, unknown>;

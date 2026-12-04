@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { caseDiagnosisJobPrefix, type AgentDebugRecords, type StoredNativeDebugJob } from '../adapters/agent-debug-records';
-import type { CaseDiagnosisRecords, CaseDiagnosisSnapshot } from '../case-diagnosis-service';
-import type { DiagnosisInput, DiagnosisModuleProgress, DiagnosisRun } from '../diagnosis-service';
-import { diagnosisError } from '../diagnosis-input';
+import type { CaseDiagnosisRecords, CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
+import type { DiagnosisInput, DiagnosisModuleProgress, DiagnosisRun } from '../interfaces/diagnosis-service';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { type ReportDiagnosisProgress, traceDiagnosticsAnalyzer } from './analyze-trace';
 import { createNativeDebugWorker, type NativeDebugReporter } from './native-debug-worker';
 

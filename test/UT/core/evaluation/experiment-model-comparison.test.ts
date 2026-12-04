@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import { buildModelComparison } from '../../../../packages/core/evaluation/application/experiment-model-comparison';
 
 function trace(index: number, model: string, input: string, attributes: Record<string, string> = {}) {

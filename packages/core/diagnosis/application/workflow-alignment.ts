@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { diagnosisError } from '../diagnosis-input';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { traceStepSample, type ArchivedDebugEvidence } from './agent-debug-evidence';
 import type { WorkflowDelegation } from './workflow-delegation';
-import type { SkillWorkflowDefinition } from '../../optimization/skill-optimization-service';
+import type { SkillWorkflowDefinition } from '../../optimization/interfaces/skill-optimization-service';
 import type { NativeDebugModel, NativeDebugReporter } from './native-debug-worker';
 import { generateExecutionMatchPrompt } from './workflow-alignment-prompts';
 

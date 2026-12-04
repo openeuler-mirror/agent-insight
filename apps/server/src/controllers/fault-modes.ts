@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { FaultModeService } from '../../../../packages/core/evaluation/fault-mode-service';
+import type { FaultModeService } from '../../../../packages/core/evaluation/interfaces/fault-mode-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, type ProjectRequest } from '../http/project-request';
 

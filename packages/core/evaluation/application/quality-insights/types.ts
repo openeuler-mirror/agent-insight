@@ -1,4 +1,4 @@
-import type { QualityErrorNode } from '../../quality-insight-service';
+import type { QualityErrorNode } from '../../interfaces/quality-insight-service';
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  *

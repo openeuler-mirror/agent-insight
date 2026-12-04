@@ -1,5 +1,5 @@
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { Evaluator } from '../../../../packages/core/evaluation/evaluation-service';
+import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { evidenceText, type BuiltinEvaluatorJudge } from '../judge';
 
 export type TaskCompletionJudge = (context: CallContext, evidence: { input: string; output: string; reference?: string }) =>

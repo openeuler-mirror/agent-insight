@@ -1,5 +1,5 @@
 import type { CallContext } from '../../../../packages/core/foundation/common/context/call-context';
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { BuiltinEvaluatorSearch } from '../judge';
 
 export interface WebSearchEvidence {

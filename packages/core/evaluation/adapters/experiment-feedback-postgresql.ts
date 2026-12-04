@@ -2,9 +2,9 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { feedbackError } from '../experiment-feedback-input';
+import { feedbackError } from '../validation/experiment-feedback-input';
 import { type ExperimentFeedbackRepository, type SavedScore, type StoredComment } from '../application/experiment-feedback';
-import type { ExperimentCommentScope } from '../experiment-feedback-service';
+import type { ExperimentCommentScope } from '../interfaces/experiment-feedback-service';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string; experimentId: string };
 type ScopedTarget = Scope & { kind: ExperimentCommentScope['kind']; targetId: string };

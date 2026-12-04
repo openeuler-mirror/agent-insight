@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AgentEvaluationVersionService } from '../../../../packages/core/evaluation/agent-evaluation-version-service';
-import { requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
+import type { AgentEvaluationVersionService } from '../../../../packages/core/evaluation/interfaces/agent-evaluation-version-service';
+import { requestObject, requestText } from '../../../../packages/core/evaluation/validation/evaluation-request-input';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
 
 export function createAgentEvaluationVersionsController(service: AgentEvaluationVersionService, authorize: ProjectRequest) {

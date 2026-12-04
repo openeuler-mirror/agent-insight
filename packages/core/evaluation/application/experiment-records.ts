@@ -1,5 +1,5 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+import type { CaseResult, Experiment, ExperimentReport, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 export interface ExperimentWrite {
   readonly id: string;
@@ -38,4 +38,9 @@ export interface ExperimentRecords {
     errorId?: string;
     errorCode?: string;
   }): Promise<boolean>;
+}
+
+export function experimentView(row: Omit<Experiment, 'plan'> & { plan: FrozenExperimentPlan }): Experiment {
+  const { cases, runtimeVersion, ...plan } = row.plan;
+  return { id: row.id, name: row.name, createdAt: row.createdAt, state: row.state, plan };
 }

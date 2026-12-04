@@ -4,8 +4,8 @@ import type { DocumentParser } from '../../../../packages/core/foundation/task-m
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
   evaluationOperationKey, invalidEvaluationRequest, requestError, requestItems, requestObject, requestText,
-} from '../../../../packages/core/evaluation/evaluation-request-input';
-import type { EvaluationConfigurationDraft, EvaluationConfigurationService } from '../../../../packages/core/evaluation/evaluation-configuration-service';
+} from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import type { EvaluationConfigurationDraft, EvaluationConfigurationService } from '../../../../packages/core/evaluation/interfaces/evaluation-configuration-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationRequestId, readEvaluationRequest } from './evaluation-requests';
 

@@ -1,5 +1,5 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationSpan, TraceStatus } from '../trace-service';
+import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/operation-host';

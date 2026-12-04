@@ -4,8 +4,8 @@ import {
   benchmarkEvaluationStages, benchmarkExecutionStages,
   type BenchmarkArtifactContent, type BenchmarkCallbackContext, type BenchmarkCallbackKind, type BenchmarkCallbackService,
   type BenchmarkCaseState, type BenchmarkEvaluationDispatch, type BenchmarkNormalizedResult,
-} from '../benchmark-service';
-import { benchmarkError } from '../benchmark-input';
+} from '../interfaces/benchmark-service';
+import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from './benchmark-native';
 import type { BenchmarkCaseLocator, NativeBenchmarkCase, SavedBenchmarkArtifact } from './benchmark-native-records';

@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { observationError, observationQueryInvalid } from '../../../../packages/core/observation/observation-errors';
+import { observationError, observationQueryInvalid } from '../../../../packages/core/observation/validation/observation-errors';
 import { parseObservedExecutionQuery, readDate, readOption } from '../http/observation-query';
-import { traceFacetColumns, type ExecutionPatch, type ExecutionSelector, type ObservationBrowserService } from '../../../../packages/core/observation/observation-browser-service';
-import type { ObservationValue } from '../../../../packages/core/observation/trace-service';
+import { traceFacetColumns, type ExecutionPatch, type ExecutionSelector, type ObservationBrowserService } from '../../../../packages/core/observation/interfaces/observation-browser-service';
+import type { ObservationValue } from '../../../../packages/core/observation/interfaces/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 const invalidRecord = () => observationError('OBSERVATION_RECORD_INVALID', 'invalid-input', 'Provide a valid execution selector and update.');

@@ -2,8 +2,8 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { requestError } from '../evaluation-request-input';
-import type { TriggerSet } from '../specialized-evaluation-service';
+import { requestError } from '../validation/evaluation-request-input';
+import type { TriggerSet } from '../interfaces/specialized-evaluation-service';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string; skillId: string };
 type Operation = Scope & { key: string; fingerprint: string };

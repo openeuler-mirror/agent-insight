@@ -1,18 +1,18 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { ObservationExecutionProjection } from '../../observation/observation-browser-service';
-import type { ExecutionArchiveService } from '../../observation/execution-archive-service';
-import type { ObservationService, TraceEvidence } from '../../observation/trace-service';
-import type { SkillFlow } from '../../optimization/skill-optimization-service';
+import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
+import type { ExecutionArchiveService } from '../../observation/interfaces/execution-archive-service';
+import type { ObservationService, TraceEvidence } from '../../observation/interfaces/trace-service';
+import type { SkillFlow } from '../../optimization/interfaces/skill-optimization-service';
 import type { AgentDebugRecords, StoredNativeDebugJob } from '../adapters/agent-debug-records';
 import type {
   AgentDebugReport, AgentDebugService, AnalysisMatch, DebugProgress, DebugFinding, ImportedDebugDiagnosis, SkillsReview, StartDebugTask,
-} from '../agent-debug-service';
+} from '../interfaces/agent-debug-service';
 import {
   checkRecordedTrace, debugDigest, findDebugEvidence, makeAgentDebugReport, parseModelFindings, parseSkillReview, promptEvidence, type ArchivedDebugEvidence,
 } from './agent-debug-evidence';
-import { diagnosisError } from '../diagnosis-input';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
 import { resolveDiagnosisSkill, type ReadDiagnosisSkillDigest } from './analyze-trace';
 import { alignRecordedWorkflow } from './workflow-alignment';

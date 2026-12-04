@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
-import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../../packages/core/observation/observation-relationship-input';
+import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../../packages/core/observation/validation/observation-relationship-input';
 
 const runCommand = promisify(execFile);
 function run(file: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {

@@ -1,9 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../evaluation-configuration-service';
+import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../interfaces/evaluation-configuration-service';
 import { modelRequired, parseRoutingSignature, routingSignaturePrompt, type RoutingBackfillOptions } from './evaluation-routing-backfill';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 
 export type ParseClaim = {
   owner: string; key: string; token: string; requestId: string; json: string; document?: string;

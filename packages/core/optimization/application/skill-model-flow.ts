@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { SkillFlow, SkillWorkflowDefinition } from '../skill-optimization-service';
-import { skillWorkspaceError } from '../skill-workspace-input';
+import type { SkillFlow, SkillWorkflowDefinition } from '../interfaces/skill-optimization-service';
+import { skillWorkspaceError } from '../validation/skill-workspace-input';
 import { generateSkillFlowDiagram } from './skill-flow-diagram';
 import { generateFlowParsePrompt } from './skill-flow-prompt';
 

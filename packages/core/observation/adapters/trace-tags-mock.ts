@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import type { TraceTagExecutionLookup } from '../application/trace-tags';
-import type { ExecutionTag, TraceTag, TraceTagDraft, TraceTagService } from '../trace-service';
+import type { ExecutionTag, TraceTag, TraceTagDraft, TraceTagService } from '../interfaces/trace-service';
 
 type StoredTag = Omit<TraceTag, 'usageCount'>;
 

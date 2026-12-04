@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentDebugReport, AgentDebugService, AnalysisMatch, DebugJob, DebugProgress, ImportedDebugDiagnosis, SkillsReview, StartDebugTask } from '../agent-debug-service';
+import type { AgentDebugReport, AgentDebugService, AnalysisMatch, DebugJob, DebugProgress, ImportedDebugDiagnosis, SkillsReview, StartDebugTask } from '../interfaces/agent-debug-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';

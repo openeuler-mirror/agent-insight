@@ -1,5 +1,5 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ExecutionArchiveEntry, ExecutionArchiveService } from '../execution-archive-service';
+import type { ExecutionArchiveEntry, ExecutionArchiveService } from '../interfaces/execution-archive-service';
 
 export function createExecutionArchiveMock(sample: ExecutionArchiveEntry): ExecutionArchiveService {
   function record(id: string) {

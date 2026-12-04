@@ -9,7 +9,7 @@ import { createFilesystemArtifactStore } from '../../../../packages/core/foundat
 import type { AnalyticalStore, TransactionalStore } from '../../../../packages/core/foundation/storage';
 import { createObservation } from '../../../../packages/core/observation/application/observation';
 import type { BatchRow, ObservationOperations } from '../../../../packages/core/observation/application/storage-operations';
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createStoredObservationFramework, type FrameworkIntakeLedger, type FrameworkSessionState } from '../../../../packages/core/observation/application/stored-framework-intake';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 
@@ -122,7 +122,7 @@ test('canonical framework acceptance preserves the existing OTLP archive key and
 });
 
 test('OpenCode snapshots index real model calls, deduplicate tool evidence and connect the exact child session', async () => {
-  const { parseFrameworkUpload } = await import('../../../../packages/core/observation/observation-framework-input');
+  const { parseFrameworkUpload } = await import('../../../../packages/core/observation/validation/observation-framework-input');
   const { buildNativeCollaboration } = await import('../../../../packages/core/observation/application/native-collaboration');
   const { indexedExecutions } = await import('../../../../packages/core/observation/application/indexed-observation');
   type State = FrameworkSessionState;

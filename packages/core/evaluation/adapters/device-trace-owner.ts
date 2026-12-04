@@ -2,7 +2,7 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { experimentError } from '../experiment-input';
+import { experimentError } from '../validation/experiment-input';
 
 const owner = defineStatement<'read', { projectId: string; workspaceId: string; runId: string }, { owner_id: string }>(
   'read', 'evaluation.device-trace-owner', `

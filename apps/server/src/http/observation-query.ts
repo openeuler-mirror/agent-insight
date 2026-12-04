@@ -1,5 +1,5 @@
-import type { ObservedExecutionQuery, TraceSearchClause } from '../../../../packages/core/observation/observation-browser-service';
-import { observationQueryInvalid } from '../../../../packages/core/observation/observation-errors';
+import type { ObservedExecutionQuery, TraceSearchClause } from '../../../../packages/core/observation/interfaces/observation-browser-service';
+import { observationQueryInvalid } from '../../../../packages/core/observation/validation/observation-errors';
 
 const clauseTypes = {
   query: 'text', finalResult: 'text', agentName: 'text', subagentName: 'text', model: 'text', label: 'text',

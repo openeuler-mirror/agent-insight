@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type {
   AgentEvaluationVersion, AgentEvaluationVersionService, EvaluationAgentIdentity,
-} from '../agent-evaluation-version-service';
-import { evaluationOperationKey, requestError } from '../evaluation-request-input';
+} from '../interfaces/agent-evaluation-version-service';
+import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
 
 interface Declaration {
   readonly keyDigest: string;

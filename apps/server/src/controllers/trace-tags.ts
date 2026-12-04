@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import { parseExecutionTagIds, parseTraceTagDraft, parseTraceTagId } from '../../../../packages/core/observation/trace-tag-input';
-import type { TraceTagService } from '../../../../packages/core/observation/trace-service';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import { parseExecutionTagIds, parseTraceTagDraft, parseTraceTagId } from '../../../../packages/core/observation/validation/trace-tag-input';
+import type { TraceTagService } from '../../../../packages/core/observation/interfaces/trace-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 function pathId(segment: string): string {

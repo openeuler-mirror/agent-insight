@@ -1,5 +1,5 @@
-import type { ObservedExecution, ObservationExecutionProjection } from '../observation-browser-service';
-import type { ObservationSpan, ObservationTraceDetail } from '../trace-service';
+import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../interfaces/trace-service';
 import { traceRunStatus } from './observation';
 import { frameworkCompletion } from './stored-framework-intake';
 

@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/evaluation-request-input';
-import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/experiment-input';
-import type { ExperimentCaseQuery, ExperimentManagementReader } from '../../../../packages/core/evaluation/experiment-management-service';
+import { invalidEvaluationRequest, requestObject, requestText } from '../../../../packages/core/evaluation/validation/evaluation-request-input';
+import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/validation/experiment-input';
+import type { ExperimentCaseQuery, ExperimentManagementReader } from '../../../../packages/core/evaluation/interfaces/experiment-management-service';
 import { json, type ProjectRequest } from '../http/project-request';
 import { evaluationPage, readEvaluationRequest } from './evaluation-requests';
-import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
-import type { ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
-import type { ExperimentWatchService } from '../../../../packages/core/evaluation/experiment-watch-service';
+import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
+import type { ExperimentService } from '../../../../packages/core/evaluation/interfaces/experiment-service';
+import type { ExperimentWatchService } from '../../../../packages/core/evaluation/interfaces/experiment-watch-service';
 
 export function experimentCaseQuery(params: URLSearchParams, useDefault = false): ExperimentCaseQuery | undefined {
   const rawPage = params.get('page');

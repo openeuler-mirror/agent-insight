@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
-import type { EvaluationEvidenceReader, EvaluationValue } from '../../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationEvidenceReader, EvaluationValue } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 
 const version = '1.0.0';
 const context = { projectId: 'project', principalId: 'member', requestId: 'evaluation' };

@@ -7,7 +7,7 @@ import { createProjectAccess, json } from '../../../../../apps/server/src/http/p
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createTraceTagMock } from '../../../../../packages/core/observation/adapters/trace-tags-mock';
 import { traceTagExecutionLookup } from '../../../../../packages/core/observation/application/trace-tags';
-import { observationError } from '../../../../../packages/core/observation/observation-errors';
+import { observationError } from '../../../../../packages/core/observation/validation/observation-errors';
 import { createAccessService } from '../../../../../packages/core/project-auth/application/project-access';
 import { createTraceOperations } from '../../../../../apps/web/src/lib/api/trace-operations';
 import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/version-management';

@@ -7,11 +7,11 @@ import { defineStatement as sql } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { readMarkdownSkillFlow } from '../application/skill-markdown-flow';
 import type { SkillUsageReader } from '../application/skill-usage';
-import { filePath, filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError } from '../skill-workspace-input';
+import { filePath, filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError } from '../validation/skill-workspace-input';
 import type {
   ExternalVerificationResult, SkillCatalogQuery, SkillCatalogService, SkillFiles, SkillFlow, SkillFlowAnalyzer, SkillSummary,
   SkillPublication, SkillReference, SkillVersionReceipt, SkillVersionSummary,
-} from '../skill-optimization-service';
+} from '../interfaces/skill-optimization-service';
 import { archiveSkill } from './skill-archive';
 
 interface Scope {

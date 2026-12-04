@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { AgentDebugReport, DebugFinding, DebugSeverity, SkillsReview } from '../agent-debug-service';
-import type { ExecutionArchiveReliability } from '../../observation/execution-archive-service';
-import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/trace-service';
-import type { ObservationExecutionProjection } from '../../observation/observation-browser-service';
-import { diagnosisError } from '../diagnosis-input';
-import type { DiagnosisSkillBaseline } from '../diagnosis-service';
+import type { AgentDebugReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/agent-debug-service';
+import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
+import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/interfaces/trace-service';
+import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
+import { diagnosisError } from '../validation/diagnosis-input';
+import type { DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
 import { collectDiagnosisSkills } from './analyze-trace';
 import { recordedWorkflowDelegations, skillFromParentDelegation, type WorkflowDelegation } from './workflow-delegation';
 

@@ -1,5 +1,5 @@
-import { experimentError } from '../../../../packages/core/evaluation/experiment-input';
-import type { ExperimentListQuery } from '../../../../packages/core/evaluation/experiment-service';
+import { experimentError } from '../../../../packages/core/evaluation/validation/experiment-input';
+import type { ExperimentListQuery } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 
 export function experimentListQuery(query: URLSearchParams): ExperimentListQuery | undefined {
   const limit = query.get('limit');

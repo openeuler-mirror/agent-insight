@@ -1,4 +1,4 @@
-import type { ObservationValue } from '../trace-service';
+import type { ObservationValue } from '../interfaces/trace-service';
 import { normalizeLlamaIndexOtlpSpan } from './llamaindex-otlp';
 
 type Attributes = Readonly<Record<string, ObservationValue>>;

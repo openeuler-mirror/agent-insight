@@ -2,7 +2,7 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { TrajectoryResult } from '../trajectory-evaluation-service';
+import type { TrajectoryResult } from '../interfaces/trajectory-evaluation-service';
 
 type Query = { projectId: string; workspaceId: string; ownerId: string; traceIds: readonly string[] };
 const byTrace = statement<'read', Query, { trace_id: string; result_json: string }>('read', 'evaluation.quality-trajectory-results',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildTrends } from '../../../../packages/core/observation/application/observation-fleet';
-import type { ObservedExecution } from '../../../../packages/core/observation/observation-browser-service';
+import type { ObservedExecution } from '../../../../packages/core/observation/interfaces/observation-browser-service';
 
 test('fleet buckets expose token composition, measured model/overhead time and overlapping root execution counts', () => {
   const boundary = Date.UTC(2026, 0, 1, 12);

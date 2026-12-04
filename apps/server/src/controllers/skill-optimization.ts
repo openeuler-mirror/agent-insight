@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
-import { filePath, invalid, skillFiles, skillName, skillWorkspaceError } from '../../../../packages/core/optimization/skill-workspace-input';
+import { filePath, invalid, skillFiles, skillName, skillWorkspaceError } from '../../../../packages/core/optimization/validation/skill-workspace-input';
 import type {
   PlanItemUpdate, SkillCatalogQuery, SkillDraft, SkillCatalogService, SkillOptimizationSessions, SkillOptimizationWorkspace, SkillReference, SkillRetestPlan,
-} from '../../../../packages/core/optimization/skill-optimization-service';
-import type { GeneratorChat, SkillGeneratorService } from '../../../../packages/core/optimization/skill-generator-service';
+} from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
+import type { GeneratorChat, SkillGeneratorService } from '../../../../packages/core/optimization/interfaces/skill-generator-service';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 

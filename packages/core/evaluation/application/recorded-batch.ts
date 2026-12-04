@@ -4,16 +4,16 @@ import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { ArtifactStore } from '../../foundation/storage';
-import type { ObservationService } from '../../observation/trace-service';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluationBatchConfig, EvaluationBatchRow, EvaluationBatchService, EvaluationBatchTask, RecordedTraceSelection } from '../evaluation-batch-service';
-import type { EvaluationValue, EvaluatorRegistry, EvaluatorResult } from '../evaluation-service';
-import type { ExperimentExecutor } from '../experiment-service';
+import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluationBatchConfig, EvaluationBatchRow, EvaluationBatchService, EvaluationBatchTask, RecordedTraceSelection } from '../interfaces/evaluation-batch-service';
+import type { EvaluationValue, EvaluatorRegistry, EvaluatorResult } from '../interfaces/evaluation-service';
+import type { ExperimentExecutor } from '../interfaces/experiment-service';
 import {
   evaluationOperationKey, evaluationTraceId, invalidEvaluationRequest, requestError, requestText,
-} from '../evaluation-request-input';
+} from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
-import { maxRecordedBatchText } from '../evaluation-batch-service';
+import { maxRecordedBatchText } from '../interfaces/evaluation-batch-service';
 
 export type RunReceipt = Awaited<ReturnType<EvaluationBatchService['run']>>;
 

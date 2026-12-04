@@ -5,11 +5,11 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { defineStatement as stmt } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 import { readObservationPage } from '../application/observation-browser-query';
-import type { ObservedExecution } from '../observation-browser-service';
-import type { CollaborationBindingInput, CollaborationEvent, CollaborationEventInput, CollaborationNode, GoalPlusCollaborationProjection, ReportedCollaborationsService } from '../observation-relationships-service';
-import type { ObservationService, ObservationSpan } from '../trace-service';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
+import type { CollaborationBindingInput, CollaborationEvent, CollaborationEventInput, CollaborationNode, GoalPlusCollaborationProjection, ReportedCollaborationsService } from '../interfaces/observation-relationships-service';
+import type { ObservationService, ObservationSpan } from '../interfaces/trace-service';
 
 type Owner = Pick<WorkspaceContext,'projectId'|'workspaceId'|'principalId'>;
 type Key = Owner & { collaborationId: string };

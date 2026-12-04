@@ -3,12 +3,12 @@ import type { DeviceLifecycleService } from '../../../../packages/core/foundatio
 import {
   benchmarkError, benchmarkInteger, benchmarkObject, benchmarkString, parseBenchmarkEnvironment,
   parseBenchmarkPreparation, parseSkillBenchmarkGeneration,
-} from '../../../../packages/core/evaluation/benchmark-input';
+} from '../../../../packages/core/evaluation/validation/benchmark-input';
 import {
   parseBenchmarkArtifactUpload, parseBenchmarkCallbackProgress, parseBenchmarkEvaluationCompletion, parseBenchmarkExecutionCompletion,
-} from '../../../../packages/core/evaluation/benchmark-callback-input';
-import type { BenchmarkCallbackContext, BenchmarkCallbackKind, BenchmarkCallbackService } from '../../../../packages/core/evaluation/benchmark-service';
-import { benchmarkCaseStates, type BenchmarkArtifactContent, type BenchmarkReportFilter, type BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
+} from '../../../../packages/core/evaluation/validation/benchmark-callback-input';
+import type { BenchmarkCallbackContext, BenchmarkCallbackKind, BenchmarkCallbackService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import { benchmarkCaseStates, type BenchmarkArtifactContent, type BenchmarkReportFilter, type BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 const credential = (req: IncomingMessage) =>

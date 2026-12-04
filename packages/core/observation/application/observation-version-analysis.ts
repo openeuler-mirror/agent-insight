@@ -1,6 +1,6 @@
 import { percentile } from './observation-fleet';
-import type { ObservedExecution } from '../observation-browser-service';
-import type { VersionAnalysisQuery, VersionCompare, VersionMetrics, VersionTag, VersionTraces } from '../observation-version-service';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
+import type { VersionAnalysisQuery, VersionCompare, VersionMetrics, VersionTag, VersionTraces } from '../interfaces/observation-version-service';
 
 type VersionTrace = VersionTraces['traces'][number];
 type VersionRows = { readonly tag: VersionTag; readonly rows: VersionTrace[] };

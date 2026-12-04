@@ -1,8 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
-import type { ExecutionPatch, ExecutionRejudgeState, ObservedExecution } from '../observation-browser-service';
-import type { ObservationValue } from '../trace-service';
-import { observationError } from '../observation-errors';
+import type { ExecutionPatch, ExecutionRejudgeState, ObservedExecution } from '../interfaces/observation-browser-service';
+import type { ObservationValue } from '../interfaces/trace-service';
+import { observationError } from '../validation/observation-errors';
 
 export type ExecutionAnnotation = { query?: string; label?: string; userFeedback?: ObservationValue; finalResult?: string; rejudgeJobId?: string };
 export type ExecutionAnnotationPatch =

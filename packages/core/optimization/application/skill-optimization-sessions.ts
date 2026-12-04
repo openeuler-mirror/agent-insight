@@ -3,8 +3,8 @@ import type { CallContext, WorkspaceContext } from '../../foundation/common/cont
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type { OptimizationPlan, OptimizationPoint, OptimizationSession, OptimizationSessionSummary, SkillCatalogService,
-  SkillDraft, SkillFiles, SkillOptimizationSessions, SkillPublication, SkillReference } from '../skill-optimization-service';
-import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+  SkillDraft, SkillFiles, SkillOptimizationSessions, SkillPublication, SkillReference } from '../interfaces/skill-optimization-service';
+import { filesDigest, invalid, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 import { restoreDraftFiles, verifyDraftFiles } from './skill-draft-verification';
 
 export const nativeOptimizationSessionPrefix = 'skill-opt-session-';

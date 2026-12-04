@@ -6,8 +6,8 @@ import type { ArtifactStore } from '../../foundation/storage';
 import type {
   BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
-} from '../benchmark-service';
-import { benchmarkError } from '../benchmark-input';
+} from '../interfaces/benchmark-service';
+import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
 import { summarizeExperimentList } from './experiment-list';
 import { createNativeBenchmarkCallbacks } from './benchmark-native-callbacks';

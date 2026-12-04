@@ -1,4 +1,4 @@
-import type { ObservationValue } from '../trace-service';
+import type { ObservationValue } from '../interfaces/trace-service';
 
 type Attributes = Record<string, ObservationValue>;
 

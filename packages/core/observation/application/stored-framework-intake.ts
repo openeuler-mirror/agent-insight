@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { FrameworkContextItem, ObservationFrameworkService } from '../observation-framework-service';
-import type { NormalizedTraceIntake, ObservationSpan, ObservationValue } from '../trace-service';
-import { observationError } from '../observation-errors';
+import type { FrameworkContextItem, ObservationFrameworkService } from '../interfaces/observation-framework-service';
+import type { NormalizedTraceIntake, ObservationSpan, ObservationValue } from '../interfaces/trace-service';
+import { observationError } from '../validation/observation-errors';
 import { projectOpenCodeSnapshot } from '../adapters/opencode-snapshot-spans';
 import { canonicalObservationJson } from './trace-input';
 

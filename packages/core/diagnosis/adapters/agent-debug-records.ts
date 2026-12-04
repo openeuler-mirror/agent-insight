@@ -4,7 +4,7 @@ import type { ApiError } from '../../foundation/common/errors/safe-error';
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
-import { diagnosisError } from '../diagnosis-input';
+import { diagnosisError } from '../validation/diagnosis-input';
 
 export type NativeDebugKind = 'debug' | 'skills' | 'workbench' | 'case-diagnosis';
 type Status = 'pending' | 'running' | 'done' | 'failed' | 'skipped';

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createObservationFrameworkMock } from '../../../../packages/core/observation/adapters/observation-framework-mock';
 import { createObservationTelemetryMock } from '../../../../packages/core/observation/adapters/observation-telemetry-mock';
-import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/observation-telemetry-input';
-import { parseFrameworkUpload } from '../../../../packages/core/observation/observation-framework-input';
+import { parseObservedLogs, parseObservedMetrics } from '../../../../packages/core/observation/validation/observation-telemetry-input';
+import { parseFrameworkUpload } from '../../../../packages/core/observation/validation/observation-framework-input';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 
 const context = { projectId: 'project', workspaceId: 'workspace', principalId: 'person', requestId: 'test-request' };

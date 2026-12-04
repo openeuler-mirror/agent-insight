@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationTraceDetail } from '../../observation/trace-service';
-import type { DatasetCase, DatasetDraft, DatasetField, DatasetService, DatasetValue } from '../dataset-service';
-import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../evaluation-requests-service';
-import { maxDatasetBytes } from '../dataset-input';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { DatasetCase, DatasetDraft, DatasetField, DatasetService, DatasetValue } from '../interfaces/dataset-service';
+import type { DatasetBackflowReceipt, DatasetBackflowRequest, EvaluationRequestService, TraceBackflowSource, TraceCaseDraft } from '../interfaces/evaluation-requests-service';
+import { maxDatasetBytes } from '../validation/dataset-input';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { traceValues } from './evaluation-requests';
 
 type Changes = Omit<DatasetBackflowReceipt, 'datasetId' | 'revision'>;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { FrameworkContextItem, FrameworkUpload, ObservationFrameworkService } from '../observation-framework-service';
-import type { ObservationService } from '../trace-service';
+import type { FrameworkContextItem, FrameworkUpload, ObservationFrameworkService } from '../interfaces/observation-framework-service';
+import type { ObservationService } from '../interfaces/trace-service';
 
 interface UploadState {
   readonly startedAt: string;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { benchmarkError } from '../benchmark-input';
-import type { BenchmarkEvaluationDispatch, BenchmarkScoringEnvelope } from '../benchmark-service';
+import { benchmarkError } from '../validation/benchmark-input';
+import type { BenchmarkEvaluationDispatch, BenchmarkScoringEnvelope } from '../interfaces/benchmark-service';
 
 export const benchmarkResourceId = /^[A-Za-z0-9_-]{1,128}$/;
 export const benchmarkServiceToken = /^[!-~]{24,512}$/;

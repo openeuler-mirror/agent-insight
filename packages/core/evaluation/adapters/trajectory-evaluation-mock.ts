@@ -3,11 +3,11 @@ import { canRetryTrajectoryCase } from '../application/trajectory-judge';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import {
   invalidTrajectoryInput, parseTrajectoryDraft, parseTrajectoryWatch, trajectoryError, trajectoryIdentifier,
-} from '../trajectory-evaluation-input';
+} from '../validation/trajectory-evaluation-input';
 import type {
   TrajectoryDiagnostic, TrajectoryEvaluationService, TrajectoryInput, TrajectoryResult,
   TrajectoryResultQuery, TrajectoryRun, TrajectoryRunDeletion,
-} from '../trajectory-evaluation-service';
+} from '../interfaces/trajectory-evaluation-service';
 
 type Target = { readonly taskId: string; readonly executionId?: never } | { readonly executionId: string; readonly taskId?: never };
 type ScoringTarget = Target & { readonly caseId?: string };

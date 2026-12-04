@@ -1,13 +1,13 @@
 import { summarizeExperimentList } from '../application/experiment-list';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import { benchmarkError } from '../benchmark-input';
+import { benchmarkError } from '../validation/benchmark-input';
 import type {
   BenchmarkArtifactContent, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDraft, BenchmarkEnvironment,
   BenchmarkExperiment, BenchmarkExperimentOverview, BenchmarkReport, BenchmarkReportFilter, BenchmarkSelection,
   BenchmarkService, BenchmarkTarget, BenchmarkVerdict, PreparationReference, SkillBenchmarkSamples,
-} from '../benchmark-service';
-import type { EvaluationAsset } from '../evaluation-service';
+} from '../interfaces/benchmark-service';
+import type { EvaluationAsset } from '../interfaces/evaluation-service';
 
 import {
   benchmarkCaseSettled, benchmarkSha256 as sha256, canonicalBenchmarkJson as canonical,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createExperimentManagementReader } from '../../../../packages/core/evaluation/application/experiment-management';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'user', requestId: 'r' };
 const time = new Date('2026-01-01T01:00:00.000Z').toISOString();

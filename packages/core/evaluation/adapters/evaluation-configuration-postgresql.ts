@@ -6,8 +6,8 @@ import { defineStatement as statement } from '../../foundation/storage/statement
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { EvaluationConfigurationRepository, SavedConfiguration } from '../application/evaluation-configuration';
 import { benchmarkQueryKey, includesOutcome, includesRouting, type BenchmarkConfigurationWriter } from '../application/skill-benchmark-generation';
-import { requestError } from '../evaluation-request-input';
-import type { EvaluationConfiguration } from '../evaluation-configuration-service';
+import { requestError } from '../validation/evaluation-request-input';
+import type { EvaluationConfiguration } from '../interfaces/evaluation-configuration-service';
 import { createPostgresRoutingBackfill } from './evaluation-routing-backfill-postgresql';
 import { createPostgresConfigurationReparse } from './evaluation-configuration-reparse-postgresql';
 

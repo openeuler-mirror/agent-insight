@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { ObservationSpan } from '../trace-service';
+import type { ObservationSpan } from '../interfaces/trace-service';
 
 const identityKeys = ['agent.insight.event_id', 'codex.execution.id', 'codex.conversation.id', 'codex.turn.id'] as const;
 const terminalStates = new Set(['completed', 'interrupted', 'failed']);

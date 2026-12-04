@@ -1,9 +1,9 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { FaultObservedEvidence } from '../../foundation/fault-injection/fault-injection-service';
-import type { ObservedExecution } from '../observation-browser-service';
-import type { ObservationRasService, RasEvent } from '../observation-ras-service';
-import type { ObservationService } from '../trace-service';
+import type { ObservedExecution } from '../interfaces/observation-browser-service';
+import type { ObservationRasService, RasEvent } from '../interfaces/observation-ras-service';
+import type { ObservationService } from '../interfaces/trace-service';
 import { indexedExecutionTrace } from './indexed-observation';
 
 type Dependencies = {

@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createDatasetService, type DatasetPersistence } from '../../../../packages/core/evaluation/application/datasets';
 import { createEvaluationRequestMock } from '../../../../packages/core/evaluation/adapters/evaluation-requests-mock';
-import type { DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
-import { parseBackflow, parseEvaluationJob, parseTraceBackflowSource } from '../../../../packages/core/evaluation/evaluation-request-input';
+import type { DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
+import { parseBackflow, parseEvaluationJob, parseTraceBackflowSource } from '../../../../packages/core/evaluation/validation/evaluation-request-input';
 import { indexedExecutionTrace } from '../../../../packages/core/observation/application/indexed-observation';
-import type { ObservationTraceDetail } from '../../../../packages/core/observation/trace-service';
+import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 
 test('evaluation requests pin Trace revisions, read back backflow cases and isolate asynchronous jobs', async () => {
   const caller = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'r' };

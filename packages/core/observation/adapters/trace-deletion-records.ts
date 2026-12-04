@@ -8,7 +8,7 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { TraceDeletion } from '../application/deletion';
-import { observationError } from '../observation-errors';
+import { observationError } from '../validation/observation-errors';
 
 type TraceIds = { projectId: string; traceIds: readonly string[] };
 type TraceKey = { projectId: string; traceId: string };

@@ -1,7 +1,7 @@
-import type { BenchmarkService } from '../../evaluation/benchmark-service';
+import type { BenchmarkService } from '../../evaluation/interfaces/benchmark-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { CaseDiagnosisTarget } from '../case-diagnosis-service';
-import { diagnosisError } from '../diagnosis-input';
+import type { CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import { diagnosisError } from '../validation/diagnosis-input';
 
 const previewBytes = 16 * 1024;
 

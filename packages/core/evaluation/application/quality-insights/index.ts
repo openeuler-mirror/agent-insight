@@ -1,9 +1,9 @@
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
-import type { ObservedExecution } from '../../../observation/observation-browser-service';
-import type { ObservationSpan, ObservationTraceDetail } from '../../../observation/trace-service';
-import type { QualityDimension, QualityErrorNode, QualityInsightService, QualitySelection } from '../../quality-insight-service';
-import type { TrajectoryResult } from '../../trajectory-evaluation-service';
-import { requestError } from '../../evaluation-request-input';
+import type { ObservedExecution } from '../../../observation/interfaces/observation-browser-service';
+import type { ObservationSpan, ObservationTraceDetail } from '../../../observation/interfaces/trace-service';
+import type { QualityDimension, QualityErrorNode, QualityInsightService, QualitySelection } from '../../interfaces/quality-insight-service';
+import type { TrajectoryResult } from '../../interfaces/trajectory-evaluation-service';
+import { requestError } from '../../validation/evaluation-request-input';
 import { DEFAULT_POLICY, MAX_TRACES } from './config';
 import { detectSecurityHit, scoreDimensions } from './dimension-scorer';
 import { summarizeQualityProblems } from './problem-summary';

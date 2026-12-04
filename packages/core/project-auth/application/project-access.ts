@@ -1,4 +1,4 @@
-import type { AccessService, CredentialVerifier } from '../access-service';
+import type { AccessService, CredentialVerifier } from '../interfaces/access-service';
 
 export function createAccessService(verifier: CredentialVerifier): AccessService {
   return {

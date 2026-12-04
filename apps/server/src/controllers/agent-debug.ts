@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AgentDebugService, DebugResult, SkillsResult } from '../../../../packages/core/diagnosis/agent-debug-service';
+import type { AgentDebugService, DebugResult, SkillsResult } from '../../../../packages/core/diagnosis/interfaces/agent-debug-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 

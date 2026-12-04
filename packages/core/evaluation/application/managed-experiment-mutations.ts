@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { ObservationTraceDetail } from '../../observation/trace-service';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluatorRegistry } from '../evaluation-service';
-import type { AppendExperimentCase, ExperimentCaseManagement, ManagedExperimentMutationService } from '../experiment-management-service';
-import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
-import { requestError } from '../evaluation-request-input';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluatorRegistry } from '../interfaces/evaluation-service';
+import type { AppendExperimentCase, ExperimentCaseManagement, ManagedExperimentMutationService } from '../interfaces/experiment-management-service';
+import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
+import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
 import { type ExperimentEvidence, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 

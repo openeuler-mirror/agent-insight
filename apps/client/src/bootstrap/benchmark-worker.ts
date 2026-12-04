@@ -1,5 +1,5 @@
 import { lstat, mkdir, rm } from 'node:fs/promises';
-import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import type { BenchmarkChannel } from '../communication/benchmark-channel';
 import { openDeviceSpool } from '../communication/device-spool';

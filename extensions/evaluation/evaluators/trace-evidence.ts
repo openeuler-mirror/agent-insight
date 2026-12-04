@@ -1,6 +1,6 @@
-import type { EvaluationEvidenceReader, EvaluatorInput } from '../../../packages/core/evaluation/evaluation-service';
+import type { EvaluationEvidenceReader, EvaluatorInput } from '../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { CallContext } from '../../../packages/core/foundation/common/context/call-context';
-import type { ObservationSpan } from '../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../packages/core/observation/interfaces/trace-service';
 
 export const traceOperation = (span: ObservationSpan) => span.attributes['gen_ai.operation.name'];
 

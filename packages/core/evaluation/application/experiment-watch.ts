@@ -2,12 +2,12 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { ObservationExecutionProjection } from '../../observation/observation-browser-service';
-import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/trace-service';
-import type { EvaluatorRef } from '../evaluation-service';
-import { experimentError } from '../experiment-input';
-import type { CaseResult, ExperimentCase, FrozenExperimentPlan, ScoreExperimentCase } from '../experiment-service';
-import type { ExperimentWatchService } from '../experiment-watch-service';
+import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
+import type { ObservationService, ObservationSpan, ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { EvaluatorRef } from '../interfaces/evaluation-service';
+import { experimentError } from '../validation/experiment-input';
+import type { CaseResult, ExperimentCase, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
+import type { ExperimentWatchService } from '../interfaces/experiment-watch-service';
 import { evaluateNativeTrajectory, taskCompletion, trajectoryQuality, type TrajectoryJudge, type TrajectoryJudgementInput } from './trajectory-judge';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
 

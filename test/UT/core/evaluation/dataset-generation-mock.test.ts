@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDatasetGenerationMock } from '../../../../packages/core/evaluation/adapters/dataset-generation-mock';
-import type { DatasetService } from '../../../../packages/core/evaluation/dataset-service';
+import type { DatasetService } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 
 test('trace generation deduplicates source data, publishes a readable dataset and deletes only owned generated rows', async () => {
   let now = 2_000;

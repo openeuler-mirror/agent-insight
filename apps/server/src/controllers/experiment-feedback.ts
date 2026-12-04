@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   feedbackError, feedbackId, parseExperimentComment, parseExperimentCommentScope, parseHumanScoreChange,
-} from '../../../../packages/core/evaluation/experiment-feedback-input';
-import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/experiment-feedback-service';
+} from '../../../../packages/core/evaluation/validation/experiment-feedback-input';
+import type { ExperimentFeedbackService } from '../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 function pathId(value: string) {

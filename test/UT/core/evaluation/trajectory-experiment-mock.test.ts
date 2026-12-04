@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTrajectoryExperimentMock, isTrajectoryExperimentMockId } from '../../../../packages/core/evaluation/adapters/trajectory-experiment-mock';
-import { parseTrajectoryExperimentDraft } from '../../../../packages/core/evaluation/trajectory-evaluation-input';
+import { parseTrajectoryExperimentDraft } from '../../../../packages/core/evaluation/validation/trajectory-evaluation-input';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
 const owner = { projectId: 'demo', principalId: 'owner', requestId: 'req-1' };

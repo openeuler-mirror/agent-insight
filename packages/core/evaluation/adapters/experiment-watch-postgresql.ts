@@ -4,8 +4,9 @@ import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner, WriteSession } from '../../foundation/storage/storage-interfaces/transaction-session';
 import type { ExperimentWatchClaim, ExperimentWatchRecords } from '../application/experiment-watch';
-import { experimentError, maxExperimentCases } from '../experiment-input';
-import { experimentView, type CaseResult, type FrozenExperimentPlan } from '../experiment-service';
+import { experimentError, maxExperimentCases } from '../validation/experiment-input';
+import { experimentView } from '../application/experiment-records';
+import type { CaseResult, FrozenExperimentPlan } from '../interfaces/experiment-service';
 
 type Scope = { projectId: string; workspaceId: string };
 type OwnedExperiment = Scope & { ownerId: string; id: string };

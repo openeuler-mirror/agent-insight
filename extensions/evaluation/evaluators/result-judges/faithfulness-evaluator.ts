@@ -15,7 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { ObservationSpan } from '../../../../packages/core/observation/trace-service';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { traceToolContexts } from './trajectory-context';
 import { z } from 'zod';
 import {

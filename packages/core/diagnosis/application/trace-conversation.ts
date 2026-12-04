@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
-import type { ObservationTraceDetail } from '../../observation/trace-service';
-import type { DiagnosisConversation, DiagnosisQuestion, DiagnosisSession, ScopedDiagnosisService } from '../diagnosis-service';
-import { diagnosisError } from '../diagnosis-input';
+import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
+import type { DiagnosisConversation, DiagnosisQuestion, DiagnosisSession, ScopedDiagnosisService } from '../interfaces/diagnosis-service';
+import { diagnosisError } from '../validation/diagnosis-input';
 import { diagnosisHistorySummaryLimit, summarizeDiagnosisSession } from './conversation-summary';
 
 type Turn = { fingerprint: string; token?: string; expiresAt?: number; answer?: string };

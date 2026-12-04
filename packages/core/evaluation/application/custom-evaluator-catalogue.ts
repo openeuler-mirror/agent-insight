@@ -4,8 +4,8 @@ import type { ArtifactRef } from '../../foundation/common/shared-interfaces/arti
 import type { ArtifactStore } from '../../foundation/storage/storage-interfaces/artifacts';
 import type {
   CustomEvaluator, CustomEvaluatorService, CustomEvaluatorVersion, EvaluatorSkillFile, EvaluatorSkillUpload,
-} from '../custom-evaluator-service';
-import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../custom-evaluator-input';
+} from '../interfaces/custom-evaluator-service';
+import { customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication } from '../validation/custom-evaluator-input';
 
 export interface EvaluatorVersions {
   versions: CustomEvaluatorVersion[];

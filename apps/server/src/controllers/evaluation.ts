@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/dataset-input';
-import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/dataset-service';
-import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
-import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/evaluation-service';
-import { parseDatasetJsonl } from '../../../../packages/core/evaluation/dataset-jsonl';
+import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
+import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
+import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
+import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import { json, readJsonPayload, readPayload } from '../http/project-request';
 import type { ProjectRequest } from '../http/project-request';
 

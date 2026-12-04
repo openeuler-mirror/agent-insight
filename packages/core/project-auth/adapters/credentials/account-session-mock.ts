@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt as derive, scryptSync, timingSafeEqual } from 'node:crypto';
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../../foundation/common/errors/error-code';
-import type { AccountLogin, AccountSessionService, AccountSummary } from '../../account-session-service';
+import type { AccountLogin, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
 
 interface Password {
   salt: Buffer;

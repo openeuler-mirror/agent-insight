@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { DiagnosisInput } from '../diagnosis-service';
-import type { ExperimentManagementReader } from '../../evaluation/experiment-management-service';
+import type { DiagnosisInput } from '../interfaces/diagnosis-service';
+import type { ExperimentManagementReader } from '../../evaluation/interfaces/experiment-management-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService } from '../../observation/trace-service';
-import type { CaseDiagnosisReader, CaseDiagnosisRecords, CaseDiagnosisService, CaseDiagnosisTarget } from '../case-diagnosis-service';
-import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../diagnosis-input';
+import type { ObservationService } from '../../observation/interfaces/trace-service';
+import type { CaseDiagnosisReader, CaseDiagnosisRecords, CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
+import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../validation/diagnosis-input';
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

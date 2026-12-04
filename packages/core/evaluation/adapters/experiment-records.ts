@@ -9,9 +9,8 @@ import type { ReadSession, TransactionRunner } from '../../foundation/storage/st
 import { experimentBaselineKey, experimentBaselinePoint } from '../application/experiment-baseline';
 import { summarizeExperimentList } from '../application/experiment-list';
 import { managedExperimentResultId } from '../application/experiment-management';
-import type { ExperimentRecords, ExperimentWrite } from '../application/experiment-records';
-import { experimentView } from '../experiment-service';
-import type { CaseResult, Experiment, ExperimentPlan, ExperimentReport, FrozenExperimentPlan } from '../experiment-service';
+import { experimentView, type ExperimentRecords, type ExperimentWrite } from '../application/experiment-records';
+import type { CaseResult, Experiment, ExperimentPlan, ExperimentReport, FrozenExperimentPlan } from '../interfaces/experiment-service';
 import { activateExperimentWatch, experimentWatchEnabled } from './experiment-watch-postgresql';
 
 interface WorkspaceScope {

@@ -5,8 +5,8 @@ import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/operation-host';
 import { defineStatement as stmt } from '../../../foundation/storage/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/storage-interfaces/transaction-session';
-import type { AccountLogin, AccountProvision, AccountSessionService, AccountSummary } from '../../account-session-service';
-import type { ProjectMembershipService } from '../../project-membership-service';
+import type { AccountLogin, AccountProvision, AccountSessionService, AccountSummary } from '../../interfaces/account-session-service';
+import type { ProjectMembershipService } from '../../interfaces/project-membership-service';
 import { createPostgresProjectMembership } from './postgres-project-membership';
 
 type Settings = { projectId: string; administrator: string; password: string };

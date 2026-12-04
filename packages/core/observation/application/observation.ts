@@ -6,7 +6,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { Logger } from '../../foundation/common/logging/logger';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../foundation/storage';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
-import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery, TraceStatus } from '../trace-service';
+import type { NormalizedTraceIntake, ObservationService, ObservationSpan, ObservationTraceDetail, OtlpIntakeMetadata, OtlpTraceIntake, OtlpWireFormat, TraceEvidence, TraceSpanPageQuery, TraceStatus } from '../interfaces/trace-service';
 import { buildNativeCollaboration, type RelatedLogTrace } from './native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
@@ -14,8 +14,8 @@ import type { BatchRow, ObservationOperations } from './storage-operations';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
-import { decodeOtlpWire } from '../otlp-wire';
-import { observationError } from '../observation-errors';
+import { decodeOtlpWire } from '../adapters/otlp-wire';
+import { observationError } from '../validation/observation-errors';
 import { traceRevision, type SummaryBasis } from './trace-revision';
 
 async function untilStored<T>(action: () => Promise<T>, code = 'TRACE_STORAGE_UNAVAILABLE'): Promise<T> {

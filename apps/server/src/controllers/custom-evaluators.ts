@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   customEvaluatorError, parseCustomEvaluatorCollection, parseCustomEvaluatorPublication,
-} from '../../../../packages/core/evaluation/custom-evaluator-input';
-import type { CustomEvaluatorService } from '../../../../packages/core/evaluation/custom-evaluator-service';
+} from '../../../../packages/core/evaluation/validation/custom-evaluator-input';
+import type { CustomEvaluatorService } from '../../../../packages/core/evaluation/interfaces/custom-evaluator-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 
 function revisionOf(req: IncomingMessage) {

@@ -1,7 +1,7 @@
 import { deepEqual, equal, notEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import { experimentBaselineKey, experimentBaselinePoint } from '../../../../packages/core/evaluation/application/experiment-baseline';
-import type { Experiment, ExperimentPlan, ScoreExperimentCase } from '../../../../packages/core/evaluation/experiment-service';
+import type { Experiment, ExperimentPlan, ScoreExperimentCase } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 
 const dataset = { id: 'orders', revision: '1', digest: 'digest' };
 const evaluators = [{ key: 'exact', version: '1' }, { key: 'rouge', version: '1' }];

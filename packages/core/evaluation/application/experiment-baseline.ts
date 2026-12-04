@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Experiment, ExperimentBaselinePoint, ExperimentPlan } from '../experiment-service';
+import type { Experiment, ExperimentBaselinePoint, ExperimentPlan } from '../interfaces/experiment-service';
 import { summarizeExperimentList } from './experiment-list';
 
 const assetKey = ({ id, revision, digest }: NonNullable<ExperimentPlan['dataset']>) => [id, revision, digest];

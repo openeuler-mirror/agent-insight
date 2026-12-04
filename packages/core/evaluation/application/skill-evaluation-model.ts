@@ -1,7 +1,7 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ModelConfigurationService, ModelRequestForwarder } from '../../foundation/model-config/model-configuration-service';
 import type { ModelProtocolPath } from '../../foundation/task-model/task-model-service';
-import { requestError } from '../evaluation-request-input';
+import { requestError } from '../validation/evaluation-request-input';
 
 export function modelResultJson(raw: string) {
   if (Buffer.byteLength(raw) > 256 * 1024) throw invalid();

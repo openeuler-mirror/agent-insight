@@ -1,5 +1,5 @@
-import type { SkillDraftVerification, SkillFiles } from '../skill-optimization-service';
-import { invalid, skillFiles } from '../skill-workspace-input';
+import type { SkillDraftVerification, SkillFiles } from '../interfaces/skill-optimization-service';
+import { invalid, skillFiles } from '../validation/skill-workspace-input';
 
 export function restoreDraftFiles(value: SkillFiles, base: SkillFiles) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) throw invalid('model draft files');

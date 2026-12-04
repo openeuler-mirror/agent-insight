@@ -1,6 +1,6 @@
-import { experimentError } from '../experiment-input';
+import { experimentError } from '../validation/experiment-input';
 
-import type { ExperimentCasePageInfo, ExperimentCaseQuery } from '../experiment-management-service';
+import type { ExperimentCasePageInfo, ExperimentCaseQuery } from '../interfaces/experiment-management-service';
 
 export function selectExperimentCasePage<T extends { readonly id: string }>(
   cases: readonly T[], request?: ExperimentCaseQuery,

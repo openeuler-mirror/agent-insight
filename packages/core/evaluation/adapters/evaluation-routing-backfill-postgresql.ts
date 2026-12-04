@@ -5,8 +5,8 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
 import { backfillInProgress, type RoutingBackfillRepository } from '../application/evaluation-routing-backfill';
-import { requestError } from '../evaluation-request-input';
-import type { BackfillRoutingRequest, RoutingBackfill } from '../evaluation-configuration-service';
+import { requestError } from '../validation/evaluation-request-input';
+import type { BackfillRoutingRequest, RoutingBackfill } from '../interfaces/evaluation-configuration-service';
 
 type Operation = WorkspaceContext & { key: string };
 type Lease = Operation & { token: string };

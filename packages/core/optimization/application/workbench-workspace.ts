@@ -1,9 +1,9 @@
-import type { WorkbenchService, WorkbenchSession } from '../../evaluation/workbench-evaluation-service';
+import type { WorkbenchService, WorkbenchSession } from '../../evaluation/interfaces/workbench-evaluation-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
-import type { SkillGeneratorService } from '../skill-generator-service';
-import type { SkillCatalogService, SkillOptimizationService } from '../skill-optimization-service';
-import type { WorkbenchWorkspaceService } from '../workbench-workspace-service';
-import { filesDigest, missing, skillFiles, skillWorkspaceError } from '../skill-workspace-input';
+import type { SkillGeneratorService } from '../interfaces/skill-generator-service';
+import type { SkillCatalogService, SkillOptimizationService } from '../interfaces/skill-optimization-service';
+import type { WorkbenchWorkspaceService } from '../interfaces/workbench-workspace-service';
+import { filesDigest, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
 
 type WorkspaceStore = Pick<WorkbenchService, 'getSession' | 'attachWorkspaceSkill' |
   'linkWorkspaceSession' | 'getStaticEvaluation' | 'getSessionRepair'>;

@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
-import { observationError } from '../../../../packages/core/observation/observation-errors';
-import type { OtlpWireFormat } from '../../../../packages/core/observation/trace-service';
+import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
+import type { OtlpWireFormat } from '../../../../packages/core/observation/interfaces/trace-service';
 import { readPayload } from './project-request';
 
 export async function readOtlpPayload(req: IncomingMessage, maxBytes: number, codePrefix: string, options: {

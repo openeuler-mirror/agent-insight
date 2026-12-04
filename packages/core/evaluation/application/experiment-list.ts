@@ -1,4 +1,4 @@
-import type { ExperimentListSummary, ExperimentState } from '../experiment-service';
+import type { ExperimentListSummary, ExperimentState } from '../interfaces/experiment-service';
 
 type ScoredRow = { status: 'scored'; score: number };
 type ListResult = ScoredRow | { status: 'unscored' };

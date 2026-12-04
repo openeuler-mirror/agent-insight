@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCustomEvaluatorMock } from '../../../../packages/core/evaluation/adapters/custom-evaluator-mock';
-import { parseCustomEvaluator } from '../../../../packages/core/evaluation/custom-evaluator-input';
+import { parseCustomEvaluator } from '../../../../packages/core/evaluation/validation/custom-evaluator-input';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 
 const actor = { projectId: 'p', principalId: 'author', requestId: 'request' };

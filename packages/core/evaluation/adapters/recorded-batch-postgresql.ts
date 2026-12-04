@@ -7,8 +7,8 @@ import type {
   BatchCommand, BatchWork, ClaimedRecordedBatch, RecordedBatchRepository, RecordedBatchSnapshot, RunReceipt, SavedBatchRow,
 } from '../application/recorded-batch';
 import { batchOutputRequired, recordedBatchConflict, recordedBatchNotFound } from '../application/recorded-batch';
-import { invalidEvaluationRequest } from '../evaluation-request-input';
-import type { EvaluationBatchConfig, EvaluationBatchTask, RecordedTraceSelection } from '../evaluation-batch-service';
+import { invalidEvaluationRequest } from '../validation/evaluation-request-input';
+import type { EvaluationBatchConfig, EvaluationBatchTask, RecordedTraceSelection } from '../interfaces/evaluation-batch-service';
 
 type Scope = { projectId: string; workspaceId: string; ownerId: string };
 type Batch = Scope & { id: string };

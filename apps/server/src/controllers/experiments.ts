@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { experimentError, isOrdinaryExperimentId, parseExperimentDraft } from '../../../../packages/core/evaluation/experiment-input';
-import { isBenchmarkDraft, parseBenchmarkDraft } from '../../../../packages/core/evaluation/benchmark-input';
-import type { BenchmarkService } from '../../../../packages/core/evaluation/benchmark-service';
-import type { ExperimentCatalogService, ExperimentService } from '../../../../packages/core/evaluation/experiment-service';
+import { experimentError, isOrdinaryExperimentId, parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { isBenchmarkDraft, parseBenchmarkDraft } from '../../../../packages/core/evaluation/validation/benchmark-input';
+import type { BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { ExperimentCatalogService, ExperimentService } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 import { experimentListQuery, experimentReportOptions } from '../http/evaluation-query';
 

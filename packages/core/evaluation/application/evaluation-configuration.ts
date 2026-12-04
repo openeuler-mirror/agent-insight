@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { EvaluationConfiguration, EvaluationConfigurationDraft, EvaluationConfigurationService } from '../evaluation-configuration-service';
-import { evaluationOperationKey, requestError } from '../evaluation-request-input';
+import type { EvaluationConfiguration, EvaluationConfigurationDraft, EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
+import { evaluationOperationKey, requestError } from '../validation/evaluation-request-input';
 import { createRoutingBackfill, modelRequired, type RoutingBackfillRepository } from './evaluation-routing-backfill';
 import { createConfigurationReparse, type ConfigurationParseOptions, type ConfigurationReparseRepository } from './evaluation-configuration-reparse';
 

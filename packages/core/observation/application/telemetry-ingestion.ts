@@ -1,10 +1,10 @@
 import { projectFrameworkLogSpans } from '../adapters/framework-otlp-logs';
-import { observationError } from '../observation-errors';
-import { parseObservedLogs, parseObservedMetrics, parseOtlpTelemetryEnvelope } from '../observation-telemetry-input';
-import type { ObservationTelemetryService } from '../observation-telemetry-service';
-import { decodeOtlpWire } from '../otlp-wire';
-import type { OtlpIngestionRequest, TelemetryIngestionService } from '../telemetry-ingestion-service';
-import type { NormalizedTraceIntake, OtlpTraceIntake } from '../trace-service';
+import { observationError } from '../validation/observation-errors';
+import { parseObservedLogs, parseObservedMetrics, parseOtlpTelemetryEnvelope } from '../validation/observation-telemetry-input';
+import type { ObservationTelemetryService } from '../interfaces/observation-telemetry-service';
+import { decodeOtlpWire } from '../adapters/otlp-wire';
+import type { OtlpIngestionRequest, TelemetryIngestionService } from '../interfaces/telemetry-ingestion-service';
+import type { NormalizedTraceIntake, OtlpTraceIntake } from '../interfaces/trace-service';
 
 function decodeTelemetry(input: OtlpIngestionRequest) {
   try {

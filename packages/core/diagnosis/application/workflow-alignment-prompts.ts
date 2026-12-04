@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { SkillWorkflowDefinition } from '../../optimization/skill-optimization-service';
+import type { SkillWorkflowDefinition } from '../../optimization/interfaces/skill-optimization-service';
 
 export function generateExecutionMatchPrompt(
   expectedFlow: SkillWorkflowDefinition,

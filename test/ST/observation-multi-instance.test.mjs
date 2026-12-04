@@ -15,7 +15,7 @@ import pg from 'pg';
 import 'tsx';
 import { gzipSync } from 'node:zlib';
 import protobuf from 'protobufjs';
-import otlpSchema from '../../packages/core/observation/application/otlp-schema.json' with { type: 'json' };
+import otlpSchema from '../../packages/core/observation/adapters/otlp-schema.json' with { type: 'json' };
 
 const otlp = protobuf.Root.fromJSON(otlpSchema);
 

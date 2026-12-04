@@ -9,7 +9,7 @@ import { createBenchmarkEvaluatorBridge } from '../../../../../apps/server/src/c
 import { createBenchmarkEvaluatorCommand } from '../../../../../packages/core/evaluation/adapters/benchmark-evaluator-command';
 import { createErrorReporter } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { benchmarkSha256, createBenchmarkEvaluatorDispatch } from '../../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';
-import type { BenchmarkEvaluationDispatch } from '../../../../../packages/core/evaluation/benchmark-service';
+import type { BenchmarkEvaluationDispatch } from '../../../../../packages/core/evaluation/interfaces/benchmark-service';
 
 async function start(server: Server) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

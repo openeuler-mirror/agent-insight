@@ -4,10 +4,10 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import { registerTransactions } from '../../foundation/storage/operation-host';
 import { defineStatement as statement } from '../../foundation/storage/statements';
 import type { TransactionRunner } from '../../foundation/storage/storage-interfaces/transaction-session';
-import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../diagnosis-service';
+import type { DiagnosisInput, DiagnosisRun, DiagnosisRunService } from '../interfaces/diagnosis-service';
 import { createTraceDiagnostics, traceDiagnosticsAnalyzer, type ReportDiagnosisProgress } from '../application/analyze-trace';
-import { diagnosisError } from '../diagnosis-input';
-import type { CaseDiagnosisSnapshot } from '../case-diagnosis-service';
+import { diagnosisError } from '../validation/diagnosis-input';
+import type { CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
 import { diagnosisOptimizationEvidence } from '../application/diagnosis-optimization-evidence';
 
 interface Selector { projectId: string; workspaceId: string; ownerId: string; value: string }

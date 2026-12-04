@@ -1,16 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
-import type { ObservationService, ObservationSpan } from '../../observation/trace-service';
-import type { DatasetService } from '../dataset-service';
-import type { EvaluationConfiguration, EvaluationConfigurationService } from '../evaluation-configuration-service';
+import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
+import type { DatasetService } from '../interfaces/dataset-service';
+import type { EvaluationConfiguration, EvaluationConfigurationService } from '../interfaces/evaluation-configuration-service';
 import type {
   EvaluationJobResult, EvaluationJobSpec, EvaluationJobStatus, EvaluationRequestService, SchedulerEvaluator,
-} from '../evaluation-requests-service';
-import type { EvaluatorRegistry, EvaluationValue } from '../evaluation-service';
-import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords } from '../evaluation-task-records';
-import type { ExperimentCase, ExperimentExecutor } from '../experiment-service';
-import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../evaluation-request-input';
+} from '../interfaces/evaluation-requests-service';
+import type { EvaluatorRegistry, EvaluationValue } from '../interfaces/evaluation-service';
+import type { ClaimedEvaluationTask, EvaluationTaskAdmission, EvaluationTaskRecord, EvaluationTaskRecords } from './evaluation-task-records';
+import type { ExperimentCase, ExperimentExecutor } from '../interfaces/experiment-service';
+import { evaluationOperationKey, invalidEvaluationRequest, requestError } from '../validation/evaluation-request-input';
 import { evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 import { invalid, modelResultJson, type EvaluationTextModel } from './skill-evaluation-model';
 
