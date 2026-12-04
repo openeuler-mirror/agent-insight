@@ -78,6 +78,81 @@ test('automatic preparation polls until ready and repeated clicks do not create 
   assert.equal(view.render().message, '')
 })
 
+const ackTimeout = () => new Response(JSON.stringify({ taskId: 'task', contextDigest: 'digest', state: 'failed',
+  message: '执行主机未确认收到检查请求', issues: [{ code: 'ACK_TIMEOUT', message: '执行主机未确认收到检查请求' }] }))
+
+test('delivery timeout is rechecked and late readiness advances without a second preparation', async () => {
+  for (const resume of ['ready', 'preparing']) {
+    const methods: string[] = []
+    const responses = [task('checking'), ackTimeout(), task(resume), task('ready')]
+    const view = harness(async (_url, options) => { methods.push(options?.method || 'GET'); return responses.shift()! })
+    assert.equal(await view.render().check(), true)
+    assert.deepEqual(methods, resume === 'ready' ? ['POST', 'GET', 'GET'] : ['POST', 'GET', 'GET', 'GET'])
+    assert.equal(view.render().failed, false)
+  }
+})
+
+test('confirmed delivery failure is shown after one recheck and execution failure is not retried', async () => {
+  let gets = 0
+  const view = harness(async (_url, options) => {
+    if (options?.method === 'POST') return task('checking')
+    gets++
+    return ackTimeout()
+  })
+  assert.equal(await view.render().check(), false)
+  assert.equal(gets, 2)
+  assert.match(view.render().message, /未确认收到/)
+  let requests = 0
+  const failed = harness(async () => { requests++; return task('failed') })
+  assert.equal(await failed.render().check(), false)
+  assert.equal(requests, 1)
+})
+
+test('status polling retries transient transport and server errors with a bounded budget', async () => {
+  for (const failure of ['network', 'server']) {
+    let gets = 0
+    let posts = 0
+    const view = harness(async (_url, options) => {
+      if (options?.method === 'POST') { posts++; return task('checking') }
+      if (++gets === 1) {
+        if (failure === 'network') throw new TypeError('Failed to fetch')
+        return new Response('{}', { status: 503 })
+      }
+      return task('ready')
+    })
+    assert.equal(await view.render().check(), true)
+    assert.equal(posts, 1)
+    assert.equal(gets, 2)
+  }
+  let gets = 0
+  const offline = harness(async (_url, options) => {
+    if (options?.method === 'POST') return task('checking')
+    gets++
+    return new Response('{}', { status: 503 })
+  })
+  assert.equal(await offline.render().check(), false)
+  assert.equal(gets, 3)
+  assert.equal(offline.render().failed, true)
+  assert.equal(offline.storage.size, 1)
+})
+
+test('changing selection during timeout recheck cannot advance or overwrite the next check', async () => {
+  let resolveRecheck!: (response: Response) => void
+  let calls = 0
+  const view = harness(async () => {
+    calls++
+    if (calls === 1) return ackTimeout()
+    if (calls === 2) return new Promise(resolve => { resolveRecheck = resolve })
+    return task('ready')
+  })
+  const pending = view.render().check()
+  while (!resolveRecheck) await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(await view.render({ ...selection, clientId: 'host-b' }).check(), true)
+  resolveRecheck(task('ready'))
+  assert.equal(await pending, false)
+  assert.equal(view.render({ ...selection, clientId: 'host-b' }).failed, false)
+})
+
 test('missing or conflicting tasks can be retried instead of permanently reusing their ids', async () => {
   for (const status of [404, 409, 410]) {
     const methods: string[] = []
