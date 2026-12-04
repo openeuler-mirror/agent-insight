@@ -41,6 +41,8 @@ export function readBenchmarkReuseConfig(snapshot: Record<string, unknown>, acti
   const selected = hasLegacyCases ? caseIds : activeIds.filter((id): id is string => typeof id === 'string')
   const frozenIds = new Set(caseIds)
   if (selected.length !== activeIds.length || new Set(selected).size !== selected.length || selected.some(id => !frozenIds.has(id))) throw incomplete()
+  const savedOptions = readSavedOptions(runConfig.agentOptions)
+  const hasEmptyOpenCodeOptions = runConfig.platform === 'opencode' && savedOptions && Object.keys(savedOptions.values).length === 0
   return {
     ...frozen,
     caseIds: selected,
@@ -48,7 +50,7 @@ export function readBenchmarkReuseConfig(snapshot: Record<string, unknown>, acti
       platform: runConfig.platform,
       agent: runConfig.agent,
       model: runConfig.model,
-      agentOptions: readSavedOptions(runConfig.agentOptions),
+      agentOptions: hasEmptyOpenCodeOptions ? undefined : savedOptions,
       executionProfileDigest: runConfig.executionProfile?.definitionDigest,
       agentTimeoutSeconds: runConfig.harborAgentTimeoutOverrideSeconds,
       executionConcurrency: runConfig.executionConcurrency,

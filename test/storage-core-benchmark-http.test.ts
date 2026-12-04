@@ -36,6 +36,7 @@ const {POST:genericRunRoute}=require('@/app/api/experiments/[id]/run/route');
 const {POST:genericCreateRoute}=require('@/app/api/experiments/route');
 const {POST:environmentPrepareRoute}=require('@/app/api/experiments/environment-preparations/route');
 const {resolveReuseEnvironment}=require('@/lib/engine/experiment/reuse-environment');
+const {readBenchmarkReuseConfig}=require('@/lib/benchmark/reuse') as typeof import('@/lib/benchmark/reuse');
 const {POST:retryResultRoute}=require('@/app/api/experiments/[id]/results/[resultId]/retry/route');
 const {getBenchmarkExperimentResult}=require('@/lib/benchmark/experiment-result-service');
 const {prisma}=require('@/lib/storage/prisma');
@@ -60,8 +61,13 @@ const manifest={adapterKey:'harbor',evaluation:{evaluatorKey:'harbor'}};
 const makeAnswer = (runId: string) => execFileSync('python3', ['-c', `
 import json,sys,tempfile
 from pathlib import Path
-from services.harbor.benchmark import archive_tree,tree_digest,write_json
+from services.harbor.benchmark import OPENCODE_MOUNTED_IMPORT,archive_tree,tree_digest,write_json
 request=json.loads(Path(sys.argv[1]).read_text())
+agent={'name':request['agent'],'model_name':request['model']}
+agent_info={}
+if request['agent'].startswith('opencode-host.'):
+    agent={'import_path':OPENCODE_MOUNTED_IMPORT,'kwargs':{'native_agent':request['agent'].removeprefix('opencode-host.')},'model_name':request['model']}
+    agent_info={'name':'opencode-mounted'}
 with tempfile.TemporaryDirectory() as temp:
     root=Path(temp)
     submission=root/'submission'
@@ -71,7 +77,7 @@ with tempfile.TemporaryDirectory() as temp:
     write_json(submission/'result.json', {
         'id':'fixture-trial','task_name':request['taskId'],'finished_at':'finished',
         'agent_execution':{'finished_at':'finished'},
-        'config':{'agent':{'name':request['agent'],'model_name':request['model']}},
+        'config':{'agent':agent},'agent_info':agent_info,
         'verifier_result':{'rewards':{'reward':0.75}},
     })
     write_json(root/'run.json', request | {'trialId':'fixture-trial','submissionHash':tree_digest(submission)})
@@ -116,7 +122,13 @@ const require=createRequire(import.meta.url);process.env.AGENT_INSIGHT_STORAGE_C
     const content=Buffer.from(await result.arrayBuffer());if(result.status>=400)platformErrors.push(result.status+':'+content.toString());response.writeHead(result.status,Object.fromEntries(result.headers));response.end(content);
    }catch(error){const code=error&&typeof error==='object'&&'status'in error?Number(error.status):500;platformErrors.push(String(error));response.writeHead(code,{'content-type':'application/json'});response.end(JSON.stringify({error:{code:'ISOLATED_CALLBACK_FAILED'}}));}
   })()));
-  await withCoreExperiments(new Request('http://localhost/device-fixture',{headers:{authorization:'Bearer '+settings.token}}),async()=>{await prisma.reliabilityClient.deleteMany({where:{clientId:'device'}});await prisma.reliabilityClient.create({data:{clientId:'device',user:'alice',name:'isolated HTTP device',status:'online',serviceHealth:'healthy',lastSeenAt:new Date(),capabilitiesJson:JSON.stringify({actions:['RUN_BENCHMARK_CASE'],platforms:[{id:'harbor',agents:['oracle'],runBenchmarkCase:{returnsTraceId:true}}],executionBindings:[],components:{'agent-runtime/harbor/v1':{ready:true}}}),credentials:{create:{credentialHash:createHash('sha256').update('dc_iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii').digest('hex')}}}});});
+  const target=caseIndex===0?{platform:'opencode',agent:'build'}:{platform:'harbor',agent:'oracle'};
+  const openCodeDefinition={runtimeKey:'opencode',displayName:'OpenCode',definitionDigest:'sha256:'+'a'.repeat(64),
+    targets:[{platform:'opencode',agent:'*'}],parameterGroups:[],parameters:[],presets:[],configuration:{version:2,defaults:{}}};
+  const capabilities={actions:['RUN_BENCHMARK_CASE'],platforms:[{id:target.platform,agents:[target.agent],models:['fixture/model'],
+    runBenchmarkCase:{returnsTraceId:true},...(caseIndex===0?{parameterDefinitions:[openCodeDefinition]}:{})}],
+    executionBindings:[],components:{['agent-runtime/'+target.platform+'/v1']:{ready:true}}};
+  await withCoreExperiments(new Request('http://localhost/device-fixture',{headers:{authorization:'Bearer '+settings.token}}),async()=>{await prisma.reliabilityClient.deleteMany({where:{clientId:'device'}});await prisma.reliabilityClient.create({data:{clientId:'device',user:'alice',name:'isolated HTTP device',status:'online',serviceHealth:'healthy',lastSeenAt:new Date(),capabilitiesJson:JSON.stringify(capabilities),credentials:{create:{credentialHash:createHash('sha256').update('dc_iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii').digest('hex')}}}});});
   const taskDir=path.join(directory,'fixture-task');
   await mkdir(taskDir);
   await writeFile(path.join(taskDir,'task.toml'),'[task]\nname = "fixture"\n');
@@ -126,8 +138,13 @@ const require=createRequire(import.meta.url);process.env.AGENT_INSIGHT_STORAGE_C
   const request=new Request('http://localhost/api/experiments',{method:'POST',headers:{authorization:'Bearer '+settings.token,'content-type':'application/json'},body:'{}'});
   await withCoreExperiments(request,async()=>{
    await benchmarkCoreRpc('dataset_import',{dataset_id:'dataset',adapter_key:manifest.adapterKey,source:{datasetVersion:dataset.datasetVersion},public_dataset:{id:'public',name:'Fixture',datasetKind:'benchmark',description:'',fields:[],tags:[],cases:[{id:'dc',input:'public question',expectedOutput:'',trajectory:'',evaluationFocus:'',tags:[],values:{}}]},cases:[{id:'dc',ordinal:0,externalCaseId:'fixture',publicPayload:reference,privatePayload:{},rawCase:{...reference,input:'A public test question'}}],operation_key:'dataset'});
-   const created=await createBenchmarkExperiment({user:'alice',name:'HTTP Benchmark',datasetId:'dataset',agentEvalDatasetId:'public',clientId:'device',caseSelection:{mode:'all'},...(supplemental?{evaluatorIds:['preset-agent-trace-quality']}:{}),frozenCustomEvaluators:{schemaVersion:1,cards:{}},runConfig:{platform:'harbor',agent:'oracle',model:'fixture/model',agentTimeoutSeconds:30}});let experimentId=created.id;
+   const created=await createBenchmarkExperiment({user:'alice',name:'HTTP Benchmark',datasetId:'dataset',agentEvalDatasetId:'public',clientId:'device',caseSelection:{mode:'all'},...(supplemental?{evaluatorIds:['preset-agent-trace-quality']}:{}),frozenCustomEvaluators:{schemaVersion:1,cards:{}},runConfig:{...target,model:'fixture/model',agentTimeoutSeconds:30}});let experimentId=created.id;
    if(caseIndex===0){
+    const source=await requireCoreExperimentContext().rpc('read',{experiment_id:created.id});
+    const snapshot=JSON.parse(source.experiment.configSnapshotJson);
+    assert.deepEqual(snapshot.runConfig.agentOptions,{version:2,runtimeKey:'opencode',definitionDigest:openCodeDefinition.definitionDigest,values:{}});
+    const nonEmptyOptions={...snapshot.runConfig.agentOptions,values:{temperature:0}};
+    assert.deepEqual(readBenchmarkReuseConfig({...snapshot,runConfig:{...snapshot.runConfig,agentOptions:nonEmptyOptions}},source.experiment.cases).runConfig.agentOptions,nonEmptyOptions);
     const headers={authorization:'Bearer '+settings!.token,'content-type':'application/json','idempotency-key':'same-config-fixture'};
     const prepare=new Request(platform!.origin+'/api/experiments/environment-preparations',{method:'POST',headers,
       body:JSON.stringify({sourceExperimentId:created.id,requestId:'same-config-fixture'})});
@@ -146,6 +163,7 @@ const require=createRequire(import.meta.url);process.env.AGENT_INSIGHT_STORAGE_C
     };
     const result=await clone();
     assert.equal(result.status,201,await result.clone().text());
+    assert.equal(selection.agentOptions,undefined);
     const cloned=await result.json();
     assert.notEqual(cloned.id,created.id);
     assert.equal((await (await clone()).json()).id,cloned.id);

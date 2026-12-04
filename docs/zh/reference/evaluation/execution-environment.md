@@ -24,6 +24,8 @@ changefreq: "monthly"
 
 准备请求的 `requestId` 统一使用 `safeUUID()`，兼容通过局域网 HTTP 访问时浏览器未提供 `crypto.randomUUID()` 的情况；网络不确定时复用原请求 ID，明确结束后重试生成新 ID。
 
+OpenCode Benchmark 同配置实验读取冻结快照时，将 `agentOptions.values` 为空对象的历史记录按未指定运行参数处理。环境检查与新实验创建共用这一规则，非空参数沿用常规校验。
+
 向导第 1 步和所有“生成 Trace”的第 2 步每 10 秒、以及窗口重新聚焦时刷新执行目标，包括普通和 Skill 实验。临时能力探测恢复后，页面可自动更新可用目标；环境检查及准备期间仍暂停刷新，继续保留原目标复核。
 
 JiuwenSwarm 个人版的探测和执行兼容 Node.js 20，无需开启实验性 WebSocket 标志；缺少全局 WebSocket 时使用随客户端分发的连接实现。个人版客户端通过 Gateway WebSocket `/ws` 的 `models.list` 获取已配置模型名称；目录读取成功后报告 `jiuwenswarm/main_agent` 的普通 `RUN_EXPERIMENT_CASE` 能力及模型候选。地址默认 `ws://127.0.0.1:19000/ws`，可由客户端环境变量 `AGENT_INSIGHT_JIUWEN_WS_URL` 覆盖。每条 Case 创建独立会话并发送原始输入；选择具体模型时，执行前重新核对目录并通过 `chat.send.model_name` 下发。命令回执携带会话 ID；服务端从 Jiuwen OTLP spool 的会话索引解析唯一 Trace ID，等待对应 Execution 入库后绑定 Case。会话无唯一 Trace、采集器未上传或超时均不会按输入猜测绑定。此能力不包含 Skill 快照、Benchmark 或故障注入。

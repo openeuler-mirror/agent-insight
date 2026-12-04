@@ -36,6 +36,8 @@ JiuwenSwarm readiness uses the same Gateway model catalog probe for both capabil
 
 ## OpenCode and capabilities
 
+When rerunning an OpenCode Benchmark with the same configuration, both preparation and experiment creation treat a frozen empty `agentOptions.values` object as unspecified runtime parameters. Nonempty values follow standard validation.
+
 Model discovery follows the client's OpenCode version. V1 combines JSON model definitions with the CLI catalog and resolves its authentication file under `XDG_DATA_HOME`. V2 reports enabled `providerID/id` entries from `api --standalone model.list` and marks the default returned by `model.default`. The native API resolves JSON configuration and `/connect` credentials.
 
 OpenCode checks share version-aware logic. v1 retains `debug config`, authentication-source, and `models` checks. v2 uses `api --standalone model.list`, or `model.default` when no model was selected, and checks native `providerID/id` and `enabled`. It does not reuse v1 authentication-file parsing or infer availability from v2 config-source arrays. These checks do not perform model inference.
