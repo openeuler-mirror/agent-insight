@@ -20,10 +20,13 @@ The Web and API services use the fixed internal scope `default`. Users sign in a
 
 ```sh
 npm test
+npm exec -- next typegen
 npm run typecheck
 npm run build
 npm start
 ```
+
+Regenerate the route types after moving or removing a route. The TypeScript check uses the generated route validators in `.next/types/` and excludes the development cache under `.next/dev/types/`.
 
 Visit `/trace`, import a supported JSON fixture, and open the returned root Trace. A malformed file or forbidden operation must show the backend error code, `error_id` and `request_id`. No sample records or successful fallback responses are generated in the frontend. Cancelling navigation aborts the associated read request. The Trace list supports an API-provided next cursor.
 
