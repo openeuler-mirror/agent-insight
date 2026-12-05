@@ -727,6 +727,7 @@
     "test/server-one-click-deploy.test.ts",
     "test/service-port-config.test.ts",
     "test/setup-bundle.test.ts",
+    "test/setup-username-install.test.ts",
     "test/standalone-artifacts.test.ts",
     "test/start-build-state.test.ts",
     "test/start-cli.test.ts",
