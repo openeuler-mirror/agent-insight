@@ -45,7 +45,7 @@
 ```text
 请把 Agent Insight 装到本机，并接入我常用的 Agent。命令你自己执行。
 1. 读 https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.zh.md 的「支持平台」表，查 Agent Insight 支持哪些 Agent、接入参数名是什么，对照本机装了哪些（也算上你自己）。
-2. 在空目录（如 ~/agent-insight）里执行 npx agent-insight install ——frameworks <匹配到的参数名，逗号分隔>；末尾「步骤 5」添加技能失败可忽略；报 Invalid framework list 就按 docs/zh/how-to/platform/qa.md 里的可选值改正重试，其它失败也读这一页的排查方法。
+2. 在空目录（如 ~/agent-insight）里执行 npx agent-insight install --frameworks <匹配到的参数名，逗号分隔>；末尾「步骤 5」添加技能失败可忽略；报 Invalid framework list 就按 docs/zh/how-to/platform/qa.md 里的可选值改正重试，其它失败也读这一页的排查方法。
 3. 自检后告诉我怎么打开使用。
 ```
 
