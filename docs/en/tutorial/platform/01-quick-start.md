@@ -93,7 +93,7 @@ Use the name of the Agent actually used by the client so execution data can be s
 
 Open **Settings → Client installation (配置 → 客户端安装)**:
 
-1. Select the Agent framework.
+1. Select one or more Agent frameworks. For a Python application, choose **LangChain / LangGraph** for the Langfuse environment variables or **LlamaIndex Trace Collector** for its installer and registration code. Either option clears the Agent selection. Select it again to return to the Agent installer.
 2. Copy the generated Linux curl command.
 
 ![Client installation page with commands for different operating systems](../../../images/install_guide.png)

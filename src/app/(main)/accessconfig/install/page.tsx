@@ -36,6 +36,8 @@ import { getApiUrl } from '@/lib/client/api';
 import { getSelectedReportingChannels } from '@/lib/ingest/framework-reporting-channels';
 import {
     FRAMEWORK_OPTIONS,
+    isPythonSetup,
+    toggleInstallSelection,
     resolveInstallProfile,
     isDifyOtlpEndpoint,
     withDifyEndpoint,
@@ -53,6 +55,7 @@ import { isMctsRepoPath, mctsInstallCommand } from '@/lib/ingest/setup/mcts-inst
  */
 
 const FRAMEWORK_LABELS = new Map(FRAMEWORK_OPTIONS.map(option => [option.value, option.label]));
+FRAMEWORK_LABELS.set('langchain', 'LangChain / LangGraph');
 
 export default function AccessInstallPage() {
     const { t, locale } = useLocale();
@@ -60,52 +63,43 @@ export default function AccessInstallPage() {
     const isZh = locale === 'zh';
     const [copied, setCopied] = useState<string | null>(null);
 
-    // 用 useState + useEffect 而不是 useMemo + typeof window 检查:
-    // useMemo 同步跑——server 端返回空、client 首次渲染返回实际命令,触发 hydration mismatch。
-    // 改成 mount 后再算,server 与 client 首次都渲染空,effect 之后再填入命令。
-    const [linuxCmd, setLinuxCmd] = useState('');
-    const [windowsCmd, setWindowsCmd] = useState('');
     const [host, setHost] = useState('');
     const [mctsRepoDir, setMctsRepoDir] = useState('');
     const [difyEndpoint, setDifyEndpoint] = useState('');
     // 默认勾选 OpenCode——与脚本内交互选择器的默认项保持一致。
     const [frameworks, setFrameworks] = useState<string[]>(['opencode']);
+    const langchainSelected = frameworks.includes('langchain');
+    const llamaIndexSelected = frameworks.includes('llamaindex');
+    const pythonSelected = langchainSelected || llamaIndexSelected;
     const installProfile = resolveInstallProfile(
         FRAMEWORK_OPTIONS.filter(option => frameworks.includes(option.value)),
     );
     const effectiveFrameworks = installProfile.effectiveFrameworks.map(option => option.value);
     useEffect(() => {
-        const timer = window.setTimeout(() => {
-            const protocol = window.location.protocol;
-            const h = window.location.host;
-            const baseUrl = `${protocol}//${h}`;
-            setHost(baseUrl);
-            if (!authReady || !apiKey) {
-                setLinuxCmd('');
-                setWindowsCmd('');
-                return;
-            }
-            const setupUrl = getApiUrl('/api/ingest/setup');
-            // 逗号在 query 里合法，不编码——命令行里可读性更好。
-            const query = [
-                `key=${encodeURIComponent(apiKey)}`,
-                frameworks.length ? `yes=1` : '',
-                frameworks.length ? `frameworks=${frameworks.join(',')}` : '',
-                frameworks.includes('llamaindex') ? 'llamaindexPromptPython=1' : '',
-            ].filter(Boolean).join('&');
-            const suffix = query ? `?${query}` : '';
-            const url = `${baseUrl}${setupUrl}${suffix}`;
-            const command = frameworks.includes('mcts-xgovernor')
-                ? mctsInstallCommand(url, mctsRepoDir)
-                : `curl -sSf "${url}" | bash`;
-            setLinuxCmd(frameworks.includes('dify') ? withDifyEndpoint(command, difyEndpoint) : command);
-            setWindowsCmd(`Invoke-Expression (Invoke-RestMethod -Uri "${baseUrl}${setupUrl}${suffix}" -Headers @{'x-platform'='windows'})`);
-        }, 0);
+        const timer = window.setTimeout(() => setHost(window.location.origin), 0);
         return () => window.clearTimeout(timer);
-    }, [apiKey, authReady, frameworks, mctsRepoDir, difyEndpoint]);
+    }, []);
+
+    let linuxCmd = '';
+    let windowsCmd = '';
+    if (host && authReady && apiKey && !langchainSelected) {
+        const query = [
+            `key=${encodeURIComponent(apiKey)}`,
+            frameworks.length ? `yes=1` : '',
+            frameworks.length ? `frameworks=${frameworks.join(',')}` : '',
+            frameworks.includes('llamaindex') ? 'llamaindexPromptPython=1' : '',
+        ].filter(Boolean).join('&');
+        const url = `${host}${getApiUrl('/api/ingest/setup')}?${query}`;
+        const command = frameworks.includes('mcts-xgovernor')
+            ? mctsInstallCommand(url, mctsRepoDir)
+            : `curl -sSf "${url}" | bash`;
+        linuxCmd = frameworks.includes('dify') ? withDifyEndpoint(command, difyEndpoint) : command;
+        windowsCmd = `Invoke-Expression (Invoke-RestMethod -Uri "${url}" -Headers @{'x-platform'='windows'})`;
+    }
 
     const toggleFramework = (value: string) => {
-        setFrameworks(prev => prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]);
+        setFrameworks(prev => toggleInstallSelection(prev, value));
+        setCopied(null);
         // 用户主动改接入组件 = 重新生成一份接入配置；页面进入时的首次生成（上面的 effect）不计。
         reportClientUsage('access-install', 'access.config.generate');
     };
@@ -185,8 +179,8 @@ export default function AccessInstallPage() {
                                     <span style={introDot} />
                                     <span>
                                         {isZh
-                                            ? <><b style={descStrong}>LlamaIndex</b> Python 项目:在上方框架列表勾选 Trace Collector,使用同一条一键安装命令。</>
-                                            : <><b style={descStrong}>LlamaIndex</b> Python projects: select Trace Collector above and use the same one-line installer.</>}
+                                            ? <>选择 <b style={descStrong}>LlamaIndex Trace Collector</b> 后，复制安装命令和应用注册代码。</>
+                                            : <>Select <b style={descStrong}>LlamaIndex Trace Collector</b> for the installer and application setup code.</>}
                                     </span>
                                 </li>
                                 <li style={introItem}>
@@ -214,7 +208,7 @@ export default function AccessInstallPage() {
                                 <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)' }}>
                                     {isZh ? 'Agent 接入' : 'Agent integrations'}
                                 </span>
-                                <span style={countPill}>{frameworks.length}</span>
+                                <span style={countPill}>{pythonSelected ? 0 : frameworks.length}</span>
                                 <span style={{ flex: 1 }} />
                                 <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
                                     {isZh
@@ -252,7 +246,7 @@ export default function AccessInstallPage() {
                                 />
                             )}
 
-                            <CommandCard
+                            {!langchainSelected && <CommandCard
                                 icon={<Terminal size={14} strokeWidth={2.2} />}
                                 label={frameworks.includes('dify') ? 'Linux / macOS / WSL' : 'Linux'}
                                 hint={frameworks.includes('dify')
@@ -268,9 +262,9 @@ export default function AccessInstallPage() {
                                 copied={copied === 'linux'}
                                 onCopy={() => handleCopy(linuxCmd, 'linux')}
                                 locale={locale}
-                            />
+                            />}
 
-                            {!frameworks.includes('mcts-xgovernor') && !frameworks.includes('dify') && <CommandCard
+                            {!langchainSelected && !frameworks.includes('mcts-xgovernor') && !frameworks.includes('dify') && <CommandCard
                                 icon={<Terminal size={14} strokeWidth={2.2} />}
                                 label="Windows (PowerShell)"
                                 hint={isZh ? '在 Windows PowerShell 中运行' : 'Run in Windows PowerShell'}
@@ -279,41 +273,14 @@ export default function AccessInstallPage() {
                                 onCopy={() => handleCopy(windowsCmd, 'windows')}
                                 locale={locale}
                             />}
-
-
-
-                            <div style={{ ...sectionHeading, marginTop: 8 }}>
-                                <Cloud size={14} strokeWidth={2.2} style={{ color: 'var(--primary)' }} />
-                                <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)' }}>
-                                    {isZh ? 'LangChain / LangGraph 接入' : 'LangChain / LangGraph'}
-                                </span>
-                                <span style={countPill}>env</span>
-                                <span style={{ flex: 1 }} />
-                                <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
-                                    {isZh ? 'Python 项目,任何系统只改环境变量' : 'Python — env vars only, any OS'}
-                                </span>
-                            </div>
-
-                            <LangfuseEnvCard
+                            {langchainSelected && <LangfuseEnvCard
                                 envText={langfuseEnv}
                                 copied={copied === 'langfuse-env'}
                                 onCopy={() => handleCopy(langfuseEnv, 'langfuse-env')}
                                 locale={locale}
-                            />
+                            />}
 
-                            <div style={{ ...sectionHeading, marginTop: 8 }}>
-                                <Terminal size={14} strokeWidth={2.2} style={{ color: 'var(--primary)' }} />
-                                <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)' }}>
-                                    LlamaIndex Trace Collector
-                                </span>
-                                <span style={countPill}>{isZh ? '应用注册' : 'app setup'}</span>
-                                <span style={{ flex: 1 }} />
-                                <span style={{ fontSize: 11.5, color: 'var(--foreground-muted)' }}>
-                                    {isZh ? '安装已并入上方一键脚本' : 'Installed by the one-line setup above'}
-                                </span>
-                            </div>
-
-                            <CommandCard
+                            {llamaIndexSelected && <CommandCard
                                 icon={<Terminal size={14} strokeWidth={2.2} />}
                                 label={isZh ? '应用代码 · 一行注册' : 'Application code · one-line setup'}
                                 hint={isZh
@@ -323,15 +290,15 @@ export default function AccessInstallPage() {
                                 copied={copied === 'llamaindex-setup'}
                                 onCopy={() => handleCopy(llamaIndexSetupCode, 'llamaindex-setup')}
                                 locale={locale}
-                            />
+                            />}
 
-                            <AutoGenInstallCard
+                            {!pythonSelected && <AutoGenInstallCard
                                 baseUrl={host ? `${host}${getApiUrl('')}` : ''}
                                 apiKey={authReady ? apiKey : null}
                                 locale={locale}
                                 copied={copied}
                                 onCopy={handleCopy}
-                            />
+                            />}
 
                             {/* Footer hint */}
                             <div style={hintBox}>
@@ -356,7 +323,7 @@ export default function AccessInstallPage() {
                                 host={host}
                                 user={user}
                                 keyReady={keyReady}
-                                frameworks={effectiveFrameworks}
+                                frameworks={langchainSelected ? frameworks : effectiveFrameworks}
                                 locale={locale}
                             />
                         </aside>
@@ -419,27 +386,28 @@ function FrameworkPicker({
                         {isZh ? '选择要接入的框架' : 'Frameworks to integrate'}
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--foreground-muted)', marginTop: 1 }}>
-                        {isZh ? '可多选,下方命令会跟着变' : 'Multi-select — the commands below update accordingly'}
+                        {isZh ? 'Agent 框架可多选。选择 LangChain / LangGraph 或 LlamaIndex 可展开专用配置。' : 'Select multiple Agent frameworks, or choose LangChain / LangGraph or LlamaIndex for its setup.'}
                     </div>
                 </div>
             </header>
             <div style={chipRow}>
-                {options.map(o => {
+                {[...options, { value: 'langchain', label: isZh ? 'LangChain / LangGraph 接入' : 'LangChain / LangGraph' }].map(o => {
                     const active = selected.includes(o.value);
                     return (
                         <button
                             key={o.value}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => onToggle(o.value)}
                             style={active ? frameworkChipActive : frameworkChip}
                         >
                             {active && <Check size={12} strokeWidth={2.6} />}
-                            {o.label}
+                            {o.value === 'llamaindex' ? 'LlamaIndex Trace Collector' : o.label}
                         </button>
                     );
                 })}
             </div>
-            <div style={langfuseNote}>
+            {!selected.some(isPythonSetup) && <div style={langfuseNote}>
                 {selected.length === 0
                     ? (isZh
                         ? '未勾选任何框架 —— 命令不带 frameworks 参数,脚本会在终端里让你交互选择(该步骤需要访问 npm 源)。'
@@ -447,7 +415,7 @@ function FrameworkPicker({
                     : (isZh
                         ? '已勾选的框架会写进命令,脚本跳过终端内的交互选择 —— 内网/离线环境无需访问 npm 源。'
                         : 'Selected frameworks are baked into the command, so the script skips the terminal prompt — no npm registry access needed on offline or intranet machines.')}
-            </div>
+            </div>}
         </article>
     );
 }
