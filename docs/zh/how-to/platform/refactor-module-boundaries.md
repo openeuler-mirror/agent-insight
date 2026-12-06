@@ -185,13 +185,15 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 | Qwen Code | 另通过 `POST otlp/v1/logs` 归档原生日志。 |
 | MCTS（xGovernor） | Trace 使用 OTLP。会话绑定和协作事件通过对应项目路径上报。 |
 
+「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」时，脚本使用一次性令牌注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的真实心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
+
 OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
 
 独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
 
 LangChain 或 LangGraph 项目复制其接入卡中的环境变量。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
 
-发布时运行 `node deploy/collectors/build-opencode.mjs <产物目录>`。构建命令会登记 OpenCode 采集器和上报程序，部署时将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。已有采集器可从客户端安装页重新生成命令，更新上报地址和个人 Key。
+自定义发布目录时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，再将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。产物包括一键安装入口所需的启动程序、常驻客户端和采集器。已有采集器可从客户端安装页重新生成命令，更新上报地址和个人 Key。
 
 CodeAgent 在 Linux 和 macOS 上通过 shell 包装器启用原生 OTLP Logs。安装后重开 Bash 或 Zsh，继续用 `codeagent`。Hermes 在 Linux 和 macOS 上安装原有观测插件。若脚本提示需要手动启用，执行 `hermes plugins enable agent_insight_hermes --no-allow-tool-override`，然后重启 Hermes。
 

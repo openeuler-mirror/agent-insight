@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { autoGenPackageCommands, collectorInstallCommand, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
+import { autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
@@ -52,10 +53,25 @@ test('creates a device enrollment token with an HTTPS session without putting it
     assert.equal(input, '/v1/platform/reliability/install-tokens');
     assert.equal(init?.method, 'POST');
     assert.equal(init?.credentials, 'same-origin');
-    assert.deepEqual(JSON.parse(String(init?.body)), { platform: 'macos' });
+    assert.deepEqual(JSON.parse(String(init?.body)), { platform: 'macos', installCollectors: true });
     return Response.json({ installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z', commands: {} }, { status: 201 });
   }, 'https:');
   assert.deepEqual(await api.enrollmentToken('macos'), { installToken: 'sample-enrollment-only', expiresAt: '2026-11-28T10:25:00Z' });
+});
+
+test('enrollment permits local HTTP and rejects other insecure origins before issuing a request', async () => {
+  let calls = 0;
+  const transport = async () => {
+    calls++;
+    return Response.json({ installToken: 'sample-enrollment-only', expiresAt: '2027-01-01T00:00:00Z' }, { status: 201 });
+  };
+  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
+    assert.equal((await createClientInstallApi(transport, 'http:', hostname).enrollmentToken('linux')).installToken, 'sample-enrollment-only');
+  }
+  for (const hostname of ['localhost.platform.example', 'platform.example', '192.168.1.2', undefined]) {
+    await assert.rejects(createClientInstallApi(transport, 'http:', hostname).enrollmentToken('linux'), /WEB_HTTPS_REQUIRED/);
+  }
+  assert.equal(calls, 3);
 });
 
 test('copied OpenTelemetry and Dify settings use the same project scoped receiver', () => {
@@ -122,9 +138,28 @@ test('default OpenCode setup works without entering or exporting a project ID', 
   assert.match(otlpExporterConfig(platform, 'deployed-scope').openCodeEnvironment, /^PROJECT_ID=deployed-scope$/m);
 });
 
-test('the one-line collector command authenticates the download without exposing a project setting or putting the key in the URL', () => {
-  assert.equal(collectorInstallCommand('https://platform.example', 'standard', 'macos', ['opencode'], 'sample-personal-key'),
-    "(set -o pipefail; curl -fsS -H 'Authorization: Bearer sample-personal-key' 'https://platform.example/v1/platform/installers/standard?platform=macos&frameworks=opencode' | bash)");
+test('the default OpenCode command downloads the short launcher and supplies the credential to Bash', () => {
+  assert.equal(integrationInstallCommands('https://platform.example', ['opencode'], 'sample-personal-key').linux,
+    "(set -o pipefail; curl -fsS 'https://platform.example/install' | bash -s -- --key 'sample-personal-key')");
+});
+
+test('resident installation displays only a fresh enrollment command while keeping Windows on personal installation', () => {
+  const origin = 'http://127.0.0.1:4311';
+  const selected = ['opencode', 'claude'];
+  const sessionKey = 'sample-personal-key';
+  const installToken = 'sample-install-token';
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const pending = integrationInstallCommands(origin, selected, sessionKey, { enrollment: null });
+  assert.equal(pending.linux, undefined);
+  assert.equal(pending.showWindows, true);
+  const active = integrationInstallCommands(origin, selected, sessionKey, { enrollment: { installToken, expiresAt } });
+  assert.equal(active.linux, "(set -o pipefail; curl -fsS 'http://127.0.0.1:4311/install' | bash -s -- --token 'sample-install-token' --agents 'opencode,claude')");
+  assert.doesNotMatch(active.linux!, /sample-personal-key/);
+  assert.match(active.windows!, /Authorization = 'Bearer sample-personal-key'/);
+  assert.doesNotMatch(active.windows!, /sample-install-token/);
+  assert.equal(integrationInstallCommands(origin, [], sessionKey, {
+    enrollment: { installToken, expiresAt: new Date(Date.now() - 1).toISOString() },
+  }).linux, undefined);
 });
 
 test('downloads the same personal installer from advanced options while keeping device enrollment session based', async () => {
@@ -157,17 +192,17 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   const origin = 'https://platform.example';
   const key = 'sample-key';
   const initial = integrationInstallCommands(origin, ['opencode'], key);
-  assert.match(initial.linux!, /\/standard\?platform=linux&frameworks=opencode/);
+  assert.match(initial.linux!, /\/install' \| bash -s -- --key 'sample-key'/);
   assert.match(initial.windows!, /\/standard\?platform=windows&frameworks=opencode/);
   assert.match(initial.windows!, /Authorization = 'Bearer sample-key'/);
   const auto = integrationInstallCommands(origin, [], key);
-  assert.match(auto.linux!, /\/auto\?platform=linux'/);
+  assert.match(auto.linux!, /\/install' \| bash -s -- --key 'sample-key' --select\)/);
   assert.match(auto.windows!, /\/auto\?platform=windows'/);
   const dify = integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: "https://dify.example/a'b/v1/traces" });
   assert.equal(dify.showWindows, false);
-  assert.ok(dify.linux?.endsWith("| AGENT_INSIGHT_DIFY_ENDPOINT='https://dify.example/a'\\''b/v1/traces' bash)"));
+  assert.ok(dify.linux?.endsWith("--agents 'dify' --dify-endpoint 'https://dify.example/a'\\''b/v1/traces')"));
   const mcts = integrationInstallCommands(origin, ['mcts-xgovernor'], key, { mctsRepository: "/opt/team's MCTS" });
-  assert.ok(mcts.linux?.endsWith("| AGENT_INSIGHT_MCTS_REPO_DIR='/opt/team'\\''s MCTS' bash)"));
+  assert.ok(mcts.linux?.endsWith("--agents 'mcts-xgovernor' --mcts-repo '/opt/team'\\''s MCTS')"));
   assert.equal(integrationInstallCommands(origin, ['mcts-xgovernor'], key).invalid, 'mcts');
   assert.equal(integrationInstallCommands(origin, ['dify'], key, { difyEndpoint: 'https://name:password@example.test/run' }).invalid, 'dify');
   const unsupported = integrationInstallCommands(origin, ['llamaindex'], key, { frameworks: { linux: ['llamaindex'], windows: [] } });
@@ -178,16 +213,26 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   const frameworks = { linux: ['opencode', 'xiaoo'], macos: ['opencode'], windows: ['opencode'] };
   const portable = integrationInstallCommands(origin, ['opencode'], key, { frameworks });
   assert.equal(portable.macosAvailable, true);
-  assert.match(portable.linux!, /uname -s/);
-  assert.match(portable.linux!, /Darwin.*macos/);
+  assert.equal(portable.linux, initial.linux);
   const linuxOnly = integrationInstallCommands(origin, ['xiaoo'], key, { frameworks });
   assert.equal(linuxOnly.macosAvailable, false);
-  assert.match(linuxOnly.linux!, /\/standard\?platform=linux&frameworks=xiaoo/);
-  assert.doesNotMatch(linuxOnly.linux!, /uname -s/);
+  assert.match(linuxOnly.linux!, /\/install' \| bash -s -- --key 'sample-key' --agents 'xiaoo'/);
   const macOnly = integrationInstallCommands(origin, ['opencode'], key, { frameworks: { ...frameworks, linux: [] } });
   assert.equal(macOnly.linuxAvailable, false);
   assert.equal(macOnly.macosAvailable, true);
-  assert.match(macOnly.linux!, /\/standard\?platform=macos&frameworks=opencode/);
+  assert.equal(macOnly.linux, initial.linux);
+});
+
+test('the short command passes Dify and MCTS values as literal shell arguments', { skip: process.platform === 'win32' }, () => {
+  const difyEndpoint = "https://dify.example/a'$(printf injected)/v1/traces";
+  const mctsRepository = "/opt/team's MCTS; $(printf injected)";
+  const command = integrationInstallCommands('https://platform.example', ['dify', 'mcts-xgovernor'], 'key-with-\'quote',
+    { difyEndpoint, mctsRepository }).linux;
+  assert(command);
+  const stdout = execFileSync('bash', ['-c', 'curl() { printf "%s\u005cn" \'printf "%s\\n" "$@"\'; }\n' + command], { encoding: 'utf8' });
+  assert.deepEqual(stdout.trimEnd().split('\n'), [
+    '--key', "key-with-'quote", '--agents', 'dify,mcts-xgovernor', '--dify-endpoint', difyEndpoint, '--mcts-repo', mctsRepository,
+  ]);
 });
 
 test('copies scoped Langfuse variables with the verified username and key, and protects the AutoGen asset download', () => {

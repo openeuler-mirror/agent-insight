@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { DeviceLifecycleService, DevicePlatformReport } from '../device-lifecycle-service';
+import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../device-lifecycle-service';
 import type { PlatformClient } from '../device-management-service';
 import { deviceManagementError } from '../device-management-input';
 
@@ -48,19 +48,31 @@ export function createDeviceLifecycleMock(now = Date.now): DeviceLifecycleServic
   }
 
   return {
-    async issueInstallToken(context, _platform) {
+    async issueInstallToken(context, _platform, options) {
       const time = now();
       for (const [id, previous] of installs) if (previous.expires <= time) installs.delete(id);
-      const installToken = 'device-install-mock.' + randomBytes(32).toString('base64url');
+      const installToken = (options?.installCollectors ? deviceCollectorInstallPrefix : 'device-install-mock.') + randomBytes(32).toString('base64url');
       const expires = time + 10 * 60_000;
       installs.set(fingerprint(installToken), { projectId: context.projectId, principalId: context.principalId, expires });
       return { installToken, expiresAt: new Date(expires).toISOString() };
     },
-    async registerDevice(projectId, token, input, platforms) {
+    async resolveInstallTokenOwner(projectId, token) {
+      const installation = installs.get(fingerprint(token));
+      if (installation && installation.projectId === projectId && installation.expires > now()) return installation.principalId;
+    },
+    async registerDevice(projectId, token, input, platforms, existing) {
       const key = fingerprint(token);
       const installation = installs.get(key);
       if (!installation || installation.expires <= now() || installation.projectId !== projectId) {
         throw deviceManagementError('DEVICE_INSTALL_TOKEN_INVALID', 'unauthenticated', 'The device install token is invalid or expired.');
+      }
+      if (existing) {
+        const device = authenticate(projectId, existing.credential);
+        if (device.client.id !== existing.clientId || device.user !== installation.principalId) {
+          throw deviceManagementError('DEVICE_REINSTALL_FORBIDDEN', 'forbidden', 'The install token and existing device must belong to the same account.');
+        }
+        installs.delete(key);
+        return { clientId: existing.clientId, user: device.user, deviceCredential: existing.credential, unboundPrevious: false, reused: true, control: null };
       }
       const clientId = 'registered-mock-' + randomUUID();
       const deviceCredential = 'device-mock.' + randomBytes(32).toString('base64url');

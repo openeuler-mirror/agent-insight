@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+  deviceEvaluationKind, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import type { DeviceCommandHandler } from '../bootstrap/device-command-worker';
+import { validateEvaluationCommand } from '../communication/evaluation-channel';
 
 const maximumJsonOutputBytes = 512 * 1024;
 
@@ -62,5 +64,30 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
         error_id: randomUUID(), request_id: requestId, retryable: definition?.retryable ?? false,
       } };
     }
+  };
+}
+
+export function failedEvaluationCommand(command: Pick<DeviceEvaluationCommand, 'messageId' | 'attempt'>, code: string, message: string): DeviceEvaluationResult {
+  return { messageId: command.messageId, attempt: command.attempt, outcome: 'failed', error: {
+    code, message, error_id: randomUUID(), request_id: randomUUID(), retryable: false,
+  } };
+}
+
+export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }): DeviceCommandHandler {
+  const execute = createEvaluationHandler(runtime, identity);
+  return {
+    capability: { type: deviceEvaluationKind, version: '1' },
+    async execute(command, signal) {
+      let validated: DeviceEvaluationCommand;
+      try { validated = validateEvaluationCommand(command); } catch {
+        return failedEvaluationCommand(command, 'DEVICE_COMMAND_INVALID', '设备收到无效的评测任务。');
+      }
+      return execute(validated, signal);
+    },
+    interrupted: command => failedEvaluationCommand(command, 'DEVICE_EVALUATION_INTERRUPTED', '设备执行中断，无法确认工具调用的结果。'),
+    cancelled: command => failedEvaluationCommand(command, 'DEVICE_EVALUATION_CANCELLED', '平台已取消该设备评测任务。'),
+    rebind: (command, result) => ({ ...(result as DeviceEvaluationResult), attempt: command.attempt }),
+    rejected: (command, result, error) => (result as DeviceEvaluationResult).outcome === 'processed'
+      ? failedEvaluationCommand(command, error.code, '平台拒绝了设备提交的 Trace。') : undefined,
   };
 }

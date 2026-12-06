@@ -38,7 +38,12 @@ async function fixture(t: TestContext, onReady: (socket: WebSocket, connection: 
     const connection = upgrades.length;
     websocket.handleUpgrade(request, socket, head, client => {
       client.on('message', data => {
-        assert.deepEqual(JSON.parse(data.toString()), { type: 'READY' });
+        const frame = JSON.parse(data.toString());
+        if (frame.type === 'ACK') {
+          client.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId, state: 'processed' }));
+          return;
+        }
+        assert.deepEqual(frame, { type: 'READY', capabilities: [{ type: 'evaluation.execute', version: '1' }] });
         ready++;
         onReady(client, connection);
       });
@@ -70,7 +75,7 @@ test('receives complete tasks over one authenticated WebSocket without a REST fe
   assert.equal(remote.countReady(), 2);
   assert.deepEqual(remote.requests, []);
   assert.equal(await channel.ack(first), 'processed');
-  assert.deepEqual(remote.requests, [`PUT ${path}/message-1/ack`]);
+  assert.deepEqual(remote.requests, []);
 });
 
 test('re-opens a disconnected WebSocket and receives the renewed task', async t => {

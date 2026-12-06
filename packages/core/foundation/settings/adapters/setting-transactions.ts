@@ -27,6 +27,7 @@ const save = statement<'write', SettingKey & { payload: string }, never>('write'
 
 export function createSettingDocument<Value>(
   runner: TransactionRunner<CallContext>, key: string, scope: 'principal' | 'project', defaults: () => Value,
+  afterWrite?: (session: WriteSession, value: Value) => Promise<void>,
 ): SettingDocument<Value> & {
   verifyInTransaction(session: WriteSession, context: CallContext, check: (value: Value) => void): Promise<void>;
 } {
@@ -36,6 +37,7 @@ export function createSettingDocument<Value>(
     const input = scoped(context);
     const result = apply(await lockValue(session, input));
     await session.execute(save, { ...input, payload: JSON.stringify(result) });
+    await afterWrite?.(session, result);
     return result;
   });
 

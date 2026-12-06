@@ -230,8 +230,9 @@ import { createEvaluationController } from '../controllers/evaluation';
 import { createExperimentFeedbackController } from '../controllers/experiment-feedback';
 import { createExperimentController } from '../controllers/experiments';
 import { createExperimentCatalog } from '../../../../packages/core/evaluation/application/experiment-catalog';
-import { createDeviceExecutionAuthorizer, createDeviceExecutionController } from '../controllers/device-execution';
-import { createDeviceExecutionSocket } from '../controllers/device-execution-socket';
+import { createDeviceExecutionAuthorizer, createDeviceExecutionController, parseDeviceEvaluationResult } from '../controllers/device-execution';
+import { createDeviceExecutionSocket, type DeviceSocketHandler } from '../controllers/device-execution-socket';
+import { createDeviceControl } from '../controllers/device-control';
 import { createWorkTrigger } from '../http/work-trigger';
 import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
@@ -496,6 +497,7 @@ const installDownloadController = createClientInstallDownloadController(
   captureKeys && accountOrigin ? { keys: captureKeys, origin: accountOrigin.origin,
     installers: createPersonalInstallers(installDistribution, accountOrigin.origin),
   } : undefined,
+  accountOrigin?.origin,
 );
 const taskModelMock = process.env.PLATFORM_TASK_MODEL_MOCK === '1';
 const deviceControlToken = deviceLifecycleMock ? process.env.PLATFORM_DEVICE_CONTROL_MOCK_TOKEN : process.env.PLATFORM_DEVICE_CONTROL_TOKEN;
@@ -505,7 +507,7 @@ if (deviceControlToken && (deviceControlToken.length < 24 || deviceControlToken 
 const deviceManagement = process.env.PLATFORM_DEVICE_MANAGEMENT_MOCK === '1'
   ? createDeviceManagementMock(Date.now, deviceLifecycle.listRegistered) : createStoredDeviceConfiguration(runner, deviceLifecycle.listRegistered);
 const deviceLifecycleController = createDeviceLifecycleController(
-  deviceLifecycle, authorize, projectId, maxEvaluationBodyBytes, deviceControlToken, deviceManagement,
+  deviceLifecycle, authorize, projectId, maxEvaluationBodyBytes, deviceControlToken, deviceManagement, captureKeys,
 );
 const deviceManagementController = createDeviceManagementController(deviceManagement, authorize, projectId, maxEvaluationBodyBytes);
 const qualityInsight = process.env.EVALUATION_QUALITY_INSIGHT_MOCK === '1'
@@ -1215,10 +1217,30 @@ const server = createServer((req, res) => {
   });
 });
 const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
+const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
+const deviceHandlers: DeviceSocketHandler[] = [{
+  ...ordinaryDeviceCapability,
+  readyClients: (context, candidates) => registeredCommandRecords.readyClients(
+    context, candidates.map(({ clientId }) => clientId), ordinaryDeviceCapability),
+  claim: registeredDevice.gateway.claim,
+  async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
+    const receipt = await registeredDevice.gateway.acknowledge(context, clientId, messageId, { messageId, attempt, receivedDigest });
+    return receipt.state === 'processed' || receipt.state === 'failed' ? receipt.state : 'received';
+  },
+  async complete(context, clientId, frame) {
+    const result = parseDeviceEvaluationResult(frame.result);
+    if (result.messageId !== frame.messageId || result.attempt !== frame.attempt) {
+      throw commandError('INVALID_DEVICE_MESSAGE', 'invalid-input', '设备回执与命令编号或投递次数不一致。');
+    }
+    const receipt = await registeredDevice.gateway.complete(context, clientId, result);
+    return receipt.state === 'failed' ? 'failed' : 'processed';
+  },
+}];
+const deviceControl = createDeviceControl({ lifecycle: deviceLifecycle, config: deviceManagement, recordEvents: rasRecords.recordEvents });
 const deviceSocket = createDeviceExecutionSocket(server, {
   scanIntervalMs: workFallbackMs,
-  projectId, authorize: authorizeDeviceExecution, claim: registeredDevice.gateway.claim,
-  readyClients: (context, clientIds) => registeredCommandRecords.readyClients(context, clientIds, { type: deviceEvaluationKind, version: '1' }),
+  projectId, authorize: authorizeDeviceExecution, defaultCapability: ordinaryDeviceCapability, handlers: deviceHandlers,
+  ...deviceControl,
   onError: (error, requestId) => { reporter.capture(error, { requestId, module: 'device-commands', instanceId }); },
 });
 const port = positiveInt('OBS_PORT', 4310, 1, 65535);

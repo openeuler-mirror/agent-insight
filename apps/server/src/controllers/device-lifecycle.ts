@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DeviceLifecycleService, DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
+import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import type { DeviceManagementService } from '../../../../packages/core/foundation/device-management/device-management-service';
+import type { AccountCaptureKeys } from '../../../../packages/core/project-auth/interfaces/account-session-service';
 import { deviceManagementError, rasPlatform } from '../../../../packages/core/foundation/device-management/device-management-input';
 import { parseDeviceQuery } from '../http/device-query';
 import { json, readJsonBody, type ProjectRequest } from '../http/project-request';
@@ -25,7 +26,7 @@ const bearer = (authorization: unknown) =>
   (typeof authorization === 'string' && /^Bearer ([^\s]+)$/i.exec(authorization)?.[1]) || '';
 const digest = (credential: string) => createHash('sha256').update(credential).digest();
 
-function parsePlatforms(value: unknown): DevicePlatformReport {
+export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
   if (!Array.isArray(value) || value.length > 100) invalid();
   return value.flatMap(item => {
     const { id, version, models } = object(item);
@@ -38,14 +39,22 @@ function parsePlatforms(value: unknown): DevicePlatformReport {
 
 export function createDeviceLifecycleController(
   service: DeviceLifecycleService, authorize: ProjectRequest, defaultProject: string, maxBytes: number, controlToken?: string, config?: DeviceManagementService,
+  captureKeys?: Pick<AccountCaptureKeys, 'issue'>,
 ) {
   const controlDigest = controlToken ? digest(controlToken) : undefined;
+  async function installerCaptureKey(owner: string) {
+    const key = await captureKeys?.issue(owner);
+    if (!key) throw deviceManagementError('DEVICE_INSTALL_CAPTURE_FORBIDDEN', 'forbidden', 'Sign in to an account that can install collectors.');
+    return key;
+  }
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     if (req.method === 'POST' && url.pathname === '/v1/platform/reliability/install-tokens') {
       const context = await authorize(req, defaultProject, requestId);
-      const { platform } = object(await readJsonBody(req, maxBytes, 'DEVICE_LIFECYCLE'));
+      const { platform, installCollectors } = object(await readJsonBody(req, maxBytes, 'DEVICE_LIFECYCLE'));
       if (platform !== 'linux' && platform !== 'macos') invalid();
-      json(res, 201, await service.issueInstallToken(context, platform));
+      if (installCollectors !== undefined && typeof installCollectors !== 'boolean') invalid();
+      if (installCollectors) await installerCaptureKey(context.principalId);
+      json(res, 201, await service.issueInstallToken(context, platform, { installCollectors }));
       return true;
     }
     if (!config && req.method === 'GET' && url.pathname === '/v1/platform/reliability/clients') {
@@ -84,10 +93,24 @@ export function createDeviceLifecycleController(
     const input = object(await readJsonBody(req, maxBytes, 'DEVICE_LIFECYCLE'));
     if (operation === 'register') {
       const client = object(input.client);
-      const platforms = input.capabilities === undefined ? [] : parsePlatforms(object(input.capabilities).platforms);
-      json(res, 201, await service.registerDevice(projectId, text(input.installToken), {
+      const platforms = input.capabilities === undefined ? [] : parseDevicePlatforms(object(input.capabilities).platforms);
+      const token = text(input.installToken);
+      const existingClientId = maybe(input.existingClientId);
+      const existing = existingClientId === undefined ? undefined : { clientId: existingClientId, credential };
+      let captureKey: string | undefined;
+      if (input.installCollectors !== undefined && typeof input.installCollectors !== 'boolean') invalid();
+      if (input.installCollectors) {
+        if (!token.startsWith(deviceCollectorInstallPrefix)) {
+          throw deviceManagementError('DEVICE_INSTALL_CAPTURE_FORBIDDEN', 'forbidden', 'Use an install token that authorizes device and collector installation.');
+        }
+        const owner = await service.resolveInstallTokenOwner(projectId, token);
+        if (!owner) throw deviceManagementError('DEVICE_INSTALL_TOKEN_INVALID', 'unauthenticated', 'The device install token is invalid or expired.');
+        captureKey = await installerCaptureKey(owner);
+      }
+      const registered = await service.registerDevice(projectId, token, {
         name: maybe(client.name), hostname: maybe(client.hostname), agentVersion: maybe(client.agentVersion),
-      }, platforms));
+      }, platforms, existing);
+      json(res, 201, { ...registered, ...(captureKey && { captureKey }) });
     } else if (operation === 'heartbeat') {
       const pulse = await service.reportHeartbeat(projectId, credential, { agentVersion: maybe(input.agentVersion) });
       if (config?.pendingConfigs) {
@@ -96,7 +119,7 @@ export function createDeviceLifecycleController(
         json(res, 200, { ...pulse, pendingConfigs });
       } else json(res, 200, pulse);
     } else if (operation === 'capabilities') {
-      json(res, 200, await service.reportCapabilities(projectId, credential, text(input.revision), parsePlatforms(input.platforms)));
+      json(res, 200, await service.reportCapabilities(projectId, credential, text(input.revision), parseDevicePlatforms(input.platforms)));
     } else if (operation === 'config-loads' && config) {
       const device = await service.resolveDevice(projectId, credential);
       const status = input.status;

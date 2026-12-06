@@ -22,7 +22,7 @@ function required(input: unknown): string {
 function optional(input: unknown) {
   return input === undefined ? undefined : required(input);
 }
-function parseEvent(input: unknown): RasEventInput {
+export function parseRasEvent(input: unknown): RasEventInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalidEvent();
   const event = input as Record<string, unknown>;
   const timestamp = typeof event.ts === 'number' && Number.isSafeInteger(event.ts) && event.ts >= 0 ? new Date(event.ts) :
@@ -126,7 +126,7 @@ export function createObservationIngestController(
     if (req.method === 'POST') {
       const input = await body(req);
       if ('events' in input && (Object.keys(input).length !== 1 || !Array.isArray(input.events) || !input.events.length)) throw invalidEvent();
-      const events = (Array.isArray(input.events) ? input.events : [input]).map(parseEvent);
+      const events = (Array.isArray(input.events) ? input.events : [input]).map(parseRasEvent);
       json(res, 200, { status: 'ok', ...await ras.recordEvents(context, events) });
       return true;
     }

@@ -81,8 +81,10 @@ export interface DeviceManagementService {
   resetConfig(context: CallContext, clientId: string, platform: RasPlatform, expectedRevision: number): Promise<RasDelivery & { revision: number }>;
   readSnapshot(context: CallContext, clientId: string, configRef: string): Promise<RasDeviceSnapshot>;
   pendingConfigs?(context: CallContext, clientId: string): Promise<Pick<RasDeviceSnapshot, 'platform' | 'configRef' | 'configVersion' | 'checksum'>[]>;
+  pendingSnapshots?(context: CallContext, clientId: string): Promise<RasDeviceSnapshot[]>;
+  pendingClients?(context: CallContext, candidates: readonly { clientId: string; ownerId: string }[]): Promise<readonly string[]>;
   recordConfigLoad(context: CallContext, clientId: string, platform: RasPlatform, input: {
-    status: 'written' | 'loaded' | 'failed' | 'version_mismatch'; configVersion: string; checksum?: string;
+    status: 'written' | 'loaded' | 'failed' | 'version_mismatch'; configVersion: string; checksum?: string; configRef?: string;
   }): Promise<{ ok: true; deliveryStatus: RasDelivery['status'] }>;
   syncConfig(context: CallContext, clientId: string, platform: RasPlatform, configRef?: string): Promise<RasDelivery>;
 }

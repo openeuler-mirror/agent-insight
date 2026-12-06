@@ -23,7 +23,13 @@ export interface InstallationAccess {
 
 const autoGenWheel = /^agent_insight_autogen-([A-Za-z0-9][A-Za-z0-9_.]*?)-py3-none-any\.whl$/;
 const shellQuote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+const powershellQuote = (text: string) => "'" + text.replaceAll("'", "''") + "'";
 const containsControl = (value: string) => /[\u0000-\u001f\u007f]/u.test(value);
+
+export interface EnrollmentToken {
+  installToken: string;
+  expiresAt: string;
+}
 
 function installerPath(variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[]) {
   const parameters = new URLSearchParams({ platform });
@@ -31,30 +37,21 @@ function installerPath(variant: InstallerVariant, platform: InstallerPlatform, f
   return `/v1/platform/installers/${variant}?${parameters}`;
 }
 
-export function collectorInstallCommand(origin: string, variant: InstallerVariant, platform: InstallerPlatform, frameworks: readonly string[], apiKey: string,
-  environment: readonly string[] = [], detectUnixPlatform = false) {
-  const url = new URL(installerPath(variant, platform, frameworks), origin).href;
-  if (platform === 'windows') {
-    return `$script = (Invoke-WebRequest -UseBasicParsing -Uri '${url}' -Headers @{ Authorization = 'Bearer ${apiKey}' } -MaximumRedirection 0 -ErrorAction Stop).Content; if ($script -is [byte[]]) { $script = [Text.Encoding]::UTF8.GetString($script) }; & ([ScriptBlock]::Create($script))`;
-  }
-  const commandUrl = detectUnixPlatform
-    ? shellQuote(url).replace('?platform=linux', `?platform='"$install_platform"'`)
-    : shellQuote(url);
-  const platformSetup = detectUnixPlatform
-    ? 'case "$(uname -s)" in Darwin) install_platform=macos ;; Linux) install_platform=linux ;; *) echo "Unsupported platform" >&2; exit 1 ;; esac; '
-    : '';
-  return `(set -o pipefail; ${platformSetup}curl -fsS -H ${shellQuote('Authorization: Bearer ' + apiKey)} ${commandUrl} | ${[...environment, 'bash'].join(' ')})`;
+function windowsInstallCommand(origin: string, variant: InstallerVariant, frameworks: readonly string[], apiKey: string) {
+  const url = new URL(installerPath(variant, 'windows', frameworks), origin).href;
+  return `$script = (Invoke-WebRequest -UseBasicParsing -Uri ${powershellQuote(url)} -Headers @{ Authorization = ${powershellQuote('Bearer ' + apiKey)} } -MaximumRedirection 0 -ErrorAction Stop).Content; if ($script -is [byte[]]) { $script = [Text.Encoding]::UTF8.GetString($script) }; & ([ScriptBlock]::Create($script))`;
 }
 
 export function integrationInstallCommands(origin: string, selected: readonly string[], apiKey?: string, options: {
   difyEndpoint?: string;
   mctsRepository?: string;
   frameworks?: InstallationAccess['frameworks'];
+  enrollment?: EnrollmentToken | null;
 } = {}): { linux?: string; windows?: string; showWindows: boolean; linuxAvailable: boolean; macosAvailable: boolean; windowsAvailable: boolean; invalid?: 'dify' | 'mcts' } {
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
   const showWindows = !dify && !mcts;
-  const { frameworks, difyEndpoint = '', mctsRepository = '' } = options;
+  const { frameworks, difyEndpoint = '', mctsRepository = '', enrollment } = options;
   const availableOn = (available: string[]) => available.length > 0 && selected.every(value => available.includes(value));
   const linuxAvailable = !frameworks || availableOn(frameworks.linux);
   const macosAvailable = availableOn(frameworks?.macos ?? []);
@@ -69,18 +66,21 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   }
   const repository = mctsRepository.trim();
   if (mcts && (!repository.startsWith('/') || containsControl(mctsRepository))) return { ...base, invalid: 'mcts' };
-  if (!origin || !apiKey) return base;
+  if (!origin) return base;
 
   const variant = selected.length ? 'standard' : 'auto';
-  const env = [
-    ...(mcts ? [`AGENT_INSIGHT_MCTS_REPO_DIR=${shellQuote(repository)}`] : []),
-    ...(dify && endpoint ? [`AGENT_INSIGHT_DIFY_ENDPOINT=${shellQuote(endpoint)}`] : []),
+  const args = [
+    ...(variant === 'auto' ? ['--select'] : selected.length === 1 && selected[0] === 'opencode' ? [] : ['--agents', shellQuote(selected.join(','))]),
+    ...(dify && endpoint ? ['--dify-endpoint', shellQuote(endpoint)] : []),
+    ...(mcts ? ['--mcts-repo', shellQuote(repository)] : []),
   ];
+  const credential = enrollment === undefined ? apiKey && '--key ' + shellQuote(apiKey)
+    : enrollment?.installToken && !enrollmentTokenExpired(enrollment.expiresAt) && '--token ' + shellQuote(enrollment.installToken);
   return {
-    ...base, linux: linuxAvailable || macosAvailable
-      ? collectorInstallCommand(origin, variant, linuxAvailable ? 'linux' : 'macos', selected, apiKey, env, linuxAvailable && macosAvailable)
-      : undefined,
-    windows: windowsAvailable ? collectorInstallCommand(origin, variant, 'windows', selected, apiKey) : undefined,
+    ...base,
+    linux: (linuxAvailable || macosAvailable) && credential
+      ? `(set -o pipefail; curl -fsS ${shellQuote(new URL('/install', origin).href)} | bash -s -- ${[credential, ...args].join(' ')})` : undefined,
+    windows: windowsAvailable && apiKey ? windowsInstallCommand(origin, variant, selected, apiKey) : undefined,
   };
 }
 
@@ -253,7 +253,7 @@ export function enrollmentTokenExpired(expiresAt: string, now = Date.now()): boo
   return !Number.isFinite(deadline) || deadline <= now;
 }
 
-export function createClientInstallApi(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol) {
+export function createClientInstallApi(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname) {
   async function blob(path: string, accepted: Set<string>, signal?: AbortSignal, apiKey?: string): Promise<Blob> {
     const response = await requestResponse(transport, path, signal, apiKey ? { headers: { Authorization: 'Bearer ' + apiKey } } : undefined);
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -310,10 +310,12 @@ export function createClientInstallApi(transport: typeof fetch = fetch, protocol
       const parameters = file ? '?' + new URLSearchParams({ file }) : '';
       return blob(`/v1/platform/install-assets/${key}${parameters}`, assetMime, signal);
     },
-    async enrollmentToken(platform: 'linux' | 'macos', signal?: AbortSignal) {
-      if (protocol !== 'https:') throw createUiError("web.errors.clientInstall.httpsRequired", "WEB_HTTPS_REQUIRED");
+    async enrollmentToken(platform: 'linux' | 'macos', signal?: AbortSignal): Promise<EnrollmentToken> {
+      if (protocol !== 'https:' && !(protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'))) {
+        throw createUiError("web.errors.clientInstall.httpsRequired", "WEB_HTTPS_REQUIRED");
+      }
       const response = await requestResponse(transport, '/v1/platform/reliability/install-tokens', signal, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform, installCollectors: true }),
       });
       const data = await response.json().catch(() => undefined);
       if (response.status !== 201 || typeof data?.installToken !== 'string' || !data.installToken ||

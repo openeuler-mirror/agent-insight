@@ -10,7 +10,7 @@ import { copyTraceText } from '@/lib/trace-copy';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks,
-  type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
+  type EnrollmentToken, type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
 } from '@/lib/api/client-install';
 
 const api = createClientInstallApi();
@@ -61,7 +61,10 @@ function eligiblePlatforms(variant: InstallerVariant, frameworks: readonly strin
     : options;
 }
 
-function Enrollment({ platform }: { platform: 'linux' | 'macos' }) {
+function Enrollment({ platform, makeCommand }: {
+  platform: 'linux' | 'macos';
+  makeCommand?: (enrollment: EnrollmentToken) => string | undefined;
+}) {
   const { localeTag, t } = useI18n();
   const [result, setResult] = useState<{ installToken?: string; expiresAt: string }>();
   const [visible, setVisible] = useState(false);
@@ -97,22 +100,30 @@ function Enrollment({ platform }: { platform: 'linux' | 'macos' }) {
     }
   }
 
+  const token = result?.installToken && !enrollmentTokenExpired(result.expiresAt) ? result.installToken : undefined;
+  const command = token && result && makeCommand?.({ installToken: token, expiresAt: result.expiresAt });
+
   return (
     <section className="space-y-3 rounded-md border border-border p-3">
-      <h3 className="font-medium">{t('platform.clientInstall.deviceEnrollmentToken')}</h3>
-      <p className="text-foreground-muted">{t('platform.clientInstall.useTheTokenOnceBeforeItExpiresTo')}</p>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void create()}>{busy ? t('platform.clientInstall.generating') : t('platform.clientInstall.generateEnrollmentToken')}</Button>
+      <h3 className="font-medium">{t(makeCommand ? 'platform.clientInstall.residentInstallCommand' : 'platform.clientInstall.deviceEnrollmentToken')}</h3>
+      <p className="text-foreground-muted">{t(makeCommand ? 'platform.clientInstall.residentCommandHint' : 'platform.clientInstall.useTheTokenOnceBeforeItExpiresTo')}</p>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void create()}>
+        {t(busy ? 'platform.clientInstall.generating' : makeCommand ? 'platform.clientInstall.generatePersonalCommand' : 'platform.clientInstall.generateEnrollmentToken')}
+      </Button>
       {error !== undefined && <p role="alert" className="break-words text-error">{errorMessage(error)}</p>}
       {result && (
         <div className="space-y-2">
           <p className="text-foreground-muted">{t('platform.clientInstall.expiresAt') + ' '}<time dateTime={result.expiresAt}>{new Date(result.expiresAt).toLocaleString(localeTag)}</time></p>
-          {result.installToken && !enrollmentTokenExpired(result.expiresAt) ? <>
-            <Button type="button" size="sm" variant="outline" onClick={() => setVisible(value => !value)}>
-              {visible ? t('platform.clientInstall.hideToken') : t('platform.clientInstall.showToken')}
-            </Button>
-            {visible && <CopyText key={result.expiresAt} value={result.installToken} expiresAt={result.expiresAt}
-              label={t('platform.clientInstall.copyEnrollmentToken')} />}
-          </> : <p role="status" className="text-sm text-foreground-muted">{t('platform.clientInstall.enrollmentTokenExpired')}</p>}
+          {!token ? <p role="status" className="text-sm text-foreground-muted">{t('platform.clientInstall.enrollmentTokenExpired')}</p>
+            : makeCommand ? command && <CopyText key={command} value={command} expiresAt={result.expiresAt}
+              label={t('platform.clientInstall.copyInstallCommand')} />
+              : <>
+                <Button type="button" size="sm" variant="outline" onClick={() => setVisible(value => !value)}>
+                  {visible ? t('platform.clientInstall.hideToken') : t('platform.clientInstall.showToken')}
+                </Button>
+                {visible && <CopyText key={result.expiresAt} value={token} expiresAt={result.expiresAt}
+                  label={t('platform.clientInstall.copyEnrollmentToken')} />}
+              </>}
         </div>
       )}
     </section>
@@ -126,6 +137,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const [origin, setOrigin] = useState('');
   const [selected, setSelected] = useState(['opencode']);
+  const [resident, setResident] = useState(false);
   const [difyEndpoint, setDifyEndpoint] = useState('');
   const [mctsRepository, setMctsRepository] = useState('');
   const [identity, setIdentity] = useState<{ access: InstallationAccess; username?: string } | { error: unknown }>();
@@ -151,7 +163,9 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const username = identity && 'username' in identity ? identity.username : undefined;
   const error = identity && 'error' in identity ? identity.error : undefined;
   const apiKey = access?.apiKey;
-  const commands = integrationInstallCommands(origin, selected, apiKey, { difyEndpoint, mctsRepository, frameworks: access?.frameworks });
+  const installOptions = { difyEndpoint, mctsRepository, frameworks: access?.frameworks };
+  const commands = integrationInstallCommands(origin, selected, apiKey, { ...installOptions, enrollment: resident ? null : undefined });
+  const residentAvailable = resident && origin && !commands.invalid && (commands.linuxAvailable || commands.macosAvailable);
   const isDify = selected.includes('dify');
   const isMcts = selected.includes('mcts-xgovernor');
   const langfuse = origin ? langfuseTraceConfig(origin, projectId, username && apiKey ? { username, apiKey } : undefined) : undefined;
@@ -193,12 +207,21 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           <p style={langfuseNote}>{t('platform.clientInstall.difyEndpointHint')}</p>
         </article>}
         {isMcts && <MctsRepositoryField value={mctsRepository} onChange={setMctsRepository} invalid={commands.invalid === 'mcts'} />}
-        <CommandCard value={commands.linux} unavailable={linuxMessage} heading={unixHeading}
-          hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
-          {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
-        </CommandCard>
+        <label className="flex cursor-pointer items-start gap-2.5 px-1">
+          <input type="checkbox" checked={resident} onChange={event => setResident(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+          <span>
+            <span className="block font-medium">{t('platform.clientInstall.installResidentClient')}</span>
+            <span className="block text-xs text-foreground-muted">{t('platform.clientInstall.residentClientHint')}</span>
+          </span>
+        </label>
+        {residentAvailable ? <Enrollment key={projectId} platform="linux" makeCommand={enrollment =>
+          integrationInstallCommands(origin, selected, undefined, { ...installOptions, enrollment }).linux} />
+          : <CommandCard value={commands.linux} unavailable={linuxMessage} heading={unixHeading}
+            hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
+            {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
+          </CommandCard>}
         {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : unavailable}
-          heading="Windows (PowerShell)" hint={t('platform.clientInstall.windowsCommandHint')} />}
+          heading="Windows (PowerShell)" hint={t(resident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')} />}
 
         <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="env"
           hint={t('platform.clientInstall.langChainSectionHint')} />

@@ -8,10 +8,17 @@ export interface DeviceRegistrationDraft {
 }
 
 export type DevicePlatformReport = PlatformClient['platforms'];
+export const deviceCollectorInstallPrefix = 'device-install.collectors.';
+
+export interface ExistingDeviceIdentity {
+  readonly clientId: string;
+  readonly credential: string;
+}
 
 export interface DeviceLifecycleService {
-  issueInstallToken(context: CallContext, platform: 'macos' | 'linux'): Promise<{ installToken: string; expiresAt: string }>;
-  registerDevice(projectId: string, token: string, input: DeviceRegistrationDraft, platforms: DevicePlatformReport): Promise<{
+  issueInstallToken(context: CallContext, platform: 'macos' | 'linux', options?: { installCollectors?: boolean }): Promise<{ installToken: string; expiresAt: string }>;
+  resolveInstallTokenOwner(projectId: string, token: string): Promise<string | undefined>;
+  registerDevice(projectId: string, token: string, input: DeviceRegistrationDraft, platforms: DevicePlatformReport, existing?: ExistingDeviceIdentity): Promise<{
     clientId: string; user: string; deviceCredential: string; unboundPrevious: boolean; reused: boolean; control: null;
   }>;
   reportHeartbeat(projectId: string, credential: string, input: { agentVersion?: string }): Promise<{

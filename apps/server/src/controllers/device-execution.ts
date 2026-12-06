@@ -25,7 +25,7 @@ interface DeviceCredentials {
 interface DeviceAuthentication {
   readonly projectId: string;
   readonly fixed?: DeviceCredentials;
-  readonly resolve?: (projectId: string, credential: string) => Promise<{ clientId: string }>;
+  readonly resolve?: (projectId: string, credential: string) => Promise<{ clientId: string; principalId?: string }>;
 }
 
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
@@ -88,7 +88,8 @@ function parseFailure(value: unknown): ApiError {
   return { code, error_id, request_id, message, retryable };
 }
 
-function parseResult(body: Record<string, unknown>): DeviceEvaluationResult {
+export function parseDeviceEvaluationResult(body: unknown): DeviceEvaluationResult {
+  if (!record(body)) throw invalidMessage();
   const { messageId, outcome } = body;
   if (typeof messageId !== 'string' || !identifier.test(messageId)) throw invalidMessage();
   const attempt = attemptOf(body.attempt);
@@ -105,18 +106,20 @@ export function createDeviceExecutionAuthorizer(authentication: DeviceAuthentica
   const expected = fixed ? digest(fixed.token) : undefined;
 
   return async (authorization: string | undefined, requestedProject: string, requestedClient: string,
-    requestId: string): Promise<WorkspaceContext> => {
+    requestId: string): Promise<WorkspaceContext & { readonly ownerId?: string }> => {
     const provided = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (!provided || !tokenFormat.test(provided)) {
       throw deviceError('DEVICE_AUTH_REQUIRED', 'unauthenticated', '设备凭据缺失或无效。');
     }
     const fixedClientId = fixed && expected && timingSafeEqual(digest(provided), expected) ? fixed.clientId : undefined;
-    const clientId = fixedClientId ?? (resolve && requestedProject === projectId ? (await resolve(projectId, provided)).clientId : undefined);
+    const registered = !fixedClientId && resolve && requestedProject === projectId ? await resolve(projectId, provided) : undefined;
+    const clientId = fixedClientId ?? registered?.clientId;
     if (!clientId) throw deviceError('DEVICE_AUTH_REQUIRED', 'unauthenticated', '设备凭据缺失或无效。');
     if (requestedProject !== projectId || requestedClient !== clientId) {
       throw deviceError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '设备凭据与请求的项目或设备不一致。');
     }
-    return { projectId, workspaceId: projectId, principalId: `device:${clientId}`, requestId };
+    return { projectId, workspaceId: projectId, principalId: `device:${clientId}`, requestId,
+      ...(registered?.principalId && { ownerId: registered.principalId }) };
   };
 }
 
@@ -138,7 +141,7 @@ export function createDeviceExecutionController(service: DeviceExecutionService,
       const ack = parseAck(await messageBody(req, 4 * 1024), messageId);
       json(res, 200, await service.acknowledge(context, clientId, messageId, ack));
     } else {
-      const result = parseResult(await messageBody(req, maximumDeviceEvaluationResultBytes));
+      const result = parseDeviceEvaluationResult(await messageBody(req, maximumDeviceEvaluationResultBytes));
       json(res, 200, await service.complete(context, clientId, result));
     }
     return true;

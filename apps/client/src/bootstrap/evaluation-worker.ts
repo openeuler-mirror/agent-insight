@@ -1,15 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import type { DeviceEvaluationCommand, DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, type DeviceEvaluationCommand, type DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { DeviceRequestError, type EvaluationChannel } from '../communication/evaluation-channel';
 import type { EvaluationSpool, StoredEvaluation } from '../communication/evaluation-spool';
+import { failedEvaluationCommand } from '../handlers/evaluation-execution';
 
 type Execute = (command: DeviceEvaluationCommand, signal?: AbortSignal) => Promise<DeviceEvaluationResult>;
-
-function failed(command: DeviceEvaluationCommand, code: string, message: string): DeviceEvaluationResult {
-  return { messageId: command.messageId, attempt: command.attempt, outcome: 'failed', error: {
-    code, message, error_id: randomUUID(), request_id: randomUUID(), retryable: false,
-  } };
-}
 
 export function createEvaluationWorker(spool: EvaluationSpool, channel: EvaluationChannel, execute: Execute) {
   async function process(record: StoredEvaluation, signal?: AbortSignal): Promise<boolean> {
@@ -23,7 +17,7 @@ export function createEvaluationWorker(spool: EvaluationSpool, channel: Evaluati
       let result = record.result;
       if (!result) {
         if (record.started) {
-          result = failed(record.command, 'DEVICE_EVALUATION_INTERRUPTED', '设备执行中断，无法确认工具调用的结果。');
+          result = failedEvaluationCommand(record.command, 'DEVICE_EVALUATION_INTERRUPTED', '设备执行中断，无法确认工具调用的结果。');
         } else {
           await spool.save({ ...record, started: true });
           result = await execute(record.command, signal);
@@ -35,7 +29,7 @@ export function createEvaluationWorker(spool: EvaluationSpool, channel: Evaluati
       } catch (error) {
         if (result.outcome !== 'processed' || !(error instanceof DeviceRequestError) ||
             ![400, 413, 422].includes(error.status)) throw error;
-        const rejected = failed(record.command, error.code, '平台拒绝了设备提交的 Trace。');
+        const rejected = failedEvaluationCommand(record.command, error.code, '平台拒绝了设备提交的 Trace。');
         await spool.save({ ...record, started: true, result: rejected });
         await channel.upload(rejected, signal);
       }
@@ -53,7 +47,7 @@ export function createEvaluationWorker(spool: EvaluationSpool, channel: Evaluati
   return {
     async work(signal?: AbortSignal) {
       for (const record of await spool.pending()) {
-        if (await process(record, signal)) return true;
+        if (record.command.type === deviceEvaluationKind && await process(record, signal)) return true;
       }
       for (const command of await channel.poll(signal)) {
         const previous = await spool.read(command.messageId);

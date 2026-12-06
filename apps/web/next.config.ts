@@ -6,7 +6,11 @@ const config: NextConfig = {
   poweredByHeader: false,
   turbopack: { root: path.resolve(__dirname, '../..') },
   async rewrites() {
-    return [{ source: '/v1/:path*', destination: `${apiUrl.replace(/\/$/, '')}/v1/:path*` }];
+    const backend = apiUrl.replace(/\/$/, '');
+    return [
+      { source: '/install', destination: backend + '/install' },
+      { source: '/v1/:path*', destination: backend + '/v1/:path*' },
+    ];
   },
 };
 export default config;

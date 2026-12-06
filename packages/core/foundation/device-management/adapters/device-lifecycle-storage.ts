@@ -4,7 +4,7 @@ import { registerTransactions } from '../../storage/runtime/operation-host';
 import { defineStatement as statement } from '../../storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import { deviceManagementError } from '../device-management-input';
-import type { DeviceLifecycleService, DevicePlatformReport, DeviceRegistrationDraft } from '../device-lifecycle-service';
+import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport, type DeviceRegistrationDraft, type ExistingDeviceIdentity } from '../device-lifecycle-service';
 
 interface DeviceRow {
   client_id: string;
@@ -35,6 +35,10 @@ const prune = statement<'write', CallContext & { now: string }, never>(
 const consume = statement<'write', Credential & { now: string }, { owner_id: string }>(
   'write', 'devices.consume-install-token', `DELETE FROM platform_device_install_tokens WHERE project_id=$1
   AND token_hash=$2 AND expires_at>$3 RETURNING owner_id`, input => [...credentialValues(input), input.now],
+);
+const installOwner = statement<'read', Credential & { now: string }, { owner_id: string }>(
+  'read', 'devices.install-token-owner', `SELECT owner_id FROM platform_device_install_tokens
+  WHERE project_id=$1 AND token_hash=$2 AND expires_at>$3`, input => [...credentialValues(input), input.now],
 );
 const insert = statement<'write', Registration, never>(
   'write', 'devices.register', `INSERT INTO platform_registered_devices
@@ -77,14 +81,25 @@ export function createStoredDeviceLifecycle(runner: TransactionRunner<CallContex
     await session.execute(prune, { ...context, now: stamp() });
     await session.execute(issue, { ...credentialOf(context.projectId, installToken), owner: context.principalId, expiresAt });
   });
+  const runInstallTokenOwner = operations.snapshot('install-token-owner', async (session, context, token: string) => {
+    const [owner] = await session.query(installOwner, { ...credentialOf(context.projectId, token), now: stamp() });
+    return owner?.owner_id;
+  });
   const runRegisterDevice = operations.transaction('register-device', async (
     session, context, token: string, deviceCredential: string, clientId: string,
-    input: DeviceRegistrationDraft, platforms: DevicePlatformReport,
+    input: DeviceRegistrationDraft, platforms: DevicePlatformReport, existing?: ExistingDeviceIdentity,
   ) => {
     const { projectId } = context;
     const seenAt = stamp();
     const { rows: [owner] } = await session.execute(consume, { ...credentialOf(projectId, token), now: seenAt });
     if (!owner) throw deviceManagementError('DEVICE_INSTALL_TOKEN_INVALID', 'unauthenticated', 'The device install token is invalid or expired.');
+    if (existing) {
+      const registered = await lockDevice(session, credentialOf(projectId, existing.credential));
+      if (registered.client_id !== existing.clientId || registered.owner_id !== owner.owner_id) {
+        throw deviceManagementError('DEVICE_REINSTALL_FORBIDDEN', 'forbidden', 'The install token and existing device must belong to the same account.');
+      }
+      return owner.owner_id;
+    }
     await session.execute(insert, { ...credentialOf(projectId, deviceCredential), clientId, ownerId: owner.owner_id,
       name: input.name ?? input.hostname ?? clientId, hostname: input.hostname, agentVersion: input.agentVersion, platforms, seenAt });
     return owner.owner_id;
@@ -141,17 +156,18 @@ export function createStoredDeviceLifecycle(runner: TransactionRunner<CallContex
     return row;
   }
   return {
-    async issueInstallToken(context) {
-      const installToken = 'device-install.' + randomBytes(32).toString('base64url');
+    async issueInstallToken(context, _platform, options) {
+      const installToken = (options?.installCollectors ? deviceCollectorInstallPrefix : 'device-install.') + randomBytes(32).toString('base64url');
       const expiresAt = new Date(now() + 600_000).toISOString();
       await runIssueInstallToken(context, installToken, expiresAt);
       return { installToken, expiresAt };
     },
-    async registerDevice(projectId, token, input: DeviceRegistrationDraft, platforms) {
-      const clientId = randomUUID();
-      const deviceCredential = 'device.' + randomBytes(32).toString('base64url');
-      const user = await runRegisterDevice(endpoint(projectId), token, deviceCredential, clientId, input, platforms);
-      return { clientId, user, deviceCredential, unboundPrevious: false, reused: false, control: null };
+    resolveInstallTokenOwner: (projectId, token) => runInstallTokenOwner(endpoint(projectId), token),
+    async registerDevice(projectId, token, input, platforms, existing) {
+      const clientId = existing?.clientId ?? randomUUID();
+      const deviceCredential = existing?.credential ?? 'device.' + randomBytes(32).toString('base64url');
+      const user = await runRegisterDevice(endpoint(projectId), token, deviceCredential, clientId, input, platforms, existing);
+      return { clientId, user, deviceCredential, unboundPrevious: false, reused: !!existing, control: null };
     },
     reportHeartbeat(projectId, credential, input) {
       return runReportHeartbeat(endpoint(projectId), credential, input);

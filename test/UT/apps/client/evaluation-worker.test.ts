@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { createEvaluationWorker } from '../../../../apps/client/src/bootstrap/evaluation-worker';
+import { openDeviceCommandSpool } from '../../../../apps/client/src/bootstrap/device-command-worker';
 import { DeviceRequestError, validateCommand } from '../../../../apps/client/src/communication/evaluation-channel';
 import { openEvaluationSpool } from '../../../../apps/client/src/communication/evaluation-spool';
 import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
@@ -237,4 +238,19 @@ test('does not execute a completed command again after its local record has been
   assert.equal(await worker.work(), true);
   assert.equal(executions, 1);
   assert.deepEqual(await spool.pending(), []);
+});
+
+test('the one-shot evaluation compatibility path leaves resident fault records for the shared channel', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const shared = await openDeviceCommandSpool(dir, 'fixture');
+  await shared.save({ command: { ...command, messageId: 'fault-remaining', type: 'fault.execute' },
+    started: true, result: { sessionTaskId: 'ses_old' } });
+  const spool = await openEvaluationSpool(dir, 'fixture');
+  const worker = createEvaluationWorker(spool, { async poll() { return []; },
+    async ack() { assert.fail('must not ACK a fault record on the evaluation REST endpoint'); },
+    async upload() { assert.fail('must not upload a fault result on the evaluation REST endpoint'); },
+  }, async () => { throw new Error('must not execute a fault on the evaluation REST endpoint'); });
+  assert.equal(await worker.work(), false);
+  assert.ok(await shared.read('fault-remaining'));
 });

@@ -18,7 +18,7 @@ import { createAccountCaptureKeys } from '../../../../../packages/core/project-a
 
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false) {
+async function setup(t: TestContext, personal = false, bootstrap = false) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -29,13 +29,23 @@ async function setup(t: TestContext, personal = false) {
     return { projectId, workspaceId: projectId, requestId, principalId: 'fixture' };
   };
   const platformOrigin = 'https://platform.example';
-  const distribution = createClientInstallDownloadMock();
+  const fixtures = createClientInstallDownloadMock();
+  const distribution = bootstrap ? {
+    ...fixtures,
+    async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {
+      if (args[1].variant !== 'ras-client') return fixtures.getInstaller(...args);
+      return {
+        filename: 'device-client-install.sh', mediaType: 'application/octet-stream',
+        bytes: Buffer.from('#!/bin/bash\nconst origin = "__AGENT_INSIGHT_INSTALL_ORIGIN__";\n'),
+      };
+    },
+  } : fixtures;
   const controller = createClientInstallDownloadController(distribution, authorize, 'mock-project', personal ? {
     keys: createAccountCaptureKeys('fixture-signing-secret', 'mock-project', async id =>
       id === 'fixture' ? { username: 'fixture', revision: 1 } : undefined),
     origin: platformOrigin,
     installers: createPersonalInstallers(distribution, platformOrigin),
-  } : undefined);
+  } : undefined, platformOrigin);
   const server = createServer((req, res) => {
     void controller(req, res, new URL(req.url!, 'http://local'), 'download-test').then(handled => {
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
@@ -59,6 +69,17 @@ async function setup(t: TestContext, personal = false) {
   });
   return { origin, client };
 }
+
+test('the short bootstrap is public and embeds only its configured platform origin', async t => {
+  const { origin } = await setup(t, false, true);
+  const response = await fetch(origin + '/install', { headers: { Host: 'untrusted.example' } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const script = await response.text();
+  assert.match(script, /const origin = "https:\/\/platform\.example"/);
+  assert.doesNotMatch(script, /untrusted.example|__AGENT_INSIGHT_INSTALL_ORIGIN__|local-download-test-credential/);
+  assert.equal((await fetch(origin + '/install?origin=https://untrusted.example')).status, 400);
+});
 
 test('a signed-in user prepares a personal installer and the resulting Key is scoped to collector installation', async t => {
   const { origin } = await setup(t, true);

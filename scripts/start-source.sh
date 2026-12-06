@@ -59,6 +59,8 @@ if [[ ! -d "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY" ]]; then
     exit 1
   fi
   node --env-file="$env_file" deploy/collectors/build-client-install.mjs "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY"
+elif [[ -z "$install_artifacts" ]]; then
+  node deploy/collectors/build-device-client.mjs "$PLATFORM_INSTALL_ARTIFACT_DIRECTORY"
 fi
 (
   cd apps/web

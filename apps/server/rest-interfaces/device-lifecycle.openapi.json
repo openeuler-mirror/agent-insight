@@ -15,8 +15,11 @@
       "post": {
         "operationId": "registerDeviceFromInstallToken",
         "summary": "一次性令牌换取设备身份",
-        "description": "一次性令牌绑定项目。设备凭据仅在成功注册时返回，不写入日志。设备名称和声明地址属于设备上报元数据。",
-        "security": [],
+        "description": "一次性令牌绑定项目及账号。重装时可同时提交现有设备编号与 Bearer 凭据，同账号验证通过后复用设备身份。含采集安装权限的令牌可以同时领取个人采集 Key。",
+        "security": [
+          {},
+          { "DeviceBearer": [] }
+        ],
         "parameters": [
           {
             "name": "projectId",
@@ -1138,6 +1141,15 @@
           "capabilities": {
             "$ref": "#/components/schemas/Capabilities"
           },
+          "installCollectors": {
+            "type": "boolean",
+            "description": "在登记成功时返回账号的采集 Key，要求令牌明确授权采集安装。"
+          },
+          "existingClientId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "重装时携带的设备编号。必须与请求中的设备 Bearer 凭据和一次性令牌归属匹配。"
+          },
           "previousClientId": {
             "type": "string",
             "minLength": 1
@@ -1163,6 +1175,12 @@
             "type": "string",
             "format": "password",
             "readOnly": true
+          },
+          "captureKey": {
+            "type": "string",
+            "format": "password",
+            "readOnly": true,
+            "description": "请求含采集安装权限并成功登记时返回的个人采集 Key。"
           },
           "unboundPrevious": {
             "type": "boolean"

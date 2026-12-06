@@ -53,9 +53,13 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 默认发布口仅绑定宿主机的回环地址。远程访问时配置 HTTPS 入口，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为实际公开地址，并让入口代理转发 HTTP 和设备 WebSocket。客户端从公开的平台地址生成安装命令。
 
-## 安装采集器
+## 客户端安装
 
-登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。需要接受实验任务的设备另行配置设备执行能力。平台配置与客户端配置分别保存在各自设备上。
+登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。安装程序识别本机操作系统。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。
+
+需要接受实验任务时勾选「同时安装常驻客户端」，生成一次性安装令牌并执行同一条命令。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户会话，macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
+
+源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。客户端主机需要 Node.js 20.3 或以上版本，本机 HTTP 可用于本地部署，跨主机部署使用 HTTPS 和 WebSocket 转发。
 
 ## 数据库依赖怎么交付
 

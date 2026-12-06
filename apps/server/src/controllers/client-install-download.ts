@@ -25,16 +25,38 @@ function download(res: ServerResponse, artifact: InstallDownload) {
   }).end(artifact.bytes);
 }
 
+const bootstrapOriginMarker = '"__AGENT_INSIGHT_INSTALL_ORIGIN__"';
+function bindBootstrapOrigin(artifact: InstallDownload, origin: string, required: boolean) {
+  const script = artifact.bytes.toString('utf8');
+  const marker = script.indexOf(bootstrapOriginMarker);
+  if (marker < 0 && !required) return artifact;
+  if (marker < 0 || marker !== script.lastIndexOf(bootstrapOriginMarker)) {
+    throw deviceManagementError('INSTALL_BOOTSTRAP_UNAVAILABLE', 'unavailable', 'A current client installation package is required.');
+  }
+  return { ...artifact, bytes: Buffer.from(script.replace(bootstrapOriginMarker, () => JSON.stringify(origin))) };
+}
+
 export function createClientInstallDownloadController(
   service: ClientInstallDownloadService, authorize: ProjectRequest, projectId: string,
   personal?: {
     keys: AccountCaptureKeys;
     origin: string;
     installers: PersonalInstallService;
-  },
+  }, publicInstallOrigin?: string,
 ) {
   const pattern = /^\/v1\/platform\/(installers|install-assets)\/([^/]+)$/;
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
+    if (req.method === 'GET' && url.pathname === '/install') {
+      if (url.search) throw deviceManagementError('INSTALL_DOWNLOAD_INVALID_QUERY', 'invalid-input', 'The installation entry point does not accept query parameters.');
+      if (!publicInstallOrigin) {
+        throw deviceManagementError('INSTALL_BOOTSTRAP_UNAVAILABLE', 'unavailable', 'Configure the public platform origin before publishing client installers.');
+      }
+      const artifact = await service.getInstaller({ projectId, principalId: 'client-install', requestId }, {
+        variant: 'ras-client', platform: 'linux', frameworks: [],
+      });
+      download(res, bindBootstrapOrigin(artifact, publicInstallOrigin, true));
+      return true;
+    }
     const match = pattern.exec(url.pathname);
     if (!match || (req.method !== 'GET' && !(req.method === 'POST' && match[1] === 'installers'))) return false;
     const credential = bearerOf(req);
@@ -65,7 +87,8 @@ export function createClientInstallDownloadController(
       return true;
     }
     const artifact = await service.getInstaller(context, selection);
-    download(res, artifact);
+    const origin = publicInstallOrigin ?? personal?.origin;
+    download(res, selection.variant === 'ras-client' && origin ? bindBootstrapOrigin(artifact, origin, false) : artifact);
     return true;
   };
 }

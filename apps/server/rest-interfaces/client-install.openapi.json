@@ -6,6 +6,37 @@
     "description": "下载平台构建发布的客户端安装脚本及资产，并生成常驻客户端的短时一次性安装令牌。"
   },
   "paths": {
+    "/install": {
+      "get": {
+        "operationId": "downloadClientBootstrap",
+        "summary": "下载 Linux 和 macOS 的共用客户端安装脚本",
+        "description": "脚本识别操作系统并连接部署配置的公开源地址。安装时在终端传入个人采集 Key 或含采集安装权限的一次性设备令牌。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "含部署源地址的 Bash 脚本。返回 Cache-Control: no-store。",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "标准错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/platform/installers/{installerKey}": {
       "get": {
         "operationId": "downloadClientInstaller",
@@ -446,7 +477,7 @@
       "post": {
         "operationId": "createClientInstallToken",
         "summary": "为当前账号生成短时一次性安装令牌",
-        "description": "仅接受 HTTPS 同源账号或项目会话。服务端绑定账号、用途、平台及有效期，成功注册后立即失效。令牌仅在本次响应体返回，不写入日志。",
+        "description": "为同源账号生成与项目、账号和用途绑定的一次性令牌。HTTPS 及部署允许的本机 HTTP 可使用安装页生成命令。成功注册或重装后令牌立即失效。",
         "security": [
           {
             "ProjectSession": []
@@ -475,6 +506,10 @@
                       "linux",
                       "macos"
                     ]
+                  },
+                  "installCollectors": {
+                    "type": "boolean",
+                    "description": "生成含采集安装权限的设备令牌。此方式要求当前账号支持个人采集 Key。"
                   },
                   "name": {
                     "type": "string",

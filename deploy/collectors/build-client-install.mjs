@@ -13,6 +13,7 @@ const collectors = [
   'autogen',
   'codex',
   'deepseek-harness',
+  'device-client',
   'hermes',
   'jiuwen',
   'llamaindex',

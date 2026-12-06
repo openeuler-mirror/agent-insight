@@ -910,6 +910,16 @@ Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产�
 
 已实现接口见 [Trace REST](../../../apps/server/rest-interfaces/observation.openapi.json)、[评测集 REST](../../../apps/server/rest-interfaces/evaluation.openapi.json)和[项目身份 REST](../../../apps/server/rest-interfaces/access.openapi.json)。Trace 导出使用新版路径 `GET /v1/projects/{projectId}/observation/traces/{traceId}/export`，下载文件保存当前已索引的 Span。重新导入后生成新的 Trace ID。
 
+#### 客户端一键安装
+
+安装页生成一条 `curl` 命令，从平台的 `GET /install` 下载 Linux 和 macOS 共用的启动脚本。下载内容仅包含公开安装程序和部署的规范源地址。普通采集安装使用个人上报 Key，勾选常驻客户端时改用明确授权安装采集器的短期一次性令牌。敏感参数由终端传给脚本。
+
+设备用令牌在默认项目登记。只有含采集安装权限的令牌才能在注册响应中领取同一账号的采集 Key。已登记的设备保存身份，重跑原命令继续使用同一身份。重新签发了令牌时，安装器同时提交现有设备凭据，平台校验令牌与设备归属同一账号后原子消费令牌，并返回原设备身份。双方不匹配时保留原身份。
+
+发布流程生成共用启动脚本和常驻程序，源码与容器部署使用同一产物清单。安装器在 Linux 通过 systemd 用户服务、macOS 通过 LaunchAgent 启动进程。当前进程通过已认证的 WebSocket 获得心跳回执并保存本次启动确认后，安装器才提示设备上线。设备身份、采集凭据和服务配置分别保存，重试沿用已持久化的身份。
+
+验收包括源码和镜像分发、重复安装、跨账号拒绝、未连通时的失败结果，以及从平台通过 WebSocket 下发本机 OpenCode 任务并读回结果。
+
 ### 6.8 统一 Agent 遥测上报
 
 原生 OpenTelemetry SDK、Collector 使用下列 OTLP/HTTP 地址，三类信号均使用有权写入该项目的采集凭据。平台根据路径及凭据确定项目、工作区和上报者。

@@ -1,0 +1,270 @@
+import { strict as assert } from 'node:assert';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocketServer } from 'ws';
+
+const build = resolve('deploy/collectors/build-device-client.mjs');
+const enrollment = 'device-install.collectors.' + 'a'.repeat(43);
+const freshEnrollment = 'device-install.collectors.' + 'd'.repeat(43);
+const wrongAccount = 'device-install.collectors.' + 'e'.repeat(43);
+const deviceCredential = 'device.' + 'b'.repeat(43);
+const captureKey = 'capture-' + 'c'.repeat(56);
+const marker = '"__AGENT_INSIGHT_INSTALL_ORIGIN__"';
+
+function command(executable: string, args: string[], options: Parameters<typeof spawn>[2], input?: string | Buffer) {
+  const child = spawn(executable, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  child.stdout!.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+  child.stdin!.on('error', () => undefined);
+  child.stdin!.end(input);
+  return once(child, 'close').then(([code]) => ({ code, stdout, stderr }));
+}
+
+async function buildInto(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'agent-insight-device-install-test-'));
+  t.after(async () => { const { rm } = await import('node:fs/promises'); await rm(root, { recursive: true, force: true }); });
+  const directory = join(root, 'release');
+  const result = await command(process.execPath, [build, directory], {});
+  assert.equal(result.code, 0, result.stderr);
+  const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
+  const script = await readFile(join(directory, 'device-client-install.sh'), 'utf8');
+  assert.equal(script.split(marker).length, 2);
+  assert.deepEqual(manifest.installers.filter((item: { variant?: string }) => item.variant === 'ras-client'), [
+    { platform: 'linux', variant: 'ras-client', frameworks: [], path: 'device-client-install.sh' },
+    { platform: 'macos', variant: 'ras-client', frameworks: [], path: 'device-client-install.sh' },
+  ]);
+  assert.deepEqual(manifest.assets.find((item: { key?: string }) => item.key === 'device-client'), { key: 'device-client', path: 'device-client.cjs' });
+  return { root, script, directory };
+}
+
+const unsupported = process.platform !== 'linux' && process.platform !== 'darwin';
+
+test('the release contains a single portable installer and a standalone device worker', { skip: unsupported }, async t => {
+  const { root, directory, script } = await buildInto(t);
+  const syntax = await command('bash', ['-n'], {}, script);
+  assert.equal(syntax.code, 0, syntax.stderr);
+  const worker = await command(process.execPath, [join(directory, 'device-client.cjs')], { cwd: root, env: { PATH: process.env.PATH } });
+  assert.notEqual(worker.code, 0);
+  assert.match(worker.stderr, /DEVICE_CLIENT_CONFIGURATION_MISSING/);
+  assert.doesNotMatch(worker.stderr, /MODULE_NOT_FOUND/);
+});
+
+test('one curl body installs collectors only with a key and preserves device identity when enrollment is retried', { skip: unsupported }, async t => {
+  const { root, script } = await buildInto(t);
+  const home = join(root, 'home with spaces');
+  const insight = join(home, '.agent-insight');
+  const shims = join(root, 'bin');
+  const collectorMarker = join(root, 'collector.txt');
+  await mkdir(insight, { recursive: true });
+  await mkdir(shims);
+  await writeFile(join(insight, '.env'), 'KEEP_EXISTING=1\n');
+  let identityAvailable = false;
+  const requests: Array<{ url: string; auth?: string; body: string }> = [];
+  const platform = createServer(async (req, res) => {
+    let body = '';
+    for await (const piece of req) body += piece;
+    const url = req.url!;
+    requests.push({ url, auth: req.headers.authorization, body });
+    if (url.endsWith('/register')) {
+      const { installToken } = JSON.parse(body);
+      if (installToken === wrongAccount) {
+        res.writeHead(403, { 'Content-Type': 'application/json', 'X-Error-Code': 'DEVICE_ENROLLMENT_OWNER_MISMATCH' }).end('{}');
+        return;
+      }
+      res.writeHead(installToken === enrollment ? 201 : 200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ clientId: 'device-fixture', deviceCredential, captureKey }));
+    } else if (url.startsWith('/v1/platform/installers/')) {
+      const base = join(insight, 'device-client');
+      if (requests.some(item => item.url.endsWith('/register'))) {
+        const [scope] = await readdir(base).catch(() => []);
+        identityAvailable = !!scope && (await stat(join(base, scope, 'identity.json'))).mode % 0o1000 === 0o600;
+      }
+      res.writeHead(200).end('printf "%s|%s" "${AGENT_INSIGHT_DIFY_ENDPOINT:-}" "${AGENT_INSIGHT_MCTS_REPO_DIR:-}" >> "$TEST_COLLECTOR_MARKER"');
+    } else if (url === '/v1/platform/install-assets/device-client') {
+      res.writeHead(200).end('// fixture worker');
+    } else res.writeHead(404).end();
+  }).listen(0, '127.0.0.1');
+  t.after(() => { platform.closeAllConnections(); platform.close(); });
+  await once(platform, 'listening');
+  const origin = 'http://127.0.0.1:' + (platform.address() as AddressInfo).port;
+  const serviceShim = `#!${process.execPath}
+const fs=require('node:fs'),path=require('node:path');
+const root=path.join(process.env.AGENT_INSIGHT_HOME,'device-client');
+const launchctl=path.basename(process.argv[1])==='launchctl';
+const action=process.argv[2];
+const pending=process.env.TEST_COLLECTOR_MARKER+'.launchctl-state';
+if (launchctl) {
+  fs.appendFileSync(process.env.TEST_COLLECTOR_MARKER+'.launchctl-log',action+'\\n');
+  if (action==='print') {
+    if (!fs.existsSync(pending)) process.exit(113);
+    const callsUntilAbsent=JSON.parse(fs.readFileSync(pending,'utf8'));
+    if (callsUntilAbsent===0) {
+      fs.unlinkSync(pending);
+      process.exit(113);
+    }
+    if (callsUntilAbsent!==null) fs.writeFileSync(pending, String(callsUntilAbsent-1));
+    process.exit(0);
+  }
+  if (action==='bootout') {
+    fs.writeFileSync(pending,'2');
+    process.exit(0);
+  }
+  if (action==='bootstrap' && fs.existsSync(pending)) process.exit(5);
+}
+if (['restart','bootstrap'].includes(action) || process.argv[3]==='restart') {
+  if (process.env.TEST_MANAGER_FAIL==='1') process.exit(1);
+  if (launchctl) fs.writeFileSync(pending,'null');
+  for(const name of fs.readdirSync(root)) {
+    const settings=JSON.parse(fs.readFileSync(path.join(root,name,'service.json'),'utf8'));
+    const ready = process.env.TEST_READY_MODE;
+    if(settings.readyFile && settings.startId) fs.writeFileSync(settings.readyFile, JSON.stringify({
+      clientId:ready==='wrong-device'?'another-device':'device-fixture',
+      startId:ready==='stale'?'3e2e25f2-fda4-4972-bd34-69a1609d84f9':settings.startId,
+    }),{mode:0o600});
+  }
+}
+process.exitCode=process.argv[2]==='print'?1:0;
+`;
+  for (const tool of ['systemctl', 'launchctl']) await writeFile(join(shims, tool), serviceShim, { mode: 0o700 });
+  await writeFile(join(shims, 'opencode'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o700 });
+  const env = { HOME: home, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(root, 'xdg'), PATH: shims + ':' + process.env.PATH,
+    TEST_COLLECTOR_MARKER: collectorMarker };
+  const body = script.replace(marker, () => JSON.stringify(origin));
+  const start = (args: string[], override: NodeJS.ProcessEnv = {}) => command('bash', ['-s', '--', ...args], {
+    cwd: root, env: { ...env, ...override },
+  }, body);
+  const platformName = process.platform === 'darwin' ? 'macos' : 'linux';
+
+  const missing = await start([]);
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.stderr, /--token|--key/);
+  assert.equal(requests.length, 0);
+  const unknown = await start(['--key', captureKey, '--agents', 'opencode,unknown-framework']);
+  assert.notEqual(unknown.code, 0);
+  assert.match(unknown.stderr, /supported framework names/);
+  assert.equal(requests.length, 0);
+  const key = await start(['--key', captureKey, '--agents', 'opencode,dify,pi-agent,mcts-xgovernor',
+    '--dify-endpoint', 'http://local.invalid', '--mcts-repo', '/test/repo']);
+  assert.equal(key.code, 0, key.stderr);
+  assert.deepEqual(requests.map(request => request.url), ['/v1/platform/installers/standard?platform=' + platformName + '&frameworks=opencode%2Cdify%2Cpi-agent%2Cmcts-xgovernor']);
+  assert.equal(await readFile(collectorMarker, 'utf8'), 'http://local.invalid|/test/repo');
+  assert.equal(requests[0].auth, 'Bearer ' + captureKey);
+  assert.equal(await readFile(join(insight, '.env'), 'utf8'), 'KEEP_EXISTING=1\n');
+
+  const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
+  const first = await start(args);
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(identityAvailable, true);
+  const [register] = requests.filter(item => item.url.endsWith('/register'));
+  assert.equal(register.auth, undefined);
+  assert.equal(JSON.parse(register.body).installToken, enrollment);
+  assert.equal(JSON.parse(register.body).installCollectors, true);
+  assert.ok(JSON.parse(register.body).client.hostname);
+  assert.ok(JSON.parse(register.body).client.agentVersion);
+  const stateRoot = join(insight, 'device-client');
+  const [scope] = await readdir(stateRoot);
+  const identity = join(stateRoot, scope, 'identity.json');
+  assert.equal((await stat(identity)).mode & 0o777, 0o600);
+  const storedIdentity = await readFile(identity, 'utf8');
+  assert(!storedIdentity.includes(enrollment));
+  assert(storedIdentity.includes(deviceCredential));
+  const service = join(stateRoot, scope, 'service.json');
+  const settings = JSON.parse(await readFile(service, 'utf8'));
+  assert.equal(settings.workingDirectory, await realpath(root));
+  assert.equal(settings.opencodeBinary, join(shims, 'opencode'));
+  assert.equal(settings.opencodeModel, 'fixture/test');
+
+  const launchctlLog = collectorMarker + '.launchctl-log';
+  const beforeReinstall = platformName === 'macos' ? await readFile(launchctlLog, 'utf8') : '';
+  const second = await start(args);
+  assert.equal(second.code, 0, second.stderr);
+  if (platformName === 'macos') {
+    const reinstall = (await readFile(launchctlLog, 'utf8')).slice(beforeReinstall.length).trim().split('\n');
+    assert.deepEqual(reinstall, ['print', 'bootout', 'print', 'print', 'print', 'enable', 'bootstrap']);
+  }
+  assert.equal(requests.filter(item => item.url.endsWith('/register')).length, 1);
+  assert.equal(await readFile(identity, 'utf8'), storedIdentity);
+  const restarted = JSON.parse(await readFile(service, 'utf8'));
+  assert.notEqual(restarted.startId, settings.startId);
+  assert.notEqual(restarted.readyFile, settings.readyFile);
+  const next = await start(['--token', freshEnrollment, '--select']);
+  assert.equal(next.code, 0, next.stderr);
+  const registrations = requests.filter(item => item.url.endsWith('/register'));
+  assert.equal(registrations.length, 2);
+  assert.equal(JSON.parse(registrations[1].body).existingClientId, 'device-fixture');
+  assert.equal(registrations[1].auth, 'Bearer ' + deviceCredential);
+  assert.ok(requests.some(item => item.url === '/v1/platform/installers/auto?platform=' + platformName));
+  const enrolledWithFreshToken = await readFile(identity, 'utf8');
+  assert.notEqual(storedIdentity, enrolledWithFreshToken);
+  assert(!enrolledWithFreshToken.includes(freshEnrollment));
+  const wrong = await start(['--token', wrongAccount]);
+  assert.notEqual(wrong.code, 0);
+  assert.match(wrong.stderr, /HTTP 403 DEVICE_ENROLLMENT_OWNER_MISMATCH/);
+  assert.equal(await readFile(identity, 'utf8'), enrolledWithFreshToken);
+
+  for (const badReady of ['stale', 'wrong-device']) {
+    const failed = await start(['--token', freshEnrollment], { AGENT_INSIGHT_DEVICE_READY_TIMEOUT_MS: '250', TEST_READY_MODE: badReady });
+    assert.notEqual(failed.code, 0);
+    assert.match(failed.stderr, /did not confirm its WebSocket connection/);
+    assert.doesNotMatch(failed.stdout, /Device connected/);
+  }
+  const managerFailed = await start(['--token', freshEnrollment], { TEST_MANAGER_FAIL: '1' });
+  assert.notEqual(managerFailed.code, 0);
+  assert.match(managerFailed.stderr, platformName === 'macos'
+    ? /Could not start the device with launchd/
+    : /Could not start the device with systemd --user/);
+  assert.doesNotMatch(managerFailed.stdout, /Device connected/);
+  assert.equal(requests.filter(item => item.url.endsWith('/register')).length, 3);
+  assert.equal(requests.filter(item => item.url === '/v1/platform/install-assets/device-client').every(item => item.auth === 'Bearer ' + captureKey), true);
+});
+
+test('the standalone worker outside the repository only confirms readiness after its authenticated WebSocket heartbeat', { skip: unsupported }, async t => {
+  const { root, directory } = await buildInto(t);
+  const platform = createServer();
+  const sockets = new WebSocketServer({ server: platform });
+  t.after(() => {
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    platform.close();
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+
+  const origin = 'http://127.0.0.1:' + (platform.address() as AddressInfo).port;
+  const settings = join(root, 'service.json');
+  const startId = randomUUID();
+  const readyFile = join(root, 'ready-' + startId + '.json');
+  await writeFile(settings, JSON.stringify({ version: 1, agentVersion: 'fixture', workingDirectory: root, stateDirectory: root,
+    path: process.env.PATH, startId, readyFile }), { mode: 0o600 });
+  await writeFile(join(root, 'identity.json'), JSON.stringify({ version: 1, origin, clientId: 'device-bundle',
+    deviceCredential, captureKey, enrollmentFingerprint: 'a'.repeat(64) }), { mode: 0o600 });
+
+  const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
+    cwd: root, env: { HOME: root, PATH: process.env.PATH }, stdio: 'ignore',
+  });
+  const finished = once(worker, 'close');
+  t.after(async () => { worker.kill('SIGTERM'); await finished; });
+  const signal = AbortSignal.timeout(8_000);
+  const [socket, request] = await once(sockets, 'connection', { signal });
+  assert.equal(request.url, '/v1/projects/default/clients/device-bundle/commands');
+  assert.equal(request.headers.authorization, 'Bearer ' + deviceCredential);
+  const [frame] = await once(socket, 'message', { signal });
+  const heartbeat = JSON.parse(frame.toString());
+  assert.equal(heartbeat.type, 'REQUEST');
+  assert.equal(heartbeat.operation, 'device.heartbeat');
+  await assert.rejects(readFile(readyFile), { code: 'ENOENT' });
+  socket.send(JSON.stringify({ type: 'RECEIPT', requestId: heartbeat.requestId,
+    data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
+  while (await stat(readyFile).then(() => false, () => true)) await delay(20, undefined, { signal });
+  assert.deepEqual(JSON.parse(await readFile(readyFile, 'utf8')), { clientId: 'device-bundle', startId });
+  assert.equal((await stat(readyFile)).mode & 0o777, 0o600);
+});

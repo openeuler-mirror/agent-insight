@@ -18,9 +18,21 @@ const command: DeviceEvaluationCommand = { type: 'evaluation.execute', version: 
   correlationId: input.runId, payload: { id: 'stored', digest: 'sha256:' + 'a'.repeat(64),
     projectId, revision: '001', sizeBytes: 100 }, attempt: 1, input };
 
-async function fixture(t: TestContext, options: Omit<Parameters<typeof createDeviceExecutionSocket>[1], 'projectId'>) {
+type Options = Omit<Parameters<typeof createDeviceExecutionSocket>[1], 'projectId' | 'defaultCapability'>;
+type Legacy = Omit<Options, 'handlers'> & {
+  readyClients: (context: Parameters<Options['authorize']>[0], clients: readonly string[]) => Promise<readonly string[]>;
+  claim: (context: Awaited<ReturnType<Options['authorize']>>, client: string) => Promise<DeviceEvaluationCommand | null>;
+};
+
+async function fixture(t: TestContext, options: Options | Legacy) {
   const server = createServer((_, response) => { response.end('HTTP reachable'); });
-  const hub = createDeviceExecutionSocket(server, { projectId, ...options });
+  const defaultCapability = { type: command.type, version: command.version };
+  const handler = 'handlers' in options ? options.handlers : [{ ...defaultCapability, claim: options.claim,
+    async readyClients(_context, candidates) { return options.readyClients(undefined, candidates.map(device => device.clientId)); },
+    async acknowledge() { return 'received' as const; },
+    async complete() { return 'processed' as const; },
+  }] satisfies Options['handlers'];
+  const hub = createDeviceExecutionSocket(server, { projectId, ...options, defaultCapability, handlers: handler });
   t.after(async () => {
     await hub.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -49,6 +61,107 @@ async function ready(socket: WebSocket) {
 }
 
 const authenticate = createDeviceExecutionAuthorizer({ projectId, fixed: { clientId, token } });
+
+test('device controls and command progress can share a socket with a pending command receiver', { timeout: 5000 }, async t => {
+  let publish = true;
+  let commandReady = false;
+  const app = await fixture(t, {
+    authorize: authenticate,
+    handlers: [{
+      type: command.type, version: command.version,
+      async claim() { return commandReady ? command : null; },
+      async acknowledge() { return 'received' as const; },
+      async progress(_, device, frame) {
+        assert.equal(device, clientId);
+        assert.deepEqual(frame.progress, { stage: 'collecting' });
+        return { state: 'received' as const, data: { accepted: true } };
+      },
+      async complete() { return 'processed' as const; },
+    }],
+    operations: [{
+      operation: 'device.heartbeat', version: '1', subscribes: 'ras.config',
+      async handle(_, device, payload) {
+        assert.equal(device, clientId);
+        assert.deepEqual(payload, { agentVersion: '2' });
+        return { online: true };
+      },
+    }],
+    publishers: [{
+      operation: 'ras.config', version: '1',
+      async messages() { return publish ? [{ id: 'config-1', payload: { revision: 1 } }] : []; },
+    }],
+  });
+  const socket = connect(t, app.ws, token);
+  await once(socket, 'open');
+  const received: unknown[] = [];
+  socket.on('message', value => received.push(JSON.parse(String(value))));
+  socket.send(JSON.stringify({ type: 'READY' }));
+  socket.send(JSON.stringify({ type: 'REQUEST', operation: 'device.heartbeat', version: '1',
+    requestId: 'pulse', payload: { agentVersion: '2' } }));
+  const matched = async (count: number) => {
+    for (let i = 0; i < 100 && received.length < count && socket.readyState === WebSocket.OPEN; i++) await delay(10);
+    assert.equal(received.length, count);
+  };
+  await matched(2);
+  assert.deepEqual(received, [{ type: 'RECEIPT', requestId: 'pulse', data: { online: true } },
+    { type: 'EVENT', operation: 'ras.config', version: '1', payload: { revision: 1 } }]);
+  app.wake();
+  await delay(45);
+  assert.equal(received.length, 2, 'pending snapshot is sent only once on this connection');
+  publish = false;
+  commandReady = true;
+  app.wake();
+  await matched(3);
+  assert.deepEqual(received[2], { type: 'COMMAND', command });
+  socket.send(JSON.stringify({ type: 'PROGRESS', requestId: 'stage', commandType: command.type, version: command.version,
+    messageId: command.messageId, attempt: command.attempt, progress: { stage: 'collecting' } }));
+  await matched(4);
+  assert.deepEqual(received[3], { type: 'RECEIPT', requestId: 'stage', state: 'received', data: { accepted: true } });
+});
+
+test('one socket dispatches two command types and correlates business acknowledgements back to the sender',
+  { timeout: 5000 }, async t => {
+    const fault = { ...command, type: 'fault.execute', messageId: 'fault-1', input: { scenario: 'test' } };
+    const observed: string[] = [];
+    let next = command.messageId;
+    const app = await fixture(t, {
+      authorize: authenticate,
+      handlers: [command, fault].map(item => ({
+        type: item.type, version: item.version,
+        async claim() { return next === item.messageId ? item : null; },
+        async acknowledge(_, device, request) {
+          assert.equal(device, clientId);
+          assert.equal(request.receivedDigest, item.payload.digest);
+          observed.push('ack:' + item.type);
+          return 'received' as const;
+        },
+        async complete(_, device, request) {
+          assert.equal(device, clientId);
+          assert.deepEqual(request.result, { answer: item.type });
+          observed.push('result:' + item.type);
+          return 'processed' as const;
+        },
+      })),
+    });
+    const socket = connect(t, app.ws, token);
+    await once(socket, 'open');
+    async function exchange(frame: object) {
+      const incoming = once(socket, 'message');
+      socket.send(JSON.stringify(frame));
+      return JSON.parse(String((await incoming)[0]));
+    }
+    for (const item of [command, fault]) {
+      next = item.messageId;
+      const advertised = [command, fault].map(({ type, version }) => ({ type, version }));
+      assert.deepEqual(await exchange({ type: 'READY', capabilities: advertised }), { type: 'COMMAND', command: item });
+      const request = { commandType: item.type, version: item.version, messageId: item.messageId, attempt: item.attempt };
+      assert.deepEqual(await exchange({ type: 'ACK', requestId: 'ack', ...request, receivedDigest: item.payload.digest }),
+        { type: 'RECEIPT', requestId: 'ack', state: 'received' });
+      assert.deepEqual(await exchange({ type: 'RESULT', requestId: 'result', ...request, result: { answer: item.type } }),
+        { type: 'RECEIPT', requestId: 'result', state: 'processed' });
+    }
+    assert.deepEqual(observed, ['ack:evaluation.execute', 'result:evaluation.execute', 'ack:fault.execute', 'result:fault.execute']);
+  });
 
 test('HTTP accessibility alone does not authorize the WebSocket handshake and the wrong device cannot receive commands', { timeout: 5000 }, async t => {
   const app = await fixture(t, { authorize: authenticate, claim: async () => command, readyClients: async () => [], scanIntervalMs: 5 });
