@@ -220,7 +220,8 @@ import { createQuickstartGuideController } from '../controllers/quickstart-guide
 import { createExecutionArchiveController } from '../controllers/execution-archive';
 import { createObservationController } from '../controllers/observation';
 import { createAccessController } from '../controllers/access';
-import { createBenchmarkController, createSkillBenchmarkGenerationController } from '../controllers/benchmark';
+import { createBenchmarkController, createSkillBenchmarkGenerationController, parseBenchmarkDeviceProgress,
+  parseBenchmarkDeviceResult } from '../controllers/benchmark';
 import { createSkillBenchmarkGenerator } from '../../../../packages/core/evaluation/application/skill-benchmark-generation';
 import { createFaultModeController } from '../controllers/fault-modes';
 import { createWorkbenchEvaluationController } from '../controllers/workbench-evaluation';
@@ -234,6 +235,7 @@ import { createExperimentCatalog } from '../../../../packages/core/evaluation/ap
 import { createDeviceExecutionAuthorizer, createDeviceExecutionController, parseDeviceEvaluationResult } from '../controllers/device-execution';
 import { createDeviceExecutionSocket, type DeviceSocketHandler } from '../controllers/device-execution-socket';
 import { createDeviceControl } from '../controllers/device-control';
+import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { createWorkTrigger } from '../http/work-trigger';
 import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
@@ -621,6 +623,7 @@ const nativeBenchmark = !benchmarkMockEnabled && benchmarkManifest ? (() => {
   }
   return createNativeBenchmark({
     records: createBenchmarkRecords(runner), artifacts, devices: deviceLifecycle, signingKey, faultModes: builtinFaultModes.list,
+    deviceLeaseMs: positiveInt('EVALUATION_BENCHMARK_DEVICE_LEASE_MS', 30_000, 1000, 120_000),
     manifest: parseBenchmarkManifest(JSON.parse(readFileSync(benchmarkManifest, 'utf8'))),
     dispatchEvaluation: evaluatorUrl && evaluatorToken ? createBenchmarkEvaluatorDispatch({
       evaluatorUrl, token: evaluatorToken, platformUrl: required('BENCHMARK_PLATFORM_URL'),
@@ -1274,6 +1277,25 @@ if (faultDevice) {
     stops: (context, clientId) => faultDevice.stops(registeredDeviceOwner(context), clientId),
   });
 }
+const benchmarkDevice = nativeBenchmark?.deviceSocket;
+if (benchmarkDevice) deviceHandlers.push({
+  type: deviceBenchmarkKind, version: '1',
+  register: (context, clientId) => benchmarkDevice.register(registeredDeviceOwner(context), clientId),
+  refresh: (context, candidates) => benchmarkDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
+    context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
+  readyClients: (context, candidates) => benchmarkDevice.readyClients(context, candidates.filter(({ context }) => context.ownerId)
+    .map(({ clientId }) => clientId)),
+  claim: (context, clientId) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId),
+  async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
+    return (await benchmarkDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;
+  },
+  progress: (context, clientId, { messageId, attempt, progress }) =>
+    benchmarkDevice.progress(registeredDeviceOwner(context), clientId, messageId, { attempt, progress: parseBenchmarkDeviceProgress(progress) }),
+  async complete(context, clientId, { messageId, attempt, result }) {
+    return (await benchmarkDevice.complete(registeredDeviceOwner(context), clientId, messageId,
+      { attempt, result: parseBenchmarkDeviceResult(result) })).state;
+  },
+});
 const deviceControl = createDeviceControl({ lifecycle: deviceLifecycle, config: deviceManagement, recordEvents: rasRecords.recordEvents });
 const deviceSocket = createDeviceExecutionSocket(server, {
   scanIntervalMs: workFallbackMs,

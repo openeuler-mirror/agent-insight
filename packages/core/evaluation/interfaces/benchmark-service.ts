@@ -1,4 +1,5 @@
-import type { BenchmarkDeviceDelivery } from '../../foundation/device-protocol/benchmark-execution';
+import type { BenchmarkDeviceCommand, BenchmarkDeviceDelivery } from '../../foundation/device-protocol/benchmark-execution';
+import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
@@ -198,6 +199,7 @@ export interface BenchmarkExperimentOverview {
 
 export interface BenchmarkService {
   readonly callbacks?: BenchmarkCallbackService;
+  readonly deviceSocket?: BenchmarkDeviceSocket;
   claimDevice?(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
   dataset(context: WorkspaceContext, revision?: string): Promise<BenchmarkDataset>;
   recognizesDataset(id: string): boolean;
@@ -215,6 +217,19 @@ export interface BenchmarkService {
   artifact(context: WorkspaceContext, id: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
   faultModes(context: WorkspaceContext, platform?: string): Promise<{ registryVersion: string; items: BenchmarkFaultMode[] }>;
   generateSkillSamples(context: WorkspaceContext, name: string, input: SkillBenchmarkGeneration): Promise<SkillBenchmarkSamples>;
+}
+
+export interface BenchmarkDeviceSocket {
+  register(context: WorkspaceContext, clientId: string): Promise<void>;
+  refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
+  readyClients(context: WorkspaceContext, clientIds: readonly string[]): Promise<readonly string[]>;
+  claim(context: WorkspaceContext, clientId: string): Promise<BenchmarkDeviceCommand | null>;
+  acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
+    Promise<{ state: DeviceSocketState }>;
+  progress(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; progress: BenchmarkCallbackProgress }):
+    Promise<{ state: DeviceSocketState }>;
+  complete(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; result: BenchmarkExecutionCompletion }):
+    Promise<{ state: DeviceSocketState }>;
 }
 
 export const benchmarkExecutionStages = ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning'] as const;

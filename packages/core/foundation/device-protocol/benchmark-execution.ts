@@ -21,3 +21,12 @@ export interface BenchmarkDeviceTask {
 export interface BenchmarkDeviceDelivery extends BenchmarkDeviceTask {
   callbackToken: string;
 }
+import type { DeviceSocketCommand } from './schemas/socket';
+
+export const deviceBenchmarkKind = 'benchmark.execute';
+
+export interface BenchmarkDeviceCommand extends DeviceSocketCommand {
+  readonly type: typeof deviceBenchmarkKind;
+  readonly version: '1';
+  readonly input: BenchmarkDeviceDelivery;
+}

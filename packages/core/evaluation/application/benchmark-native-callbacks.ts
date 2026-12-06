@@ -3,8 +3,10 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import {
   benchmarkEvaluationStages, benchmarkExecutionStages,
   type BenchmarkArtifactContent, type BenchmarkCallbackContext, type BenchmarkCallbackKind, type BenchmarkCallbackService,
-  type BenchmarkCaseState, type BenchmarkEvaluationDispatch, type BenchmarkNormalizedResult,
+  type BenchmarkCallbackProgress, type BenchmarkCaseState, type BenchmarkEvaluationDispatch,
+  type BenchmarkExecutionCompletion, type BenchmarkNormalizedResult,
 } from '../interfaces/benchmark-service';
+import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from './benchmark-native';
@@ -14,6 +16,8 @@ const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(by
 const notFound = () => benchmarkError('BENCHMARK_NOT_FOUND', 'not-found', 'Benchmark resource not found.');
 const forbidden = () => benchmarkError('BENCHMARK_CALLBACK_FORBIDDEN', 'forbidden', 'The credential is scoped to another Benchmark resource.');
 const conflict = () => benchmarkError('BENCHMARK_CALLBACK_CONFLICT', 'conflict', 'The Benchmark callback conflicts with the recorded run state.');
+export const staleBenchmarkAttempt = () => benchmarkError('BENCHMARK_DEVICE_ATTEMPT_STALE', 'conflict',
+  'The Benchmark delivery attempt is stale or has not been acknowledged.');
 const invalidArtifact = () => benchmarkError('BENCHMARK_ARTIFACT_MISMATCH', 'invalid-content', 'The Benchmark artifact content or reference does not match.');
 const invalidScore = () => benchmarkError('BENCHMARK_SCORE_INVALID', 'invalid-content', 'The evaluator must submit a verdict and a finite score from 0 to 100.');
 const identityPattern = /^(?:br|be)-[a-f0-9-]{36}$/;
@@ -44,11 +48,32 @@ function references(ids: string[], saved: SavedBenchmarkArtifact[]) {
   return files as NonNullable<(typeof files)[number]>[];
 }
 
+export function benchmarkDeviceState(row: NativeBenchmarkCase): DeviceSocketState {
+  if (row.result.runStatus === 'cancelled') return 'failed';
+  if (row.executionReceipt) return row.executionReceipt.status === 'submitted' ? 'processed' : 'failed';
+  return settledBenchmarkCase(row.result) ? 'failed' : 'received';
+}
+
+export function failBenchmarkExecutionTimeout(row: NativeBenchmarkCase) {
+  row.result.runStatus = 'execution_failed';
+  row.result.failure = { code: 'BENCHMARK_DEVICE_TIMEOUT', message: 'No device completion was received before the deadline.' };
+}
+
+function executionFence(row: NativeBenchmarkCase, attempt?: number) {
+  if (attempt === undefined) {
+    if (row.deviceDelivery) throw conflict();
+  } else if (row.deviceDelivery?.attempt !== attempt || row.deviceDelivery.acknowledgedAt === undefined) {
+    throw staleBenchmarkAttempt();
+  }
+}
+
 export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): BenchmarkCallbackService & {
   token(projectId: string, kind: BenchmarkCallbackKind, id: string): string;
   userArtifact(context: WorkspaceContext, artifactId: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
   download(context: BenchmarkCallbackContext, artifactId: string): Promise<BenchmarkArtifactContent>;
   process(locator: BenchmarkCaseLocator): Promise<void>;
+  progressDevice(locator: BenchmarkCaseLocator, attempt: number, progress: BenchmarkCallbackProgress): Promise<DeviceSocketState>;
+  completeDevice(locator: BenchmarkCaseLocator, attempt: number, input: BenchmarkExecutionCompletion): Promise<DeviceSocketState>;
 } {
   const { records, artifacts } = config;
   function token(projectId: string, kind: BenchmarkCallbackKind, resourceId: string) {
@@ -75,6 +100,59 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     return { artifact: stored.descriptor, bytes: content };
   }
 
+  async function recordProgress(locator: BenchmarkCaseLocator, progress: BenchmarkCallbackProgress, attempt?: number) {
+    return records.changeCase(locator, row => {
+      if (progress.kind === 'execution') executionFence(row, attempt);
+      if (progress.kind === 'execution' && row.executionReceipt || progress.kind === 'evaluation' && row.evaluationReceipt) return benchmarkDeviceState(row);
+      openCase(row, progress.kind);
+      if (progress.kind === 'execution') {
+        const index = benchmarkExecutionStages.indexOf(progress.stage);
+        const next = stageStates[index];
+        if (activeExecutionStates.indexOf(next) > activeExecutionStates.indexOf(row.result.runStatus)) row.result.runStatus = next;
+        trace(row, progress.progress?.traceId);
+      } else if (row.result.evaluation) {
+        const stages: readonly string[] = benchmarkEvaluationStages;
+        if (stages.indexOf(progress.stage) > stages.indexOf(row.result.evaluation.status)) row.result.evaluation.status = progress.stage;
+      }
+      return 'received' as const;
+    });
+  }
+
+  async function recordExecution(locator: BenchmarkCaseLocator, input: BenchmarkExecutionCompletion, attempt?: number) {
+    const record = await records.getExperiment(locator.context, locator.experimentId);
+    const hash = benchmarkFingerprint(input);
+    return records.changeCase(locator, row => {
+      executionFence(row, attempt);
+      if (row.executionReceipt) {
+        if (row.executionReceipt.hash !== hash) throw conflict();
+        return { accepted: true as const, status: row.executionReceipt.status,
+          ...(row.result.evaluation && { evaluationRunId: row.result.evaluation.evaluationId }) };
+      }
+      openCase(row, 'execution');
+      const uploads = references(input.artifacts.map(item => item.artifactId), row.executionArtifacts);
+      if (uploads.some((item, index) => item.name !== input.artifacts[index].name || item.sha256 !== input.artifacts[index].sha256)) {
+        throw invalidArtifact();
+      }
+      trace(row, typeof input.runFacts.traceId === 'string' ? input.runFacts.traceId : undefined);
+      const absent = input.status === 'succeeded' && record.manifest.requiredArtifacts.some(name => !uploads.some(item => item.name === name));
+      const status = input.status === 'failed' ? 'execution_failed' : absent ? 'submission_invalid' : 'submitted';
+      const receipt = { accepted: true as const, status };
+      row.executionReceipt = { hash, status };
+      row.result.runStatus = status;
+      row.result.submissions = uploads;
+      if (status !== 'submitted') {
+        row.result.failure = absent ? { code: 'BENCHMARK_REQUIRED_ARTIFACT_MISSING', message: 'The submission lacks a required Benchmark artifact.' } :
+          input.error ?? { code: 'BENCHMARK_EXECUTION_FAILED', message: 'Benchmark device execution failed.' };
+        return receipt;
+      }
+      const evaluationId = 'be-' + randomUUID();
+      row.result.execution.submissionSource = 'device';
+      row.result.evaluation = { evaluationId, status: 'queued' };
+      row.availableAt = Date.now();
+      return { ...receipt, evaluationRunId: evaluationId };
+    });
+  }
+
   return {
     token,
     async authenticate({ projectId, kind, credential, resourceId }) {
@@ -90,56 +168,20 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     },
     async progress(context, progress) {
       if (context.kind !== progress.kind) throw forbidden();
-      const location = await find(context);
-      return records.changeCase(location, row => {
-        if (context.kind === 'execution' && row.executionReceipt || context.kind === 'evaluation' && row.evaluationReceipt) return accepted;
-        openCase(row, context.kind);
-        if (progress.kind === 'execution') {
-          const index = benchmarkExecutionStages.indexOf(progress.stage);
-          const next = stageStates[index];
-          if (activeExecutionStates.indexOf(next) > activeExecutionStates.indexOf(row.result.runStatus)) row.result.runStatus = next;
-          trace(row, progress.progress?.traceId);
-        } else if (row.result.evaluation) {
-          const stages: readonly string[] = benchmarkEvaluationStages;
-          if (stages.indexOf(progress.stage) > stages.indexOf(row.result.evaluation.status)) row.result.evaluation.status = progress.stage;
-        }
-        return accepted;
-      });
+      await recordProgress(await find(context), progress);
+      return accepted;
     },
     async completeExecution(context, input) {
       if (context.kind !== 'execution') throw forbidden();
-      const locator = await find(context);
-      const record = await records.getExperiment(locator.context, locator.experimentId);
-      const hash = benchmarkFingerprint(input);
-      return records.changeCase(locator, row => {
-        if (row.executionReceipt) {
-          if (row.executionReceipt.hash !== hash) throw conflict();
-          return { accepted: true as const, status: row.executionReceipt.status,
-            ...(row.result.evaluation && { evaluationRunId: row.result.evaluation.evaluationId }) };
-        }
-        openCase(row, 'execution');
-        const uploads = references(input.artifacts.map(item => item.artifactId), row.executionArtifacts);
-        if (uploads.some((item, index) => item.name !== input.artifacts[index].name || item.sha256 !== input.artifacts[index].sha256)) {
-          throw invalidArtifact();
-        }
-        trace(row, typeof input.runFacts.traceId === 'string' ? input.runFacts.traceId : undefined);
-        const absent = input.status === 'succeeded' && record.manifest.requiredArtifacts.some(name => !uploads.some(item => item.name === name));
-        const status = input.status === 'failed' ? 'execution_failed' : absent ? 'submission_invalid' : 'submitted';
-        const receipt = { accepted: true as const, status };
-        row.executionReceipt = { hash, status };
-        row.result.runStatus = status;
-        row.result.submissions = uploads;
-        if (status !== 'submitted') {
-          row.result.failure = absent ? { code: 'BENCHMARK_REQUIRED_ARTIFACT_MISSING', message: 'The submission lacks a required Benchmark artifact.' } :
-            input.error ?? { code: 'BENCHMARK_EXECUTION_FAILED', message: 'Benchmark device execution failed.' };
-          return receipt;
-        }
-        const evaluationId = 'be-' + randomUUID();
-        row.result.execution.submissionSource = 'device';
-        row.result.evaluation = { evaluationId, status: 'queued' };
-        row.availableAt = Date.now();
-        return { ...receipt, evaluationRunId: evaluationId };
-      });
+      return recordExecution(await find(context), input);
+    },
+    progressDevice(locator, attempt, progress) {
+      if (progress.kind !== 'execution') throw forbidden();
+      return recordProgress(locator, progress, attempt);
+    },
+    async completeDevice(locator, attempt, input) {
+      if (input.kind !== 'execution') throw forbidden();
+      return (await recordExecution(locator, input, attempt)).status === 'submitted' ? 'processed' : 'failed';
     },
     async completeEvaluation(context, input) {
       if (context.kind !== 'evaluation') throw forbidden();
@@ -195,6 +237,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         return { artifactId: item.descriptor.artifactId, sha256: item.descriptor.sha256, size: item.descriptor.sizeBytes };
       }
       const slot = await records.changeCase(locator, row => {
+        if (context.kind === 'execution' && row.deviceDelivery && row.deviceDelivery.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
         const saved = existing(row);
         if (saved?.ref) return saved;
         openCase(row, context.kind);
@@ -253,8 +296,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         if (record.cancelled || row.availableAt > now || settledBenchmarkCase(row.result)) return;
         if (row.result.runStatus !== 'submitted') {
           if (activeExecutionStates.includes(row.result.runStatus) && row.executionDeadline && row.executionDeadline <= now) {
-            row.result.runStatus = 'execution_failed';
-            row.result.failure = { code: 'BENCHMARK_DEVICE_TIMEOUT', message: 'No device completion was received before the deadline.' };
+            failBenchmarkExecutionTimeout(row);
           }
           return;
         }

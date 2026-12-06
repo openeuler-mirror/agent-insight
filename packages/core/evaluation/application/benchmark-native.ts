@@ -1,16 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
-import { benchmarkAdapterKeyPattern, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
+import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type {
-  BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
+  BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
+  BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
 import { benchmarkError } from '../validation/benchmark-input';
 import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from './benchmark';
 import { summarizeExperimentList } from './experiment-list';
-import { createNativeBenchmarkCallbacks } from './benchmark-native-callbacks';
+import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
 import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
 
 const experimentPrefix = 'benchmark-native-';
@@ -92,18 +93,95 @@ export interface NativeBenchmarkConfig {
   dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;
   reporter?: (error: unknown) => void;
   faultModes?: BenchmarkService['faultModes'];
+  deviceLeaseMs?: number;
+  now?: () => number;
 }
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
+  readonly deviceSocket: BenchmarkDeviceSocket;
   claimDevice(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
   work(projectId: string): Promise<boolean>;
 } {
   if (Buffer.byteLength(config.signingKey) < 32) throw new Error('Benchmark callback signing key must contain at least 32 bytes.');
-  const { records, manifest, devices } = config;
+  const { records, manifest, devices, now = Date.now, deviceLeaseMs = 30_000 } = config;
   const dataset = publicDataset(manifest);
   if (!config.dispatchEvaluation) dataset.benchmark.status = 'evaluator_unavailable';
   const asset = { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
   const callbacks = createNativeBenchmarkCallbacks(config);
+
+  function executionJob(record: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, row: NativeBenchmarkCase): BenchmarkDeviceJob {
+    const { plan } = record.experiment;
+    const source = record.manifest.cases.find(candidate => candidate.id === row.result.caseId)!;
+    return { runId: locator.id, caseId: source.id, externalCaseId: source.externalCaseId,
+      adapterKey: plan.adapterKey, agent: plan.agent, model: plan.model, timeoutSeconds: plan.timeoutSeconds, input: source.input,
+      payload: source.executionPayload, callbackToken: callbacks.token(locator.context.projectId, 'execution', locator.id) };
+  }
+
+  async function locateDevice(context: WorkspaceContext, clientId: string, messageId: string) {
+    const locator = await records.lookup(context.projectId, 'execution', messageId, context.requestId);
+    if (!locator || locator.clientId !== clientId || locator.context.principalId !== context.principalId ||
+        locator.context.workspaceId !== context.workspaceId) throw missing();
+    return { ...locator, context };
+  }
+
+  const deviceSocket: BenchmarkDeviceSocket = {
+    register: (context, clientId) => records.recordPoll(context, clientId),
+    refresh: (context, clients) => records.refreshDevices(context, clients),
+    readyClients: (context, clients) => records.readySocketClients(context, clients, now()),
+    async claim(context, clientId) {
+      const current = now();
+      const sent = await records.claimExecution(context, clientId, 'socket', current, (row, record, locator) => {
+        const { deviceDelivery: previous, result } = row;
+        if (record.cancelled || !(result.runStatus === 'pending' || result.runStatus === 'dispatching' &&
+          previous && previous.acknowledgedAt === undefined && row.availableAt <= current)) return;
+        const input = executionJob(record, locator, row);
+        const bytes = Buffer.from(JSON.stringify(input));
+        const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+        if (previous && previous.digest !== digest) {
+          result.runStatus = 'dispatch_failed';
+          result.failure = { code: 'BENCHMARK_DEVICE_INPUT_CHANGED', message: 'The original Benchmark command could not be recovered.' };
+          return;
+        }
+        const attempt = (previous?.attempt ?? 0) + 1;
+        row.deviceDelivery = { attempt, digest };
+        row.availableAt = current + deviceLeaseMs;
+        result.runStatus = 'dispatching';
+        return { attempt, bytes, input, correlationId: locator.experimentId };
+      });
+      if (!sent) return null;
+      const { bytes, attempt, input, correlationId } = sent;
+      async function* content() { yield bytes; }
+      const payload = await config.artifacts.put(context, content());
+      return { messageId: input.runId, correlationId, type: deviceBenchmarkKind,
+        version: '1', attempt, input, payload };
+    },
+    async acknowledge(context, clientId, messageId, { attempt, receivedDigest }) {
+      const locator = await locateDevice(context, clientId, messageId);
+      const current = now();
+      const record = await records.getExperiment(context, locator.experimentId);
+      return records.changeCase(locator, row => {
+        const sent = row.deviceDelivery;
+        if (!sent || sent.attempt !== attempt || sent.digest !== receivedDigest) throw staleBenchmarkAttempt();
+        const state = benchmarkDeviceState(row);
+        if (state !== 'received') return { state };
+        if (sent.acknowledgedAt === undefined) {
+          if (row.availableAt <= current) throw staleBenchmarkAttempt();
+          sent.acknowledgedAt = current;
+          row.availableAt = row.executionDeadline = current + record.experiment.plan.timeoutSeconds * 1000 + 60_000;
+        } else if ((row.executionDeadline ?? 0) <= current) {
+          failBenchmarkExecutionTimeout(row);
+          return { state: 'failed' };
+        }
+        return { state };
+      });
+    },
+    async progress(context, clientId, id, { attempt, progress }) {
+      return { state: await callbacks.progressDevice(await locateDevice(context, clientId, id), attempt, progress) };
+    },
+    async complete(context, clientId, id, { attempt, result }) {
+      return { state: await callbacks.completeDevice(await locateDevice(context, clientId, id), attempt, result) };
+    },
+  };
 
   async function targets(context: WorkspaceContext) {
     const [registered, workers] = await Promise.all([devices.listRegistered(context), records.activeDevices(context)]);
@@ -300,23 +378,18 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   };
 
   return Object.assign(service, {
+    deviceSocket,
     async claimDevice(context: WorkspaceContext, clientId: string) {
       await records.recordPoll(context, clientId);
-      const locator = await records.caseForDevice(context, clientId);
-      if (!locator) return { items: [] };
-      const record = await records.getExperiment(context, locator.experimentId);
-      const plan = record.experiment.plan;
-      const item = await records.changeCase(locator, (row): BenchmarkDeviceJob | undefined => {
+      const current = now();
+      const item = await records.claimExecution(context, clientId, 'legacy', current, (row, record, locator) => {
         const { result } = row;
-        if (record.cancelled || settledBenchmarkCase(result) || result.runStatus === 'submitted') return;
+        if (row.deviceDelivery || record.cancelled || settledBenchmarkCase(result) || result.runStatus === 'submitted') return;
         if (result.runStatus === 'pending') {
-          row.availableAt = row.executionDeadline = Date.now() + plan.timeoutSeconds * 1000 + 60_000;
+          row.availableAt = row.executionDeadline = current + record.experiment.plan.timeoutSeconds * 1000 + 60_000;
           result.runStatus = 'dispatching';
-        } else if (!row.executionDeadline || row.executionDeadline <= Date.now()) return;
-        const source = record.manifest.cases.find(candidate => candidate.id === result.caseId)!;
-        return { runId: locator.id, caseId: source.id, externalCaseId: source.externalCaseId,
-          adapterKey: plan.adapterKey, agent: plan.agent, model: plan.model, timeoutSeconds: plan.timeoutSeconds,
-          input: source.input, payload: source.executionPayload, callbackToken: callbacks.token(context.projectId, 'execution', locator.id) };
+        } else if (!row.executionDeadline || row.executionDeadline <= current) return;
+        return executionJob(record, locator, row);
       });
       return { items: item ? [item] : [] };
     },

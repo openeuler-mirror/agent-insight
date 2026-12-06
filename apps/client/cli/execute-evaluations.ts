@@ -5,12 +5,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
+import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool } from '../src/bootstrap/device-command-worker';
 import { createEvaluationWorker } from '../src/bootstrap/evaluation-worker';
 import { createEvaluationChannel, DeviceRequestError } from '../src/communication/evaluation-channel';
 import { openEvaluationSpool } from '../src/communication/evaluation-spool';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../src/communication/evaluation-websocket';
+import { createBenchmarkRunner } from '../src/handlers/benchmark-execution';
 import { createEvaluationCommandHandler, createEvaluationHandler } from '../src/handlers/evaluation-execution';
 import { createFaultExecutionHandler } from '../src/handlers/fault-execution';
 
@@ -66,7 +68,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     const spool = await openEvaluationSpool(directory, scope);
     const channel = createEvaluationChannel(config, { transport: 'rest' });
     return { spool, channel, worker: createEvaluationWorker(spool, channel, createEvaluationHandler(runtime, config)),
-      startControl: undefined };
+      benchmarkSpool: undefined, startControl: undefined };
   }
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
   const fault = await createFaultExecutionHandler(process.env, process.env.OPEN_CODE_FAULT_BINARY ? async signal => {
@@ -75,7 +77,11 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   } : undefined);
   const handlers = [runtime ? createEvaluationCommandHandler(runtime, config) : undefined, fault]
     .filter(handler => handler !== undefined);
+  const benchmarkBinary = process.env.DEVICE_BENCHMARK_RUNNER;
+  const benchmark = benchmarkBinary ? await createBenchmarkRunner(benchmarkBinary, process.env.DEVICE_BENCHMARK_RUNNER_CONFIG) : undefined;
+  const benchmarkSpool = benchmark ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
   const capabilities = handlers.map(handler => handler.capability);
+  if (benchmark) capabilities.push(benchmarkExecutionCapability);
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
   if (!!readyPath !== !!startId) throw new Error('DEVICE_CLIENT_READINESS_CONFIGURATION_INVALID');
@@ -85,6 +91,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
+  if (benchmark && benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
@@ -94,7 +101,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       onError: error => process.stderr.write(errorCode(error) + '\n') });
     return control;
   };
-  return { spool, channel, worker, startControl };
+  return { spool, channel, worker, benchmarkSpool, startControl };
 }
 
 async function main() {
@@ -105,16 +112,19 @@ async function main() {
   const identity = { projectId: deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID), clientId: required('DEVICE_CLIENT_ID') };
   const once = args[0] === '--once';
   const scope = createHash('sha256').update(JSON.stringify([new URL(url).href.replace(/\/$/, ''), identity])).digest('hex');
-  const { spool, channel, worker, startControl } = await openWorker({ url, token, ...identity }, scope, once);
+  const { spool, channel, worker, benchmarkSpool, startControl } = await openWorker({ url, token, ...identity }, scope, once);
   const lock = await spool.lock();
+  let benchmarkLock: Awaited<ReturnType<typeof spool.lock>> | undefined;
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
   const stop = new AbortController();
   const interrupt = () => stop.abort();
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
+  const lockLost = () => lock.signal.aborted || benchmarkLock?.signal.aborted;
   let retryDelay = 1000;
   try {
-    const signal = AbortSignal.any([stop.signal, lock.signal]);
+    benchmarkLock = await benchmarkSpool?.lock();
+    const signal = AbortSignal.any([stop.signal, lock.signal, ...(benchmarkLock ? [benchmarkLock.signal] : [])]);
     control = await startControl?.(signal);
     while (!signal.aborted) {
       try {
@@ -123,20 +133,20 @@ async function main() {
         if (worked) retryDelay = 1000;
       } catch (error) {
         if (stop.signal.aborted) return;
-        if (lock.signal.aborted) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
+        if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
         if (once || error instanceof DeviceRequestError && (error.status === 401 || error.status === 403)) throw error;
         process.stderr.write(errorCode(error) + '\n');
         await delay(retryDelay + Math.floor(Math.random() * 500), undefined, { signal }).catch(() => undefined);
         retryDelay = Math.min(retryDelay * 2, 30_000);
       }
     }
-    if (lock.signal.aborted) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
+    if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
     control?.close();
     channel.close?.();
-    await lock.release();
+    await Promise.all([lock.release(), benchmarkLock?.release()]);
   }
 }
 

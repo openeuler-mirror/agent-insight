@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
@@ -13,7 +14,7 @@ type Owned = { projectId: string; workspaceId: string; principalId: string };
 type Select = Owned & { id: string };
 type CaseWrite = Select & { experimentId: string; clientId: string; row: NativeBenchmarkCase };
 type TextRow = { record_json: string };
-type LocatedRow = { run_id: string; experiment_id: string; workspace_id: string; owner_id: string };
+type LocatedRow = { run_id: string; experiment_id: string; workspace_id: string; owner_id: string; client_id: string };
 const owner = 'project_id=$1 AND workspace_id=$2 AND owner_id=$3';
 const exp = owner + ' AND experiment_id=$4';
 const experimentTable = 'benchmark_native_experiments';
@@ -24,7 +25,7 @@ const selected = (c: Select) => [...values(c), c.id];
 const experimentRead = `SELECT record_json FROM ${experimentTable} WHERE ${exp}`;
 const caseRead = `SELECT record_json FROM ${caseTable} WHERE ${owner} AND run_id=$4`;
 const caseList = `SELECT record_json FROM ${caseTable} WHERE ${exp} ORDER BY created_at,run_id`;
-const locate = `SELECT run_id,experiment_id,workspace_id,owner_id FROM ${caseTable} WHERE project_id=$1`;
+const locate = `SELECT run_id,experiment_id,workspace_id,owner_id,client_id FROM ${caseTable} WHERE project_id=$1`;
 
 const readExperiment = statement<'read', Select, TextRow>('read', 'benchmark.experiment-read', experimentRead, selected);
 const lockExperiment = statement<'lock', Select, TextRow>('lock', 'benchmark.experiment-lock', experimentRead, selected);
@@ -104,10 +105,30 @@ const byRun = statement<'read', { projectId: string; id: string }, LocatedRow>('
 const byEvaluation = statement<'read', { projectId: string; id: string }, LocatedRow>('read', 'benchmark.evaluation-locate',
   locate + ' AND evaluation_id=$2', c => [c.projectId, c.id]);
 const activeExecution = "'dispatching','running_agent','collecting','uploading','cleaning'";
+const selectDevice = `SELECT c.run_id,c.experiment_id,c.workspace_id,c.owner_id,c.client_id FROM ${caseTable} c`;
+const clientScope = 'c.project_id=$1 AND c.workspace_id=$2 AND c.owner_id=$3 AND c.client_id=$4';
+const sameClient = 'a.project_id=c.project_id AND a.workspace_id=c.workspace_id AND a.owner_id=c.owner_id AND a.client_id=c.client_id';
+const delivery = (alias: string) => `${alias}record_json::jsonb->'deviceDelivery'`;
+const acknowledged = (alias: string) => `${delivery(alias)}->>'acknowledgedAt'`;
 const forDevice = statement<'read', Owned & { clientId: string }, LocatedRow>('read', 'benchmark.device-find',
-  `SELECT run_id,experiment_id,workspace_id,owner_id FROM ${caseTable} WHERE ${owner} AND client_id=$4
-    AND state IN ('pending',${activeExecution})
-    ORDER BY (state='pending'),created_at,run_id LIMIT 1`, c => [...values(c), c.clientId]);
+  `${selectDevice} WHERE ${clientScope} AND c.state IN ('pending',${activeExecution})
+    AND ${delivery('c.')} IS NULL
+    AND NOT EXISTS (SELECT 1 FROM ${caseTable} a WHERE ${sameClient} AND a.state IN (${activeExecution})
+      AND ${delivery('a.')} IS NOT NULL)
+    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId]);
+function socketCandidate(at: string) {
+  return `(c.state='pending' OR (c.state='dispatching' AND ${delivery('c.')} IS NOT NULL
+    AND ${acknowledged('c.')} IS NULL AND c.available_at<=${at}))
+    AND NOT EXISTS (SELECT 1 FROM ${caseTable} a WHERE ${sameClient} AND a.state IN (${activeExecution})
+      AND (${delivery('a.')} IS NULL OR ${acknowledged('a.')} IS NOT NULL OR a.available_at>${at}))`;
+}
+const forSocket = statement<'read', Owned & { clientId: string; at: number }, LocatedRow>('read', 'benchmark.socket-find',
+  `${selectDevice} WHERE ${clientScope} AND ${socketCandidate('$5')}
+    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId, new Date(c.at)]);
+const socketClients = statement<'read', Pick<Owned, 'projectId' | 'workspaceId'> &
+  { clientIds: readonly string[]; at: number }, { client_id: string }>('read', 'benchmark.socket-ready-clients',
+  `SELECT DISTINCT c.client_id FROM ${caseTable} c WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.client_id=ANY($3::varchar[])
+    AND ${socketCandidate('$4')} ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at)]);
 const poll = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-poll',
   `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at)
     VALUES ($1,$2,$3,$4,clock_timestamp())
@@ -115,8 +136,15 @@ const poll = statement<'write', Owned & { clientId: string }, never>('write', 'b
     WHERE benchmark_native_devices.polled_at < clock_timestamp() - interval '15 seconds'`, c => [...values(c), c.clientId]);
 const activeDevices = statement<'read', Owned, { client_id: string }>('read', 'benchmark.active-devices',
   `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND polled_at > clock_timestamp() - interval '90 seconds'`, values);
+const refreshDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-refresh',
+  `UPDATE benchmark_native_devices SET polled_at=clock_timestamp() WHERE ${owner} AND client_id=$4
+    AND polled_at < clock_timestamp() - interval '15 seconds'`, c => [...values(c), c.clientId]);
+const lockDevice = statement<'lock', Owned & { clientId: string }, { client_id: string }>('lock', 'benchmark.device-lock',
+  `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND client_id=$4`, c => [...values(c), c.clientId]);
 const forProcessor = statement<'read', string, LocatedRow>('read', 'benchmark.due-find',
-  locate + ` AND available_at<=clock_timestamp() AND state IN ('submitted',${activeExecution}) ORDER BY available_at,created_at,run_id LIMIT 1`,
+  locate + ` AND available_at<=clock_timestamp() AND state IN ('submitted',${activeExecution})
+    AND (state='submitted' OR ${delivery('')} IS NULL OR ${acknowledged('')} IS NOT NULL)
+    ORDER BY available_at,created_at,run_id LIMIT 1`,
   c => [c]);
 
 function missing() {
@@ -137,7 +165,7 @@ function jobContext(projectId: string, requestId: string): WorkspaceContext {
 }
 
 function location(context: WorkspaceContext, row?: LocatedRow): BenchmarkCaseLocator | undefined {
-  return row ? { id: row.run_id, experimentId: row.experiment_id,
+  return row ? { id: row.run_id, experimentId: row.experiment_id, clientId: row.client_id,
     context: { ...context, workspaceId: row.workspace_id, principalId: row.owner_id } } : undefined;
 }
 
@@ -153,7 +181,10 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     ) => {
       const inserted = await session.execute(addExperiment, { ...context, id: row.experiment.id, key, hash, row });
       if (inserted.affectedRows === 1) {
-        if (cases.length) await addCases(session, context, row, cases);
+        if (cases.length) {
+          await addCases(session, context, row, cases);
+          await notifyWork(session, 'device-execution');
+        }
         return row;
       }
       const [prior] = await session.query(findByKey, { ...context, id: key });
@@ -196,12 +227,17 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
   const recordPollOperation = storage.transaction('record-poll', async (session, context, clientId: string) => {
     await session.execute(poll, { ...context, clientId });
   });
+  const refreshDevicesOperation = storage.transaction('refresh-devices', async (session, context,
+    devices: readonly { clientId: string; ownerId: string }[],
+  ) => {
+    await session.executeMany(refreshDevice, devices.map(device => ({ ...context, clientId: device.clientId, principalId: device.ownerId })));
+  });
   const activeDevicesOperation = storage.snapshot('active-devices',
     async (session, context) =>
       new Set((await session.query(activeDevices, context)).map(row => row.client_id)));
-  const caseForDeviceOperation = storage.snapshot('case-for-device',
-    async (session, context, clientId: string) =>
-      location(context, (await session.query(forDevice, { ...context, clientId }))[0]));
+  const readySocketClients = storage.snapshot('ready-socket-clients',
+    async (session, context, clientIds: readonly string[], at: number) =>
+      (await session.query(socketClients, { ...context, clientIds, at })).map(row => row.client_id));
   const dueCaseOperation = storage.snapshot('due-case',
     async (session, context, projectId: string) =>
       location(context, (await session.query(forProcessor, projectId))[0]));
@@ -213,15 +249,27 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     session.executeMany(addCase, cases.map(row => ({ ...context, id: row.result.execution.runId, row,
       experimentId: experiment.experiment.id, clientId: experiment.experiment.plan.clientId })));
 
-  const mutateCase = storage.transaction('change-case', async <T>(
+  async function changeCaseIn<T>(
     session: WriteSession, context: WorkspaceContext, id: string, change: (row: NativeBenchmarkCase) => T,
-  ) => {
+  ) {
     const key = { ...context, id };
     const [before] = await session.lockRows(lockCase, key, 'exclusive');
     const row = data<NativeBenchmarkCase>(before);
     const result = change(row);
     if (JSON.stringify(row) !== before.record_json) await session.execute(saveCase, { ...key, row });
     return result;
+  }
+  const mutateCase = storage.transaction('change-case', changeCaseIn);
+  const claimExecution = storage.transaction('claim-execution', async <T>(
+    session: WriteSession, context: WorkspaceContext, clientId: string, delivery: 'legacy' | 'socket', at: number,
+    claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator) => T,
+  ) => {
+    const key = { ...context, clientId, at };
+    if (!(await session.lockRows(lockDevice, key, 'exclusive')).length) return;
+    const locator = location(context, (await session.query(delivery === 'socket' ? forSocket : forDevice, key))[0]);
+    if (!locator) return;
+    const experiment = data<NativeBenchmarkExperiment>((await session.query(readExperiment, { ...context, id: locator.experimentId }))[0]);
+    return changeCaseIn(session, context, locator.id, row => claim(row, experiment, locator));
   });
   const changeExperiment = storage.transaction('change-experiment', async <T>(
     session: WriteSession, context: WorkspaceContext, id: string,
@@ -234,7 +282,10 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     const cases = old.map(row => data<NativeBenchmarkCase>(row));
     const { value, added } = change(exp, cases);
     if (JSON.stringify(exp) !== before.record_json) await session.execute(saveExperiment, { ...key, row: exp });
-    if (added?.length) await addCases(session, context, exp, added);
+    if (added?.length) {
+      await addCases(session, context, exp, added);
+      await notifyWork(session, 'device-execution');
+    }
     const changed = cases.filter((row, index) => JSON.stringify(row) !== old[index].record_json);
     if (changed.length) await session.executeMany(saveCase, changed.map(row => ({ ...context, id: row.result.execution.runId, row })));
     return value;
@@ -254,8 +305,10 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       return lookupCaseOperation(context, kind, projectId, id);
     },
     recordPoll: recordPollOperation,
+    refreshDevices: (context, devices) => devices.length ? refreshDevicesOperation(context, devices) : Promise.resolve(),
     activeDevices: activeDevicesOperation,
-    caseForDevice: caseForDeviceOperation,
+    readySocketClients: (context, clients, at) => clients.length ? readySocketClients(context, clients, at) : Promise.resolve([]),
+    claimExecution,
     due(projectId) {
       const context = jobContext(projectId, 'benchmark-dispatch');
       return dueCaseOperation(context, projectId);

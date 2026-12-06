@@ -347,10 +347,10 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 | 进程 | 配置与操作 |
 | --- | --- |
 | 平台 | 设置 `EVALUATION_BENCHMARK_MANIFEST` 指向目录 JSON，包含评测集 ID、名称、版本、执行和评分适配器、必需产物名和用例。产物使用 `answer.txt` 之类的纯文件名。每个用例单独保存 `executionPayload` 与 `evaluationPayload`。配置 `EVALUATION_BENCHMARK_SIGNING_KEY`、`EVALUATION_BENCHMARK_EVALUATOR_URL`、`BENCHMARK_EVALUATOR_ADMISSION_TOKEN`、`BENCHMARK_PLATFORM_URL`。 |
-| 登记设备 | 运行 `node --import tsx apps/client/cli/execute-benchmarks.ts`。沿用设备编号、专用令牌和 `DEVICE_CLIENT_*` 配置，另设 `DEVICE_BENCHMARK_RUNNER` 为执行程序绝对路径。程序读 stdin 中的用例 JSON，在独立工作目录写文件，向 stdout 返回产物名和媒体类型。需要本地配置时设置 `DEVICE_BENCHMARK_RUNNER_CONFIG`。 |
+| 登记设备 | 运行 `node --import tsx apps/client/cli/execute-evaluations.ts`。沿用设备编号、专用令牌和 `DEVICE_CLIENT_*` 配置，另设 `DEVICE_BENCHMARK_RUNNER` 为执行程序绝对路径。程序读 stdin 中的用例 JSON，在独立工作目录写文件，向 stdout 返回产物名和媒体类型。需要本地配置时设置 `DEVICE_BENCHMARK_RUNNER_CONFIG`。 |
 | 评分 | 运行 `node --import tsx apps/server/src/bootstrap/benchmark-evaluator.ts`。设置相同的 `BENCHMARK_EVALUATOR_ADMISSION_TOKEN` 与 `BENCHMARK_PLATFORM_URL`，以及 `BENCHMARK_EVALUATOR_KEY`、`BENCHMARK_EVALUATOR_BINARY`、`BENCHMARK_EVALUATOR_STATE_DIRECTORY` 和监听端口。每个评分进程使用权限为 `0700` 的独占目录。评分程序读取第一个参数指定的 JSON 和其中的本地产物路径，向 stdout 输出实际计算的 `score`、`verdict` 与 `summary`。 |
 
-设备登记并开始领取后，在新建实验中选择对应 Benchmark 数据集和在线设备。平台检查设备和配置后才能开始。实际执行成功并上传必需产物后，评分端校验字节和摘要，再执行评分程序。报告可查看状态、得分、失败原因及产物。设备一次处理一项用例。平台取消后拒绝迟到回传，运行中的外部程序由设备本地超时和运行器处理。
+设备登记并连接后，在新建实验中选择对应 Benchmark 数据集和在线设备。平台持久化用例，再通过 WebSocket 推送完整任务。设备在同一连接确认收件、报告进度和提交结果。产物文件通过 HTTP 上传，结果携带平台返回的产物引用。平台核对引用归属后，评分端校验字节和摘要，再运行评分程序。报告可查看状态、得分、失败原因及产物。设备一次处理一项用例。平台取消后拒绝迟到回传，运行中的外部程序由设备本地超时和运行器处理。
 
 正式验收需为目标 Benchmark 装配它的官方数据、镜像、设备运行器、Agent 和模型、评分程序及回调网络。隔离系统测试使用两个平台实例、登记设备进程和评分进程，以真实文件计算 0 分与 100 分。运行 `node --import tsx --test test/ST/benchmark-native.test.mjs`。可从报告预览静态 HTML 或下载原文件。从子用例发起诊断时，报告记录已选评分与相关产物，存在 Trace 时附上其固定版本。
 

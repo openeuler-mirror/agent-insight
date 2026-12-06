@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer, request as requestHttp } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import test from 'node:test';
 import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import WebSocket, { WebSocketServer } from 'ws';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const hash = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
@@ -52,6 +54,98 @@ async function waitFor(label, fn, instances = [], attempts = 180) {
   assert.fail(label + '\n' + instances.map(instance => instance.log()).join('\n'));
 }
 
+async function reconnectingDeviceProxy(t, origin, otherReplica) {
+  const bridge = new WebSocketServer({ noServer: true });
+  const seen = { connections: 0, commands: [], progress: [], results: [], uploads: [], uploadRequests: 0, legacy: 0,
+    rejectedCrossReference: undefined };
+  const server = createHttpServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/v1/projects/default/evaluation/benchmark/artifacts') {
+      seen.uploadRequests++;
+    } else {
+      seen.legacy++;
+      res.writeHead(405, { 'Content-Type': 'application/json' }).end('{"code":"DEVICE_HTTP_DISABLED_IN_TEST"}');
+      return;
+    }
+    const attempt = seen.uploadRequests;
+    const upstream = requestHttp(new URL(req.url, attempt === 2 ? otherReplica : origin), {
+      method: req.method, headers: req.headers,
+    }, response => {
+      if (response.statusCode === 201) {
+        const parts = [];
+        response.on('data', bytes => parts.push(bytes));
+        response.on('end', () => {
+          seen.uploads.push(JSON.parse(Buffer.concat(parts).toString()));
+          // Lose the response only after the API has persisted the artifact and its run binding.
+          if (attempt === 1) { res.destroy(); return; }
+          res.writeHead(response.statusCode, response.headers).end(Buffer.concat(parts));
+        });
+        return;
+      }
+      res.writeHead(response.statusCode, response.headers);
+      response.pipe(res);
+    });
+    upstream.on('error', () => res.destroy());
+    req.pipe(upstream);
+  });
+  server.on('upgrade', (req, socket, head) => {
+    const upstream = new WebSocket(new URL(req.url, origin.replace(/^http/, 'ws')), {
+      headers: { Authorization: req.headers.authorization },
+    });
+    upstream.on('error', () => socket.destroy());
+    upstream.on('close', () => socket.destroy());
+    socket.on('close', () => upstream.terminate());
+    upstream.once('open', () => bridge.handleUpgrade(req, socket, head, device => {
+      seen.connections++;
+      let crossReference;
+      device.on('error', () => upstream.terminate());
+      upstream.on('message', data => {
+        const frame = JSON.parse(data.toString());
+        if (frame.type === 'RECEIPT' && frame.requestId === crossReference?.requestId) {
+          seen.rejectedCrossReference = frame.error;
+          upstream.send(crossReference.original, { binary: false });
+          crossReference = undefined;
+          return;
+        }
+        if (frame.type === 'COMMAND') {
+          seen.commands.push({ id: frame.command.messageId, attempt: frame.command.attempt, type: frame.command.type });
+          if (seen.commands.length === 1) { device.terminate(); return; }
+        }
+        if (device.readyState === WebSocket.OPEN) device.send(data, { binary: false });
+      });
+      device.on('message', data => {
+        const frame = JSON.parse(data.toString());
+        if (frame.type === 'PROGRESS') seen.progress.push(frame.messageId);
+        if (frame.type === 'RESULT') {
+          seen.results.push(frame.messageId);
+          if (seen.results.length === 1) { device.terminate(); return; }
+          if (frame.messageId !== seen.results[0] && !seen.rejectedCrossReference) {
+            const { artifactId, sha256 } = seen.uploads[0];
+            const requestId = randomUUID();
+            crossReference = { requestId, original: data };
+            upstream.send(JSON.stringify({ ...frame, requestId, result: {
+              ...frame.result, artifacts: [{ ...frame.result.artifacts[0], artifactId, sha256 }],
+            } }));
+            return;
+          }
+        }
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: false });
+      });
+    }));
+  });
+  const sockets = new Set();
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    bridge.close();
+    return new Promise(resolve => server.close(resolve));
+  });
+  return { origin: 'http://127.0.0.1:' + server.address().port, seen };
+}
+
 test('Benchmark executes on an enrolled device and scores its uploaded artifacts across platform instances', { timeout: 150_000 }, async t => {
   const db = 'benchmark-native-' + randomUUID().slice(0, 10);
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
@@ -76,6 +170,7 @@ test('Benchmark executes on an enrolled device and scores its uploaded artifacts
 const fs = require('node:fs')
 const job = JSON.parse(fs.readFileSync(0, 'utf8'))
 if (job.callbackToken || !job.payload?.answer) process.exit(6)
+fs.appendFileSync(require('node:path').join(__dirname, 'runner-executions'), job.runId + String.fromCharCode(10))
 fs.writeFileSync('answer.txt', job.payload.answer)
 console.log(JSON.stringify({artifacts:[{name:'answer.txt',mediaType:'text/plain'}]}))
 `, { mode: 0o700 });
@@ -102,8 +197,9 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: projectToken,
-    OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'),
+    OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'), OBS_WORK_FALLBACK_MS: '500',
     EVALUATION_BENCHMARK_MANIFEST: manifest, EVALUATION_BENCHMARK_SIGNING_KEY: randomBytes(32).toString('base64url'),
+    EVALUATION_BENCHMARK_DEVICE_LEASE_MS: '2500',
     EVALUATION_BENCHMARK_EVALUATOR_URL: scorerUrl, BENCHMARK_EVALUATOR_ADMISSION_TOKEN: randomBytes(32).toString('base64url'),
     BENCHMARK_PLATFORM_URL: a,
   });
@@ -144,7 +240,8 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   assert.equal((await api(a, targetPath, 200)).items.find(item => item.clientId === device.clientId).ready, false);
   const devicePath = benchmark + '/devices/' + device.clientId + '/commands';
   await api(b, devicePath, 401);
-  const worker = child(t, 'apps/client/cli/execute-benchmarks.ts', { ...env, DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: project,
+  const proxy = await reconnectingDeviceProxy(t, b, a);
+  const worker = child(t, 'apps/client/cli/execute-evaluations.ts', { ...env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: project,
     DEVICE_CLIENT_ID: device.clientId, DEVICE_CLIENT_TOKEN: device.deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: join(suite, 'device-state'),
     DEVICE_BENCHMARK_RUNNER: deviceBinary,
   });
@@ -175,6 +272,22 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     const current = await api(b, reportPath, 200);
     return current.progress.completed === 2 ? current : undefined;
   }, [first, second, scorer, worker]);
+  const transport = proxy.seen;
+  const [lost, replay, nextCommand] = transport.commands;
+  assert.equal(lost.type, 'benchmark.execute');
+  assert.deepEqual(replay, { ...lost, attempt: lost.attempt + 1 });
+  assert.notEqual(nextCommand.id, lost.id);
+  assert.equal(transport.connections, 3, 'The device reconnects after losing a COMMAND and after losing a RESULT');
+  assert.equal(transport.legacy, 0, 'The device used HTTP only for artifact uploads');
+  assert.deepEqual(new Set(transport.progress), new Set([lost.id, nextCommand.id]));
+  assert.deepEqual(transport.results, [lost.id, lost.id, nextCommand.id]);
+  assert.equal(transport.uploadRequests, 3);
+  assert.deepEqual(transport.uploads[0], transport.uploads[1], 'The peer returns the original receipt after a lost HTTP response');
+  assert.deepEqual(transport.rejectedCrossReference, { status: 422, code: 'BENCHMARK_ARTIFACT_MISMATCH' });
+  assert.deepEqual([...new Set(transport.uploads.map(file => file.artifactId))].sort(),
+    scored.cases.flatMap(row => row.submissions.map(file => file.artifactId)).sort());
+  assert.deepEqual((await readFile(join(suite, 'runner-executions'), 'utf8')).trim().split('\n'), [lost.id, nextCommand.id]);
+  t.diagnostic(JSON.stringify({ ...transport, executions: 2 }));
   assert.deepEqual(await api(a, reportPath, 200), scored);
   const cases = new Map(scored.cases.map(row => [row.caseId, row]));
   for (const [id, score, outcome, output] of [['correct', 100, 'pass', 'Shipped'], ['wrong', 0, 'fail', 'Delayed']]) {

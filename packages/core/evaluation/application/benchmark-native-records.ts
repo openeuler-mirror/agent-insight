@@ -25,6 +25,7 @@ export interface NativeBenchmarkCase {
   executionReceipt?: { hash: string; status: 'submitted' | 'execution_failed' | 'submission_invalid' };
   evaluationReceipt?: { hash: string; result: BenchmarkNormalizedResult };
   executionDeadline?: number;
+  deviceDelivery?: { attempt: number; digest: string; acknowledgedAt?: number };
   evaluationDeadline?: number;
   dispatchAttempts?: number;
   dispatchAccepted?: boolean;
@@ -36,6 +37,7 @@ export interface BenchmarkCaseLocator {
   context: WorkspaceContext;
   id: string;
   experimentId: string;
+  clientId: string;
 }
 
 export interface NativeBenchmarkRecords {
@@ -50,8 +52,11 @@ export interface NativeBenchmarkRecords {
   getPreparation(context: WorkspaceContext, id: string): Promise<BenchmarkEnvironment>;
   lookup(projectId: string, kind: 'execution' | 'evaluation', resourceId: string, requestId?: string): Promise<BenchmarkCaseLocator | undefined>;
   recordPoll(context: WorkspaceContext, clientId: string): Promise<void>;
+  refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   activeDevices(context: WorkspaceContext): Promise<Set<string>>;
-  caseForDevice(context: WorkspaceContext, clientId: string): Promise<BenchmarkCaseLocator | undefined>;
+  readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number): Promise<readonly string[]>;
+  claimExecution<T>(context: WorkspaceContext, clientId: string, delivery: 'legacy' | 'socket', at: number,
+    claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator) => T): Promise<T | undefined>;
   due(projectId: string): Promise<BenchmarkCaseLocator | undefined>;
   getCase(locator: BenchmarkCaseLocator): Promise<NativeBenchmarkCase>;
   changeCase<T>(locator: BenchmarkCaseLocator, change: (row: NativeBenchmarkCase) => T): Promise<T>;

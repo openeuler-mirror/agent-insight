@@ -34,6 +34,7 @@ export type BenchmarkLocalResult = {
 };
 
 const failures: Record<string, string> = {
+  DEVICE_BENCHMARK_COMMAND_INVALID: 'The device received an invalid Benchmark task.',
   DEVICE_BENCHMARK_RUNNER_FAILED: 'The configured Benchmark runner did not exit successfully.',
   DEVICE_BENCHMARK_RUNNER_TIMEOUT: 'The Benchmark runner exceeded the selected time limit.',
   DEVICE_BENCHMARK_RUNNER_OUTPUT_INVALID: 'The Benchmark runner output did not contain a valid artifact manifest.',
@@ -41,7 +42,7 @@ const failures: Record<string, string> = {
   DEVICE_BENCHMARK_RUN_INTERRUPTED: 'The device stopped before recording the Benchmark runner result.',
 };
 
-export function benchmarkLocalFailure(code: string, elapsedSeconds = 0): BenchmarkLocalResult {
+export function benchmarkLocalFailure(code: string, elapsedSeconds = 0): Extract<BenchmarkLocalResult, { status: 'failed' }> {
   const message = failures[code] ?? failures.DEVICE_BENCHMARK_RUNNER_FAILED;
   return { status: 'failed', facts: { elapsedSeconds }, artifacts: [], error: { code, message } };
 }
@@ -119,6 +120,7 @@ function run(binary: string, configPath: string | undefined, workspace: string, 
     child.on('close', code => {
       clearTimeout(timer);
       if (forceStop) clearTimeout(forceStop);
+      if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
       signal?.removeEventListener('abort', cancel);
       if (failure) return reject(failure);
       if (code !== 0) return reject(new Error('DEVICE_BENCHMARK_RUNNER_FAILED'));

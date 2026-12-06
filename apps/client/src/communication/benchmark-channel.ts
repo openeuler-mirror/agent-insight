@@ -9,7 +9,7 @@ const safeText = (value: unknown, max: number) => typeof value === 'string' && v
   value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 type ExecutionStage = Extract<BenchmarkCallbackProgress, { kind: 'execution' }>['stage'];
 
-function parseDelivery(raw: unknown): BenchmarkDeviceDelivery {
+export function parseBenchmarkDelivery(raw: unknown): BenchmarkDeviceDelivery {
   const item = raw as Partial<BenchmarkDeviceDelivery> | null;
   if (!item || typeof item.runId !== 'string' || !deviceIdPattern.test(item.runId) ||
       !safeText(item.caseId, 256) || !safeText(item.externalCaseId, 256) || !safeText(item.adapterKey, 128) ||
@@ -34,7 +34,7 @@ export function createBenchmarkChannel(config: { url: string; projectId: string;
     async poll(signal?: AbortSignal) {
       const response = await requests('/devices/' + config.clientId + '/commands', 'GET', undefined, signal) as { items?: unknown } | undefined;
       if (!Array.isArray(response?.items) || response.items.length > 1) throw new Error('DEVICE_BENCHMARK_POLL_INVALID');
-      return response.items.map(parseDelivery);
+      return response.items.map(parseBenchmarkDelivery);
     },
     async heartbeat(signal?: AbortSignal) {
       const response = await lifecycle('/heartbeat', 'POST', {}, signal) as { nextHeartbeatSeconds?: number } | undefined;

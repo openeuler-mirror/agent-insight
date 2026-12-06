@@ -14,6 +14,9 @@ import { json, readJsonPayload, type ProjectRequest } from '../http/project-requ
 const credential = (req: IncomingMessage) =>
   typeof req.headers.authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1] : undefined;
 
+export const parseBenchmarkDeviceProgress = (input: unknown) => parseBenchmarkCallbackProgress(input, 'execution');
+export const parseBenchmarkDeviceResult = parseBenchmarkExecutionCompletion;
+
 function identifier(value: string, key: string) {
   try {
     return benchmarkString(decodeURIComponent(value), key);

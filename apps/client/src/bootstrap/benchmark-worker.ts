@@ -1,10 +1,14 @@
+import { createHash } from 'node:crypto';
 import { lstat, mkdir, rm } from 'node:fs/promises';
 import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import type { BenchmarkChannel } from '../communication/benchmark-channel';
+import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
+import { createBenchmarkChannel, parseBenchmarkDelivery, type BenchmarkChannel } from '../communication/benchmark-channel';
 import { openDeviceSpool } from '../communication/device-spool';
 import { DeviceRequestError } from '../communication/device-request';
+import type { DeviceCommandSocket } from '../communication/evaluation-websocket';
 import { benchmarkLocalFailure, readBenchmarkArtifact, type BenchmarkLocalResult, type createBenchmarkRunner } from '../handlers/benchmark-execution';
+import type { DeviceCommandHandler } from './device-command-worker';
 
 type ArtifactReceipt = BenchmarkExecutionCompletion['artifacts'][number];
 
@@ -21,12 +25,23 @@ export function openBenchmarkSpool(root: string, scope: string) {
   return openDeviceSpool<StoredBenchmark>(root, scope);
 }
 
-export function createBenchmarkWorker(
-  spool: Awaited<ReturnType<typeof openBenchmarkSpool>>, channel: BenchmarkChannel,
-  run: Awaited<ReturnType<typeof createBenchmarkRunner>>,
-  onRejected?: (code: string) => void,
-) {
-  async function collect(record: StoredBenchmark, workspace: string, signal?: AbortSignal) {
+export function benchmarkSpoolScope(config: { url: string; projectId: string; clientId: string }) {
+  return createHash('sha256').update(JSON.stringify(['benchmark', new URL(config.url).href.replace(/\/$/, ''),
+    config.projectId, config.clientId])).digest('hex');
+}
+
+type BenchmarkSpool = Awaited<ReturnType<typeof openBenchmarkSpool>>;
+type Run = Awaited<ReturnType<typeof createBenchmarkRunner>>;
+type Transfers = Pick<BenchmarkChannel, 'progress' | 'upload'>;
+export const benchmarkExecutionCapability = { type: 'benchmark.execute', version: '1' } as const;
+
+function benchmarkFence(error: DeviceRequestError) {
+  return error.status === 409 && error.code === 'BENCHMARK_CALLBACK_CONFLICT' ||
+    error.status === 404 && error.code === 'BENCHMARK_NOT_FOUND';
+}
+
+function persistedBenchmarkExecution(spool: BenchmarkSpool, run: Run) {
+  async function collect(record: StoredBenchmark, workspace: string, channel: Transfers, signal?: AbortSignal) {
     if (!record.local) {
       let local: BenchmarkLocalResult;
       if (record.started) {
@@ -50,7 +65,7 @@ export function createBenchmarkWorker(
     return record;
   }
 
-  async function prepareCompletion(record: StoredBenchmark, workspace: string, signal?: AbortSignal) {
+  async function prepareCompletion(record: StoredBenchmark, workspace: string, channel: Transfers, signal?: AbortSignal) {
     let local = record.local!;
     if (!record.uploading && local.status === 'succeeded') {
       await channel.progress(record.command, 'collecting', signal);
@@ -82,17 +97,23 @@ export function createBenchmarkWorker(
     return completion;
   }
 
+  return async (record: StoredBenchmark, channel: Transfers, signal?: AbortSignal) => {
+    if (record.completion) return record.completion;
+    const workspace = spool.workspace(record.command.runId);
+    return prepareCompletion(await collect(record, workspace, channel, signal), workspace, channel, signal);
+  };
+}
+
+export function createBenchmarkWorker(spool: BenchmarkSpool, channel: BenchmarkChannel, run: Run, onRejected?: (code: string) => void) {
+  const prepare = persistedBenchmarkExecution(spool, run);
   async function process(record: StoredBenchmark, signal?: AbortSignal) {
     const { command } = record;
-    const workspace = spool.workspace(command.runId);
     try {
-      const prepared = record.completion ?? await prepareCompletion(await collect(record, workspace, signal), workspace, signal);
+      const prepared = await prepare(record, channel, signal);
       await channel.complete(command, prepared, signal);
       await spool.remove(command.runId);
     } catch (error) {
-      if (!(error instanceof DeviceRequestError) ||
-          !((error.status === 409 && error.code === 'BENCHMARK_CALLBACK_CONFLICT') ||
-            (error.status === 404 && error.code === 'BENCHMARK_NOT_FOUND'))) throw error;
+      if (!(error instanceof DeviceRequestError) || !benchmarkFence(error)) throw error;
       await spool.archive(command.runId);
       onRejected?.(error.code);
     }
@@ -114,4 +135,61 @@ export function createBenchmarkWorker(
       return true;
     },
   };
+}
+
+export function createBenchmarkCommandHandler(
+  spool: BenchmarkSpool, socket: Pick<DeviceCommandSocket, 'progress'>, config: Parameters<typeof createBenchmarkChannel>[0], run: Run,
+): DeviceCommandHandler {
+  const prepare = persistedBenchmarkExecution(spool, run);
+  const { upload } = createBenchmarkChannel(config);
+  async function execute(command: DeviceSocketCommand, signal?: AbortSignal) {
+    let delivery: BenchmarkDeviceDelivery;
+    try {
+      delivery = parseBenchmarkDelivery(command.input);
+      if (delivery.runId !== command.messageId) throw new Error('DEVICE_BENCHMARK_COMMAND_INVALID');
+    } catch {
+      return failureCompletion('DEVICE_BENCHMARK_COMMAND_INVALID');
+    }
+    const existing = await spool.read(command.messageId);
+    const stored = { ...delivery, messageId: command.messageId };
+    if (existing && JSON.stringify(existing.command) !== JSON.stringify(stored)) {
+      throw new DeviceRequestError(409, 'BENCHMARK_CALLBACK_CONFLICT');
+    }
+    const record = existing ?? { command: stored };
+    if (!existing) await spool.save(record);
+    return prepare(record, {
+      async progress(_delivery, stage, progressSignal) {
+        if (await socket.progress(command, { kind: 'execution', stage, occurredAt: new Date().toISOString() }, progressSignal) !== 'received') {
+          throw new DeviceRequestError(409, 'BENCHMARK_CALLBACK_CONFLICT');
+        }
+      },
+      upload,
+    }, signal);
+  }
+  return {
+    capability: benchmarkExecutionCapability,
+    execute,
+    resume: execute,
+    async cancelled(command) {
+      const record = await spool.read(command.messageId);
+      const workspaceRemoved = await rm(spool.workspace(command.messageId), { recursive: true, force: true }).then(() => true, () => false);
+      return failureCompletion('DEVICE_BENCHMARK_RUN_INTERRUPTED', workspaceRemoved, record?.receipts, record?.local?.facts.elapsedSeconds);
+    },
+    async settled(command) {
+      const record = await spool.read(command.messageId);
+      if (!record) return;
+      await rm(spool.workspace(command.messageId), { recursive: true, force: true });
+      await spool.remove(command.messageId);
+    },
+    async fenced(command, error) {
+      if (!benchmarkFence(error)) return false;
+      if (await spool.read(command.messageId)) await spool.archive(command.messageId);
+      return true;
+    },
+  };
+}
+
+function failureCompletion(code: string, workspaceRemoved = false, artifacts: ArtifactReceipt[] = [], elapsedSeconds = 0): BenchmarkExecutionCompletion {
+  const local = benchmarkLocalFailure(code, elapsedSeconds);
+  return { kind: 'execution', status: 'failed', artifacts, runFacts: { ...local.facts }, cleanup: { workspaceRemoved }, error: local.error };
 }
