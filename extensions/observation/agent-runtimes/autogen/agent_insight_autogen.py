@@ -26,7 +26,9 @@ _agent_owner = ContextVar("insight_agent_owner", default=None)
 _model_wrappers = weakref.WeakValueDictionary()
 _model_lock = threading.Lock()
 _configure_lock = threading.Lock()
-_PROJECT_TRACE_PATH = re.compile(r"/v1/projects/[A-Za-z0-9_-]+/observation/otlp/v1/traces")
+_PROJECT_TRACE_PATH = re.compile(r"/v1/projects/[A-Za-z0-9_-]+/observation/otlp/v1/traces/?$")
+_LEGACY_TRACE_PATH = "/api/ingest/otel/v1/traces"
+_DEFAULT_TRACE_PATH = "/v1/projects/default/observation/otlp/v1/traces"
 logger = logging.getLogger(__name__)
 
 
@@ -291,10 +293,23 @@ class ObservedModel:
                     yield item
 
 
+def _resolve_endpoint(endpoint, *, platform_base=False):
+    url = urlsplit(endpoint)
+    path = url.path.rstrip("/")
+    if path.endswith(_LEGACY_TRACE_PATH):
+        new_path = path.removesuffix(_LEGACY_TRACE_PATH) + _DEFAULT_TRACE_PATH
+    elif not path or platform_base and not path.endswith("/v1/traces"):
+        new_path = path + _DEFAULT_TRACE_PATH
+    else:
+        return endpoint
+    return url._replace(path=new_path).geturl()
+
+
 def configure(endpoint, api_key, provider=None):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    endpoint = _resolve_endpoint(endpoint)
     with _configure_lock:
         current = trace.get_tracer_provider()
         if not isinstance(current, trace.ProxyTracerProvider) and provider is not current:
@@ -309,7 +324,7 @@ def configure(endpoint, api_key, provider=None):
             if configured != (endpoint, api_key):
                 raise ValueError("AutoGen Trace is already configured with different settings")
             return provider
-        scoped = _PROJECT_TRACE_PATH.fullmatch(urlsplit(endpoint).path)
+        scoped = _PROJECT_TRACE_PATH.search(urlsplit(endpoint).path)
         headers = {"Authorization": f"Bearer {api_key}"} if scoped else {"x-witty-api-key": api_key}
         exporter = OTLPSpanExporter(endpoint=endpoint, headers=headers)
         provider.add_span_processor(AssociationProcessor())
@@ -346,14 +361,14 @@ def _settings(env_file):
         base = values.get("AGENT_INSIGHT_URL", "").strip().rstrip("/")
         if not base:
             raise ValueError("Set AGENT_INSIGHT_URL in .env or the process environment")
-        endpoint = base + "/api/ingest/otel/v1/traces"
+        endpoint = _resolve_endpoint(base, platform_base=True)
     parsed = urlsplit(endpoint)
     if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.query or parsed.fragment or parsed.username or parsed.password:
         raise ValueError("Agent Insight Trace requires an HTTP(S) URL without credentials, query or fragment")
     api_key = values.get("AGENT_INSIGHT_API_KEY", "").strip()
     if not api_key:
         raise ValueError("Set AGENT_INSIGHT_API_KEY in .env or the process environment")
-    return endpoint, api_key
+    return _resolve_endpoint(endpoint), api_key
 
 
 def _model_name(client):

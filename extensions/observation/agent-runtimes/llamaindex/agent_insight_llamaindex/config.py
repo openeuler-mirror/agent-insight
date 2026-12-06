@@ -24,6 +24,10 @@ from pathlib import Path
 from typing import Any
 
 
+_LEGACY_TRACE_PATH = "/api/ingest/otel/v1/traces"
+_DEFAULT_TRACE_PATH = "/v1/projects/default/observation/otlp/v1/traces"
+
+
 def _default_home() -> Path:
     if os.environ.get("AGENT_INSIGHT_DATA_DIR"):
         raise RuntimeError("AGENT_INSIGHT_DATA_DIR is no longer supported; use AGENT_INSIGHT_HOME.")
@@ -38,13 +42,20 @@ def _default_spool_root() -> Path:
 def _account_namespace(api_key: str, endpoint: str = "") -> str:
     if not api_key:
         return "unconfigured"
-    destination = _normalize_endpoint(endpoint)
-    digest = hashlib.sha256(f"{destination}\0{api_key}".encode()).hexdigest()[:16]
+    digest = hashlib.sha256(f"{endpoint}\0{api_key}".encode()).hexdigest()[:16]
     return f"account-{digest}"
 
 
 def _default_spool_dir(api_key: str = "", endpoint: str = "") -> Path:
-    return _default_spool_root() / _account_namespace(api_key, endpoint) / "spool"
+    root = _default_spool_root()
+    destination = _normalize_endpoint(endpoint)
+    if api_key and destination.endswith(_DEFAULT_TRACE_PATH):
+        # Keep pending batches for the same host and account when only its route changes.
+        previous = destination.removesuffix(_DEFAULT_TRACE_PATH) + _LEGACY_TRACE_PATH
+        existing = root / _account_namespace(api_key, previous) / "spool"
+        if existing.is_dir():
+            return existing
+    return root / _account_namespace(api_key, destination) / "spool"
 
 
 def _default_user() -> str:
@@ -75,9 +86,11 @@ def _normalize_endpoint(value: str) -> str:
     endpoint = value.strip().rstrip("/")
     if not endpoint:
         return ""
-    if endpoint.endswith("/api/ingest/otel/v1/traces") or endpoint.endswith("/v1/traces"):
+    if endpoint.endswith(_LEGACY_TRACE_PATH):
+        return endpoint.removesuffix(_LEGACY_TRACE_PATH) + _DEFAULT_TRACE_PATH
+    if endpoint.endswith("/v1/traces"):
         return endpoint
-    return f"{endpoint}/api/ingest/otel/v1/traces"
+    return endpoint + _DEFAULT_TRACE_PATH
 
 
 @dataclass(slots=True)

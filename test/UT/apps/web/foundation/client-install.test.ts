@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
+import { autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
@@ -107,11 +107,9 @@ test('every installable framework has a project reporting target and channels ar
     assert(routes.every(route => route.url.startsWith(origin + '/v1/projects/example/observation/')));
   }
   const routes = collectorReportingTargets(origin, project, ['claude', 'deepseek-harness', 'codeagent', 'trae', 'opencode', 'codex', 'pi-agent', 'dify', 'qwencode', 'mcts-xgovernor']);
-  assert.deepEqual(routes.find(route => route.key === 'logs')?.frameworks, ['claude', 'deepseek-harness', 'codeagent', 'qwencode']);
-  assert.deepEqual(routes.find(route => route.key === 'snapshot')?.frameworks, ['trae']);
-  assert.deepEqual(routes.find(route => route.key === 'traces')?.frameworks, ['opencode', 'codex', 'pi-agent', 'dify', 'qwencode', 'mcts-xgovernor']);
-  assert.equal(routes.find(route => route.key === 'bindings')?.url, origin + '/v1/projects/example/observation/ingest/collaborations/sessions');
-  assert.deepEqual(routes.find(route => route.key === 'bindings')?.frameworks, ['mcts-xgovernor']);
+  assert.deepEqual(routes.find(route => route.key === 'logs')?.frameworks, ['claude', 'deepseek-harness', 'codeagent', 'qwencode', 'mcts-xgovernor']);
+  assert.deepEqual(routes.find(route => route.key === 'traces')?.frameworks, ['trae', 'opencode', 'codex', 'pi-agent', 'dify', 'qwencode', 'mcts-xgovernor']);
+  assert.deepEqual(routes.map(route => route.key).sort(), ['logs', 'metrics', 'traces']);
 });
 
 test('OpenCode displays the project collector configuration', () => {
@@ -235,15 +233,20 @@ test('the short command passes Dify and MCTS values as literal shell arguments',
   ]);
 });
 
-test('copies scoped Langfuse variables with the verified username and key, and protects the AutoGen asset download', () => {
+test('LangChain and LangGraph configure a direct OTLP exporter with a scoped Bearer key', () => {
+  const setup = langChainTraceConfig('https://platform.example', 'project', 'sample-key');
+  assert.equal(setup.traceEndpoint, 'https://platform.example/v1/projects/project/observation/otlp/v1/traces');
+  assert.match(setup.environment, /AGENT_INSIGHT_CAPTURE_TOKEN=sample-key/);
+  assert.doesNotMatch(setup.environment, /LANGFUSE_SECRET_KEY|observation\/langfuse/);
+  assert.match(setup.code, /span_exporter=exporter/);
+  assert.match(setup.code, /headers=\{"Authorization": "Bearer " \+ os\.environ\["AGENT_INSIGHT_CAPTURE_TOKEN"\]\}/);
+  assert.match(setup.code, /CallbackHandler\(public_key=/);
+  assert.doesNotMatch(setup.code, /sample-key/);
+});
+
+test('protects the AutoGen asset download', () => {
   const origin = 'https://platform.example';
   const key = 'sample-key';
-  assert.equal(langfuseTraceConfig(origin, 'project', { username: 'account-user', apiKey: key }).environment, [
-    'LANGFUSE_BASE_URL=https://platform.example/v1/projects/project/observation/langfuse',
-    'LANGFUSE_PUBLIC_KEY=account-user',
-    'LANGFUSE_SECRET_KEY=sample-key',
-    'LANGFUSE_OTEL_COMPRESSION=none',
-  ].join('\n'));
   const filename = 'agent_insight_autogen-0.1.0-py3-none-any.whl';
   const commands = autoGenPackageCommands(origin, filename, key)!;
   assert.match(commands.install, /Authorization: Bearer sample-key/);

@@ -16,10 +16,16 @@ export interface FrameworkSessionState {
   readonly agentName?: string;
   readonly skill?: string;
   readonly skillVersion?: string;
+  readonly logAnchor?: {
+    readonly spanId: string;
+    readonly timeUnixNano: string;
+    readonly initialReplayComplete?: true;
+  };
 }
 
 export interface FrameworkIntakeLedger {
   register(context: WorkspaceContext, id: string, transition: (previous?: FrameworkSessionState) => FrameworkSessionState): Promise<FrameworkSessionState>;
+  read(context: WorkspaceContext, id: string): Promise<FrameworkSessionState | undefined>;
   recordSupplements(context: WorkspaceContext, id: string, items: readonly FrameworkContextItem[]): Promise<{
     state?: FrameworkSessionState; stored: number; truncated: number;
   }>;
@@ -32,6 +38,7 @@ const traceRoot = (id: string) => frameworkDigest([id, 'root']).slice(0, 16);
 const claudeAliases = new Set(['claude', 'claudecode', 'claude-code', 'claude_code']);
 const frameworkName = (value: string) => claudeAliases.has(value.trim().toLowerCase()) ? 'claudecode' : value.trim().toLowerCase();
 const sessionKey = (framework: string, taskId: string) => frameworkDigest([framework, taskId]);
+const claudeLogsKey = (taskId: string) => frameworkDigest(['claudecode', taskId, 'otlp-log']);
 
 function span(state: FrameworkSessionState, key: string, name: string, time: number,
   values: Readonly<Record<string, ObservationValue | undefined>>, root = false, parentKey?: string, endTime = time): ObservationSpan {
@@ -67,9 +74,15 @@ export function createStoredObservationFramework(
 
   async function publishSupplements(context: WorkspaceContext, state: FrameworkSessionState, key: string) {
     const items = await ledger.supplements(context, key);
-    await publish(context, items.map(item => span(state, 'supplement:' + frameworkDigest(item), item.kind, state.startedAt, {
-      'agent_insight.framework.context_kind': item.kind, context: item.value,
-    })));
+    const anchor = state.logAnchor;
+    await publish(context, items.map(item => {
+      const id = 'supplement:' + frameworkDigest(item);
+      const attributes = { 'agent_insight.framework.context_kind': item.kind, context: item.value };
+      if (!anchor) return span(state, id, item.kind, state.startedAt, attributes);
+      return { traceId: state.traceId, spanId: frameworkDigest([state.traceId, id]).slice(0, 16), parentSpanId: anchor.spanId,
+        name: item.kind, startTimeUnixNano: anchor.timeUnixNano, endTimeUnixNano: anchor.timeUnixNano,
+        attributes: { ...attributes, 'agent_insight.framework': 'claudecode', 'agent_insight.source': 'otlp-log' } };
+    }));
   }
 
   return {
@@ -120,7 +133,24 @@ export function createStoredObservationFramework(
       const key = sessionKey('claudecode', id);
       const { state, stored, truncated } = await ledger.recordSupplements(context, key, items);
       if (state) await publishSupplements(context, state, key);
+      const logState = await ledger.read(context, claudeLogsKey(id));
+      if (logState) await publishSupplements(context, logState, key);
       return { status: 'accepted', received: items.length, stored, truncated, sessionId: id };
+    },
+    async bindClaudeLogTrace(context, trace) {
+      const id = trace.sessionId.trim();
+      const key = claudeLogsKey(id);
+      // Make the anchor visible before replay so concurrent supplements can publish against it.
+      const state = await ledger.read(context, key) ?? await ledger.register(context, key, previous => previous ?? {
+        traceId: trace.traceId, framework: 'claudecode', taskId: id, startedAt: Number(BigInt(trace.startTimeUnixNano) / 1_000_000n),
+        logAnchor: { spanId: trace.spanId, timeUnixNano: trace.startTimeUnixNano },
+      });
+      const anchor = state.logAnchor;
+      if (!anchor || anchor.initialReplayComplete) return;
+      await publishSupplements(context, state, sessionKey('claudecode', id));
+      await ledger.register(context, key, previous => previous?.logAnchor?.initialReplayComplete
+        ? previous
+        : { ...state, logAnchor: { ...anchor, initialReplayComplete: true } });
     },
   };
 }

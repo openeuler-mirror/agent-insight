@@ -131,7 +131,8 @@ def append_events(entries, config):
         key = stored.get("apiKey") if isinstance(stored, dict) else None
         if not isinstance(endpoint, str) or not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,4096}", key):
             return
-        scope = hashlib.sha256((endpoint + "\0" + key).encode("utf-8")).hexdigest()
+        identity = re.sub(r"/otlp/v1/traces$", "/ingest/upload", endpoint)
+        scope = hashlib.sha256((identity + "\0" + key).encode("utf-8")).hexdigest()
         folder = root / "otel_data" / "trae-native" / scope
     folder = folder / "queue"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)

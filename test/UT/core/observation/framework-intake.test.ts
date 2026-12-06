@@ -19,6 +19,7 @@ test('reuses a stored session and emits a completion when a snapshot finishes', 
   const observations = new Map<string, ReturnType<typeof parseOtlp>>();
   const ledger: FrameworkIntakeLedger = {
     async register(_context, _identity, action) { return stored = action(stored); },
+    async read() { return stored; },
     async recordSupplements() { return { stored: 0, truncated: 0 }; },
     async supplements() { return []; },
   };
@@ -130,6 +131,7 @@ test('OpenCode snapshots index real model calls, deduplicate tool evidence and c
   const store = new Map<string, ObservationSpan>();
   const intake = createStoredObservationFramework({
     async register(_context, _key, next) { return state = next(state); },
+    async read() { return state; },
     async recordSupplements() { return { stored: 0, truncated: 0 }; },
     async supplements() { return []; },
   }, {

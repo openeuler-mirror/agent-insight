@@ -2,7 +2,7 @@
   "name": "agent-insight-trae-collector",
   "displayName": "Agent Insight TRAE Collector",
   "description": "全链路 Trace 采集器 — 采集 TRAE Agent/LLM/Tool/MCP 调用数据并上报到 Agent Insight 平台",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "agent-insight",
   "license": "Apache-2.0",
   "icon": "icon.png",

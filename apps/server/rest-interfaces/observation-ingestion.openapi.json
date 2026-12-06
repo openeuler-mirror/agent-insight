@@ -117,6 +117,7 @@
         "operationId": "ObservationOtlp_exportLogs",
         "x-implementation-status": "implemented",
         "summary": "接收 OTLP/HTTP logs",
+        "description": "接收框架日志。协作会话、协作事件和 Claude Code 上下文使用结构化 LogRecord，业务记录持久后返回 X-Agent-Insight-Observation-Events-Accepted。",
         "security": [
           {
             "ProjectBearer": []
@@ -3213,6 +3214,17 @@
     "responses": {
       "OtlpExportAccepted": {
         "description": "已受理全部数据，按请求编码返回空的 OTLP ExportServiceResponse。Trace 异步索引。",
+        "headers": {
+          "X-Agent-Insight-Observation-Events-Accepted": {
+            "description": "仅在 Logs 请求中的结构化 Claude 上下文或协作事件已持久化后返回。未返回时此响应只确认普通 OTLP 受理。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {

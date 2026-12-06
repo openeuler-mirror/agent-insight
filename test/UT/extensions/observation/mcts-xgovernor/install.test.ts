@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
+import { decodeOtlpAttributes, decodeOtlpValue, parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
 import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../../packages/core/observation/validation/observation-relationship-input';
 
 const runCommand = promisify(execFile);
@@ -16,8 +16,7 @@ function run(file: string, args: string[], options: { env?: NodeJS.ProcessEnv; c
 }
 const project = '/v1/projects/default/observation';
 const trace = project + '/otlp/v1/traces';
-const sessions = project + '/ingest/collaborations/sessions';
-const events = project + '/ingest/collaborations/events';
+const logs = project + '/otlp/v1/logs';
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1');
@@ -57,8 +56,10 @@ test('installed MCTS xGovernor wrapper captures OTLP trace and collaboration ove
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     delivered.push({ path: request.url, authorization: request.headers.authorization, oldKey: request.headers['x-witty-api-key'], body });
-    const code = request.headers.authorization !== 'Bearer mcts-fixture-key' ? 401 : request.url === trace ? 200 : 201;
-    response.writeHead(code, { 'content-type': 'application/json' }).end('{}');
+    const available = request.url === trace || request.url === logs;
+    const code = request.headers.authorization !== 'Bearer mcts-fixture-key' ? 401 : available ? 200 : 404;
+    response.writeHead(code, { 'content-type': 'application/json', ...(request.url === logs && code === 200
+      ? { 'X-Agent-Insight-Observation-Events-Accepted': '1' } : {}) }).end('{}');
   });
   const upstream = createServer((request, response) => {
     upstreamCalls.push(request.url ?? '');
@@ -123,6 +124,7 @@ if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE byte
   for (const request of delivered.slice(1)) {
     assert.equal(request.authorization, 'Bearer mcts-fixture-key');
     assert.equal(request.oldKey, undefined);
+    assert([trace, logs].includes(request.path ?? ''), 'Requests only use the project OTLP endpoints');
   }
   const traces = delivered.filter(item => item.path === trace).flatMap(item => parseOtlp(item.body, true));
   assert(traces.some(span => span.name === 'tool.task'));
@@ -130,8 +132,24 @@ if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE byte
   const turn = traces.find(span => span.name === 'llm.xgovernor.turn');
   assert.equal(turn?.attributes['output.value'], 'MCTS fixture answer');
   assert.equal(turn?.attributes['llm.token_count.total'], '10');
-  const bindings = delivered.filter(item => item.path === sessions).map(item => parseCollaborationBinding(item.body));
-  const relationships = delivered.filter(item => item.path === events).map(item => parseCollaborationEvent(item.body));
+  const records = delivered.filter(item => item.path === logs).map(item => {
+    const { resourceLogs } = item.body as { resourceLogs: { resource: { attributes: unknown }, scopeLogs: {
+      scope: { name: string }, logRecords: { eventName: string; timeUnixNano: string; body: unknown }[],
+    }[] }[] };
+    assert.equal(resourceLogs.length, 1);
+    assert.deepEqual(decodeOtlpAttributes(resourceLogs[0].resource.attributes), {
+      'service.name': 'mcts-xgovernor', 'agent_insight.framework': 'mcts-xgovernor',
+    });
+    const [scope] = resourceLogs[0].scopeLogs;
+    assert.equal(scope.scope.name, 'agent-insight.mcts-xgovernor');
+    assert.equal(scope.logRecords.length, 1);
+    assert.match(scope.logRecords[0].timeUnixNano, /^\d{19}$/);
+    return scope.logRecords[0];
+  });
+  const bindings = records.filter(item => item.eventName === 'agent_insight.collaboration.session')
+    .map(item => parseCollaborationBinding(decodeOtlpValue(item.body)));
+  const relationships = records.filter(item => item.eventName === 'agent_insight.collaboration.event')
+    .map(item => parseCollaborationEvent(decodeOtlpValue(item.body)));
   assert.equal(bindings.length, 2);
   assert.equal(relationships.length, 1);
   assert(bindings.some(binding => binding.sessionId === relationships[0].fromSessionId));

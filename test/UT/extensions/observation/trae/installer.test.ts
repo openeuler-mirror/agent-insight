@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -9,8 +10,9 @@ import { test } from 'node:test';
 import { loadTraeConnection, resolveTraeHome, scopedSpool } from '../../../../../extensions/observation/agent-runtimes/trae/src/connection';
 import { SpoolReader } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/spool';
 import { UploadEngine } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/upload-engine';
+import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
 
-test('Trae distribution installs registered hooks and preserves separate account queues', async t => {
+test('Trae distribution upgrades a queued snapshot account to OTLP without reading another account', async t => {
   const root = mkdtempSync(join(tmpdir(), 'trae-install-fixture-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const isolatedUser = join(root, 'user');
@@ -40,7 +42,7 @@ test('Trae distribution installs registered hooks and preserves separate account
   const capture = createServer(async (req, res) => {
     const body = [];
     for await (const chunk of req) body.push(chunk);
-    routes.push(JSON.stringify({ route: req.url, auth: req.headers.authorization, snapshot: JSON.parse(Buffer.concat(body).toString()) }));
+    routes.push(JSON.stringify({ route: req.url, auth: req.headers.authorization, body: JSON.parse(Buffer.concat(body).toString()) }));
     res.writeHead(200).end('{}');
   });
   capture.listen(0, '127.0.0.1');
@@ -49,7 +51,7 @@ test('Trae distribution installs registered hooks and preserves separate account
   const address = capture.address();
   assert.ok(address && typeof address !== 'string');
   const host = 'http://127.0.0.1:' + address.port;
-  const endpoint = '/v1/projects/fixture/observation/ingest/upload';
+  const endpoint = '/v1/projects/fixture/observation/otlp/v1/traces';
   const environment = { PATH: process.env.PATH, HOME: isolatedUser, TMPDIR: root,
     TRAE_SUBAGENT_STATE_FILE: join(root, 'subagents.json') };
   function install(key: string) {
@@ -85,9 +87,17 @@ test('Trae distribution installs registered hooks and preserves separate account
   const previous = scopedSpool(insight, old);
   const oldFiles = readdirSync(join(previous, 'queue')).filter(item => item.endsWith('.jsonl'));
   assert.equal(oldFiles.length, 1);
-  const current = install('active-fixture-key');
+  const key = 'active-fixture-key';
+  const oldEndpoint = host + '/v1/projects/fixture/observation/ingest/upload';
+  const oldScope = createHash('sha256').update(oldEndpoint + '\0' + key).digest('hex');
+  const oldDirectory = join(insight, 'otel_data', 'trae-native', oldScope);
+  writeFileSync(join(insight, 'trae-connection.json'), JSON.stringify({ endpoint: oldEndpoint, apiKey: key }));
+  collect('old-pending', 'queued before the upgrade');
+  assert.equal(readdirSync(join(oldDirectory, 'queue')).filter(item => item.endsWith('.jsonl')).length, 1);
+  const current = install(key);
   collect('new-case', 'native Trae prompt');
   const spoolDir = scopedSpool(insight, current);
+  assert.equal(spoolDir, oldDirectory);
   const engine = new UploadEngine(new SpoolReader(spoolDir), () => {}, () => ({ host, ...current, spoolDir,
     enabled: true, uploadIntervalMs: 1000, requestTimeoutMs: 1000, maxRetries: 1, retryBaseDelayMs: 1,
     llmEnabled: false, llmPollIntervalMs: 30000, logLevel: 'warn', heartbeatEnabled: false,
@@ -96,11 +106,16 @@ test('Trae distribution installs registered hooks and preserves separate account
   await engine.uploadAll();
   assert.deepEqual(readdirSync(join(previous, 'queue')).filter(item => item.endsWith('.jsonl')), oldFiles);
   assert.ok(!readdirSync(join(previous, 'queue')).some(item => item.endsWith('.ack')));
-  assert.equal(routes.length, 1);
-  const result = JSON.parse(routes[0]);
-  assert.equal(result.route, endpoint);
-  assert.equal(result.auth, 'Bearer active-fixture-key');
-  assert.equal(result.snapshot.query, 'native Trae prompt');
-  assert.equal(result.snapshot.final_result, 'finished');
-  assert.ok(readdirSync(join(spoolDir, 'queue')).some(item => item.endsWith('.ack')));
+  await engine.uploadAll();
+  assert.equal(routes.length, 2);
+  const results = routes.map(route => JSON.parse(route));
+  for (const result of results) {
+    assert.equal(result.route, endpoint);
+    assert.equal(result.auth, 'Bearer active-fixture-key');
+  }
+  const roots = results.map(result => parseOtlp(result.body).find(span => !span.parentSpanId)!);
+  assert.deepEqual(new Set(roots.map(span => span.attributes.input)), new Set(['queued before the upgrade', 'native Trae prompt']));
+  assert.ok(roots.every(span => span.attributes.output === 'finished'));
+  assert.equal(new Set(roots.map(span => span.traceId)).size, 2);
+  assert.equal(readdirSync(join(spoolDir, 'queue')).filter(item => item.endsWith('.ack')).length, 2);
 });

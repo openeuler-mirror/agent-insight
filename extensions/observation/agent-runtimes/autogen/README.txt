@@ -4,8 +4,8 @@ Install the platform-provided wheel in the MAS Python environment. No platform
 source checkout is required. This package has not been published to PyPI.
 Set AGENT_INSIGHT_TRACE_ENDPOINT and AGENT_INSIGHT_API_KEY in the MAS working
 directory .env. Copy the full project OTLP Trace endpoint from the installation
-page. For a legacy deployment, AGENT_INSIGHT_URL still selects its original
-Trace endpoint when AGENT_INSIGHT_TRACE_ENDPOINT is unset.
+page. An existing AGENT_INSIGHT_URL or a legacy Trace URL resolves to the
+default project's OTLP Trace endpoint.
 Import AssistantAgent and AutoGenTrace; keep existing Agent construction
 statements. Use async with AutoGenTrace.from_env() as insight around the application
 run block, then call insight.run()/run_stream(). Exit automatically flushes Trace

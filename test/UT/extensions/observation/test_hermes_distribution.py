@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 PROJECT_TRACES = "/v1/projects/hermes-preview/observation/otlp/v1/traces"
+DEFAULT_TRACES = "/v1/projects/default/observation/otlp/v1/traces"
 
 
 class HermesDistributionTest(unittest.TestCase):
@@ -19,6 +20,10 @@ class HermesDistributionTest(unittest.TestCase):
 
         class Receiver(BaseHTTPRequestHandler):
             def do_POST(self):
+                if self.path.rstrip("/") == "/api/ingest/otel/v1/traces":
+                    self.send_response(410)
+                    self.end_headers()
+                    return
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 received.append((self.path, self.headers.get("Authorization"), self.headers.get("x-witty-api-key"), body))
                 self.send_response(200)
@@ -91,20 +96,44 @@ assert first['spool_dir'] != broken['spool_dir']
 capture_file.unlink()
 legacy = plugin._load_config()
 assert not legacy['endpoint'] and not legacy['api_key']
-os.environ['AGENT_INSIGHT_OTLP_ENDPOINT'] = sys.argv[2] + '/api/ingest/otel/v1/traces'
-exporter = plugin._DeltaExporter(plugin._load_config())
-try:
-    assert exporter._send(b'{"resourceSpans":[]}')[0]
-finally:
-    exporter.close()
+os.environ.pop('AGENT_INSIGHT_OTLP_ENDPOINT')
+legacy_route = '/api/ingest/otel/v1/traces/'
+cases = [
+    ('AGENT_INSIGHT_HOST', ''),
+    ('AGENT_INSIGHT_HOST', legacy_route),
+    ('AGENT_INSIGHT_OTLP_ENDPOINT', ''),
+    ('AGENT_INSIGHT_OTLP_ENDPOINT', legacy_route),
+    ('AGENT_INSIGHT_OTLP_ENDPOINT', '/custom/v1/traces'),
+]
+for variable, route in cases:
+    os.environ[variable] = sys.argv[2] + route
+    exporter = plugin._DeltaExporter(plugin._load_config())
+    try:
+        assert exporter._send(b'{"resourceSpans":[]}')[0]
+    finally:
+        exporter.close()
 """
                 overrides = {**environment, "AGENT_INSIGHT_OTLP_ENDPOINT": origin + PROJECT_TRACES + '/'}
                 overrides.pop("AGENT_INSIGHT_CAPTURE_TOKEN")
                 subprocess.run([sys.executable, "-B", "-c", app, installed.parent, origin], env=overrides, check=True)
-                self.assertGreater(len(received), 1)
-                self.assertTrue(all(item[0:3] == (PROJECT_TRACES, "Bearer new-key", None) for item in received[:-1]))
-                self.assertIn("Shipped.", json.dumps([item[3] for item in received[:-1]]))
-                self.assertEqual(received[-1][0:3], ("/api/ingest/otel/v1/traces", None, "legacy-process-key"))
+                self.assertGreater(len(received), 5)
+                self.assertTrue(all(item[0:3] == (PROJECT_TRACES, "Bearer new-key", None) for item in received[:-5]))
+                spans = {
+                    span["spanId"]: span
+                    for _, _, _, payload in received[:-5]
+                    for resource in payload["resourceSpans"]
+                    for scope in resource["scopeSpans"] for span in scope["spans"]
+                }
+                model = next(span for span in spans.values() if span["name"] == "llm.fixture")
+                parent = spans[model["parentSpanId"]]
+                self.assertEqual(model["traceId"], parent["traceId"])
+                self.assertIn({"key": "agent.insight.framework", "value": {"stringValue": "hermes"}}, model["attributes"])
+                self.assertIn({"key": "input.value", "value": {"stringValue": "Read the order"}}, model["attributes"])
+                self.assertIn({"key": "output.value", "value": {"stringValue": "Shipped."}}, model["attributes"])
+                self.assertEqual([item[:3] for item in received[-5:]], [
+                    *((DEFAULT_TRACES, "Bearer legacy-process-key", None),) * 4,
+                    ("/custom/v1/traces", None, "legacy-process-key"),
+                ])
                 self.assertEqual(legacy.read_text(), "AGENT_INSIGHT_API_KEY=old-key\nAGENT_INSIGHT_HOST=https://legacy.example\n")
             finally:
                 receiver.shutdown()

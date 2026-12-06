@@ -32,7 +32,9 @@ from urllib.parse import urlsplit
 PLUGIN_VERSION = "0.2.2"
 DEFAULT_MAX_CONTENT_CHARS = 200_000
 DEFAULT_LOG_MAX_BYTES = 2 * 1024 * 1024
-PROJECT_TRACES = re.compile(r"/v1/projects/[A-Za-z0-9_-]+/observation/otlp/v1/traces")
+PROJECT_TRACES = re.compile(r"/v1/projects/[A-Za-z0-9_-]+/observation/otlp/v1/traces$")
+LEGACY_TRACE_PATH = "/api/ingest/otel/v1/traces"
+DEFAULT_TRACE_PATH = "/v1/projects/default/observation/otlp/v1/traces"
 CAPTURE_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 
 
@@ -187,7 +189,7 @@ def _capture_config(path: Path) -> Optional[Dict[str, Any]]:
 
 def _is_project_endpoint(endpoint: str) -> bool:
     try:
-        return bool(PROJECT_TRACES.fullmatch(urlsplit(endpoint).path.rstrip("/")))
+        return bool(PROJECT_TRACES.search(urlsplit(endpoint).path.rstrip("/")))
     except ValueError:
         return False
 
@@ -210,17 +212,24 @@ def _scoped_pair(capture: Dict[str, Any]) -> tuple[str, str]:
 def _legacy_pair(config: Dict[str, Any]) -> tuple[str, str]:
     env_file = _read_dotenv(_default_home() / ".env")
     host = _first(os.getenv("AGENT_INSIGHT_HOST"), env_file.get("AGENT_INSIGHT_HOST"), config.get("host"))
-    normalized_host = str(host).rstrip("/") if host else ""
-    if normalized_host and not normalized_host.startswith(("http://", "https://")):
-        normalized_host = f"http://{normalized_host}"
-    endpoint = _first(os.getenv("AGENT_INSIGHT_OTLP_ENDPOINT"), config.get("endpoint"),
-                      f"{normalized_host}/api/ingest/otel/v1/traces" if normalized_host else None)
-    if endpoint and not str(endpoint).startswith(("http://", "https://")):
-        endpoint = f"http://{str(endpoint).lstrip('/')}"
-    if endpoint and _is_project_endpoint(str(endpoint)):
+    explicit = _first(os.getenv("AGENT_INSIGHT_OTLP_ENDPOINT"), config.get("endpoint"))
+    endpoint = str(explicit or host or "").strip()
+    if endpoint and not endpoint.startswith(("http://", "https://")):
+        endpoint = f"http://{endpoint.lstrip('/')}"
+    if _is_project_endpoint(endpoint):
         return "", ""
+    if endpoint:
+        try:
+            url = urlsplit(endpoint)
+            path = url.path.rstrip("/")
+            if path.endswith(LEGACY_TRACE_PATH):
+                endpoint = url._replace(path=path.removesuffix(LEGACY_TRACE_PATH) + DEFAULT_TRACE_PATH).geturl()
+            elif not path or not explicit:
+                endpoint = url._replace(path=path + DEFAULT_TRACE_PATH).geturl()
+        except ValueError:
+            pass
     api_key = _first(os.getenv("AGENT_INSIGHT_API_KEY"), env_file.get("AGENT_INSIGHT_API_KEY"), config.get("api_key"))
-    return str(endpoint or ""), str(api_key or "")
+    return endpoint, str(api_key or "")
 
 
 def _load_config() -> Dict[str, Any]:
@@ -242,7 +251,7 @@ def _load_config() -> Dict[str, Any]:
         home = Path(capture["insight_home"]) if isinstance(capture.get("insight_home"), str) else _default_home()
         scope = _stable_hex(json.dumps([endpoint, api_key]), 24) if endpoint else "unconfigured"
         config["spool_dir"] = str(home / "hermes-otlp" / scope / "spool")
-    config.update(endpoint=endpoint, api_key=api_key, project_capture=capture is not None)
+    config.update(endpoint=endpoint, api_key=api_key, project_capture=_is_project_endpoint(endpoint))
     config.setdefault("service_name", "hermes")
     config.setdefault("max_content_chars", DEFAULT_MAX_CONTENT_CHARS)
     config.setdefault("timeout_seconds", 10)

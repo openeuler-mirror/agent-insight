@@ -13,9 +13,10 @@ import type { ObservationService, ObservationSpan } from '../interfaces/trace-se
 
 type Owner = Pick<WorkspaceContext,'projectId'|'workspaceId'|'principalId'>;
 type Key = Owner & { collaborationId: string };
-type EventRow = { body_json: string; received_at: Date; fingerprint: string };
-type BindingRow = { body_json: string; created_at: Date; fingerprint: string };
-type SummaryRow = { collaboration_id: string; created_at: Date; updated_at: Date; events: number };
+type DatabaseTimestamp = Date | string;
+type EventRow = { body_json: string; received_at: DatabaseTimestamp; fingerprint: string };
+type BindingRow = { body_json: string; created_at: DatabaseTimestamp; fingerprint: string };
+type SummaryRow = { collaboration_id: string; created_at: DatabaseTimestamp; updated_at: DatabaseTimestamp; events: number };
 const owner = ({ projectId, workspaceId, principalId }: Owner) => [projectId,workspaceId,principalId];
 const key = (input: Key) => [...owner(input),input.collaborationId];
 const columns = 'project_id,workspace_id,principal_id,collaboration_id';
@@ -62,7 +63,7 @@ const hash = (input: unknown) => createHash('sha256').update(JSON.stringify(inpu
     : value)).digest('hex');
 const duplicate = () => observationError('OBSERVATION_RELATIONSHIP_CONFLICT','conflict','The relationship ID already belongs to different data.');
 const missing = () => observationError('OBSERVATION_RELATIONSHIP_NOT_FOUND','not-found','Observation relationship not found.');
-const stamp = (date: Date) => date.toISOString();
+const stamp = (date: DatabaseTimestamp) => new Date(date).toISOString();
 const data = (value: unknown): Record<string,unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string,unknown> : {};
 
 function interactionTools(span: ObservationSpan) {

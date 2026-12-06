@@ -12,6 +12,7 @@ export interface OtlpIngestionRequest extends OtlpIntakeMetadata {
 export interface TelemetryIngestionService {
   ingestOtlp(context: WorkspaceContext, input: OtlpIngestionRequest): Promise<
     AcceptedOtlpTraces | undefined |
-    Awaited<ReturnType<ObservationTelemetryService['recordLogs' | 'recordMetrics']>>
+    (Awaited<ReturnType<ObservationTelemetryService['recordLogs']>> & { readonly observationEventsAccepted?: true }) |
+    Awaited<ReturnType<ObservationTelemetryService['recordMetrics']>>
   >;
 }

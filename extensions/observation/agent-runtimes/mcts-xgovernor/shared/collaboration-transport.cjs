@@ -30,6 +30,7 @@ const {
 } = require("./trace-transport.cjs");
 
 const KINDS = new Set(["session", "event"]);
+const acceptedHeader = "x-agent-insight-observation-events-accepted";
 
 function stableJson(value) {
   if (value === undefined) return "null";
@@ -50,6 +51,39 @@ function relationKey(kind, body) {
     ? `${body.collaborationId}\0${body.sessionId}`
     : `${body.collaborationId}\0${body.eventId}`;
   return `${kind}-${sha256(logicalId).slice(0, 40)}.json`;
+}
+
+function logValue(value) {
+  if (value === null) return {};
+  // The relationship body is JSON. OTLP JSON intValue would come back as a decimal string.
+  if (typeof value === "number") return { doubleValue: value };
+  if (typeof value === "boolean") return { boolValue: value };
+  if (typeof value === "string") return { stringValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(logValue) } };
+  return { kvlistValue: { values: Object.entries(value)
+    .filter(([, item]) => item !== undefined)
+    .map(([key, item]) => ({ key, value: logValue(item) })) } };
+}
+
+function collaborationOtlp(framework, record) {
+  if (!KINDS.has(record.kind)) throw new Error(`Unsupported collaboration record kind: ${record.kind}`);
+  const time = [record.body.observedAt, record.createdAt].map(value => Date.parse(value)).find(ms => Number.isFinite(ms) && ms >= 0);
+  return {
+    resourceLogs: [{
+      resource: { attributes: [
+        { key: "service.name", value: { stringValue: framework } },
+        { key: "agent_insight.framework", value: { stringValue: framework } },
+      ] },
+      scopeLogs: [{
+        scope: { name: `agent-insight.${framework}` },
+        logRecords: [{
+          eventName: `agent_insight.collaboration.${record.kind}`,
+          ...(time !== undefined && { timeUnixNano: String(BigInt(time) * 1_000_000n) }),
+          body: logValue(record.body),
+        }],
+      }],
+    }],
+  };
 }
 
 function relationshipStateDir(framework, apiKey, homeDir) {
@@ -76,8 +110,7 @@ class DurableCollaborationOutbox {
   constructor(options) {
     this.framework = options.framework;
     this.apiKey = options.apiKey;
-    this.sessionsEndpoint = options.sessionsEndpoint;
-    this.eventsEndpoint = options.eventsEndpoint;
+    this.endpoint = options.endpoint;
     this.stateDir = options.stateDir || relationshipStateDir(
       options.framework,
       options.apiKey,
@@ -142,14 +175,9 @@ class DurableCollaborationOutbox {
     return { queued, rejected };
   }
 
-  endpoint(kind) {
-    return kind === "session" ? this.sessionsEndpoint : this.eventsEndpoint;
-  }
-
   async post(record) {
-    const endpoint = this.endpoint(record.kind);
-    if (!endpoint) throw new Error(`Agent Insight collaboration ${record.kind} endpoint is required`);
-    const response = await this.fetch(endpoint, {
+    if (!this.endpoint) throw new Error("Agent Insight OTLP Logs endpoint is required");
+    const response = await this.fetch(this.endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -157,10 +185,11 @@ class DurableCollaborationOutbox {
       },
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
-      body: JSON.stringify(record.body),
+      body: JSON.stringify(collaborationOtlp(this.framework, record)),
     });
     await response.body?.cancel().catch(() => {});
-    return { status: response.status };
+    const acknowledged = response.ok && response.headers.get(acceptedHeader) === "1";
+    return { status: response.status, acknowledged, unconfirmed: response.ok && !acknowledged };
   }
 
   async flushOnce() {
@@ -184,6 +213,11 @@ class DurableCollaborationOutbox {
         const pendingPath = path.join(this.stateDir, "pending", name);
         const record = await readRecord(pendingPath);
         if (!record) continue;
+        const delivered = await readRecord(path.join(this.stateDir, "delivered", name));
+        if (delivered && stableJson(delivered.body) === stableJson(record.body)) {
+          await fsp.unlink(pendingPath).catch(() => undefined);
+          continue;
+        }
         if (Number(record.nextAttemptAt || 0) > this.now()) {
           deferred += 1;
           continue;
@@ -196,7 +230,7 @@ class DurableCollaborationOutbox {
         } catch (error) {
           networkError = error;
         }
-        if (response && response.status >= 200 && response.status < 300) {
+        if (response?.acknowledged) {
           await fsp.mkdir(path.join(this.stateDir, "delivered"), { recursive: true, mode: 0o700 });
           await atomicWriteJson(path.join(this.stateDir, "delivered", name), {
             ...record,
@@ -206,14 +240,16 @@ class DurableCollaborationOutbox {
           uploaded += 1;
           continue;
         }
-        const retryable = networkError || response?.status === 429 || Number(response?.status) >= 500;
+        const retryable = networkError || response?.unconfirmed || [408, 429].includes(response?.status) || Number(response?.status) >= 500;
         if (retryable) {
           const attempts = Number(record.attempts || 0) + 1;
           await atomicWriteJson(pendingPath, {
             ...record,
             attempts,
             nextAttemptAt: this.now() + computeBackoffMs(attempts - 1, this.retry),
-            lastError: truncateCodePoints(networkError?.message || `HTTP ${response?.status}: ${response?.message || ""}`, 512),
+            lastError: truncateCodePoints(networkError?.message || (response?.unconfirmed
+              ? "OTLP receiver did not confirm durable observation events"
+              : `HTTP ${response?.status}`), 512),
           });
           retried += 1;
           continue;

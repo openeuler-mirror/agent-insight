@@ -12,6 +12,7 @@ const exportPath = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/observation\/otlp\/v1\/(t
 const protobufStatus = new Type('Status').add(new Field('message', 2, 'string'));
 const corsHeaders = ['Authorization', 'Content-Type', 'Content-Encoding', 'Idempotency-Key'];
 const emptyExportResponse = Buffer.alloc(0);
+const observationEventsAccepted = 'X-Agent-Insight-Observation-Events-Accepted';
 
 type Options = {
   readonly authorize: CaptureProjectRequest;
@@ -43,7 +44,7 @@ export function createObservationOtlpController(options: Options) {
           throw observationError('OBSERVATION_INGEST_ORIGIN_NOT_ALLOWED', 'forbidden', 'This origin is not configured for cross-origin ingestion.');
         }
         res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, X-Error-Id, X-Error-Code');
+        res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, X-Error-Id, X-Error-Code, ' + observationEventsAccepted);
       }
       if (req.method === 'OPTIONS') {
         const method = req.headers['access-control-request-method'];
@@ -68,7 +69,12 @@ export function createObservationOtlpController(options: Options) {
       const { bytes, wire } = await readOtlpPayload(req, options.maxBodyBytes, 'OBSERVATION_TELEMETRY', { protobuf: true });
       const observedIp = signal === 'traces' ? options.observedIp?.(req) : undefined;
       const captureUsername = context.captureUsername;
-      await options.telemetry.ingestOtlp(context, { signal, content: bytes, wire, key, observedIp, ...(captureUsername && { captureUsername }) });
+      const receipt = await options.telemetry.ingestOtlp(context, {
+        signal, content: bytes, wire, key, observedIp, ...(captureUsername && { captureUsername }),
+      });
+      if (signal === 'logs' && receipt && 'observationEventsAccepted' in receipt && receipt.observationEventsAccepted) {
+        res.setHeader(observationEventsAccepted, '1');
+      }
       res.writeHead(200, responseHeaders).end(protobuf ? emptyExportResponse : '{}');
     } catch (error) {
       const { category, response } = options.reporter.capture(error, { requestId, module: 'observation', instanceId: options.instanceId });

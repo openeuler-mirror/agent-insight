@@ -187,6 +187,41 @@ test('Qwen Code spans exported under the installed service name retain framework
   assert.equal(other.attributes['agent_insight.framework'], 'foreign');
 });
 
+test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', () => {
+  const rootId = 'a'.repeat(16);
+  const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
+  const assistantMessage = '[{"role":"assistant","parts":[{"type":"text","content":"The order shipped"}]}]';
+  const [agent, model, tool] = parseOtlp({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
+    scopeSpans: [{ scope: { name: 'openjiuwen' }, spans: [
+      { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({
+        'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'order-agent', 'session.id': 'jiuwen-order-session',
+      }) },
+      { ...span, name: 'chat fixture', parentSpanId: rootId, attributes: [
+        ...otlpTextAttributes({ 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'fixture',
+          'gen_ai.input.messages': userMessage, 'gen_ai.output.messages': assistantMessage }),
+        { key: 'gen_ai.usage.input_tokens', value: { intValue: '12' } },
+        { key: 'gen_ai.usage.output_tokens', value: { intValue: '5' } },
+      ] },
+      { ...span, spanId: 'c'.repeat(16), parentSpanId: rootId, name: 'execute_tool lookup_order', status: { code: 2 },
+        attributes: otlpTextAttributes({
+          'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'lookup_order', 'gen_ai.tool.call.arguments': '{"id":"A42"}',
+        }) },
+    ] }],
+  }] });
+  assert.deepEqual([agent, model, tool].map(item => item.attributes['agent_insight.framework']), ['jiuwen', 'jiuwen', 'jiuwen']);
+  assert.deepEqual([agent, model, tool].map(item => item.traceId), [span.traceId, span.traceId, span.traceId]);
+  assert.equal(agent.attributes['gen_ai.conversation.id'], 'jiuwen-order-session');
+  assert.equal(model.parentSpanId, agent.spanId);
+  assert.equal(model.attributes['gen_ai.input.messages'], userMessage);
+  assert.equal(model.attributes['gen_ai.output.messages'], assistantMessage);
+  assert.equal(model.attributes['gen_ai.usage.input_tokens'], '12');
+  assert.equal(model.attributes['gen_ai.usage.output_tokens'], '5');
+  assert.equal(tool.parentSpanId, agent.spanId);
+  assert.equal(tool.attributes['gen_ai.tool.name'], 'lookup_order');
+  assert.equal(tool.attributes['otel.status_code'], 'ERROR');
+});
+
 function otlpTextAttributes(values: Record<string, string>) {
   return Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } }));
 }

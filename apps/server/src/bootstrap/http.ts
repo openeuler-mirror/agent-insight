@@ -1047,9 +1047,10 @@ const indexedBrowser = createIndexedObservationBrowser({
   removeExecutions: createTraceDeletion(service, traceDeletion.remove),
 });
 const goalPlusCollaborations = createGoalPlusCollaborationProjection(runner, service);
+const reportedCollaborations = observationRelationshipsMock ??
+  createReportedCollaborationRecords(runner, service, indexedBrowser.findUniqueByTaskIds, Date.now, goalPlusCollaborations);
 const observationRelationshipsController = createObservationRelationshipsController(
-  observationRelationshipsMock ?? createReportedCollaborationRecords(runner, service, indexedBrowser.findUniqueByTaskIds, Date.now, goalPlusCollaborations),
-  authorize, maxEvaluationBodyBytes, authorizeCapture,
+  reportedCollaborations, authorize, maxEvaluationBodyBytes, authorizeCapture,
 );
 const observationBrowserController = createObservationBrowserController(
   process.env.OBSERVATION_BROWSER_MOCK === '1' ? createObservationBrowserMock({ observation: service, traceTags }) : indexedBrowser,
@@ -1080,9 +1081,11 @@ const debugWorkbenchController = createDebugWorkbenchController(
 const observationIngestMock = process.env.OBSERVATION_INGEST_MOCK === '1';
 const observationCorsOrigins = (process.env.OBSERVATION_INGEST_CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
 const maxObservationBodyBytes = positiveInt('OBS_MAX_BODY_BYTES', 32 * 1024 ** 2, 1024, 128 * 1024 ** 2);
+const frameworkObservations = observationIngestMock ? createObservationFrameworkMock({ observation: service })
+  : createStoredObservationFramework(createFrameworkIntakeRecords(runner), service, undefined, externalScores.readScore);
 const telemetryIngestion = createTelemetryIngestion(service,
   observationIngestMock ? createObservationTelemetryMock() : createObservationTelemetryArchive(runner, artifacts),
-  observationIngestMock ? undefined : service);
+  observationIngestMock ? undefined : service, { framework: frameworkObservations, collaborations: reportedCollaborations });
 const observedIp = createObservedIpResolver();
 const observationOtlpController = createObservationOtlpController({
   authorize: authorizeCapture, telemetry: telemetryIngestion, reporter, instanceId, maxBodyBytes: maxObservationBodyBytes, corsOrigins: observationCorsOrigins, observedIp,
@@ -1091,8 +1094,7 @@ const observationIngestController = createObservationIngestController(observatio
   maxBodyBytes: maxEvaluationBodyBytes,
   authorizeCapture,
   telemetry: telemetryIngestion,
-  framework: observationIngestMock ? createObservationFrameworkMock({ observation: service })
-    : createStoredObservationFramework(createFrameworkIntakeRecords(runner), service, undefined, externalScores.readScore),
+  framework: frameworkObservations,
   corsOrigins: observationCorsOrigins,
 });
 const langfuseMockCredentials = process.env.OBSERVATION_LANGFUSE_MOCK === '1';

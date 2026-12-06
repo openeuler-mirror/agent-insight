@@ -110,19 +110,15 @@ const collectorChannels = {
   traces: ['otlp/v1/traces', 'platform.clientInstall.collectorTraces'],
   logs: ['otlp/v1/logs', 'platform.clientInstall.collectorLogs'],
   metrics: ['otlp/v1/metrics', 'platform.clientInstall.collectorMetrics'],
-  snapshot: ['ingest/upload', 'platform.clientInstall.collectorSnapshot'],
-  context: ['ingest/claude/context', 'platform.clientInstall.collectorContext'],
-  bindings: ['ingest/collaborations/sessions', 'platform.clientInstall.collectorBindings'],
-  relationships: ['ingest/collaborations/events', 'platform.clientInstall.collectorRelationships'],
 } as const;
 type CollectorChannel = keyof typeof collectorChannels;
 
 const collectorFrameworks: Record<keyof typeof supportedFrameworks, readonly CollectorChannel[]> = {
-  opencode: ['traces'], openclaw: ['traces'], claude: ['logs', 'context'], codeagent: ['logs'],
+  opencode: ['traces'], openclaw: ['traces'], claude: ['logs'], codeagent: ['logs'],
   hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], qoder: ['traces'],
-  trae: ['snapshot'], actrail: ['traces'], 'pi-agent': ['traces'],
+  trae: ['traces'], actrail: ['traces'], 'pi-agent': ['traces'],
   qwencode: ['traces', 'logs'], codex: ['traces'], 'deepseek-harness': ['logs'], qwenpaw: ['traces'],
-  'mcts-xgovernor': ['traces', 'bindings', 'relationships'], workbuddy: ['traces'], dify: ['traces', 'metrics'],
+  'mcts-xgovernor': ['traces', 'logs'], workbuddy: ['traces'], dify: ['traces', 'metrics'],
 };
 
 export function collectorReportingTargets(origin: string, projectId: string, selected: readonly string[]) {
@@ -227,17 +223,41 @@ export function otlpExporterConfig(origin: string, projectId: string) {
   };
 }
 
-export function langfuseTraceConfig(origin: string, projectId: string, account?: { username: string; apiKey: string }) {
-  const base = `${origin.replace(/\/$/, '')}/v1/projects/${encodeURIComponent(projectId)}/observation/langfuse`;
+export function langChainTraceConfig(origin: string, projectId: string, apiKey?: string) {
+  const { traceEndpoint } = otlpExporterConfig(origin, projectId);
   return {
-    base,
-    traceEndpoint: base + '/api/public/otel/v1/traces',
+    traceEndpoint,
     environment: [
-      `LANGFUSE_BASE_URL=${base}`,
-      `LANGFUSE_PUBLIC_KEY=${account?.username ?? '<ACCOUNT_USERNAME>'}`,
-      `LANGFUSE_SECRET_KEY=${account?.apiKey ?? '<ACCOUNT_API_KEY>'}`,
-      'LANGFUSE_OTEL_COMPRESSION=none',
+      `AGENT_INSIGHT_PLATFORM_URL=${origin.replace(/\/$/, '')}`,
+      `AGENT_INSIGHT_OTLP_TRACES_URL=${traceEndpoint}`,
+      `AGENT_INSIGHT_CAPTURE_TOKEN=${apiKey ?? 'replace-with-personal-api-key'}`,
     ].join('\n'),
+    code: `import os
+
+from langfuse import Langfuse
+from langfuse.langchain import CallbackHandler
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+
+framework = os.environ.get("AGENT_INSIGHT_LANGCHAIN_FRAMEWORK", "langchain")
+provider = TracerProvider(resource=Resource.create({
+    "service.name": framework,
+    "agent_insight.framework": framework,
+}))
+exporter = OTLPSpanExporter(
+    endpoint=os.environ["AGENT_INSIGHT_OTLP_TRACES_URL"],
+    headers={"Authorization": "Bearer " + os.environ["AGENT_INSIGHT_CAPTURE_TOKEN"]},
+)
+client = Langfuse(
+    public_key="agent-insight",
+    secret_key="custom-exporter",
+    base_url=os.environ["AGENT_INSIGHT_PLATFORM_URL"],
+    tracer_provider=provider,
+    span_exporter=exporter,
+)
+handler = CallbackHandler(public_key="agent-insight")
+config = {"callbacks": [handler]}`,
   };
 }
 

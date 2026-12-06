@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { copyTraceText } from '@/lib/trace-copy';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
-  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langfuseTraceConfig, otlpExporterConfig, supportedFrameworks,
+  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
   type EnrollmentToken, type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
 } from '@/lib/api/client-install';
 
@@ -168,7 +168,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const residentAvailable = resident && origin && !commands.invalid && (commands.linuxAvailable || commands.macosAvailable);
   const isDify = selected.includes('dify');
   const isMcts = selected.includes('mcts-xgovernor');
-  const langfuse = origin ? langfuseTraceConfig(origin, projectId, username && apiKey ? { username, apiKey } : undefined) : undefined;
+  const langChain = origin ? langChainTraceConfig(origin, projectId, apiKey) : undefined;
   const otlp = otlpExporterConfig(origin, projectId);
   const targets = origin ? collectorReportingTargets(origin, projectId, selected) : [];
   const available = access?.frameworks;
@@ -223,16 +223,17 @@ export function ClientInstall({ projectId }: { projectId: string }) {
         {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : unavailable}
           heading="Windows (PowerShell)" hint={t(resident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')} />}
 
-        <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="env"
+        <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="Python"
           hint={t('platform.clientInstall.langChainSectionHint')} />
         <CommandCard icon={<Cloud size={14} />} heading={t('platform.clientInstall.langChainEnvironment')}
           hint={t('platform.clientInstall.langChainEnvironmentHint')}
-          value={apiKey && username ? langfuse?.environment : undefined} unavailable={langfuse?.environment ?? pending}>
+          value={apiKey ? langChain?.environment : undefined} unavailable={langChain?.environment ?? pending}>
           <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-foreground-muted">
-            {t('platform.clientInstall.langfuseCompatibleEndpoint')}
-            <code className="break-all rounded border border-border bg-background-secondary px-2 py-1">{langfuse?.traceEndpoint ?? '—'}</code>
+            {t('platform.clientInstall.langChainTraceEndpoint')}
+            <code className="break-all rounded border border-border bg-background-secondary px-2 py-1">{langChain?.traceEndpoint ?? '—'}</code>
           </p>
           <p style={langfuseNote}>{t('platform.clientInstall.langChainCredentialsHint')}</p>
+          {langChain && <CopyText value={langChain.code} label={t('platform.clientInstall.copyApplicationRegistrationCode')} />}
         </CommandCard>
 
         <InstallHeading icon={<Terminal size={14} />} title="LlamaIndex Trace Collector" badge={t('platform.clientInstall.llamaindexAppRegistrationShort')}

@@ -52,7 +52,7 @@
         "agentInsightQoder.host": {
           "type": "string",
           "default": "",
-          "description": "Project OTLP Trace URL or legacy server URL. When empty, use ~/.agent-insight/config."
+          "description": "Project OTLP Trace URL or platform URL for the default project. When empty, use ~/.agent-insight/config."
         },
         "agentInsightQoder.maxContentChars": {
           "type": "integer",

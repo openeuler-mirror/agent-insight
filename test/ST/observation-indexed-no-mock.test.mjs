@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { createServer } from 'node:net';
@@ -12,9 +12,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import protobuf from 'protobufjs';
+import { require as loadTs } from 'tsx/cjs/api';
 import otlpSchema from '../../packages/core/observation/adapters/otlp-schema.json' with { type: 'json' };
 
 const otlp = protobuf.Root.fromJSON(otlpSchema);
+const { encodeTraeTrace } = loadTs('../../extensions/observation/agent-runtimes/trae/src/uploader/otlp.ts', import.meta.url);
+const { SpoolReader } = loadTs('../../extensions/observation/agent-runtimes/trae/src/uploader/spool.ts', import.meta.url);
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -66,6 +69,7 @@ async function start(t, env) {
 
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
   const project = 'default';
+  const stack = 'observation-indexed-' + randomUUID().slice(0, 12);
   const token = randomUUID() + randomUUID();
   let correctionEvidence;
   const provider = createHttpServer((req, res) => {
@@ -95,7 +99,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const providerOrigin = 'http://127.0.0.1:' + provider.address().port;
   t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
-  const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', 'deploy/compose/observation-acceptance.yaml',
+  const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f', 'deploy/compose/observation-acceptance.yaml',
     '--profile', 'postgresql', ...args], { cwd: root, env: composeEnv, encoding: 'utf8', timeout: 90_000 });
   t.after(() => compose('down', '-v', '--timeout', '3'));
   compose('up', '-d', '--wait', '--wait-timeout', '75', 'postgresql', 'clickhouse');
@@ -451,6 +455,59 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal((await read(second, '/collaborations')).items[0].eventCount, 1);
   assert.equal((await json(first, '/collaborations/relink', 'POST', { collaborationId: report.collaborationId }))[1].status, 'resolved');
   assert.equal((await json(first, graphRoute, 'GET', undefined, 'foreign'))[0], 403);
+
+  let exportTarget = first;
+  const intake = createHttpServer((req, res) => {
+    if (req.method !== 'POST' || !/^\/v1\/projects\/default\/observation\/otlp\/v1\/(traces|logs|metrics)$/.test(req.url)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
+      return;
+    }
+    const forwarded = httpRequest(new URL(req.url, exportTarget.origin), { method: req.method, headers: req.headers }, reply => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(res);
+    });
+    forwarded.on('error', () => res.writeHead(502).end());
+    req.pipe(forwarded);
+  });
+  await new Promise(resolve => intake.listen(0, '127.0.0.1', resolve));
+  t.after(() => { intake.closeAllConnections(); return new Promise(resolve => intake.close(resolve)); });
+  const intakeUrl = 'http://127.0.0.1:' + intake.address().port;
+  const otlpValue = value => typeof value === 'string' ? { stringValue: value } : {
+    kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: otlpValue(item) })) },
+  };
+  const applicationLog = async (name, body) => {
+    return fetch(intakeUrl + base + '/otlp/v1/logs', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resourceLogs: [{
+        resource: { attributes: [{ key: 'service.name', value: otlpValue('mcts-xgovernor') }] },
+        scopeLogs: [{ logRecords: [{ eventName: 'agent_insight.collaboration.' + name, body: otlpValue(body) }] }],
+      }] }),
+    });
+  };
+  assert.equal((await json({ origin: intakeUrl }, eventRoute, 'POST', report))[0], 404);
+  const otlpGraphId = 'reported-by-otlp';
+  const otlpEvent = { ...report, collaborationId: otlpGraphId, observedAt: '2026-01-01T12:00:00.000Z' };
+  for (const [name, body] of [
+    ['event', otlpEvent], ['session', { ...taskBinding, collaborationId: otlpGraphId }],
+    ['session', { ...directBinding, collaborationId: otlpGraphId }],
+  ]) {
+    const reply = await applicationLog(name, body);
+    assert.equal(reply.status, 200, await reply.text());
+    assert.equal(reply.headers.get('X-Agent-Insight-Observation-Events-Accepted'), '1');
+    exportTarget = second;
+  }
+  const replay = await applicationLog('event', otlpEvent);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.headers.get('X-Agent-Insight-Observation-Events-Accepted'), '1');
+  assert.equal((await json(first, eventRoute, 'POST', otlpEvent))[1].result, 'duplicate');
+  const conflict = await applicationLog('event', { ...otlpEvent, description: 'Conflicting report' });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.headers.get('X-Agent-Insight-Observation-Events-Accepted'), null);
+  const otlpGraph = await read(first, '/collaborations/' + otlpGraphId);
+  assert.equal(otlpGraph.resolutionComplete, true);
+  assert.equal(otlpGraph.total, 1);
+  assert.deepEqual(otlpGraph.nodes.map(node => [node.sessionId,node.traceId]), [['reviewer',openCodeTrace],['observer',traceId]]);
+  assert.deepEqual(otlpGraph.events[0].fromAnchor, { status: 'confirmed', spanId: step.spanId });
 
   const goalBase = '/goal-plus';
   const goalSource = {
@@ -826,11 +883,12 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal(collectorRow.tokens, 16);
   assert.equal(collectorRow.toolCallErrorCount, 1);
 
-  async function findExecution(framework, taskId) {
+  async function findExecution(framework, taskId, matches = () => true) {
     const query = new URLSearchParams({ framework, taskId });
     for (let attempt = 0; attempt < 50; attempt++) {
       const { items } = await read(second, '/observation-data?' + query);
-      if (items.length) return items[0];
+      const execution = items.find(matches);
+      if (execution) return execution;
       await delay(100);
     }
     assert.fail('Missing indexed execution for ' + framework + ' ' + taskId);
@@ -893,7 +951,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
     ['claudecode', 10, 'Claude checked the order'], ['codeagent', 12, 'CodeAgent checked the order'],
     ['deepseek-harness', 13, 'Harness checked the order'],
   ]) {
-    const row = await findExecution(framework, session);
+    const row = await findExecution(framework, session, item => item.output !== undefined);
     assert.equal(row.llmCalls, 1);
     assert.equal(row.tokens, tokens);
     assert.equal(row.output, output);
@@ -914,6 +972,45 @@ test('real observation search, shared tags and measured fleet data work on Postg
     timestamp: Date.now(), query: 'Check order from Trae', final_result: 'Trae checked the order', interactions: [] });
   assert.equal(traeStatus, 200, JSON.stringify(trae));
   assert.equal((await findExecution('trae', 'trae-snapshot')).traceId, trae.upload_id);
+
+  const traeSession = 'trae-native-otlp';
+  const childSession = 'trae-native-child';
+  const traeClock = Date.now() - 20_000;
+  const traeEvent = (sessionID, kind, offset, payload, extra = {}) => ({
+    sessionID, kind, t: new Date(traeClock + offset).toISOString(), payload, ...extra,
+  });
+  const recorded = [
+    traeEvent(traeSession, 'agent.session.start', 0, {}, { agent_id: 'fixture-builder' }),
+    traeEvent(traeSession, 'agent.prompt', 1_000, { query: 'Inspect the order fixture' }),
+    traeEvent(traeSession, 'tool.call.start', 2_000, { toolName: 'Read', toolInput: { path: 'order.txt' } }, { trace_id: 'read-order' }),
+    traeEvent(traeSession, 'tool.call.end', 3_000, { toolName: 'Read', toolResponse: 'ORDER-7' }, { trace_id: 'read-order' }),
+    traeEvent(traeSession, 'agent.response', 4_000, { finalResult: 'Found the order' }),
+    traeEvent(traeSession, 'agent.prompt', 5_000, { query: 'Ask another agent to verify it' }),
+    traeEvent(childSession, 'agent.subagent.start', 6_000, { parent_session_id: traeSession }, { agent_id: 'fixture-verifier' }),
+    traeEvent(childSession, 'agent.prompt', 7_000, { query: 'Verify ORDER-7' }),
+    traeEvent(childSession, 'agent.response', 8_000, { finalResult: 'Order verified' }),
+    traeEvent(childSession, 'agent.subagent.end', 9_000, { parent_session_id: traeSession }),
+    traeEvent(traeSession, 'agent.response', 10_000, { finalResult: 'ORDER-7 was verified by a second agent' }),
+    traeEvent(traeSession, 'agent.session.stop', 11_000, {}),
+  ];
+  const traeReader = new SpoolReader();
+  const packet = encodeTraeTrace('trae-st-fixture', traeSession, traeReader.buildSessionState(recorded));
+  const expectedTraeSpans = packet.resourceSpans.flatMap(resource => resource.scopeSpans.flatMap(scope => scope.spans));
+  const traeBody = JSON.stringify(packet);
+  const traeHeaders = { ...nativeHeaders, 'Idempotency-Key': createHash('sha256').update(traeBody).digest('hex') };
+  await assertNativeJson(first, 'traces', traeBody, traeHeaders);
+  await assertNativeJson(second, 'traces', traeBody, traeHeaders);
+  const traeExecution = await findExecution('trae', traeSession);
+  const traeDetail = await read(second, '/traces/' + traeExecution.traceId);
+  assert.equal(traeDetail.spans.length, expectedTraeSpans.length);
+  assert.equal(traeExecution.output, 'Found the order ORDER-7 was verified by a second agent');
+  const rootAgent = traeDetail.spans.find(item => item.spanId === traeDetail.rootSpanId);
+  const childAgent = traeDetail.spans.find(item => item.attributes['task.id'] === childSession &&
+    item.attributes['gen_ai.operation.name'] === 'invoke_agent');
+  assert.equal(rootAgent.attributes.input, 'Inspect the order fixture Ask another agent to verify it');
+  assert.equal(childAgent.parentSpanId, rootAgent.spanId);
+  const traeTool = traeDetail.spans.find(item => item.attributes['gen_ai.tool.name'] === 'Read');
+  assert.equal(traeTool.attributes['gen_ai.tool.call.result'], 'ORDER-7');
 
   const packetLog = content => ({ resourceLogs: [{ resource: { attributes: [attr('service.name', 'standard-otel')] },
     scopeLogs: [{ scope: { name: 'standard-instrumentation', version: '1.2' },

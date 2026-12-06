@@ -12,6 +12,8 @@ const conditions = 'project_id=$1 AND workspace_id=$2 AND principal_id=$3 AND se
 const params = (key: SessionKey) => [key.projectId,key.workspaceId,key.principalId,key.id];
 const lock = stmt<'lock', SessionKey, { state_json: string }>('lock', 'observation.framework.lock',
   `SELECT state_json FROM observation_framework_sessions WHERE ${conditions}`, params);
+const find = stmt<'read', SessionKey, { state_json: string }>('read', 'observation.framework.find',
+  `SELECT state_json FROM observation_framework_sessions WHERE ${conditions}`, params);
 const create = stmt<'write', SessionKey, never>('write', 'observation.framework.create',
   `INSERT INTO observation_framework_sessions (${columns},state_json) VALUES ($1,$2,$3,$4,'null')`, params);
 const update = stmt<'write', SessionKey & { state: FrameworkSessionState }, never>('write', 'observation.framework.update',
@@ -62,6 +64,10 @@ export function createFrameworkIntakeRecords(db: TransactionRunner<WorkspaceCont
   });
   const supplements = operations.snapshot('list-supplements', async (storage, context, id: string) =>
     (await storage.query(read, { ...context, id })).map(row => JSON.parse(row.body_json) as FrameworkContextItem));
+  const readState = operations.snapshot('read-session', async (storage, context, id: string) => {
+    const [known] = await storage.query(find, { ...context, id });
+    if (known) return (JSON.parse(known.state_json) as FrameworkSessionState | null) ?? undefined;
+  });
 
   async function retryCreation<T>(run: () => Promise<T>) {
     try { return await run(); } catch (error) {
@@ -72,6 +78,7 @@ export function createFrameworkIntakeRecords(db: TransactionRunner<WorkspaceCont
 
   return {
     register: (context, id, transition) => retryCreation(() => registerSession(context, id, transition)),
+    read: readState,
     recordSupplements: (context, id, items) => retryCreation(() => saveSupplements(context, id, items)),
     supplements,
   };

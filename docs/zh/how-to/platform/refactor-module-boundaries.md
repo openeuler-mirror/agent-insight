@@ -181,9 +181,14 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 | --- | --- |
 | OpenCode、OpenClaw、Hermes、xiaoO、JiuwenSwarm、LlamaIndex、Qoder、AcTrail、Pi Agent、Qwen Code、Codex、QwenPaw、MCTS（xGovernor）、WorkBuddy、Dify | `POST otlp/v1/traces`。OpenClaw 可用官方 diagnostics-otel；其他框架使用原生导出器或对应采集器。 |
 | Claude Code、CodeAgent、DeepSeek Harness | `POST otlp/v1/logs`。可识别的会话事件生成 Trace，原始日志也归档。Claude Code 可从安装页复制原生上报变量。 |
-| Trae IDE | `POST ingest/upload` 保存会话快照。 |
+| Trae IDE | `POST otlp/v1/traces`。插件将本地 Hook 事件转换成 Trace Span。 |
 | Qwen Code | 另通过 `POST otlp/v1/logs` 归档原生日志。 |
-| MCTS（xGovernor） | Trace 使用 OTLP。会话绑定和协作事件通过对应项目路径上报。 |
+| MCTS（xGovernor） | Span 走 OTLP Trace。会话绑定和协作事件走 OTLP Logs。 |
+| LangChain、LangGraph、AutoGen | 通过应用中的导出器直连 `POST otlp/v1/traces`。 |
+
+分布式协作的会话绑定与事件分别使用 LogRecord 的 `eventName` 值 `agent_insight.collaboration.session` 和 `agent_insight.collaboration.event`。在 `body.kvlistValue` 中填写原会话绑定或协作事件字段，并使用与 Trace 上报相同的采集账号。多个进程可以分别写入同一协作。重复发送时沿用原协作、会话和事件编号，平台在对应 Trace 索引完成后解析关联。
+
+Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.context`、`service.name: claude-code` 及 `body.kvlistValue` 中的 `sessionId` 和 `items`。即使上下文与原生日志先后到达，平台也按同一上报者和会话关联。补充事件及协作事件成功持久化后，OTLP Logs 响应包含 `X-Agent-Insight-Observation-Events-Accepted: 1`。滚动升级期间，收到不含此头的 HTTP 200 时，采集器保留待发事件。Claude Code 每个会话最多保存 512 条不同的补充项，超过上限时返回 HTTP 413。
 
 「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」时，脚本使用一次性令牌注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的真实心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
 
@@ -191,7 +196,7 @@ OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Tr
 
 独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。
 
-LangChain 或 LangGraph 项目复制其接入卡中的环境变量。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
+LangChain 或 LangGraph 项目复制接入卡中的环境变量及 Python 导出器配置。将 `config` 传给应用的 `invoke` 或 `ainvoke`。LangGraph 应用可将 `AGENT_INSIGHT_LANGCHAIN_FRAMEWORK` 设为 `langgraph`，使 Trace 按该框架归类。原 Langfuse 兼容入口在迁移验收期间仍可使用。LlamaIndex 项目在应用使用的 Python 环境中安装采集器，然后在入口调用页面给出的一行注册代码。AutoGen 项目可以查看 SDK 安装包状态，并展开「配置与代码接入」复制按项目生成的 Trace 上报地址和应用代码。
 
 自定义发布目录时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，再将 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 指向该目录。产物包括一键安装入口所需的启动程序、常驻客户端和采集器。已有采集器可从客户端安装页重新生成命令，更新上报地址和个人 Key。
 
@@ -217,7 +222,7 @@ Qoder 桌面版从安装页下载 `agent-insight-qoder.vsix`，在扩展视图�
 
 统一发布会生成 Qoder Desktop VSIX。发布 JetBrains 插件时，给统一构建设置 `JETBRAINS_HOME`，指向提供 JBR 和 IDE 库的安装目录。安装页随后提供 `agent-insight-qoder-jetbrains.zip`。
 
-Trae 安装脚本和 VSIX 均由发布构建提供。脚本合并全局 Hook 配置。首次使用时在 Trae 设置里启用全局 Hooks，将命令执行方式设为「本地自动运行」。新版插件通过个人 Key 向快照接口上报。仍配置旧地址的插件可使用下文的本机转发。
+Trae 安装脚本和 VSIX 均由发布构建提供。脚本合并全局 Hook 配置。首次使用时在 Trae 设置里启用全局 Hooks，将命令执行方式设为「本地自动运行」。新版插件通过个人 Key 向 OTLP Trace 入口上报多轮消息、工具和子 Agent。使用同一平台和个人 Key 升级时，插件继续读取待确认的本地队列。已经归档的历史 Trace 继续按原链接访问。
 
 macOS 和 Linux 的新 Hook 按会话写入本地队列。每条事件最多 16 KiB，每个会话文件最多 4 MiB，队列默认最多 32 MiB，保留期默认 7 天。可用 `AGENT_INSIGHT_TRAE_SPOOL_MAX_BYTES` 和 `AGENT_INSIGHT_TRAE_SPOOL_RETENTION_DAYS` 调整队列。接近上限时优先省略大段正文。采集事件时检查保留期并回收已确认的闲置会话。断网时保留待发记录，网络恢复后自动补发。因容量或期限用尽而丢弃事件时，本地 Hook 日志记录 `TRAE_SPOOL_FULL` 或 `TRAE_SPOOL_EXPIRED`。
 
@@ -233,7 +238,7 @@ Claude Code 默认隐藏对话正文。需要在 Trace 中查看正文时，可�
 
 已经安装的采集器如果只能发送旧地址或 `x-witty-api-key`，可在同一台设备运行本机转发。设置 `AGENT_INSIGHT_PLATFORM_URL` 为平台源地址，`AGENT_INSIGHT_CAPTURE_TOKEN` 为平台上报凭据，`AGENT_INSIGHT_COLLECTOR_KEY` 为已安装采集器使用的本机上报凭据。运行 `node --import tsx apps/client/cli/relay-observation.ts`，将采集器目标主机指向 `http://127.0.0.1:4319`。可用 `OBSERVATION_RELAY_PORT` 更换端口。转发只处理受支持的上报请求，采集器沿用自己的重试和本地缓存。采集器安装包仍由部署方发布。
 
-框架客户端可用项目采集凭据向 `/v1/projects/{projectId}/observation/ingest/upload` 提交交互，并用返回的 `upload_id` 查询 Trace。Claude 补充项可用于同一上报者提交的 JSON 会话快照。框架处理器生成标准 Span，交给原生 OTLP 使用的同一套 Trace 批次受理和索引流程。
+迁移验收期间，旧框架快照仍可经 `/v1/projects/{projectId}/observation/ingest/upload` 提交，并用返回的 `upload_id` 查询。Claude 的旧 Hook 可以把本机转发器设为上报地址。转发器会封装上下文为 OTLP Logs，平台将它关联到同一上报者的原生 Trace 或已有会话快照。
 
 Codex 旧采集器在同一批次上报同一执行的多个状态时，平台按已确认的执行 ID 保留完成快照并还原工具和子 Agent 的父节点。
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -8,13 +9,17 @@ import unittest
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from agent_insight_llamaindex.config import CollectorConfig
+from agent_insight_llamaindex.model import SpanRecord
+from agent_insight_llamaindex.otlp import encode_batch
 from agent_insight_llamaindex.uploader import CollectorRuntime
 
 
 ROOT = Path(__file__).resolve().parents[4]
 PROJECT_TRACE = "/v1/projects/another-project/observation/otlp/v1/traces"
+DEFAULT_TRACE = "/v1/projects/default/observation/otlp/v1/traces"
 LEGACY_TRACE = "/api/ingest/otel/v1/traces"
 
 
@@ -56,11 +61,15 @@ class LlamaIndexDistributionTest(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(config.stat().st_mode & 0o777, 0o600)
 
-    def test_project_trace_uses_bearer_and_legacy_keeps_original_header(self):
+    def test_exports_model_and_tool_spans_with_migrated_and_explicit_otlp_routes(self):
         requests = []
 
         class Receiver(BaseHTTPRequestHandler):
             def do_POST(self):
+                if self.path.rstrip("/") == LEGACY_TRACE:
+                    self.send_response(410)
+                    self.end_headers()
+                    return
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 requests.append((self.path, self.headers.get("Authorization"), self.headers.get("x-witty-api-key"), body))
                 self.send_response(200)
@@ -76,18 +85,56 @@ class LlamaIndexDistributionTest(unittest.TestCase):
                 root = Path(directory)
                 origin = f"http://127.0.0.1:{server.server_port}"
                 batch = root / "fixture.json"
-                body = b'{"resourceSpans":[]}'
+                trace_id = "a" * 32
+                agent_id = "1" * 16
+                config = CollectorConfig(service_name="llamaindex-fixture", spool_dir=root / "spool")
+                records = [
+                    SpanRecord(trace_id, agent_id, None, "order", "Order agent", "agent", 100, 116),
+                    SpanRecord(trace_id, "2" * 16, agent_id, "order", "Chat", "llm", 101, 108, attributes={
+                        "gen_ai.request.model": "fixture-model", "gen_ai.usage.input_tokens": 12,
+                    }),
+                    SpanRecord(trace_id, "3" * 16, agent_id, "order", "Lookup", "tool", 108, 115,
+                               status="error", status_message="timeout", attributes={"gen_ai.tool.name": "lookup"}),
+                ]
+                body = json.dumps(encode_batch(records, config)).encode()
                 batch.write_bytes(body)
-                for endpoint in (origin + PROJECT_TRACE, origin):
+                for endpoint in (origin + PROJECT_TRACE, origin, origin + LEGACY_TRACE + "/", origin + "/custom/v1/traces"):
                     runtime = CollectorRuntime(CollectorConfig(endpoint=endpoint, api_key="test-credential", spool_dir=root / "spool"))
                     self.assertEqual(runtime._upload(batch), (True, False, None))
                 self.assertEqual(requests, [
                     (PROJECT_TRACE, "Bearer test-credential", None, body),
-                    (LEGACY_TRACE, None, "test-credential", body),
+                    (DEFAULT_TRACE, "Bearer test-credential", None, body),
+                    (DEFAULT_TRACE, "Bearer test-credential", None, body),
+                    ("/custom/v1/traces", None, "test-credential", body),
                 ])
+                exported = json.loads(requests[0][3])["resourceSpans"][0]["scopeSpans"][0]["spans"]
+                agent, model, tool = exported
+                self.assertEqual([span["traceId"] for span in exported], [trace_id] * 3)
+                self.assertNotIn("parentSpanId", agent)
+                self.assertEqual(model["parentSpanId"], agent["spanId"])
+                self.assertEqual(tool["parentSpanId"], agent["spanId"])
+                self.assertIn({"key": "gen_ai.usage.input_tokens", "value": {"intValue": "12"}}, model["attributes"])
+                self.assertEqual(tool["status"], {"code": 2, "message": "timeout"})
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_legacy_environment_keeps_only_the_same_account_pending_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            origin = "https://example.test"
+            key = "fixture-key"
+            legacy_hash = hashlib.sha256(f"{origin + LEGACY_TRACE}\0{key}".encode()).hexdigest()[:16]
+            pending = root / "otel_data" / "llamaindex" / f"account-{legacy_hash}" / "spool"
+            pending.mkdir(parents=True)
+            with patch.dict(os.environ, {
+                "AGENT_INSIGHT_HOME": directory, "AGENT_INSIGHT_HOST": origin, "AGENT_INSIGHT_API_KEY": key,
+            }, clear=True):
+                config = CollectorConfig.load()
+                self.assertEqual(config.endpoint, origin + DEFAULT_TRACE)
+                self.assertEqual(config.spool_dir, pending.resolve())
+                self.assertNotEqual(CollectorConfig.load(api_key="rotated").spool_dir, pending.resolve())
+                self.assertNotEqual(CollectorConfig.load(endpoint="https://elsewhere.test").spool_dir, pending.resolve())
 
     def test_project_trace_redirect_does_not_forward_credentials_or_acknowledge_batch(self):
         redirects = []

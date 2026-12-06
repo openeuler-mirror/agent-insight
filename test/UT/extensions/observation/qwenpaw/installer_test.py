@@ -52,6 +52,11 @@ ctx = SimpleNamespace(
 
 async def execute():
     await registered[0].run(ctx)
+    collector = backend.get_collector()
+    llm = collector.start_llm(session_id=ctx.session_id, model="fixture-model", input="retain fixture prompt")
+    collector.finish_llm(llm, "The order shipped", {"input_tokens": 12, "output_tokens": 4})
+    tool = collector.start_tool(session_id=ctx.session_id, tool_name="lookup_order", tool_input={"order": "A42"})
+    collector.finish_tool(tool, status="failed", error="Fixture timeout")
     await registered[1].run(ctx)
 
 asyncio.run(execute())
@@ -152,7 +157,21 @@ class InstallerTest(unittest.TestCase):
                     self.assertTrue(all(path == ROUTE and headers.get("Authorization") == ("Bearer " + TOKEN)
                                         and "X-Witty-Api-Key" not in headers for path, headers, _ in server.requests))
                     payloads = [payload for _, _, payload in server.requests]
-                    self.assertTrue(any("retain fixture prompt" in json.dumps(payload) for payload in payloads))
+                    spans = {
+                        span["spanId"]: span
+                        for payload in payloads
+                        for resource in payload["resourceSpans"]
+                        for scope in resource["scopeSpans"] for span in scope["spans"]
+                    }
+                    model = next(span for span in spans.values() if span["name"] == "llm.fixture-model")
+                    tool = next(span for span in spans.values() if span["name"] == "tool.lookup_order")
+                    root = spans[model["parentSpanId"]]
+                    self.assertEqual(tool["parentSpanId"], root["spanId"])
+                    self.assertEqual(root["traceId"], model["traceId"])
+                    self.assertEqual(root["traceId"], tool["traceId"])
+                    self.assertIn({"key": "llm.token_count.prompt", "value": {"intValue": "12"}}, model["attributes"])
+                    self.assertIn({"key": "output.value", "value": {"stringValue": "The order shipped"}}, model["attributes"])
+                    self.assertEqual(tool["status"]["code"], 2)
                     archived = list(spool.rglob("*.json.sent"))
                     self.assertTrue(archived)
                     self.assertTrue(all(file.stat().st_mode & 0o777 == 0o600 for file in archived))

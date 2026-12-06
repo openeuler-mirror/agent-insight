@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createQuickstartGuideApi, type QuickstartGuideState } from '../../../../../apps/web/src/lib/api/quickstart-guide';
-import { langfuseTraceConfig } from '../../../../../apps/web/src/lib/api/client-install';
+import { langChainTraceConfig } from '../../../../../apps/web/src/lib/api/client-install';
 
 test('guide state belongs to the session and writes only supplied progress fields', async () => {
   const initial: QuickstartGuideState = {
@@ -26,10 +26,9 @@ test('guide state belongs to the session and writes only supplied progress field
   ]);
 });
 
-test('Langfuse uses the project scope plus the SDK trace suffix and credential placeholders', () => {
-  const config = langfuseTraceConfig('https://insight.example/', 'workspace_1');
-  assert.equal(config.base, 'https://insight.example/v1/projects/workspace_1/observation/langfuse');
-  assert.equal(config.traceEndpoint, config.base + '/api/public/otel/v1/traces');
-  assert.match(config.environment, /LANGFUSE_PUBLIC_KEY=<ACCOUNT_USERNAME>/);
-  assert.match(config.environment, /LANGFUSE_SECRET_KEY=<ACCOUNT_API_KEY>/);
+test('the Python integration shows a scoped Trace endpoint and a placeholder before key retrieval', () => {
+  const config = langChainTraceConfig('https://insight.example/', 'workspace_1');
+  assert.equal(config.traceEndpoint, 'https://insight.example/v1/projects/workspace_1/observation/otlp/v1/traces');
+  assert.match(config.environment, /AGENT_INSIGHT_PLATFORM_URL=https:\/\/insight.example\n/);
+  assert.match(config.environment, /AGENT_INSIGHT_CAPTURE_TOKEN=replace-with-personal-api-key/);
 });

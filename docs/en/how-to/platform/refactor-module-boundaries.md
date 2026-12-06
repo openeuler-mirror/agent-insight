@@ -117,9 +117,14 @@ The install page lists the reporting URLs for the selected frameworks. Paths in 
 | --- | --- |
 | OpenCode, OpenClaw, Hermes, xiaoO, JiuwenSwarm, LlamaIndex, Qoder, AcTrail, Pi Agent, Qwen Code, Codex, QwenPaw, MCTS (xGovernor), WorkBuddy, Dify | `POST otlp/v1/traces`. Use the native exporter or corresponding collector. OpenClaw can use its diagnostics-otel plugin. |
 | Claude Code, CodeAgent, DeepSeek Harness | `POST otlp/v1/logs`. The platform builds Traces from recognized session events and retains the log archive. Copy the Claude Code exporter settings from the install page. |
-| Trae IDE | `POST ingest/upload` for session snapshots. |
+| Trae IDE | `POST otlp/v1/traces`. The plugin converts local Hook events to Trace spans. |
 | Qwen Code | Also archives native logs through `POST otlp/v1/logs`. |
-| MCTS (xGovernor) | Traces use OTLP. Session bindings and collaboration events use the project reporting URLs. |
+| MCTS (xGovernor) | Spans use OTLP Trace. Session bindings and collaboration events use OTLP Logs. |
+| LangChain, LangGraph, AutoGen | The application exporter sends data directly to `POST otlp/v1/traces`. |
+
+Use the LogRecord `eventName` values `agent_insight.collaboration.session` and `agent_insight.collaboration.event` for distributed collaboration. Encode the existing fields in `body.kvlistValue` and use the same collection account as for the corresponding Traces. Multiple processes can report the same collaboration. Retries reuse the original collaboration, session, and event IDs. The platform resolves relationships once the referenced Traces are indexed.
+
+For Claude Code context, use `eventName: agent_insight.claude.context` with `service.name: claude-code` and `sessionId` and `items` in `body.kvlistValue`. The platform associates context with native Logs by reporting identity and session regardless of arrival order. Once application events are persisted, the Logs response includes `X-Agent-Insight-Observation-Events-Accepted: 1`. During rolling upgrades, collectors retain pending events if an HTTP 200 response omits this header. Each Claude Code session can store up to 512 distinct context items. Additional items receive HTTP 413.
 
 The client install page provides one `curl` command for Linux and macOS. A personal reporting key configures collectors. If **Also install the resident client** is selected, the installer uses a single-use token to enroll the device, install the selected collectors, and start the user service. It reports the device online after the current process receives an authenticated WebSocket heartbeat receipt. Reinstalling under the same account keeps the device identity.
 
@@ -127,7 +132,7 @@ The OpenCode collector records local events and the uploader encodes them as an 
 
 OpenCode is selected by default on the client installation page. With a standalone account, wait for account verification, then select additional frameworks under **Agent integrations** and copy the command for the target operating system. Clear all selections if you want the installer to prompt for frameworks in the terminal. Use the sidebar to copy your personal key and check the reporting channels for your selection. The OpenCode installer writes your `AGENT_INSIGHT_API_KEY` and platform URL to `~/.agent-insight/.env`. Restart OpenCode to begin reporting. The key grants access to installation assets and OTLP intake. Changing the password or disabling the account invalidates the key.
 
-For LangChain or LangGraph, copy the environment variables from its integration card. For LlamaIndex, install the collector in the application's Python environment, then add the one-line registration code to the entry point. The AutoGen card shows SDK availability and provides **Configuration and application code**, including the project-specific Trace endpoint and application snippets.
+For LangChain or LangGraph, copy the variables and Python exporter configuration from the integration card and pass `config` to `invoke` or `ainvoke`. Set `AGENT_INSIGHT_LANGCHAIN_FRAMEWORK=langgraph` in LangGraph applications to label those Traces. The legacy Langfuse-compatible endpoint remains available during migration. For LlamaIndex, install the collector in the application's Python environment, then add the one-line registration code to the entry point. The AutoGen card shows SDK availability and provides **Configuration and application code**, including the project-specific Trace endpoint and application snippets.
 
 For a custom release directory, run `node deploy/collectors/build-client-install.mjs <output directory>` and set `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` to that directory. The release includes the bootstrap, resident client, and collectors. Existing clients can rerun the command from the installation page to update their destination and personal key.
 
@@ -153,7 +158,7 @@ Download `agent-insight-qoder.vsix` from the install page and use **Install from
 
 The unified release build generates the Qoder Desktop VSIX. To publish the JetBrains plugin, set `JETBRAINS_HOME` to an IDE installation with JBR and the IDE libraries. The install page then provides `agent-insight-qoder-jetbrains.zip`.
 
-The release build provides the Trae installer and VSIX. Setup merges the global Hook configuration. In Trae, enable global Hooks and select local automatic execution once. The current plugin sends session snapshots with the personal key. A plugin that still uses the previous address can use the device-local relay described below.
+The release build provides the Trae installer and VSIX. Setup merges the global Hook configuration. In Trae, enable global Hooks and select local automatic execution once. The plugin uses the personal key to send multi-turn messages, tool calls, and child Agents to the OTLP Trace endpoint. Upgrading with the same platform address and personal key preserves the pending queue. Existing links still open archived Traces.
 
 The macOS and Linux Hooks write to a local queue grouped by session. Events are limited to 16 KiB and session files to 4 MiB. The default queue limit is 32 MiB, with seven-day retention. Set `AGENT_INSIGHT_TRAE_SPOOL_MAX_BYTES` or `AGENT_INSIGHT_TRAE_SPOOL_RETENTION_DAYS` to adjust the queue. Near the limit, the Hook omits large bodies first. Capture activity checks retention and reclaims idle files that the platform has acknowledged. The uploader retains pending events and retries after an outage. The local Hook log records `TRAE_SPOOL_FULL` or `TRAE_SPOOL_EXPIRED` if events are dropped due to storage or time limits.
 

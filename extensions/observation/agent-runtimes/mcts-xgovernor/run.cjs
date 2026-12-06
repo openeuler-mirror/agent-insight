@@ -240,8 +240,7 @@ async function runConfiguredCommand(args, config, pythonBin) {
   const outbox = new DurableCollaborationOutbox({
     framework: FRAMEWORK,
     apiKey: config.apiKey,
-    sessionsEndpoint: config.collaborationSessionsEndpoint,
-    eventsEndpoint: config.collaborationEventsEndpoint,
+    endpoint: config.collaborationEndpoint,
     stateDir: path.join(stateDir, "relationships"),
   });
   const core = new MctsProxyCore({

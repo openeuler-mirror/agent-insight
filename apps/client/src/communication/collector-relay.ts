@@ -1,15 +1,19 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
+import { claudeContextOtlpEvent } from '../../../../packages/core/observation/interfaces/observation-framework-service';
+import type { ObservationValue } from '../../../../packages/core/observation/interfaces/trace-service';
+import { parseFrameworkSupplement } from '../../../../packages/core/observation/validation/observation-framework-input';
 import { deviceIdPattern } from './device-request';
 
+const legacyClaudeContext = '/api/ingest/claude/context';
 const routes = new Map<string, string>([
   ...['traces', 'logs', 'metrics'].flatMap<readonly [string, string]>(signal => [
     ['/api/ingest/otel/v1/' + signal, 'otlp/v1/' + signal],
     ['/v1/' + signal, 'otlp/v1/' + signal],
   ]),
   ['/api/ingest/upload', 'ingest/upload'],
-  ['/api/ingest/claude/context', 'ingest/claude/context'],
+  [legacyClaudeContext, 'otlp/v1/logs'],
   ['/api/ingest/collaborations/sessions', 'ingest/collaborations/sessions'],
   ['/api/ingest/collaborations/events', 'ingest/collaborations/events'],
 ]);
@@ -20,6 +24,28 @@ const maxRequestBytes = 32 * 1024 ** 2;
 const forwardingHeaders = ['content-type', 'content-encoding', 'idempotency-key'] as const;
 const responseHeaders = ['content-type', 'x-error-id', 'x-error-code', 'retry-after'] as const;
 const hash = (value: string) => createHash('sha256').update(value).digest();
+
+function encodeLogValue(value: ObservationValue): unknown {
+  if (value === null) return {};
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'number') return { doubleValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeLogValue) } };
+  return { kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: encodeLogValue(item) })) } };
+}
+
+function encodeClaudeContext(body: Uint8Array) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const { sessionId, items } = parseFrameworkSupplement(JSON.parse(decoder.decode(body)));
+  return Buffer.from(JSON.stringify({ resourceLogs: [{
+    resource: { attributes: [{ key: 'service.name', value: { stringValue: 'claude-code' } }] },
+    scopeLogs: [{ scope: { name: 'agent-insight.collector-relay' }, logRecords: [{
+      eventName: claudeContextOtlpEvent,
+      attributes: [{ key: 'session.id', value: { stringValue: sessionId } }],
+      body: encodeLogValue({ sessionId, items: items.map(item => item.value) }),
+    }] }],
+  }] }));
+}
 
 export interface CollectorRelayConfig {
   readonly origin: string;
@@ -82,15 +108,31 @@ export function createCollectorRelay(config: CollectorRelayConfig) {
     }
 
     try {
-      const body = await readBatch(req);
+      let body = await readBatch(req);
       if (!body) return reject(res, 413, 'COLLECTOR_RELAY_PAYLOAD_TOO_LARGE', requestId);
       const headers = new Headers({ Authorization: 'Bearer ' + config.projectToken });
       for (const key of forwardingHeaders) {
         if (typeof req.headers[key] === 'string') headers.set(key, req.headers[key]);
       }
+      const convertClaude = req.url === legacyClaudeContext;
+      if (convertClaude) {
+        if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') ||
+            (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) {
+          return reject(res, 415, 'COLLECTOR_RELAY_MEDIA_UNSUPPORTED', requestId);
+        }
+        try { body = encodeClaudeContext(body); }
+        catch { return reject(res, 400, 'COLLECTOR_RELAY_CLAUDE_CONTEXT_INVALID', requestId); }
+        if (body.length > maxRequestBytes) return reject(res, 413, 'COLLECTOR_RELAY_PAYLOAD_TOO_LARGE', requestId);
+        headers.set('Content-Type', 'application/json');
+        headers.delete('Content-Encoding');
+      }
       const response = await fetch(base + path, {
         method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(30_000),
       });
+      if (convertClaude && response.ok && response.headers.get('X-Agent-Insight-Observation-Events-Accepted') !== '1') {
+        await response.body?.cancel();
+        return reject(res, 503, 'COLLECTOR_RELAY_OBSERVATION_EVENTS_UNCONFIRMED', requestId);
+      }
       for (const key of responseHeaders) {
         const value = response.headers.get(key);
         if (value) res.setHeader(key, value);

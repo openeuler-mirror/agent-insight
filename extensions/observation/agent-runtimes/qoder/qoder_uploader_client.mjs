@@ -130,12 +130,15 @@ export function retryDelayMs(attempt, baseMs = DEFAULT_RETRY_BASE_MS, capMs = DE
 }
 
 const projectTracePath = /\/v1\/projects\/[^/?#]+\/observation\/otlp\/v1\/traces$/i
+const legacyTracePath = /\/api\/ingest\/otel\/v1\/traces\/*$/i
+const defaultTracePath = "/v1/projects/default/observation/otlp/v1/traces"
 
 export function resolveTraceEndpoint(host) {
   const base = String(host || "").trim().replace(/\/+$/, "")
   if (!base) return ""
-  if (projectTracePath.test(base) || /\/api\/ingest\/otel\/v1\/traces$/i.test(base)) return base
-  return `${base}/api/ingest/otel/v1/traces`
+  if (legacyTracePath.test(base)) return base.replace(legacyTracePath, defaultTracePath)
+  if (projectTracePath.test(base)) return base
+  return base + defaultTracePath
 }
 
 export async function uploadPending(options = {}) {
@@ -143,7 +146,9 @@ export async function uploadPending(options = {}) {
   const insightDir = options.insightDir || getAgentInsightHome(homeDir)
   const config = qoderConfig(insightDir, options.env)
   const spoolDir = options.spoolDir || config.AGENT_INSIGHT_QODER_SPOOL_DIR
-  const endpoint = options.endpoint || resolveTraceEndpoint(config.AGENT_INSIGHT_HOST)
+  const endpoint = options.endpoint
+    ? options.endpoint.replace(legacyTracePath, defaultTracePath)
+    : resolveTraceEndpoint(config.AGENT_INSIGHT_HOST)
   const apiKey = options.apiKey ?? config.AGENT_INSIGHT_API_KEY ?? ""
   const timeoutMs = positiveNumber(options.timeoutMs ?? config.AGENT_INSIGHT_QODER_UPLOAD_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const retryBaseMs = positiveNumber(options.retryBaseMs ?? config.AGENT_INSIGHT_QODER_RETRY_BASE_MS, DEFAULT_RETRY_BASE_MS)

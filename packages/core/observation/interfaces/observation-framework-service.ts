@@ -1,6 +1,8 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationValue, OtlpIntakeMetadata } from './trace-service';
 
+export const claudeContextOtlpEvent = 'agent_insight.claude.context';
+
 export interface FrameworkInteraction {
   readonly type?: string;
   readonly role?: string;
@@ -27,6 +29,13 @@ export interface FrameworkContextItem {
   readonly value: Readonly<Record<string, ObservationValue>>;
 }
 
+export interface ClaudeLogTrace {
+  readonly sessionId: string;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly startTimeUnixNano: string;
+}
+
 export interface ObservationFrameworkService {
   uploadInteractions(context: WorkspaceContext, upload: FrameworkUpload, metadata?: Pick<OtlpIntakeMetadata, 'captureUsername'>): Promise<{
     success: true; upload_id: string; in_progress: boolean; auto_evaluation: boolean; message: string;
@@ -34,4 +43,5 @@ export interface ObservationFrameworkService {
   supplementClaudeContext(context: WorkspaceContext, sessionId: string, items: readonly FrameworkContextItem[]): Promise<{
     status: 'accepted'; received: number; stored: number; truncated: number; sessionId: string;
   }>;
+  bindClaudeLogTrace?(context: WorkspaceContext, trace: ClaudeLogTrace): Promise<void>;
 }

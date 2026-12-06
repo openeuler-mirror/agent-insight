@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
 
 const projectPath = '/v1/projects/test-qoder/observation/otlp/v1/traces';
 
@@ -108,7 +109,14 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(received[0]?.path, projectPath);
   assert.equal(received[0]?.auth, 'Bearer qoder-fixture');
   assert.equal(received[0]?.legacy, undefined);
-  assert.match(JSON.stringify(received[0]?.body), /Inspect the fixture/);
+  const spans = parseOtlp(received[0]?.body);
+  const root = spans.find(row => !row.parentSpanId);
+  assert(root);
+  assert.equal(root.attributes['agent_insight.framework'], 'qoder');
+  assert.equal(root.attributes['gen_ai.conversation.id'], 'qoder-native-fixture');
+  assert.equal(root.attributes['gen_ai.operation.name'], 'invoke_agent');
+  assert.equal(root.attributes.input, 'Inspect the fixture');
+  assert(spans.every(row => row.traceId === root.traceId));
   assert(existsSync(join(home, '.qoder-cn/settings.json')));
 });
 

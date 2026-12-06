@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { observationError } from '../../../../packages/core/observation/validation/observation-errors';
 import { createLangfuseTraceIntake, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
+import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 
 const context = { projectId: 'fixture-project', workspaceId: 'fixture-project', principalId: 'fixture', requestId: 'fixture-request' };
 
@@ -38,6 +39,54 @@ test('Langfuse uses the verified personal Key only with its own account name', a
   await assert.rejects(async () => service.authenticate({ ...input, publicKey: 'other-account' }));
   await assert.rejects(async () => service.authenticate({ ...input, projectId: 'other' }));
 });
+
+for (const integration of ['langchain', 'langgraph']) {
+  test('Langfuse-compatible ' + integration + ' report preserves parented generation and tool spans', async () => {
+    const traceId = 'f'.repeat(32);
+    const rootId = '1'.repeat(16);
+    const modelId = '2'.repeat(16);
+    const toolId = '3'.repeat(16);
+    const attributes = (values: Record<string, string>) =>
+      Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+    const received: ReturnType<typeof parseOtlp>[] = [];
+    const service = createLangfuseTraceIntake({
+      projectId: context.projectId, publicKey: 'fixture-team', secretKey: 'fixture-langfuse-secret',
+    }, {
+      async acceptOtlpExport(who, content) {
+        assert.equal(who.principalId, 'langfuse:fixture-team');
+        const spans = parseOtlp(JSON.parse(Buffer.from(content).toString('utf8')));
+        received.push(spans);
+        return { receipt: { receiptId: 'receipt', state: 'accepted', sha256: 'fixture' },
+          spanCount: spans.length, traceIds: [...new Set(spans.map(item => item.traceId))] };
+      },
+    });
+    const identity = await service.authenticate({ ...context, publicKey: 'fixture-team', secretKey: 'fixture-langfuse-secret' });
+    const timed = { traceId, startTimeUnixNano: '1794441600000000000', endTimeUnixNano: '1794441600150000000' };
+    const output = '{"status":"shipped"}';
+    const body = Buffer.from(JSON.stringify({ resourceSpans: [{
+      resource: { attributes: attributes({ 'service.name': integration }) },
+      scopeSpans: [{ scope: { name: 'langfuse-sdk' }, spans: [
+        { ...timed, spanId: rootId, name: integration + ' workflow', attributes: attributes({
+          'langfuse.observation.type': 'chain', 'langfuse.observation.input': '{"query":"check order"}',
+        }) },
+        { ...timed, spanId: modelId, parentSpanId: rootId, name: 'Chat model', attributes: attributes({
+          'langfuse.observation.type': 'generation', 'langfuse.observation.model.name': 'fixture-model',
+        }) },
+        { ...timed, spanId: toolId, parentSpanId: rootId, name: 'lookup_order', attributes: attributes({
+          'langfuse.observation.type': 'tool', 'langfuse.observation.output': output,
+        }) },
+      ] }],
+    }] }));
+    assert.deepEqual(await service.ingest(identity, body), { status: 'accepted', received: 3, sessions: [traceId] });
+    const [[root, model, tool]] = received;
+    assert.equal(root.attributes['service.name'], integration);
+    assert.equal(root.attributes['langfuse.observation.type'], 'chain');
+    assert.equal(model.parentSpanId, root.spanId);
+    assert.equal(model.attributes['langfuse.observation.model.name'], 'fixture-model');
+    assert.equal(tool.parentSpanId, root.spanId);
+    assert.equal(tool.attributes['langfuse.observation.output'], output);
+  });
+}
 
 test('Langfuse keeps protocol errors and storage failures distinct', async () => {
   const failureCases = [

@@ -92,6 +92,26 @@ test('OTLP HTTP forwards all three signal encodings with authorized context and 
   assert.deepEqual(forwarded[1].content, compressed);
 });
 
+test('OTLP logs acknowledge durable application events independently of generic HTTP success', async t => {
+  const { send } = await start(t, {
+    async ingestOtlp(_context, input) {
+      const receipt = { status: 'accepted' as const, received: 1, frameworks: {}, sessions: [] };
+      if (Buffer.from(input.content).toString() === '{"resourceLogs":[]}') return receipt;
+      return { ...receipt, observationEventsAccepted: true as const };
+    },
+  });
+  const post = (body: string) => send('logs', { method: 'POST', body,
+    headers: { Authorization: 'Bearer agent-collector', 'Content-Type': 'application/json', Origin: origin } });
+  const generic = await post('{"resourceLogs":[]}');
+  const event = await post('{"resourceLogs":[{}]}');
+  assert.equal(generic.status, 200);
+  assert.equal(event.status, 200);
+  assert.equal(generic.headers.get('X-Agent-Insight-Observation-Events-Accepted'), null);
+  assert.equal(event.headers.get('X-Agent-Insight-Observation-Events-Accepted'), '1');
+  assert.match(event.headers.get('Access-Control-Expose-Headers') ?? '', /X-Agent-Insight-Observation-Events-Accepted/i);
+  assert.deepEqual(await event.json(), {});
+});
+
 test('OTLP captures public client IP only from the TCP peer or explicitly trusted proxy', async t => {
   const received: Array<[string, string | undefined]> = [];
   const options = { AGENT_INSIGHT_TRUSTED_PROXY_HEADER: 'x-forwarded-for',

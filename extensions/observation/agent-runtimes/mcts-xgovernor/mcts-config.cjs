@@ -33,9 +33,7 @@ function captureConfiguration(traceUrl, apiKey, origin) {
   if (typeof apiKey !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(apiKey)) {
     throw new Error('The Agent Insight capture credential is missing or invalid.')
   }
-  const collaboration = endpoint.origin + project[1] + '/ingest/collaborations'
-  return { apiKey, otlpEndpoint: endpoint.href, collaborationSessionsEndpoint: collaboration + '/sessions',
-    collaborationEventsEndpoint: collaboration + '/events' }
+  return { apiKey, otlpEndpoint: endpoint.href, collaborationEndpoint: endpoint.origin + project[1] + '/otlp/v1/logs' }
 }
 
 function applicationEnvironment(env) {

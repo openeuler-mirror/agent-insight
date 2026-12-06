@@ -61,17 +61,40 @@ interface ReadFile {
 }
 
 interface SpoolBatch {
+  rootId?: string
   sessions: Map<string, SessionState>
   confirm?: () => Promise<void>
 }
 
+interface ManagedFile {
+  file: string
+  info: fs.Stats
+  acknowledge: boolean
+}
+
+interface SessionIdentity {
+  id: string
+  parentId: string
+}
+
+type ManagedSession = ManagedFile & SessionIdentity
+
 const legacyMacTime = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.3NZ$/
 const managedFile = /^[a-f0-9]{64}\.jsonl$/
 const maxLegacyLineBytes = 256 * 1024
+const ackPath = (file: string) => file.slice(0, -'.jsonl'.length) + '.ack'
+
+function observedParent(event: SpoolEvent): string | undefined {
+  if (event.kind === 'agent.session.start' || event.kind === 'agent.subagent.start' || event.kind === 'agent.subagent.end') {
+    const parent = event.payload?.parent_session_id || event.parent_id
+    return typeof parent === 'string' ? parent : undefined
+  }
+}
 
 export class SpoolReader {
   private spoolDir: string
   private recent = new Map<string, ReadFile>()
+  private managedIdentities = new Map<string, { inode: number; size: number; identity?: SessionIdentity }>()
   private legacy = new Map<string, ReadFile>()
   private legacySessions = new Map<string, SessionState>()
 
@@ -170,11 +193,99 @@ export class SpoolReader {
     }
   }
 
+  private async currentFile(file: string) {
+    return fs.promises.stat(file).catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      this.recent.delete(file)
+    })
+  }
+
+  private async readManaged({ file, info }: ManagedFile) {
+    try {
+      const current = await this.currentFile(file)
+      if (!current || current.ino !== info.ino || current.size < info.size) return
+      const contents = await this.readFile(file, info, this.recent)
+      if (this.recent.size > 2) this.recent.delete(this.recent.keys().next().value!)
+      return contents
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      this.recent.delete(file)
+    }
+  }
+
+  private async managedIdentity(snapshot: ManagedFile) {
+    const { file, info } = snapshot
+    const previous = this.managedIdentities.get(file)
+    if (previous?.inode === info.ino && previous.size === info.size) return previous.identity
+    const contents = await this.readManaged(snapshot)
+    if (!contents) return
+    const id = contents.events[0]?.sessionID
+    const identity = id && contents.events.every(event => event.sessionID === id)
+      ? { id, parentId: contents.events.reduce((parent, event) => observedParent(event) || parent, '') }
+      : undefined
+    this.managedIdentities.set(file, { inode: info.ino, size: info.size, identity })
+    return identity
+  }
+
+  private async *managedBatches(files: string[]): AsyncGenerator<SpoolBatch> {
+    const snapshots: ManagedFile[] = []
+    for (const file of files) {
+      const info = await this.currentFile(file)
+      if (info) snapshots.push({ file, info, acknowledge: !(await this.receipt(ackPath(file), info.ino, info.size)) })
+    }
+    if (!snapshots.some(file => file.acknowledge)) return
+    const known = new Map<string, ManagedSession>()
+    for (const snapshot of snapshots) {
+      const identity = await this.managedIdentity(snapshot)
+      if (identity) known.set(identity.id, { ...snapshot, ...identity })
+    }
+
+    const groups = new Map<string, Map<string, ManagedSession>>()
+    for (const session of known.values()) {
+      const family = [session]
+      const visited = new Set([session.id])
+      let ancestor: ManagedSession | undefined = session
+      while (ancestor?.parentId) {
+        const parentId: string = ancestor.parentId
+        ancestor = visited.has(parentId) ? undefined : known.get(parentId)
+        if (ancestor) {
+          visited.add(ancestor.id)
+          family.push(ancestor)
+        }
+      }
+      if (!ancestor) continue
+      const group = groups.get(ancestor.id) ?? new Map<string, ManagedSession>()
+      for (const member of family.reverse()) group.set(member.id, member)
+      groups.set(ancestor.id, group)
+    }
+
+    for (const [rootId, members] of groups) {
+      if (![...members.values()].some(member => member.acknowledge)) continue
+      const events: SpoolEvent[] = []
+      const receipts: ManagedSession[] = []
+      let intact = true
+      for (const member of members.values()) {
+        const contents = await this.readManaged(member)
+        if (!contents) {
+          intact = false
+          break
+        }
+        for (const event of contents.events) events.push(event)
+        if (member.acknowledge && contents.offset === member.info.size) receipts.push(member)
+      }
+      if (!intact) continue
+      const confirm = receipts.length ? async () => {
+        for (const { file, info } of receipts) await this.confirm(ackPath(file), info.ino + ':' + info.size)
+      } : undefined
+      yield { rootId, sessions: this.buildSessionState(events), confirm }
+    }
+  }
+
   async *batches(): AsyncGenerator<SpoolBatch> {
     const files = this.listJsonlFiles()
     const available = new Set(files)
     let legacyChanged = false
-    for (const cache of [this.recent, this.legacy]) {
+    for (const cache of [this.recent, this.legacy, this.managedIdentities]) {
       for (const file of cache.keys()) {
         if (!available.has(file)) {
           cache.delete(file)
@@ -197,24 +308,7 @@ export class SpoolReader {
       this.legacySessions = this.buildSessionState([...this.legacy.values()].flatMap(file => file.events))
     }
     if (this.legacySessions.size) yield { sessions: this.legacySessions }
-    for (const file of files.filter(file => path.dirname(file) === prefix && managedFile.test(path.basename(file)))) {
-      const ack = file.slice(0, -'.jsonl'.length) + '.ack'
-      try {
-        const info = await fs.promises.stat(file)
-        if (await this.receipt(ack, info.ino, info.size)) continue
-        const current = await this.readFile(file, info, this.recent)
-        if (this.recent.size > 2) this.recent.delete(this.recent.keys().next().value!)
-        const sessions = this.buildSessionState(current.events)
-        // A complete read may be acknowledged only after every usable session was accepted.
-        const confirm = current.offset === info.size && sessions.size
-          ? () => this.confirm(ack, info.ino + ':' + info.size)
-          : undefined
-        if (sessions.size) yield { sessions, confirm }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        this.recent.delete(file)
-      }
-    }
+    yield* this.managedBatches(files.filter(file => path.dirname(file) === prefix && managedFile.test(path.basename(file))))
   }
 
   buildSessionState(events: SpoolEvent[]): Map<string, SessionState> {
@@ -229,14 +323,8 @@ export class SpoolReader {
       // AC7: 记录所有事件用于会话完成检测
       state.events.push(ev)
 
-      if (ev.kind === 'agent.session.start' || ev.kind === 'agent.subagent.start') {
-        state.start = ev
-        if (ev.payload?.parent_session_id) state.subagentOf = ev.payload.parent_session_id
-        else if (ev.parent_id) state.subagentOf = ev.parent_id
-      }
-      else if (ev.kind === 'agent.subagent.end') {
-        if (ev.payload?.parent_session_id) state.subagentOf = ev.payload.parent_session_id
-      }
+      state.subagentOf = observedParent(ev) || state.subagentOf
+      if (ev.kind === 'agent.session.start' || ev.kind === 'agent.subagent.start') state.start = ev
       else if (ev.kind === 'agent.prompt') state.prompts.push(ev)
       else if (ev.kind === 'agent.response') state.ends.push(ev)
       else if (ev.kind === 'tool.call.start' || ev.kind === 'tool.call.end') state.tools.push(ev)
