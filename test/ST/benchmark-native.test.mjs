@@ -59,8 +59,9 @@ async function reconnectingDeviceProxy(t, origin, otherReplica) {
   const seen = { connections: 0, commands: [], progress: [], results: [], uploads: [], uploadRequests: 0, legacy: 0,
     rejectedCrossReference: undefined };
   const server = createHttpServer((req, res) => {
-    if (req.method === 'POST' && req.url === '/v1/projects/default/evaluation/benchmark/artifacts') {
+    if (req.method === 'POST' && req.url === '/v1/projects/default/artifacts') {
       seen.uploadRequests++;
+      assert.equal(req.headers['x-artifact-purpose'], 'benchmark.execution');
     } else {
       seen.legacy++;
       res.writeHead(405, { 'Content-Type': 'application/json' }).end('{"code":"DEVICE_HTTP_DISABLED_IN_TEST"}');

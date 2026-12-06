@@ -42,13 +42,14 @@ export function createDeviceRequest(config: { url: string; projectId: string; to
   const prefix = scope === 'project' ? `/v1/projects/${config.projectId}` : '/v1/platform';
   const base = url.href.replace(/\/$/, '') + prefix + route;
 
-  return async function request(path: string, method: string, body: unknown, signal?: AbortSignal) {
+  return async function request(path: string, method: string, body: unknown, signal?: AbortSignal, fileHeaders?: Record<string, string>) {
     const multipart = body instanceof FormData;
-    const timeout = AbortSignal.timeout(multipart ? 90_000 : method === 'GET' ? 40_000 : 15_000);
+    const file = body instanceof Uint8Array ? new Uint8Array(body) : undefined;
+    const timeout = AbortSignal.timeout(multipart || file ? 90_000 : method === 'GET' ? 40_000 : 15_000);
     const response = await fetch(base + path, {
-      method, body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
+      method, body: file ?? (multipart ? body : body === undefined ? undefined : JSON.stringify(body)),
       headers: { Authorization: 'Bearer ' + config.token, Accept: 'application/json',
-        ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
+        ...(file ? fileHeaders : body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
       redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) {

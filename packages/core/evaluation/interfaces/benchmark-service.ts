@@ -1,6 +1,7 @@
 import type { BenchmarkDeviceCommand, BenchmarkDeviceDelivery } from '../../foundation/device-protocol/benchmark-execution';
 import type { DeviceSocketState } from '../../foundation/device-protocol/schemas/socket';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarget } from '../../foundation/storage/interfaces/artifacts/upload';
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
 import type { ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
@@ -288,16 +289,13 @@ export interface BenchmarkArtifactUpload {
   bytes: Uint8Array;
 }
 
-export interface BenchmarkArtifactReceipt {
-  artifactId: string;
-  sha256: string;
-  size: number;
-}
+export type BenchmarkArtifactReceipt = ArtifactUploadReceipt;
 
 export interface BenchmarkCallbackContext {
   projectId: string;
   kind: BenchmarkCallbackKind;
   resourceId: string;
+  requestId?: string;
 }
 
 export interface BenchmarkNormalizedResult {
@@ -324,6 +322,10 @@ export interface BenchmarkCallbackService {
   download?(context: BenchmarkCallbackContext, artifactId: string): Promise<BenchmarkArtifactContent>;
 }
 
+export interface BenchmarkArtifactAdmission {
+  authenticate: BenchmarkCallbackService['authenticate'];
+  prepareUpload(context: BenchmarkCallbackContext, file: ArtifactUploadMetadata, kind?: string): Promise<ArtifactUploadTarget>;
+}
 
 /** A run scoped to a registered device. Private evaluator inputs stay on the platform. */
 export type BenchmarkDeviceJob = BenchmarkDeviceDelivery;

@@ -8,4 +8,5 @@
 | 首轮观测系统验收 | [Trace 导入和上报](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#66-首轮观测验收) |
 | Agent 遥测上报收敛 | [OTLP 上报与归档](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#68-统一-agent-遥测上报) |
 | 数据集草稿与发布 | [接口与存储设计](platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#数据集编辑与发布) |
+| 设备产物上传 | [统一 HTTP 入口与业务关联](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#设备产物上传) |
 | 客户端一键安装 | [安装入口、设备身份与上线确认](platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#客户端一键安装) |

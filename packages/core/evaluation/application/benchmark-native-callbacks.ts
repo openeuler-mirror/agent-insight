@@ -1,5 +1,8 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
+import type { ArtifactUploadMetadata, ArtifactUploadTarget } from '../../foundation/storage/interfaces/artifacts/upload';
+import { persistArtifactUpload } from '../../foundation/storage/runtime/artifact-upload';
 import {
   benchmarkEvaluationStages, benchmarkExecutionStages,
   type BenchmarkArtifactContent, type BenchmarkCallbackContext, type BenchmarkCallbackKind, type BenchmarkCallbackService,
@@ -69,6 +72,7 @@ function executionFence(row: NativeBenchmarkCase, attempt?: number) {
 
 export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): BenchmarkCallbackService & {
   token(projectId: string, kind: BenchmarkCallbackKind, id: string): string;
+  prepareUpload(context: BenchmarkCallbackContext, file: ArtifactUploadMetadata, kind?: string): Promise<ArtifactUploadTarget>;
   userArtifact(context: WorkspaceContext, artifactId: string, evaluationId?: string): Promise<BenchmarkArtifactContent>;
   download(context: BenchmarkCallbackContext, artifactId: string): Promise<BenchmarkArtifactContent>;
   process(locator: BenchmarkCaseLocator): Promise<void>;
@@ -81,7 +85,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
   }
 
   async function find(context: BenchmarkCallbackContext): Promise<BenchmarkCaseLocator> {
-    const locator = await records.lookup(context.projectId, context.kind, context.resourceId);
+    const locator = await records.lookup(context.projectId, context.kind, context.resourceId, context.requestId);
     if (!locator) throw notFound();
     return locator;
   }
@@ -153,8 +157,56 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     });
   }
 
+  async function prepareUpload(context: BenchmarkCallbackContext, file: ArtifactUploadMetadata, kind?: string): Promise<ArtifactUploadTarget> {
+    if (context.kind === 'execution' ? kind !== undefined || file.name.includes('/') : kind === undefined) throw invalidArtifact();
+    const locator = await find(context);
+    function existing(row: NativeBenchmarkCase) {
+      const found = filesOf(row, context.kind).find(item => item.descriptor.name === file.name);
+      if (found && (found.descriptor.sha256 !== file.sha256 || found.descriptor.mediaType !== file.mediaType ||
+        found.descriptor.kind !== kind || found.descriptor.sizeBytes !== file.sizeBytes)) throw conflict();
+      return found;
+    }
+    function checkCase(row: NativeBenchmarkCase) {
+      if (context.kind === 'execution' && row.deviceDelivery && row.deviceDelivery.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
+      const saved = existing(row);
+      if (!saved?.ref) openCase(row, context.kind);
+      return saved;
+    }
+    const prior = checkCase(await records.getCase(locator));
+    const receipt = (artifactId: string) => ({ artifactId, sha256: file.sha256, size: file.sizeBytes });
+    return {
+      context: locator.context,
+      previous: prior?.ref ? receipt(prior.descriptor.artifactId) : undefined,
+      async reserve() {
+        const slot = await records.changeCase(locator, row => {
+          const saved = checkCase(row);
+          if (saved) return saved;
+          const files = filesOf(row, context.kind);
+          if (files.length >= 24 || files.reduce((total, item) => total + item.descriptor.sizeBytes, file.sizeBytes) > 64 * 1024 ** 2) {
+            throw benchmarkError('BENCHMARK_ARTIFACT_QUOTA_EXCEEDED', 'payload-too-large', 'Benchmark artifact quota exceeded.');
+          }
+          const descriptor = { artifactId: 'ba-' + locator.id + '-' + randomUUID(), ...file, ...(kind && { kind }) };
+          const reserved: SavedBenchmarkArtifact = { descriptor };
+          files.push(reserved);
+          return reserved;
+        });
+        return {
+          async associate(ref) {
+            return records.changeCase(locator, row => {
+              const saved = checkCase(row);
+              if (!saved || saved.descriptor.artifactId !== slot.descriptor.artifactId) throw conflict();
+              saved.ref ??= ref;
+              return receipt(saved.descriptor.artifactId);
+            });
+          },
+        };
+      },
+    };
+  }
+
   return {
     token,
+    prepareUpload,
     async authenticate({ projectId, kind, credential, resourceId }) {
       const [id] = (credential ?? '').split('.');
       const validScope = identityPattern.test(id) && (kind === 'execution' ? id.startsWith('br-') : id.startsWith('be-'));
@@ -225,44 +277,15 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
     },
     async upload(context, file) {
       if (file.resourceId && file.resourceId !== context.resourceId) throw forbidden();
-      if (file.bytes.byteLength === 0 || digest(file.bytes) !== file.sha256) throw invalidArtifact();
-      const locator = await find(context);
-      function existing(row: NativeBenchmarkCase) {
-        const found = filesOf(row, context.kind).find(item => item.descriptor.name === file.name);
-        if (found && (found.descriptor.sha256 !== file.sha256 || found.descriptor.mediaType !== file.mediaType ||
-          found.descriptor.kind !== file.kind)) throw conflict();
-        return found;
+      const metadata = { name: file.name, mediaType: file.mediaType, sha256: file.sha256, sizeBytes: file.bytes.byteLength };
+      const target = await prepareUpload(context, metadata, file.kind);
+      async function* content() { yield file.bytes; }
+      try {
+        return await persistArtifactUpload(artifacts, target, metadata, content());
+      } catch (error) {
+        if (error instanceof ApplicationError && error.definition.code === 'ARTIFACT_CONTENT_MISMATCH') throw invalidArtifact();
+        throw error;
       }
-      function receipt(item: SavedBenchmarkArtifact) {
-        return { artifactId: item.descriptor.artifactId, sha256: item.descriptor.sha256, size: item.descriptor.sizeBytes };
-      }
-      const slot = await records.changeCase(locator, row => {
-        if (context.kind === 'execution' && row.deviceDelivery && row.deviceDelivery.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
-        const saved = existing(row);
-        if (saved?.ref) return saved;
-        openCase(row, context.kind);
-        if (saved) return saved;
-        const files = filesOf(row, context.kind);
-        if (files.length >= 24 || files.reduce((total, item) => total + item.descriptor.sizeBytes, file.bytes.byteLength) > 64 * 1024 ** 2) {
-          throw benchmarkError('BENCHMARK_ARTIFACT_QUOTA_EXCEEDED', 'payload-too-large', 'Benchmark artifact quota exceeded.');
-        }
-        const descriptor = { artifactId: 'ba-' + locator.id + '-' + randomUUID(), name: file.name, mediaType: file.mediaType,
-          sha256: file.sha256, sizeBytes: file.bytes.byteLength, ...(file.kind && { kind: file.kind }) };
-        const reserved: SavedBenchmarkArtifact = { descriptor };
-        files.push(reserved);
-        return reserved;
-      });
-      if (slot.ref) return receipt(slot);
-      const content = async function* () { yield file.bytes; };
-      const ref = await artifacts.put(locator.context, content());
-      return records.changeCase(locator, row => {
-        const saved = existing(row);
-        if (!saved || saved.descriptor.artifactId !== slot.descriptor.artifactId) throw conflict();
-        if (saved.ref) return receipt(saved);
-        openCase(row, context.kind);
-        saved.ref = ref;
-        return receipt(saved);
-      });
     },
     async download(context, artifactId) {
       if (context.kind !== 'evaluation') throw forbidden();

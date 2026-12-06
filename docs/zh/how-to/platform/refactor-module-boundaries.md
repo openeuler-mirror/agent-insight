@@ -323,7 +323,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 在设备上设置以下配置，再从仓库根目录执行 `node --import tsx apps/client/cli/execute-evaluations.ts`。客户端使用项目已声明的 Node.js `ws` 依赖。常驻进程以设备 Bearer 建立双向 WebSocket，收到包含完整输入的命令后持久化，通过同一连接确认收件和回传结果。重连时重新声明就绪，平台补投未确认命令。一次性执行可加 `--once`，通过 HTTP 检查并处理至多一条命令。
 
-注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验和故障试验 命令共用该连接。首次设备注册和 OTLP 遥测使用 HTTP。管理页面通过 REST 保存和读取设备设置。设置 `DEVICE_CLIENT_PLATFORM_INVENTORY` 可上报设备能力。该变量指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。省略时保留注册时的清单。
+注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。设置 `DEVICE_CLIENT_PLATFORM_INVENTORY` 可上报设备能力。该变量指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。省略时保留注册时的清单。
 
 设备地址经过反向代理或入口网关时，请为 `/v1/projects/{projectId}/clients/{clientId}/commands` 转发 `Upgrade: websocket` 和 `Connection: upgrade`，并允许连接跨越 30 秒心跳间隔。普通 HTTP 可达时仍需单独检查 WebSocket 握手是否返回 `101`。设备到非本机地址使用 HTTPS/WSS。
 
@@ -351,6 +351,8 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 | 评分 | 运行 `node --import tsx apps/server/src/bootstrap/benchmark-evaluator.ts`。设置相同的 `BENCHMARK_EVALUATOR_ADMISSION_TOKEN` 与 `BENCHMARK_PLATFORM_URL`，以及 `BENCHMARK_EVALUATOR_KEY`、`BENCHMARK_EVALUATOR_BINARY`、`BENCHMARK_EVALUATOR_STATE_DIRECTORY` 和监听端口。每个评分进程使用权限为 `0700` 的独占目录。评分程序读取第一个参数指定的 JSON 和其中的本地产物路径，向 stdout 输出实际计算的 `score`、`verdict` 与 `summary`。 |
 
 设备登记并连接后，在新建实验中选择对应 Benchmark 数据集和在线设备。平台持久化用例，再通过 WebSocket 推送完整任务。设备在同一连接确认收件、报告进度和提交结果。产物文件通过 HTTP 上传，结果携带平台返回的产物引用。平台核对引用归属后，评分端校验字节和摘要，再运行评分程序。报告可查看状态、得分、失败原因及产物。设备一次处理一项用例。平台取消后拒绝迟到回传，运行中的外部程序由设备本地超时和运行器处理。
+
+登记设备使用 `POST /v1/projects/{projectId}/artifacts` 上传原始文件字节。凭据限定到单次 Benchmark 运行，上传响应丢失后可重传同一文件并取得原回执。外部评分器也可以通过同一入口上传评分证据，使用评分运行专用凭据。此前的 multipart 端点仍供已有调用方使用。 [产物上传 REST 契约](../../../../apps/server/rest-interfaces/artifact-upload.openapi.json)
 
 正式验收需为目标 Benchmark 装配它的官方数据、镜像、设备运行器、Agent 和模型、评分程序及回调网络。隔离系统测试使用两个平台实例、登记设备进程和评分进程，以真实文件计算 0 分与 100 分。运行 `node --import tsx --test test/ST/benchmark-native.test.mjs`。可从报告预览静态 HTML 或下载原文件。从子用例发起诊断时，报告记录已选评分与相关产物，存在 Trace 时附上其固定版本。
 

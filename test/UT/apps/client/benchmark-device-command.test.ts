@@ -40,16 +40,16 @@ process.stdout.write(JSON.stringify({ artifacts: ['a.txt','b.txt'].map(name => (
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     requests.push(req.method + ' ' + req.url);
-    if (req.url !== '/v1/projects/default/evaluation/benchmark/artifacts') { res.writeHead(404).end(); return; }
+    if (req.url !== '/v1/projects/default/artifacts') { res.writeHead(404).end(); return; }
     assert.equal(req.headers.authorization, 'Bearer ' + callbackToken);
+    assert.equal(req.headers['x-artifact-purpose'], 'benchmark.execution');
+    assert.equal(req.headers['x-artifact-resource'], input.runId);
     const received = [];
     for await (const chunk of req) received.push(chunk);
-    const form = await new Response(Buffer.concat(received), { headers: { 'content-type': req.headers['content-type']! } }).formData();
-    const metadata = JSON.parse(String(form.get('metadata')));
-    const content = Buffer.from(await (form.get('file') as Blob).arrayBuffer());
-    const { name } = metadata;
+    const content = Buffer.concat(received);
+    const name = String(req.headers['x-artifact-name']);
     const sha256 = 'sha256:' + createHash('sha256').update(content).digest('hex');
-    assert.deepEqual(metadata, { runId: input.runId, name, mediaType: 'text/plain', sha256 });
+    assert.equal(req.headers['x-artifact-sha256'], sha256);
     assert.equal(content.toString(), 'native ' + name);
     const count = (uploads.get(name) ?? 0) + 1;
     uploads.set(name, count);
@@ -100,7 +100,7 @@ process.stdout.write(JSON.stringify({ artifacts: ['a.txt','b.txt'].map(name => (
   assert.equal(await readFile(invocations, 'utf8'), 'once\n');
   assert.equal(readyCount, 1);
   assert.deepEqual([...uploads], [['a.txt', 1], ['b.txt', 2]]);
-  assert.ok(requests.every(request => request === 'POST /v1/projects/default/evaluation/benchmark/artifacts'));
+  assert.ok(requests.every(request => request === 'POST /v1/projects/default/artifacts'));
   assert.deepEqual(progress, ['preparing', 'agent_running', 'collecting', 'uploading', 'cleaning']);
   assert.equal(results.length, 2);
   assert.deepEqual(results[0], results[1]);

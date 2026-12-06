@@ -220,8 +220,9 @@ import { createQuickstartGuideController } from '../controllers/quickstart-guide
 import { createExecutionArchiveController } from '../controllers/execution-archive';
 import { createObservationController } from '../controllers/observation';
 import { createAccessController } from '../controllers/access';
-import { createBenchmarkController, createSkillBenchmarkGenerationController, parseBenchmarkDeviceProgress,
+import { benchmarkArtifactAdmissions, createBenchmarkController, createSkillBenchmarkGenerationController, parseBenchmarkDeviceProgress,
   parseBenchmarkDeviceResult } from '../controllers/benchmark';
+import { createArtifactUploadController } from '../controllers/artifact-upload';
 import { createSkillBenchmarkGenerator } from '../../../../packages/core/evaluation/application/skill-benchmark-generation';
 import { createFaultModeController } from '../controllers/fault-modes';
 import { createWorkbenchEvaluationController } from '../controllers/workbench-evaluation';
@@ -633,6 +634,8 @@ const nativeBenchmark = !benchmarkMockEnabled && benchmarkManifest ? (() => {
 })() : undefined;
 const benchmark = benchmarkMockEnabled ? createBenchmarkMock({ callbacks: benchmarkCallbacks }) : nativeBenchmark;
 const benchmarkController = benchmark ? createBenchmarkController(benchmark, authorize, maxEvaluationBodyBytes, deviceLifecycle) : undefined;
+const artifactUploadController = createArtifactUploadController(artifacts, benchmarkArtifactAdmissions(nativeBenchmark?.artifactUpload),
+  Math.min(maxEvaluationBodyBytes, 16 * 1024 ** 2));
 const mockStandaloneTrajectory = process.env.EVALUATION_TRAJECTORY_MOCK === '1';
 const mockExperimentTrajectory = process.env.EVALUATION_EXPERIMENT_TRAJECTORY_MOCK === '1';
 const nativeTrajectory = createNativeTrajectory({
@@ -1148,6 +1151,7 @@ const server = createServer((req, res) => {
       case 'access':
       case 'auth': module = 'project-auth'; break;
       case 'clients': module = 'device-commands'; break;
+      case 'artifacts': module = 'artifact-upload'; break;
       case 'evaluation':
       case 'optimization':
       case 'diagnosis':
@@ -1172,6 +1176,7 @@ const server = createServer((req, res) => {
     if (modelConfigurationController && await modelConfigurationController(req, res, url, requestId)) return;
     if (quickstartGuideController && await quickstartGuideController(req, res, url, requestId)) return;
     if (modelBenchmarkGenerationController && await modelBenchmarkGenerationController(req, res, url, requestId)) return;
+    if (namespace === 'artifacts' && await artifactUploadController(req, res, url, requestId)) return;
     if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
     if (await faultModeController(req, res, url, requestId)) return;
     if (await experimentFeedbackController(req, res, url, requestId)) return;

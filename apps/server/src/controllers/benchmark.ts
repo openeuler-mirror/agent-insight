@@ -7,15 +7,28 @@ import {
 import {
   parseBenchmarkArtifactUpload, parseBenchmarkCallbackProgress, parseBenchmarkEvaluationCompletion, parseBenchmarkExecutionCompletion,
 } from '../../../../packages/core/evaluation/validation/benchmark-callback-input';
-import type { BenchmarkCallbackContext, BenchmarkCallbackKind, BenchmarkCallbackService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { BenchmarkArtifactAdmission, BenchmarkCallbackContext, BenchmarkCallbackKind, BenchmarkCallbackService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { benchmarkCaseStates, type BenchmarkArtifactContent, type BenchmarkReportFilter, type BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
+import type { ArtifactUploadAdmission } from './artifact-upload';
 
 const credential = (req: IncomingMessage) =>
   typeof req.headers.authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1] : undefined;
 
 export const parseBenchmarkDeviceProgress = (input: unknown) => parseBenchmarkCallbackProgress(input, 'execution');
 export const parseBenchmarkDeviceResult = parseBenchmarkExecutionCompletion;
+
+export function benchmarkArtifactAdmissions(upload?: BenchmarkArtifactAdmission) {
+  const registrations = new Map<string, ArtifactUploadAdmission>();
+  if (!upload) return registrations;
+  for (const kind of ['execution', 'evaluation'] as const) {
+    registrations.set('benchmark.' + kind, async ({ projectId, credential, resourceId, requestId, file, kind: evidenceKind }) => {
+      const context = await upload.authenticate({ projectId, credential, resourceId, kind });
+      return upload.prepareUpload({ ...context, requestId }, file, evidenceKind);
+    });
+  }
+  return registrations;
+}
 
 function identifier(value: string, key: string) {
   try {

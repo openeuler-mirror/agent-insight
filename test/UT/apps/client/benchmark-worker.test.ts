@@ -57,11 +57,14 @@ process.stdout.write(JSON.stringify({ artifacts: [{name: 'answer.txt', mediaType
         result = { ok: true, nextHeartbeatSeconds: 60 };
       } else {
         assert.equal(authorization, 'Bearer ' + callbackToken);
-        if (path === base + '/artifacts') {
-          const form = await new Response(bytes, { headers: { 'content-type': req.headers['content-type']! } }).formData();
-          body = JSON.parse(String(form.get('metadata')));
-          assert.deepEqual(body, { runId: 'run-1', name: 'answer.txt', mediaType: 'text/plain', sha256: sha(artifact) });
-          assert.deepEqual(Buffer.from(await (form.get('file') as Blob).arrayBuffer()), artifact);
+        if (path === project + '/artifacts') {
+          assert.equal(req.headers['x-artifact-purpose'], 'benchmark.execution');
+          assert.equal(req.headers['x-artifact-resource'], 'run-1');
+          assert.equal(req.headers['x-artifact-name'], 'answer.txt');
+          assert.equal(req.headers['x-artifact-sha256'], sha(artifact));
+          assert.equal(req.headers['content-type'], 'text/plain');
+          assert.equal(req.headers['content-length'], String(artifact.length));
+          assert.deepEqual(bytes, artifact);
           result = {artifactId: 'artifact-1', sha256: sha(artifact), size: artifact.length};
           if (++uploads === 1) return req.socket.destroy();
           res.statusCode = 201;

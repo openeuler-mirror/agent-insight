@@ -36,6 +36,7 @@ test('native callback retries one reserved artifact and records missing required
   };
   const records = {
     async lookup() { return locator; },
+    async getCase() { return row; },
     async changeCase<T>(_locator: typeof locator, change: (row: NativeCase) => T) { return change(row); },
     async getExperiment() { return { manifest }; },
   } as unknown as Records;
@@ -44,7 +45,10 @@ test('native callback retries one reserved artifact and records missing required
   let writes = 0;
   const service = createNativeBenchmarkCallbacks({ manifest, records, signingKey: 'test-signing-key-unused-outside-local-test',
     artifacts: {
-      async put() {
+      async put(_context, content) {
+        const chunks = [];
+        for await (const chunk of content) chunks.push(chunk);
+        assert.deepEqual(Buffer.concat(chunks), bytes);
         if (writes++ === 0) throw new Error('artifact store interrupted');
         return { projectId: 'test', id: 'stored', revision: '1', digest: sha256, sizeBytes: bytes.length };
       },
@@ -60,6 +64,10 @@ test('native callback retries one reserved artifact and records missing required
     /scoped to another Benchmark resource/);
   const claimed = await service.authenticate({ projectId: 'test', kind: 'execution', credential: token, resourceId: runId });
   const file = { name: 'wrong-name.txt', mediaType: 'text/plain', bytes, sha256 };
+  const corrupt = { ...file, bytes: Buffer.from(bytes) };
+  corrupt.bytes[0] ^= 1;
+  await assert.rejects(() => service.upload(claimed, corrupt), /artifact content or reference does not match/);
+  assert.equal(row.executionArtifacts.length, 0);
   await assert.rejects(() => service.upload(claimed, file), /artifact store interrupted/);
   const [reservation] = row.executionArtifacts;
   assert.equal(reservation.ref, undefined);
@@ -71,6 +79,7 @@ test('native callback retries one reserved artifact and records missing required
   assert.deepEqual(await service.completeExecution(claimed, completion), { accepted: true, status: 'submission_invalid' });
   assert.equal(row.result.failure?.code, 'BENCHMARK_REQUIRED_ARTIFACT_MISSING');
   assert.deepEqual(await service.completeExecution(claimed, completion), { accepted: true, status: 'submission_invalid' });
+  await assert.rejects(() => service.upload(claimed, corrupt), /artifact content or reference does not match/);
   assert.deepEqual(await service.upload(claimed, file), saved);
   assert.equal(writes, 2);
 });

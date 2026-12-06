@@ -4,7 +4,7 @@ import type { DeviceLifecycleService } from '../../foundation/device-management/
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type {
-  BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
+  BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
   BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
@@ -99,6 +99,7 @@ export interface NativeBenchmarkConfig {
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
   readonly deviceSocket: BenchmarkDeviceSocket;
+  readonly artifactUpload: BenchmarkArtifactAdmission;
   claimDevice(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
   work(projectId: string): Promise<boolean>;
 } {
@@ -379,6 +380,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   return Object.assign(service, {
     deviceSocket,
+    artifactUpload: { authenticate: callbacks.authenticate, prepareUpload: callbacks.prepareUpload },
     async claimDevice(context: WorkspaceContext, clientId: string) {
       await records.recordPoll(context, clientId);
       const current = now();

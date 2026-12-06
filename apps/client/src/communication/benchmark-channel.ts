@@ -49,10 +49,11 @@ export function createBenchmarkChannel(config: { url: string; projectId: string;
       }
     },
     async upload(claim: BenchmarkDeviceDelivery, file: { name: string; mediaType: string; sha256: string; bytes: Buffer }, signal?: AbortSignal) {
-      const form = new FormData();
-      form.append('metadata', JSON.stringify({ runId: claim.runId, name: file.name, mediaType: file.mediaType, sha256: file.sha256 }));
-      form.append('file', new Blob([new Uint8Array(file.bytes)], { type: file.mediaType }), file.name);
-      const response = await callback(claim.callbackToken)('/artifacts', 'POST', form, signal) as BenchmarkArtifactReceipt | undefined;
+      const upload = createDeviceRequest({ ...config, token: claim.callbackToken }, '/artifacts');
+      const response = await upload('', 'POST', file.bytes, signal, {
+        'Content-Type': file.mediaType, 'X-Artifact-Purpose': 'benchmark.execution', 'X-Artifact-Resource': claim.runId,
+        'X-Artifact-Name': file.name, 'X-Artifact-Sha256': file.sha256,
+      }) as BenchmarkArtifactReceipt | undefined;
       if (typeof response?.artifactId !== 'string' || !deviceIdPattern.test(response.artifactId) ||
         response.sha256 !== file.sha256 || response.size !== file.bytes.length) throw new Error('DEVICE_BENCHMARK_ARTIFACT_RECEIPT_INVALID');
       return { artifactId: response.artifactId, name: file.name, sha256: response.sha256 };
