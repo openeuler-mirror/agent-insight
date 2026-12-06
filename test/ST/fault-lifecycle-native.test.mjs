@@ -137,10 +137,27 @@ test('managed reliability workers claim, renew, report and rerun against a durab
   assert.equal(oldWrite.code, 'FAULT_LEASE_INVALID');
   assert.deepEqual((await pulse(a, [{ runId: initial[0].runId, leaseToken: initial[0].leaseToken }])).renewed, []);
   assert.deepEqual((await pulse(a, [{ runId: resumed.runId, leaseToken: resumed.leaseToken }])).renewed, [resumed.runId]);
-  const incoming = { leaseToken: resumed.leaseToken, sessionTaskId: 'collector-session-1', faultActivated: true,
-    interactions: [{ role: 'assistant', content: 'Actual worker result' }], markers: [{ name: 'checked', time: 123 }] };
+  const incoming = { leaseToken: resumed.leaseToken, sessionTaskId: 'collector-session-1', faultActivated: true, sessionAligned: true,
+    interactions: [{ role: 'assistant', content: 'Actual worker result' }], markers: [{ name: 'checked', time: 123 }],
+    rasEvents: [{ deliveryId: 'worker-detection', type: 'anomaly', ts: 123, anomalyKind: 'loop', summary: 'Worker observation' },
+      { deliveryId: 'worker-action', type: 'action_result', ts: 124, actionTypes: 'abort_stream', payload: { ok: true } }] };
+  async function rasSummary() {
+    const result = await fetch(b + '/v1/projects/' + projectId + '/observation/ingest/ras-events?summary=1&taskId=' + incoming.sessionTaskId, {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    assert.equal(result.status, 200);
+    return (await result.json()).byTask[incoming.sessionTaskId];
+  }
+  const reportEvidence = (data, code) => call(a, resultPath, { method: 'POST', data, worker: true, code });
+  assert.equal((await reportEvidence({ ...incoming, leaseToken: initial[0].leaseToken }, 409)).code, 'FAULT_LEASE_INVALID');
+  assert.equal((await reportEvidence({ ...incoming, sessionAligned: false }, 400)).code, 'FAULT_RAS_EVIDENCE_INVALID');
+  assert.equal((await rasSummary()).count, 0);
   const complete = origin => call(origin, resultPath, { method: 'POST', data: incoming, worker: true });
   assert.deepEqual(await complete(a), await complete(b));
+  const summary = await rasSummary();
+  assert.equal(summary.count, 2);
+  assert.equal(summary.hasFault, true);
+  assert.equal(summary.abortedStream, true);
   const saved = await call(b, '/runs/' + resumed.runId + '/trace');
   assert.equal(saved.taskId, 'collector-session-1');
   assert.equal(saved.status, 'completed');
@@ -179,7 +196,7 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     await delay(100);
   }
   assert.ok(observed.interactions.some(item => item.content === 'Recorded collector output'));
-  assert.equal(observed.rasMarkers[0].label, 'A real collector observation');
+  assert.ok(observed.rasMarkers.some(marker => marker.label === 'A real collector observation'));
 
   await mkdir(join(directory, 'bin'));
   const runner = join(directory, 'bin', 'test-runner');

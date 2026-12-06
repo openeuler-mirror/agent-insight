@@ -21,7 +21,7 @@ import { createLangfuseTraceIntake } from '../../../../packages/core/observation
 import { createObservationFrameworkMock } from '../../../../packages/core/observation/adapters/observation-framework-mock';
 import { createFrameworkIntakeRecords } from '../../../../packages/core/observation/adapters/framework-intake-records';
 import { createStoredObservationFramework } from '../../../../packages/core/observation/application/stored-framework-intake';
-import { createFaultInjectionController } from '../controllers/fault-injection';
+import { createFaultInjectionController, parseFaultDeviceResult, parseFaultInventory } from '../controllers/fault-injection';
 import { createFaultInjectionMock } from '../../../../packages/core/foundation/fault-injection/adapters/lifecycle-mock';
 import { createFaultLifecycle } from '../../../../packages/core/foundation/fault-injection/application/fault-lifecycle';
 import { createFaultLifecycleRecords } from '../../../../packages/core/foundation/fault-injection/adapters/lifecycle-postgresql';
@@ -199,7 +199,8 @@ import { createTraceTagMock } from '../../../../packages/core/observation/adapte
 import { createTraceTagRecords } from '../../../../packages/core/observation/adapters/trace-tag-records';
 import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
 import { createExecutionAnnotationRecords } from '../../../../packages/core/observation/adapters/execution-annotation-records';
-import { createRasEventRecords } from '../../../../packages/core/observation/adapters/ras-event-records';
+import { appendRasEvents, createRasEventRecords } from '../../../../packages/core/observation/adapters/ras-event-records';
+import type { ObservationValue } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
@@ -533,7 +534,11 @@ if (faultWorkerToken && (faultWorkerToken.length < 24 || [token, process.env.EVA
   throw new Error('Use a dedicated fault worker token of at least 24 characters.');
 }
 const faultLifecycle = faultMockEnabled ? createFaultInjectionMock() : createFaultLifecycle({
-  records: createFaultLifecycleRecords(runner),
+  artifacts,
+  records: createFaultLifecycleRecords(runner, (session, context, framework, taskId, events) =>
+    appendRasEvents(session, workspaceContext(context), events.map(event => ({
+      ...event, taskId, framework, payload: event.payload as ObservationValue | undefined,
+    })))),
   ...createFaultWorkerDistribution(process.env.PLATFORM_FAULT_DISTRIBUTION_DIRECTORY),
   readObservedEvidence: (context, taskId) => readFaultObservedEvidence(workspaceContext(context), taskId, {
     resolveExecution: async (ctx, id) => (await indexedBrowser.findUniqueByTaskIds(ctx, [id])).get(id) ?? undefined,
@@ -1238,6 +1243,37 @@ const deviceHandlers: DeviceSocketHandler[] = [{
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
 }];
+function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
+  if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
+  return { ...context, principalId: context.ownerId };
+}
+
+const faultDevice = faultLifecycle.device;
+if (faultDevice) {
+  deviceHandlers.push({
+    type: 'fault.execute', version: '1',
+    async register(context, clientId, value) {
+      await faultDevice.register(registeredDeviceOwner(context), clientId, { inventory: parseFaultInventory(value) });
+    },
+    refresh: (context, candidates) => faultDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
+      context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
+    async readyClients(context, candidates) {
+      const ownerIds = [...new Set(candidates.flatMap(({ context }) => context.ownerId ? [context.ownerId] : []))];
+      const ready = new Set(await faultDevice.readyOwners(context, ownerIds));
+      return candidates.filter(({ context }) => context.ownerId && ready.has(context.ownerId)).map(({ clientId }) => clientId);
+    },
+    claim: (context, clientId) => faultDevice.claim(registeredDeviceOwner(context), clientId),
+    async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
+      return (await faultDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;
+    },
+    async complete(context, clientId, { messageId, attempt, result }) {
+      const saved = await faultDevice.complete(registeredDeviceOwner(context), clientId, messageId,
+        { attempt, result: parseFaultDeviceResult(result) });
+      return saved.status === 'completed' ? 'processed' : 'failed';
+    },
+    stops: (context, clientId) => faultDevice.stops(registeredDeviceOwner(context), clientId),
+  });
+}
 const deviceControl = createDeviceControl({ lifecycle: deviceLifecycle, config: deviceManagement, recordEvents: rasRecords.recordEvents });
 const deviceSocket = createDeviceExecutionSocket(server, {
   scanIntervalMs: workFallbackMs,

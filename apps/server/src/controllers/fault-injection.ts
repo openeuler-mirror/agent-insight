@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
-  FaultInjectionService, FaultStatus, FaultTaskDraft, WorkerContext, WorkerPlatform,
+  FaultInjectionService, FaultProgress, FaultRasReportEvent, FaultStatus, FaultTaskDraft, WorkerContext, WorkerPlatform,
 } from '../../../../packages/core/foundation/fault-injection/fault-injection-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
@@ -36,6 +36,24 @@ function optionalInteger(value: unknown, field: string, max: number) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max) throw invalid(field);
   return value;
 }
+function parseRasEvents(input: unknown): readonly FaultRasReportEvent[] | undefined {
+  if (input === undefined) return;
+  if (!Array.isArray(input) || !input.length || input.length > 16) throw invalid('rasEvents');
+  const events = input.map<FaultRasReportEvent>(value => {
+    const row = object(value);
+    const { type } = row;
+    if (type !== 'anomaly' && type !== 'action_result') throw invalid('rasEvents.type');
+    const ts = typeof row.ts === 'number' && Number.isSafeInteger(row.ts) && row.ts >= 0
+      ? new Date(row.ts) : new Date(text(row.ts, 'rasEvents.ts', 64));
+    if (!Number.isFinite(+ts)) throw invalid('rasEvents.ts');
+    return { type, ts: ts.toISOString(), deliveryId: text(row.deliveryId, 'rasEvents.deliveryId', 512),
+      anomalyKind: optionalText(row.anomalyKind, 'rasEvents.anomalyKind', 128), severity: optionalText(row.severity, 'rasEvents.severity', 32),
+      summary: optionalText(row.summary, 'rasEvents.summary', 4096), actionTypes: optionalText(row.actionTypes, 'rasEvents.actionTypes', 512),
+      payload: row.payload === undefined ? undefined : object(row.payload) };
+  });
+  if (new Set(events.map(row => row.deliveryId)).size !== events.length) throw invalid('rasEvents.deliveryId');
+  return events;
+}
 function decode(value: string) {
   try {
     return text(decodeURIComponent(value), 'path');
@@ -66,7 +84,7 @@ function parseDraft(body: JsonObject, managed: boolean): FaultTaskDraft {
   };
 }
 
-function parseInventory(value: unknown): Record<string, WorkerPlatform> | undefined {
+export function parseFaultInventory(value: unknown): Record<string, WorkerPlatform> | undefined {
   if (value === undefined) return;
   const platforms = Object.entries(object(object(value).platforms));
   if (platforms.length > 32) throw invalid('platforms');
@@ -87,6 +105,35 @@ function parseInventory(value: unknown): Record<string, WorkerPlatform> | undefi
     return [id, { ready: optionalBoolean(incoming.ready, 'ready') ?? false,
       agents: options(incoming.agents, 'agents'), models: options(incoming.models, 'models') }];
   }));
+}
+
+function parseProgress(body: JsonObject, managed: boolean): FaultProgress {
+  for (const field of ['interactions', 'markers']) if (body[field] !== undefined &&
+      (!Array.isArray(body[field]) || body[field].length > 128)) throw invalid(field);
+  const judge = body.judge === undefined ? undefined : object(body.judge);
+  return {
+    taskId: managed ? undefined : optionalText(body.taskId, 'taskId'), fault: optionalText(body.fault, 'fault'),
+    framework: optionalText(body.framework, 'framework'), allowPartial: optionalBoolean(body.allowPartial, 'allowPartial'),
+    stopped: optionalBoolean(body.stopped, 'stopped'), failed: optionalText(body.error, 'error', 8192) !== undefined,
+    ...(managed && {
+      leaseToken: optionalText(body.leaseToken, 'leaseToken', 64),
+      sessionId: optionalText(body.sessionTaskId ?? body.taskId, 'sessionTaskId'),
+      sessionAligned: optionalBoolean(body.sessionAligned, 'sessionAligned'),
+      faultActivated: optionalBoolean(body.faultActivated, 'faultActivated'),
+      interactions: (body.interactions as unknown[] | undefined)?.map(input => {
+        const row = object(input);
+        return { role: text(row.role, 'role', 64), content: text(row.content, 'content', 16_384) };
+      }),
+      markers: (body.markers as unknown[] | undefined)?.map(object),
+      rasEvents: parseRasEvents(body.rasEvents),
+      judge: judge ? { outcome: text(judge.outcome, 'outcome'), faultContainmentStatus: text(judge.faultContainmentStatus, 'faultContainmentStatus'),
+        reason: text(judge.reason, 'reason', 4096) } : undefined,
+    }),
+  };
+}
+
+export function parseFaultDeviceResult(raw: unknown): FaultProgress {
+  return parseProgress(object(raw), true);
 }
 
 export function createFaultInjectionController(service: FaultInjectionService, authorize: ProjectRequest, maxBodyBytes: number,
@@ -147,30 +194,10 @@ export function createFaultInjectionController(service: FaultInjectionService, a
           });
           json(res, 200, await service.heartbeat(context, {
             hostname: optionalText(body.hostname, 'hostname'), version: optionalText(body.version, 'version'),
-            ...(config.managed && { active, inventory: parseInventory(body.inventory) }),
+            ...(config.managed && { active, inventory: parseFaultInventory(body.inventory) }),
           }));
         } else if (collect) {
-          for (const field of ['interactions', 'markers']) if (body[field] !== undefined &&
-              (!Array.isArray(body[field]) || body[field].length > 128)) throw invalid(field);
-          const judge = body.judge === undefined ? undefined : object(body.judge);
-          json(res, 200, await service.collect(context, decode(collect[1]), {
-            taskId: config.managed ? undefined : optionalText(body.taskId, 'taskId'), fault: optionalText(body.fault, 'fault'),
-            framework: optionalText(body.framework, 'framework'), allowPartial: optionalBoolean(body.allowPartial, 'allowPartial'),
-            stopped: optionalBoolean(body.stopped, 'stopped'), failed: optionalText(body.error, 'error', 8192) !== undefined,
-            ...(config.managed && {
-              leaseToken: optionalText(body.leaseToken, 'leaseToken', 64),
-              sessionId: optionalText(body.sessionTaskId ?? body.taskId, 'sessionTaskId'),
-              sessionAligned: optionalBoolean(body.sessionAligned, 'sessionAligned'),
-              faultActivated: optionalBoolean(body.faultActivated, 'faultActivated'),
-              interactions: (body.interactions as unknown[] | undefined)?.map(input => {
-                const row = object(input);
-                return { role: text(row.role, 'role', 64), content: text(row.content, 'content', 16_384) };
-              }),
-              markers: (body.markers as unknown[] | undefined)?.map(object),
-              judge: judge ? { outcome: text(judge.outcome, 'outcome'), faultContainmentStatus: text(judge.faultContainmentStatus, 'faultContainmentStatus'),
-                reason: text(judge.reason, 'reason', 4096) } : undefined,
-            }),
-          }));
+          json(res, 200, await service.collect(context, decode(collect[1]), parseProgress(body, config.managed === true)));
         }
       }
       return true;

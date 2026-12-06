@@ -3,7 +3,7 @@ import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/trans
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as stmt } from '../../foundation/storage/runtime/statements';
-import type { ReadSession, TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { observationError } from '../validation/observation-errors';
 import { serializeRasEvent, summarizeRasEvents, type RasEventWithPayload } from '../application/ras-events';
 import type { ObservedExecution } from '../interfaces/observation-browser-service';
@@ -49,6 +49,33 @@ function grouped(items: readonly RasEvent[]) {
   return itemsByTask;
 }
 
+export async function appendRasEvents(session: WriteSession, context: WorkspaceContext, inputs: readonly RasEventInput[], now = Date.now) {
+  if (inputs.some(item => item.taskId.length > 512 || item.deliveryId.length > 512)) {
+    throw observationError('OBSERVATION_RAS_INPUT_INVALID', 'invalid-input', 'Task or delivery identifier is too long.');
+  }
+  const ordered = inputs.map((input, index) => ({ input, index, fingerprint: fingerprint(input) }))
+    .sort((a, b) => a.input.taskId.localeCompare(b.input.taskId) || a.input.deliveryId.localeCompare(b.input.deliveryId));
+  const ids: string[] = [];
+  let written = 0;
+  for (const { input, index, fingerprint } of ordered) {
+    const key = { ...context, taskId: input.taskId, deliveryId: input.deliveryId };
+    const [prior] = await session.query(record, key);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw conflict();
+      ids[index] = rowFrom(prior).id;
+      continue;
+    }
+    const row: RasEvent = { id: randomUUID(), taskId: input.taskId, deliveryId: input.deliveryId, type: input.type,
+      ts: input.ts ?? new Date(now()).toISOString(), framework: input.framework ?? null, platform: input.framework ?? null,
+      anomalyKind: input.anomalyKind ?? null, severity: input.severity ?? null, summary: input.summary ?? null,
+      actionTypes: input.actionTypes ?? null, payloadJson: JSON.stringify(input.payload ?? null) };
+    await session.execute(insert, { ...key, fingerprint, row });
+    ids[index] = row.id;
+    written++;
+  }
+  return { written, ids };
+}
+
 export function createRasEventRecords(
   db: TransactionRunner<WorkspaceContext>,
   findExecutions: (context: WorkspaceContext, ids: readonly string[]) => Promise<ReadonlyMap<string, ObservedExecution>>,
@@ -57,27 +84,8 @@ export function createRasEventRecords(
 ): ObservationRasService {
   const operations = registerTransactions(db, 'workspace', 'observation.ras');
   const runReadEvents = operations.snapshot('read-events', (session, context, taskIds: readonly string[], limit: number) => events(session, context, taskIds, limit));
-  const runCommit = operations.transaction('commit', async (session, context, ordered: { input: RasEventInput; index: number; fingerprint: string; }[]) => {
-    const ids: string[] = [];
-    let written = 0;
-    for (const { input, index, fingerprint } of ordered) {
-      const key = { ...context, taskId: input.taskId, deliveryId: input.deliveryId };
-      const [prior] = await session.query(record, key);
-      if (prior) {
-        if (prior.fingerprint !== fingerprint) throw conflict();
-        ids[index] = rowFrom(prior).id;
-        continue;
-      }
-      const row: RasEvent = { id: randomUUID(), taskId: input.taskId, deliveryId: input.deliveryId, type: input.type,
-        ts: input.ts ?? new Date(now()).toISOString(), framework: input.framework ?? null, platform: input.framework ?? null,
-        anomalyKind: input.anomalyKind ?? null, severity: input.severity ?? null, summary: input.summary ?? null,
-        actionTypes: input.actionTypes ?? null, payloadJson: JSON.stringify(input.payload ?? null) };
-      await session.execute(insert, { ...key, fingerprint, row });
-      ids[index] = row.id;
-      written++;
-    }
-    return { written, ids };
-  });
+  const runCommit = operations.transaction('commit', (session, context, inputs: readonly RasEventInput[]) =>
+    appendRasEvents(session, context, inputs, now));
   const runListRecentTraces = operations.snapshot('list-recent-traces', async (session, context, limit: number) => {
     const candidates = (await session.query(recentTasks, { ...context, owner: readPrincipal(context), limit: Math.min(limit, 200) })).map(row => row.task_id);
     return candidates.length ? grouped(await events(session, context, candidates, 20_001)) : new Map<string,RasEventWithPayload[]>();
@@ -92,12 +100,7 @@ export function createRasEventRecords(
   }
   return {
     async recordEvents(context, inputs) {
-      if (inputs.some(item => item.taskId.length > 512 || item.deliveryId.length > 512)) {
-        throw observationError('OBSERVATION_RAS_INPUT_INVALID', 'invalid-input', 'Task or delivery identifier is too long.');
-      }
-      const ordered = inputs.map((input, index) => ({ input, index, fingerprint: fingerprint(input) }))
-        .sort((a, b) => a.input.taskId.localeCompare(b.input.taskId) || a.input.deliveryId.localeCompare(b.input.deliveryId));
-      const commit = () => runCommit(context, ordered);
+      const commit = () => runCommit(context, inputs);
       try { return await commit(); } catch (error) {
         if (!hasStorageUniqueConflict(error)) throw error;
         return commit();

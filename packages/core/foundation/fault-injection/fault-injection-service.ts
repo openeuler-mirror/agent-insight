@@ -1,4 +1,5 @@
-import type { CallContext } from '../common/context/call-context';
+import type { CallContext, WorkspaceContext } from '../common/context/call-context';
+import type { Envelope } from '../device-protocol';
 
 export type FaultStatus = 'queued' | 'collecting' | 'running' | 'completed' | 'failed' | 'stopped';
 export interface FaultFixture {
@@ -40,15 +41,48 @@ export interface WorkerHeartbeat {
   inventory?: Record<string, WorkerPlatform>;
   active?: readonly { runId: string; leaseToken: string }[];
 }
+export interface FaultRasReportEvent {
+  deliveryId: string;
+  type: 'anomaly' | 'action_result';
+  ts: string;
+  anomalyKind?: string;
+  severity?: string;
+  summary?: string;
+  actionTypes?: string;
+  payload?: unknown;
+}
 export interface FaultProgress {
   taskId?: string; fault?: string; framework?: string; allowPartial?: boolean; stopped?: boolean; failed?: boolean;
   leaseToken?: string; sessionId?: string; faultActivated?: boolean; sessionAligned?: boolean;
   interactions?: readonly { role: string; content: string }[];
   markers?: readonly Record<string, unknown>[];
+  rasEvents?: readonly FaultRasReportEvent[];
   judge?: { outcome: string; faultContainmentStatus: string; reason: string };
 }
 
+export type FaultDeviceInput = Omit<WorkClaim, 'leaseToken' | 'leaseMs' | 'stopRequested' | 'timeoutSeconds'> & {
+  timeoutSeconds: number;
+};
+export interface FaultDeviceCommand extends Envelope {
+  readonly type: 'fault.execute';
+  readonly version: '1';
+  readonly attempt: number;
+  readonly input: FaultDeviceInput;
+}
+export interface FaultDeviceGateway {
+  register(context: WorkspaceContext, deviceId: string, heartbeat: WorkerHeartbeat): Promise<void>;
+  refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
+  readyOwners(context: WorkspaceContext, ownerIds: readonly string[]): Promise<readonly string[]>;
+  claim(context: WorkspaceContext, deviceId: string): Promise<FaultDeviceCommand | null>;
+  acknowledge(context: WorkspaceContext, deviceId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
+    Promise<{ state: 'received' | 'processed' | 'failed' }>;
+  complete(context: WorkspaceContext, deviceId: string, messageId: string, input: { attempt: number; result: FaultProgress }):
+    Promise<{ ok: true; status: FaultStatus; runId: string }>;
+  stops(context: WorkspaceContext, deviceId: string): Promise<{ messageId: string; attempt: number }[]>;
+}
+
 export interface FaultInjectionService {
+  readonly device?: FaultDeviceGateway;
   setupInstructions(context: CallContext): Promise<string>;
   catalog(context: CallContext, platform?: string): Promise<FaultFixture[]>;
   readSkill(context: CallContext, name: string): Promise<{ name: string; skillName: string; filename: string; content: string }>;

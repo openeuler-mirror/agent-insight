@@ -79,6 +79,9 @@ async function main() {
       throw new Error('DEVICE_CONFIGURATION_CHECKSUM_MISMATCH');
     }
     await replaceFile(join(directory, item.platform + '.json'), payload);
+    if (item.platform === 'opencode') {
+      await replaceFile(join(directory, 'opencode.receipt.json'), JSON.stringify({ ...item, clientId }));
+    }
     await request('/config-loads', 'POST', {
       platform: item.platform, configVersion: item.configVersion, checksum: item.checksum, status: 'written',
     });

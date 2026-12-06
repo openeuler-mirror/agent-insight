@@ -504,6 +504,28 @@
                       "additionalProperties": true
                     }
                   },
+                  "rasEvents": {
+                    "description": "Device observations attached to the aligned session of a completed fault trial. The worker lease and task owner scope also apply to these events.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "items": {
+                      "type": "object",
+                      "required": ["deliveryId", "type", "ts"],
+                      "properties": {
+                        "deliveryId": { "type": "string", "minLength": 1, "maxLength": 512 },
+                        "type": { "type": "string", "enum": ["anomaly", "action_result"] },
+                        "ts": {
+                          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "integer", "format": "int64", "minimum": 0 }]
+                        },
+                        "anomalyKind": { "type": "string" },
+                        "severity": { "type": "string" },
+                        "summary": { "type": "string" },
+                        "actionTypes": { "type": "string" },
+                        "payload": { "type": "object", "additionalProperties": true }
+                      }
+                    }
+                  },
                   "stopped": {
                     "type": "boolean"
                   },

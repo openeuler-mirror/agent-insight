@@ -12,6 +12,7 @@ import { createEvaluationChannel, DeviceRequestError } from '../src/communicatio
 import { openEvaluationSpool } from '../src/communication/evaluation-spool';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../src/communication/evaluation-websocket';
 import { createEvaluationCommandHandler, createEvaluationHandler } from '../src/handlers/evaluation-execution';
+import { createFaultExecutionHandler } from '../src/handlers/fault-execution';
 
 function required(name: string) {
   const value = process.env[name];
@@ -22,7 +23,7 @@ function required(name: string) {
 function errorCode(error: unknown) {
   if (error instanceof ApplicationError) return error.definition.code;
   if (error instanceof DeviceRequestError) return error.code;
-  if (error instanceof Error && /^DEVICE_[A-Z0-9_]+$/.test(error.message)) return error.message;
+  if (error instanceof Error && /^(DEVICE_|FAULT_WORKER_)[A-Z0-9_]+$/.test(error.message)) return error.message;
   return 'DEVICE_CLIENT_REQUEST_FAILED';
 }
 
@@ -67,7 +68,13 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     return { spool, channel, worker: createEvaluationWorker(spool, channel, createEvaluationHandler(runtime, config)),
       startControl: undefined };
   }
-  const handlers = runtime ? [createEvaluationCommandHandler(runtime, config)] : [];
+  let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
+  const fault = await createFaultExecutionHandler(process.env, process.env.OPEN_CODE_FAULT_BINARY ? async signal => {
+    if (!control) throw new Error('DEVICE_CONFIGURATION_CONTROL_UNAVAILABLE');
+    return control.pinOpenCodeConfig(signal);
+  } : undefined);
+  const handlers = [runtime ? createEvaluationCommandHandler(runtime, config) : undefined, fault]
+    .filter(handler => handler !== undefined);
   const capabilities = handlers.map(handler => handler.capability);
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
@@ -80,11 +87,12 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
   const startControl = async (signal: AbortSignal) => {
-    return startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
+    control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
       configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, signal,
       agentVersion: process.env.DEVICE_CLIENT_AGENT_VERSION,
       readiness: readyPath && startId ? { path: readyPath, startId } : undefined,
       onError: error => process.stderr.write(errorCode(error) + '\n') });
+    return control;
   };
   return { spool, channel, worker, startControl };
 }

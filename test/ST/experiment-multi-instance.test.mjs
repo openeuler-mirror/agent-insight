@@ -93,7 +93,7 @@ async function pushedCommand(socket, timeout) {
 
 async function deviceWebSocketProxy(t, origin, commandsPath) {
   const socketServer = new WebSocketServer({ noServer: true });
-  const counts = { upgrades: 0, polls: 0, ready: 0, acks: 0, results: 0 };
+  const counts = { upgrades: 0, polls: 0, ready: 0, acks: 0, results: 0, httpAcks: 0, httpResults: 0 };
   let lastCommand;
   let connectedDevice;
   const proxy = createHttpServer((req, res) => {
@@ -103,8 +103,8 @@ async function deviceWebSocketProxy(t, origin, commandsPath) {
       return;
     }
     const devicePath = commandsPath.slice(0, -'/commands'.length);
-    if (req.method === 'PUT' && req.url.startsWith(commandsPath + '/') && req.url.endsWith('/ack')) counts.acks++;
-    if (req.method === 'POST' && req.url === devicePath + '/inbox') counts.results++;
+    if (req.method === 'PUT' && req.url.startsWith(commandsPath + '/') && req.url.endsWith('/ack')) counts.httpAcks++;
+    if (req.method === 'POST' && req.url === devicePath + '/inbox') counts.httpResults++;
     const remote = requestHttp(new URL(req.url, origin), { method: req.method, headers: req.headers }, response => {
       res.writeHead(response.statusCode, response.headers);
       response.pipe(res);
@@ -125,7 +125,12 @@ async function deviceWebSocketProxy(t, origin, commandsPath) {
       connectedDevice = device;
       device.on('error', () => upstream.terminate());
       device.on('message', (data, binary) => {
-        if (!binary && JSON.parse(data.toString()).type === 'READY') counts.ready++;
+        if (!binary) {
+          const { type } = JSON.parse(data.toString());
+          if (type === 'READY') counts.ready++;
+          if (type === 'ACK') counts.acks++;
+          if (type === 'RESULT') counts.results++;
+        }
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary });
       });
       upstream.on('message', (data, binary) => {
@@ -1565,6 +1570,9 @@ test('experiment execution and scores are reproducible across two platform insta
     });
     assert.equal(proxy.counts.polls, 0);
     assert.ok(proxy.counts.upgrades > 0, 'the actual executor received its command through WebSocket');
+    assert.equal(proxy.counts.acks, 1, 'the resident device acknowledges over WebSocket');
+    assert.equal(proxy.counts.results, 1, 'the resident device returns its result over WebSocket');
+    assert.equal(proxy.counts.httpAcks + proxy.counts.httpResults, 0);
     await waitForDeviceReady(proxy, 2);
     const beforeReplay = { ...proxy.counts };
     const modelCalls = runtime.requests.length;

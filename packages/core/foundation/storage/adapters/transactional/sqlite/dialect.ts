@@ -42,7 +42,7 @@ export function sqliteStatement(name: string, source: string): string {
       .replace(/jsonb_array_elements\((COALESCE\(.*?\))\) AS entry/g, 'json_each($1) AS entry')
       .replace(/\bentry->/g, 'entry.value->')
       .replace("(payload_json->'runs') ? $2", "EXISTS (SELECT 1 FROM json_each(payload_json->'runs') WHERE key=$2)")
-      .replace(/\$2::jsonb->platform/g, "$2->'platform'")
+      .replace(/\$2::jsonb->platform/g, "json_extract($2, '$.' || foundation_fault_tasks.platform)")
       .replace(/\bCROSS JOIN LATERAL\b/g, 'CROSS JOIN')
       .replace(/jsonb?_each\(payload_json->'runs'\) AS r\(id,\s*run\)/g, "json_each(payload_json->'runs') AS r")
       .replace(/\br\.run\b/g, 'r.value')
