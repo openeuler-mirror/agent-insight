@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
@@ -11,9 +12,14 @@ const maxTraceBytes = 32 * 1024 ** 2;
 const maxDiagnosisBytes = 64 * 1024 ** 2;
 export const traceDiagnosticsAnalyzer = { key: 'trace-integrity', version: '1' } as const;
 export type ReportDiagnosisProgress = (module: DiagnosisModule, state: 'running' | 'completed') => Promise<void>;
-export type ReadDiagnosisSkillDigest = (context: WorkspaceContext, name: string, version: number) => Promise<string | undefined>;
+export type ReadDiagnosisSkillDigest = (context: WorkspaceContext, name: string, version: number, contentSha256?: string) => Promise<string | undefined>;
+export interface RecordedDiagnosisSkill extends DiagnosisSkillBaseline { contentSha256?: string }
 
-function recordedSkill(span: ObservationSpan): DiagnosisSkillBaseline | undefined {
+export function matchesRecordedSkillContent(content: string, contentSha256?: string) {
+  return contentSha256 === undefined || createHash('sha256').update(content).digest('hex') === contentSha256;
+}
+
+function recordedSkill(span: ObservationSpan): RecordedDiagnosisSkill | undefined {
   const attrs = span.attributes;
   const name = attrs['skill.name'] ?? attrs.skillName ?? attrs.skill;
   const rawVersion = attrs['skill.version'] ?? attrs.skillVersion;
@@ -22,11 +28,12 @@ function recordedSkill(span: ObservationSpan): DiagnosisSkillBaseline | undefine
   if (typeof name !== 'string' || !name.trim() || name.length > 200 || !Number.isSafeInteger(version) || version <= 0) return;
   const rawDigest = attrs['skill.digest'] ?? attrs['agent_insight.skill.digest'];
   const digest = typeof rawDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(rawDigest) ? rawDigest : undefined;
-  return { name, version, digest };
+  const contentSha256 = attrs['agent_insight.skill.content_sha256'];
+  return { name, version, digest, ...(contentSha256 !== undefined && { contentSha256: typeof contentSha256 === 'string' ? contentSha256 : '' }) };
 }
 
-export function collectDiagnosisSkills(spans: readonly ObservationSpan[]): DiagnosisSkillBaseline[] {
-  const skills = new Map<string, DiagnosisSkillBaseline>();
+export function collectDiagnosisSkills(spans: readonly ObservationSpan[]): RecordedDiagnosisSkill[] {
+  const skills = new Map<string, RecordedDiagnosisSkill>();
   for (const span of spans) {
     const skill = recordedSkill(span);
     if (skill) skills.set(JSON.stringify(skill), skill);
@@ -34,7 +41,13 @@ export function collectDiagnosisSkills(spans: readonly ObservationSpan[]): Diagn
   return [...skills.values()];
 }
 
-export async function resolveDiagnosisSkill(context: WorkspaceContext, skill: DiagnosisSkillBaseline, read?: ReadDiagnosisSkillDigest) {
+export async function resolveDiagnosisSkill(context: WorkspaceContext, observed: RecordedDiagnosisSkill,
+  read?: ReadDiagnosisSkillDigest): Promise<DiagnosisSkillBaseline | undefined> {
+  const { contentSha256, ...skill } = observed;
+  if (contentSha256 !== undefined) {
+    const digest = await read?.(context, skill.name, skill.version, contentSha256);
+    return digest && (!skill.digest || skill.digest === digest) ? { ...skill, digest } : undefined;
+  }
   if (skill.digest || !read) return skill;
   const digest = await read(context, skill.name, skill.version);
   return digest ? { ...skill, digest } : skill;
@@ -43,7 +56,7 @@ export async function resolveDiagnosisSkill(context: WorkspaceContext, skill: Di
 function outline(spans: readonly ObservationSpan[], source: DiagnosisEvidence): Finding[] {
   const ids = new Set(spans.map(span => span.spanId));
   let failures = 0, unfinished = 0, roots = 0, missingParents = 0;
-  const skillFailures = new Map<string, { skill: DiagnosisSkillBaseline; count: number }>();
+  const skillFailures = new Map<string, { skill: RecordedDiagnosisSkill; count: number }>();
   for (const span of spans) {
     const status = span.attributes['otel.status_code'];
     const execution = span.attributes.executionStatus ?? span.attributes.execution_status;
@@ -103,7 +116,7 @@ export function createTraceDiagnostics(observation: Pick<ObservationService, 'ge
   return async (context: WorkspaceContext, evidence: readonly DiagnosisEvidence[], caseFindings: readonly Finding[] = [],
     caseSnapshot?: CaseDiagnosisTarget, progress?: ReportDiagnosisProgress) => {
     const findings: Finding[] = [...caseFindings];
-    const skills = new Map<string, DiagnosisSkillBaseline>();
+    const skills = new Map<string, RecordedDiagnosisSkill>();
     let totalBytes = 0;
     if (evidence.length) await progress?.('trace', 'running');
     for (const source of evidence) {
@@ -119,16 +132,29 @@ export function createTraceDiagnostics(observation: Pick<ObservationService, 'ge
       findings.push(...outline(spans, source));
       for (const skill of collectDiagnosisSkills(spans)) skills.set(JSON.stringify(skill), skill);
     }
+    const unresolved = [...skills].filter(([, skill]) => skill.contentSha256 !== undefined || !skill.digest).slice(0, 32);
+    const lookup = new Set(unresolved.map(([key]) => key));
+    for (const [key, skill] of skills) {
+      if (skill.contentSha256 === undefined) continue;
+      const verified = await resolveDiagnosisSkill(context, skill, lookup.has(key) ? readSkillDigest : undefined);
+      if (verified) skills.set(key, verified);
+      else skills.delete(key);
+    }
     if (readSkillDigest) {
-      const unresolved = [...skills].filter(([, skill]) => !skill.digest).slice(0, 32);
       for (const [key, skill] of unresolved) {
+        if (skill.contentSha256 !== undefined) continue;
         const digests = [...skills.values()].filter(row => row.name === skill.name && row.version === skill.version && row.digest);
         if (digests.length > 1) continue;
-        skills.set(key, digests[0] ?? await resolveDiagnosisSkill(context, skill, readSkillDigest));
+        const verified = digests[0] ?? await resolveDiagnosisSkill(context, skill, readSkillDigest);
+        if (verified) skills.set(key, verified);
       }
-      for (const [index, finding] of findings.entries()) {
-        if (finding.skill) findings[index] = { ...finding, skill: skills.get(JSON.stringify(finding.skill)) ?? finding.skill };
-      }
+    }
+    for (const [index, finding] of findings.entries()) {
+      if (!finding.skill) continue;
+      const { skill, ...withoutSkill } = finding;
+      const verified = skills.get(JSON.stringify(skill));
+      if (verified) findings[index] = { ...withoutSkill, skill: verified };
+      else if ('contentSha256' in skill) findings[index] = withoutSkill;
     }
     if (evidence.length) await progress?.('trace', 'completed');
     if (caseSnapshot?.artifacts?.length) {

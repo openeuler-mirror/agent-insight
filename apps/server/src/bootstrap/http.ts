@@ -169,7 +169,7 @@ import { agentDebugDiagnosisPrefix, createNativeAgentDebug } from '../../../../p
 import { analyzeModelSkillFlow } from '../../../../packages/core/optimization/application/skill-model-flow';
 import { createNativeDebugWorkbench } from '../../../../packages/core/diagnosis/application/native-debug-workbench';
 import { createDiagnosisMock } from '../../../../packages/core/diagnosis/adapters/diagnosis-mock';
-import { createTraceDiagnostics } from '../../../../packages/core/diagnosis/application/analyze-trace';
+import { createTraceDiagnostics, matchesRecordedSkillContent } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { createCaseDiagnosisJobs } from '../../../../packages/core/diagnosis/application/case-diagnosis-jobs';
 import { diagnosisOptimizationEvidence } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
@@ -745,9 +745,10 @@ const enterpriseSync = createEnterpriseSkillSync({
   reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'optimization', instanceId }).response,
 });
 const nativeSkillCatalog = { ...skillRecords, ...enterpriseSync };
-async function readDiagnosisSkillDigest(context: WorkspaceContext, name: string, version: number) {
+async function readDiagnosisSkillDigest(context: WorkspaceContext, name: string, version: number, contentSha256?: string) {
   try {
-    return (await nativeSkillCatalog.getVersion(context, name, version, false)).skill.digest;
+    const recorded = await nativeSkillCatalog.getVersion(context, name, version, false);
+    return matchesRecordedSkillContent(recorded.content, contentSha256) ? recorded.skill.digest : undefined;
   } catch (error) {
     if (error instanceof ApplicationError &&
       ['not-found', 'forbidden', 'invalid-input'].includes(error.definition.category)) return undefined;

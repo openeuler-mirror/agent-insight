@@ -14,7 +14,7 @@ import {
 } from './agent-debug-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
 import { createNativeDebugWorker, type NativeDebugModel, type NativeDebugReporter, type ReadDebugSkill } from './native-debug-worker';
-import { resolveDiagnosisSkill, type ReadDiagnosisSkillDigest } from './analyze-trace';
+import { matchesRecordedSkillContent, resolveDiagnosisSkill, type ReadDiagnosisSkillDigest } from './analyze-trace';
 import { alignRecordedWorkflow } from './workflow-alignment';
 
 interface DebugInput { evidence: ArchivedDebugEvidence; snapshot?: TraceEvidence; skillContent?: string }
@@ -28,6 +28,7 @@ export const agentDebugDiagnosisPrefix = 'agent-debug-diagnosis-';
 const missingExecution = () => diagnosisError('AGENT_DEBUG_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
 const missingReport = () => diagnosisError('AGENT_DEBUG_REPORT_NOT_FOUND', 'not-found', 'The Agent Debug report was not found.');
 const missingSkill = () => diagnosisError('AGENT_DEBUG_RECORDED_SKILL_REQUIRED', 'invalid-content', 'An unambiguous Skill name and version must be recorded in the Trace.');
+const changedSkill = () => diagnosisError('AGENT_DEBUG_SKILL_CONTENT_MISMATCH', 'conflict', 'The catalog Skill version does not match the SKILL.md loaded during this execution.');
 const missingModel = () => diagnosisError('AGENT_DEBUG_MODEL_REQUIRED', 'unavailable', 'Configure a model to compare the recorded Skill and Trace.');
 
 function taskState(job?: StoredNativeDebugJob) {
@@ -159,6 +160,7 @@ export function createNativeAgentDebug(options: {
     } else {
       if (!evidence.skill) throw missingSkill();
       input.skillContent = (await readSkill(context, evidence.skill.name, evidence.skill.version)).content;
+      if (!matchesRecordedSkillContent(input.skillContent, evidence.skill.contentSha256)) throw changedSkill();
       if (Buffer.byteLength(input.skillContent) > 10_000) throw diagnosisError('AGENT_DEBUG_SKILL_TOO_LARGE', 'payload-too-large', 'The selected Skill is too large for trace review.');
     }
     return records.submit(context, kind, {
@@ -249,9 +251,9 @@ export function createNativeAgentDebug(options: {
       let result: AnalysisMatch = base;
       if (mode === 'compare') {
         if (!data.skill) throw missingSkill();
-        const { name, version, digest } = data.skill;
+        const { name, version, digest, contentSha256 } = data.skill;
         const { content } = await readSkill(context, name, version);
-        if (digest && readSkillDigest && digest !== await readSkillDigest(context, name, version)) {
+        if (!matchesRecordedSkillContent(content, contentSha256) || digest && readSkillDigest && digest !== await readSkillDigest(context, name, version)) {
           throw diagnosisError('AGENT_DEBUG_ALIGNMENT_SKILL_CHANGED', 'conflict', 'The Skill version differs from the recorded execution snapshot.');
         }
         const model = await alignmentModel?.(context);

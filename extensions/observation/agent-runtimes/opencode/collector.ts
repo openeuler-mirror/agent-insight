@@ -21,6 +21,7 @@ import crypto from "node:crypto"
 import { spawn } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { openCodeExportSettings } from "./export-settings"
+import { readOpenCodeSkillEvidence } from "./skill-evidence"
 
 function getPreferredInsightDir() {
   if (process.env.AGENT_INSIGHT_DATA_DIR) throw new Error("AGENT_INSIGHT_DATA_DIR is no longer supported; rename it to AGENT_INSIGHT_HOME and unset AGENT_INSIGHT_DATA_DIR.")
@@ -1010,13 +1011,18 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
     await event('message.updated', sessionID, { info: value })
   }
   const part = (sessionID: string, messageID: string, value: any) => event('message.part.updated', sessionID, { part: { ...value, sessionID, messageID } })
+  const toolOutput = (content: any) => (Array.isArray(content) ? content : []).filter(item => item.type === 'text').map(item => item.text).join('\n')
   const toolPart = (sessionID: string, messageID: string, value: any) => {
     const state = value.state || {}
+    const output = toolOutput(state.content)
+    const captured = tools.get(`${sessionID}:${messageID}:${value.id}`)
+    const skillEvidence = value.name === 'skill' && state.status === 'completed' && captured?.skillEvidence &&
+      captured.state.input?.id === state.input?.id && toolOutput(captured.state.content) === output ? captured.skillEvidence : undefined
     return part(sessionID, messageID, {
       id: `${messageID}:tool:${value.id}`, type: 'tool', callID: value.id,
       tool: value.name === 'subagent' ? 'task' : value.name,
       state: { ...state, input: { ...state.input, ...(value.name === 'subagent' ? { subagent_type: state.input?.agent } : {}) },
-        output: (state.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n'),
+        output, skillEvidence,
         sessionID: state.metadata?.sessionID,
         time: { start: value.time?.ran || value.time?.created, end: value.time?.completed } },
     })
@@ -1111,7 +1117,13 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
         const value = tools.get(`${sid}:${mid}:${d.id}`)
         if (!value) return
         if (type.endsWith('.called')) { value.state = { ...value.state, status: 'running', input: d.input }; value.time.ran = input.created }
-        else { value.state = { ...value.state, status: d.error ? 'error' : 'completed', content: d.content, metadata: d.metadata, error: d.error }; value.time.completed = input.created }
+        else {
+          value.state = { ...value.state, status: d.error ? 'error' : 'completed', content: d.content, metadata: d.metadata, error: d.error }
+          value.time.completed = input.created
+          if (value.name === 'skill' && type === 'session.tool.success' && !d.error) {
+            value.skillEvidence = await readOpenCodeSkillEvidence(value.state.input?.id, toolOutput(d.content), d.metadata?.metadata ?? d.metadata)
+          }
+        }
         await toolPart(sid, mid, value)
       } else if (['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted', 'session.idle'].includes(type)) {
         await refresh(sid)

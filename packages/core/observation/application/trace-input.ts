@@ -157,20 +157,20 @@ export function canonicalObservationJson(data: unknown): string {
     : value);
 }
 
-function encodeValue(value: ObservationValue): unknown {
+function encodeOtlpValue(value: ObservationValue): unknown {
   if (value === null) return {};
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'boolean') return { boolValue: value };
   if (typeof value === 'number') return { doubleValue: value };
-  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
-  return { kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: encodeValue(item) })) } };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeOtlpValue) } };
+  return { kvlistValue: { values: Object.entries(value).map(([key, item]) => ({ key, value: encodeOtlpValue(item) })) } };
 }
 
 export function serializeOtlpSpans(input: readonly ObservationSpan[]): Uint8Array {
   const spans = input.map(span => ({
     ...span,
     attributes: Object.entries(span.attributes).flatMap(([key, value]) => key === 'agent_insight.source' && value === 'otlp'
-      ? [] : [{ key, value: encodeValue(value) }]),
+      ? [] : [{ key, value: encodeOtlpValue(value) }]),
   }));
   // 保留已上线的归档字节与幂等键，旧实例可继续处理未完成批次。
   return Buffer.from(canonicalObservationJson({ resourceSpans: [{ scopeSpans: [{ spans }] }] }));

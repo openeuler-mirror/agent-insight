@@ -4,8 +4,7 @@ import type { ExecutionArchiveReliability } from '../../observation/interfaces/e
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import { diagnosisError } from '../validation/diagnosis-input';
-import type { DiagnosisSkillBaseline } from '../interfaces/diagnosis-service';
-import { collectDiagnosisSkills } from './analyze-trace';
+import { collectDiagnosisSkills, type RecordedDiagnosisSkill } from './analyze-trace';
 import { recordedWorkflowDelegations, skillFromParentDelegation, type WorkflowDelegation } from './workflow-delegation';
 
 type Faults = ExecutionArchiveReliability['faults'];
@@ -27,7 +26,7 @@ export interface ArchivedDebugEvidence {
   totalSteps: number;
   steps: EvidenceStep[];
   faults: Faults;
-  skill?: DiagnosisSkillBaseline;
+  skill?: RecordedDiagnosisSkill;
   delegations?: WorkflowDelegation[];
 }
 
@@ -70,7 +69,10 @@ function identifySkill(spans: readonly ObservationSpan[]) {
   const [first] = skills;
   if (!first || !skills.every(skill => skill.name === first.name && skill.version === first.version)) return;
   const digests = [...new Set(skills.flatMap(skill => skill.digest ? [skill.digest] : []))];
-  return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }) };
+  const contentHashes = [...new Set(skills.flatMap(skill => skill.contentSha256 === undefined ? [] : [skill.contentSha256]))];
+  if (contentHashes.length > 1 || (contentHashes.length && digests.length > 1)) return;
+  return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }),
+    ...(contentHashes.length === 1 && { contentSha256: contentHashes[0] }) };
 }
 
 export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: Faults, projection: ObservationExecutionProjection,
@@ -105,9 +107,12 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
     };
   });
   const root = selector.spanId ? spans.find(span => span.spanId === selector.spanId) : spans.find(span => span.spanId === trace.rootSpanId);
-  const skill = includeWorkflow && selector.spanId && root
-    ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
-    : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+  let skill: RecordedDiagnosisSkill | undefined;
+  if (root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
+    skill = includeWorkflow && selector.spanId && root
+      ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
+      : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+  }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
   const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available,
     new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : [])), rootSpanId) : undefined;

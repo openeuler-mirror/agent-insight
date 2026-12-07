@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { createOpenCodeV2Adapter } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
 import { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
@@ -28,6 +30,64 @@ const run = {
     },
   ],
 };
+
+test('OpenCode records the exact explicitly versioned Skill returned by a successful native load', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opencode-skill-evidence-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const body = '# Analyze\n\nUse the local fixture.';
+  const writeSkill = async (frontmatter: string) => {
+    const source = '---\nname: local-analysis\ndescription: Local analysis\n' + frontmatter + '\n---\n\n' + body + '\n';
+    await writeFile(join(directory, 'SKILL.md'), source);
+    return createHash('sha256').update(source).digest('hex');
+  };
+  const digest = await writeSkill('version: "7"');
+  const parts: NonNullable<typeof run.interactions[1]['parts']> = [];
+  const adapter = createOpenCodeV2Adapter({}, () => {}, async event => {
+    if (event.type === 'message.part.updated') parts.push(event.properties.part);
+  });
+  let sequence = 0;
+  async function load(id: string, { requested = 'local-analysis', output = body, truncated = false } = {}) {
+    const native = (type: string, data: Record<string, unknown>) => adapter.event({ type, created: start + ++sequence,
+      data: { sessionID: run.sessionId, assistantMessageID: 'msg_main', id, ...data } });
+    await native('session.tool.input.started', { name: 'skill' });
+    await native('session.tool.called', { input: { id: requested } });
+    await native('session.tool.success', {
+      metadata: { name: 'local-analysis', directory, truncated },
+      content: [{ type: 'text', text: '<skill_content name="local-analysis">\n# Skill: local-analysis\n\n' + output +
+        '\n\nBase directory for this skill: ' + directory + '\nRelative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.' +
+        '\nNote: file list is sampled.\n\n<skill_files>\n</skill_files>\n</skill_content>' }],
+    });
+    return parts.at(-1)!;
+  }
+  function indexed(...tools: typeof parts) {
+    return parseOtlp(encodeOpenCodeRun({ ...run, endedAt: start + 100, status: 'success', interactions: [run.interactions[0], {
+      ...run.interactions[1], parts: tools,
+    }] }));
+  }
+  const match = await load('versioned');
+  const first = indexed(match);
+  for (const span of [first.find(span => !span.parentSpanId), first.find(span => span.attributes['gen_ai.tool.name'] === 'skill')]) {
+    assert.equal(span?.attributes['skill.name'], 'local-analysis');
+    assert.equal(span?.attributes['skill.version'], '7');
+    assert.equal(span?.attributes['agent_insight.skill.content_sha256'], digest);
+  }
+  const invalid = [await load('wrong-name', { requested: 'mismatch' }), await load('wrong-body', { output: 'Another Skill' }),
+    await load('partial-body', { truncated: true })];
+  await writeSkill('metadata:\n  version: "7"');
+  invalid.push(await load('unversioned'));
+  await writeSkill('version: 7\nversion: 8');
+  invalid.push(await load('duplicate'));
+  for (const part of invalid) {
+    const spans = indexed(part, match);
+    assert.equal(spans.find(span => !span.parentSpanId)?.attributes['skill.name'], undefined);
+    assert.equal(spans.find(span => span.attributes['gen_ai.tool.call.id'] === part.callID)?.attributes['skill.version'], undefined);
+  }
+  await writeSkill('version: 8');
+  const second = await load('different-version');
+  assert.equal(indexed(match, second).find(span => !span.parentSpanId)?.attributes['skill.name'], undefined);
+  assert.equal(indexed(match, second).find(span => !span.parentSpanId)?.attributes['agent_insight.skill.binding_unverified'], true);
+  assert.equal(indexed(match, match).find(span => !span.parentSpanId)?.attributes['skill.version'], '7');
+});
 
 test('OpenCode uses the same trace and span identities during execution and at completion', () => {
   const live = parseOtlp(encodeOpenCodeRun(run));
@@ -192,6 +252,31 @@ test('OpenCode spool keeps turn results distinct and infers interruption only af
   await writeFile(file, [...records, terminal(start + 400, 'success')].map(record => JSON.stringify(record)).join('\n') + '\n');
   const finished = await readOpenCodeRuns([file], start + 1000, () => false);
   assert.deepEqual(finished.runs.map(run => run.status), ['failed', 'success']);
+});
+
+test('OpenCode spool retains Skill evidence when a later snapshot repeats the same completed tool call', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opencode-skill-spool-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'runs.jsonl');
+  const sessionID = run.sessionId;
+  const event = (type: string, properties: unknown, at: number) => ({ t: start + at, kind: 'event', sessionID,
+    payload: { type, event: { properties } } });
+  const message = (id: string, role: string, at: number) =>
+    event('message.updated', { info: { id, role, sessionID, time: { created: start + at } } }, at);
+  const proof = { name: 'fixture-analysis', version: 1, contentSha256: 'a'.repeat(64) };
+  const tool = (at: number, output: string, skillEvidence?: typeof proof) => event('message.part.updated', { part: {
+    id: 'part_skill', type: 'tool', tool: 'skill', callID: 'call_skill', sessionID, messageID: 'assistant',
+    state: { status: 'completed', input: { id: proof.name }, output, time: { start: start + 2, end: start + 3 }, skillEvidence },
+  } }, at);
+  const terminal = { t: start + 10, kind: 'execution.terminal', sessionID, payload: { status: 'success' } };
+  for (const [replayedOutput, version] of [['Loaded', '1'], ['Different', undefined]] as const) {
+    const records = [message('user', 'user', 0), message('assistant', 'assistant', 1), tool(3, 'Loaded', proof),
+      tool(4, replayedOutput), terminal];
+    await writeFile(file, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+    const { runs } = await readOpenCodeRuns([file], start + 1000, () => false);
+    const root = parseOtlp(encodeOpenCodeRun(runs[0])).find(span => !span.parentSpanId);
+    assert.equal(root?.attributes['skill.version'], version);
+  }
 });
 
 test('OpenCode exports system prompts to the owning agent without changing model input or usage', () => {

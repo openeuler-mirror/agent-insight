@@ -1,5 +1,6 @@
 import { executionProjection } from '../../../../packages/core/observation/application/indexed-observation';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { findDebugEvidence, makeAgentDebugReport, parseModelFindings, parseSkillReview } from '../../../../packages/core/diagnosis/application/agent-debug-evidence';
 import { createNativeAgentDebug } from '../../../../packages/core/diagnosis/application/native-agent-debug';
@@ -38,6 +39,17 @@ test('produces findings and timeline anchors from actual indexed execution evide
   assert.throws(() => findDebugEvidence(trace, traceId + ':' + tool, [], executionProjection), /Execution not found/);
 });
 
+test('an ambiguous native subagent cannot derive a formal Skill from one tool span', () => {
+  const native = { ...trace, spans: [
+    span(root, 'main', '10', undefined, { kind: 'agent' }),
+    span(child, 'subagent', '20', root, { kind: 'agent', 'agent_insight.skill.binding_unverified': true }),
+    span(tool, 'skill', '30', child, { kind: 'tool', 'skill.name': 'status', 'skill.version': 3,
+      'agent_insight.skill.content_sha256': 'a'.repeat(64) }),
+  ] };
+  const observed = findDebugEvidence(native, traceId + ':' + child, [], executionProjection);
+  assert.equal(observed.skill, undefined);
+});
+
 test('model hypotheses must refer to an archived span and cannot invent evidence', () => {
   const evidence = findDebugEvidence(trace, traceId, [], executionProjection);
   const unsupported = { spanId: 'f1'.repeat(8), summary: 'unlikely', guidance: 'check the caller', severity: 'high' };
@@ -69,6 +81,58 @@ test('Skill review keeps its summary and derives improvement evidence from the r
   assert.throws(() => parseSkillReview(JSON.stringify({ ...report, suggestions: [{ ...suggestion, steps: [3] }] }), evidence, at),
     /invalid or ungrounded/);
   assert.deepEqual(parseSkillReview(JSON.stringify(steps), evidence, at).skillSuggestions, []);
+});
+
+test('Agent Debug verifies an attested SKILL.md before binding the archived run or starting Skills review', async () => {
+  const context = { projectId: 'p', workspaceId: 'w', principalId: 'owner', requestId: 'r' };
+  const content = '---\nname: checkout\nversion: 4\n---\n\nCheck the order.\n';
+  const contentHash = createHash('sha256').update(content).digest('hex');
+  let recordedHash: string | undefined = contentHash;
+  let catalogContent = content + 'Changed locally.';
+  const jobs: StoredNativeDebugJob[] = [];
+  const methods = {
+    async previouslySubmitted() { return undefined; },
+    async submit(_context, kind, input) {
+      const job = { id: `job-${jobs.length + 1}`, kind, status: 'queued', input: input.input } as StoredNativeDebugJob;
+      jobs.push(job);
+      return job;
+    },
+  } satisfies Pick<AgentDebugRecords, 'previouslySubmitted' | 'submit'>;
+  const archived = { projectId: 'p', id: 'trace-archive', revision: '1', digest: 'sha256:fixture', sizeBytes: 1 };
+  const catalogDigest = 'sha256:' + 'a'.repeat(64);
+  const service = createNativeAgentDebug({ records: methods as AgentDebugRecords, executionProjection,
+    observation: {
+      async getTraceDetail() { return { ...trace, spans: trace.spans.map(item => item.spanId === root ? { ...item, attributes: {
+        ...item.attributes, 'skill.name': 'checkout', 'skill.version': 4,
+        ...(recordedHash && { 'agent_insight.skill.content_sha256': recordedHash }),
+      } } : item) }; },
+      async freeze() { return { traceId, revision: trace.revision, artifact: archived }; },
+    } as Parameters<typeof createNativeAgentDebug>[0]['observation'],
+    archive: { async reliability() { return { faults: [] }; } } as Parameters<typeof createNativeAgentDebug>[0]['archive'],
+    artifacts: {} as Parameters<typeof createNativeAgentDebug>[0]['artifacts'],
+    async readSkill(_context, name, version) {
+      assert.equal(name, 'checkout');
+      assert.equal(version, 4);
+      return { content: catalogContent };
+    },
+    async readSkillDigest(_context, _name, _version, expectedHash) {
+      return createHash('sha256').update(catalogContent).digest('hex') === expectedHash ? catalogDigest : undefined;
+    },
+    reportError(failure) { throw failure; },
+  });
+  const options = { force: false, key: 'skill-proof' };
+  await assert.rejects(service.submitSkills(context, traceId, options), error =>
+    (error as { definition?: { code?: string } }).definition?.code === 'AGENT_DEBUG_SKILL_CONTENT_MISMATCH');
+  await service.submitDebug(context, traceId, options);
+  assert.equal((jobs[0].input as { evidence: { skill?: unknown } }).evidence.skill, undefined);
+  catalogContent = content;
+  await service.submitSkills(context, traceId, options);
+  assert.equal((jobs[1].input as { skillContent?: string }).skillContent, content);
+  await service.submitDebug(context, traceId, options);
+  assert.deepEqual((jobs[2].input as { evidence: { skill: unknown } }).evidence.skill, { name: 'checkout', version: 4, digest: catalogDigest });
+  recordedHash = undefined;
+  await service.submitSkills(context, traceId, options);
+  assert.equal((jobs[3].input as { skillContent?: string }).skillContent, content);
 });
 
 

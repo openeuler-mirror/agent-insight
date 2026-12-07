@@ -122,6 +122,7 @@ const serviceErrorLabels: Record<string, string> = {
   CASE_DIAGNOSIS_TRACE_REQUIRED: 'web.errors.caseDiagnosis.traceRequired',
   AGENT_DEBUG_ALIGNMENT_RESULT_INVALID: 'web.errors.analysisMatch.invalidAlignmentResult',
   AGENT_DEBUG_ALIGNMENT_SKILL_CHANGED: 'web.errors.analysisMatch.skillSnapshotChanged',
+  AGENT_DEBUG_SKILL_CONTENT_MISMATCH: 'web.errors.analysisMatch.skillSnapshotChanged',
   OPTIMIZATION_FLOW_MODEL_RESULT_INVALID: 'web.errors.skillLibrary.invalidWorkflow',
   OPTIMIZATION_FLOW_INPUT_TOO_LARGE: 'web.errors.skillLibrary.workflowInputTooLarge',
   OPTIMIZATION_FLOW_STEPS_NOT_FOUND: 'web.errors.skillLibrary.workflowStepsNotFound',

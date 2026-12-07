@@ -320,8 +320,19 @@ function createStateBuilder() {
       const nextPart = { ...p, id: pid }
       const nextKey = partIdentity(nextPart)
       const idx = arr.findIndex((x) => partIdentity(x) === nextKey)
-      if (idx >= 0) arr[idx] = { ...arr[idx], ...nextPart }
-      else arr.push(nextPart)
+      if (idx >= 0) {
+        const previous = arr[idx]
+        const state = nextPart.state
+        const saved = previous.state
+        // OpenCode's later session snapshot repeats the native result without the collector's local file evidence.
+        if (nextPart.tool === 'skill' && nextPart.callID && nextPart.callID === previous.callID &&
+            state?.status === 'completed' && saved?.status === 'completed' && !state.skillEvidence && saved.skillEvidence &&
+            state.input?.id === saved.input?.id && state.output === saved.output &&
+            state.time?.start === saved.time?.start && state.time?.end === saved.time?.end) {
+          nextPart.state = { ...state, skillEvidence: saved.skillEvidence }
+        }
+        arr[idx] = { ...previous, ...nextPart }
+      } else arr.push(nextPart)
 
       const childSid = extractTaskChildSessionId(p)
       if (childSid && childSid !== sid) {

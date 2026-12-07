@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extractTaskChildSessionId } from './spool-records.mjs';
+import type { OpenCodeSkillEvidence } from './skill-evidence';
 
 type Status = 'success' | 'failed' | 'interrupted';
 interface MessagePart {
@@ -11,7 +12,7 @@ interface MessagePart {
   id?: string;
   state?: {
     status?: string; input?: unknown; output?: unknown; error?: unknown; sessionID?: string;
-    metadata?: { sessionID?: string }; time?: { start?: number; end?: number };
+    metadata?: { sessionID?: string }; time?: { start?: number; end?: number }; skillEvidence?: OpenCodeSkillEvidence;
   };
 }
 interface Message {
@@ -62,6 +63,22 @@ const attributeEntries = (attributes: Attributes) => Object.entries(attributes).
 const json = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value);
 const tokenCount = (value: number | undefined) => Number.isSafeInteger(value) && value! >= 0 ? value : undefined;
 
+function loadedSkill(part: MessagePart): OpenCodeSkillEvidence | undefined {
+  const skill = part.state?.skillEvidence;
+  return part.tool === 'skill' && part.state?.status === 'completed' && skill &&
+    typeof skill.name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(skill.name) &&
+    Number.isSafeInteger(skill.version) && skill.version > 0 && /^[0-9a-f]{64}$/.test(skill.contentSha256) ? skill : undefined;
+}
+
+function skillAttributes(skill?: OpenCodeSkillEvidence | null): Attributes {
+  if (skill === null) return { 'agent_insight.skill.binding_unverified': true };
+  return skill ? { 'skill.name': skill.name, 'skill.version': skill.version, 'agent_insight.skill.content_sha256': skill.contentSha256 } : {};
+}
+
+function sameSkill(left: OpenCodeSkillEvidence, right: OpenCodeSkillEvidence) {
+  return left.name === right.name && left.version === right.version && left.contentSha256 === right.contentSha256;
+}
+
 export function encodeOpenCodeRun(run: OpenCodeRun) {
   const { sessionId, turnId, startedAt, endedAt, status, interactions } = run;
   const traceId = fingerprint(['opencode', sessionId, turnId], 32);
@@ -83,11 +100,17 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
 
   const parents = new Map<string, { id: string; owner: string; start: number; end?: number; error?: string; interrupted?: boolean }>();
   const children = new Map<string, Message>();
+  const skills = new Map<string, OpenCodeSkillEvidence | null>();
   for (const message of interactions) {
     const sid = message.subagent_session_id || sessionId;
     if (sid !== sessionId) children.set(sid, message);
     for (const part of message.parts ?? []) {
       if (part.type !== 'tool' || !part.callID && !part.id || !message.messageID) continue;
+      if (part.tool === 'skill' && part.state?.status === 'completed' && time(part.state.time?.start) && time(part.state.time?.end)) {
+        const prior = skills.get(sid);
+        const skill = loadedSkill(part);
+        skills.set(sid, skill && (prior === undefined || prior && sameSkill(prior, skill)) ? skill : null);
+      }
       const child = part.state?.sessionID || part.state?.metadata?.sessionID || extractTaskChildSessionId(part);
       const start = part.state?.time?.start;
       if (part.tool !== 'task' || !child || child === sessionId || child === sid || !time(start) || parents.has(child)) continue;
@@ -119,6 +142,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
     add(id('agent', sid), 'invoke_agent ' + (message.subagent_name || message.agent || 'subagent'), parent.start, parent.end, {
       ...task, 'task.id': sid, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': message.subagent_name || message.agent,
       subagentSessionId: sid, traceStatus: parent.interrupted ? 'interrupted' : undefined,
+      ...skillAttributes(skills.get(sid)),
     }, parent.id, parent.error);
   }
 
@@ -187,6 +211,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
         'gen_ai.tool.call.arguments': json(state.input), 'gen_ai.tool.call.result': json(state.output ?? state.error),
         role: 'tool', content: json(state.output ?? state.error), 'tool.status': state.status,
         'agent.insight.tool.child.session.id': child,
+        ...skillAttributes(loadedSkill(part)),
       }, call, failed ? json(state.error ?? undefined) || 'OpenCode tool failed' : undefined);
     }
   }
@@ -194,6 +219,7 @@ export function encodeOpenCodeRun(run: OpenCodeRun) {
     add(root, 'invoke_agent ' + (assistant?.agent || 'OpenCode'), startedAt, endedAt, {
       ...task, 'gen_ai.operation.name': 'invoke_agent', 'agent.name': assistant?.agent ?? 'OpenCode',
       'gen_ai.request.model': assistant?.modelID, input: user?.content, output, traceStatus: status,
+      ...skillAttributes(skills.get(sessionId)),
     }, undefined, status === 'failed' ? 'OpenCode execution failed' : undefined);
   }
   return { resourceSpans: [{
