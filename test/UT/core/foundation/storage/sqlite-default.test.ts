@@ -3,8 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { databaseConfig } from '../../../../../apps/server/src/bootstrap/config';
 import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { migrationTable } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/database';
 import { migrateSqlite } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
 import { defineStatement } from '../../../../../packages/core/foundation/storage/runtime/statements';
 import { notifyWork, type WorkQueue } from '../../../../../packages/core/foundation/storage/runtime/work-notifications';
@@ -57,6 +59,71 @@ test('SQLite migrates, commits, rolls back, and reopens the same database', asyn
   try {
     assert.deepEqual(await runner.read(context, db => db.query(read, undefined)), [{ id: 'saved' }]);
   } finally {
+    await runner.close();
+  }
+});
+
+test('SQLite validates the migration history once per opened database', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-schema-startup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const original = join(directory, 'original.sqlite3');
+  const replacement = join(directory, 'replacement.sqlite3');
+  const first = { version: '001-test.sql', checksum: 'first', sql: 'CREATE TABLE sample (id TEXT PRIMARY KEY);' };
+  const second = { version: '002-test.sql', checksum: 'second', sql: 'ALTER TABLE sample ADD COLUMN note TEXT;' };
+  const plan = [first, second];
+  await migrateSqlite(original, [first]);
+  await migrateSqlite(replacement, [{ ...first, checksum: 'different' }, second]);
+
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const prepare = native.DatabaseSync.prototype.prepare;
+  let historyChecks = 0;
+  t.mock.method(native.DatabaseSync.prototype, 'prepare', function (this: InstanceType<typeof native.DatabaseSync>, sql: string) {
+    if (sql.includes('FROM ' + migrationTable)) historyChecks++;
+    return prepare.call(this, sql);
+  });
+
+  const runner = createSqliteRunner(original, [first]);
+  try {
+    assert.equal(historyChecks, 1);
+    const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
+    const read = defineStatement<'read', void, { id: string }>('read', 'sample.read', 'SELECT id FROM sample', () => []);
+    await runner.check();
+    await runner.read(context, db => db.query(read, undefined));
+    await runner.transaction(context, db => db.query(read, undefined));
+    assert.equal(historyChecks, 1);
+  } finally {
+    await runner.close();
+  }
+
+  const incompatible = (error: unknown) => error instanceof Error &&
+    'reason' in error && error.reason === 'schema-incompatible';
+  assert.throws(() => createSqliteRunner(original, plan), incompatible);
+  await migrateSqlite(original, plan);
+  const upgraded = createSqliteRunner(original, plan);
+  await upgraded.close();
+  assert.throws(() => createSqliteRunner(replacement, plan), incompatible);
+});
+
+test('SQLite retries contention asynchronously and commits after the writer releases its lock', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-busy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = [{ version: '001-test.sql', checksum: 'first', sql: 'CREATE TABLE sample (id TEXT PRIMARY KEY);' }];
+  await migrateSqlite(file, plan);
+  const runner = createSqliteRunner(file, plan);
+  const native = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const holder = new native.DatabaseSync(file);
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'test', requestId: 'test' };
+  const busyTimeout = defineStatement<'read', void, { timeout: number }>('read', 'sample.busy', 'PRAGMA busy_timeout', () => []);
+  const insert = defineStatement<'write', void, never>('write', 'sample.insert', "INSERT INTO sample VALUES ('saved')", () => []);
+  try {
+    assert.deepEqual(await runner.read(context, db => db.query(busyTimeout, undefined)), [{ timeout: 0 }]);
+    holder.exec('BEGIN IMMEDIATE');
+    const release = delay(25).then(() => holder.exec('ROLLBACK'));
+    const [result] = await Promise.all([runner.transaction(context, db => db.execute(insert, undefined)), release]);
+    assert.equal(result.affectedRows, 1);
+  } finally {
+    holder.close();
     await runner.close();
   }
 });

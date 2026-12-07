@@ -10,6 +10,7 @@ import { assertCurrentSqliteSchema, openSqlite, type SqliteDatabase, type Sqlite
 import { sqliteStatement } from './dialect';
 
 type Kind = 'read' | 'lock' | 'write';
+const lockWaitMs = 1_150;
 const booleanFields = new Set(['benchmark', 'disabled', 'disconnected', 'enabled', 'is_admin', 'needs_password_setup', 'owned', 'password_setup', 'watch_mode']);
 const uniqueConstraints: Readonly<Record<string, string>> = {
   observation_telemetry_batches: 'observation_telemetry_batches_pkey',
@@ -59,6 +60,13 @@ function rowResult(row: SqliteRow, operation: string) {
 export function createSqliteRunner<C extends RequestContext>(filename: string, schema?: readonly SchemaMigration[],
   publish: (queue: WorkQueue) => void = () => {}) : TransactionRunner<C> & { check(): Promise<void>; close(): Promise<void> } {
   const db = openSqlite(filename);
+  try {
+    if (schema) assertCurrentSqliteSchema(db, schema);
+    db.exec('PRAGMA busy_timeout=0');
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   const compiled = new WeakMap<object, { query: ReturnType<SqliteDatabase['prepare']>; parameters: string[] }>();
   let tail: Promise<unknown> = Promise.resolve();
   let closing = false;
@@ -123,17 +131,20 @@ export function createSqliteRunner<C extends RequestContext>(filename: string, s
       };
       try {
         context.signal?.throwIfAborted();
-        for (let attempt = 0; ; attempt++) {
+        const lockDeadline = performance.now() + lockWaitMs;
+        let retryMs = 20;
+        for (;;) {
           try {
             db.exec(writing ? 'BEGIN IMMEDIATE' : 'BEGIN');
             break;
           } catch (error) {
-            if ((sqliteCode(error) ?? 0) % 256 !== 5 || attempt >= 4) throw error;
-            await delay(40 * (attempt + 1), undefined, { signal: context.signal });
+            const remaining = lockDeadline - performance.now();
+            if (((sqliteCode(error) ?? 0) & 255) !== 5 || remaining <= 0) throw error;
+            await delay(Math.min(retryMs, remaining), undefined, { signal: context.signal });
+            retryMs = Math.min(retryMs * 2, 150);
           }
         }
         inTransaction = true;
-        if (schema) assertCurrentSqliteSchema(db, schema);
         phase = 'work';
         const value = await handler(session);
         if (statementFailure) throw statementFailure;
@@ -158,7 +169,7 @@ export function createSqliteRunner<C extends RequestContext>(filename: string, s
   return {
     read: (context, handler) => run(context, false, handler),
     transaction: (context, handler) => run(context, true, handler),
-    check: () => serial(async () => { if (schema) assertCurrentSqliteSchema(db, schema); }),
+    check: () => serial(async () => { db.prepare('PRAGMA schema_version').get(); }),
     async close() {
       if (closing) return;
       closing = true;

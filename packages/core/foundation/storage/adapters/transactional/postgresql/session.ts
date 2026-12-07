@@ -7,7 +7,7 @@ import type { ReadSession, Statement, TransactionRunner, WriteSession } from '..
 import type { SchemaMigration } from '../../../schema/schema-plan';
 import { readSqlBinding } from '../../../runtime/statements';
 import { normalizeStorageTransactionFailure, storageTransactionRolledBack } from '../../../runtime/transaction-failure';
-import { lockSchemaForWrite, requireSchema } from './schema-guard';
+import { beginPostgresTransaction } from './schema-guard';
 
 export { defineStatement } from '../../../runtime/statements';
 
@@ -74,11 +74,7 @@ export function createPostgresWireRunner<C extends RequestContext>(
     // The pool handles socket errors only while a client is idle.
     client.on('error', markBroken);
     try {
-      await client.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
-      if (schema) {
-        if (!readOnly) await lockSchemaForWrite(client);
-        await requireSchema(client, schema);
-      }
+      await beginPostgresTransaction(client, readOnly, schema);
       phase = 'work';
       const value = await work(session);
       if (context.signal?.aborted) throw normalizeStorageTransactionFailure(context.signal.reason, 'work', true);
