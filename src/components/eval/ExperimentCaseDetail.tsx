@@ -15,6 +15,7 @@
  */
 
 'use client';
+import { traceDetailHref } from '@/lib/trace-reference';
 import { useSearchParams } from 'next/navigation';
 import { casePagination, experimentDetailHref } from '@/lib/engine/experiment/case-navigation';
 import { conversationTraceHref } from '@/lib/engine/experiment/conversation-anchors';
@@ -29,13 +30,16 @@ import { emptyCaseEvaluationMessage } from './DeleteExperimentButton';
 // 缺 summary 时回退到证据首段（存量数据的结论一直被塞在 evidence 里）。
 //
 // 得分支持人工修正：分层写 humanScore，机器分只读留存，全部均分按生效分重算。
+import { benchmarkEvaluatorOutcome, presentHarborMetrics, type MetricDefinitions } from '@/lib/benchmark/metric-presentation';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
 import { BenchmarkArtifactActions, type BenchmarkArtifactRef } from '@/components/eval/BenchmarkArtifactActions';
+import { ReliabilityEvidenceCard } from '@/components/eval/ReliabilityPanel';
 import { BenchmarkFailureNotice } from '@/components/eval/BenchmarkFailureNotice';
-import { benchmarkExecutionProgress, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
+import { benchmarkExecutionProgress, benchmarkFailureDisplayMessage, harborTraceStatusLabel, isHarborTracePending, type BenchmarkProgressDetails, type BenchmarkProgressInput } from '@/lib/benchmark/execution-progress';
+import { benchmarkEvaluatorDisplayName } from '@/lib/evaluators/benchmark-evaluator-cards';
 import { ExperimentReferenceOverride } from '@/components/eval/ExperimentReferenceOverride';
 import { EvidenceBlock } from '@/components/eval/EvidenceBlock';
 import { EvaluationErrorNotice } from '@/components/eval/EvaluationErrorNotice';
@@ -103,11 +107,15 @@ interface ExperimentDetail {
     traceAttemptStatus?: string | null;
     caseValues?: Record<string, unknown> | null;
     benchmark?: {
+      runAttemptNo?: number;
+      evaluationAttemptNo?: number;
       submissionSource?: string;
+      reliability?: Parameters<typeof ReliabilityEvidenceCard>[0]['reliability'] | null;
       adapterKey: string;
       displayName: string;
       presentation: BenchmarkPresentation | null;
       primaryMetric: { key: string; value: boolean | number | null } | null;
+      nativeMetrics?: Record<string, unknown>;
       externalCaseId: string;
       publicPayload: unknown;
       reference: { kind: string; description: string };
@@ -116,6 +124,7 @@ interface ExperimentDetail {
       runStatus: string;
       progressStage: string | null;
       progressDetails?: BenchmarkProgressDetails;
+      harborTraceStatus?: BenchmarkProgressInput['harborTraceStatus'];
       evaluationStatus: string | null;
       evaluationWaitCode?: string | null;
       failure?: { code: string; message: string | null } | null;
@@ -279,7 +288,7 @@ function PointEvidence({ point, taskId, evaluatorId }: { point: PointRow; taskId
               key={a}
               href={evaluatorId === 'preset-conversation-rules'
                 ? conversationTraceHref(taskId, a, process.env.NEXT_PUBLIC_URL_PREFIX || '')
-                : taskId ? `/trace?taskId=${encodeURIComponent(taskId)}` : undefined}
+                : taskId ? traceDetailHref(taskId) : undefined}
               style={{
                 fontFamily: 'var(--font-mono, monospace)', fontSize: 10.5,
                 background: 'var(--background-secondary)', border: '1px solid var(--border)',
@@ -547,7 +556,11 @@ export function ExperimentCaseDetail({
     return () => window.clearTimeout(timer);
   }, [load]);
   useEffect(() => {
-    if (!detail || (detail.status !== 'running' && !detail.results.some((row) => row.status === 'pending' || row.status === 'running'))) return;
+    if (!detail) return;
+    const tracePending = detail.cases.some(row => row.benchmark
+      && isHarborTracePending({ ...row.benchmark, executionId: row.executionId }));
+    if (detail.status !== 'running' && !tracePending
+      && !detail.results.some(row => row.status === 'pending' || row.status === 'running')) return;
     const timer = window.setInterval(() => void load(true), 2500);
     return () => window.clearInterval(timer);
   }, [detail, load]);
@@ -593,14 +606,20 @@ export function ExperimentCaseDetail({
   }, [caseId, id, load, retryingId, user]);
 
   const caseRow = detail?.cases.find((c) => c.id === caseId) ?? null;
+  const isBenchmarkCase = detail?.scope === 'benchmark';
   const caseResults = useMemo(
     () => (detail ? detail.results.filter((r) => r.caseId === caseId) : []),
     [detail, caseId],
   );
-  const byCategory = useMemo(
-    () => groupByCategory(caseResults, lookup.categoryOf),
-    [caseResults, lookup],
-  );
+  const byCategory = useMemo(() => {
+    const groups = groupByCategory(caseResults, (id) =>
+      isBenchmarkCase && id.startsWith('benchmark:') ? 'res' : lookup.categoryOf(id));
+    if (isBenchmarkCase) {
+      groups.res.sort((left, right) =>
+        Number(right.evaluatorId.startsWith('benchmark:')) - Number(left.evaluatorId.startsWith('benchmark:')));
+    }
+    return groups;
+  }, [caseResults, isBenchmarkCase, lookup]);
   const diagnosisResults = useMemo<DiagnosisResultOption[]>(
     () => caseResults.map((result) => ({
       id: result.id,
@@ -648,6 +667,8 @@ export function ExperimentCaseDetail({
     ['evaluation_failed', 'submission_invalid'].includes(caseRow?.benchmark?.runStatus || '')
     || ['failed', 'normalization_failed', 'submission_invalid'].includes(caseRow?.benchmark?.evaluationStatus || ''),
   );
+  const benchmarkSubmissionInvalid = caseRow?.benchmark?.runStatus === 'submission_invalid'
+    || caseRow?.benchmark?.evaluationStatus === 'submission_invalid';
   const benchmarkReferenceText = (() => {
     const benchmark = caseRow?.benchmark;
     if (!benchmark) return '';
@@ -661,7 +682,8 @@ export function ExperimentCaseDetail({
       }, column.path), { format: column.format });
       return `${column.label}：${truncateBenchmarkText(value, column.truncate)}`;
     });
-    return [...values, benchmark.reference.description].filter(Boolean).join('\n');
+    const description = benchmark.adapterKey === 'harbor' ? '按题目随附的测试规则评测。' : benchmark.reference.description;
+    return [...values, description].filter(Boolean).join('\n');
   })();
 
   const backControl = embedded && onBack ? (
@@ -726,26 +748,29 @@ export function ExperimentCaseDetail({
                   {retryingId === caseId ? '重跑中…' : '↻ 重跑 Case'}
                 </button>
               )}
-              {caseRow.taskId && (
+              {caseRow.taskId && (!caseRow.benchmark?.harborTraceStatus || caseRow.executionId) ? (
                 <Link
-                  href={`/trace?taskId=${encodeURIComponent(caseRow.taskId)}`}
+                  href={traceDetailHref(caseRow.taskId, caseRow.benchmark ? caseRow.executionId : null)}
                   style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
                 >
                   查看执行链路 →
                 </Link>
-              )}
+              ) : caseRow.benchmark?.harborTraceStatus ? (
+                <span style={{ fontSize: 12, color: 'var(--foreground-muted)' }}>
+                  {harborTraceStatusLabel[caseRow.benchmark.harborTraceStatus]}
+                </span>
+              ) : null}
             </div>
 
             {(isBenchmark ? benchmarkProgress?.failed : caseRow.traceStatus === 'failed') && (
               <BenchmarkFailureNotice
                 code={isBenchmark
                   ? benchmarkEvaluationFailure
-                    ? caseRow.benchmark?.evaluationWaitCode || caseRow.benchmark?.failure?.code || 'EVALUATION_FAILED'
-                    : caseRow.benchmark?.failure?.code
+                    ? 'EVALUATION_FAILED'
+                    : caseRow.benchmark?.failure?.code?.replace(/^HARBOR_.*$/i, 'EXECUTION_FAILED')
                   : undefined}
                 label={benchmarkEvaluationFailure
-                  ? caseRow.benchmark?.runStatus === 'submission_invalid' || caseRow.benchmark?.evaluationStatus === 'submission_invalid'
-                    ? '提交物无效' : 'Benchmark 评测失败'
+                  ? benchmarkSubmissionInvalid ? '提交物无效' : '评分失败'
                   : undefined}
                 message={isBenchmark ? benchmarkProgress?.failureMessage : caseRow.traceError || '未收到详细失败原因'}
               />
@@ -753,7 +778,7 @@ export function ExperimentCaseDetail({
 
             <ExperimentReferenceOverride values={caseRow.caseValues}/>
             <div
-              className="mb-4 grid min-w-0 max-w-full items-stretch gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]"
+              className={`mb-4 grid min-w-0 max-w-full items-stretch gap-3 ${isBenchmark ? 'lg:grid-cols-2' : 'lg:grid-cols-[minmax(0,0.8fr)_minmax(0,0.8fr)_minmax(0,1.4fr)]'}`}
             >
               {([
                 { label: '任务输入', value: caseRow.input, missing: '' },
@@ -764,15 +789,7 @@ export function ExperimentCaseDetail({
                       missing: 'Benchmark 测试契约不可用',
                     }
                   : { label: '预期输出', value: caseRow.referenceOutput || '', missing: '未标注预期输出' },
-                isBenchmark
-                  ? {
-                      label: '提交物',
-                      value: caseRow.benchmark?.submissions
-                        .map((artifact) => `${artifact.name} · ${benchmarkPresentationText(artifact.sizeBytes, { format: 'bytes' })}`)
-                        .join('\n') || '',
-                      missing: '尚未生成提交物',
-                    }
-                  : { label: '实际输出', value: caseRow.actualOutput, missing: '' },
+                ...(isBenchmark ? [] : [{ label: '实际输出', value: caseRow.actualOutput, missing: '' }]),
               ] as const).map((box) => (
                 <div key={box.label} style={{ display: 'flex', flexDirection: 'column' }}>
                   <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--foreground-muted)', marginBottom: 5 }}>
@@ -789,39 +806,41 @@ export function ExperimentCaseDetail({
               ))}
             </div>
 
-            {/* 结果评测 / 轨迹评测 两类目 panel */}
             {(['res', 'traj'] as EvaluatorCategory[]).map((cat) => {
               const rows = byCategory[cat];
-              if (!rows.length) {
-                if (!isBenchmark || cat !== 'traj') return null;
-                return (
-                  <div key={cat} style={{ ...CARD, marginBottom: 14, overflow: 'hidden' }}>
-                    <div style={{ padding: '11px 16px', borderBottom: '1px solid var(--border)', fontSize: 12.5, fontWeight: 600 }}>轨迹评测</div>
-                    <div style={{ padding: 22, textAlign: 'center', fontSize: 12, color: 'var(--foreground-muted)' }}>
-                      本次实验未选择普通轨迹评估器
-                    </div>
-                  </div>
-                );
-              }
+              if (!rows.length && !isBenchmarkCase) return null;
               const summary = categorySummary(rows);
+              const showCategoryScore = !isBenchmarkCase || rows.some(row => !row.evaluatorId.startsWith('benchmark:'));
               return (
-                <div key={cat} style={{ ...CARD, minWidth: 0, maxWidth: '100%', overflow: 'hidden', marginBottom: 14 }}>
+                <section key={cat} aria-labelledby={`case-evaluation-${cat}`} style={{ ...CARD, minWidth: 0, maxWidth: '100%', overflow: 'hidden', marginBottom: 14 }}>
                   <div style={{
                     display: 'flex', alignItems: 'center', gap: 10,
                     padding: '11px 16px', borderBottom: '1px solid var(--border)',
                   }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{CATEGORY_LABEL[cat]}</span>
-                    <span className="hidden text-[10.5px] text-foreground-muted sm:inline">勾选已完成项作为诊断依据</span>
+                    <h2 id={`case-evaluation-${cat}`} style={{ margin: 0, fontSize: 12.5, fontWeight: 600 }}>{CATEGORY_LABEL[cat]}</h2>
+                    {rows.some(row => row.status === 'done') && (
+                      <span className="hidden text-[10.5px] text-foreground-muted sm:inline">勾选已完成项作为诊断依据</span>
+                    )}
                     <span style={{ flex: 1 }} />
-                    <span style={{ fontSize: 17, fontWeight: 700, color: 'var(--accent)' }}>
-                      {typeof summary.avg === 'number' ? summary.avg : '—'}
-                    </span>
-                    <span style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>
-                      类目均分 · {summary.scored}/{summary.total} 项计入
-                      {summary.adjusted > 0 && ` · 含 ${summary.adjusted} 项人工修正`}
-                    </span>
+                    {showCategoryScore && <>
+                      <span style={{ fontSize: 17, fontWeight: 700, color: 'var(--accent)' }}>
+                        {typeof summary.avg === 'number' ? summary.avg : '—'}
+                      </span>
+                      <span style={{ fontSize: 10.5, color: 'var(--foreground-muted)' }}>
+                        类目均分 · {summary.scored}/{summary.total} 项计入
+                        {summary.adjusted > 0 && ` · 含 ${summary.adjusted} 项人工修正`}
+                      </span>
+                    </>}
                   </div>
-                  <div style={{ padding: 12, minWidth: 0, maxWidth: '100%', display: 'grid', gap: 10 }}>
+                  {rows.length === 0 ? (
+                    <p className="m-0 px-4 py-5 text-center text-xs text-foreground-muted">
+                      {cat === 'traj'
+                        ? detail.evaluatorIds.some(id => !id.startsWith('benchmark:') && lookup.categoryOf(id) === 'traj')
+                          ? '等待轨迹评测结果。' : '本次实验未选择轨迹评估器。'
+                        : benchmarkProgress?.failed || benchmarkProgress?.cancelled
+                          ? '本题未产生有效评分。' : '等待结果评测。'}
+                    </p>
+                  ) : <div style={{ padding: 12, minWidth: 0, maxWidth: '100%', display: 'grid', gap: 10 }}>
                     {rows.map((r) => {
                       const tags = lookup.tagsOf(r.evaluatorId);
                       const failed = r.status === 'failed';
@@ -838,14 +857,24 @@ export function ExperimentCaseDetail({
                         r.evaluatorId,
                         detail.evaluatorConfigs?.[r.evaluatorId as keyof EvaluatorRunConfigMap],
                       );
-                      const isBenchmarkEvaluator = isBenchmark && r.evaluatorId.startsWith('benchmark:');
+                      const isBenchmarkEvaluator = isBenchmarkCase && r.evaluatorId.startsWith('benchmark:');
                       if (isBenchmarkEvaluator) {
-                        const passed = r.verdict === 'pass';
+                        const isHarbor = caseRow.benchmark?.adapterKey === 'harbor';
+                        const evaluatorPresentation = isHarbor ? undefined : caseRow.benchmark?.presentation?.evaluator;
+                        const evaluatorName = evaluatorPresentation?.displayName
+                          || benchmarkEvaluatorDisplayName(caseRow.benchmark?.displayName);
+                        const outcome = benchmarkEvaluatorOutcome({ ...r, score: shownScore });
+                        const outcomeTone = outcome.verdict ? VERDICT_CHIP[outcome.verdict] : failed ? VERDICT_CHIP.fail : undefined;
                         const metric = caseRow.benchmark?.primaryMetric;
                         const metricPresentation = caseRow.benchmark?.presentation?.result?.primaryMetric;
+                        const mappedMetrics = isHarbor && r.status === 'done'
+                          ? presentHarborMetrics(caseRow.benchmark?.nativeMetrics,
+                            (caseRow.benchmark?.publicPayload as { metricDefinitions?: MetricDefinitions } | null)?.metricDefinitions,
+                            { primary: metric, score: outcome.score })
+                          : [];
                         const metricLabel = metricPresentation?.label
-                          || metric?.key
-                          || '结果';
+                          || (metric?.key === 'reward' ? '评测值' : metric?.key)
+                          || '评测值';
                         const metricValue = benchmarkPresentationText(
                           metricPresentation
                             ? benchmarkPresentationValue({ primaryMetric: metric }, metricPresentation.path)
@@ -868,7 +897,7 @@ export function ExperimentCaseDetail({
                               {r.status === 'done' && (
                                 <input
                                   type="checkbox"
-                                  aria-label={`将${caseRow.benchmark?.presentation?.evaluator?.displayName || 'Benchmark 评测'}加入智能诊断`}
+                                  aria-label={`将${evaluatorName}加入故障诊断`}
                                   disabled={diagnosisBusy}
                                   checked={diagnosisSelected}
                                   onChange={(event) => toggleDiagnosisResult(r.id, event.target.checked)}
@@ -876,59 +905,65 @@ export function ExperimentCaseDetail({
                                 />
                               )}
                               <b style={{ fontSize: 12.5 }}>
-                                {caseRow.benchmark?.presentation?.evaluator?.displayName
-                                  || `${caseRow.benchmark?.displayName || 'Benchmark'} Evaluator`}
+                                {evaluatorName}
                               </b>
-                              <TagChip text="预置" />
-                              <TagChip text="Benchmark 评测" />
-                              <span style={{ flex: 1 }} />
-                              {pendingLike ? (
-                                <span style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>{r.status === 'running' ? '评测中…' : '待评测'}</span>
-                              ) : failed ? (
-                                <span style={{ background: VERDICT_CHIP.fail.bg, color: VERDICT_CHIP.fail.fg, fontSize: 11, padding: '2px 9px', borderRadius: 8 }}>评测失败</span>
-                              ) : (
-                                <span style={{ background: VERDICT_CHIP[passed ? 'pass' : r.verdict === 'warn' ? 'warn' : 'fail'].bg, color: VERDICT_CHIP[passed ? 'pass' : r.verdict === 'warn' ? 'warn' : 'fail'].fg, fontSize: 11, padding: '2px 9px', borderRadius: 8, fontWeight: 600 }}>
-                                  {metricLabel}：{metricValue}
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ padding: '11px 13px' }}>
-                              <div style={{ fontSize: 12, color: 'var(--foreground-secondary)', marginBottom: 10 }}>
-                                {failed ? <EvaluationErrorNotice message={r.errorMessage || 'Benchmark Evaluator 未产出结果'} /> : r.summary || '等待 Benchmark 评测结果'}
-                              </div>
-                              {points.length > 0 && (
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                                  {points.map((point) => {
-                                    const value = benchmarkPresentationText(point.value, {
-                                      format: point.format,
-                                      total: point.total,
-                                    });
-                                  return (
-                                    <div key={point.label} style={{ padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--background-secondary)' }}>
-                                      <div style={{ fontSize: 10, color: 'var(--foreground-muted)', marginBottom: 3 }}>{point.label}</div>
-                                      <b style={{ fontSize: 13 }}>{value}</b>
-                                    </div>
-                                  );
-                                  })}
+                              {isHarbor && (
+                                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs">
+                                  <span
+                                    className="rounded-full px-2 py-0.5 font-medium"
+                                    style={{
+                                      background: outcomeTone?.bg ?? 'var(--background-secondary)',
+                                      color: outcomeTone?.fg ?? 'var(--foreground-secondary)',
+                                    }}
+                                  >
+                                    {outcome.label}
+                                  </span>
+                                  {r.status === 'done' && (
+                                    <span className="whitespace-nowrap text-foreground-secondary">
+                                      {outcome.score === null ? '无百分制得分' : (
+                                        <>本题得分 <strong className="text-foreground tabular-nums">{Number(outcome.score.toFixed(2))} / 100</strong></>
+                                      )}
+                                    </span>
+                                  )}
                                 </div>
                               )}
+                            </div>
+                            <div className="grid gap-3 px-3 py-3 empty:hidden">
+                              {(!isHarbor || failed || mappedMetrics.length > 0) && (
+                                <div className="grid gap-1 text-sm">
+                                  {!isHarbor && <span className="font-medium text-foreground-secondary">评测结果</span>}
+                                  {failed ? (
+                                    <EvaluationErrorNotice message={benchmarkFailureDisplayMessage(
+                                      r.errorMessage || '评测未产出结果。',
+                                      benchmarkSubmissionInvalid ? 'submission' : benchmarkEvaluationFailure ? 'evaluation' : caseRow.benchmark?.progressStage === 'preparing' ? 'prepare' : 'execution',
+                                    )} />
+                                  ) : isHarbor ? (
+                                    <dl className="m-0 grid gap-1">
+                                      {mappedMetrics.map(item => (
+                                        <div key={item.key} className="flex flex-wrap items-baseline gap-x-2 break-words">
+                                          <dt className="text-foreground-secondary">{item.label}</dt>
+                                          <dd className="m-0 font-semibold text-foreground">{item.text}</dd>
+                                        </div>
+                                      ))}
+                                    </dl>
+                                  ) : (
+                                    <div className="flex flex-wrap items-baseline gap-x-2">
+                                      <span className="font-semibold" style={{ color: outcomeTone?.fg }}>{outcome.label}</span>
+                                      {r.status === 'done' && metric && <span>{metricLabel} {metricValue}</span>}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              {caseRow.benchmark?.reliability && <ReliabilityEvidenceCard reliability={caseRow.benchmark.reliability} />}
                               {user && (
                                 <BenchmarkArtifactActions
+                                  key={`${caseRow.benchmark?.runAttemptNo}:${caseRow.benchmark?.evaluationAttemptNo}`}
                                   user={user}
+                                  experimentId={detail.id}
+                                  completed={r.status === 'done'}
                                   submissions={caseRow.benchmark?.submissions || []}
                                   evidence={caseRow.benchmark?.evidenceArtifacts || []}
-                                  presentation={caseRow.benchmark?.presentation}
                                 />
-                              )}
-                              {!pendingLike && (
-                                <button
-                                  type="button"
-                                  onClick={() => void retryResult(r.id)}
-                                  disabled={Boolean(retryingId)}
-                                  style={{ marginTop: 10, fontSize: 11, padding: '3px 11px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--background-secondary)', color: 'var(--foreground)', cursor: retryingId ? 'not-allowed' : 'pointer' }}
-                                >
-                                  {retryingId === r.id ? '重评中…' : '↻ Benchmark 重评'}
-                                </button>
                               )}
                             </div>
                           </div>
@@ -958,7 +993,7 @@ export function ExperimentCaseDetail({
                               >
                                 <input
                                   type="checkbox"
-                                  aria-label={`将${lookup.nameOf(r.evaluatorId)}加入智能诊断`}
+                                  aria-label={`将${lookup.nameOf(r.evaluatorId)}加入故障诊断`}
                                   disabled={diagnosisBusy}
                                   checked={diagnosisSelected}
                                   onChange={(event) => toggleDiagnosisResult(r.id, event.target.checked)}
@@ -992,7 +1027,7 @@ export function ExperimentCaseDetail({
                               </span>
                             ) : (
                               <>
-                                <VerdictChip verdict={r.verdict} score={shownScore} />
+                                <VerdictChip verdict={r.verdict} score={isBenchmarkCase ? null : shownScore} />
                                 <span style={{
                                   fontSize: 12, fontWeight: 700,
                                   color: adjusted ? 'var(--warning)' : 'var(--accent)',
@@ -1037,7 +1072,7 @@ export function ExperimentCaseDetail({
                           {/* 卡体（默认折叠）：评分点表 / 卡级证据 / 重评 / 人工修正 / 评论 */}
                           {open && (
                             <>
-                              {failed && (
+                              {failed && !isBenchmarkCase && (
                                 <div style={{ marginTop: 9 }}>
                                   <button
                                     onClick={() => retryResult(r.id)}
@@ -1146,12 +1181,12 @@ export function ExperimentCaseDetail({
                         </div>
                       );
                     })}
-                  </div>
-                </div>
+                  </div>}
+                </section>
               );
             })}
 
-            {caseResults.length === 0 && (
+            {!isBenchmarkCase && caseResults.length === 0 && (
               <div style={{ ...CARD, padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--foreground-muted)' }}>
                 {emptyCaseEvaluationMessage(detail.status, caseRow)}
               </div>

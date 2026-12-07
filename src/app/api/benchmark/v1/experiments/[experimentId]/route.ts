@@ -1,4 +1,3 @@
-import {isStorageCoreEnabled} from '@/lib/storage-core/mode'
 import {withCoreExperiments,requireCoreExperimentContext} from '@/lib/storage-core/experiments'
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
@@ -18,7 +17,6 @@ import {withCoreExperiments,requireCoreExperimentContext} from '@/lib/storage-co
 
 import { NextResponse } from 'next/server'
 
-import { resolveUser } from '@/lib/auth/auth'
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error'
 import { getBenchmarkExperimentResult } from '@/lib/benchmark/experiment-result-service'
 import { BenchmarkProtocolError } from '../../../../../../../packages/benchmark-protocol/src/errors'
@@ -41,7 +39,18 @@ export async function GET(
   try {
     const { experimentId } = await params
     const url = new URL(req.url)
-    return await withCoreExperiments(req,async()=>NextResponse.json(await getBenchmarkExperimentResult({experimentId,user:requireCoreExperimentContext().actor.username,page:positiveInteger(url.searchParams.get('page'),1,1_000_000),pageSize:positiveInteger(url.searchParams.get('pageSize'),20,100),status:url.searchParams.get('status')||undefined,verdict:url.searchParams.get('verdict')||undefined})))
+    const page = positiveInteger(url.searchParams.get('page'), 1, 1_000_000)
+    const pageSize = positiveInteger(url.searchParams.get('pageSize'), 20, 100)
+    return await withCoreExperiments(req, async () => NextResponse.json(await getBenchmarkExperimentResult({
+      experimentId,
+      user: requireCoreExperimentContext().actor.username,
+      page,
+      pageSize,
+      status: url.searchParams.get('status') || undefined,
+      verdict: url.searchParams.get('verdict') || undefined,
+      condition: url.searchParams.get('condition') || undefined,
+      reliabilityClass: url.searchParams.get('class') || undefined,
+    })))
   } catch (error) {
     return benchmarkErrorResponse(error, 'benchmark/experiments/detail')
   }

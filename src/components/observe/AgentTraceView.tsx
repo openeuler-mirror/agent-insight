@@ -2478,11 +2478,13 @@ function promptMessagesFromRequest(requestMessages: NonNullable<RawInteraction['
     }));
 }
 
+type ReportedRequestMessagesSource = 'langfuse' | 'actrail' | 'autogen' | 'benchmark-xiaoo';
+
 function buildLlmPromptSnapshot(
     event: AgentEvent,
     node: AgentNode,
     interactions: RawInteraction[],
-    reportedRequestMessagesSource: 'langfuse' | 'actrail' | 'autogen' | null,
+    reportedRequestMessagesSource: ReportedRequestMessagesSource | null,
 ): LlmPromptSnapshot {
     const eventIdx = event.interactionIndex;
     const previousLlmEvents = node.events
@@ -2490,13 +2492,14 @@ function buildLlmPromptSnapshot(
         .sort((a, b) => a.interactionIndex - b.interactionIndex);
     const prevEvent = previousLlmEvents[previousLlmEvents.length - 1];
     const requestMessages = event.interaction.requestMessages;
-    if (reportedRequestMessagesSource && Array.isArray(requestMessages) && requestMessages.length > 0) {
+    const benchmarkXiaoo = reportedRequestMessagesSource === 'benchmark-xiaoo';
+    if (reportedRequestMessagesSource && (!benchmarkXiaoo || !prevEvent) && Array.isArray(requestMessages) && requestMessages.length > 0) {
         const previousRequest = Array.isArray(prevEvent?.interaction.requestMessages)
             ? prevEvent.interaction.requestMessages
             : [];
         return {
             inputMessages: promptMessagesFromRequest(requestMessages),
-            repeatedPrefixCount: reportedRequestMessagesSource === 'actrail'
+            repeatedPrefixCount: benchmarkXiaoo ? 0 : reportedRequestMessagesSource === 'actrail'
                 ? actrailPromptHistoryCount(requestMessages)
                 : langfusePromptHistoryCount(
                     requestMessages,
@@ -2531,11 +2534,12 @@ function buildLlmPromptSnapshot(
     };
 }
 
-function reportedRequestMessagesSourceForFramework(framework?: string): 'langfuse' | 'actrail' | 'autogen' | null {
+function reportedRequestMessagesSourceForFramework(framework?: string, agentName?: string): ReportedRequestMessagesSource | null {
     const normalized = framework?.trim().toLowerCase();
     if (normalized === 'actrail') return 'actrail';
     if (normalized === 'autogen') return 'autogen';
     if (normalized === 'langfuse-langgraph' || normalized === 'dify') return 'langfuse';
+    if (normalized === 'harbor' && agentName?.trim().toLowerCase() === 'xiaoo') return 'benchmark-xiaoo';
     if (normalized === 'qwenpaw') return null;
     return null;
 }
@@ -3415,7 +3419,7 @@ function LLMEventBody({ event, responseText, interactions, node }: {
             event,
             node,
             interactions,
-            reportedRequestMessagesSourceForFramework(framework),
+            reportedRequestMessagesSourceForFramework(framework, node.agentName),
         ),
         [event, node, interactions, framework],
     );

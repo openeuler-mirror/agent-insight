@@ -65,6 +65,8 @@ test('standalone packaging excludes migrated design files and preserves runtime 
     '.next/standalone/docs/example.md': 'traced public documentation',
     '.next/standalone/server.js': 'server fixture',
     '.next/static/runtime.js': 'static fixture',
+    'public/jiuwen-enterprise-admin.sh': 'enterprise admin fixture',
+    'services/harbor/opencode_profile.py': 'mount profile fixture',
     'scripts/repair_trace_latency.ts': 'console.log("repair fixture")',
     'scripts/llamaindex_extension/src/agent_insight_llamaindex/__init__.py': 'collector fixture',
     'scripts/llamaindex_extension/src/agent_insight_llamaindex/_bootstrap/sitecustomize.py': 'bootstrap fixture',
@@ -90,6 +92,9 @@ test('standalone packaging excludes migrated design files and preserves runtime 
   fs.mkdirSync(path.join(standalone, 'public/autogen/packages'), { recursive: true })
   fs.writeFileSync(path.join(standalone, 'public/autogen/packages/manifest.json'), 'stale manifest')
   assert.equal(prepare.ensureStandalonePackage(root), standalone)
+  const profile = 'services/harbor/opencode_profile.py'
+  assert.equal(fs.readFileSync(path.join(standalone, profile), 'utf8'), fixtureFiles[profile])
+  assert.equal(fs.readFileSync(path.join(standalone, 'public/jiuwen-enterprise-admin.sh'), 'utf8'), fixtureFiles['public/jiuwen-enterprise-admin.sh'])
   assert.equal(fs.readFileSync(path.join(standalone, 'public/autogen/packages/manifest.json'), 'utf8'), 'current manifest')
   assert.equal(fs.readFileSync(path.join(standalone, 'public/autogen/packages/0.1.0/sdk.whl'), 'utf8'), 'current wheel')
   assert.equal(fs.existsSync(path.join(standalone, 'design')), false, 'internal designs must not be shipped')
@@ -98,7 +103,9 @@ test('standalone packaging excludes migrated design files and preserves runtime 
   assert.equal(fs.readFileSync(path.join(root, 'design/platform/example.md'), 'utf8'), fixtureFiles['design/platform/example.md'])
   assert.equal(fs.readFileSync(path.join(standalone, 'server.js'), 'utf8'), 'server fixture')
   assert.equal(fs.readFileSync(path.join(standalone, 'scripts/llamaindex_extension/README.md'), 'utf8'), 'collector README fixture')
-  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/detector_runner.py')), true)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/detector_runner.py')), false)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/scripts/diagnosis_stage.py')), true)
+  assert.equal(fs.existsSync(path.join(standalone, 'skills/agent-debug-diagnosis/assets/fault-dimensions.json')), true)
   assert.equal(fs.readFileSync(path.join(standalone, 'licenses/fixture.txt'), 'utf8'), 'dependency license')
 })
 

@@ -12,7 +12,7 @@ See [Tutorials](./navigation.md). The [coverage index](../navigation.md) identif
 - [Versioned multi-turn evaluation walkthrough](./evaluation/01-first-experiment.md#try-versioned-multi-turn-evaluation-sqlite)
 
 - [Chinese documentation](../../zh/tutorial/navigation.md)
-- [Start a Benchmark integration with the bundled Skill (Chinese)](../../zh/how-to/evaluation/benchmarks/onboard-custom-benchmark.md#21-使用自动接入-skill): provide the Agent Insight project address and official Benchmark source; the Skill compares its versioned protocol snapshot with the target before discovering runtime capabilities. Validation then covers endpoint contracts, real segments and a full end-to-end run. Live validation is a separate requirement from package self-tests.
+- [Import a custom Harbor Task and run its first Case (Chinese)](../../zh/how-to/evaluation/benchmarks/onboard-custom-benchmark.md).
 - [English documentation status](https://gitcode.com/openeuler/agent-insight/blob/master/docs/en/README.md)
 - [Migration review (Chinese)](https://gitcode.com/openeuler/agent-insight/blob/master/design/platform/docs-migration/migration-review.md)
 

@@ -17,9 +17,7 @@
 'use client';
 import { DeleteExperimentButton, PendingExperimentCancellations, isCompletedExperimentCase } from './DeleteExperimentButton';
 
-// 单组实验详情正式版：状态条 → 整体表现（综合均分）→ 评估器分解（单色条 + N/M 计入）
-// → Case 明细表（Benchmark 列由 Presentation 声明；综合/结果/轨迹得分 + sticky 操作列：详情 / 统一重试）→ 实验级评论。
-// 聚合口径统一走 src/lib/engine/experiment/detail-agg.ts（有分才入均分，分 = humanScore ?? score）。
+// 可靠性评测详情只展示状态条、可靠性指标和 Case 明细。
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useExperimentCasePagination } from '@/lib/client/use-experiment-case-pagination';
@@ -33,9 +31,11 @@ import { CaseExecutionProgress } from '@/components/eval/CaseExecutionProgress';
 import { acceptBenchmarkProgress } from '@/lib/benchmark/execution-progress';
 import { acceptCaseProgress, type CaseExecutionProgress as CaseProgress } from '@/lib/engine/experiment/execution-progress';
 import { BenchmarkExecutionProgress } from '@/components/eval/BenchmarkExecutionProgress';
-import { benchmarkExecutionProgress, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
+import { ReliabilityPanel } from '@/components/eval/ReliabilityPanel';
+import { CLASS_COPY, reliabilityConditionLabel } from '@/components/eval/ReliabilityClassPicker';
+import type { ReliabilitySummary } from '@/lib/benchmark/reliability-metrics';
+import { benchmarkExecutionProgress, isHarborTracePending, type BenchmarkProgressInput, type BenchmarkProgressDetails } from '@/lib/benchmark/execution-progress';
 import { EvalComments, filterComments, type EvalCommentRow } from '@/components/eval/EvalComments';
-import { ExperimentBaselineTrend } from '@/components/eval/ExperimentBaselineTrend';
 import { ExperimentRenameButton } from '@/components/eval/ExperimentRenameButton';
 import { displayedExperimentName } from '@/lib/engine/experiment/experiment-name';
 import type { AgentOptions, RuntimeDefinition } from '@/lib/engine/experiment/runtime-options';
@@ -48,12 +48,7 @@ import { PageContainer } from '@/components/shell/PageContainer';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth/auth-context';
 import { apiFetch } from '@/lib/client/api';
-import { caseScore, type EvaluatorBreakdownRow } from '@/lib/engine/experiment/detail-agg';
-import {
-  summarizeEvaluatorRunConfig,
-  type EvaluatorRunConfigMap,
-} from '@/lib/evaluators/evaluator-run-config';
-import type { ExperimentBaselineTrend as BaselineTrend } from '@/lib/engine/experiment/baseline-trend';
+import { caseScore } from '@/lib/engine/experiment/detail-agg';
 import type {
   BenchmarkPresentation,
   BenchmarkPresentationColumn,
@@ -71,6 +66,7 @@ interface ExperimentDetail {
   agentName: string;
   status: string;
   scope?: string;
+  benchmarkAdapterKey?: string;
   executionConcurrency?: number | null;
   executionAgentOptions?: AgentOptions | null;
   executionParameterDefinition?: RuntimeDefinition | null;
@@ -83,7 +79,6 @@ interface ExperimentDetail {
   watchMode?: boolean;
   watchEnabledAt?: string | null;
   evaluatorIds: string[];
-  evaluatorConfigs: EvaluatorRunConfigMap;
   createdAt: string;
   cases: Array<{
     id: string;
@@ -100,7 +95,16 @@ interface ExperimentDetail {
     executionProgress?: CaseProgress | null;
     benchmark?: {
       runId?: string; runAttemptNo?: number; generation?: number; revision?: number; evaluationAttemptNo?: number; traceId?: string | null; traceTaskId?: string | null; executionId?: string | null;
+      harborTraceStatus?: BenchmarkProgressInput['harborTraceStatus'];
       submissionSource?: string;
+      reliability?: {
+        condition: string;
+        class: string | null;
+        repeat: number;
+        evidence: { strict: boolean; applied: number; failedChecks: { check: string; detail: string }[];
+          decided: number; modelFeedbackConfirmed: number; confidence: number | null; tools: string[] | null;
+          agentSeconds: number | null } | null;
+      } | null;
       adapterKey: string;
       displayName: string;
       externalCaseId: string;
@@ -108,6 +112,7 @@ interface ExperimentDetail {
       presentation: BenchmarkPresentation | null;
       reference: { description: string };
       primaryMetric: { key: string; value: boolean | number | null } | null;
+      nativeMetrics?: Record<string, unknown>;
       submissions: Array<{
         artifactId: string;
         name: string;
@@ -155,9 +160,11 @@ interface ExperimentDetail {
   executionProgress: { total: number; succeeded: number; failed: number; pending: number } | null;
   evaluationProgress: { total: number; succeeded: number; failed: number; pending: number; skipped?: number; unscored?: number } | null;
   overall: number | null;
-  breakdown: EvaluatorBreakdownRow[];
-  baselineTrend: BaselineTrend | null;
   caseTotal: number;
+  /** 按可靠性条件或大类筛选时的用例数（分页用）。 */
+  filteredCaseTotal?: number;
+  /** Harbor 可靠性评测的指标；非可靠性实验为 null。 */
+  reliability?: ReliabilitySummary | null;
   casePage: number;
   casePageSize: number;
   locatedCaseId?: string | null;
@@ -203,6 +210,22 @@ function fmtScore(v: number | null): string {
   return typeof v === 'number' ? String(v) : '—';
 }
 
+/** 按 Harbor 的原始评分显示可靠性单次运行的对错。 */
+function ReliabilityCaseResult({ benchmark }: { benchmark: ExperimentDetail['cases'][number]['benchmark'] }) {
+  const reward = benchmark?.nativeMetrics?.reward;
+  if (benchmark?.runStatus !== 'evaluated' || benchmark.evaluationStatus !== 'completed'
+    || typeof reward !== 'number' || !Number.isFinite(reward)) return null;
+
+  const correct = reward === 1;
+  const label = correct ? '答对' : '答错';
+  return (
+    <span role="img" aria-label={label} title={label}
+      style={{ fontSize: 16, fontWeight: 700, color: correct ? 'var(--success)' : 'var(--error)' }}>
+      {correct ? '√' : '×'}
+    </span>
+  );
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -235,6 +258,8 @@ export function ExperimentDetail({
   const { user } = useAuth();
   const router = useRouter();
   const [detail, setDetail] = useState<ExperimentDetail | null>(null);
+  const isReliabilityExperiment = Boolean(detail?.reliability);
+  const showExperimentComments = detail?.id === id && detail.type !== 'llm' && !isReliabilityExperiment;
   const lookup = useEvaluatorLookup(user,detail?.configSnapshot);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -262,9 +287,10 @@ export function ExperimentDetail({
   }, [user, id]);
 
   useEffect(() => {
+    if (!showExperimentComments) return;
     const timer = window.setTimeout(() => void loadComments(), 0);
     return () => window.clearTimeout(timer);
-  }, [loadComments]);
+  }, [loadComments, showExperimentComments]);
 
   const fetchDetail = useCallback(async (silent = false) => {
     if (!user) return;
@@ -344,7 +370,9 @@ export function ExperimentDetail({
       && !detail.watchMode
       && !refreshFailed
       && !detail.cases.some(item => item.executionProgress && ['running', 'waiting', 'retry_wait'].includes(item.executionProgress.status))
-      && !detail.cases.some((item) => item.benchmark && benchmarkExecutionProgress(item.benchmark, Date.now()).active)
+      && !detail.cases.some((item) => item.benchmark && (
+        benchmarkExecutionProgress(item.benchmark, Date.now()).active || isHarborTracePending(item.benchmark)
+      ))
     )) return;
     let cancelled = false;
     let timer = 0;
@@ -408,9 +436,7 @@ export function ExperimentDetail({
 
   const status = STATUS_META[detail?.status ?? 'draft'] ?? STATUS_META.draft;
 
-  // 聚合口径（整体均分/评估器分解）由服务端按全量结果算好返回
   const overall = detail?.overall ?? null;
-  const breakdown = detail?.breakdown ?? [];
   // caseRows = 当前页 case（服务端已分页）+ 逐 case 得分（用本页结果算）
   // 对比模式（type='llm'）不走 caseRows——ComparisonDetail 自带 pairing 数据；guard 避免 undefined.map()
   const caseRows = useMemo(() => {
@@ -419,7 +445,7 @@ export function ExperimentDetail({
       ...c,
       scores: caseScore(
         detail.results.filter((r) => r.caseId === c.id),
-        lookup.categoryOf,
+        id => detail.scope === 'benchmark' && id.startsWith('benchmark:') ? 'res' : lookup.categoryOf(id),
         detail.evaluatorIds,
       ),
     }));
@@ -435,11 +461,12 @@ export function ExperimentDetail({
     [detail, lookup],
   );
 
-  const caseTotal = detail?.caseTotal ?? 0;
+  const caseTotal = detail?.filteredCaseTotal ?? detail?.caseTotal ?? 0;
   const hasItemProgress = Boolean(detail?.executionProgress && detail?.evaluationProgress);
   const totalPages = Math.max(1, Math.ceil(caseTotal / casePageSize));
   const pagedRows = caseRows;
   const benchmarkPresentation = detail?.cases.find((item) => item.benchmark?.presentation)?.benchmark?.presentation;
+  const isHarbor = detail?.scope === 'benchmark' && (detail.benchmarkAdapterKey === 'harbor' || detail.cases.some(item => item.benchmark?.adapterKey === 'harbor'));
   const benchmarkCaseColumns = benchmarkPresentation?.caseTable.columns || DEFAULT_BENCHMARK_CASE_COLUMNS;
   const benchmarkMetricPresentation = benchmarkPresentation?.result?.primaryMetric;
   const executionTimeoutSeconds = Number(detail?.reusableConfig?.executionTarget?.timeoutSeconds);
@@ -562,7 +589,7 @@ export function ExperimentDetail({
               {detail.executionConcurrency != null && <span><span style={{ color: 'var(--foreground-muted)' }}>执行并发：</span>{detail.executionConcurrency}</span>}
               {detail.reusableConfig?.executionTarget?.executionProfile && <span><span style={{ color: 'var(--foreground-muted)' }}>执行环境：</span>{detail.reusableConfig.executionTarget.executionProfile.key}{detail.reusableConfig.executionTarget.executionProfile.sourceRevision && ` · ${detail.reusableConfig.executionTarget.executionProfile.sourceRevision.slice(0, 12)}`} · {detail.reusableConfig.executionTarget.executionProfile.network === 'deny' ? '工具断网' : detail.reusableConfig.executionTarget.executionProfile.network === 'allow' ? '允许联网' : '客户端默认网络'}{detail.reusableConfig.executionTarget.executionProfile.resources && <> · {detail.reusableConfig.executionTarget.executionProfile.resources.cpu} CPU / {detail.reusableConfig.executionTarget.executionProfile.resources.memoryMiB} MiB</>}</span>}
               {Number.isSafeInteger(executionTimeoutSeconds) && executionTimeoutSeconds > 0 && (
-                <span><span style={{ color: 'var(--foreground-muted)' }}>Agent 单次执行上限：</span>{executionTimeoutSeconds} 秒</span>
+                <span><span style={{ color: 'var(--foreground-muted)' }}>{detail.scope === 'benchmark' ? '单次运行上限' : 'Agent 单次执行上限'}：</span>{executionTimeoutSeconds} 秒</span>
               )}
               {hasItemProgress ? (
                 <>
@@ -607,96 +634,22 @@ export function ExperimentDetail({
               </div>
             )}
 
-            {/* 整体表现卡（整行） */}
-            <div style={{ ...CARD, padding: '18px 20px', marginBottom: 14 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--foreground-secondary)', marginBottom: 8 }}>
-                整体表现 · {detail.caseTotal} 个 case
-              </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-                <span style={{ fontSize: 34, fontWeight: 700, lineHeight: 1, color: 'var(--accent)' }}>
-                  {fmtScore(overall)}
-                </span>
-                <span style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>综合均分（仅计入评估成功且有分的结果）</span>
-              </div>
-            </div>
-
-            {/* 评估器分解 */}
-            {breakdown.length > 0 && (
-              <div style={{ ...CARD, marginBottom: 14 }}>
-                <div style={{
-                  padding: '11px 16px', borderBottom: '1px solid var(--border)',
-                  fontSize: 12.5, fontWeight: 600,
-                }}>
-                  评估器分解
+            {!isReliabilityExperiment && (
+              <div style={{ ...CARD, padding: '18px 20px', marginBottom: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--foreground-secondary)', marginBottom: 8 }}>
+                  整体表现 · {detail.caseTotal} 个 case
                 </div>
-                <div style={{ padding: '12px 16px', display: 'grid', gap: 12 }}>
-                  {breakdown.map((row) => {
-                    const configSummary = summarizeEvaluatorRunConfig(
-                      row.evaluatorId,
-                      detail.evaluatorConfigs?.[row.evaluatorId as keyof EvaluatorRunConfigMap],
-                    );
-                    const isBenchmarkEvaluator = detail.scope === 'benchmark'
-                      && row.evaluatorId.startsWith('benchmark:');
-                    const evaluatorName = isBenchmarkEvaluator
-                      ? benchmarkPresentation?.evaluator?.displayName || row.evaluatorId
-                      : lookup.nameOf(row.evaluatorId);
-                    return (
-                    <div key={row.evaluatorId} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <div style={{ width: 240, minWidth: 0 }}>
-                        <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {detail.preset === 'trigger'
-                              ? ({
-                                'skill-trigger-analyzer': 'skill-trigger-analyzer',
-                                'skill-trigger-accuracy': 'skill-trigger-analyzer（历史结果）',
-                                'preset-agent-task-completion': 'skill-trigger-analyzer（历史结果）',
-                                'preset-result-accuracy': 'skill-trigger-analyzer（历史结果）',
-                              }[row.evaluatorId] || evaluatorName)
-                            : evaluatorName}
-                        </div>
-                        <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)', marginTop: 2 }}>
-                          {isBenchmarkEvaluator
-                            ? `预置 · Benchmark 评测 · ${benchmarkPresentation?.evaluator?.runMode || row.evaluatorId}`
-                            : lookup.tagsOf(row.evaluatorId).join(' · ') || row.evaluatorId}
-                        </div>
-                        {configSummary && (
-                          <div title={configSummary} style={{
-                            fontSize: 10.5, color: 'var(--primary)', marginTop: 2,
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}>
-                            配置：{configSummary}
-                          </div>
-                        )}
-                      </div>
-                      <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ flex: 1, height: 8, borderRadius: 5, background: 'var(--background-secondary)', overflow: 'hidden' }}>
-                          <div style={{
-                            width: `${row.avg ?? 0}%`, height: '100%', borderRadius: 5,
-                            background: 'var(--accent)',
-                          }} />
-                        </div>
-                        <span style={{ width: 44, textAlign: 'right', fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>
-                          {fmtScore(row.avg)}
-                        </span>
-                      </div>
-                      <span style={{ width: 120, flexShrink: 0, fontSize: 10.5, color: 'var(--foreground-muted)', textAlign: 'right' }}>
-                        已计分 {row.scored} / {detail.caseTotal} 项
-                        {row.scored < detail.caseTotal && <span style={{ display: 'block' }}>均分仅含已计分项</span>}
-                        {row.failed > 0 && (
-                          <span style={{ display: 'block', color: 'var(--error)' }}>{row.failed} 项评估失败</span>
-                        )}
-                        {row.adjusted > 0 && (
-                          <span style={{ display: 'block', color: 'var(--warning)' }}>{row.adjusted} 项人工修正</span>
-                        )}
-                      </span>
-                    </div>
-                    );
-                  })}
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                  <span style={{ fontSize: 34, fontWeight: 700, lineHeight: 1, color: 'var(--accent)' }}>
+                    {fmtScore(overall)}
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--foreground-muted)' }}>综合均分（仅计入评估成功且有分的结果）</span>
                 </div>
               </div>
             )}
 
-            {detail.baselineTrend && (
-              <ExperimentBaselineTrend key={detail.id} trend={detail.baselineTrend} />
+            {detail.reliability && (
+              <ReliabilityPanel summary={detail.reliability} />
             )}
 
             {/* Case 明细表 */}
@@ -725,9 +678,15 @@ export function ExperimentDetail({
                 <p role="status" className="border-t border-border px-4 py-2 text-sm text-foreground-secondary">该 Case 已删除或不在当前实验中，已返回有效分页。</p>
               )}
               <div className="overflow-x-auto">
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: detail.scope === 'benchmark' ? 1280 : 1100 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: isHarbor ? 960 : detail.scope === 'benchmark' ? 1280 : 1100 }}>
                   <thead>
                     <tr>
+                      {isHarbor ? <>
+                        <th style={{ ...STICKY_TH, width: 240 }}>任务标识</th>
+                        {isReliabilityExperiment && <th style={{ ...STICKY_TH, width: 150 }}>扰动方式</th>}
+                        <th style={STICKY_TH}>任务指令</th>
+                        <th style={{ ...STICKY_TH, width: 220 }}>执行进度</th>
+                      </> : <>
                       {detail.scope === 'benchmark'
                         ? benchmarkCaseColumns.map((column) => (
                             <th
@@ -745,9 +704,14 @@ export function ExperimentDetail({
                       {detail.scope === 'benchmark' && (
                         <th style={STICKY_TH}>{benchmarkMetricPresentation?.label || '主指标'}</th>
                       )}
-                      <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
-                      <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
-                      <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
+                      </>}
+                      {isReliabilityExperiment ? (
+                        <th style={{ ...STICKY_TH, width: 72, textAlign: 'center' }}>结果</th>
+                      ) : <>
+                        <th style={{ ...STICKY_TH, width: 72 }}>综合得分</th>
+                        <th style={{ ...STICKY_TH, width: 72 }}>结果得分</th>
+                        <th style={{ ...STICKY_TH, width: 72 }}>轨迹得分</th>
+                      </>}
                       <th style={{ ...STICKY_TH, width: 128, textAlign: 'center', right: 0, zIndex: 2, boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)' }}>操作</th>
                     </tr>
                   </thead>
@@ -755,6 +719,29 @@ export function ExperimentDetail({
                     {pagedRows.map((c) => (
                       <tr key={c.id} id={caseRowId(c.id)} style={{ scrollMarginBlock: 80,
                         background: focusVisible && highlightedCaseId === c.id ? 'var(--background-secondary)' : undefined }}>
+                        {isHarbor ? <>
+                          <td style={{ ...TD, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono, monospace)' }}>
+                            {c.benchmark?.externalCaseId || '—'}
+                          </td>
+                          {isReliabilityExperiment && (
+                            <td style={TD} title={c.benchmark?.reliability ? `${c.benchmark.reliability.condition}${c.benchmark.reliability.class ? ` · ${c.benchmark.reliability.class}` : ''}` : undefined}>
+                              {c.benchmark?.reliability ? <>
+                                {reliabilityConditionLabel(c.benchmark.reliability.condition, c.benchmark.reliability.repeat)}
+                                {c.benchmark.reliability.class && (
+                                  <span style={{ display: 'block', fontSize: 11, color: 'var(--foreground-muted)' }}>
+                                    {CLASS_COPY[c.benchmark.reliability.class]?.label ?? c.benchmark.reliability.class}
+                                  </span>
+                                )}
+                              </> : '—'}
+                            </td>
+                          )}
+                          <td style={{ ...TD, maxWidth: 320 }} title={c.input}>{truncate(c.input, 100)}</td>
+                          <td style={TD}>
+                            {c.benchmark
+                              ? <BenchmarkExecutionProgress benchmark={c.benchmark} caseTitle={c.benchmark.externalCaseId || c.input} refreshFailed={refreshFailed} />
+                              : <span className="text-foreground-muted">进度暂不可用</span>}
+                          </td>
+                        </> : <>
                         {detail.scope === 'benchmark'
                           ? benchmarkCaseColumns.map((column) => {
                               const value = benchmarkPresentationText(benchmarkPresentationValue({
@@ -838,19 +825,24 @@ export function ExperimentDetail({
                             )}
                           </td>
                         )}
-                        <td style={{ ...TD, fontWeight: 700 }}>
-                          {fmtScore(c.scores.overall)}
-                          {c.scores.adjusted > 0 && (
-                            <span
-                              title={`${c.scores.adjusted} 项评估被人工修正，该分数按人工分算`}
-                              style={{ marginLeft: 4, fontSize: 10, fontWeight: 600, color: 'var(--warning)' }}
-                            >
-                              人工
-                            </span>
-                          )}
-                        </td>
-                        <td style={TD}>{fmtScore(c.scores.res)}</td>
-                        <td style={TD}>{fmtScore(c.scores.traj)}</td>
+                        </>}
+                        {isReliabilityExperiment ? (
+                          <td style={{ ...TD, textAlign: 'center' }}><ReliabilityCaseResult benchmark={c.benchmark} /></td>
+                        ) : <>
+                          <td style={{ ...TD, fontWeight: 700 }}>
+                            {fmtScore(c.scores.overall)}
+                            {c.scores.adjusted > 0 && (
+                              <span
+                                title={`${c.scores.adjusted} 项评估被人工修正，该分数按人工分算`}
+                                style={{ marginLeft: 4, fontSize: 10, fontWeight: 600, color: 'var(--warning)' }}
+                              >
+                                人工
+                              </span>
+                            )}
+                          </td>
+                          <td style={TD}>{fmtScore(c.scores.res)}</td>
+                          <td style={TD}>{fmtScore(c.scores.traj)}</td>
+                        </>}
                         <td style={{
                           ...TD, width: 128, whiteSpace: 'nowrap', position: 'sticky', right: 0,
                           background: 'var(--card-bg)', boxShadow: '-6px 0 8px -6px rgba(0,0,0,.18)',
@@ -897,7 +889,7 @@ export function ExperimentDetail({
                     {pagedRows.length === 0 && (
                       <tr>
                         <td
-                          colSpan={detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
+                          colSpan={isReliabilityExperiment ? 6 : isHarbor ? 7 : detail.scope === 'benchmark' ? benchmarkCaseColumns.length + 7 : detail.scope && detail.scope !== 'skill-workbench' ? 7 : 8}
                           style={{ ...TD, textAlign: 'center', color: 'var(--foreground-muted)' }}
                         >
                           无有效 Case，暂无评测结果
@@ -955,7 +947,7 @@ export function ExperimentDetail({
             </div>
 
             {/* 实验级评论（针对单个 case / 单个评估器的意见留在各自详情页） */}
-            {user && (
+            {user && showExperimentComments && (
               <div style={{ ...CARD, padding: '14px 16px', marginTop: 14 }}>
                 <EvalComments
                   experimentId={id}

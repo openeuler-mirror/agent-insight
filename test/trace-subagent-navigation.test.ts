@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { publicTraceId } from '@/lib/trace-reference';
 import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -159,6 +160,7 @@ function detailNavigation(query: string, current = 'dify:workflow', framework = 
     const code = ts.transpileModule(`const navigate = ${fn.getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     let url = '';
     const scope = {
+        publicTraceId,
         taskId: current, execution: { framework }, session: { taskId: current, difyProjection: { linkedTraces } },
         searchParams: new URLSearchParams(query), URLSearchParams, window: { location: { pathname: '/trace' } },
         router: { push: (value: string) => { url = value; } },

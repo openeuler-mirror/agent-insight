@@ -18,11 +18,9 @@ import { prisma } from '@/lib/storage/prisma'
 import { evaluateEvalExperimentCase } from '@/lib/engine/experiment/run-experiment'
 import { deriveSettledExperimentStatus } from '@/lib/engine/experiment/detail-agg'
 
-import { defaultEvaluatorRuntimeConfigProvider } from './evaluator-runtime-config'
+import { executorCallbackBaseUrl } from './executor-callback'
 import { startBenchmarkExperiment } from './scheduler'
-import { nextImagePreparationRevision, sendImagePreparationWindow } from './image-preparation'
-import { getBenchmarkAdapter } from './adapter-registry'
-import { findBenchmarkExecution as findExecution } from './trace-reference'
+import { findBenchmarkExecution as findExecution, reconcileJiuwenRunTraces } from './trace-reference'
 
 const TERMINAL_RUN_STATUSES = [
   'evaluated',
@@ -55,6 +53,33 @@ async function waitForExecution(user: string, traceId: string) {
     })
   } while (Date.now() < deadline)
   return null
+}
+
+async function waitForSupplementalTrace(
+  user: string,
+  run: { id: string; runFactsJson: string | null; finishedAt: Date | null },
+) {
+  const deadline = (run.finishedAt?.getTime() ?? Date.now()) + 120_000
+  let snapshot: { id: string; runFactsJson: string | null } | null = run
+  while (snapshot) {
+    await reconcileJiuwenRunTraces(user, [snapshot])
+    const facts = parsedObject(snapshot.runFactsJson)
+    const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+    const execution = traceId ? await findExecution(user, traceId) : null
+    const uploadPending = facts.harborTraceStatus === 'queued' || facts.harborTraceStatus === 'accepted'
+    const awaitingTrace = uploadPending || (!facts.harborTraceStatus && Boolean(traceId || facts.jiuwenSessionId))
+    if (execution || !awaitingTrace || Date.now() >= deadline) return { traceId, execution }
+
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1_000)
+      timer.unref?.()
+    })
+    snapshot = await prisma.benchmarkCaseRun.findFirst({
+      where: { id: run.id, experimentCase: { deletedAt: null }, experiment: { deletedAt: null, status: { not: 'cancelled' } } },
+      select: { id: true, runFactsJson: true },
+    })
+  }
+  return { traceId: '', execution: null }
 }
 
 export async function settleBenchmarkExperimentStatus(experimentId: string): Promise<void> {
@@ -101,10 +126,6 @@ export async function settleBenchmarkExperimentStatus(experimentId: string): Pro
       data: { schedulerStatus: status },
     }),
   ])
-  const evaluatorKey = getBenchmarkAdapter(binding.adapterKey).manifest.evaluation.evaluatorKey
-  void sendImagePreparationWindow({ benchmarkKey: binding.adapterKey, evaluatorKey, experimentId,
-    revision: nextImagePreparationRevision(), cases: [] })
-    .catch((error) => console.warn('[benchmark/image-pool] window cleanup failed', error instanceof Error ? error.message : String(error)))
 }
 
 export async function continueExperiment(experimentId: string): Promise<void> {
@@ -116,12 +137,12 @@ export async function continueExperiment(experimentId: string): Promise<void> {
   const callbackOrigin = experiment?.benchmarkBinding?.callbackOrigin
   if (!experiment || !callbackOrigin || experiment.status !== 'running') return
   if (parsedObject(experiment.benchmarkBinding?.runConfigJson || null).submissionSource === 'imported') return
-  const runtime = defaultEvaluatorRuntimeConfigProvider.snapshot()
+
   const next = await startBenchmarkExperiment({
     experimentId,
     user: experiment.user,
     publicCallbackOrigin: callbackOrigin,
-    executorCallbackOrigin: runtime.executorCallbackBaseUrl || callbackOrigin,
+    executorCallbackOrigin: executorCallbackBaseUrl() || callbackOrigin,
     resumeOnly: true,
   })
   next?.completion?.catch((error) => {
@@ -152,14 +173,29 @@ export async function finalizeBenchmarkCase(input: {
   if (!run) return true
   if (await prisma.benchmarkCaseRun.count({ where: { retryOfRunId: run.id } })) return true
 
-  const facts = parsedObject(run.runFactsJson)
-  const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
-  let execution: { id: string; taskId: string | null; finalResult: string | null } | null = null
-  if (traceId) {
-    execution = run.status === 'execution_failed'
-      ? await findExecution(run.experiment.user, traceId)
-      : await waitForExecution(run.experiment.user, traceId)
+  let evaluatorIds: string[] = []
+  try {
+    const parsed = JSON.parse(run.experiment.evaluatorIdsJson || '[]')
+    if (Array.isArray(parsed)) evaluatorIds = parsed.map(String).filter((id) => !id.startsWith('benchmark:'))
+  } catch {
+    evaluatorIds = []
   }
+
+  let traceId: string
+  let execution: Awaited<ReturnType<typeof findExecution>>
+  if (input.runSupplementalEvaluators && evaluatorIds.length) {
+    ({ traceId, execution } = await waitForSupplementalTrace(run.experiment.user, run))
+  } else {
+    await reconcileJiuwenRunTraces(run.experiment.user, [run])
+    const facts = parsedObject(run.runFactsJson)
+    traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+    execution = traceId
+      ? run.status === 'execution_failed'
+        ? await findExecution(run.experiment.user, traceId)
+        : await waitForExecution(run.experiment.user, traceId)
+      : null
+  }
+  if (await prisma.benchmarkCaseRun.count({ where: { retryOfRunId: run.id } })) return true
 
   if (execution) {
     if (!(await shouldContinue())) return false
@@ -181,14 +217,6 @@ export async function finalizeBenchmarkCase(input: {
       where: { id: run.experimentCaseId, benchmarkRuns: { none: { retryOfRunId: run.id } } },
       data: { taskId: traceId },
     })
-  }
-
-  let evaluatorIds: string[] = []
-  try {
-    const parsed = JSON.parse(run.experiment.evaluatorIdsJson || '[]')
-    if (Array.isArray(parsed)) evaluatorIds = parsed.map(String).filter((id) => !id.startsWith('benchmark:'))
-  } catch {
-    evaluatorIds = []
   }
 
   if (input.runSupplementalEvaluators && evaluatorIds.length) {
@@ -223,6 +251,8 @@ export async function finalizeBenchmarkCase(input: {
         where: {
           experimentId: run.experimentId,
           caseId: run.experimentCaseId,
+          case: { deletedAt: null, benchmarkRuns: { none: { retryOfRunId: run.id } } },
+          experiment: { deletedAt: null, status: { not: 'cancelled' } },
           evaluatorId: { in: evaluatorIds },
           status: { in: ['pending', 'running'] },
         },
@@ -243,6 +273,31 @@ export async function finalizeBenchmarkCase(input: {
     await continueExperiment(run.experimentId)
   }
   return true
+}
+
+/**
+ * 链路在 Case 收尾之后才被接收时，补上 Case 与该次执行的关联。
+ *
+ * 收尾时链路仍在上传，Case 便没有关联任何执行，诊断等依赖 Case 链路的功能会认为缺少 Trace。
+ * 只填补尚未关联的 Case，不覆盖收尾已写入的结果；执行记录尚未入库时先记下链路 ID，读取时再解析。
+ */
+export async function linkLateBenchmarkTrace(caseRunId: string): Promise<void> {
+  const run = await prisma.benchmarkCaseRun.findUnique({
+    where: { id: caseRunId },
+    select: { id: true, status: true, experimentCaseId: true, runFactsJson: true, experiment: { select: { user: true } } },
+  })
+  if (!run || !TERMINAL_RUN_STATUSES.includes(run.status)) return
+  const facts = parsedObject(run.runFactsJson)
+  const traceId = typeof facts.traceId === 'string' ? facts.traceId.trim() : ''
+  if (!traceId || facts.harborTraceStatus !== 'accepted') return
+  const execution = await findExecution(run.experiment.user, traceId)
+  await prisma.experimentCase.updateMany({
+    where: { id: run.experimentCaseId, executionId: null, taskId: null, benchmarkRuns: { none: { retryOfRunId: run.id } } },
+    data: execution
+      ? { executionId: execution.id, taskId: execution.taskId || traceId,
+        ...(execution.finalResult ? { actualOutput: execution.finalResult } : {}), traceGenerationError: null }
+      : { taskId: traceId },
+  })
 }
 
 export async function failBenchmarkCaseResults(caseRunId: string, message: string): Promise<void> {

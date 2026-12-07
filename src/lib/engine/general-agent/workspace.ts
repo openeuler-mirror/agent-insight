@@ -82,7 +82,7 @@ export function ensureSessionWorkspace(user: string, sessionTag: string): string
  * 兼容性：已经存在的 workspace 目录每次 ensure 也跑一遍（mkdirSync recursive 幂等），让历史会话
  * 直接生效不用手动迁移。
  */
-function ensureWorkspaceRootMarker(dir: string): void {
+export function ensureWorkspaceRootMarker(dir: string): void {
   const marker = path.join(dir, '.git');
   if (fs.existsSync(marker)) return;
   try {

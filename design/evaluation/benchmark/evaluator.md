@@ -1,7 +1,9 @@
 # Benchmark 步骤 09～12：评测服务后端设计
 
+> 历史设计。本文记录 Harbor 迁移前的独立 Evaluator 架构。部署与配置请参阅[现行 Harbor 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。
+
 > 范围：评测服务接单、准备并运行 Case 容器、上传证据、回传原生结果，以及 Agent Insight 调用 Adapter 第五个方法归一化结果。
-> 不包含前端、服务注册中心、多机调度、Benchmark/数据集/评估器业务版本。独立机器部署见[服务安装指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)。当前脚本与配置热加载已经实现。
+> 不包含前端、服务注册中心、多机调度、Benchmark/数据集/评估器业务版本。
 > 前序：[提交校验与评测下发](evaluation-dispatch.md)。
 
 状态：步骤 09～12 的 Controller、协议、SWE-bench 官方 Harness 包装、平台回调和结果归一化已实现；后续步骤 13 查询也已实现，01～13 已在真实数据库和真实 Verified Case 上完成 API 级串联。一期另提供 Linux/macOS `evaluator.sh start`、容器内外 Doctor、显式 Gold Smoke 和 Agent Insight 专用通信配置热加载。2026-09-04 已在 ARM64 Docker Desktop 上完成双层容器验收：Docker 化 Controller 通过真实 HTTP 接单、下载真实 Artifact、启动官方 `pallets__flask-5014` Case 容器，并将进度、三类证据和原生结果回传 Agent Insight；平台完成归一化和结果查询。该结果只作为 ARM64 单 Case 冒烟，不替代 x86_64 Linux 正式计分验收。
@@ -255,35 +257,9 @@ UNIQUE(evaluationId, name)
 
 这些字段记录一次运行及其内容，不增加 Benchmark、数据集或评估器版本表/版本字段。
 
-## 6. 配置与跨机器网络
+## 6. 评分部署
 
-Agent Insight 侧优先从 `~/.agent-insight/data/config/benchmark-evaluator.env` 热加载以下配置，进程环境变量作为文件不存在时的兼容兜底：
-
-```dotenv
-AGENT_INSIGHT_BENCHMARK_EVALUATOR_BASE_URL=http://127.0.0.1:3001
-# 可选；仅在平台与执行器同机、Evaluator 远端的开发拓扑中设置
-AGENT_INSIGHT_BENCHMARK_EXECUTOR_CALLBACK_BASE_URL=http://127.0.0.1:3000
-```
-
-`scripts/configure-evaluator-target.js` 以临时文件、`fsync`、`rename` 原子替换配置。每次 Benchmark 操作读取一份不可变快照；非法或半写入更新保留上一份有效快照。Agent Insight 与 Evaluator 不发送或校验 Authorization，双向访问必须由白名单、安全组或防火墙限制。Agent Insight 公开回调地址从实验启动请求的 `Host` / `X-Forwarded-*` 自动推导并冻结到实验绑定；Evaluator 的实际访问地址由评测机 `--platform-base-url` 覆盖。可选执行器回调地址只冻结到新建执行 Outbox，未配置时使用自动推导的地址。已冻结旧目标的任务不会因配置更新而改写目标地址。
-
-评测服务侧：
-
-```dotenv
-EVALUATOR_LISTEN_HOST=0.0.0.0
-EVALUATOR_PORT=8080
-EVALUATOR_DATA_DIR=/data
-EVALUATOR_MAX_CONCURRENCY=1
-# 可选；Evaluator 容器实际访问 Agent Insight 的地址
-EVALUATOR_AGENT_INSIGHT_BASE_URL=https://agent-insight.example.com
-# 具体 Benchmark 环境变量由接入包声明并通过 --evaluator-env 传入
-```
-
-Linux 或 macOS 评测机在固定 Git revision 中执行 `scripts/evaluator.sh start`。脚本接受可选 `--platform-base-url`，并可重复使用 `--evaluator-env NAME=VALUE` 注入实例配置；Evaluator 下载 Artifact、上传证据及进度/完成回调优先使用实际可达地址。脚本构建通用 Controller、以 `--restart unless-stopped` 运行固定名称容器、挂载当前 Docker context 的 Unix Socket和独立数据卷，并自动执行 `scripts/evaluator-doctor.sh`。默认 Doctor 不准备 Runtime 或 Case 镜像；真实任务首次进入 `preparing_runtime` 时自动准备，后续复用缓存。显式 `--smoke <evaluator-key>` 同样会按需准备该 Runtime。Controller 的 `status` 只表示 HTTP、journal、Docker Socket 和 Catalog 状态，每个 `evaluators[]` 独立报告运行时事实。
-
-本机 Docker 内访问宿主用 `host.docker.internal`；独立评测机使用 Agent Insight 的实际 HTTPS 地址。生产环境应由反向代理终止 TLS，并通过防火墙只允许两台服务互访。
-
-Agent Insight 还每 30 秒扫描一次评测阶段：queued/dispatch 不确定、收集/上传/清理、normalizing 连续 5 分钟无进度即失败；运行 Harness 超过冻结 `timeoutSeconds + 90 秒` 即失败。回收使用 CAS 同时收敛 Evaluation、Outbox、Case 和统一投影，再落持久化 continuation，避免实验永久运行。
+执行客户端可以在另一台主机运行。客户端上传作答归档后，平台调用本机 Harbor CLI 完成初评与重评。[现行 Harbor 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-services.md)
 
 ## 7. 实现落点
 
@@ -301,7 +277,6 @@ scripts/benchmark/generate-catalog.cjs
 scripts/benchmark/build-evaluator-runtime.cjs
 scripts/evaluator.sh
 scripts/evaluator-doctor.sh
-scripts/configure-evaluator-target.js
 benchmarks/swe-bench/benchmark.yaml
 benchmarks/swe-bench/evaluator/evaluator.yaml
 benchmarks/swe-bench/evaluator/entrypoint.cjs
@@ -348,7 +323,7 @@ test/benchmark-evaluator-api.test.ts
 
 ## 10. ZSoft 实例开发与对照验证
 
-本节供维护 ZSoft Evaluator、资产格式和验收工具时使用。常规安装与发布分别见 [ZSoft 部署指南](../../../docs/zh/how-to/evaluation/benchmarks/deploy-zsoft.md)和[资产发布指南](../../../docs/zh/how-to/evaluation/benchmarks/release-zsoft-assets.md)。
+本节记录旧 ZSoft Evaluator 的资产格式和验收工具。现行 Task 的评分约定见[Harbor 评测协议](../../../docs/zh/reference/evaluation/benchmark-protocol.md)。
 
 ### 题目身份与冻结资产
 

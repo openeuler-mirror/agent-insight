@@ -36,7 +36,7 @@ const {
   readCurrentRuntime,
   resolveBootstrapPython,
   verifyManagedPython,
-} = require('./lib/fi-python-runtime.js')
+} = require('./lib/fi-python-runtime.cjs')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
 
@@ -95,12 +95,24 @@ function ensureGoalPlusWatcher({ dataRoot, packageRoot = PACKAGE_ROOT }) {
 
 let spawnedProc = null
 
-function cleanup() {
-  if (spawnedProc) {
+function terminateSpawned() {
+  if (!spawnedProc) return
+  const pid = spawnedProc.pid
+  if (pid) {
+    // The server is detached, so signal the whole process group; otherwise
+    // Next's children keep the port/data directory alive after this CLI exits.
     try {
-      spawnedProc.kill()
+      process.kill(-pid, 'SIGTERM')
+      return
     } catch {}
   }
+  try {
+    spawnedProc.kill()
+  } catch {}
+}
+
+function cleanup() {
+  terminateSpawned()
 }
 
 process.on('SIGINT', () => {
@@ -298,6 +310,7 @@ async function run(options) {
   }
 
   console.error('❌ Failed to start server. Check server.log for details.')
+  terminateSpawned()
   process.exit(1)
 }
 

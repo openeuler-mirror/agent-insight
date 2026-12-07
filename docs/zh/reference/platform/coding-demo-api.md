@@ -21,7 +21,7 @@ changefreq: monthly
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/confirm` | 确认当前步骤并推进 |
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/skip` | 跳过当前步骤；只有 `optimize` 可跳过 |
 | `POST` | `/api/demo/coding/sessions/:id/steps/:step/retry` | 失败重试，语义同 run |
-| `POST` | `/api/demo/coding/sessions/:id/diagnose` | 点击后自动启动 AgentDebug 智能诊断；已有报告直接复用并冻结为 DiagnosisRun，否则返回 `mode: "generating"` |
+| `POST` | `/api/demo/coding/sessions/:id/diagnose` | 点击后自动启动故障诊断；已有报告直接复用完整诊断报告并绑定运行 UUID，否则返回 `mode: "generating"` |
 | `GET` | `/api/demo/coding/sessions/:id/diagnose` | 诊断进度轮询；报告就绪即冻结并推进步骤，任务中断则把步骤标为失败 |
 | `GET` | `/api/demo/coding/sessions/:id/skills` | 返回初始版本与当前激活版本的 Skill 内容，供优化与总结步骤展示左右分栏差异 |
 | `GET` | `/api/demo/coding/downloads/skill` | 下载 Skill：`kind=initial` 返回内置原始版本；`kind=optimized&sessionId=…` 返回该会话当前激活版本；响应为 `SKILL.md` |

@@ -43,7 +43,7 @@ The first start explicitly initializes SQLite migrations 001–021 and ClickHous
 
 This Compose setup uses SQLite as its transactional backend. PostgreSQL/openGauss, full legacy migration, production capacity, and high availability need separate validation. The manual setup procedure follows.
 
-**Product compatibility status (2026-11-14):** Login, navigation and visible markup retain the pre-refactor layout. Server compatibility now adapts existing Trace contracts to core storage. Diagnosis chat/self-Traces and Trace reports use the protocol below; Dataset versions/Trace backflow/generation use the steps below; experiment/evaluation results and DiagnosisRun consumers are integrated incrementally, with remaining Workbench/Benchmark branches documented in implementation status; this is isolated validation, not a production cutover.
+**Product compatibility status (2026-11-14):** Login, navigation and visible markup retain the pre-refactor layout. Server compatibility now adapts existing Trace contracts to core storage. Diagnosis runs, execution Traces and reports use the protocol below; Dataset versions/Trace backflow/generation use the steps below; experiment/evaluation results and DiagnosisRun consumers are integrated incrementally, with remaining Workbench/Benchmark branches documented in implementation status; this is isolated validation, not a production cutover.
 
 The mode flag is server-only. Existing credentials must be verified and explicitly mapped to current IAM principals/workspaces. Missing mappings, revoked access and core failures fail closed without legacy Trace fallback. The runtime has no legacy single-database fallback; full business regression is still required. See the [reference](../../reference/platform/storage-core.md) and implementation status for coverage.
 
@@ -158,14 +158,15 @@ Initialize legacy Prisma fixtures only in a new isolated SQLite file with `prism
 
 ## Verify diagnosis in isolation
 
-Back up and explicitly upgrade the isolated core target to009. Keep the existing login and private identity mapping; use read/write for follow-up chat, execute for reports and delete for existing deletion operations, subject to Trace ownership and group roles. Do not use a write-only collector key for the UI.
+Use a backed-up isolated Core target upgraded to the current schema, retaining its artifact directory. Do not use the daily business database or a write-only collector key for UI access.
 
-Open an authorized Trace in the original fault page, start a follow-up and reload its history. Check the `fault-diagnosis-agent` self-Trace using the original provider session ID and inspect actual tool results. Restart the isolated core service and verify the persisted messages. Explicit null creates a new upstream session; cross-actor continuation currently returns409, while an authorized group admin can read history and start their own conversation.
+1. Sign in as the test account, open an authorized Trace and choose Fault Diagnosis. Start analysis from the diagnosis stages header and confirm.
+2. Observe the portrait, anomaly analysis and root-cause stages. Inspect stage activity and the diagnosis execution Trace for actual model messages and tool results.
+3. After validation, check candidate dispositions, root-cause evidence and repair suggestions. Refresh and restart the isolated services, then reopen the completed report through its saved run URL.
+4. Start another diagnosis, stop it and wait for confirmation. Verify that switching accounts or revoking source Trace access prevents unauthorized body reads.
+5. Start a diagnosis from completed Case evaluations and check that the run retains the selected input and its history link opens that same run.
 
-Run/reload AgentDebug and SkillsAnalysis through their original endpoints; force/delete must fence old jobs and live revocation/deletion must stop access. State whether validation used a fixture Agent or a real model. Fixture runs verify storage/HTTP/SSE and UI recovery, not real-model diagnosis quality. Legacy conversations/reports are retained without automatic import.
-
-Use the original login flow. Diagnosis uses the same existing Key and retains existing logout/account-switching behavior.
-
+State whether the run used a real model or a fixture model. Fixtures verify storage, orchestration, report validation and page reads, not real-model diagnosis quality. See the [diagnosis guide, Chinese](../../../zh/how-to/diagnosis/agent-debug/diagnosis.md); record actual logs and artifacts as acceptance evidence.
 
 ## Verify Dataset contracts (008/009)
 
@@ -254,7 +255,9 @@ Use each database script with --stop to stop only its service while retaining vo
 
 ## Trace list connection and query reuse
 
-PostgreSQL Storage Core uses a process-wide connection pool by default. Requests borrow a connection and return it after each transaction. Browser logout does not close shared connections or revoke API keys used by other clients. Reads retain `REPEATABLE READ READ ONLY`; broken connections are discarded and replaced on demand. SQLite, openGauss, and ClickHouse HTTP transport retain their existing connection behavior.
+PostgreSQL Storage Core uses a process-wide connection pool by default. Requests borrow a connection and return it after each transaction. Browser logout does not close shared connections or revoke API keys used by other clients. Reads retain `REPEATABLE READ READ ONLY`; broken connections are discarded and replaced on demand. openGauss and ClickHouse HTTP transport retain their existing connection behavior.
+
+Trace list `records` and `stats` reads can reuse SQLite connections within a single list read, including when Core uses `control.endpoint` with an upgraded SQLite service. Each transaction starts a fresh snapshot and validates the database's migration history against the manifest loaded at startup. Core checks the database file identity again after assembling the list response and fails the read if it detects a replacement. An older SQLite service uses one connection per transaction. Stop the services and close SQLite connections before restoring a backup.
 
 Ordinary Trace lists enrich only the current database page in batches. Ordinary statistics and framework/source/Agent options use database aggregation. Outcome overrides, historical sources, advanced filters, and fields without equivalent SQL semantics explicitly fall back to compatibility reads, which may still scan records. Root Span attributes are read when execution metadata is needed; child Spans are not loaded in full. Detail pages continue to return at most 50 structural Spans per batch.
 

@@ -101,8 +101,9 @@ const EVALUATION_ITEM: SidebarNavItem = {
 
 const DIAGNOSIS_ITEM: SidebarNavItem = {
     key: 'diagnosis',
-    href: '/fault',
-    labelKey: 'nav.fault',
+    href: '/agent-debug',
+    matchPrefixes: ['/agent-debug'],
+    labelKey: 'nav.agentDebug',
     icon: 'diagnosis',
 };
 

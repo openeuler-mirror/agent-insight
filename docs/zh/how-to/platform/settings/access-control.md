@@ -124,7 +124,7 @@ IDAAS_REGION_ACCESS_TLS_VERIFY=false
 客户端安装页面由两个主要区域组成：
 
 1. **安装命令区**
-   选择框架并复制 Linux curl 或 Windows PowerShell 接入命令；Dify 使用相同 curl 入口；另提供 LangChain / LangGraph 环境变量与 LlamaIndex 应用注册说明。
+   普通 Agent 框架可多选，共用一条安装命令。选择 **LangChain / LangGraph 接入** 会展开 Langfuse 环境变量，选择 **LlamaIndex Trace Collector** 会展开安装命令和应用注册代码。任一 Python 选项都会清空原有 Agent 选择，再点一次即可收起。
 2. **凭证与接入信息区**
    展示当前 API Key、账号信息、平台地址与所选框架的上报路径。
 

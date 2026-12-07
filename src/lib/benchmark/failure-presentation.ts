@@ -22,6 +22,10 @@ export interface BenchmarkFailurePresentation {
 }
 
 const FAILURE_META: Record<string, { label: string; message: string }> = {
+  BENCHMARK_EVALUATOR_RETIRED: {
+    label: '原评分服务已下线',
+    message: '请使用当前题集创建实验。历史得分、日志和链路仍可查看。',
+  },
   MODEL_PREFLIGHT_TIMEOUT: {
     label: '模型预检查超时',
     message: '启动 Agent 前的模型检查未在规定时间内完成。请检查执行机到模型服务的连接，或稍后重试。',
@@ -33,6 +37,10 @@ const FAILURE_META: Record<string, { label: string; message: string }> = {
   MODEL_AUTHENTICATION_FAILED: {
     label: '模型认证失败',
     message: '模型服务拒绝了认证，请检查执行机上所选 Agent 的模型凭据或登录状态。',
+  },
+  ENTERPRISE_PREPARATION_FAILED: {
+    label: '企业版执行环境准备失败',
+    message: '请查看 Case 执行进度中的准备结果。',
   },
   MODEL_NOT_FOUND: {
     label: '所选模型不存在或不可用',

@@ -45,7 +45,7 @@ const AVAILABLE_USER = `availability-${process.pid}`;
 test.before(async () => { await ensureTestApiUsers(TEST_USER, AVAILABLE_USER, AVAILABLE_USER + '-other'); });
 
 function runAs<T>(user: string, action: () => Promise<T>) {
-  return withCoreControlRequest(testRequest('http://localhost/internal/trace-test', user), action);
+  return withCoreControlRequest(testRequest('http://localhost/internal/trace-test', user), action) as Promise<T>;
 }
 
 test('generic trace generation collects every unbound case with a user input', async (t) => {
@@ -534,7 +534,7 @@ test('Skill 执行成功后独立等待入库，超时保留 Trace ID 且不再�
 
 
 test('Trace availability explains account binding, offline state, empty catalogs and unsupported runtimes', async () => runAs(AVAILABLE_USER, async () => {
-  const { listClientTraceGenerationAvailability } = require('@/lib/engine/experiment/execution-targets');
+  const { listClientTraceGenerationAvailability } = require('@/lib/engine/experiment/execution-targets') as typeof import('@/lib/engine/experiment/execution-targets');
   const user = AVAILABLE_USER;
   const clientId = `availability-client-${Date.now()}`;
   assert.equal((await listClientTraceGenerationAvailability(user)).diagnostics[0].code, 'NO_BOUND_CLIENT');

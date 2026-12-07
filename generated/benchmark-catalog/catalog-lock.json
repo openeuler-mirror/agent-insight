@@ -3,13 +3,11 @@
   "packages": [
     {
       "key": "swe-bench",
-      "digest": "sha256:0b2c4b534b321769c54c86be229041fb70aa8942a0c25b326388dce371e6bb3e",
-      "evaluatorDigest": "sha256:01c90b5cac9f9cdb584fdc123f427eb593abed19717df8d27f7dd71875d97289"
+      "digest": "sha256:e135541fe81e9b68ba3f99181b6cd4938a2ecde855399bcfed1a96907cf80340"
     },
     {
       "key": "zsoft-l1",
-      "digest": "sha256:45cc2e09fa399dd46f1d10129877b9b1d581462dc02296d73627ed2a05e751b4",
-      "evaluatorDigest": "sha256:3afe7aef461a8624784401da301d292795bd7eb6dfeac34174dd3078db32f3cd"
+      "digest": "sha256:47e84ca03e50e43ec8bf3ff3168de05c79df66d811712663f8e44477e5cddb71"
     }
   ]
 }

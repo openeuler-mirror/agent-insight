@@ -224,9 +224,46 @@ def current_rows(control,token,workspace,route,rows,*,begin=None):
     return ordered
 
 
-def primary_kind(control,token,workspace,route):
-    begin=current_boundary(control,token,workspace,route)
-    return _source_state(route,begin['annotation'],begin['owner']['owner_principal_id']).get('primary_kind')
+def session_layout(control, token, workspace, route):
+    from .observations import ObservationIngest
+
+    begin = current_boundary(control, token, workspace, route)
+    state = _source_state(route, begin['annotation'], begin['owner']['owner_principal_id'])
+    kind = state.get('primary_kind')
+    if kind != 'interaction' or state.get('framework') != 'jiuwenswarm':
+        return kind, {}
+
+    snapshot = ObservationIngest(control, None)._load(state['snapshot_ref'])
+    items = snapshot['session']['interactions']
+    if not any(isinstance(item, dict) and item.get('jiuwen_team_members')
+               for item in items):
+        return kind, {}
+
+    # Snapshot positions can change between captures. Bind membership to the indexed span revision.
+    revisions = {head['entity_id']: str(head['revision']) for head in begin['heads']
+                 if head['entity_kind'] == 'span'}
+    layout = {}
+    for entity in state['entities'].values():
+        index = entity.get('primary_index')
+        if not entity['active'] or index is None:
+            continue
+        item = items[index]
+        if not isinstance(item, dict):
+            continue
+        fields = {key: item[key] for key in ('subagent_session_id', 'subagent_name')
+                  if isinstance(item.get(key), str) and item[key]}
+        roster = item.get('jiuwen_team_members')
+        if isinstance(roster, list):
+            fields['jiuwen_team_members'] = [
+                {key: member[key] for key in ('sessionId', 'name', 'parentSessionId')
+                 if isinstance(member.get(key), str)}
+                for member in roster if isinstance(member, dict)
+                and isinstance(member.get('sessionId'), str) and isinstance(member.get('name'), str)
+            ]
+        if fields:
+            sid = entity['span_id']
+            layout[sid, revisions[sid]] = fields
+    return kind, layout
 
 
 def rebuild_summary(ingest,con,workspace,trace,route):

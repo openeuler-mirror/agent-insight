@@ -33,6 +33,11 @@ test('左侧导航遵循新的一级模块与现有页面映射', async () => {
     const quickstartItem = navigation.find(item => item.key === 'quickstart');
     assert.equal(quickstartItem?.href, '/quickstart');
     assert.equal(isSidebarItemActive(quickstartItem!, '/quickstart'), true);
+    const diagnosis = navigation.find(item => item.key === 'diagnosis')!;
+    assert.equal(diagnosis.href, '/agent-debug');
+    assert.equal(isSidebarItemActive(diagnosis, '/agent-debug'), true);
+    assert.equal(isSidebarItemActive(diagnosis, '/unrelated'), false);
+    assert.equal(isSidebarItemActive(diagnosis, '/fault/legacy'), false);
 
     assert.deepEqual(
         navigation.find(item => item.key === 'observe')?.children?.map(item => item.key),
@@ -124,7 +129,7 @@ test('快速开始页面呈现五阶段推荐路径并链接到现有模块', ()
     assert.match(source, /['"]\/accessconfig\/install['"]/);
     assert.match(source, /['"]\/agents['"]/);
     assert.match(source, /['"]\/experiments['"]/);
-    assert.match(source, /['"]\/fault['"]/);
+    assert.match(source, /['"]\/agent-debug['"]/);
     assert.match(source, /['"]\/skills['"]/);
 });
 

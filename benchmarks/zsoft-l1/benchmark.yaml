@@ -24,7 +24,6 @@ implementation:
   datasetLoaderExport: zsoftDatasetLoader
   datasetPreparer: ./dataset/prepare.ts
   datasetPreparerExport: zsoftDatasetPreparer
-  evaluator: ./evaluator/evaluator.yaml
 schemas:
   case: ./schemas/case.schema.json
   rawResult: ./schemas/result.schema.json

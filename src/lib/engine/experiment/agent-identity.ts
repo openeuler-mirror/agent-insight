@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
+export const JIUWEN_AGENT_NAME = 'jiuwenswarm';
+export const JIUWEN_DEFAULT_AGENT_NAME = 'main_agent';
+
 export function canonicalExperimentAgentName(platform: string, agent: string): string {
   const normalizedPlatform = platform.trim().toLowerCase();
   const normalizedAgent = agent.trim();
+  if (normalizedPlatform === JIUWEN_AGENT_NAME && normalizedAgent === JIUWEN_DEFAULT_AGENT_NAME) {
+    return JIUWEN_AGENT_NAME;
+  }
   if (normalizedPlatform === 'xiaoo' && normalizedAgent.toLowerCase() === 'defaultagent') {
     return 'xiaoo';
   }
@@ -24,4 +30,10 @@ export function canonicalExperimentAgentName(platform: string, agent: string): s
     return 'mcts-coordinator';
   }
   return normalizedAgent;
+}
+
+export function experimentTraceAgentWhere(agentName: string) {
+  return agentName === JIUWEN_AGENT_NAME
+    ? { OR: [{ agentName }, { agentName: JIUWEN_DEFAULT_AGENT_NAME, framework: JIUWEN_AGENT_NAME, isSubagent: false }] }
+    : { agentName };
 }

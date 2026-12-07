@@ -78,7 +78,7 @@ export const en = {
     optimizeDesc: 'Skill / Prompt / Orchestration optimization',
     manage: 'Manage',
     manageDesc: 'Skill library · Models · Users',
-    // === Agent-insight v2 (hifi v5) ===
+    // === Agent Insight ===
     groupAgent: 'Agent Capabilities',
     groupAgentWorkspace: 'Agent Workspace',
     groupSkills: 'Continuous Optimization',
@@ -103,7 +103,7 @@ export const en = {
     infraSources: 'Infra Sources',
     memory: 'Memory',
     security: 'Security',
-    fault: 'Diagnosis Analysis',
+    agentDebug: 'Fault Diagnosis',
     skillWorkspace: 'Skill',
     skillManagement: 'Skill Management',
     skillWorkspaceHub: 'SkillHub',

@@ -16,6 +16,7 @@
 
 'use client';
 
+import { publicTraceId } from '@/lib/trace-reference';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ParentAgentReference, TraceRelations } from '@/lib/trace/parent-agent';
@@ -229,7 +230,7 @@ function Header({ execution, onClose, locale }: { execution: TraceDrawerExecutio
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 10 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 10.5, color: 'var(--foreground-muted)', display: 'flex', gap: 8, marginBottom: 4, alignItems: 'center' }}>
-                        <span style={{ fontFamily: 'var(--font-mono)' }}>{taskId}</span>
+                        <span style={{ fontFamily: 'var(--font-mono)' }}>{publicTraceId(taskId)}</span>
                         {timestamp && <span>· {new Date(timestamp).toLocaleString()}</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
@@ -297,7 +298,7 @@ function Header({ execution, onClose, locale }: { execution: TraceDrawerExecutio
                 }}
             >
                 {framework && (
-                    <Pair label={locale === 'zh' ? '平台' : 'Platform'} value={framework} />
+                    <Pair label={locale === 'zh' ? '平台' : 'Platform'} value={framework === 'harbor' ? 'Benchmark' : framework} />
                 )}
                 {model && <Pair label={locale === 'zh' ? '模型' : 'Model'} value={model} />}
                 {typeof latency === 'number' && (

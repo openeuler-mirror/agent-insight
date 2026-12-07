@@ -58,7 +58,7 @@ import { chooseExecutionLabel } from '@/lib/engine/evaluation/label-utils';
 import { parseLabelSkillVersionBinding } from '@/lib/engine/evaluation/label-skill-binding';
 import { extractKeyActionsFromFlow, mergeKeyActionsFromMultipleSkills, type ExtractedKeyAction, type ParsedFlowResult } from '@/lib/engine/observability/flow-parser';
 import { mergeSessionInteractionsMonotonic } from '@/lib/engine/observability/session-interactions-merge';
-import { buildAgentCallTree, walkTree } from '@/lib/engine/observability/agent-trace';
+import { buildAgentCallTree, walkTree, type RawInteraction } from '@/lib/engine/observability/agent-trace';
 import { isEvaluatorAgentName } from '@/lib/evaluator-agent';
 import { isInternalSystemAgentTrace } from '@/lib/system-agent-names';
 import { SYSTEM_AGENT_NAMES } from '@/lib/system-agent-names';
@@ -1289,6 +1289,7 @@ const AUDIT_DATA_MUTATIONS = process.env.AUDIT_DATA_MUTATIONS === '1' || process
 
 interface ReadRecordFilters {
     excludedTaskIds?: string[];
+    excludedExecutionIds?: string[];
     query?: string;
     taskId?: string;
     taskIds?: string[];
@@ -2115,6 +2116,9 @@ async function readRecordsInternal(
 
     if (filters?.excludedTaskIds?.length) {
         where.AND = [...((where.AND as any[]) ?? []), { OR: [{ taskId: null }, { taskId: { notIn: filters.excludedTaskIds } }] }];
+    }
+    if (filters?.excludedExecutionIds?.length) {
+        where.AND = [...((where.AND as any[]) ?? []), { id: { notIn: filters.excludedExecutionIds } }];
     }
 
     if (part === 'stats' && !process.env.DB_HOST) {
@@ -3119,6 +3123,10 @@ export function prepareSubagentExecutions(args: DeriveSubagentArgs, defaultTimes
     // 历史上 derive 逻辑变化（如平铺 → 嵌套）会留下旧 id 的孤儿行；用 sweep 修正。
     const freshExecIds = new Set<string>();
 
+    const roster: RawInteraction['jiuwen_team_members'] = parentFramework === 'jiuwenswarm'
+        ? interactions.find(it => Array.isArray(it?.jiuwen_team_members))?.jiuwen_team_members : undefined;
+    const jiuwenMembers = roster && new Map(roster.filter(member => member?.sessionId && member.name)
+        .map(member => [member.sessionId, member]));
     const children: any[] = [];
     for (const sn of subNodes) {
         const { node, sessionId, parentNodeId } = sn;
@@ -3133,7 +3141,10 @@ export function prepareSubagentExecutions(args: DeriveSubagentArgs, defaultTimes
         const turnIndices = new Set<number>();
         type SysPromptOwner = { sessionId: string; entries: any[] };
         const sysPromptOwners: SysPromptOwner[] = [];
+        const sliceMembers: NonNullable<RawInteraction['jiuwen_team_members']> = [];
         const collect = (n: any) => {
+            const member = jiuwenMembers?.get(n.sessionId);
+            if (n !== node && member) sliceMembers.push(member);
             for (const idx of (n.interactionIndices as number[]) || []) turnIndices.add(idx);
             if (Array.isArray(n.systemPrompts) && n.systemPrompts.length > 0 && n.sessionId) {
                 sysPromptOwners.push({ sessionId: n.sessionId, entries: n.systemPrompts });
@@ -3148,6 +3159,9 @@ export function prepareSubagentExecutions(args: DeriveSubagentArgs, defaultTimes
             .filter(Boolean);
 
         const sliceSystemPrompts: any[] = [];
+        if (sliceMembers.length) {
+            sliceSystemPrompts.push({ role: 'system', agent: node.agentName, jiuwen_team_members: sliceMembers });
+        }
         for (const owner of sysPromptOwners) {
             for (const sp of owner.entries) {
                 sliceSystemPrompts.push({

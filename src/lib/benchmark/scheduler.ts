@@ -26,12 +26,9 @@ import {
 import { dispatchCommand } from '@/lib/reliability/control-dispatch'
 import { prisma } from '@/lib/storage/prisma'
 
-import { defaultEvaluatorRuntimeConfigProvider } from './evaluator-runtime-config'
-import { prepareBenchmarkEvaluation, waitForBenchmarkReevaluationsForTest } from './evaluation-preparation-service'
-import { dispatchBenchmarkEvaluation } from './evaluation-scheduler'
+import { executorCallbackBaseUrl } from './executor-callback'
 import { waitForBenchmarkEvaluationContinuationsForTest } from './evaluation-continuation-service'
 import { prepareNextBenchmarkCaseRun } from './orchestrator'
-import { retireImagePreparationWindows, refreshBenchmarkImagePreparation, waitForBenchmarkImagePreparation } from './image-preparation'
 
 type BenchmarkCommandOutcome = {
   commandId: string
@@ -77,13 +74,11 @@ export function stopBenchmarkBackgroundWorkForTest(): Promise<void> {
   dispatchTimers.clear()
   stoppingBackgroundWork = (async () => {
     await benchmarkRunWatchdogSweep
-    await waitForBenchmarkReevaluationsForTest()
     // A rejected dispatch can start the next Case before its own promise settles.
     do {
       while (dispatchWork.size) await Promise.allSettled([...dispatchWork])
       await waitForBenchmarkEvaluationContinuationsForTest()
     } while (dispatchWork.size)
-    await waitForBenchmarkImagePreparation()
   })().finally(() => { stoppingBackgroundWork = null })
   return stoppingBackgroundWork
 }
@@ -123,13 +118,8 @@ export function startBenchmarkRunWatchdog(
         return count
       })
       .then(async (count) => {
-        await refreshBenchmarkImagePreparation().catch((error) => console.warn('[benchmark/image-pool]', error))
         await resumeBenchmarkDispatchesAtStartup()
 
-        await retireImagePreparationWindows(async (experimentId) => {
-          const experiment = await prisma.experiment.findUnique({ where: { id: experimentId }, select: { status: true } })
-          return experiment?.status === 'running'
-        })
         return count
       })
       .catch((error) => {
@@ -150,12 +140,11 @@ async function dispatchThroughClientControl(input: {
   request: Record<string, unknown>
 }): Promise<BenchmarkCommandOutcome> {
   const timeoutSeconds = Math.max(1, Number(input.request.timeoutSeconds) || 600)
-  const profile = (input.request.task as { execution?: { profile?: { timeouts?: { prepareSeconds?: number; cleanupSeconds?: number } } } } | undefined)?.execution?.profile
   const frame = await createCommand({
     user: input.user,
     clientId: input.clientId,
     action: 'RUN_BENCHMARK_CASE',
-    ttlMs: (timeoutSeconds + (profile?.timeouts?.prepareSeconds || 0) + (profile?.timeouts?.cleanupSeconds || 0) + 90) * 1_000,
+    ttlMs: (timeoutSeconds + BENCHMARK_PREPARING_STALE_MS / 1000 + 120 + 90) * 1_000,
     payload: { request: input.request },
   })
   const dispatched = await dispatchCommand(input.clientId, frame)
@@ -225,13 +214,6 @@ function scheduleBenchmarkDispatch(runId: string, delayMs: number): void {
   }, delayMs)
   dispatchTimers.add(timer)
   timer.unref?.()
-}
-
-async function resumeSubmittedBenchmarkEvaluation(runId: string): Promise<void> {
-  const prepared = await prepareBenchmarkEvaluation(runId)
-  if (['queued', 'dispatch_unknown'].includes(prepared.status)) {
-    await dispatchBenchmarkEvaluation(prepared.evaluationRunId)
-  }
 }
 
 async function markDispatchFailed(
@@ -464,11 +446,10 @@ export async function startBenchmarkExperiment(input: {
   })
 
   const active = await prisma.benchmarkCaseRun.findMany({
-    where: { experimentId: experiment.id, status: { in: ['dispatching', 'dispatch_unknown', 'submitted'] } },
+    where: { experimentId: experiment.id, status: { in: ['dispatching', 'dispatch_unknown'] } },
     select: { id: true, status: true },
   })
-  const completions: Promise<void>[] = active.map((run: { id: string; status: string }) => run.status === 'submitted'
-    ? trackDispatchWork(resumeSubmittedBenchmarkEvaluation(run.id)) : dispatchBenchmarkRun(run.id))
+  const completions: Promise<void>[] = active.map((run: { id: string }) => dispatchBenchmarkRun(run.id))
   let firstRunId = active[0]?.id || null
   for (;;) {
     let prepared

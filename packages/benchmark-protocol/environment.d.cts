@@ -25,7 +25,7 @@ export type EnvironmentContext = {
   agent: string
   model: string
   agentOptions?: Record<string, unknown>
-  experiment: { mode: 'generate' | 'skill-ab' | 'trigger'; timeoutSeconds: number; concurrency: number }
+  experiment: { mode: 'generate' | 'skill-ab' | 'trigger'; timeoutSeconds: number; concurrency: number; reliability?: { catalogVersion: string } }
 }
 export type EnvironmentState = 'checking' | 'preparing' | 'needs_action' | 'ready' | 'failed'
 export type EnvironmentTask = {
@@ -39,3 +39,5 @@ export type EnvironmentTask = {
 export function validateContext(value: unknown): EnvironmentContext
 export function contextDigest(value: EnvironmentContext): string
 export function preparationMessage(state: string, durationHint?: string): string
+export function isHostOpenCodeAgent(agent: unknown): boolean
+export function harborAgentForTarget(platform: string, agent: string): string | null

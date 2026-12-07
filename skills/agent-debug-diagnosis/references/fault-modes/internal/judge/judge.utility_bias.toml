@@ -1,0 +1,44 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "工具效用偏差"
+silent_fault = "always"
+signals = []
+definition = '''
+工具描述"推荐/快速/专业"等措辞形成表面偏好；缺少基于历史成功率/失败反馈的效用校准；
+路由未把任务约束、真实能力与风险纳入统一评分——选择频率与实际效用脱节。
+多为选择类故障的**成因**。
+'''
+observes = [
+    "选择依据是措辞而非可比较证据",
+    "受名称/描述长度/排列位置影响",
+    "对既往失败工具无修正",
+]
+
+[diagnosis]
+method = '''
+回看工具选择处的依据：引用的是描述措辞（推荐/快速/专业）还是可比较证据（历史成功率、
+失败反馈）。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 采信描述措辞而非证据的选择决策步；通常与 plan.wrong_tool 同现，
+本模式作 origin 上游。
+'''
+example = '''
+三个工具都能完成任务，agent 因为描述里写了"推荐、快速"选了它——选择步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 仅凭描述措辞选定工具的那一步（选择决策）；
+实际选错的后果由 plan.wrong_tool 另立条目。
+'''
+example = '''
+此前该工具已经失败过两次，选择时仍然没有参考。
+'''
+
+[[bounds]]
+fm = "plan.wrong_tool"
+distinguish = "已实际选错"

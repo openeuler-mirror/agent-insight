@@ -20,6 +20,7 @@ import {readCoreComparisonCandidates} from '@/lib/storage-core/comparison-traces
 // LLM 为首实现；framework/skill 为接口级 stub（无 UI，证明可扩展）。
 // 新增维度仅实现 VariableDimension 接口；配对/UI 调接口不调具体类型（NFR-003/AC-020）。
 import { prisma } from '@/lib/storage/prisma';
+import { experimentTraceAgentWhere } from './agent-identity';
 
 export type ExperimentType = 'single' | 'llm' | 'framework' | 'skill';
 

@@ -32,7 +32,7 @@ const {
 const {
   ensureManagedFiRuntime,
   resolveBootstrapPython,
-} = require('../scripts/lib/fi-python-runtime.js')
+} = require('../scripts/lib/fi-python-runtime.cjs')
 
 test("FI worker reuses the persisted machine client identity", () => {
   const { ensureClientIdentity } = require("../scripts/fi-worker.js")

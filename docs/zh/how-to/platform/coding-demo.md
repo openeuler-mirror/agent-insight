@@ -37,16 +37,19 @@ agent-insight demo coding --session <sessionId> --step <baseline|round1|round2|v
 
 - 命令读取本机 `~/.agent-insight/client/config.json` 的设备凭证，不需要手工传 token；
 - 执行完成后会把结果回报到同一 session 的同一 Run；
+- Skill 制品下载和结果回报各等待最多 90 秒；回报超时后，用原命令重试即可，已完成的本地 Run 会复用结果；
 - 命令可重复执行；同一 `--run` 重复执行会返回本地缓存结果，不会重复启动 Agent；
 - `--skill-version` 只对 `round1` / `round2` 生效。
 
 ## 重置
 
+总结页展示两轮验收、诊断和 Skill 对比；确认结果后点击「完成示例」，会话才会标记为完成。
+
 - **重置示例**：清空向导进度并结束当前 session，保留 Run 与 Trace；下次进入创建新 session。
 - **同时删除本次示例 Trace**：勾选后页面弹出确认弹窗，确认即删除、取消则保留。删除范围严格按本 session 的 `runId → taskId/executionId`：
   - Execution 整棵树（root 与子 Agent）；
   - 对应 Session；
-  - DiagnosisRun、AgentDebugReport、AgentDebugSkillsAnalysis；
+  - 故障诊断运行、报告副本和活动历史；
   - TraceEvaluation、ExecutionTag、ExecutionSkill、Evaluation。
 - `TraceThread` 目前没有清理路径，删除后会保留；页面会明确提示。
 - 评测 Case 等用户资产不删除，只解除与本次 Trace 的关联。
@@ -67,14 +70,15 @@ agent-insight demo coding --session <sessionId> --step <baseline|round1|round2|v
 | 「客户端版本不支持示例执行」 | 客户端未声明 `RUN_DEMO_STEP` | 升级客户端，或使用命令行回退 |
 | 「未检测到可用的 OpenCode」 | 客户端机器上 OpenCode 不可执行或版本过旧 | 安装/升级 OpenCode，确认 `opencode run --help` 可用 |
 | 第 1 轮执行超时 | 模型慢或任务复杂 | 等待命令超时后重跑；不影响历史 Run |
-| Trace 一直「待入库」 | 采集上传延迟 | 稍后刷新；Diagnosis 与对比会再次惰性解析 |
-| 诊断一直显示「正在生成诊断报告…」 | AgentDebug 正在分析第 1 轮 Trace | 通常需要几分钟（取决于 Trace 规模）；服务重启会中断任务，页面提示失败后点「重新诊断」 |
+| 客户端已执行完成，页面仍在等待 | 命令回执已保存，但示例状态同步中断 | 保持页面打开或刷新，平台会核对已保存回执并补齐运行状态，无需重复启动 Agent |
+| Trace 一直「待入库」 | 采集上传或索引延迟 | 不阻断已完成的验收确认；稍后刷新，诊断与对比会再次尝试关联 |
+| 诊断一直显示「正在生成诊断报告…」 | 故障诊断正在分析第 1 轮 Trace | 通常需要几分钟（取决于 Trace 规模）；服务重启会中断任务，页面提示失败后点「重新诊断」 |
 | 优化步骤一直显示「正在自动下发优化版本…」 | 正在写入新版本并切换激活版本 | 通常几秒内完成；失败时页面给出原因，可点「重新下发」或跳过 |
 | 优化步骤看不到优化记录入口 | 优化版本尚未下发，或会话来自旧版本 | 先完成优化下发；新会话会在下发后生成「持续优化」里的优化记录与跳转入口 |
 | 总结页显示「暂无诊断」 | 第 1 轮 Trace 未入库，或诊断记录已不存在 | 先确认诊断步骤能打开诊断页；旧会话会在读取时按第 1 轮 Trace 回填 `diagnosisRunId`，刷新后重试 |
 | 优化/总结步骤看不到 Skill 对比 | Skill 仍是初始版本或接口失败 | 先完成优化步骤；卡片左右分栏显示优化前后内容，内容较长时点「查看完整对比」 |
-| 诊断后没有建议 | 报告没有可采纳的 `correctionGuidance` | 页面会说明原因；优化步骤仍会下发内置改进版本，对比里能看到差异 |
-| 删除 Trace 失败 | 部分记录被其他业务引用 | 页面返回逐项计数与失败项，不会假装全部成功 |
+| 诊断后没有建议 | 报告没有带根因证据的 Skill 修复建议 | 页面会说明原因；优化步骤仍会下发内置改进版本，对比里能看到差异 |
+| 删除 Trace 失败 | 诊断仍在运行，或存储服务拒绝删除 | 先终止活动诊断；删除失败的 Trace 保留诊断历史与会话，排除原因后可重试。已经删除的 Trace 不会阻止重试清理 |
 
 ## 数据隔离
 

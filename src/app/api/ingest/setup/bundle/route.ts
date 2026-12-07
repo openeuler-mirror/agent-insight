@@ -22,7 +22,6 @@ import { NextResponse } from 'next/server'
 
 import { resolveUser } from '@/lib/auth/auth'
 import { runtimePackageRoot } from '@/lib/runtime/package-root'
-import { generatedExecutorPackageFiles } from '../../../../../../generated/benchmark-catalog/executors.cjs'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +38,11 @@ export const dynamic = 'force-dynamic'
  * 与 /api/ingest/setup/opencode 下发单文件是同一模式，只是这里要整目录。
  */
 const BUNDLES: Record<string, string[]> = {
+  'jiuwen-admin': [
+    'scripts/install-jiuwen-enterprise.py', 'scripts/install-jiuwen-enterprise-rail.cjs',
+    'scripts/jiuwen-enterprise-ws.cjs', 'scripts/ws-client.cjs', 'scripts/agent-insight-home.cjs',
+    'services/harbor/enterprise_rail',
+  ],
   // RAS 运行时 + 安装器 + install-ras 顺带部署的 xiaoO Trace collector。
   ras: ['scripts/install-ras.js', 'scripts/agent-insight-home.cjs', 'scripts/xiaoo-trace-collector', 'agent_ras'],
   // 常驻客户端：安装器 + 守护进程 + WSS 客户端；FI 组件安装由 install-ras-client 串联。
@@ -49,7 +53,9 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/client-process.cjs',
     'scripts/reliability-client.cjs',
     'scripts/jiuwen-experiment-runtime.cjs',
-  'scripts/jiuwen-enterprise-ws.cjs',
+    'scripts/jiuwen-enterprise-ws.cjs',
+    'scripts/install-jiuwen-enterprise.py',
+    'scripts/install-jiuwen-enterprise-rail.cjs',
     'scripts/xgovernor.cjs',
     'scripts/ordinary-experiment-state.cjs',
     'scripts/skill-experiment-workspace.cjs',
@@ -63,11 +69,30 @@ const BUNDLES: Record<string, string[]> = {
     'scripts/agent-insight-home.cjs',
     'scripts/ws-client.cjs',
     'scripts/install-fault-injection.js',
-    'scripts/lib/fi-python-runtime.js',
+    'scripts/lib/fi-python-runtime.cjs',
     'scripts/fi-worker.js',
     'services/executor/src',
-    'generated/benchmark-catalog/executors.cjs',
-    ...generatedExecutorPackageFiles,
+    'services/harbor/benchmark.py',
+    'services/harbor/reliability',
+    'services/harbor/swe_raw/sitecustomize.py',
+
+    'services/harbor/atif_trace.py',
+    'services/harbor/harness_cache.py',
+    'services/harbor/jiuwen-runtime.Dockerfile',
+    'services/harbor/jiuwen-runtime.lock',
+    'services/harbor/jiuwen_agent.py',
+    'services/harbor/jiuwen_enterprise_agent.py',
+    'services/harbor/jiuwen_enterprise_ws.cjs',
+    'services/harbor/enterprise_rail',
+    'services/harbor/jiuwen_sandbox.py',
+    'scripts/jiuwen_extension/extension.py',
+    'scripts/jiuwen_extension/extension.yaml',
+    'services/harbor/opencode_v2.py',
+    'services/harbor/opencode_profile.py',
+    'services/harbor/xiaoo_agent.py',
+    ...['manifest.js', 'hooks.json', 'hooker_main.py', 'otel_trace.py', 'otel_spans.py', 'otlp_http.py', 'session_ids.py']
+      .map(file => `scripts/xiaoo-trace-collector/${file}`),
+
     'packages/project-config',
     'packages/benchmark-protocol',
     'scripts/agent-trace-collectors/shared/trace-transport.cjs',
@@ -91,6 +116,8 @@ const TAR_EXCLUDES = [
 ]
 
 export async function GET(req: Request) {
+  const query = new URL(req.url).searchParams
+  const name = query.get('name') || ''
   const { username, apiKey } = await resolveUser(req)
   if (apiKey && !username) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
@@ -102,7 +129,6 @@ export async function GET(req: Request) {
     )
   }
 
-  const name = new URL(req.url).searchParams.get('name') || ''
   // 白名单查表，绝不把参数拼进路径 —— 否则就是任意文件读取。
   const entries = Object.prototype.hasOwnProperty.call(BUNDLES, name) ? BUNDLES[name] : null
   if (!entries) {

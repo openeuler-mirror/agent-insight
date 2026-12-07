@@ -18,28 +18,39 @@ import { NextResponse } from 'next/server';
 import { resolveUser } from '@/lib/auth/auth';
 import { ReliabilityError } from '@/lib/reliability/client-registry';
 import { reliabilityErrorResponse } from '@/lib/reliability/api-error';
+import { getCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments';
+import { withCoreControlDevice } from '@/lib/storage-core/control-auth';
+import { getCoreControlContext } from '@/lib/storage-core/control-context';
 import { toDemoError } from './service';
 
 export async function demoUser(req: Request, explicitUser?: string | null): Promise<string> {
-  const { username } = await resolveUser(req, explicitUser);
-  if (!username) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
+  const username = getCoreExperimentContext()?.actor.username ?? getCoreControlContext()?.actor.username ?? (await resolveUser(req, explicitUser)).username;
+  const requestedUser = typeof explicitUser === 'string' ? explicitUser.trim() : null;
+  if (!username || (requestedUser && requestedUser !== username)) throw new ReliabilityError('UNAUTHORIZED', '需要登录用户', 401);
   return username;
 }
 
-export async function demoResponse<T>(scope: string, handler: () => Promise<T>): Promise<NextResponse> {
+function withDemoRequest<T>(request: Request, handler: () => Promise<T>): Promise<T> {
+  return /^Bearer\s+dc_/i.test(request.headers.get('authorization') || '')
+    ? withCoreControlDevice(request, handler)
+    : withCoreExperiments(request, handler);
+}
+
+export async function demoResponse<T>(request: Request, scope: string, handler: () => Promise<T>): Promise<NextResponse> {
   try {
-    return NextResponse.json(await handler());
+    return NextResponse.json(await withDemoRequest(request, handler));
   } catch (error) {
     return reliabilityErrorResponse(toDemoError(error), scope);
   }
 }
 
 export async function demoFileResponse(
+  request: Request,
   scope: string,
   handler: () => Promise<{ body: Uint8Array; contentType: string; filename: string }>,
 ): Promise<NextResponse> {
   try {
-    const file = await handler();
+    const file = await withDemoRequest(request, handler);
     const body = new Uint8Array(file.body.byteLength);
     body.set(file.body);
     return new NextResponse(body.buffer, {
@@ -52,4 +63,8 @@ export async function demoFileResponse(
   } catch (error) {
     return reliabilityErrorResponse(toDemoError(error), scope);
   }
+}
+
+export async function demoDiagnosisResponse<T>(request: Request, scope: string, handler: () => Promise<T>): Promise<NextResponse> {
+  return demoResponse(request, scope, handler);
 }

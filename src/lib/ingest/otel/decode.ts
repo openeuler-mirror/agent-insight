@@ -18,7 +18,7 @@ import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import otlpRoot from '@opentelemetry/otlp-transformer/build/src/generated/root';
 
-export type OtlpSignal = 'traces';
+export type OtlpSignal = 'traces' | 'logs' | 'metrics';
 
 export type DecodedOtlpRequest = {
   body: any;
@@ -37,6 +37,9 @@ export class OtlpDecodeError extends Error {
   }
 }
 
+const DEFAULT_MAX_BODY_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
+
 const toObjectOptions = {
   longs: String,
   enums: String,
@@ -48,7 +51,6 @@ const toObjectOptions = {
 
 const traceRequestType = (otlpRoot as any).opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 const gunzipAsync = promisify(gunzip);
-const MAX_DECOMPRESSED_OTLP_BYTES = 64 * 1024 * 1024;
 
 function isJsonContentType(contentType: string): boolean {
   return contentType.toLowerCase().includes('application/json');
@@ -57,6 +59,113 @@ function isJsonContentType(contentType: string): boolean {
 function isProtobufContentType(contentType: string): boolean {
   const value = contentType.toLowerCase();
   return value.includes('application/x-protobuf') || value.includes('application/protobuf');
+}
+
+function positiveIntegerEnv(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function maxBodyBytes(): number {
+  return positiveIntegerEnv('AGENT_INSIGHT_OTEL_INGEST_MAX_BODY_BYTES', DEFAULT_MAX_BODY_BYTES);
+}
+
+function maxDecompressedBytes(): number {
+  return positiveIntegerEnv(
+    'AGENT_INSIGHT_OTEL_INGEST_MAX_DECOMPRESSED_BYTES',
+    DEFAULT_MAX_DECOMPRESSED_BYTES,
+  );
+}
+
+async function readLimitedBody(req: Request, limit: number): Promise<Uint8Array> {
+  const declaredLength = Number(req.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > limit) {
+    throw new OtlpDecodeError(413, `OTLP request body exceeds the ${limit}-byte limit`);
+  }
+  if (!req.body) return new Uint8Array();
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new OtlpDecodeError(413, `OTLP request body exceeds the ${limit}-byte limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
+export type OtelRequestBytes = {
+  rawBody: Uint8Array;
+  payload: Uint8Array;
+  contentEncoding: 'identity' | 'gzip';
+};
+
+function mib(bytes: number): string {
+  return Number.isInteger(bytes / (1024 * 1024))
+    ? `${bytes / (1024 * 1024)} MiB`
+    : `${bytes} bytes`;
+}
+
+export async function readOtelRequestBytes(
+  req: Request,
+  signal: OtlpSignal,
+): Promise<OtelRequestBytes> {
+  const contentEncoding = String(req.headers.get('content-encoding') || '')
+    .trim()
+    .toLowerCase() || 'identity';
+  if (contentEncoding && contentEncoding !== 'identity' && contentEncoding !== 'gzip') {
+    throw new OtlpDecodeError(
+      415,
+      `Unsupported OTLP ${signal} content encoding. Use gzip or identity.`,
+    );
+  }
+
+  const wireBody = await readLimitedBody(req, maxBodyBytes());
+  const gzip = contentEncoding === 'gzip'
+    || (contentEncoding === 'identity' && wireBody[0] === 0x1f && wireBody[1] === 0x8b);
+  if (!gzip) {
+    return { rawBody: wireBody, payload: wireBody, contentEncoding: 'identity' };
+  }
+
+  try {
+    const payload = new Uint8Array(
+      await gunzipAsync(wireBody, { maxOutputLength: maxDecompressedBytes() }),
+    );
+    return { rawBody: wireBody, payload, contentEncoding: 'gzip' };
+  } catch (err: unknown) {
+    const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    if (code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new OtlpDecodeError(
+        413,
+        `Decompressed OTLP ${signal} payload exceeds ${mib(maxDecompressedBytes())}`,
+      );
+    }
+    throw new OtlpDecodeError(400, `Invalid OTLP ${signal} gzip payload`);
+  }
+}
+
+export async function readOtelRequestBody(
+  req: Request,
+  signal: OtlpSignal = 'traces',
+): Promise<Uint8Array> {
+  return (await readOtelRequestBytes(req, signal)).payload;
 }
 
 function bytesToHex(value: any): string | undefined {
@@ -112,23 +221,16 @@ export async function decodeOtlpRequestWithRaw(
   signal: OtlpSignal,
 ): Promise<DecodedOtlpRequest> {
   const contentType = req.headers.get('content-type') || '';
-  const contentEncoding = req.headers.get('content-encoding')?.trim().toLowerCase() || 'identity';
-  if (contentEncoding !== 'identity' && contentEncoding !== 'gzip') {
-    throw new OtlpDecodeError(415, `Unsupported OTLP ${signal} content encoding. Use gzip or identity.`);
+  if (!isJsonContentType(contentType) && !isProtobufContentType(contentType)) {
+    throw new OtlpDecodeError(
+      415,
+      `Unsupported OTLP ${signal} content type: ${contentType || '<missing>'}. Use application/json or application/x-protobuf.`,
+    );
   }
-
-  const rawBody = new Uint8Array(await req.arrayBuffer());
-  let payload: Uint8Array = rawBody;
-  if (contentEncoding === 'gzip') {
-    try {
-      payload = await gunzipAsync(rawBody, { maxOutputLength: MAX_DECOMPRESSED_OTLP_BYTES });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
-        throw new OtlpDecodeError(413, `Decompressed OTLP ${signal} payload exceeds 64 MiB`);
-      }
-      throw new OtlpDecodeError(400, `Invalid OTLP ${signal} gzip payload`);
-    }
+  if (signal !== 'traces' && isProtobufContentType(contentType)) {
+    throw new OtlpDecodeError(415, `OTLP ${signal} protobuf is not supported`);
   }
+  const { rawBody, payload } = await readOtelRequestBytes(req, signal);
 
   if (isJsonContentType(contentType)) {
     try {
@@ -152,10 +254,7 @@ export async function decodeOtlpRequestWithRaw(
     };
   }
 
-  throw new OtlpDecodeError(
-    415,
-    `Unsupported OTLP ${signal} content type: ${contentType || '<missing>'}. Use application/json or application/x-protobuf.`,
-  );
+  throw new OtlpDecodeError(415, `Unsupported OTLP ${signal} content type: ${contentType}`);
 }
 
 export async function decodeOtlpRequest(req: Request, signal: OtlpSignal): Promise<any> {

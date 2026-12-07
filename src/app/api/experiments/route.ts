@@ -1,3 +1,6 @@
+import { findCoreDataset } from '@/lib/storage-core/datasets'
+import { benchmarkCoreRpc } from '@/lib/benchmark/core-store'
+import { benchmarkEvaluatorId } from '@/lib/benchmark/adapter-registry'
 import {isJiuwenEnterpriseAgent} from '@/lib/engine/experiment/execution-targets';
 import {isStorageCoreEnabled} from '@/lib/storage-core/mode';
 import {experimentReadSource,getCoreExperimentContext,withCoreExperimentReadRoute,coreExperimentFailure,withCoreExperimentMutationRoute,createCoreExperimentRecord,lookupCoreExperimentOperation} from '@/lib/storage-core/experiments';
@@ -48,14 +51,15 @@ import { createComparisonExperiment, autoPairGroups } from '@/lib/engine/experim
 import { withExperimentDatasetCaseBinding } from '@/lib/engine/experiment/dataset-case-binding';
 import { datasetCaseContentHash } from '@/lib/engine/experiment/dataset-case-snapshot';
 import { benchmarkErrorResponse } from '@/lib/benchmark/api-error';
-import { createBenchmarkExperiment } from '@/lib/benchmark/experiment-service';
+import { ReliabilityError } from '@/lib/reliability/client-registry';
+import { createBenchmarkExperiment, type CreateBenchmarkExperimentInput } from '@/lib/benchmark/experiment-service';
 import { presetEvaluators } from '@/lib/evaluators/preset-evaluators';
 import { getEvaluatorMeta } from '@/lib/evaluators/registry';
 import type { EvaluatorCard } from '@/lib/evaluators/custom-evaluator-model';
 import { readUserCustomEvaluators } from '@/server/user_evaluators_storage';
 import { cloneExperimentFromFrozenConfig } from '@/lib/engine/experiment/reuse-config';
+import { BenchmarkProtocolError } from '../../../../packages/benchmark-protocol/src/errors';
 import { benchmarkDatasetOwners } from '@/lib/benchmark/dataset-ownership';
-import { benchmarkEvaluatorId } from '@/lib/benchmark/adapter-registry';
 import { EvaluationAssetError } from '@/lib/evaluation-assets/types';
 import { assertVersionBackend } from '@/lib/evaluation-assets/service';
 import {
@@ -108,6 +112,7 @@ async function benchmarkEvaluatorIds(user: string, rawIds: unknown, adapterKey: 
   for (const card of await readUserCustomEvaluators(user) as EvaluatorCard[]) {
     if (card && typeof card === 'object' && card.id) catalog.set(card.id, card);
   }
+  if (adapterKey !== 'harbor') throw new BenchmarkProtocolError('HARBOR_DATASET_REQUIRED', '请导入 Harbor 数据集', 409);
   const officialEvaluatorId = benchmarkEvaluatorId(adapterKey);
   const selected = new Set<string>([officialEvaluatorId]);
   for (const id of requested) {
@@ -264,7 +269,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'sourceExperimentId is required' }, { status: 400 });
       }
       if (requestedVersions) throw new EvaluationAssetError('按原条件复测不能覆盖资产版本，请通过复用配置明确切换版本');
-      const source = await prisma.experiment.findFirst({ where: { id: sourceExperimentId, user: username }, select: { configSnapshotJson: true } });
+      const source = context
+        ? (await context.rpc('read', { experiment_id: sourceExperimentId }) as { experiment: { configSnapshotJson?: string } }).experiment
+        : await prisma.experiment.findFirst({ where: { id: sourceExperimentId, user: username }, select: { configSnapshotJson: true } });
       if (source?.configSnapshotJson) {
         let snapshot: Record<string, unknown> = {};
         try { snapshot = JSON.parse(source.configSnapshotJson); } catch { /* Original clone validation handles legacy snapshots. */ }
@@ -275,6 +282,8 @@ export async function POST(req: Request) {
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
         return NextResponse.json(cloned, { status: 201 });
       } catch (error) {
+        if(error instanceof ReliabilityError)return NextResponse.json({error:error.message,code:error.code},{status:error.status});
+        if(error instanceof BenchmarkProtocolError)return benchmarkErrorResponse(error,'benchmark/experiments/same-config');
         if(getCoreExperimentContext()&&error&&typeof error==='object'&&'status'in error)return coreExperimentFailure(error);
         const message = error instanceof Error ? error.message : '复制实验配置失败';
         return NextResponse.json({ error: message }, { status: message === 'source experiment not found' ? 404 : 409 });
@@ -283,7 +292,11 @@ export async function POST(req: Request) {
 
     const agentEvalDatasetId = String(body.datasetId || '').trim();
     if (agentEvalDatasetId) await guardTraceDataset(req, agentEvalDatasetId, username, true);
-    const publicBenchmarkDataset = agentEvalDatasetId && !getCoreExperimentContext()
+    const coreDataset = agentEvalDatasetId && getCoreExperimentContext() && (await findCoreDataset(agentEvalDatasetId))?.datasetKind === 'benchmark'
+      ? (await benchmarkCoreRpc<Array<{ id: string; agentEvalDatasetId: string; adapterKey: string; status: string }>>('dataset_list'))
+        .find(dataset => dataset.agentEvalDatasetId === agentEvalDatasetId)
+      : undefined;
+    const publicBenchmarkDataset = coreDataset ? { benchmarkDataset: coreDataset } : agentEvalDatasetId && !getCoreExperimentContext()
       ? await prisma.agentEvalDataset.findFirst({
           where: {
             id: agentEvalDatasetId,
@@ -335,12 +348,12 @@ export async function POST(req: Request) {
             platform: String(executionTarget.platform || ''),
             agent: executionAgent,
             agentOptions: executionTarget.agentOptions,
-            executionProfileDigest: executionTarget.executionProfileDigest as string | undefined,
             model: executionTarget.model ? String(executionTarget.model) : undefined,
             agentTimeoutSeconds: body.agentTimeoutSeconds == null
               ? undefined
               : Number(body.agentTimeoutSeconds),
             executionConcurrency: body.executionConcurrency,
+            ...(body.reliability !== undefined ? { reliability: body.reliability as CreateBenchmarkExperimentInput['runConfig']['reliability'] } : {}),
           },
         });
         recordUsageEvent({ user: username, featureKey: 'experiments', eventKey: 'experiment.create' });
@@ -394,7 +407,6 @@ export async function POST(req: Request) {
             platform: String(runConfig.platform || ''),
             agent: String(runConfig.agent || ''),
             agentOptions: runConfig.agentOptions,
-            executionProfileDigest: runConfig.executionProfileDigest as string | undefined,
             model: runConfig.model ? String(runConfig.model) : undefined,
             agentTimeoutSeconds: runConfig.agentTimeoutSeconds == null
               ? undefined
@@ -403,6 +415,9 @@ export async function POST(req: Request) {
             maxParallelAgentCases: runConfig.maxParallelAgentCases == null
               ? undefined
               : Number(runConfig.maxParallelAgentCases),
+            ...(runConfig.reliability !== undefined
+              ? { reliability: runConfig.reliability as CreateBenchmarkExperimentInput['runConfig']['reliability'] }
+              : {}),
           },
           evaluatorIds: Array.isArray(body.evaluatorIds) ? body.evaluatorIds.map(String) : undefined,
           evaluatorConfigs: body.evaluatorConfigs,

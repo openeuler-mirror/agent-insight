@@ -10,11 +10,17 @@ For accounts with access to multiple users, the user filter counts published tra
 
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
 
+The **Agent** column shows `jiuwenswarm` for JiuwenSwarm root traces that report the default name `main_agent`. Custom Agent names appear as reported.
+
 The list automatically retries brief network and service failures. If the initial load still fails, select **Retry**. A background refresh keeps the last successful page and shows its update time if the delay persists. Expired sessions and permission errors clear the records. Visible lists refresh about every 5 seconds for running traces, every 15 seconds otherwise, and every 30 seconds once stable. Repeated failures extend the interval up to 60 seconds.
 
 Trace detail loads up to 50 Span structures on opening and up to 50 more per batch as you scroll near the end of the call tree. If the tree is too short to scroll, select **Show more calls**.
 
 Opening traces from an Agent overview card selects that Agent and its matching scope: main Agents use root-only scope, while subagents use subagent-only scope.
+
+For xiaoO Benchmark runs, open the trace from the Case and select the first LLM node to read the recorded task instruction under **Input → Current input**.
+
+In a JiuwenSwarm team trace, expand an identified member to see its model calls, tools and skills, even when the team shares one session. A member whose parent is a common team container appears under the leader. When a member names another member as its parent and a matching task dispatch is present, it appears under that caller. Membership alone does not count as a task spawn. Replaying the same trace through the collector preserves the member's session ID across username changes within the same workspace and authenticated principal. Paged trace views preserve the same member names and call ownership.
 
 New accounts no longer receive built-in example traces, and startup removes examples injected by older versions. If any remain, an administrator's all-user list shows at most three, preferring the administrator's own records. Other users' real traces remain visible. Selecting a specific user or opening a trace directly still shows that user's complete records.
 

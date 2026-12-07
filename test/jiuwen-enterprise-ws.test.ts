@@ -8,12 +8,22 @@ import http from 'node:http';
 const { WebSocketServer } = require('ws');
 const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
 
-async function fixture() {
+type AgentContext = {
+  user_id: string;
+  group_id: string;
+  bot_id: string;
+  jiuwenclaw_id: string;
+  agent_name: string;
+  group_name?: string;
+  jiuwenclaw_name?: string;
+};
+
+async function fixture(customContexts?: AgentContext[]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jiuwen-ee-ws-'));
   const file = path.join(dir, 'credentials.json');
   const counters = { login: 0, refresh: 0, discover: 0, sends: 0 };
   let rejectDiscovery = false;
-  let contexts = [
+  let contexts = customContexts ?? [
     { user_id: 'alice', group_id: 'group-a', bot_id: 'bot-a', jiuwenclaw_id: 'node-a', agent_name: 'test1', group_name: 'A', jiuwenclaw_name: 'Node A' },
     { user_id: 'alice', group_id: 'group-b', bot_id: 'bot-b', jiuwenclaw_id: 'node-b', agent_name: 'test1', group_name: 'B', jiuwenclaw_name: 'Node B' },
   ];
@@ -39,8 +49,9 @@ async function fixture() {
     assert.match(String(req.headers.authorization), /^Bearer private-token/);
     const url = new URL(req.url!, 'http://localhost');
     const bot = url.searchParams.get('bot_id');
-    assert.ok(contexts.some(c => c.bot_id === bot));
-    assert.ok(String(req.headers.cookie).includes(`jiuwenclaw_id=${bot === 'bot-a' ? 'node-a' : 'node-b'}`));
+    const context = contexts.find(c => c.bot_id === bot);
+    assert.ok(context);
+    assert.ok(String(req.headers.cookie).includes(`jiuwenclaw_id=${context.jiuwenclaw_id}`));
     wss.handleUpgrade(req, socket, head, (ws: any) => {
       ws.on('message', (raw: Buffer) => {
         const x = JSON.parse(String(raw)); counters.sends++;
@@ -65,7 +76,7 @@ test('enterprise discovers identities, disambiguates names, isolates models and 
     const cap = await client.refresh();
     assert.equal(cap.ready, true); assert.equal(cap.agents.length, 2);
     assert.notEqual(cap.agents[0], cap.agents[1]);
-    assert.match(cap.agentCatalog[0].label, /test1/);
+    assert.deepEqual(cap.agentCatalog.map((a: { label: string }) => a.label), ['test1 · A · JiuwenSwarm Enterprise', 'test1 · B · JiuwenSwarm Enterprise']);
     assert.deepEqual(cap.agentCatalog.map((a: { traceAgentName?: string }) => a.traceAgentName), ['test1', 'test1']);
     assert.deepEqual(cap.agentCatalog.map((a: any) => a.models), [['model-a'], ['model-b']]);
     assert.doesNotMatch(JSON.stringify(cap), /private-secret|private-token|private-refresh/);
@@ -80,6 +91,31 @@ test('enterprise discovers identities, disambiguates names, isolates models and 
     await client.refresh();
     f.revoke(); await assert.rejects(client.resolve(cap.agents[0]), { code: 'JIUWEN_CONTEXT_UNAVAILABLE' });
     assert.deepEqual(client.probe().agents, []);
+  } finally { await f.close(); }
+});
+
+test('enterprise labels include the harness name and omit missing organizations', async () => {
+  const contexts = [
+    { bot_id: 'bot-1', agent_name: 'Harbor Workspace Check', group_name: '无组织', jiuwenclaw_id: 'node-a', jiuwenclaw_name: '119 Enterprise Harbor' },
+    { bot_id: 'bot-2', agent_name: 'Another Agent', group_name: '  ', jiuwenclaw_id: 'node-a' },
+    { bot_id: 'bot-3', agent_name: 'Search', group_name: 'Engineering', jiuwenclaw_id: 'node-a', jiuwenclaw_name: 'Node A' },
+    { bot_id: 'bot-4', agent_name: 'Search', group_name: 'Engineering', jiuwenclaw_id: 'node-b' },
+    { bot_id: 'bot-5', agent_name: 'Search', group_name: 'Engineering', jiuwenclaw_id: 'node-b' },
+  ].map(context => ({ ...context, user_id: 'alice', group_id: 'group-a' }));
+  const f = await fixture([...contexts, contexts[0]]);
+  try {
+    const client = createEnterpriseWs({ configFile: f.file });
+    const cap = await client.refresh();
+    const [first, second, third, fourth, fifth] = cap.agentCatalog;
+    assert.equal(cap.agentCatalog.length, 5);
+    assert.equal(first.label, 'Harbor Workspace Check · JiuwenSwarm Enterprise');
+    assert.equal(second.label, 'Another Agent · JiuwenSwarm Enterprise');
+    assert.equal(third.label, 'Search · Engineering · Node A · JiuwenSwarm Enterprise');
+    assert.equal(fourth.label, `Search · Engineering · node-b · ${fourth.id.slice(-8)} · JiuwenSwarm Enterprise`);
+    assert.equal(fifth.label, `Search · Engineering · node-b · ${fifth.id.slice(-8)} · JiuwenSwarm Enterprise`);
+    assert.notEqual(fourth.label, fifth.label);
+    const target = await client.resolve(fifth.id);
+    assert.equal(new URL(target.url).searchParams.get('bot_id'), 'bot-5');
   } finally { await f.close(); }
 });
 
@@ -106,7 +142,6 @@ test('enterprise exports the explicit Trace name without changing bot identities
 test('enterprise rejects permissions, password errors and insecure entry without leaking responses', async () => {
   const f = await fixture();
   try {
-    const { createEnterpriseWs } = require('../scripts/jiuwen-enterprise-ws.cjs');
     const client = createEnterpriseWs({ configFile: f.file });
     fs.chmodSync(f.file, 0o644);
     await assert.rejects(client.refresh(), { code: 'JIUWEN_CONFIG_INVALID' });

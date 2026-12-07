@@ -33,8 +33,8 @@ Trace 在 OpenCode 会话结束后才上传入库，所以第 1 轮的 Trace 入
 
 诊断步骤不要求用户再去诊断页手动点一次：
 
-- 点击 **开始诊断** 时，服务端复用 AgentDebug 的后台任务入口（与观测页 `POST /api/observe/executions/:executionId/agent-debug` 同一套并发占位与缓存逻辑）；
-- 已有诊断报告直接复用，否则立即在后台生成；示例页每隔数秒轮询一个只读接口，报告就绪后冻结为 `DiagnosisRun`；
+- 点击 **开始诊断** 时，服务端直接调用 `src/lib/diagnosis/runs.ts`，复用完整轨迹诊断或创建新的运行；
+- 已有诊断报告直接复用，否则立即在后台生成；示例页每隔数秒轮询一个只读接口，报告校验通过后绑定诊断运行 UUID；
 - 服务进程重启会中断后台任务，轮询会把步骤标为失败并允许重新诊断；
 - 诊断是「观测 → 诊断 → 优化」闭环的一环，示例不允许跳过；只有优化步骤可以跳过。
 
@@ -50,6 +50,8 @@ Trace 在 OpenCode 会话结束后才上传入库，所以第 1 轮的 Trace 入
 
 ## 数据生命周期
 
+Storage Core 的事务库保存示例会话、运行记录和客户端命令回执。页面读取会话时根据已提交的回执推进向导。Trace 查询、诊断与标签使用各自的 Storage Core 接口。
+
 ```
 DemoSession（一次完整示例）
   ├─ baseline
@@ -62,16 +64,16 @@ DemoSession（一次完整示例）
 - 重跑不覆盖旧 Run；对比默认取每个版本最新一次，历史全部保留。
 - 每轮运行前按 Run 记录拉取 Skill 版本，避免重跑混用新旧版本。
 - 重置默认保留 Run 与 Trace；删除 Trace 需要二次确认，并按 session 精确级联。
-- `TraceThread` 没有现有清理路径，删除后保留，页面会说明。
+- 确认删除后，平台先同步已入库的设备回执，再向 Storage Core 提交该会话关联的 Trace 删除请求。清理由 Core 执行，示例运行记录保留。
 
 ## 三方对比口径
 
 | 指标 | 来源 |
-|-|-|
+| - | - |
 | 业务症状 | `DemoRun.acceptanceJson.symptomIds` |
 | 验收结果 | `acceptance.passed` |
 | 新增回归 | 基线通过、本轮失败的断言 |
-| 诊断发现 | 最新 `DiagnosisRun.reportJson` 的 findings |
+| 诊断发现 | 会话绑定的已发布故障诊断报告中的 findings |
 | Token / 成本 / 耗时 | 对应 root `Execution` 的真实值 |
 | 无效消耗 | 验收未通过轮次的 token 与成本全额；通过的轮次为 0 |
 

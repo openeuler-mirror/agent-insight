@@ -15,267 +15,299 @@
  */
 
 import assert from 'node:assert/strict'
-import test from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { createIsolatedDatabase } from './helpers/isolated-database'
-import { acceptCaseProgress } from '@/lib/engine/experiment/execution-progress'
+import test from 'node:test'
+import { benchmarkCallbackRpc, benchmarkCoreRpc } from '@/lib/benchmark/core-store'
+import { createBenchmarkExperiment } from '@/lib/benchmark/experiment-service'
+import { resumeCoreBenchmarkIntents } from '@/lib/benchmark/core-runtime'
 import { benchmarkExecutionProgress } from '@/lib/benchmark/execution-progress'
-import { ensureTestApiUsers, testRequest } from './helpers/api-auth'
+import { acceptCaseProgress, type CaseExecutionProgress } from '@/lib/engine/experiment/execution-progress'
+import { applyCommandStatus, createCommand, getCommand } from '@/lib/reliability/command-bus'
+import { requireCoreExperimentContext, withCoreExperiments } from '@/lib/storage-core/experiments'
+import type { ExperimentWorkHandle } from '@/lib/storage-core/experiment-worker'
+import { prisma } from '@/lib/storage/prisma'
+import { startIsolatedControlCore } from './helpers/isolated-control-core'
 
-const database = createIsolatedDatabase()
-const { prisma } = require('@/lib/storage/prisma') as typeof import('@/lib/storage/prisma')
-const { applyCommandStatus } = require('@/lib/reliability/command-bus') as typeof import('@/lib/reliability/command-bus')
-const { loadCaseExecutionProgress } = require('@/lib/engine/experiment/execution-progress-service') as typeof import('@/lib/engine/experiment/execution-progress-service')
-const { recordBenchmarkRunProgress, completeBenchmarkRun } = require('@/lib/benchmark/run-callback-service') as typeof import('@/lib/benchmark/run-callback-service')
-const { GET } = require('@/app/api/experiments/[id]/route') as typeof import('@/app/api/experiments/[id]/route')
-
-test.after(async () => { await prisma.$disconnect(); database.dispose() })
-const user = 'trace-binding-fixture'
+const user = 'trace-binding-owner'
 const clientId = 'trace-binding-client'
+const origin = 'http://localhost:3000'
+const datasetId = 'trace-binding-dataset'
+const datasetVersion = 'a'.repeat(64)
+const reference = {taskId:'trace-binding', datasetVersion}
+const hasStatus = (status: number) => (error: unknown) => (error as {status?:number}).status === status
+const commandError = (code: string) => (error: unknown) => (error as {code?:string}).code === code
+let core: Awaited<ReturnType<typeof startIsolatedControlCore>>
+
 test.before(async () => {
-  await ensureTestApiUsers(user)
-  await prisma.reliabilityClient.create({ data: { clientId, user, name: 'fixture', lastSeenAt: new Date() } })
+  core = await startIsolatedControlCore([user])
+  await asOwner(async () => {
+    await prisma.reliabilityClient.create({data:{
+      user, clientId, name:'Fixture client', status:'online', serviceHealth:'healthy', lastSeenAt:new Date(),
+      capabilitiesJson:JSON.stringify({actions:['RUN_EXPERIMENT_CASE','RUN_BENCHMARK_CASE'], platforms:[{id:'harbor',agents:['oracle']}]}),
+    }})
+    await benchmarkCoreRpc('dataset_import',{
+      dataset_id:datasetId, adapter_key:'harbor', source:{datasetVersion}, operation_key:'trace-bindings-dataset',
+      public_dataset:{id:'trace-binding-public', name:'Trace binding fixture', datasetKind:'benchmark', description:'', fields:[], tags:[],
+        cases:[{id:'dc', input:'public instructions', expectedOutput:'', trajectory:'', evaluationFocus:'', tags:[], values:{}}]},
+      cases:[{id:'dc', ordinal:0, externalCaseId:'trace-binding', publicPayload:reference, privatePayload:{},
+        rawCase:{...reference, input:'public instructions'}}],
+    })
+  })
 })
+test.after(async () => { await core?.dispose() })
 
-async function fixture(scope = '') {
-  const experiment = await prisma.experiment.create({ data: { user, name: 'fixture', scope, status: 'running', evaluatorIdsJson: '[]', cases: { create: { input: 'run' } } }, include: { cases: true } })
-  return { experimentId: experiment.id, caseId: experiment.cases[0].id }
-}
-async function ordinary(f: Awaited<ReturnType<typeof fixture>>, attemptNo: number) {
-  const id = randomUUID(), commandId = randomUUID()
-  await prisma.reliabilityCommand.create({ data: { commandId, clientId, user, action: 'RUN_EXPERIMENT_CASE', status: 'RUNNING', expiresAt: new Date(Date.now() + 600000), payloadJson: JSON.stringify({ correlation: { experimentId: f.experimentId, caseRunId: f.caseId, traceAttemptId: id } }) } })
-  return prisma.experimentTraceAttempt.create({ data: { ...f, id, attemptNo, commandId, workerId: clientId, platform: 'opencode', agent: 'build', status: 'running' } })
-}
-async function benchmark(f: Awaited<ReturnType<typeof fixture>>, retryOfRunId?: string) {
-  return prisma.benchmarkCaseRun.create({ data: { id: randomUUID(), experimentId: f.experimentId, experimentCaseId: f.caseId, ordinal: 0, adapterKey: 'swe-bench', clientId, status: 'running_agent', retryOfRunId } })
-}
-async function root(traceId: string) {
-  return prisma.execution.create({ data: { user, taskId: traceId, agentName: 'build', timestamp: new Date(), isSubagent: false } })
-}
-const receipt = (commandId: string, traceId: string) => applyCommandStatus({ commandId, clientId, status: 'RUNNING', result: { state: 'TRACE_STARTED', traceId } })
-const progress = (runId: string, stage: 'preparing' | 'agent_running' | 'collecting' | 'uploading' | 'cleaning', traceId?: string, occurredAt = new Date().toISOString()) => recordBenchmarkRunProgress({ runId, clientId, progress: { kind: 'execution', stage, occurredAt, progress: { ...(traceId ? { traceId } : {}), message: stage } } })
-const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected
+const asOwner = <T>(run: () => Promise<T>) => withCoreExperiments(core.request(user),run)
+const rpc = (action: string, payload: Record<string,unknown>) => requireCoreExperimentContext().rpc(action,payload)
+const key = () => 'trace-test:'+randomUUID()
 
-test('普通实验在命令结束前绑定根链路，缺少入库记录时保留上传状态', async () => {
-  const f = await fixture(), attempt = await ordinary(f, 1)
-  await receipt(attempt.commandId!, 'ordinary-live')
-  let snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [] as string[])).get(f.caseId)!
-  assert.equal(snapshot.progress.traceId, 'ordinary-live')
-  assert.equal(snapshot.executionId, null)
-  assert.equal(snapshot.progress.stage, 1)
-  const execution = await root('ordinary-live')
-  snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.executionId, execution.id)
-  assert.equal(snapshot.progress.status, 'running')
-  assert.equal((await prisma.reliabilityCommand.findUnique({ where: { commandId: attempt.commandId! } }))?.status, 'RUNNING')
-})
-
-test('普通实验同轮绑定幂等、冲突不可覆盖，终态不回退', async () => {
-  const f = await fixture(), attempt = await ordinary(f, 1)
-  await Promise.all([receipt(attempt.commandId!, 'ordinary-fixed'), receipt(attempt.commandId!, 'ordinary-fixed')])
-  await assert.rejects(receipt(attempt.commandId!, 'ordinary-conflict'), code('TRACE_ID_CONFLICT'))
-  await applyCommandStatus({ commandId: attempt.commandId!, clientId, status: 'SUCCEEDED', result: { state: 'AGENT_EXITED', exitCode: 0 } })
-  await receipt(attempt.commandId!, 'ordinary-late')
-  const command = await prisma.reliabilityCommand.findUniqueOrThrow({ where: { commandId: attempt.commandId! } })
-  assert.equal(command.status, 'SUCCEEDED')
-  assert.equal(JSON.parse(command.resultJson!).traceId, 'ordinary-fixed')
-  assert.equal((await prisma.experimentTraceAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).traceId, 'ordinary-fixed')
-})
-
-test('各平台提前关联链路后执行失败仍定位 Agent 阶段，迟到入库不改变失败或推进阶段', async () => {
-  for (const platform of ['opencode', 'xiaoo', 'pi-agent', 'mcts']) {
-    const f = await fixture(), attempt = await ordinary(f, 1)
-    await prisma.experimentTraceAttempt.update({ where: { id: attempt.id }, data: { platform } })
-    const traceId = `${platform}-${randomUUID()}`
-    await receipt(attempt.commandId!, traceId)
-    const before = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!.progress
-    await applyCommandStatus({ commandId: attempt.commandId!, clientId, status: 'FAILED', error: { code: 'MODEL_ERROR', message: 'model unavailable' }, result: { state: 'AGENT_EXITED', traceId, exitCode: 1 } })
-    await prisma.experimentTraceAttempt.update({ where: { id: attempt.id }, data: { status: 'failed', failureCode: 'MODEL_ERROR', errorMessage: 'model unavailable', finishedAt: new Date() } })
-    const failed = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!.progress
-    assert.equal(failed.stage, 1, platform)
-    assert.equal(failed.status, 'failed')
-    assert.equal(failed.error, 'model unavailable')
-    assert.equal(failed.traceId, traceId)
-    assert.equal(acceptCaseProgress(before, failed), failed)
-    const execution = await root(traceId)
-    const linked = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!.progress
-    assert.equal(linked.stage, 1)
-    assert.equal(linked.status, 'failed')
-    assert.equal(linked.executionId, execution.id)
-    assert.equal(acceptCaseProgress(linked, before), linked)
-    const next = await ordinary(f, 2)
-    const retry = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!.progress
-    assert.equal(retry.identity, next.id)
-    assert.equal(retry.traceId, null)
-    assert.equal(retry.executionId, null)
-    assert.equal(acceptCaseProgress(linked, retry), retry)
-    assert.equal(acceptCaseProgress(retry, linked), retry)
+async function ordinary(platform = 'opencode') {
+  const experimentId = randomUUID()
+  const caseId = randomUUID()
+  await rpc('create',{experiment:{id:experimentId, name:'Trace fixture', evaluatorIdsJson:'["judge"]', cases:[{id:caseId, input:'question'}]}, operation_key:key()})
+  const start = (attempt?: string) => rpc('execute_start',{
+    experiment_id:experimentId, case_ids:[caseId], execution_request:{workerId:clientId,platform,agent:'agent'},
+    frozen_evaluators:{judge:{card:{id:'judge'}}}, ...(attempt ? {force_new_trace:true,retry_from_attempt_id:attempt} : {}), operation_key:key(),
+  }) as Promise<{run_id:string}>
+  const claim = async (attempt?: string) => {
+    const {run_id} = await start(attempt)
+    const handle = await rpc('claim',{experiment_id:experimentId,run_id,case_id:caseId,phase:'execute',worker_id:'trace-worker'}) as ExperimentWorkHandle | null
+    assert.ok(handle)
+    return handle
   }
+  const read = async () => (await rpc('read',{experiment_id:experimentId}) as {experiment:{cases:Array<{
+    taskId:string|null; executionId:string|null; coreExecution:{observedTraceId:string|null};
+    executionSnapshot:{progress:CaseExecutionProgress};
+  }>}}).experiment.cases[0]
+  return {claim,read}
+}
+
+const checkpoint = (work: ExperimentWorkHandle, status: string, facts: Record<string,unknown>) => rpc('checkpoint',{
+  ...work, expected_revision:work.checkpoint_revision, checkpoint:{status,stage:status,...facts}, operation_key:key(),
+}) as Promise<ExperimentWorkHandle>
+
+const fail = (work: ExperimentWorkHandle, code: string, retryable = false) => rpc('execute_fail',{
+  ...work,error:{code,message:'fixture failure'},cleanup_confirmed:true,retryable,operation_key:key(),
 })
 
-test('早期 Trace ID 不把取消、被替换和等待重试误判为已完成 Agent 执行', async () => {
-  for (const status of ['cancelled', 'superseded', 'retry_wait']) {
-    const f = await fixture(), attempt = await ordinary(f, 1)
-    await receipt(attempt.commandId!, randomUUID())
-    await prisma.reliabilityCommand.update({ where: { commandId: attempt.commandId! }, data: { status: 'FAILED' } })
-    await prisma.experimentTraceAttempt.update({ where: { id: attempt.id }, data: { status } })
-    const snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-    assert.equal(snapshot.progress.stage, 1, status)
-    assert.equal(snapshot.progress.status, status === 'retry_wait' ? 'retry_wait' : 'cancelled')
+const receipt = (commandId: string, traceId: string) => applyCommandStatus({commandId,clientId,status:'RUNNING',result:{state:'TRACE_STARTED',traceId}})
+async function ordinaryCommand(ttlMs?: number) {
+  return (await createCommand({user,clientId,action:'RUN_EXPERIMENT_CASE',ttlMs,payload:{input:'question'}})).commandId
+}
+
+test('Core command receipts retain an early Trace across duplicate and terminal receipts', () => asOwner(async () => {
+  const commandId = await ordinaryCommand()
+  await Promise.all([receipt(commandId,'ordinary-fixed'),receipt(commandId,'ordinary-fixed')])
+  await assert.rejects(receipt(commandId,'ordinary-conflict'),commandError('TRACE_ID_CONFLICT'))
+  await applyCommandStatus({commandId,clientId,status:'SUCCEEDED',result:{state:'AGENT_EXITED',exitCode:0}})
+  assert.equal((await receipt(commandId,'ordinary-late')).applied,false)
+  const command = await getCommand(commandId)
+  assert.equal(command?.status,'SUCCEEDED')
+  assert.equal(JSON.parse(command?.resultJson || '{}').traceId,'ordinary-fixed')
+}))
+
+test('Core execution projects a running attempt and then waits for the observed Trace without attaching an unindexed result', () => asOwner(async () => {
+  const f = await ordinary()
+  const command_id = await ordinaryCommand()
+  let handle = await f.claim()
+  handle = await checkpoint(handle,'running',{command_id})
+  assert.equal((await f.read()).executionSnapshot.progress.stage,1)
+  assert.equal((await f.read()).executionSnapshot.progress.status,'running')
+  await receipt(command_id,'ordinary-observed')
+  await applyCommandStatus({commandId:command_id,clientId,status:'SUCCEEDED',result:{state:'AGENT_EXITED',exitCode:0}})
+  await checkpoint(handle,'waiting_trace',{command_id,observed_trace_id:'ordinary-observed'})
+  const item = await f.read()
+  assert.equal(item.coreExecution.observedTraceId,'ordinary-observed')
+  assert.equal(item.taskId,null)
+  assert.equal(item.executionId,null)
+  assert.equal(item.executionSnapshot.progress.stage,2)
+  assert.equal(item.executionSnapshot.progress.label,'等待 Trace 入库')
+}))
+
+test('Agent failure remains at the execution phase and a new attempt owns its own Trace state', () => asOwner(async () => {
+  for (const platform of ['opencode','xiaoo','pi-agent','mcts']) {
+    const f = await ordinary(platform)
+    let handle = await f.claim()
+    const command_id = await ordinaryCommand()
+    handle = await checkpoint(handle,'running',{command_id})
+    const before = (await f.read()).executionSnapshot.progress
+    const traceId = randomUUID()
+    await receipt(command_id,traceId)
+    await applyCommandStatus({commandId:command_id,clientId,status:'FAILED',error:{code:'MODEL_ERROR'},result:{state:'AGENT_EXITED',exitCode:1}})
+    await fail(handle,'MODEL_ERROR')
+    const failed = (await f.read()).executionSnapshot.progress
+    assert.equal(failed.stage,1,platform)
+    assert.equal(failed.status,'failed')
+    assert.equal(failed.error,'fixture failure')
+    assert.equal(acceptCaseProgress(before,failed),failed)
+    assert.equal(acceptCaseProgress(failed,before),failed)
+    assert.equal(JSON.parse((await getCommand(command_id))?.resultJson || '{}').traceId,traceId)
+    const next = await f.claim(handle.attempt_id)
+    assert.notEqual(next.attempt_id,handle.attempt_id)
+    const current = await f.read()
+    assert.equal(current.executionSnapshot.progress.identity,next.attempt_id)
+    assert.equal(current.coreExecution.observedTraceId,null)
+    assert.equal(current.taskId,null)
+    assert.equal(current.executionId,null)
+    await assert.rejects(checkpoint(handle,'waiting_trace',{command_id,observed_trace_id:traceId}),hasStatus(409))
+    assert.equal((await f.read()).executionSnapshot.progress.identity,next.attempt_id)
   }
-})
+}))
 
-test('成功结束及明确的入库超时仍进入 Trace 阶段，不依赖链路是否已到达', async () => {
-  const f = await fixture(), attempt = await ordinary(f, 1)
-  await receipt(attempt.commandId!, randomUUID())
-  await applyCommandStatus({ commandId: attempt.commandId!, clientId, status: 'SUCCEEDED', result: { state: 'AGENT_EXITED', exitCode: 0 } })
-  let snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.progress.stage, 2)
-  assert.equal(snapshot.progress.status, 'waiting')
-  await prisma.experimentTraceAttempt.update({ where: { id: attempt.id }, data: { status: 'failed', failureCode: 'TRACE_INGEST_TIMEOUT', errorMessage: 'trace upload timeout' } })
-  snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.progress.stage, 2)
-  assert.equal(snapshot.progress.status, 'failed')
-  await prisma.experimentTraceAttempt.update({ where: { id: attempt.id }, data: { commandId: null } })
-  snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.progress.stage, 2, '历史命令缺失时明确的入库超时仍足以定位阶段')
-})
+test('Core keeps Trace ingest failures and retry waits in their respective phases', () => asOwner(async () => {
+  const awaiting = await ordinary()
+  const waitingWork = await checkpoint(await awaiting.claim(),'waiting_trace',{command_id:'waiting-command',observed_trace_id:'late-trace'})
+  await fail(waitingWork,'TRACE_INGEST_TIMEOUT')
+  let progress = (await awaiting.read()).executionSnapshot.progress
+  assert.equal(progress.stage,2)
+  assert.equal(progress.status,'failed')
 
-test('普通实验重试后丢弃旧轮绑定，拒绝复用历史 ID，迟到入库不能带回旧链路', async () => {
-  const f = await fixture(), old = await ordinary(f, 1)
-  await receipt(old.commandId!, 'ordinary-old')
-  await prisma.experimentTraceAttempt.update({ where: { id: old.id }, data: { status: 'failed' } })
-  const next = await ordinary(f, 2)
-  await root('ordinary-old')
-  await receipt(old.commandId!, 'ordinary-old')
-  let snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.progress.identity, next.id)
-  assert.equal(snapshot.progress.traceId, null)
-  assert.equal(snapshot.executionId, null)
-  await assert.rejects(receipt(next.commandId!, 'ordinary-old'), code('TRACE_ID_REUSED'))
-  await receipt(next.commandId!, 'ordinary-new')
-  snapshot = (await loadCaseExecutionProgress(f.experimentId, user, [f.caseId], [])).get(f.caseId)!
-  assert.equal(snapshot.progress.traceId, 'ordinary-new')
-  assert.equal(snapshot.progress.stage, 1)
-})
+  const retrying = await ordinary()
+  const retryWork = await checkpoint(await retrying.claim(),'running',{command_id:'retry-command'})
+  await fail(retryWork,'CLIENT_EXECUTION_FAILED',true)
+  progress = (await retrying.read()).executionSnapshot.progress
+  assert.equal(progress.stage,1)
+  assert.equal(progress.status,'retry_wait')
+}))
 
-test('Benchmark 乱序阶段回调可补链路，但进度和当前阶段时钟不回退', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  const later = new Date(Date.now() + 1000).toISOString()
-  await progress(run.id, 'collecting', undefined, later)
-  await progress(run.id, 'agent_running', 'benchmark-live', new Date(0).toISOString())
-  await progress(run.id, 'preparing', undefined, later)
-  const stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.equal(stored.status, 'collecting')
-  assert.equal(JSON.parse(stored.progressJson!).stage, 'collecting')
-  assert.equal(JSON.parse(stored.runFactsJson!).traceId, 'benchmark-live')
-  assert.equal(JSON.parse(stored.progressJson!).progress.traceId, 'benchmark-live')
-  assert.equal(JSON.parse(stored.progressJson!).occurredAt, later)
-  await assert.rejects(progress(run.id, 'cleaning', 'benchmark-conflict'), code('TRACE_ID_CONFLICT'))
-  assert.equal((await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })).status, 'collecting')
-})
+test('Cancelling an ordinary execution keeps its Agent phase and fences late checkpoints', () => asOwner(async () => {
+  const f = await ordinary()
+  const initial = await f.claim()
+  const running = await checkpoint(initial,'running',{command_id:await ordinaryCommand()})
+  await rpc('cancel',{experiment_id:running.experiment_id,operation_key:key()})
+  const {progress} = (await f.read()).executionSnapshot
+  assert.equal(progress.stage,1)
+  assert.equal(progress.status,'cancelled')
+  await assert.rejects(checkpoint(running,'waiting_trace',{observed_trace_id:'cancelled-trace'}),hasStatus(409))
+  assert.equal((await f.read()).taskId,null)
+}))
 
-test('Benchmark 并发重复回调与完成回调保持唯一绑定且终态不可回退', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  await Promise.all([progress(run.id, 'agent_running', 'benchmark-fixed'), progress(run.id, 'collecting', 'benchmark-fixed')])
-  const completion = { kind: 'execution' as const, status: 'failed' as const, artifacts: [], runFacts: { exitCode: 1 }, cleanup: { status: 'succeeded' }, error: { code: 'AGENT_FAILED', message: 'fixture failure' } }
-  await completeBenchmarkRun({ runId: run.id, clientId, completion })
-  await progress(run.id, 'agent_running', 'benchmark-fixed')
-  let stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.equal(stored.status, 'execution_failed')
-  assert.equal(JSON.parse(stored.runFactsJson!).traceId, 'benchmark-fixed')
-  await assert.rejects(progress(run.id, 'agent_running', 'benchmark-changed'), code('TRACE_ID_CONFLICT'))
-  stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.equal(stored.status, 'execution_failed')
-})
+test('An expired Core command cannot be revived by a late Trace receipt', () => asOwner(async () => {
+  const commandId = await ordinaryCommand(-1000)
+  await assert.rejects(receipt(commandId,'expired-root'),commandError('COMMAND_EXPIRED'))
+  assert.equal((await receipt(commandId,'expired-root')).applied,false)
+  const command = await getCommand(commandId)
+  assert.equal(command?.status,'EXPIRED')
+  assert.equal(command?.resultJson,null)
+}))
 
-test('Benchmark 提前关联主链路后执行失败停留 Agent 阶段，不误判为已整理提交物', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  await progress(run.id, 'agent_running', randomUUID())
-  await completeBenchmarkRun({ runId: run.id, clientId, completion: { kind: 'execution', status: 'failed', artifacts: [], runFacts: { exitCode: 1 }, cleanup: { status: 'succeeded' }, error: { code: 'MODEL_ERROR', message: 'model unavailable' } } })
-  const stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.ok(JSON.parse(stored.runFactsJson!).traceId)
-  const projected = benchmarkExecutionProgress({ runStatus: stored.status, progressStage: JSON.parse(stored.progressJson!).stage, evaluationStatus: null, failure: { code: stored.failureCode!, message: stored.failureMessage } }, Date.now())
-  assert.equal(projected.steps[2].state, 'failed')
-  assert.equal(projected.steps[3].state, 'unreached')
-  assert.equal(projected.failureMessage, 'model unavailable')
-})
+const failedExecution = {
+  kind:'execution', status:'failed', artifacts:[], runFacts:{}, cleanup:{status:'succeeded'},
+  error:{code:'MODEL_ERROR',message:'model unavailable'},
+}
+interface BenchmarkRun {
+  id:string; status:string; runFactsJson:string; progressJson:string; finishedAt:string|null;
+  failureCode:string|null;failureMessage:string|null;
+}
+async function benchmark() {
+  const experiment = await createBenchmarkExperiment({
+    user,name:'Benchmark Trace fixture',datasetId,clientId,caseSelection:{mode:'all'},
+    runConfig:{platform:'harbor',agent:'oracle',model:'fixture/model'},
+    frozenCustomEvaluators:{schemaVersion:1,cards:{}},
+  })
+  const exp = {experiment_id:experiment.id}
+  const initial = await benchmarkCoreRpc<{runId:string}>('start',{
+    ...exp, public_callback_origin:origin, executor_callback_origin:origin, operation_key:key(),
+  })
+  const seal = async (runId:string) => {
+    const work = await benchmarkCoreRpc<{case_id:string}>('claim',{job_id:runId,worker_id:'benchmark-worker'})
+    assert.ok(work)
+    await benchmarkCoreRpc('checkpoint',{...work,operation_key:key(),request:{
+      runId,requestDigest:'sha256:'+'c'.repeat(64),clientId,timeoutSeconds:1800,
+      callbackBaseUrl:origin+'/api/benchmark/v1/runs/'+runId,
+      task:{submission:{requiredArtifacts:[{name:'answer.zip',mediaType:'application/zip',maxBytes:32*1024*1024}]}},
+    }})
+    const dispatch = await benchmarkCoreRpc<{request:{callbackHeaders:{'x-agent-insight-callback-token':string}}}>('load_dispatch',work)
+    const capability = dispatch.request.callbackHeaders['x-agent-insight-callback-token']
+    const callback = (action:string,body:Record<string,unknown>,device=clientId) =>
+      benchmarkCallbackRpc({capability,verifiedDeviceClientId:device},action,{job_id:runId,...body})
+    return {
+      id:runId,caseId:work.case_id,
+      progress(stage:string, traceId?:string, occurredAt = new Date().toISOString(), device?:string) {
+        return callback('progress',{progress:{kind:'execution',stage,occurredAt,progress:traceId ? {traceId} : {}}},device)
+      },
+      fail: (completion = failedExecution) => callback('execution_complete',{completion}),
+    }
+  }
+  const read = async () => (await benchmarkCoreRpc<{snapshots:Array<{benchmark_runs:BenchmarkRun[]}>}>('read_view',exp)).snapshots[0].benchmark_runs
+  return {
+    run:await seal(initial.runId), read,
+    async retry(caseId:string) {
+      await resumeCoreBenchmarkIntents()
+      const scope = {...exp,case_id:caseId}
+      const prepared=await benchmarkCoreRpc<Record<string,unknown>>('prepare_case_retry',scope)
+      const {runId}=await benchmarkCoreRpc<{runId:string}>('retry_case',{...scope,...prepared,operation_key:key()})
+      return seal(runId)
+    },
+  }
+}
+const runTrace = (run: BenchmarkRun) => JSON.parse(run.runFactsJson).traceId
+const runProgress = (run: BenchmarkRun) => JSON.parse(run.progressJson)
 
-test('Benchmark 重试隐藏历史链接，旧回调和迟到失败不能覆盖新轮 Case', async () => {
-  const f = await fixture('benchmark'), old = await benchmark(f)
-  await progress(old.id, 'agent_running', 'benchmark-old')
-  const oldRoot = await root('benchmark-old')
-  await prisma.benchmarkCaseRun.update({ where: { id: old.id }, data: { status: 'execution_failed' } })
-  await prisma.experimentCase.update({ where: { id: f.caseId }, data: { taskId: 'benchmark-old', executionId: oldRoot.id } })
-  const next = await benchmark(f, old.id)
-  await prisma.experimentEvalResult.create({ data: { experimentId: f.experimentId, caseId: f.caseId, evaluatorId: 'fixture', status: 'pending' } })
-  await progress(old.id, 'agent_running', 'benchmark-old')
-  const { failBenchmarkCaseResults } = require('@/lib/benchmark/experiment-lifecycle') as typeof import('@/lib/benchmark/experiment-lifecycle')
-  await failBenchmarkCaseResults(old.id, 'late failure')
-  let response = await GET(testRequest(`http://localhost/api/experiments/${f.experimentId}?user=${user}`, user), { params: Promise.resolve({ id: f.experimentId }) })
-  assert.equal(response.status, 200)
-  let current = (await response.json()).cases[0]
-  assert.equal(current.benchmark.runId, next.id)
-  assert.equal(current.taskId, null)
-  assert.equal(current.executionId, null)
-  assert.equal((await prisma.experimentEvalResult.findFirstOrThrow({ where: { caseId: f.caseId } })).status, 'pending')
-  await assert.rejects(progress(next.id, 'agent_running', 'benchmark-old'), code('TRACE_ID_REUSED'))
-  await progress(next.id, 'agent_running', 'benchmark-new')
-  const newRoot = await root('benchmark-new')
-  response = await GET(testRequest(`http://localhost/api/experiments/${f.experimentId}?user=${user}`, user), { params: Promise.resolve({ id: f.experimentId }) })
-  current = (await response.json()).cases[0]
-  assert.equal(current.benchmark.executionId, newRoot.id)
-  assert.equal(current.taskId, 'benchmark-new')
-  assert.equal(current.benchmark.progressStage, 'agent_running')
-})
+test('Benchmark progress binds a Trace from an older phase without moving the stage or timestamp backwards', () => asOwner(async () => {
+  const {run,read} = await benchmark()
+  const later = '2026-01-02T00:00:00Z'
+  await run.progress('collecting',undefined,later)
+  await run.progress('agent_running','benchmark-live','2026-01-01T00:00:00Z')
+  await run.progress('preparing',undefined,later)
+  const [stored] = await read()
+  assert.equal(stored.status,'collecting')
+  assert.equal(runProgress(stored).occurredAt,later)
+  assert.equal(runProgress(stored).progress.traceId,'benchmark-live')
+  assert.equal(runTrace(stored),'benchmark-live')
+  await assert.rejects(run.progress('cleaning','benchmark-conflict'),hasStatus(409))
+  assert.equal((await read())[0].status,'collecting')
+}))
 
-test('不同客户端不能提前绑定 Benchmark 链路', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  await assert.rejects(recordBenchmarkRunProgress({ runId: run.id, clientId: 'other', progress: { kind: 'execution', stage: 'agent_running', occurredAt: new Date().toISOString(), progress: { traceId: 'foreign' } } }), code('RUN_CLIENT_MISMATCH'))
-})
+test('Concurrent Benchmark updates retain one Trace and completed failures remain in the Agent phase', () => asOwner(async () => {
+  const {run,read} = await benchmark()
+  const timestamp = '2026-01-01T00:00:00Z'
+  const contenders = ['benchmark-a','benchmark-b']
+  const results = await Promise.allSettled(contenders.map(trace => run.progress('agent_running',trace,timestamp)))
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,1)
+  assert.equal(results.filter(result=>result.status==='rejected'&&hasStatus(409)(result.reason)).length,1)
+  const trace = runTrace((await read())[0])
+  assert.ok(contenders.includes(trace))
+  const concurrent = await Promise.allSettled([run.progress('agent_running',trace,timestamp),run.fail()])
+  assert.equal(concurrent[1].status,'fulfilled')
+  if (concurrent[0].status==='rejected') assert.ok(hasStatus(409)(concurrent[0].reason))
+  await run.fail()
+  const [stored] = await read()
+  assert.equal(stored.status,'execution_failed')
+  assert.equal(runTrace(stored),trace)
+  const projected = benchmarkExecutionProgress({runStatus:stored.status,progressStage:runProgress(stored).stage,
+    evaluationStatus:null,failure:{code:stored.failureCode!,message:stored.failureMessage}},Date.now())
+  assert.equal(projected.steps[2].state,'failed')
+  assert.equal(projected.steps[3].state,'unreached')
+  assert.equal(projected.failureMessage,'model unavailable')
+}))
 
-test('Benchmark 并发不同根只能首次绑定一个，随后进度与完成竞争不能覆盖终态', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  const results = await Promise.allSettled([progress(run.id, 'agent_running', 'concurrent-a'), progress(run.id, 'agent_running', 'concurrent-b')])
-  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
-  assert.equal(results.filter(result => result.status === 'rejected' && result.reason.code === 'TRACE_ID_CONFLICT').length, 1)
-  const bound = JSON.parse((await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })).runFactsJson!).traceId
-  await Promise.all([
-    progress(run.id, 'agent_running', bound),
-    completeBenchmarkRun({ runId: run.id, clientId, completion: { kind: 'execution', status: 'failed', runFacts: {}, artifacts: [], cleanup: { status: 'succeeded' }, error: { code: 'FAILED', message: 'fixture' } } }),
-  ])
-  const stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.equal(stored.status, 'execution_failed')
-  assert.equal(JSON.parse(stored.runFactsJson!).traceId, bound)
-})
+test('Benchmark rejects a different device and a late Trace does not change a terminal outcome', () => asOwner(async () => {
+  const {run,read} = await benchmark()
+  await assert.rejects(run.progress('agent_running','foreign',undefined,'another-device'),hasStatus(403))
+  await run.progress('collecting')
+  await run.fail()
+  const [finished] = await read()
+  await run.progress('agent_running','late-root')
+  const [current] = await read()
+  assert.equal(current.status,'execution_failed')
+  assert.equal(current.finishedAt,finished.finishedAt)
+  assert.equal(runProgress(current).stage,'collecting')
+  assert.equal(runTrace(current),'late-root')
+  await assert.rejects(run.progress('agent_running','different-root'),hasStatus(409))
+}))
 
-test('Benchmark 终态之后补根引用不更改阶段、完成时间或终态', async () => {
-  const f = await fixture('benchmark'), run = await benchmark(f)
-  const ended = new Date()
-  await prisma.benchmarkCaseRun.update({ where: { id: run.id }, data: { status: 'execution_failed', finishedAt: ended, progressJson: JSON.stringify({ kind: 'execution', stage: 'collecting', occurredAt: ended.toISOString() }) } })
-  await progress(run.id, 'agent_running', 'late-terminal-root')
-  const stored = await prisma.benchmarkCaseRun.findUniqueOrThrow({ where: { id: run.id } })
-  assert.equal(stored.status, 'execution_failed')
-  assert.equal(stored.finishedAt?.getTime(), ended.getTime())
-  assert.equal(JSON.parse(stored.progressJson!).stage, 'collecting')
-  assert.equal(JSON.parse(stored.runFactsJson!).traceId, 'late-terminal-root')
-})
-
-test('旧轮在重试开始后才首次上报，只能补自己的根，新轮不得复用', async () => {
-  const f = await fixture(), old = await ordinary(f, 1)
-  const next = await ordinary(f, 2)
-  await receipt(old.commandId!, 'first-late-old-root')
-  assert.equal((await prisma.experimentTraceAttempt.findUniqueOrThrow({ where: { id: old.id } })).traceId, 'first-late-old-root')
-  assert.equal((await prisma.experimentTraceAttempt.findUniqueOrThrow({ where: { id: next.id } })).traceId, null)
-  await assert.rejects(receipt(next.commandId!, 'first-late-old-root'), code('TRACE_ID_REUSED'))
-})
-
-test('过期指令回执返回错误后仍持久化 EXPIRED，迟到状态不能复活它', async () => {
-  const f = await fixture(), attempt = await ordinary(f, 1)
-  await prisma.reliabilityCommand.update({ where: { commandId: attempt.commandId! }, data: { expiresAt: new Date(0) } })
-  await assert.rejects(receipt(attempt.commandId!, 'expired-root'), code('COMMAND_EXPIRED'))
-  await receipt(attempt.commandId!, 'expired-root')
-  const command = await prisma.reliabilityCommand.findUniqueOrThrow({ where: { commandId: attempt.commandId! } })
-  assert.equal(command.status, 'EXPIRED')
-  assert.equal(command.resultJson, null)
-})
+test('Benchmark retries keep the old Trace but cannot bind it to the new run', () => asOwner(async () => {
+  const f = await benchmark()
+  await f.run.progress('agent_running','old-root')
+  await f.run.fail()
+  const next = await f.retry(f.run.caseId)
+  await assert.rejects(f.run.fail(),hasStatus(409))
+  await assert.rejects(f.run.progress('agent_running','old-root'),hasStatus(409))
+  const before = await f.read()
+  assert.equal(runTrace(before.find(run=>run.id===next.id)!),undefined)
+  await assert.rejects(next.progress('agent_running','old-root'),hasStatus(409))
+  await next.progress('agent_running','new-root')
+  const after = await f.read()
+  assert.equal(runTrace(after.find(run=>run.id===f.run.id)!),'old-root')
+  assert.equal(runTrace(after.find(run=>run.id===next.id)!),'new-root')
+}))

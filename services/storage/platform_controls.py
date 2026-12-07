@@ -155,7 +155,9 @@ class PlatformControls:
         if 'user' in result and result['user'] not in (None,username):raise Forbidden('Control owner label differs')
         if old:
             for field in ('id','clientId','commandId','deploymentId','configRef','credentialHash','tokenHash'):
-                if field in old and result.get(field)!=old[field] and not (kind=='reliabilityInstallToken' and field=='clientId' and old[field] is None):raise Conflict('Control identity cannot change')
+                if field in old and result.get(field)!=old[field]:
+                    initial_binding=old[field] is None and (kind,field) in {('reliabilityInstallToken','clientId'),('demoRun','commandId')}
+                    if not initial_binding:raise Conflict('Control identity cannot change')
         if kind=='evaluation' and result.get('type') not in (None,'static'):raise Forbidden('Dynamic evaluations use the typed result store')
         if kind=='skillIssue' and result.get('source') not in (None,'static','feedback'):raise Forbidden('Dynamic issues use the typed issue store')
         if kind=='reliabilityCommand':
@@ -266,6 +268,8 @@ class PlatformControls:
         if kind=='skillWorkbenchTask' and data.get('status') in {'pending','running'}:
             active=con.execute("SELECT record_id,metadata_json FROM platform_control_records WHERE workspace_id=? AND owner_principal_id=? AND kind='skillWorkbenchTask' AND parent_id=? AND state='active' AND status IN ('pending','running')",(workspace,scope.principal_id,data['sessionId'])).fetchall()
             if any(item['record_id']!=identity and not is_historical_control(con,workspace,kind,item['record_id']) and json.loads(item['metadata_json']).get('type')==data['type'] for item in active):raise Conflict('Workbench task type is already active')
+        unique=self._unique(kind,data);lookup=self._lookup(kind,data)
+        registering_client=kind=='reliabilityClient' and method=='create' and (self.capability or {}).get('type')=='install'
         for fields in MODELS[kind]['unique']:
             if fields==['id'] or any(data.get(field) is None for field in fields):continue
             candidates=con.execute("SELECT * FROM platform_control_records WHERE kind=? AND state='active'"+(" AND workspace_id=? AND owner_principal_id=?" if kind!='user' else ''),(kind,workspace,scope.principal_id) if kind!='user' else (kind,)).fetchall()
@@ -274,8 +278,15 @@ class PlatformControls:
                 if candidate['record_id']==identity and candidate['workspace_id']==workspace:continue
                 values=json.loads(candidate['metadata_json'])
                 if any(field not in values for field in fields):values=self._data(dict(candidate))
-                if all(values.get(field)==data[field] for field in fields):raise Conflict('Control unique key exists')
-        unique=self._unique(kind,data);lookup=self._lookup(kind,data)
+                if not all(values.get(field)==data[field] for field in fields):continue
+                if kind=='reliabilityClient' and fields==['user','machineId'] and is_historical_control(con,workspace,kind,candidate['record_id']):
+                    # Imported clients stay inert and keep their payload; only the live machine key is reusable.
+                    if candidate['unique_key'] is None:continue
+                    if registering_client and candidate['unique_key']==unique:
+                        con.execute('UPDATE platform_control_records SET unique_key=NULL,revision=revision+1,updated_at_ms=? WHERE workspace_id=? AND kind=? AND record_id=?',
+                                    (max(self.control.clock(),candidate['updated_at_ms']),workspace,kind,candidate['record_id']))
+                        continue
+                raise Conflict('Control unique key exists')
         if unique and con.execute("SELECT 1 FROM platform_control_records WHERE workspace_id=? AND kind=? AND owner_principal_id=? AND unique_key=? AND record_id<>? AND state='active'",(workspace,kind,scope.principal_id,unique,identity)).fetchone():raise Conflict('Control unique key exists')
         if lookup and con.execute('SELECT 1 FROM platform_control_records WHERE kind=? AND lookup_hash=? AND NOT(workspace_id=? AND record_id=?)',(kind,lookup,workspace,identity)).fetchone():raise Conflict('Control lookup identity exists')
         files=self._validate_files(operation['file_bundle']) if kind=='skillVersion' and 'file_bundle' in operation else self._file_bundle(oldrow) if kind=='skillVersion' and oldrow else []
@@ -598,7 +609,7 @@ class PlatformControls:
                     self._bump_scope(con,workspace,scope.principal_id,username,'reliabilityClientCredential')
                 return {'principal':scope.principal_id,'workspace':workspace,'username':username,'client_id':client}
             action=value.pop('action',None);value.pop('access',None);value.pop('required_capabilities',None)
-            kinds={'reliabilityClient','reliabilityClientCredential','reliabilityCommand','reliabilityClientConfig','reliabilityConfigSnapshot','reliabilityConfigDelivery','reliabilityConfigLoad','skillDeployment','skillDeploymentEvent'} if cap['type']=='device' else {'reliabilityInstallToken','reliabilityClient','reliabilityClientCredential'}
+            kinds={'reliabilityClient','reliabilityClientCredential','reliabilityCommand','reliabilityClientConfig','reliabilityConfigSnapshot','reliabilityConfigDelivery','reliabilityConfigLoad','skillDeployment','skillDeploymentEvent','demoSession','demoRun','skill','skillVersion'} if cap['type']=='device' else {'reliabilityInstallToken','reliabilityClient','reliabilityClientCredential'}
             if action=='scope':raise Forbidden('Device cannot become an execution actor')
             if action=='records_read':
                 kind=value.get('kind')
@@ -608,14 +619,14 @@ class PlatformControls:
                     metadata=value.setdefault('metadata',{})
                     if kind=='reliabilityClient':value['ids']=[cap['client_record_id']]
                     elif kind=='reliabilityClientCredential':value['ids']=[cap['credential_record_id']]
-                    elif kind not in {'reliabilityConfigSnapshot','skillDeploymentEvent','reliabilityConfigLoad'}:metadata['clientId']=client
-                    elif not value.get('ids') and not metadata:raise Forbidden('Selected device dependency required')
+                    elif kind not in {'reliabilityConfigSnapshot','skillDeploymentEvent','reliabilityConfigLoad','skill','skillVersion'}:metadata['clientId']=client
+                    elif kind not in {'skill','skillVersion'} and not value.get('ids') and not metadata:raise Forbidden('Selected device dependency required')
                 elif kind=='reliabilityInstallToken':value['ids']=[row['record_id']]
             elif action=='records_batch':
                 if value.get('legacy_username')!=username:raise Forbidden('Capability owner label differs')
                 for operation in value.get('operations',[]):
                     kind=operation.get('kind')
-                    if kind not in kinds:raise Forbidden('Capability mutation kind is restricted')
+                    if kind not in kinds or kind in {'skill','skillVersion'}:raise Forbidden('Capability mutation kind is restricted')
                     current=self._row(con,workspace,kind,operation.get('record_id')) if operation.get('method')!='create' else None
                     if not current and cap.get('peer') and operation.get('method')!='create':
                         candidate=self._row(con,cap['peer']['workspace'],kind,operation.get('record_id'))
@@ -633,6 +644,10 @@ class PlatformControls:
                             if not current or prior.get('clientId')!=client or data.get('clientId',prior.get('clientId'))!=client:raise Forbidden('Device control target differs')
                             immutable={'reliabilityCommand':['action','payloadJson','expiresAt','user','commandId'],'reliabilityConfigDelivery':['configRef','user','deliveryId'],'skillDeployment':['user','deploymentId','targetJson','artifactJson','commandId','skillName','skillVersion']}[kind]
                             if any(data.get(field,prior.get(field))!=prior.get(field) for field in immutable if field in prior):raise Forbidden('Device control definition is immutable')
+                        elif kind in {'demoSession','demoRun'}:
+                            allowed={'demoRun':{'status','taskId','acceptanceJson','errorCode','errorMessage','completedAt'},'demoSession':{'status','currentStep','stateJson','baselineJson','updatedAt'}}[kind]
+                            changed={field for field,value in data.items() if value!=prior.get(field)}
+                            if not current or prior.get('clientId')!=client or operation.get('method')!='update' or changed-allowed:raise Forbidden('Device demo result target differs')
                         elif kind in {'reliabilityClientConfig','reliabilityConfigSnapshot'}:raise Forbidden('Device cannot edit published configuration')
                         elif data.get('clientId',client)!=client:raise Forbidden('Device target differs')
                     elif current and self._peer_record(current):
@@ -656,6 +671,10 @@ class PlatformControls:
         if kind=='reliabilityClient':return row['record_id']==cap['client_record_id']
         if kind=='reliabilityClientCredential':return row['record_id']==cap['credential_record_id']
         if 'clientId' in data:return data['clientId']==client
+        if kind=='skill':return data.get('name')=='patchCodingAgent'
+        if kind=='skillVersion':
+            parent=self._find_reference(con,row['workspace_id'],'skill',['id'],[data.get('skillId')])
+            return parent is not None and parent['owner_principal_id']==row['owner_principal_id'] and json.loads(parent['metadata_json']).get('name')=='patchCodingAgent'
         if kind=='reliabilityConfigSnapshot':
             deliveries=con.execute("SELECT metadata_json FROM platform_control_records WHERE workspace_id=? AND owner_principal_id=? AND kind='reliabilityConfigDelivery' AND state='active'",(row['workspace_id'],row['owner_principal_id'])).fetchall()
             return any((lambda entry:entry.get('clientId')==client and entry.get('configRef')==data.get('configRef'))(json.loads(item[0])) for item in deliveries)

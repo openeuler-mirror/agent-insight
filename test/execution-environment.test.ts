@@ -92,13 +92,12 @@ test('dataset adapters own Agent differences and unknown adapters cannot silentl
     checkAgent: async () => { calls.push('generic'); return [] },
     checkFaultInjection: async () => { calls.push('fi'); return { issues: [], prepare: ['fault-injection'] } },
   }
-  const swe = loadEnvironmentAdapter('swe-bench')
-  await swe.checkEnvironment(base, services)
-  await swe.checkEnvironment({ ...base, platform: 'pi-mcts' }, services)
-  await swe.checkEnvironment({ ...base, platform: 'opencode' }, services)
+  assert.equal(typeof loadEnvironmentAdapter('harbor').checkEnvironment, 'function')
   await loadEnvironmentAdapter('reliability').checkEnvironment({ ...base, platform: 'opencode' }, services)
-  assert.deepEqual(calls, ['sandbox', 'mcts', 'generic', 'generic', 'fi'])
-  assert.throws(() => loadEnvironmentAdapter('not-installed'), /客户端未包含/)
+  assert.deepEqual(calls, ['generic', 'fi'])
+  for (const key of ['swe-bench', 'zsoft-l1', 'not-installed']) {
+    assert.throws(() => loadEnvironmentAdapter(key), { code: 'ENVIRONMENT_ADAPTER_UNAVAILABLE' })
+  }
 })
 
 test('checking build prerequisites never invokes a package manager', async () => {

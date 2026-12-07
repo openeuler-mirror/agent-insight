@@ -106,7 +106,6 @@ const nextConfig: NextConfig = {
       'packages/agent-runtime/**',
       'services/executor/runtimes/**',
       'config/benchmark/platform.yaml',
-      'config/benchmark/evaluator.yaml',
       'config/benchmark/executor.yaml',
       'node_modules/next/dist/server/mcp/**/*',
       'node_modules/next/dist/next-devtools/**/*',

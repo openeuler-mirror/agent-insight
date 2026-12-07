@@ -23,7 +23,6 @@ import test from 'node:test';
 
 const root = path.resolve(__dirname, '..');
 const platformScript = path.join(root, 'scripts/start.sh');
-const evaluatorScript = path.join(root, 'scripts/evaluator.sh');
 
 function fixture(t: any, config = '') {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'service-port-config-'));
@@ -40,13 +39,12 @@ function resolvePort(script: string, env: NodeJS.ProcessEnv, args: string[] = []
   const offset = source.indexOf(marker);
   assert.ok(offset > 0);
   const variable = script === platformScript ? 'PLATFORM_PORT' : 'EVALUATOR_HOST_PORT';
-  const commandArgs = script === evaluatorScript ? ['start', ...args] : args;
+  const commandArgs = args;
   return spawnSync('bash', ['-c', `${source.slice(0, offset)}\nprintf 'RESOLVED=%s\\n' "$${variable}"`, script, ...commandArgs], { env: { ...env, AGENT_INSIGHT_RUNTIME_CHILD: '1' }, encoding: 'utf8' });
 }
 
 for (const [label, script, variable, defaultPort] of [
   ['platform', platformScript, 'AGENT_INSIGHT_PORT', '3000'],
-  ['evaluator', evaluatorScript, 'AGENT_INSIGHT_EVALUATOR_PORT', '3001'],
 ] as const) {
   test(`${label} port: CLI > process environment > managed .env > default, with independent names`, (t) => {
     const f = fixture(t, 'AGENT_INSIGHT_PORT=3200\nAGENT_INSIGHT_EVALUATOR_PORT=3201\n');
@@ -99,46 +97,4 @@ test('npm start/stop/status share the new platform variable and do not read cwd 
   assert.match(invoke({ ...f.env, PORT: '3999' }, { port: 3100 }).stderr, /PORT 已移除/);
   fs.writeFileSync(path.join(f.home, '.env'), 'PORT=3999\n');
   assert.match(invoke(f.env).stderr, /PORT 已移除/);
-});
-
-test('evaluator blocks container-port overrides through runtime env', (t) => {
-  const f = fixture(t);
-  for (const key of ['PORT', 'EVALUATOR_PORT', 'AGENT_INSIGHT_PORT', 'AGENT_INSIGHT_EVALUATOR_PORT']) {
-    const result = resolvePort(evaluatorScript, f.env, ['--evaluator-env', `${key}=9000`]);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /端口不能通过 --evaluator-env 设置/);
-  }
-  const source = fs.readFileSync(evaluatorScript, 'utf8');
-  assert.match(source, /--publish "\$BIND_ADDRESS:\$EVALUATOR_HOST_PORT:8080"/);
-  assert.match(source, /printf 'EVALUATOR_PORT=8080\\n'/);
-  assert.match(fs.readFileSync(platformScript, 'utf8'), /launch-web production "\$PLATFORM_PORT"/);
-});
-
-test('stop/purge locates the evaluator by instance even if the configured external port changes', (t) => {
-  const f = fixture(t);
-  const bin = path.join(f.home, 'bin');
-  fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash
-printf '%s\\n' "$*" >> "$PORT_TEST_CALLS"
-case "$1 $2" in
-  'info --format') echo test-daemon ;;
-  'context show') echo default ;;
-  'context inspect') echo unix:///tmp/port-test.sock ;;
-  'container inspect'|'image inspect') echo sha256:test-image ;;
-  'run --rm') echo '{"stopped":true,"skipped":[]}' ;;
-esac
-`, { mode: 0o755 });
-  const calls = path.join(f.home, 'docker-calls');
-  for (const args of [[], ['--purge-images'], ['--purge-images', '--dry-run']]) {
-    const result = spawnSync('bash', [path.join(root, 'scripts/evaluator.sh'), 'stop', ...args], {
-      env: { ...f.env, PATH: `${bin}:${process.env.PATH}`, PORT_TEST_CALLS: calls, AGENT_INSIGHT_EVALUATOR_PORT: '4201' }, encoding: 'utf8',
-    });
-    assert.equal(result.status, 0, result.stderr);
-  }
-  const log = fs.readFileSync(calls, 'utf8');
-  assert.match(log, /container inspect agent-insight-benchmark-evaluator/);
-  assert.match(log, /EVALUATOR_INSTANCE_ID=agent-insight-benchmark-evaluator/);
-  assert.match(log, /--purge-images/);
-  assert.doesNotMatch(log, /unbound variable/);
-  assert.doesNotMatch(log, /4201|prune|publish/);
 });

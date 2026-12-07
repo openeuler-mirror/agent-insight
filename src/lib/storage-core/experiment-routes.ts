@@ -184,8 +184,8 @@ export async function runCoreExperimentRoute(id: string): Promise<Response> {
     const username = context.actor.username;
     if (experiment.scope === 'benchmark') {
         const { startBenchmarkExperiment } = await import('@/lib/benchmark/scheduler');
-        const { defaultEvaluatorRuntimeConfigProvider } = await import('@/lib/benchmark/evaluator-runtime-config');
-        const runtime = defaultEvaluatorRuntimeConfigProvider.snapshot();
+        const { defaultExecutorCallbackConfigProvider } = await import('@/lib/benchmark/executor-callback-config');
+        const runtime = defaultExecutorCallbackConfigProvider.snapshot();
         const request = context.request;
         const url = new URL(request.url);
         const host = request.headers.get('x-forwarded-host') || url.host;
