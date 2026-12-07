@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { accessSync, constants, createWriteStream } from 'node:fs';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(key)));
+const toolTimeout = 120_000;
+const fixtureModel = 'fixture-model';
+
+function openCodeBinary() {
+  if (process.env.CORE_E2E_OPENCODE_BINARY) {
+    const path = resolve(process.env.CORE_E2E_OPENCODE_BINARY);
+    accessSync(path, constants.X_OK);
+    return path;
+  }
+  for (const directory of (safeEnv.PATH ?? '').split(delimiter).filter(Boolean)) {
+    const path = resolve(directory, 'opencode');
+    try { accessSync(path, constants.X_OK); return path; } catch {}
+  }
+  throw new Error('Install OpenCode or set CORE_E2E_OPENCODE_BINARY to its executable path.');
+}
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+async function freePort() {
+  const server = createServer();
+  const port = await listen(server);
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+export async function poll(operation, expected, { timeoutMs = 25_000, intervalMs = 200 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let state;
+  do {
+    state = await operation();
+    if (expected(state)) return state;
+    await delay(intervalMs);
+  } while (Date.now() < deadline);
+  assert.fail('Expected state did not arrive: ' + JSON.stringify(state).slice(0, 2400));
+}
+
+function serverProcess(args, cwd, env, log) {
+  const output = createWriteStream(log, { mode: 0o600 });
+  const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.pipe(output, { end: false });
+  child.stderr.pipe(output, { end: false });
+  const finished = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', code => { output.end(); resolve(code); });
+  });
+  finished.catch(() => {});
+  return {
+    log,
+    child,
+    async close() {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        const timer = setTimeout(() => child.kill('SIGKILL'), 4_000).unref();
+        try { await finished; } finally { clearTimeout(timer); }
+      } else await finished;
+    },
+  };
+}
+
+async function healthy(url, service) {
+  try {
+    await poll(async () => {
+      if (service.child.exitCode !== null) return 'failed';
+      try { return (await fetch(url, { signal: AbortSignal.timeout(750) })).status === 200 ? 'ready' : 'waiting'; }
+      catch { return 'waiting'; }
+    }, state => state !== 'waiting', { timeoutMs: 25_000 }).then(state => assert.equal(state, 'ready'));
+  } catch (error) {
+    throw new Error('Service did not start. Log: ' + service.log, { cause: error });
+  }
+}
+
+async function writeJson(path, value) {
+  await writeFile(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+}
+
+async function modelFixture() {
+  let handler = () => ({ content: 'Core E2E connection test' });
+  let requests = 0;
+  const errors = [];
+  const server = createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    try {
+      if (req.method === 'GET' && pathname === '/v1/models') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ object: 'list', data: [{ id: fixtureModel, object: 'model' }] }));
+        return;
+      }
+      if (req.method !== 'POST' || pathname !== '/v1/chat/completions') {
+        res.writeHead(404).end();
+        return;
+      }
+      let raw = '';
+      for await (const chunk of req) {
+        raw += chunk.toString();
+        if (raw.length > 5_000_000) throw new Error('Fixture model request exceeds 5 MB');
+      }
+      const input = JSON.parse(raw);
+      requests++;
+      const reply = await handler(input);
+      if (input.stream && reply?.deltas) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for await (const delta of reply.deltas) {
+          if (res.destroyed) return;
+          res.write('data: ' + JSON.stringify({ id: 'core-e2e-model', object: 'chat.completion.chunk',
+            model: input.model, choices: [{ index: 0, delta, finish_reason: null }] }) + '\n\n');
+        }
+        if (!res.destroyed) res.end('data: [DONE]\n\n');
+        return;
+      }
+      const message = typeof reply === 'string' ? { role: 'assistant', content: reply } : { role: 'assistant', ...reply };
+      const finish = message.tool_calls?.length ? 'tool_calls' : 'stop';
+      if (input.stream && !reply?.choices) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const [delta, finish_reason] of [
+          [{ ...message, ...(message.tool_calls && { tool_calls: message.tool_calls.map((call, index) => ({ index, ...call })) }) }, null],
+          [{}, finish],
+        ]) {
+          res.write('data: ' + JSON.stringify({ id: 'core-e2e-model', object: 'chat.completion.chunk',
+            model: input.model, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+        }
+        res.end('data: [DONE]\n\n');
+      } else {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(reply?.choices ? reply : { id: 'core-e2e-model', object: 'chat.completion', model: input.model,
+          choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+      if (!res.headersSent) res.writeHead(422, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: errors.at(-1) } }));
+    }
+  });
+  const port = await listen(server);
+  return {
+    origin: 'http://127.0.0.1:' + port,
+    setHandler(next) { handler = next; },
+    evidence() { return { requests, errors }; },
+    close() { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); },
+  };
+}
+
+function nativeConfig(modelOrigin) {
+  const baseURL = modelOrigin + '/v1';
+  const models = { [fixtureModel]: { name: fixtureModel, limit: { context: 96_000, output: 8_192 } } };
+  return {
+    providers: { fixture: { package: '@opencode/ai/providers/openai-compatible', settings: { baseURL, apiKey: 'fixture-only' }, models } },
+    permissions: ['read', 'glob', 'grep', 'bash', 'skill', 'edit', 'write', 'task', 'subagent'].map(action =>
+      ({ action, resource: '*', effect: 'allow' })),
+  };
+}
+
+async function prepareWeb(workspace, apiUrl, log) {
+  const paths = execFileSync('git', ['ls-files', '-z', '--', 'apps/web', 'packages', 'package.json', 'package-lock.json'],
+    { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const source = join(workspace, 'web-source');
+  for (const path of paths) {
+    const target = join(source, path);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(join(projectRoot, path), target);
+  }
+  const web = join(source, 'apps/web');
+  await cp(join(projectRoot, 'apps/web/node_modules'), join(web, 'node_modules'),
+    { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+  const process = serverProcess(['node_modules/next/dist/bin/next', 'build'], web,
+    { ...safeEnv, AGENT_INSIGHT_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: '1' }, log);
+  const [code] = await once(process.child, 'exit');
+  await process.close();
+  assert.equal(code, 0, 'Web production build failed. Log: ' + log);
+  return web;
+}
+
+export async function createCoreSuite(t) {
+  const artifactPath = resolve(process.env.CORE_E2E_ARTIFACTS ?? join(tmpdir(), 'agent-insight-core-e2e'));
+  await mkdir(artifactPath, { recursive: true, mode: 0o700 });
+  const artifacts = await mkdtemp(join(artifactPath, 'run-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'agent-insight-e2e-runtime-'));
+  t.diagnostic('Evidence: ' + artifacts);
+  const git = (...args) => execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' }).trim();
+  await writeJson(join(artifacts, 'run.json'), {
+    revision: git('rev-parse', 'HEAD'), dirtyWorkingTree: Boolean(git('status', '--porcelain')),
+    modelMode: 'local-protocol-fixture',
+  });
+  let webService;
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); }
+    finally {
+      try { await webService?.close(); }
+      finally { await rm(workspace, { recursive: true, force: true }); }
+    }
+  });
+  const backendPort = await freePort();
+  const webPort = await freePort();
+  const apiUrl = 'http://127.0.0.1:' + backendPort;
+  const origin = 'http://127.0.0.1:' + webPort;
+  const binary = openCodeBinary();
+  const nativeVersion = execFileSync(binary, ['--version'], { cwd: workspace,
+    env: { ...safeEnv, HOME: workspace, OPENCODE_DISABLE_AUTOUPDATE: 'true' }, encoding: 'utf8', timeout: 10_000 }).trim();
+  assert.match(nativeVersion, /\bv?2\./, 'The core E2E suite requires OpenCode v2');
+  const release = join(workspace, 'installers');
+  await mkdir(release);
+  await run(process.execPath, ['deploy/collectors/build-opencode.mjs', release], { cwd: projectRoot, timeout: 35_000 });
+  const web = await prepareWeb(workspace, apiUrl, join(artifacts, 'web-build.log'));
+  webService = serverProcess(['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(webPort)],
+    web, { ...safeEnv, AGENT_INSIGHT_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: '1' }, join(artifacts, 'web.log'));
+  await healthy(origin + '/login', webService);
+  const { chromium } = await import('playwright');
+  const executablePath = process.env.CORE_E2E_CHROME_PATH;
+  browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
+  return async (id, scenario) => {
+    const root = join(workspace, id);
+    const logs = join(artifacts, id);
+    const workingDirectory = join(root, 'workspace');
+    const home = join(root, 'home');
+    const configDir = join(home, '.config', 'opencode');
+    const configPath = join(configDir, 'opencode.json');
+    await Promise.all([workingDirectory, configDir, logs].map(directory => mkdir(directory, { recursive: true, mode: 0o700 })));
+    const stack = 'core-e2e-' + randomUUID().slice(0, 12);
+    const compose = (...args) => run('docker', ['compose', '-p', stack,
+      '-f', 'deploy/compose/observation-acceptance.yaml', ...args],
+    { cwd: projectRoot, timeout: 75_000, env: { ...process.env, OBS_TEST_ANALYTICAL_PORT: '' } });
+    const stages = [];
+    const token = randomUUID() + randomUUID();
+    const username = 'e2e-owner';
+    const password = 'e2e-' + randomUUID();
+    const faultDistribution = id === '005' ? join(root, 'fault-release') : undefined;
+    let backend;
+    let browserContext;
+    let model;
+    let result = 'FAIL';
+    let errorMessage;
+    const evidence = (name, data) => {
+      assert.match(name, /^[a-zA-Z0-9_.-]+$/);
+      return writeJson(join(logs, name.endsWith('.json') ? name : name + '.json'), data);
+    };
+    try {
+      model = await modelFixture();
+      await writeJson(configPath, nativeConfig(model.origin));
+      await compose('up', '-d', '--wait', '--wait-timeout', '55', 'clickhouse');
+      const { stdout: analytical } = await compose('port', 'clickhouse', '8123');
+      const runtimeEnv = { ...safeEnv, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'),
+        XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state'), XDG_CACHE_HOME: join(home, '.cache'),
+        OPENCODE_CONFIG_DIR: configDir, OPENCODE_DISABLE_MODELS_FETCH: 'true', OPENCODE_DISABLE_AUTOUPDATE: 'true',
+        OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true', OPENCODE_DISABLE_CLAUDE_CODE: 'true',
+        AGENT_INSIGHT_HOME: join(home, '.agent-insight') };
+      if (faultDistribution) {
+        await cp(new URL('./005/release/', import.meta.url), faultDistribution, { recursive: true });
+      }
+      const env = {
+        ...runtimeEnv, OBS_PORT: String(backendPort), OBS_HOST: '127.0.0.1', OBS_TOKEN: token,
+        OBS_ARTIFACT_DIRECTORY: join(root, 'artifacts'), OBS_WORK_FALLBACK_MS: '250',
+        CLICKHOUSE_URL: 'http://' + analytical.trim(), SQLITE_PATH: join(root, 'platform.sqlite3'),
+        PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: username, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
+        PLATFORM_LOCAL_ACCOUNT_ORIGIN: origin, PLATFORM_LOCAL_ACCOUNT_ALLOW_HTTP_LOOPBACK: '1',
+        PLATFORM_INSTALL_ARTIFACT_DIRECTORY: release, PLATFORM_MODEL_ALLOWED_ORIGINS: model.origin,
+        PLATFORM_SETTINGS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+        EVALUATION_OPENCODE_BINARY: binary, EVALUATION_OPENCODE_CONFIG: configPath, EVALUATION_OPENCODE_MODEL: 'fixture/' + fixtureModel,
+        ...(faultDistribution && { PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: faultDistribution }),
+      };
+      const migration = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], projectRoot, env,
+        join(logs, 'migration.log'));
+      const [migrationCode] = await once(migration.child, 'exit');
+      await migration.close();
+      assert.equal(migrationCode, 0, 'Migration failed. Log: ' + migration.log);
+      backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot, env, join(logs, 'api.log'));
+      await healthy(apiUrl + '/ready', backend);
+      browserContext = await browser.newContext({ locale: 'zh-CN' });
+      const page = await browserContext.newPage();
+      page.setDefaultTimeout(15_000);
+      const apiResponse = async (path, options = {}) => {
+        assert.ok(path.startsWith('/') && !path.startsWith('//'), 'Requests must stay on the isolated E2E platform');
+        const { method = 'GET', body, headers = {}, status = 200 } = options;
+        const multipart = body instanceof FormData;
+        const cookie = (await browserContext.cookies(origin)).map(({ name, value }) => name + '=' + value).join('; ');
+        const response = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(20_000),
+          headers: { Origin: origin, ...(cookie && { Cookie: cookie }),
+            ...(body !== undefined && !multipart && { 'Content-Type': 'application/json' }), ...headers },
+          body: body === undefined || multipart ? body : JSON.stringify(body) });
+        if (status !== null) assert.equal(response.status, status,
+          path + ' returned HTTP ' + response.status + ' ' + (response.ok ? '' : (await response.clone().text()).slice(0, 900)));
+        return response;
+      };
+      const request = async (path, options) => {
+        const response = await apiResponse(path, options);
+        return response.status === 204 ? undefined : response.headers.get('content-type')?.includes('json') ? response.json() : response.text();
+      };
+      const login = async () => {
+        await page.goto(origin + '/login');
+        await page.locator('input[autocomplete=username]').fill(username);
+        await page.locator('input[type=password]').fill(password);
+        const form = page.locator('form').filter({ has: page.locator('input[type=password]') });
+        await form.getByRole('button', { name: /登录|Sign In/i }).click();
+        await page.waitForURL(url => url.pathname !== '/login');
+        const stored = await browserContext.cookies(origin);
+        assert.ok(stored.some(item => item.name === 'ai_account_session'));
+      };
+      const installOpenCode = async () => {
+        const platform = process.platform === 'darwin' ? 'macos' : 'linux';
+        const path = '/v1/platform/installers/standard?platform=' + platform + '&frameworks=opencode';
+        const { apiKey, username: owner, frameworks } = await request(path, { method: 'POST' });
+        assert.equal(owner, username);
+        assert.ok(frameworks[platform].includes('opencode'));
+        const script = await request(path, { headers: { Authorization: 'Bearer ' + apiKey } });
+        const installer = join(root, 'install-opencode.sh');
+        await writeFile(installer, script, { mode: 0o600 });
+        await run('bash', [installer], { env: runtimeEnv, cwd: workingDirectory, timeout: 20_000 });
+        const local = await readFile(join(runtimeEnv.AGENT_INSIGHT_HOME, '.env'), 'utf8');
+        assert.ok(local.includes('AGENT_INSIGHT_API_KEY=' + apiKey) && local.includes('AGENT_INSIGHT_PLATFORM_URL=' + origin));
+        await stat(join(configDir, 'plugins', 'opencode-collector.js'));
+        return { env: runtimeEnv, configDir, configPath, apiKey };
+      };
+      const runOpenCode = async (args, { cwd = workingDirectory, env = runtimeEnv, timeoutMs = toolTimeout } = {}) => {
+        try {
+          const command = args[0] === 'run' && !args.includes('--standalone')
+            ? ['run', '--standalone', ...args.slice(1)] : args;
+          const pending = run(binary, command, { cwd, env, timeout: timeoutMs, maxBuffer: 12 * 1024 ** 2 });
+          pending.child.stdin.end();
+          const { stdout, stderr } = await pending;
+          return { stdout, stderr, code: 0 };
+        } catch (error) {
+          if (typeof error.code !== 'number') throw error;
+          return { stdout: error.stdout, stderr: error.stderr, code: error.code };
+        }
+      };
+      const stage = async (name, perform) => {
+        const entry = { name, status: 'RUNNING' };
+        stages.push(entry);
+        const begin = Date.now();
+        try {
+          const details = await perform();
+          Object.assign(entry, { status: 'PASS', details });
+          return details;
+        } catch (error) {
+          Object.assign(entry, { status: error.code === 'CORE_E2E_BLOCKED' ? 'BLOCKED' : 'FAIL', error: error.message });
+          throw error;
+        } finally {
+          entry.elapsedMs = Date.now() - begin;
+          await evidence('stages', stages);
+        }
+      };
+      await scenario({
+        root, projectRoot, page, browserContext, origin, username, password, workspace: workingDirectory,
+        modelOrigin: model.origin, modelName: fixtureModel, modelId: 'fixture/' + fixtureModel,
+        authorization: 'Bearer ' + token, request, apiResponse, stage, poll, evidence,
+        login, installOpenCode, runOpenCode, opencodeBinary: binary, runtimeEnv, setModelHandler: model.setHandler, apiUrl,
+      });
+      assert.deepEqual(model.evidence().errors, [], 'Unexpected model fixture calls');
+      result = 'PASS';
+    } catch (error) {
+      result = error.code === 'CORE_E2E_BLOCKED' ? 'BLOCKED' : 'FAIL';
+      errorMessage = error.message;
+      throw error;
+    } finally {
+      await writeJson(join(logs, 'result.json'), { id, result, error: errorMessage, stages, model: model?.evidence(), nativeVersion });
+      const results = await Promise.allSettled([browserContext?.close(), backend?.close(), model?.close()]);
+      await compose('down', '--volumes', '--timeout', '4');
+      for (const cleanup of results) if (cleanup.status === 'rejected') throw cleanup.reason;
+    }
+  };
+}

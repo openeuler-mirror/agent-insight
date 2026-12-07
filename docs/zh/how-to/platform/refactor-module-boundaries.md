@@ -69,6 +69,15 @@
 OBS_TEST_TRANSACTIONAL=postgresql node --import tsx --test --test-concurrency=2 test/ST/*.test.mjs
 ```
 
+核心 E2E 沿用上游 `master` 的五个场景编号。001 验证登录、模型和设备接入，002 验证原生 OpenCode 和 Trace，003 验证 Skill 生命周期，004 验证已有 Trace 的评测、诊断与优化，005 验证故障检测、中断与恢复。准备仓库和 Web 依赖、Docker、Chrome 及 OpenCode v2 后，从仓库根目录单独运行：
+
+```sh
+npm ci --prefix test/support/core-e2e
+CORE_E2E_CASES=all node --test test/ST/core-e2e.test.mjs
+```
+
+将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
+
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 
 在仓库根目录使用 TypeScript 5.9.3 检查全部 core 接口、SDK 声明和契约调用示例：
@@ -292,8 +301,8 @@ Goal Plus 专用观测页、安装选项和快照接口已下线。已有 Goal P
 - 联合安装按所选框架组合。发布时运行 `node deploy/collectors/build-client-install.mjs <产物目录>`，在同一清单中登记安装脚本、采集器和插件包。构建完成后将平台指向新产物目录。构建需要仓库的 Node.js 依赖及 Python 3。Claude Code 使用原生 OTLP Logs 配置，Dify 在 Compose 部署目录运行脚本。安装页按实际分发文件显示可用系统，客户端自动使用 `default`。
 - 客户端下载从 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 读取实际发布文件。目录中的 `manifest.json` 版本为 1。`installers` 登记 `variant`、`platform`、`frameworks`、`path`，`assets` 登记 `key`、可选 `file` 和 `path`。路径相对发布目录。缺失产物返回明确的错误码。
 - 文档接口接收 UTF-8。使用 `PLATFORM_PDFTOTEXT_BINARY` 指定已安装的 PDF 文本提取程序绝对路径后，也可解析含文本的 PDF。
-- 在设备列表中打开 RAS 配置，从右栏顶部的框架标签或「配置来源」中的状态卡切换平台。状态卡分别显示覆盖项数量和同步状态。桌面两栏独立滚动，「保存并通知同步」留在配置栏底部。窄屏按设备列表、配置区的顺序显示。保存并通知后，设备可在 10 分钟内通过心跳领取配置快照，过期后可重新发起同步。设备写入本地后显示「已发布」，RAS 加载并回报后显示「已生效」。
-- 在已登记设备上配置 `DEVICE_CLIENT_URL`、`DEVICE_CLIENT_PROJECT_ID`、`DEVICE_CLIENT_ID`、`DEVICE_CLIENT_TOKEN` 和 `DEVICE_RAS_CONFIG_DIRECTORY`，运行 `node --import tsx apps/client/cli/sync-ras.ts`。每台设备使用自己的配置目录。命令校验设备身份、配置版本及校验和，原子写入对应的 `<platform>.json`，然后发送「已写入设备」回执。运行时完成加载后，可通过同一个回执接口报告 `loaded`。
+- 在设备列表中打开 RAS 配置，从右栏顶部的框架标签或「配置来源」中的状态卡切换平台。状态卡分别显示覆盖项数量和同步状态。桌面两栏独立滚动，「保存并通知同步」留在配置栏底部。窄屏按设备列表、配置区的顺序显示。保存并通知后，平台向已连接的设备推送配置。未确认的快照在 10 分钟内可以补发，过期后可重新发起同步。设备写入本地后显示「已发布」，RAS 加载并回报后显示「已生效」。
+- 在已登记设备上配置 `DEVICE_CLIENT_URL`、`DEVICE_CLIENT_ID`、`DEVICE_CLIENT_TOKEN`、`DEVICE_CLIENT_STATE_DIRECTORY` 和 `DEVICE_RAS_CONFIG_DIRECTORY`，运行 `node --import tsx apps/client/cli/execute-evaluations.ts`。每台设备使用自己的配置目录。客户端校验快照的设备身份、版本及校验和，原子写入对应的 `<platform>.json`，通过同一 WebSocket 回报写入和加载状态。只同步 RAS 配置的设备也可使用这一入口。
 
 ### 运行实验与评分
 
