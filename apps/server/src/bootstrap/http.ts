@@ -3,6 +3,7 @@ import { createTaskModelController } from '../controllers/task-model';
 import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
 import { composeDiagnosisCopilot } from './diagnosis-copilot';
 import { loadPlatformSkills } from './builtin-skills';
+import { diagnosisOptimizationKind } from '../../../../packages/core/optimization/application/diagnosis-copilot';
 import { composeOptimizationCandidates } from './optimization-candidates';
 import { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
@@ -136,7 +137,6 @@ import { createAgentEvaluationVersionsController } from '../controllers/agent-ev
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createModelConfigurationMock } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-mock';
 import { createStoredModelConfiguration } from '../../../../packages/core/foundation/model-config/adapters/model-configuration-storage';
@@ -237,14 +237,15 @@ import { createExperimentCatalog } from '../../../../packages/core/evaluation/ap
 import { createDeviceExecutionAuthorizer, createDeviceExecutionController, parseDeviceEvaluationResult } from '../controllers/device-execution';
 import { createDeviceExecutionSocket, type DeviceSocketHandler } from '../controllers/device-execution-socket';
 import { createDeviceControl } from '../controllers/device-control';
-import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { createWorkTrigger } from '../http/work-trigger';
+import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
 import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
+import type { WorkQueue } from '../../../../packages/core/foundation/storage/runtime/work-notifications';
 import { DEFAULT_PROJECT_ID } from '../../../../packages/core/foundation/common/context/deployment-project';
 import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluation/application/evaluation-task-records';
 
@@ -682,7 +683,8 @@ const evaluationConfiguration = process.env.EVALUATION_CONFIGURATION_MOCK === '1
 const evaluationConfigurationController = createEvaluationConfigurationController(evaluationConfiguration, authorize, maxEvaluationBodyBytes,
   createDocumentParser(undefined, 512 * 1024));
 const externalScores = createExternalScoreImports(runner);
-const evaluationTaskRecords = createEvaluationTaskRecords(runner);
+const evaluationTaskRecords = createEvaluationTaskRecords(runner,
+  kind => kind === diagnosisOptimizationKind ? 'skill-optimization' : 'evaluation-task');
 const evaluationJobs = createEvaluationJobs({
   records: evaluationTaskRecords, datasets, configs: evaluationConfiguration, evaluators, runtimes,
   readTrace: service.getTraceDetail, model: completeWorkspaceText, reporter,
@@ -1321,23 +1323,6 @@ server.listen(port, listenHost);
 
 let running = true;
 const shutdownSignal = new AbortController();
-async function work(name: string, workOnce: (context: WorkspaceContext) => Promise<boolean>) {
-  let nextFailureLogAt = 0;
-  while (running) {
-    const requestId = randomUUID();
-    try {
-      const worked = await workOnce({ projectId, workspaceId: projectId, principalId: name, requestId, signal: shutdownSignal.signal });
-      if (!worked) await delay(120);
-      nextFailureLogAt = 0;
-    } catch (error) {
-      if (Date.now() >= nextFailureLogAt) {
-        reporter.capture(error, { requestId, module: name, instanceId });
-        nextFailureLogAt = Date.now() + 10_000;
-      }
-      await delay(500);
-    }
-  }
-}
 function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => Promise<boolean>) {
   return createWorkTrigger(async () => {
     while (running) {
@@ -1349,53 +1334,65 @@ function wakeableWorker(name: string, workOnce: (context: WorkspaceContext) => P
   }, error => reporter.capture(error, { requestId: randomUUID(), module: name, instanceId }));
 }
 
-const traceWorker = wakeableWorker('observation-worker', service.workOnce);
-const traceVisibilityWorker = wakeableWorker('trace-visibility-worker', traceVisibility.workOnce);
-const experimentWorker = wakeableWorker('evaluation-worker', experiments.workOnce);
-const diagnosisOptimizationWorker = wakeableWorker('skill-optimization-worker',
+const eventWorkers = new Map<WorkQueue, ReturnType<typeof wakeableWorker>>();
+const scheduledWorkers = [wakeableWorker('evaluation-experiment-watch-worker', experimentWatch.workOnce)];
+function scheduleWorker(queue: WorkQueue, name: string, workOnce: (context: WorkspaceContext) => Promise<boolean>, scheduled = false) {
+  const worker = wakeableWorker(name, workOnce);
+  eventWorkers.set(queue, worker);
+  if (scheduled) scheduledWorkers.push(worker);
+}
+scheduleWorker('trace-index', 'observation-worker', service.workOnce);
+scheduleWorker('trace-visibility', 'trace-visibility-worker', traceVisibility.workOnce);
+scheduleWorker('ordinary-experiment', 'evaluation-worker', experiments.workOnce);
+scheduleWorker('skill-optimization', 'skill-optimization-worker',
   createEvaluationTaskWorker(diagnosisCopilot.workerRecords, reporter, leaseMs, diagnosisCopilot.handlers));
-const wakeWorkers = () => { traceWorker.wake(); traceVisibilityWorker.wake(); experimentWorker.wake(); diagnosisOptimizationWorker.wake(); };
-const workFallback = setInterval(wakeWorkers, workFallbackMs).unref();
+scheduleWorker('evaluation-task', 'evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
+  ...(!evaluationRequestsMockEnabled && evaluationJobs.handlers), ...(specialized === nativeSpecialized.service && nativeSpecialized.handlers),
+  ...(!workbenchMockEnabled && nativeGrayscale.handlers), ...(!skillOptimization && candidateComposition.handlers),
+}));
+scheduleWorker('trace-deletion', 'observation-deletion-worker', traceDeletion.workOnce);
+scheduleWorker('experiment-retry', 'evaluation-worker', experimentRetries.workOnce);
+if (!diagnosis) scheduleWorker('case-diagnosis', 'case-diagnosis-worker', caseDiagnosisJobs.workOnce);
+if (datasetGeneration === nativeDatasetGeneration) scheduleWorker('dataset-generation', 'dataset-generation-worker', nativeDatasetGeneration.workOnce);
+if (evaluationConfiguration === nativeEvaluationConfiguration) scheduleWorker('configuration-parse', 'evaluation-config-worker', nativeEvaluationConfiguration.workOnce);
+if (evaluationBatch === recordedBatch) scheduleWorker('recorded-batch', 'evaluation-worker', recordedBatch.workOnce);
+if (nativeBenchmark) scheduleWorker('benchmark', 'benchmark-worker', context => nativeBenchmark.work(context.projectId), true);
+if (!mockStandaloneTrajectory || !mockExperimentTrajectory) scheduleWorker('trajectory', 'trajectory-worker', nativeTrajectory.workOnce, true);
+if (nativeWorkbench) scheduleWorker('workbench', 'workbench-worker', nativeWorkbench.workOnce, true);
+if (workbenchQuality) scheduleWorker('workbench-repair', 'workbench-repair-worker', workbenchQuality.workOnce);
+if (nativeAgentDebug) scheduleWorker('agent-debug', 'agent-debug-worker', nativeAgentDebug.workOnce);
+if (nativeDebugWorkbench) scheduleWorker('debug-workbench', 'debug-workbench-worker', nativeDebugWorkbench.workOnce);
+
+const periodicWorkers = new Set(scheduledWorkers);
+const fallbackWorkers = [...eventWorkers.values()].filter(worker => !periodicWorkers.has(worker));
+const wakeAllWorkers = () => {
+  for (const worker of fallbackWorkers) worker.wake();
+  for (const worker of periodicWorkers) worker.wake();
+};
+const workFallback = setInterval(() => {
+  for (const worker of fallbackWorkers) worker.wake();
+}, workFallbackMs).unref();
+const scheduledScan = setInterval(() => {
+  for (const worker of periodicWorkers) worker.wake();
+}, Math.min(1000, workFallbackMs)).unref();
 const workListener = storage.transactional.listenForWork({
   wake(queue) {
-    switch (queue) {
-      case 'trace-index': traceWorker.wake(); break;
-      case 'trace-visibility': traceVisibilityWorker.wake(); break;
-      case 'ordinary-experiment': experimentWorker.wake(); break;
-      case 'device-execution': deviceSocket.wake(); break;
-      case 'skill-optimization': diagnosisOptimizationWorker.wake(); break;
-    }
+    if (queue === 'device-execution') deviceSocket.wake();
+    else eventWorkers.get(queue)?.wake();
   },
-  subscribed() { wakeWorkers(); deviceSocket.wake(); },
+  subscribed() { wakeAllWorkers(); deviceSocket.wake(); },
   onError(error) { reporter.capture(error, { requestId: randomUUID(), module: 'work-notifications', instanceId }); },
 });
-wakeWorkers();
+wakeAllWorkers();
 
-const workers = Promise.all([
-  work('evaluation-experiment-watch-worker', experimentWatch.workOnce),
-  work('evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
-    ...(!evaluationRequestsMockEnabled && evaluationJobs.handlers), ...(specialized === nativeSpecialized.service && nativeSpecialized.handlers),
-    ...(!workbenchMockEnabled && nativeGrayscale.handlers), ...(!skillOptimization && candidateComposition.handlers),
-  })),
-  work('observation-deletion-worker', traceDeletion.workOnce),
-  work('evaluation-worker', experimentRetries.workOnce),
-  ...(!diagnosis ? [work('case-diagnosis-worker', caseDiagnosisJobs.workOnce)] : []),
-  ...(datasetGeneration === nativeDatasetGeneration ? [work('dataset-generation-worker', nativeDatasetGeneration.workOnce)] : []),
-  ...(evaluationConfiguration === nativeEvaluationConfiguration ? [work('evaluation-config-worker', nativeEvaluationConfiguration.workOnce)] : []),
-  ...(evaluationBatch === recordedBatch ? [work('evaluation-worker', recordedBatch.workOnce)] : []),
-  ...(nativeBenchmark ? [work('benchmark-worker', context => nativeBenchmark.work(context.projectId))] : []),
-  ...(!mockStandaloneTrajectory || !mockExperimentTrajectory ? [work('trajectory-worker', nativeTrajectory.workOnce)] : []),
-  ...(nativeWorkbench ? [work('workbench-worker', nativeWorkbench.workOnce)] : []),
-  ...(workbenchQuality ? [work('workbench-repair-worker', workbenchQuality.workOnce)] : []),
-  ...(nativeAgentDebug ? [work('agent-debug-worker', nativeAgentDebug.workOnce)] : []),
-  ...(nativeDebugWorkbench ? [work('debug-workbench-worker', nativeDebugWorkbench.workOnce)] : [])]);
 function shutdown() {
   if (!running) return;
   running = false;
   shutdownSignal.abort();
   clearInterval(workFallback);
-  const stopping = Promise.all([workers, deviceSocket.close(), workListener.close(), traceWorker.close(), experimentWorker.close(),
-    diagnosisOptimizationWorker.close(), traceVisibilityWorker.close()]);
+  clearInterval(scheduledScan);
+  const finishing = [...fallbackWorkers, ...periodicWorkers].map(worker => worker.close());
+  const stopping = Promise.all([deviceSocket.close(), workListener.close(), ...finishing]);
   server.close(() => { void stopping.finally(() => storage.close()); });
 }
 process.once('SIGTERM', shutdown);

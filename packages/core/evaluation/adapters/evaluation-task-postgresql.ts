@@ -1,3 +1,4 @@
+import { notifyWork, type WorkQueue } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
@@ -104,7 +105,8 @@ function view(row: Row): EvaluationTaskRecord {
   };
 }
 
-export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceContext>): EvaluationTaskRecords & {
+export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceContext>,
+  queueForKind: (kind: string) => WorkQueue = () => 'evaluation-task'): EvaluationTaskRecords & {
   enqueueIn: typeof enqueueIn;
   finishIn: typeof finishIn;
   readIn: typeof readIn;
@@ -201,7 +203,10 @@ export function createEvaluationTaskRecords(runner: TransactionRunner<WorkspaceC
       if ((last?.job_id ?? null) !== spec.previousId) throw changed();
     }
     const [row] = (await db.execute(insert, query)).rows;
-    if (row) return view(row);
+    if (row) {
+      await notifyWork(db, queueForKind(spec.kind));
+      return view(row);
+    }
     const saved = await replay(db, query);
     if (saved) return saved;
     throw requestError('EVALUATION_JOB_ACTIVE', 'conflict', '已有一项同类评测任务正在运行。');

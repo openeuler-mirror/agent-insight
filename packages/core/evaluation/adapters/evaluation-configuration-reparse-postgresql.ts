@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -80,6 +81,7 @@ export function createPostgresConfigurationReparse(runner: TransactionRunner<Wor
     }
     const json = JSON.stringify({ ...configuration, parseStatus: 'parsing' });
     await db.execute(writeConfiguration, { ...input, json, previous: stored.config_json });
+    await notifyWork(db, 'configuration-parse');
   });
   const claimOperation = storage.transaction('claim', async (db, context, leaseMs: number) => {
     const token = randomUUID();

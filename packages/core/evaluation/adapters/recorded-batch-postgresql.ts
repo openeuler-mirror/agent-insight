@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -198,6 +199,7 @@ export function createRecordedBatchPostgresql(runner: TransactionRunner<Workspac
         if (active) throw recordedBatchConflict();
         const work = selectWork(task, command);
         await session.execute(queue, { ...operation, runId: command.runId, work });
+        await notifyWork(session, 'recorded-batch');
         result = { id: command.runId, state: 'queued' };
       }
       await session.execute(saveReceipt, { ...operation, digest, receipt: result });

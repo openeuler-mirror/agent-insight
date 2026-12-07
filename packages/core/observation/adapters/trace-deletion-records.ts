@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
@@ -82,7 +83,10 @@ export function createObservationDeletionRecords(runner: TransactionRunner<Works
       await session.executeMany(deleteAnnotations, positions);
       if (!item.spanIds) await session.execute(deleteTags, key);
     }
-    if (entries.length) await markTraceVisibilityDirty(session, context, traceIds);
+    if (entries.length) {
+      await markTraceVisibilityDirty(session, context, traceIds);
+      await notifyWork(session, 'trace-deletion');
+    }
   });
   const claimPurge = operations.transaction('claim-purge', async (session, context, token: string) => {
     const [row] = (await session.execute(claim, { projectId: context.projectId, token })).rows;

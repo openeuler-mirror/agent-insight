@@ -255,8 +255,12 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     const key = { ...context, id };
     const [before] = await session.lockRows(lockCase, key, 'exclusive');
     const row = data<NativeBenchmarkCase>(before);
+    const wasSubmitted = row.result.runStatus === 'submitted';
     const result = change(row);
-    if (JSON.stringify(row) !== before.record_json) await session.execute(saveCase, { ...key, row });
+    if (JSON.stringify(row) !== before.record_json) {
+      await session.execute(saveCase, { ...key, row });
+      if (!wasSubmitted && row.result.runStatus === 'submitted') await notifyWork(session, 'benchmark');
+    }
     return result;
   }
   const mutateCase = storage.transaction('change-case', changeCaseIn);

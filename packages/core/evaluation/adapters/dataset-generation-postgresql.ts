@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -95,7 +96,10 @@ export function createDatasetGenerationRecords(runner: TransactionRunner<Workspa
       input: { config: TraceDatasetGenerationConfig; digest: string; id: string; jobId: string; projectId: string; workspaceId: string; ownerId: string; },
       digest: string,
     ) => {
-      if ((await session.execute(insert, input)).affectedRows) return { datasetId: input.id, jobId: input.jobId };
+      if ((await session.execute(insert, input)).affectedRows) {
+        await notifyWork(session, 'dataset-generation');
+        return { datasetId: input.id, jobId: input.jobId };
+      }
       const [previous] = await session.query(readKey, input);
       if (!previous || previous.request_digest !== digest) throw conflict();
       return { datasetId: previous.dataset_id, jobId: previous.job_id };

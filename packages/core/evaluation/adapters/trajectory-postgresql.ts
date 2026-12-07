@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -170,6 +171,7 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
         await session.execute(createRun, { ...target, run });
         await session.executeMany(createEntry, entries.map(value => ({ ...target, ...value })));
         await saveExperimentDataset(session, target, run);
+        if (entries.length) await notifyWork(session, 'trajectory');
         return run.runId;
       }
       const current = await requireLockedRun(session, target);
@@ -185,6 +187,7 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
       if (existing.length + unseen.length > 500) throw trajectoryError('TRAJECTORY_CASE_LIMIT', 'capacity', '每次轨迹评测最多保存 500 项结果。');
       await session.executeMany(createEntry, unseen.map(value => ({ ...target, ...value })));
       await saveExperimentDataset(session, target, current);
+      if (unseen.length) await notifyWork(session, 'trajectory');
       return run.runId;
     });
   const listRunsOperation = storage.snapshot('list-runs',
@@ -263,6 +266,7 @@ export function createTrajectoryRecords(runner: TransactionRunner<WorkspaceConte
         throw trajectoryError('TRAJECTORY_RETRY_NOT_ALLOWED', 'conflict', '只有部分评测、失败或取消的用例可以重评。');
       }
       await session.execute(resetEntry, { ...target, status: job.status });
+      await notifyWork(session, 'trajectory');
       return resultId;
     });
   const updateWatchOperation = storage.transaction('update-watch',

@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
@@ -114,7 +115,10 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
   const createExperimentOperation = storage.transaction('create-experiment',
     async (db, _context, scope: Owner, operation: WorkbenchOperation, experiment: NativeWorkbenchExperiment) => {
       const result = await saveReceipt(db, { ...scope, ...operation }, experiment);
-      if (result.id === experiment.id) await db.execute(insertExperiment, { ...scope, id: experiment.id, experiment });
+      if (result.id === experiment.id) {
+        await db.execute(insertExperiment, { ...scope, id: experiment.id, experiment });
+        if (nextWorkbenchWork(experiment)) await notifyWork(db, 'workbench');
+      }
       return result;
     });
   const listExperimentsOperation = storage.snapshot('list-experiments',
@@ -169,6 +173,7 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
     if (current.deleted) throw missing();
     const { result, experiment } = update(current);
     await db.execute(saveExperiment, { ...key, experiment });
+    if (nextWorkbenchWork(experiment)) await notifyWork(db, 'workbench');
     if (op) await saveReceipt(db, op, result);
     return result;
   });

@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ApiError } from '../../foundation/common/errors/safe-error';
@@ -177,6 +178,7 @@ export function createAgentDebugRecords(runner: TransactionRunner<WorkspaceConte
     }
     const { rows: [row] } = await db.execute(newJob, { ...ownedKey, id, subjectId,
       fingerprint: data.fingerprint, input: data.input, requestId: context.requestId });
+    await notifyWork(db, kind === 'case-diagnosis' ? kind : kind === 'workbench' ? 'debug-workbench' : 'agent-debug');
     return decode(row);
   });
   const runClearReport = operations.transaction('clear-report', async (db, context, subjectId: string) => {

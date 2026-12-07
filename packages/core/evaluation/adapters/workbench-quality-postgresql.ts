@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -87,6 +88,7 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
       const [record] = await db.query(findOperation, operation);
       if (!record || record.request_digest !== digest || record.response_id !== entry.id) throw keyConflict();
     }
+    if (created.affectedRows && entry.kind === 'repair' && entry.status === 'queued') await notifyWork(db, 'workbench-repair');
     return { record: await find(db, { ...scoped, id: entry.id }), reused: !created.affectedRows };
   });
   const changeOperation = storage.transaction('change',
@@ -97,7 +99,10 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
       const record = unpack(row);
       if (record.kind !== 'repair') throw missing();
       const entry = transform(record);
-      if (entry !== record) await db.execute(update, { ...selector, entry });
+      if (entry !== record) {
+        await db.execute(update, { ...selector, entry });
+        if (entry.status === 'queued') await notifyWork(db, 'workbench-repair');
+      }
       return entry;
     });
   const claimOperation = storage.transaction('claim',

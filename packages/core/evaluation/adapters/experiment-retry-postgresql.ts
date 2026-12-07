@@ -1,3 +1,4 @@
+import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
 import { randomUUID } from 'node:crypto';
@@ -111,6 +112,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       if ((await db.query(findActive, query)).length) throw busy();
       const retryId = randomUUID();
       await db.execute(insert, { ...query, ...select(unpack(base)), retryId });
+      await notifyWork(db, 'experiment-retry');
       return { id: retryId, state: 'queued' as const };
     });
   const replayOperation = storage.snapshot('replay',

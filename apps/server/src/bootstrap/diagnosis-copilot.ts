@@ -8,7 +8,6 @@ import type { ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords
 import type { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import type { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
-import { notifyWork } from '../../../../packages/core/foundation/storage/runtime/work-notifications';
 import { confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
   type DiagnosisRunDraft, type DiagnosisRunEvent, type DiagnosisRunInput } from '../../../../packages/core/optimization/application/diagnosis-copilot';
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
@@ -66,7 +65,6 @@ export function composeDiagnosisCopilot(options: {
       const task = await tasks.enqueueIn(db, context, { id, kind, scopeKey: row.id, key: id,
         fingerprint: planId, input, view: [] });
       row.diagnosisRunId = task.id;
-      await notifyWork(db, 'skill-optimization');
       return runView(task);
     }));
   const finish = storage.transaction('save-run-draft', (db, context, task: ClaimedEvaluationTask, outcome: DiagnosisOutcome) => {

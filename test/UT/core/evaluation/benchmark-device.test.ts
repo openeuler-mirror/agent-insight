@@ -99,6 +99,7 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   assert.deepEqual(await peer.acknowledge(owner, 'device-1', sent.messageId, ack), { state: 'processed' });
   assert.equal((await b.report(owner, experiment.id, {})).cases[0].runStatus, 'submitted');
   assert.deepEqual((await a.artifact(owner, saved.artifactId)).bytes, bytes);
+  assert(notified.includes('benchmark'));
 
   const copied = await b.copy(owner, experiment.id, { taskId: preparation.taskId, contextDigest: preparation.contextDigest }, 'copy');
   assert.equal(notified.at(-1), 'device-execution');
