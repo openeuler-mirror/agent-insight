@@ -9,6 +9,7 @@
 - 新 API 和数据模型的设计登记在 [design/](design/README.md)。开发或部署方式发生变化时同步更新 [docs/](docs/README.md)。有多种合理的跨模块方案时，先对齐职责边界。
 - 新增或调整页面、交互和用户可见文案时，同一改动必须同步更新 [中文词典](apps/web/src/i18n/zh.json) 与 [英文词典](apps/web/src/i18n/en.json)。界面通过文案键读取，保持两份词典的键和插值参数一致。代码评审核对中英文展示及布局。
 - 类型契约用 TypeScript 5.9.3 执行 `tsc -p tsconfig.contracts.json`。单元测试放 `test/UT/` 并按 Core、Server、Web 或设备的业务模块组织，使用 `npm test` 递归执行。系统测试直接放 `test/ST/`。功能迁入时增加对应验证，注明实际覆盖范围。
+- 已有功能变更直接扩展对应的现有 UT，优先更新已有用例的输入和断言。全新功能才按所属模块新增独立 UT。
 
 ## 1. 分支与 PR 流程
 

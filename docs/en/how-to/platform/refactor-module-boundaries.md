@@ -31,7 +31,7 @@ Source deployments load the extension directories directly. The API image includ
 
 ## Run unit and system tests
 
-Run `npm test` at the repository root to discover unit tests recursively. Tests are grouped by caller and business module. They guard contracts, authorization, errors, versioning, transactions, retries and state transitions. Run `npm --prefix apps/web test` for the Web subset.
+Run `npm test` at the repository root to discover unit tests recursively. Tests are grouped by caller and business module. They guard contracts, authorization, errors, versioning, transactions, retries and state transitions. For changes to existing features, extend the relevant unit tests by updating existing inputs and assertions first. Add dedicated unit tests to the owning module when introducing a new feature. Run `npm --prefix apps/web test` for the Web subset.
 
 Run the flat system-test directory with isolated PostgreSQL and ClickHouse in Docker. The model test endpoint is local. Supply the actual `EXPERIMENT_TEST_OPENCODE_BINARY` path to exercise Agent and device execution.
 

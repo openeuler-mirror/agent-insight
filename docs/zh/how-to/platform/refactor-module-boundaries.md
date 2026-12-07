@@ -61,7 +61,7 @@
 
 ### 单测与系统验收
 
-在根目录运行 `npm test` 递归执行 `test/UT/`。单测按调用层和业务模块归档，重点检查输入输出、授权、错误、版本、事务、幂等和状态转换。完整的页面或服务流程由平铺的 `test/ST/` 覆盖。需要只跑 Web 单测时，使用 `npm --prefix apps/web test`。
+在根目录运行 `npm test` 递归执行 `test/UT/`。单测按调用层和业务模块归档，重点检查输入输出、授权、错误、版本、事务、幂等和状态转换。已有功能变更直接扩展对应的现有 UT，优先更新已有用例的输入和断言。全新功能才按所属模块新增独立 UT。完整的页面或服务流程由平铺的 `test/ST/` 覆盖。需要只跑 Web 单测时，使用 `npm --prefix apps/web test`。
 
 在 Docker 中使用隔离的 PostgreSQL 和 ClickHouse 运行系统测试。模型测试使用本地协议服务。设置 `EXPERIMENT_TEST_OPENCODE_BINARY` 为实际 OpenCode 可执行文件后，也会验证 Agent 和设备执行。
 
