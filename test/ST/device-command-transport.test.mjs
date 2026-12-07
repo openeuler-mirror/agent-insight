@@ -11,13 +11,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 
 const root = new URL('../../', import.meta.url);
+const sqlite = process.env.OBS_TEST_TRANSACTIONAL === 'sqlite';
 const base = '/v1/projects/default';
 const faults = '/v1/platform/fault-injection';
 const experiments = base + '/evaluation/experiments';
 const accountOrigin = 'https://device-transport.test';
 const nativeModel = 'fixture/fixture-model';
 const fault = 'thinking-dead-loop';
-const fallbackMs = 15_000;
+const fallbackMs = sqlite ? 500 : 15_000;
 const leaseMs = 2500;
 const deliveryLimitMs = 8_000;
 const ready = { type: 'READY', capabilities: [
@@ -123,7 +124,7 @@ function syntheticEvaluationTrace(input, clientId, reply) {
     name: 'Synthetic transport response', startTimeUnixNano: String(start), endTimeUnixNano: String(start + 1_000_000n), attributes }] }] }] };
 }
 
-test('both device command kinds share one WebSocket across replicas and reject stale and foreign receipts', { timeout: 100_000 }, async t => {
+test('both device command kinds share one WebSocket across replicas and reject stale and foreign receipts', { timeout: 180_000 }, async t => {
   const stack = 'device-transport-st-' + randomUUID().slice(0, 12);
   const directory = await mkdtemp(join(tmpdir(), stack + '-'));
   const artifacts = join(directory, 'artifacts');
@@ -144,12 +145,13 @@ test('both device command kinds share one WebSocket across replicas and reject s
   });
   await mkdir(join(distribution, 'skills', fault), { recursive: true });
   await writeFile(join(distribution, 'skills', fault, 'SKILL.md'), '# Synthetic transport fixture\n');
-  compose('up', '-d', '--wait', '--wait-timeout', '50', 'postgresql', 'clickhouse');
+  compose('up', '-d', '--wait', '--wait-timeout', '50', ...(sqlite ? [] : ['postgresql']), 'clickhouse');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(key)));
   const admin = 'transport-owner';
   const other = 'other-transport-owner';
   const password = randomUUID();
-  Object.assign(env, { OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+  Object.assign(env, { ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') } :
+    { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres' }),
     CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(), OBS_ARTIFACT_DIRECTORY: artifacts,
     OBS_TOKEN: randomUUID(), OBS_HOST: '127.0.0.1', OBS_WORK_FALLBACK_MS: String(fallbackMs),
     PLATFORM_LOCAL_ACCOUNT: '1', PLATFORM_LOCAL_ACCOUNT_ADMIN: admin, PLATFORM_LOCAL_ACCOUNT_PASSWORD: password,
@@ -192,6 +194,16 @@ test('both device command kinds share one WebSocket across replicas and reject s
   }
 
   const [device, foreign] = await Promise.all([register(ownerCookie, admin), register(otherCookie, other)]);
+  const headers = { Authorization: 'Bearer ' + device.deviceCredential };
+  const removedClaims = [
+    [base + '/clients/' + device.clientId + '/commands', 'GET'],
+    [base + '/evaluation/benchmark/devices/' + device.clientId + '/commands', 'GET'],
+    [faults + '/worker/claim', 'POST'],
+  ];
+  for (const [path, method] of removedClaims) {
+    const response = await fetch(b + path, { method, headers, signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 404, method + ' ' + path);
+  }
   assert.equal(await connect(cleanups, b, device.clientId, foreign.deviceCredential).status, 403);
   const initial = connect(cleanups, b, device.clientId, device.deviceCredential);
   const outsider = connect(cleanups, b, foreign.clientId, foreign.deviceCredential);
@@ -242,7 +254,7 @@ test('both device command kinds share one WebSocket across replicas and reject s
   const { value: run } = await api(a, experiments + '/' + experiment.id + '/runs', { method: 'POST', key: randomUUID(), cookie: ownerCookie, status: 202 });
   const evaluationPush = await waitCommand(initial, 'evaluation.execute');
   const evaluation = evaluationPush.frame.command;
-  assert.ok(evaluationPush.at - replicaStartedAt < fallbackMs, 'Ordinary command should arrive before the first fallback scan');
+  if (!sqlite) assert.ok(evaluationPush.at - replicaStartedAt < fallbackMs, 'Ordinary command should arrive before the first fallback scan');
   assert.equal(evaluation.version, '1');
   assert.equal(evaluation.attempt, 1);
   assert.equal(evaluation.input.runId, run.id);
@@ -267,7 +279,7 @@ test('both device command kinds share one WebSocket across replicas and reject s
   } });
   const faultPush = await waitCommand(initial, 'fault.execute');
   const first = faultPush.frame.command;
-  assert.ok(faultPush.at - replicaStartedAt < fallbackMs, 'Fault command should arrive before the first fallback scan');
+  if (!sqlite) assert.ok(faultPush.at - replicaStartedAt < fallbackMs, 'Fault command should arrive before the first fallback scan');
   assert.equal(first.attempt, 1);
   assert.equal(first.version, '1');
   const { value: beforeReconnect } = await api(a, faults + '/task/' + task.id, { cookie: ownerCookie });

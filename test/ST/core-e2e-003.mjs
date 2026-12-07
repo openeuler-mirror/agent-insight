@@ -204,12 +204,19 @@ async function candidateComparison(ctx, inputs) {
   });
   const rootSpan = randomBytes(8).toString('hex');
   const candidateDigest = 'sha256:' + hash(JSON.stringify(Object.entries(candidateFiles).sort()));
-  const imported = await ctx.request(observation + '/traces/imports', post({
+  const payload = {
     format: 'agent-insight.trace-bundle', version: 2, traceId, spans: [
       evidence(baseline, base.skill.digest, rootSpan),
       evidence(candidate, candidateDigest, randomBytes(8).toString('hex'), rootSpan),
     ],
-  }, 201));
+  };
+  const imported = await ctx.poll(async () => {
+    const response = await ctx.apiResponse(observation + '/traces/imports', post(payload, null));
+    const result = await response.json();
+    if (response.status === 503 && result.code === 'TRACE_IMPORT_PENDING') return null;
+    assert.equal(response.status, 201, JSON.stringify(result));
+    return result;
+  }, Boolean, { timeoutMs: 45_000 });
   const trace = await ctx.request(observation + '/traces/' + imported.rootExecutionId);
   const { artifact } = await ctx.request(observation + '/traces/' + trace.traceId + '/snapshots',
     post({ revision: trace.revision }, 201, 'comparison-snapshot-' + id));

@@ -55,7 +55,7 @@ export interface NativeBenchmarkRecords {
   refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
   activeDevices(context: WorkspaceContext): Promise<Set<string>>;
   readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number): Promise<readonly string[]>;
-  claimExecution<T>(context: WorkspaceContext, clientId: string, delivery: 'legacy' | 'socket', at: number,
+  claimExecution<T>(context: WorkspaceContext, clientId: string, at: number,
     claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator) => T): Promise<T | undefined>;
   due(projectId: string): Promise<BenchmarkCaseLocator | undefined>;
   getCase(locator: BenchmarkCaseLocator): Promise<NativeBenchmarkCase>;

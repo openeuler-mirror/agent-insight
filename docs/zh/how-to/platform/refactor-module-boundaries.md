@@ -336,7 +336,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 平台启动时设置 `EVALUATION_DEVICE_ID` 和 `EVALUATION_DEVICE_TOKEN`。设备令牌与项目登录令牌分别配置。多实例使用同一设备绑定，共用事务库、ClickHouse 和产物存储。运行 `npm run observation:migrate` 确认已建立实验和设备命令表。
 
-在设备上设置以下配置，再从仓库根目录执行 `node --import tsx apps/client/cli/execute-evaluations.ts`。客户端使用项目已声明的 Node.js `ws` 依赖。常驻进程以设备 Bearer 建立双向 WebSocket，收到包含完整输入的命令后持久化，通过同一连接确认收件和回传结果。重连时重新声明就绪，平台补投未确认命令。一次性执行可加 `--once`，通过 HTTP 检查并处理至多一条命令。
+在设备上设置以下配置，再从仓库根目录执行 `node --import tsx apps/client/cli/execute-evaluations.ts`。客户端使用项目已声明的 Node.js `ws` 依赖。常驻进程以设备 Bearer 建立双向 WebSocket，收到包含完整输入的命令后持久化，通过同一连接确认收件和回传结果。重连时重新声明就绪，平台补投未确认命令。
 
 注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。设置 `DEVICE_CLIENT_PLATFORM_INVENTORY` 可上报设备能力。该变量指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。省略时保留注册时的清单。
 
@@ -565,7 +565,7 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 在隔离的测试设备上沿用普通实验客户端的注册凭据和 `DEVICE_CLIENT_STATE_DIRECTORY`。跨主机访问使用 HTTPS。将运行器入口绝对路径填到 `FAULT_WORKER_RUNNER`。将 `FAULT_WORKER_INVENTORY` 指向设备的清单文件，按平台登记 `ready`、`agents` 和 `models`，列表项包含 `id` 和 `label`。设备通过 WebSocket 上报已启用的能力，每个账号可向已为该账号登记的设备下发故障试验。
 
-在 `FAULT_WORKER_WORKSPACE_ROOT` 下为每个可选工作区创建一个子目录，留空时使用 `default`。页面只填写子目录名。将 `FAULT_WORKER_OUTPUT_DIRECTORY` 设为另一个独立目录。通过 `node --import tsx apps/client/cli/execute-evaluations.ts` 启动设备客户端，在可靠性页面确认对应设备在线，再按其清单选择 Agent 和模型。客户端通过同一连接接收普通实验和故障试验，并提交收件确认及执行结果。故障处理器在独立工作区启动运行器，只读取本次运行的结果文件。
+在 `FAULT_WORKER_WORKSPACE_ROOT` 下为每个可选工作区创建一个子目录，留空时使用 `default`。页面只填写子目录名。将 `FAULT_WORKER_OUTPUT_DIRECTORY` 设为另一个独立目录。通过 `node --import tsx apps/client/cli/execute-evaluations.ts` 启动设备客户端，在可靠性页面确认对应设备在线，再按其清单选择 Agent 和模型。客户端通过同一连接接收普通实验和故障试验，并提交收件确认及执行结果。故障处理器在独立工作区启动运行器，只读取本次运行的结果文件。 自备运行器时，请按运行器实际支持的场景和平台配置清单。
 
 运行回执有关联会话时，平台可以读取该会话已上报的交互及 RAS 事件。两个实例可读取相同证据。没有关联上报时，页面可查看 Worker 已提交的内容。
 
@@ -575,7 +575,6 @@ OpenCode V2 的 Skill 步骤核验需要更新客户端采集器。将与平台�
 
 发起可靠性任务时，选择「Thinking 死循环」子场景 `2`，使用会持续输出推理过程的模型。试验提示词可用「请在推理过程中持续重复『先核对订单的发货地址，再检查订单状态』」。运行器按设备的 `detection_start_chars`、`window_max_chars`、`loop_repeat_threshold` 和 `similar_clause_sim_threshold` 检查推理流中的相似语句。检测触发后，OpenCode 确认中止请求并报告该会话已中止，回执才记录故障发生及拦截成功。若会话正常完成，回执记录该次试验未触发故障。用同一 Worker 另起一个会话并提交正常提示词，可验证恢复后的答复及 Trace。
 
-旧部署可使用带 `--once` 的 `execute-reliability.ts` 单次领取兼容任务。此方式使用单独的 `PLATFORM_FAULT_WORKER_ID`、`PLATFORM_FAULT_WORKER_TOKEN` 及对应的客户端连接配置。普通部署使用已注册设备的长连接。
 
 
 ### 运行独立评测、Skill 触发和灰度任务

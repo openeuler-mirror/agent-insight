@@ -1382,7 +1382,7 @@ test('experiment execution and scores are reproducible across two platform insta
   await t.test('pushes a durable command across instances and retries delivery after disconnection', { skip: !runtime }, async t => {
     const devicePath = base + '/clients/' + deviceId;
     const commandsPath = devicePath + '/commands';
-    assert.equal((await request(a, commandsPath))[0], 401, 'a project token cannot claim as a device');
+    assert.equal((await request(a, commandsPath))[0], 404, 'the task path requires a WebSocket upgrade');
     assert.equal(await openDeviceSocket(t, a, commandsPath, token).status, 401);
     assert.equal(await openDeviceSocket(t, b, commandsPath.replace(deviceId, 'another-device'), deviceToken).status, 403);
     const firstConnection = openDeviceSocket(t, b, commandsPath, deviceToken);
@@ -1444,7 +1444,7 @@ test('experiment execution and scores are reproducible across two platform insta
 
   await t.test('dispatches to a separate device, archives its Trace and scores the indexed output', { skip: !runtime }, async t => {
     const devicePath = base + '/clients/' + deviceId + '/commands';
-    assert.equal((await request(a, devicePath))[0], 401, 'project token cannot claim device commands');
+    assert.equal((await request(a, devicePath))[0], 404, 'the task path requires a WebSocket upgrade');
     const wrongScope = await fetch(b + devicePath.replace(deviceId, 'other-device'), {
       headers: { authorization: 'Bearer ' + deviceToken },
     });

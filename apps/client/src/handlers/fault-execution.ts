@@ -138,7 +138,7 @@ export async function createFaultExecutionHandler(
   const { binary, workspaceRoot, output, platforms, runnerEnv } = await readFaultRunnerSettings(env);
   if (!Object.values(platforms).some(platform => platform.ready)) return;
   return {
-    capability: { type: kind, version: '1', inventory: { platforms } },
+    capability: { type: kind, version: '1', inventory: { platforms, catalogScenarios: !pinConfig } },
     interrupted: () => ({ error: 'FAULT_WORKER_INTERRUPTED' }),
     cancelled: () => ({ stopped: true }),
     rejected: (_command, result) => (result as { error?: unknown; stopped?: unknown })?.error ||

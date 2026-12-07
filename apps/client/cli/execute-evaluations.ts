@@ -8,12 +8,10 @@ import type { DevicePlatformReport } from '../../../packages/core/foundation/dev
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool } from '../src/bootstrap/device-command-worker';
-import { createEvaluationWorker } from '../src/bootstrap/evaluation-worker';
-import { createEvaluationChannel, DeviceRequestError } from '../src/communication/evaluation-channel';
-import { openEvaluationSpool } from '../src/communication/evaluation-spool';
+import { DeviceRequestError } from '../src/communication/device-request';
 import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../src/communication/evaluation-websocket';
 import { createBenchmarkRunner } from '../src/handlers/benchmark-execution';
-import { createEvaluationCommandHandler, createEvaluationHandler } from '../src/handlers/evaluation-execution';
+import { createEvaluationCommandHandler } from '../src/handlers/evaluation-execution';
 import { createFaultExecutionHandler } from '../src/handlers/fault-execution';
 
 function required(name: string) {
@@ -55,7 +53,7 @@ async function readPlatformInventory(path: string): Promise<DevicePlatformReport
   }
 }
 
-async function openWorker(config: { url: string; token: string; projectId: string; clientId: string }, scope: string, once: boolean) {
+async function openWorker(config: { url: string; token: string; projectId: string; clientId: string }, scope: string) {
   const directory = required('DEVICE_CLIENT_STATE_DIRECTORY');
   const binary = process.env.DEVICE_OPENCODE_BINARY;
   const model = process.env.DEVICE_OPENCODE_MODEL;
@@ -63,13 +61,6 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     binary, cwd: process.env.DEVICE_OPENCODE_WORKING_DIRECTORY || process.cwd(),
     configPath: process.env.DEVICE_OPENCODE_CONFIG, model, agent: process.env.DEVICE_OPENCODE_AGENT,
   });
-  if (once) {
-    if (!runtime) throw new Error('DEVICE_CLIENT_CONFIGURATION_MISSING_DEVICE_OPENCODE_BINARY');
-    const spool = await openEvaluationSpool(directory, scope);
-    const channel = createEvaluationChannel(config, { transport: 'rest' });
-    return { spool, channel, worker: createEvaluationWorker(spool, channel, createEvaluationHandler(runtime, config)),
-      benchmarkSpool: undefined, startControl: undefined };
-  }
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
   const fault = await createFaultExecutionHandler(process.env, process.env.OPEN_CODE_FAULT_BINARY ? async signal => {
     if (!control) throw new Error('DEVICE_CONFIGURATION_CONTROL_UNAVAILABLE');
@@ -105,14 +96,12 @@ async function openWorker(config: { url: string; token: string; projectId: strin
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--once')) throw new Error('DEVICE_CLIENT_INVALID_ARGUMENTS');
+  if (process.argv.length > 2) throw new Error('DEVICE_CLIENT_INVALID_ARGUMENTS');
   const url = required('DEVICE_CLIENT_URL');
   const token = required('DEVICE_CLIENT_TOKEN');
   const identity = { projectId: deploymentProjectId(process.env.DEVICE_CLIENT_PROJECT_ID), clientId: required('DEVICE_CLIENT_ID') };
-  const once = args[0] === '--once';
   const scope = createHash('sha256').update(JSON.stringify([new URL(url).href.replace(/\/$/, ''), identity])).digest('hex');
-  const { spool, channel, worker, benchmarkSpool, startControl } = await openWorker({ url, token, ...identity }, scope, once);
+  const { spool, channel, worker, benchmarkSpool, startControl } = await openWorker({ url, token, ...identity }, scope);
   const lock = await spool.lock();
   let benchmarkLock: Awaited<ReturnType<typeof spool.lock>> | undefined;
   let control: Awaited<ReturnType<typeof startDeviceControl>> | undefined;
@@ -125,16 +114,15 @@ async function main() {
   try {
     benchmarkLock = await benchmarkSpool?.lock();
     const signal = AbortSignal.any([stop.signal, lock.signal, ...(benchmarkLock ? [benchmarkLock.signal] : [])]);
-    control = await startControl?.(signal);
+    control = await startControl(signal);
     while (!signal.aborted) {
       try {
         const worked = await worker.work(signal);
-        if (once) return;
         if (worked) retryDelay = 1000;
       } catch (error) {
         if (stop.signal.aborted) return;
         if (lockLost()) throw new Error('DEVICE_CLIENT_SPOOL_LOCK_LOST');
-        if (once || error instanceof DeviceRequestError && (error.status === 401 || error.status === 403)) throw error;
+        if (error instanceof DeviceRequestError && (error.status === 401 || error.status === 403)) throw error;
         process.stderr.write(errorCode(error) + '\n');
         await delay(retryDelay + Math.floor(Math.random() * 500), undefined, { signal }).catch(() => undefined);
         retryDelay = Math.min(retryDelay * 2, 30_000);

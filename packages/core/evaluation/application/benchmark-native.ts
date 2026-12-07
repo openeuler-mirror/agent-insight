@@ -100,7 +100,6 @@ export interface NativeBenchmarkConfig {
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
   readonly deviceSocket: BenchmarkDeviceSocket;
   readonly artifactUpload: BenchmarkArtifactAdmission;
-  claimDevice(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
   work(projectId: string): Promise<boolean>;
 } {
   if (Buffer.byteLength(config.signingKey) < 32) throw new Error('Benchmark callback signing key must contain at least 32 bytes.');
@@ -131,7 +130,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     readyClients: (context, clients) => records.readySocketClients(context, clients, now()),
     async claim(context, clientId) {
       const current = now();
-      const sent = await records.claimExecution(context, clientId, 'socket', current, (row, record, locator) => {
+      const sent = await records.claimExecution(context, clientId, current, (row, record, locator) => {
         const { deviceDelivery: previous, result } = row;
         if (record.cancelled || !(result.runStatus === 'pending' || result.runStatus === 'dispatching' &&
           previous && previous.acknowledgedAt === undefined && row.availableAt <= current)) return;
@@ -381,20 +380,6 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   return Object.assign(service, {
     deviceSocket,
     artifactUpload: { authenticate: callbacks.authenticate, prepareUpload: callbacks.prepareUpload },
-    async claimDevice(context: WorkspaceContext, clientId: string) {
-      await records.recordPoll(context, clientId);
-      const current = now();
-      const item = await records.claimExecution(context, clientId, 'legacy', current, (row, record, locator) => {
-        const { result } = row;
-        if (row.deviceDelivery || record.cancelled || settledBenchmarkCase(result) || result.runStatus === 'submitted') return;
-        if (result.runStatus === 'pending') {
-          row.availableAt = row.executionDeadline = current + record.experiment.plan.timeoutSeconds * 1000 + 60_000;
-          result.runStatus = 'dispatching';
-        } else if (!row.executionDeadline || row.executionDeadline <= current) return;
-        return executionJob(record, locator, row);
-      });
-      return { items: item ? [item] : [] };
-    },
     async work(projectId: string) {
       const locator = await records.due(projectId);
       if (!locator) return false;

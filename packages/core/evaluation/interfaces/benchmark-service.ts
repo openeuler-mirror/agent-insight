@@ -201,7 +201,6 @@ export interface BenchmarkExperimentOverview {
 export interface BenchmarkService {
   readonly callbacks?: BenchmarkCallbackService;
   readonly deviceSocket?: BenchmarkDeviceSocket;
-  claimDevice?(context: WorkspaceContext, clientId: string): Promise<{ items: BenchmarkDeviceJob[] }>;
   dataset(context: WorkspaceContext, revision?: string): Promise<BenchmarkDataset>;
   recognizesDataset(id: string): boolean;
   recognizesExperiment(id: string): boolean;

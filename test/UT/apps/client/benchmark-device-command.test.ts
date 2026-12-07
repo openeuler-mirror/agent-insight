@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -108,33 +109,40 @@ process.stdout.write(JSON.stringify({ artifacts: ['a.txt','b.txt'].map(name => (
   assert.deepEqual(await spool.pending(), []);
 });
 
-test('reports an uncertain Benchmark start on the shared channel without running the executable again', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ai-benchmark-command-restart-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const input = { runId: 'br-interrupted', caseId: 'case', externalCaseId: 'external', adapterKey: 'fixture', agent: 'local',
-    model: '', timeoutSeconds: 30, input: 'trial', payload: null, callbackToken: 'benchmark-callback-fixture-token' };
-  const command = { type: 'benchmark.execute', version: '1', messageId: input.runId, correlationId: 'experiment', attempt: 1, input,
-    payload: { id: input.runId, revision: '1', projectId: 'default', sizeBytes: 1, digest: 'stable' } };
-  const config = { url: 'http://127.0.0.1:1', projectId: 'default', clientId: 'dev', token: 'benchmark-callback-fixture-token' };
-  const spool = await openDeviceCommandSpool(root, 'shared');
-  const outcomes = await openBenchmarkSpool(root, 'benchmark');
-  await spool.save({ command, started: true });
-  await outcomes.save({ command: { ...input, messageId: input.runId }, started: true });
-  const handler = createBenchmarkCommandHandler(outcomes, {
-    async progress() { assert.fail('interrupted Benchmark cannot emit new progress'); },
-  }, config, async () => assert.fail('uncertain Benchmark execution must not run again'));
-  const worker = createDeviceCommandWorker(spool, {
-    async receive() { assert.fail('unexpected claim'); }, cancelSignal: () => new AbortController().signal,
-    async ack() { return 'received'; },
-    async upload(_command, value) {
-      const result = value as BenchmarkExecutionCompletion;
-      assert.equal(result.status, 'failed');
-      assert.equal(result.error?.code, 'DEVICE_BENCHMARK_RUN_INTERRUPTED');
-      assert.deepEqual(result.artifacts, []);
-      return 'failed';
-    },
-  }, [handler]);
-  assert.equal(await worker.work(), true);
-  assert.deepEqual(await outcomes.pending(), []);
-  assert.deepEqual(await spool.pending(), []);
-});
+for (const fenced of [false, true]) {
+  test('reports an uncertain Benchmark start without running the executable again' + (fenced ? ' and archives a fenced result' : ''), async t => {
+    const root = await mkdtemp(join(tmpdir(), 'ai-benchmark-command-restart-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const input = { runId: 'br-interrupted', caseId: 'case', externalCaseId: 'external', adapterKey: 'fixture', agent: 'local',
+      model: '', timeoutSeconds: 30, input: 'trial', payload: null, callbackToken: 'benchmark-callback-fixture-token' };
+    const command = { type: 'benchmark.execute', version: '1', messageId: input.runId, correlationId: 'experiment', attempt: 1, input,
+      payload: { id: input.runId, revision: '1', projectId: 'default', sizeBytes: 1, digest: 'stable' } };
+    const config = { url: 'http://127.0.0.1:1', projectId: 'default', clientId: 'dev', token: 'benchmark-callback-fixture-token' };
+    const spool = await openDeviceCommandSpool(root, 'shared');
+    const outcomes = await openBenchmarkSpool(root, 'benchmark');
+    await spool.save({ command, started: true });
+    await outcomes.save({ command: { ...input, messageId: input.runId }, started: true });
+    const handler = createBenchmarkCommandHandler(outcomes, {
+      async progress() { assert.fail('interrupted Benchmark cannot emit new progress'); },
+    }, config, async () => assert.fail('uncertain Benchmark execution must not run again'));
+    const worker = createDeviceCommandWorker(spool, {
+      async receive() { assert.fail('unexpected claim'); }, cancelSignal: () => new AbortController().signal,
+      async ack() { return 'received'; },
+      async upload(_command, value) {
+        const result = value as BenchmarkExecutionCompletion;
+        assert.equal(result.status, 'failed');
+        assert.equal(result.error?.code, 'DEVICE_BENCHMARK_RUN_INTERRUPTED');
+        assert.deepEqual(result.artifacts, []);
+        if (fenced) throw new DeviceRequestError(409, 'BENCHMARK_CALLBACK_CONFLICT');
+        return 'failed';
+      },
+    }, [handler]);
+    assert.equal(await worker.work(), true);
+    assert.deepEqual(await outcomes.pending(), []);
+    assert.deepEqual(await spool.pending(), []);
+    if (fenced) {
+      const archived = JSON.parse(await readFile(join(root, 'benchmark', input.runId + '.json.rejected'), 'utf8'));
+      assert.equal(archived.completion.error.code, 'DEVICE_BENCHMARK_RUN_INTERRUPTED');
+    }
+  });
+}

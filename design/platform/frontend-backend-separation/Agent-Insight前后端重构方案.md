@@ -73,7 +73,7 @@ flowchart TB
 | E1 评测 | 保存实验和任务，安排执行与评分，记录取消请求。执行方领取任务、报告进度，评测模块决定中断后从哪一步恢复。 | `evaluation/` |
 | E2 诊断 | 分析运行记录，给出问题、依据和诊断报告。对后台诊断任务，诊断模块保存进度并定义可重试的步骤。 | `diagnosis/` |
 | E3 优化 | 根据诊断结果生成待验证的 Skill 版本，调用评测验证改动效果。 | `optimization/` |
-| E4 设备命令 | 持久登记发给设备的命令。HTTP 领取时从共享记录分配命令。若启用 WebSocket 推送，将命令送到持有设备连接的进程。按命令编号保存收件确认和执行结果，设备重连后补投未确认命令，客户端按编号去重。 | `foundation/device-commands/` |
+| E4 设备命令 | 持久登记发给设备的命令。平台从共享记录分配命令，并通过 WebSocket 发送给持有设备连接的进程。按命令编号保存收件确认和执行结果，设备重连后补投未确认命令，客户端按编号去重。 | `foundation/device-commands/` |
 | E5 项目与鉴权 | 负责 IAM 登录和外部账号绑定。Controller 处理跳转和回调，认证适配器验证外部身份，模块按提供方和稳定账号标识找到同一个平台用户。登录时无需选项目，访问项目时再由 `AccessService.authorize()` 检查成员权限。 | `project-auth/` |
 
 `foundation/` 集中放平台共用的代码。除了设备命令，里面还有设备通信协议、存储、日志和平台内置 Agent 运行时。
@@ -83,7 +83,7 @@ flowchart TB
 | 位置 | 维护什么 |
 | --- | --- |
 | `apps/web/` | 页面、组件、HTTP 请求和界面错误展示。 |
-| `apps/server/` | `rest-interfaces/` 放 OpenAPI；`controllers/` 接页面和设备的 HTTP 请求，设备领取命令、确认和回传结果的入口在 `clients.ts`，OTLP Trace 上报由 `traces.ts` 接收；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
+| `apps/server/` | `rest-interfaces/` 放 OpenAPI；`controllers/` 接页面和设备的 HTTP 请求，设备命令下发、收件确认和结果走同一条 WebSocket，OTLP Trace 上报由 `traces.ts` 接收；`bootstrap/` 按配置创建服务，把服务交给对应的请求处理函数，然后启动 HTTP 服务。 |
 | `apps/client/` | `src/communication/` 负责与平台可靠收发，`src/handlers/` 分派平台命令。`cli/` 接收本机管理命令，两种入口共用 `src/capabilities/` 中的业务能力。 |
 | `packages/core/` | 包含观测、评测、诊断、优化、项目与鉴权五个业务模块，以及平台通用能力 foundation。五个业务模块的公开服务、扩展接口和调用所需类型统一放在各自的 `interfaces/`。业务流程和内部协作契约放 `application/`，共用入参校验放 `validation/`，格式转换和存储接入放 `adapters/`。 |
 | `packages/core/foundation/storage/` | 稳定存储接口、数据库及文件和缓存实现、表结构迁移。从本包 `index.ts` 导入。 |

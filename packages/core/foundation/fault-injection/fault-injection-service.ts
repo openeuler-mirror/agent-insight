@@ -69,10 +69,12 @@ export interface FaultDeviceCommand extends Envelope {
   readonly attempt: number;
   readonly input: FaultDeviceInput;
 }
+export interface FaultDeliveryDevice { clientId: string; ownerId: string }
+
 export interface FaultDeviceGateway {
-  register(context: WorkspaceContext, deviceId: string, heartbeat: WorkerHeartbeat): Promise<void>;
-  refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
-  readyOwners(context: WorkspaceContext, ownerIds: readonly string[]): Promise<readonly string[]>;
+  register(context: WorkspaceContext, deviceId: string, heartbeat: WorkerHeartbeat & { catalogScenarios?: boolean }): Promise<void>;
+  refresh(context: WorkspaceContext, devices: readonly FaultDeliveryDevice[]): Promise<void>;
+  readyClients(context: WorkspaceContext, devices: readonly FaultDeliveryDevice[]): Promise<readonly string[]>;
   claim(context: WorkspaceContext, deviceId: string): Promise<FaultDeviceCommand | null>;
   acknowledge(context: WorkspaceContext, deviceId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
     Promise<{ state: 'received' | 'processed' | 'failed' }>;
@@ -101,7 +103,6 @@ export interface FaultInjectionService {
   stopTasks(context: CallContext, ids: readonly string[]): Promise<number>;
   deleteTasks(context: CallContext, ids: readonly string[]): Promise<number>;
   heartbeat(context: WorkerContext, input: WorkerHeartbeat): Promise<{ ok: true; workerId: string; lastSeenAt: string; renewed?: string[] }>;
-  claim(context: WorkerContext, limit: number): Promise<{ runs: WorkClaim[]; commands: WorkerStop[] }>;
   commands(context: WorkerContext): Promise<WorkerStop[]>;
   collect(context: WorkerContext, runId: string, progress: FaultProgress): Promise<{ ok: true; status: FaultStatus; runId: string }>;
   trace(context: CallContext, runId: string): Promise<{

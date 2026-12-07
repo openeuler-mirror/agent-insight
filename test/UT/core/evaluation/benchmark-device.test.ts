@@ -66,7 +66,7 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   assert.equal(sent.input.runId, sent.messageId);
   assert.equal(sent.payload.digest, 'sha256:' + createHash('sha256').update(JSON.stringify(sent.input)).digest('hex'));
   assert.equal(await peer.claim(owner, 'device-1'), null);
-  assert.deepEqual((await b.claimDevice(owner, 'device-1')).items, []);
+  assert.deepEqual(await peer.readyClients(owner, ['device-1']), []);
   const token = await a.callbacks!.authenticate({ projectId: owner.projectId, kind: 'execution', credential: sent.input.callbackToken });
   const bytes = Buffer.from('{"status":"shipped"}');
   const file = { name: 'answer.json', mediaType: 'application/json', bytes,

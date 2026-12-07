@@ -6,13 +6,32 @@ import {
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
 import type { DeviceCommandHandler } from '../bootstrap/device-command-worker';
-import { validateEvaluationCommand } from '../communication/evaluation-channel';
+import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
+import { deviceIdPattern as idPattern } from '../communication/device-request';
 
 const maximumJsonOutputBytes = 512 * 1024;
 
 type EvaluationTrace = ReturnType<typeof encodeOpenCodeRun>;
 interface EvaluationRuntime {
   execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace }>;
+}
+
+function validateEvaluationCommand(value: DeviceSocketCommand): DeviceEvaluationCommand {
+  const command = value as DeviceEvaluationCommand;
+  const input = command?.input;
+  if (!input || command.type !== deviceEvaluationKind || command.version !== '1' ||
+      typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
+      typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
+      typeof input.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(input.traceId) || /^0+$/.test(input.traceId) ||
+      typeof input.spanId !== 'string' || !/^[a-f0-9]{16}$/.test(input.spanId) || /^0+$/.test(input.spanId) ||
+      typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.includes('\0') ||
+      Buffer.byteLength(input.prompt) > 24 * 1024 || !Number.isSafeInteger(input.timeoutMs) ||
+      input.timeoutMs < 1 || input.timeoutMs > 300_000 ||
+      (input.model !== undefined && (typeof input.model !== 'string' || input.model.length > 256 ||
+        !/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/.test(input.model)))) {
+    throw new Error('DEVICE_COMMAND_INVALID');
+  }
+  return command;
 }
 
 const traceTooLarge = () => new ApplicationError({ code: 'DEVICE_EVALUATION_TRACE_TOO_LARGE', category: 'payload-too-large',

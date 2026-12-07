@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, type TestContext } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { createEvaluationChannel, DeviceRequestError } from '../../../../apps/client/src/communication/evaluation-channel';
+import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
+import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../../apps/client/src/communication/evaluation-websocket';
 import type { DeviceEvaluationCommand } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const input = {
@@ -65,10 +66,11 @@ function push(socket: WebSocket, task = command) {
 
 test('receives complete tasks over one authenticated WebSocket without a REST fetch', async t => {
   const remote = await fixture(t, socket => push(socket));
-  const channel = createEvaluationChannel(remote.config);
-  t.after(() => channel.close?.());
-  const [first] = await channel.poll(AbortSignal.timeout(2000));
-  const [second] = await channel.poll(AbortSignal.timeout(2000));
+  const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
+    [{ type: 'evaluation.execute', version: '1' }]);
+  t.after(() => channel.close());
+  const first = await channel.receive(AbortSignal.timeout(2000));
+  const second = await channel.receive(AbortSignal.timeout(2000));
   assert.deepEqual(first, command);
   assert.deepEqual(second, command);
   assert.deepEqual(remote.upgrades, [{ url: path, auth: `Bearer ${token}` }]);
@@ -84,19 +86,21 @@ test('re-opens a disconnected WebSocket and receives the renewed task', async t 
     if (connection === 1) socket.terminate();
     else push(socket, renewed);
   });
-  const channel = createEvaluationChannel(remote.config);
-  t.after(() => channel.close?.());
-  await assert.rejects(channel.poll(AbortSignal.timeout(2000)), /DEVICE_WEBSOCKET_DISCONNECTED/);
-  assert.deepEqual(await channel.poll(AbortSignal.timeout(2000)), [renewed]);
+  const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
+    [{ type: 'evaluation.execute', version: '1' }]);
+  t.after(() => channel.close());
+  await assert.rejects(channel.receive(AbortSignal.timeout(2000)), /DEVICE_WEBSOCKET_DISCONNECTED/);
+  assert.deepEqual(await channel.receive(AbortSignal.timeout(2000)), renewed);
   assert.equal(remote.upgrades.length, 2);
   assert.deepEqual(remote.requests, []);
 });
 
 test('rejects an invalid device on upgrade without falling back to REST', async t => {
   const remote = await fixture(t, () => {}, '403 Forbidden');
-  const channel = createEvaluationChannel(remote.config);
-  t.after(() => channel.close?.());
-  await assert.rejects(channel.poll(AbortSignal.timeout(2000)), error =>
+  const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
+    [{ type: 'evaluation.execute', version: '1' }]);
+  t.after(() => channel.close());
+  await assert.rejects(channel.receive(AbortSignal.timeout(2000)), error =>
     error instanceof DeviceRequestError && error.status === 403 && error.code === 'DEVICE_SCOPE_FORBIDDEN');
   assert.equal(remote.upgrades.length, 1);
   assert.deepEqual(remote.requests, []);
@@ -104,9 +108,10 @@ test('rejects an invalid device on upgrade without falling back to REST', async 
 
 test('reports a proxy that serves only HTTP on the WebSocket path', async t => {
   const remote = await fixture(t, () => {}, '200 OK');
-  const channel = createEvaluationChannel(remote.config);
-  t.after(() => channel.close?.());
-  await assert.rejects(channel.poll(AbortSignal.timeout(2000)), error =>
+  const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
+    [{ type: 'evaluation.execute', version: '1' }]);
+  t.after(() => channel.close());
+  await assert.rejects(channel.receive(AbortSignal.timeout(2000)), error =>
     error instanceof DeviceRequestError && error.status === 200 && error.code === 'DEVICE_WEBSOCKET_UPGRADE_REQUIRED');
   assert.equal(remote.upgrades.length, 1);
   assert.deepEqual(remote.requests, []);
@@ -115,17 +120,10 @@ test('reports a proxy that serves only HTTP on the WebSocket path', async t => {
 test('aborting an idle receiver closes the connection without fetching work', async t => {
   const pending = new AbortController();
   const remote = await fixture(t, () => pending.abort());
-  const channel = createEvaluationChannel(remote.config);
-  t.after(() => channel.close?.());
-  await assert.rejects(channel.poll(pending.signal), { name: 'AbortError' });
+  const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
+    [{ type: 'evaluation.execute', version: '1' }]);
+  t.after(() => channel.close());
+  await assert.rejects(channel.receive(pending.signal), { name: 'AbortError' });
   assert.equal(remote.countReady(), 1);
   assert.deepEqual(remote.requests, []);
-});
-
-test('the explicitly selected one-shot REST transport still fetches once', async t => {
-  const remote = await fixture(t, () => assert.fail('unexpected upgrade'));
-  const channel = createEvaluationChannel(remote.config, { transport: 'rest' });
-  assert.deepEqual(await channel.poll(AbortSignal.timeout(2000)), [command]);
-  assert.deepEqual(remote.requests, [`GET ${path}`]);
-  assert.deepEqual(remote.upgrades, []);
 });

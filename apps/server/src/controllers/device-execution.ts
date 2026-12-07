@@ -7,12 +7,11 @@ import type { ApiError } from '../../../../packages/core/foundation/common/error
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
 import type { Ack } from '../../../../packages/core/foundation/device-protocol';
 import {
-  maximumDeviceEvaluationResultBytes, type DeviceEvaluationCommand, type DeviceEvaluationResult,
+  maximumDeviceEvaluationResultBytes, type DeviceEvaluationResult,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { json, readJsonPayload } from '../http/project-request';
 
 interface DeviceExecutionService {
-  claim(context: WorkspaceContext, clientId: string): Promise<DeviceEvaluationCommand | null>;
   acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: Ack & { attempt: number }): Promise<Delivery>;
   complete(context: WorkspaceContext, clientId: string, input: DeviceEvaluationResult): Promise<Delivery>;
 }
@@ -128,16 +127,12 @@ export function createDeviceExecutionController(service: DeviceExecutionService,
     const route = routePattern.exec(url.pathname);
     if (!route) return false;
     const [, projectId, clientId, resource, messageId] = route;
-    const isClaim = resource === 'commands' && req.method === 'GET';
     const isAck = messageId !== undefined && req.method === 'PUT';
     const isInbox = resource === 'inbox' && req.method === 'POST';
-    if (!isClaim && !isAck && !isInbox) return false;
+    if (!isAck && !isInbox) return false;
 
     const context = await authorize(req.headers.authorization, projectId, clientId, requestId);
-    if (isClaim) {
-      const command = await service.claim(context, clientId);
-      json(res, 200, { items: command ? [command] : [] });
-    } else if (isAck) {
+    if (isAck) {
       const ack = parseAck(await messageBody(req, 4 * 1024), messageId);
       json(res, 200, await service.acknowledge(context, clientId, messageId, ack));
     } else {

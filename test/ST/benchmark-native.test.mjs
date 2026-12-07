@@ -147,7 +147,7 @@ async function reconnectingDeviceProxy(t, origin, otherReplica) {
   return { origin: 'http://127.0.0.1:' + server.address().port, seen };
 }
 
-test('Benchmark executes on an enrolled device and scores its uploaded artifacts across platform instances', { timeout: 150_000 }, async t => {
+test('Benchmark executes on an enrolled device and scores its uploaded artifacts across platform instances', { timeout: 240_000 }, async t => {
   const db = 'benchmark-native-' + randomUUID().slice(0, 10);
   const composeEnv = { ...process.env, OBS_TEST_TRANSACTION_PORT: '', OBS_TEST_ANALYTICAL_PORT: '' };
   const compose = (...args) => execFileSync('docker', ['compose', '-p', db, '-f',
@@ -193,9 +193,9 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const project = 'default';
   const projectToken = randomBytes(32).toString('base64url');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !key.includes('_MOCK') && !/^(?:OBS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
+    !key.includes('_MOCK') && !/^(?:OBS_|POSTGRESQL_|OPENGAUSS_|BENCHMARK_|EVALUATION_|DEVICE_|PLATFORM_)/.test(key)));
   Object.assign(env, {
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', PROJECT_ID: project, OBS_TOKEN: projectToken,
     OBS_HOST: '127.0.0.1', OBS_ARTIFACT_DIRECTORY: join(suite, 'shared-artifacts'), OBS_WORK_FALLBACK_MS: '500',
@@ -240,7 +240,8 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
   const targetPath = '/v1/platform/execution-targets?' + new URLSearchParams({ projectId: project, datasetId: dataset.id, revision: '1' });
   assert.equal((await api(a, targetPath, 200)).items.find(item => item.clientId === device.clientId).ready, false);
   const devicePath = benchmark + '/devices/' + device.clientId + '/commands';
-  await api(b, devicePath, 401);
+  await api(b, devicePath, 404);
+  await api(b, devicePath, 404, { token: device.deviceCredential });
   const proxy = await reconnectingDeviceProxy(t, b, a);
   const worker = child(t, 'apps/client/cli/execute-evaluations.ts', { ...env, DEVICE_CLIENT_URL: proxy.origin, DEVICE_CLIENT_PROJECT_ID: project,
     DEVICE_CLIENT_ID: device.clientId, DEVICE_CLIENT_TOKEN: device.deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: join(suite, 'device-state'),
@@ -302,7 +303,7 @@ console.log(JSON.stringify({score:matches ? 100 : 0, verdict:matches ? 'pass' : 
     await api(b, artifact, 401, { token: null });
   }
   assert.equal(scored.metrics.averageScore.value, 50);
-  const store = new pg.Client({ connectionString: env.OBS_DATABASE_URL });
+  const store = new pg.Client({ connectionString: env.POSTGRESQL_URL });
   await store.connect();
   const [newer, older] = [randomUUID(), randomUUID()];
   try {

@@ -4,11 +4,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { createEvaluationWorker } from '../../../../apps/client/src/bootstrap/evaluation-worker';
-import { openDeviceCommandSpool } from '../../../../apps/client/src/bootstrap/device-command-worker';
-import { DeviceRequestError, validateCommand } from '../../../../apps/client/src/communication/evaluation-channel';
-import { openEvaluationSpool } from '../../../../apps/client/src/communication/evaluation-spool';
-import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
+import { createDeviceCommandWorker, openDeviceCommandSpool } from '../../../../apps/client/src/bootstrap/device-command-worker';
+import { DeviceRequestError } from '../../../../apps/client/src/communication/device-request';
+import { validateDeviceSocketCommand } from '../../../../apps/client/src/communication/evaluation-websocket';
+import { createEvaluationCommandHandler, createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
 import type { DeviceEvaluationCommand, DeviceEvaluationResult } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const input = {
@@ -22,20 +21,38 @@ const command: DeviceEvaluationCommand = {
   input,
 };
 
+function createWorker(
+  spool: Awaited<ReturnType<typeof openDeviceCommandSpool>>,
+  callbacks: {
+    receive(): Promise<DeviceEvaluationCommand>;
+    ack(command: DeviceEvaluationCommand): Promise<'received' | 'processed' | void>;
+    upload(result: DeviceEvaluationResult): Promise<void>;
+  },
+  execute: (command: DeviceEvaluationCommand) => Promise<DeviceEvaluationResult>,
+) {
+  const handler = createEvaluationCommandHandler({ async execute() { assert.fail('unexpected execution'); } }, { clientId: 'device-test' });
+  return createDeviceCommandWorker(spool, {
+    receive: callbacks.receive,
+    cancelSignal: () => new AbortController().signal,
+    async ack(command) { return await callbacks.ack(command as DeviceEvaluationCommand) ?? 'received'; },
+    async upload(_command, result) { await callbacks.upload(result as DeviceEvaluationResult); return 'processed'; },
+  }, [{ ...handler, execute: command => execute(command as DeviceEvaluationCommand) }]);
+}
+
 test('persists the command before acknowledgement and resumes upload without running again', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let deliveries = 0;
   let executions = 0;
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   const channel = {
-    async poll() { return deliveries++ === 0 ? [command] : []; },
+    async receive() { assert.equal(deliveries++, 0); return command; },
     async ack(received: DeviceEvaluationCommand) {
       const record = (await spool.pending())[0];
       assert.equal(received.messageId, record.command.messageId);
       assert.equal(record.command.payload.digest, digest);
     },
-    async upload(result: Awaited<ReturnType<typeof workerResult>>) {
+    async upload(result: DeviceEvaluationResult) {
       const record = (await spool.pending())[0];
       assert.deepEqual(result, record.result);
       if (executions === 1 && deliveries === 1) {
@@ -51,13 +68,13 @@ test('persists the command before acknowledgement and resumes upload without run
       trace: { resourceSpans: [] },
     };
   }
-  const worker = createEvaluationWorker(spool, channel, workerResult);
+  const worker = createWorker(spool, channel, workerResult);
   await assert.rejects(worker.work());
   assert.equal(executions, 1);
   assert.ok((await spool.pending())[0].result);
 
-  const restored = await openEvaluationSpool(dir, 'fixture');
-  assert.equal(await createEvaluationWorker(restored, channel, workerResult).work(), true);
+  const restored = await openDeviceCommandSpool(dir, 'fixture');
+  assert.equal(await createWorker(restored, channel, workerResult).work(), true);
   assert.equal(executions, 1);
   assert.deepEqual(await restored.pending(), []);
   await assert.rejects(readFile(dir + '/fixture/message-1.json'), { code: 'ENOENT' });
@@ -66,13 +83,13 @@ test('persists the command before acknowledgement and resumes upload without run
 test('replays a stored result under a renewed attempt using identical Trace bytes', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   const trace = { resourceSpans: [{ scopeSpans: [] }] };
   await spool.save({ command, result: { messageId: command.messageId, attempt: 1, outcome: 'processed', trace } });
   let polls = 0;
   const current = { ...command, attempt: 2 };
-  const worker = createEvaluationWorker(spool, {
-    async poll() { polls++; return [current]; },
+  const worker = createWorker(spool, {
+    async receive() { polls++; return current; },
     async ack(delivery) {
       if (delivery.attempt === 1) throw new DeviceRequestError(409, 'DEVICE_COMMAND_ATTEMPT_STALE');
       assert.equal(delivery.attempt, 2);
@@ -102,8 +119,8 @@ function nativeTrace(stages = 3) {
 }
 
 test('rejects a changed command and correlates a native parent/child Trace without altering output', async () => {
-  assert.throws(() => validateCommand({ ...command, input: { ...input, prompt: 'mismatch' } }, 'project'), /DEVICE_COMMAND_DIGEST_MISMATCH/);
-  assert.throws(() => validateCommand(command, 'foreign-project'), /DEVICE_COMMAND_INVALID/);
+  assert.throws(() => validateDeviceSocketCommand({ ...command, input: { ...input, prompt: 'mismatch' } }, 'project'), /DEVICE_COMMAND_DIGEST_MISMATCH/);
+  assert.throws(() => validateDeviceSocketCommand(command, 'foreign-project'), /DEVICE_COMMAND_INVALID/);
   const handler = createEvaluationHandler({
     async execute(args) {
       assert.equal(args.prompt, input.prompt);
@@ -134,7 +151,7 @@ test('the local spool lock rejects a second worker and can be acquired again aft
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   const lock = await spool.lock();
   try {
     await assert.rejects(spool.lock(), /DEVICE_CLIENT_ALREADY_RUNNING/);
@@ -161,7 +178,7 @@ test('runs the model pinned in an advanced device command', async () => {
 test('durably stores a device evaluation result larger than one MiB', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   const result = { messageId: command.messageId, attempt: 1, outcome: 'processed' as const, trace: { content: 'x'.repeat(1_100_000) } };
   await spool.save({ command, result });
   assert.deepEqual((await spool.pending())[0].result, result);
@@ -170,29 +187,29 @@ test('durably stores a device evaluation result larger than one MiB', async t =>
 test('a command interrupted after starting is reported without executing its tools again', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   let deliveries = 0;
   const channel = {
-    async poll() { return deliveries++ === 0 ? [command] : []; },
+    async receive() { assert.equal(deliveries++, 0); return command; },
     async ack() {},
     async upload(result: DeviceEvaluationResult) {
       assert.equal(result.outcome, 'failed');
       if (result.outcome === 'failed') assert.equal(result.error.code, 'DEVICE_EVALUATION_INTERRUPTED');
     },
   };
-  await assert.rejects(createEvaluationWorker(spool, channel, async () => { throw new Error('process stopped'); }).work(), /process stopped/);
-  const restored = await openEvaluationSpool(dir, 'fixture');
-  assert.equal(await createEvaluationWorker(restored, channel, async () => { throw new Error('unexpected repeat'); }).work(), true);
+  await assert.rejects(createWorker(spool, channel, async () => { throw new Error('process stopped'); }).work(), /process stopped/);
+  const restored = await openDeviceCommandSpool(dir, 'fixture');
+  assert.equal(await createWorker(restored, channel, async () => { throw new Error('unexpected repeat'); }).work(), true);
   assert.deepEqual(await restored.pending(), []);
 });
 
 test('a permanently rejected Trace becomes a terminal device failure', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   const results: string[] = [];
-  const worker = createEvaluationWorker(spool, {
-    async poll() { return [command]; },
+  const worker = createWorker(spool, {
+    async receive() { return command; },
     async ack() {},
     async upload(result) {
       results.push(result.outcome);
@@ -222,11 +239,11 @@ test('reports a Trace whose Span count exceeds the inbox limit before uploading'
 test('does not execute a completed command again after its local record has been removed', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const spool = await openEvaluationSpool(dir, 'fixture');
+  const spool = await openDeviceCommandSpool(dir, 'fixture');
   let executions = 0;
   let completed = false;
-  const worker = createEvaluationWorker(spool, {
-    async poll() { return [command]; },
+  const worker = createWorker(spool, {
+    async receive() { return command; },
     async ack(): Promise<'processed' | 'received'> { return completed ? 'processed' : 'received'; },
     async upload() { completed = true; },
   }, async () => {
@@ -238,19 +255,4 @@ test('does not execute a completed command again after its local record has been
   assert.equal(await worker.work(), true);
   assert.equal(executions, 1);
   assert.deepEqual(await spool.pending(), []);
-});
-
-test('the one-shot evaluation compatibility path leaves resident fault records for the shared channel', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'insight-device-worker-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const shared = await openDeviceCommandSpool(dir, 'fixture');
-  await shared.save({ command: { ...command, messageId: 'fault-remaining', type: 'fault.execute' },
-    started: true, result: { sessionTaskId: 'ses_old' } });
-  const spool = await openEvaluationSpool(dir, 'fixture');
-  const worker = createEvaluationWorker(spool, { async poll() { return []; },
-    async ack() { assert.fail('must not ACK a fault record on the evaluation REST endpoint'); },
-    async upload() { assert.fail('must not upload a fault result on the evaluation REST endpoint'); },
-  }, async () => { throw new Error('must not execute a fault on the evaluation REST endpoint'); });
-  assert.equal(await worker.work(), false);
-  assert.ok(await shared.read('fault-remaining'));
 });

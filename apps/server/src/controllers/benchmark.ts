@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DeviceLifecycleService } from '../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import {
   benchmarkError, benchmarkInteger, benchmarkObject, benchmarkString, parseBenchmarkEnvironment,
   parseBenchmarkPreparation, parseSkillBenchmarkGeneration,
@@ -160,7 +159,6 @@ export function createSkillBenchmarkGenerationController(generate: BenchmarkServ
 
 export function createBenchmarkController(
   benchmark: BenchmarkService, authorize: ProjectRequest, maxBodyBytes = 4 * 1024 ** 2,
-  devices?: Pick<DeviceLifecycleService, 'resolveDevice'>,
 ) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const query = url.searchParams;
@@ -180,15 +178,6 @@ export function createBenchmarkController(
     const route = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/(.+)$/.exec(url.pathname);
     if (!route) return false;
     const [, projectId, path] = route;
-    const commands = /^benchmark\/devices\/([^/]+)\/commands$/.exec(path);
-    if (req.method === 'GET' && commands && benchmark.claimDevice && devices) {
-      const device = await devices.resolveDevice(projectId, credential(req) ?? '');
-      if (identifier(commands[1], 'clientId') !== device.clientId) {
-        throw benchmarkError('BENCHMARK_DEVICE_FORBIDDEN', 'forbidden', 'The credential is scoped to another device.');
-      }
-      json(res, 200, await benchmark.claimDevice({ projectId, workspaceId: projectId, principalId: device.principalId, requestId }, device.clientId));
-      return true;
-    }
     const submission = /^benchmark\/evaluations\/([^/]+)\/submissions\/([^/]+)\/content$/.exec(path);
     if (req.method === 'GET' && submission && benchmark.callbacks?.download) {
       const context = await benchmark.callbacks.authenticate({ projectId, kind: 'evaluation', credential: credential(req),

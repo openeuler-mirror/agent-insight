@@ -175,7 +175,7 @@ export function createFaultInjectionController(service: FaultInjectionService, a
     const path = url.pathname.slice(prefix.length);
     const { method } = req;
     const collect = /^\/runs\/([^/]+)\/collect-result$/.exec(path);
-    if ((method === 'POST' && (path === '/worker/claim' || path === '/worker/heartbeat' || collect)) ||
+    if ((method === 'POST' && (path === '/worker/heartbeat' || collect)) ||
         (method === 'GET' && path === '/worker/commands')) {
       const context = authenticateWorker(req, requestId);
       if (path === '/worker/commands') {
@@ -184,9 +184,7 @@ export function createFaultInjectionController(service: FaultInjectionService, a
       } else {
         const body = await read(req, true);
         verifyWorker(context, body.workerId);
-        if (path === '/worker/claim') {
-          json(res, 200, await service.claim(context, optionalInteger(body.limit, 'limit', 16) ?? 1));
-        } else if (path === '/worker/heartbeat') {
+        if (path === '/worker/heartbeat') {
           if (body.active !== undefined && (!Array.isArray(body.active) || body.active.length > 16)) throw invalid('active');
           const active = (body.active as unknown[] | undefined)?.map(ref => {
             const item = object(ref);

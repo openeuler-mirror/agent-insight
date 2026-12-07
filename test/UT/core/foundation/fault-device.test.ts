@@ -57,7 +57,9 @@ test('registered fault delivery fences owner, device and attempt, and never repl
   const { task } = await lifecycle.createTask(owner, draft);
   await lifecycle.createTask(owner, { ...draft, items: [{ fault, submode: '1' }] });
   assert.deepEqual(notified.slice(-2), ['device-execution', 'device-execution']);
-  assert.deepEqual(await peer.readyOwners(owner, [foreign.principalId, owner.principalId]), [owner.principalId]);
+  assert.deepEqual(await peer.readyClients(owner, [
+    { ownerId: foreign.principalId, clientId: 'foreign-admin-device' }, { ownerId: owner.principalId, clientId: 'one' },
+  ]), ['one']);
   assert.equal(await peer.claim(foreign, 'foreign-admin-device'), null);
   const [one, two] = await Promise.all([device.claim(owner, 'one'), peer.claim(owner, 'two')]);
   const sent = one ?? two;

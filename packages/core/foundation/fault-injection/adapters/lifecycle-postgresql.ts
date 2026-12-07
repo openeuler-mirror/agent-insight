@@ -3,7 +3,7 @@ import { defineStatement as sql } from '../../storage/runtime/statements';
 import { notifyWork } from '../../storage/runtime/work-notifications';
 import type { TransactionRunner, WriteSession } from '../../storage/interfaces/transactional/session';
 import type { FaultRasReportEvent } from '../fault-injection-service';
-import { faultError, missingFault, reliabilityDeviceFault, reliabilityDevicePlatform, reliabilityDeviceSubmode, taskTerminal,
+import { missingFault, reliabilityDeviceFault, reliabilityDevicePlatform, reliabilityDeviceSubmode, taskTerminal,
   type FaultActor, type FaultLifecycleRecords, type FaultTask, type FaultWorker } from '../application/fault-lifecycle';
 
 type Project = Pick<FaultActor, 'projectId'>;
@@ -62,22 +62,9 @@ const refreshDeviceWorkers = sql<'write', Project & { workerIds: readonly string
   'fault.device.refresh', `UPDATE foundation_fault_workers SET seen_at=$3 WHERE project_id=$1
   AND worker_id=ANY($2::varchar[]) AND inventory_json::jsonb->'device' IS NOT NULL AND seen_at<$3`,
   input => [input.projectId, input.workerIds, new Date(input.at).toISOString()]);
-const pending = sql<'write', Project & { inventory: FaultWorker['inventory']; max: number }, TaskRow>('write', 'fault.tasks.claim',
-  `SELECT payload_json FROM foundation_fault_tasks WHERE project_id=$1 AND next_claim_at<=CURRENT_TIMESTAMP AND (
-     (EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(($2::jsonb->platform)->'agents','[]'::jsonb)) AS entry
-       WHERE entry->>'id'=payload_json->'draft'->>'agent') AND
-       (payload_json->'draft'->>'model' IS NULL OR EXISTS (
-         SELECT 1 FROM jsonb_array_elements(COALESCE(($2::jsonb->platform)->'models','[]'::jsonb)) AS entry
-         WHERE entry->>'id'=payload_json->'draft'->>'model')))
-     OR EXISTS (SELECT 1 FROM jsonb_each(payload_json->'runs') AS r(id,run)
-       WHERE (r.run->>'stop'='true' OR r.run->>'deviceAckAt' IS NOT NULL) AND r.run->>'status' IN ('collecting','running')
-       AND (r.run->>'leaseUntil')::double precision <= EXTRACT(EPOCH FROM statement_timestamp())*1000))
-   ORDER BY next_claim_at,created_at,task_id LIMIT $3 FOR UPDATE SKIP LOCKED`,
-  input => [input.projectId, JSON.stringify(input.inventory), input.max]);
 const activeRows = `FROM foundation_fault_tasks CROSS JOIN LATERAL jsonb_each(payload_json->'runs') AS r(id, run)
   WHERE project_id=$1 AND r.run->>'worker'=$2 AND r.run->>'status' IN ('collecting','running')
   AND (r.run->>'leaseUntil')::double precision > EXTRACT(EPOCH FROM statement_timestamp()) * 1000`;
-const activeCount = sql<'read', WorkerKey, { total: string }>('read', 'fault.worker.active', 'SELECT count(*) AS total ' + activeRows, worker);
 const stoppedRuns = sql<'read', WorkerKey, { id: string }>('read', 'fault.worker.commands',
   'SELECT r.id AS id ' + activeRows + " AND r.run->>'stop'='true' ORDER BY r.id LIMIT 100", worker);
 const activeDeviceRuns = `FROM foundation_fault_tasks CROSS JOIN LATERAL jsonb_each(payload_json->'runs') AS r(id, run)
@@ -89,20 +76,33 @@ const stoppedDeviceRuns = sql<'read', Owner & WorkerKey & { at: number }, { id: 
   'fault.device.commands', "SELECT r.id AS id,r.run->>'deviceAttempt' AS attempt " + activeDeviceRuns +
   " AND r.run->>'stop'='true' AND r.run->>'deviceAckAt' IS NOT NULL ORDER BY r.id LIMIT 100",
   input => [...owner(input), input.workerId, input.at]);
-const dueDevice = `platform='${reliabilityDevicePlatform}' AND next_claim_at <= $3 AND
+const dueDevice = (catalog: string) => `next_claim_at <= $3 AND
   EXISTS (SELECT 1 FROM jsonb_each(payload_json->'runs') AS r(id,run)
-    WHERE r.run->>'fault'='${reliabilityDeviceFault}' AND r.run->>'submode'='${reliabilityDeviceSubmode}'
-    AND r.run->>'status' IN ('queued','collecting','running')
-    AND (r.run->>'leaseUntil' IS NULL OR (r.run->>'leaseUntil')::double precision <= $4))`;
-const readyDeviceOwners = sql<'read', Project & { owners: readonly string[]; at: number }, { owner_id: string }>('read',
-  'fault.device.ready-owners', `SELECT DISTINCT owner_id FROM foundation_fault_tasks WHERE project_id=$1 AND owner_id=ANY($2::varchar[])
-  AND ${dueDevice} ORDER BY owner_id`, input => [input.projectId, input.owners, new Date(input.at).toISOString(), input.at]);
-const pendingDevice = sql<'write', Owner & { at: number; agents: readonly string[]; models: readonly string[] }, TaskRow>(
-  'write', 'fault.device.claim', `SELECT payload_json FROM foundation_fault_tasks WHERE ${byOwner} AND ${dueDevice}
-    AND (payload_json->'draft'->>'agent')=ANY($5::varchar[])
-    AND (payload_json->'draft'->>'model' IS NULL OR (payload_json->'draft'->>'model')=ANY($6::varchar[]))
+    WHERE r.run->>'status' IN ('queued','collecting','running')
+    AND (r.run->>'leaseUntil' IS NULL OR (r.run->>'leaseUntil')::double precision <= $4)
+    AND (${catalog} OR (platform='${reliabilityDevicePlatform}' AND r.run->>'fault'='${reliabilityDeviceFault}'
+      AND r.run->>'submode'='${reliabilityDeviceSubmode}')))`;
+const inventoryMatches = (platformInventory: string) => `
+    AND (${platformInventory})->'ready'='true'
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE((${platformInventory})->'agents','[]'::jsonb)) AS entry
+      WHERE entry->>'id'=payload_json->'draft'->>'agent')
+    AND (payload_json->'draft'->>'model' IS NULL OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(COALESCE((${platformInventory})->'models','[]'::jsonb)) AS entry
+      WHERE entry->>'id'=payload_json->'draft'->>'model'))`;
+const readyDeviceWorkers = sql<'read', Project & { workers: readonly string[]; at: number }, { worker_id: string }>('read',
+  'fault.device.ready-workers', `SELECT w.worker_id FROM foundation_fault_workers w
+  WHERE w.project_id=$1 AND w.worker_id=ANY($2::varchar[]) AND w.seen_at>$5
+    AND EXISTS (SELECT 1 FROM foundation_fault_tasks
+      WHERE project_id=w.project_id AND owner_id=w.inventory_json::jsonb->'device'->>'owner'
+      AND ${dueDevice("w.inventory_json::jsonb->'device'->'catalogScenarios'='true'")}
+      ${inventoryMatches("(w.inventory_json::jsonb->'inventory')->platform")})
+  ORDER BY w.worker_id`,
+  input => [input.projectId, input.workers, new Date(input.at).toISOString(), input.at, new Date(input.at - 60_000).toISOString()]);
+const pendingDevice = sql<'write', Owner & { at: number; inventory: FaultWorker['inventory']; catalog: boolean }, TaskRow>(
+  'write', 'fault.device.claim', `SELECT payload_json FROM foundation_fault_tasks WHERE ${byOwner} AND ${dueDevice('$6::boolean')}
+    ${inventoryMatches('$5::jsonb->platform')}
     ORDER BY next_claim_at,created_at,task_id LIMIT 32 FOR UPDATE SKIP LOCKED`,
-  input => [...owner(input), new Date(input.at).toISOString(), input.at, input.agents, input.models]);
+  input => [...owner(input), new Date(input.at).toISOString(), input.at, JSON.stringify(input.inventory), input.catalog]);
 const expiredDevice = `${byOwner} AND next_claim_at <= $3 AND
   EXISTS (SELECT 1 FROM jsonb_each(payload_json->'runs') AS r(id,run)
     WHERE r.run->>'status' IN ('collecting','running') AND r.run->>'deviceAckAt' IS NOT NULL
@@ -176,28 +176,12 @@ export function createFaultLifecycleRecords(runner: TransactionRunner<FaultActor
     if (!deleted && affected) await notifyWork(db, 'device-execution');
     return affected;
   });
-  const runClaim = operations.transaction('claim', async <Result>(
-    db: WriteSession, context: FaultActor, workerId: string, limit: number,
-    update: (worker: FaultWorker, active: number, tasks: readonly FaultTask[]) => Result,
-  ) => {
-    const identity = { ...context, workerId };
-    const [found] = await db.lockRows(lockWorker, identity, 'exclusive');
-    if (!found) throw faultError('WORKER_NOT_READY', 'unavailable', 'Send a worker heartbeat before claiming a run.');
-    const worker = readWorker(found);
-    const [active] = await db.query(activeCount, identity);
-    const inventory = Object.fromEntries(Object.entries(worker.inventory ?? {}).filter(([, item]) => item.ready));
-    const tasks = (await db.execute(pending, { ...context, inventory, max: Math.max(16, limit * 4) })).rows.map(row => row.payload_json);
-    const prior = tasks.map(row => JSON.stringify(row));
-    const result = update(worker, Number(active.total), tasks);
-    for (const [index, row] of tasks.entries()) await writeChanged(db, context, row, prior[index]);
-    return result;
-  });
   const runStops = operations.snapshot('stops', async (
     db, context, workerId: string,
   ) => (await db.query(stoppedRuns, { ...context, workerId })).map(({ id }) => ({ type: 'stop' as const, runId: id })));
-  const runReadyOwners = operations.snapshot('device-ready-owners', async (
-    db, context, owners: readonly string[], at: number,
-  ) => (await db.query(readyDeviceOwners, { ...context, owners, at })).map(row => row.owner_id));
+  const runReadyWorkers = operations.snapshot('device-ready-workers', async (
+    db, context, workers: readonly string[], at: number,
+  ) => (await db.query(readyDeviceWorkers, { ...context, workers, at })).map(row => row.worker_id));
   const runClaimDevice = operations.transaction('device-claim', async <Result>(
     db: WriteSession, context: FaultActor, workerId: string, at: number,
     update: (worker: FaultWorker, active: number, tasks: readonly FaultTask[]) => Result,
@@ -206,13 +190,11 @@ export function createFaultLifecycleRecords(runner: TransactionRunner<FaultActor
     const [found] = await db.lockRows(lockWorker, identity, 'exclusive');
     if (!found) return null;
     const worker = readWorker(found);
-    const platform = worker.inventory?.[reliabilityDevicePlatform];
-    if (!platform?.ready) return null;
+    const inventory = Object.fromEntries(Object.entries(worker.inventory ?? {}).filter(([, platform]) => platform.ready));
+    if (!Object.keys(inventory).length) return null;
     const [active] = await db.query(deviceActiveCount, identity);
     if (Number(active.total)) return null;
-    const agents = platform.agents.map(agent => agent.id);
-    const models = platform.models.map(model => model.id);
-    const tasks = (await db.execute(pendingDevice, { ...identity, agents, models })).rows.map(row => row.payload_json);
+    const tasks = (await db.execute(pendingDevice, { ...identity, inventory, catalog: worker.device?.catalogScenarios === true })).rows.map(row => row.payload_json);
     const prior = tasks.map(row => JSON.stringify(row));
     const result = update(worker, Number(active.total), tasks);
     for (const [index, row] of tasks.entries()) await writeChanged(db, context, row, prior[index]);
@@ -257,11 +239,8 @@ export function createFaultLifecycleRecords(runner: TransactionRunner<FaultActor
     changeTasks(context, ids, update) {
       return runChangeTasks(context, ids, update);
     },
-    claim(context, workerId, limit, update) {
-      return runClaim(context, workerId, limit, update);
-    },
     stops: (context, workerId) => runStops(context, workerId),
-    readyOwners: (context, owners, at) => owners.length ? runReadyOwners(context, owners, at) : Promise.resolve([]),
+    readyWorkers: (context, workers, at) => workers.length ? runReadyWorkers(context, workers, at) : Promise.resolve([]),
     claimDevice: (context, workerId, at, update) => runClaimDevice(context, workerId, at, update),
     async expireDevices(context, at, update) {
       if (await runExpiryCheck(context, at)) await runExpire(context, at, update);

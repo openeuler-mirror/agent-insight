@@ -4,7 +4,7 @@ import { ApplicationError } from '../../common/errors/runtime';
 import type { ArtifactStore } from '../../storage/interfaces/artifacts/store';
 import type {
   FaultDeviceGateway, FaultDeviceInput, FaultFixture, FaultInjectionService, FaultItem, FaultObservedEvidence,
-  FaultProgress, FaultStatus, FaultTaskDraft, FaultTaskSummary, WorkerHeartbeat, WorkClaim,
+  FaultProgress, FaultStatus, FaultTaskDraft, FaultTaskSummary, WorkerHeartbeat,
 } from '../fault-injection-service';
 
 export type FaultScenario = FaultFixture & { submodes: readonly string[] };
@@ -31,7 +31,7 @@ export type FaultTask = {
   startedAt: string | null;
   finishedAt: string | null;
 };
-export type FaultWorker = WorkerHeartbeat & { id: string; lastSeenAt: string; device?: { id: string; owner: string } };
+export type FaultWorker = WorkerHeartbeat & { id: string; lastSeenAt: string; device?: { id: string; owner: string; catalogScenarios?: boolean } };
 export type FaultActor = RequestContext & { projectId: string };
 export interface FaultLifecycleRecords {
   insert(context: CallContext, task: FaultTask): Promise<void>;
@@ -44,10 +44,8 @@ export interface FaultLifecycleRecords {
   update<Result>(context: FaultActor, key: { taskId: string } | { runId: string; owned?: boolean },
     update: (task: FaultTask) => Result): Promise<Result>;
   changeTasks(context: CallContext, ids: readonly string[], update: (tasks: readonly FaultTask[]) => { remove: boolean; affected: number }): Promise<number>;
-  claim<Result>(context: FaultActor, workerId: string, limit: number,
-    update: (worker: FaultWorker, active: number, tasks: readonly FaultTask[]) => Result): Promise<Result>;
   stops(context: FaultActor, workerId: string): Promise<{ type: 'stop'; runId: string }[]>;
-  readyOwners(context: FaultActor, owners: readonly string[], now: number): Promise<readonly string[]>;
+  readyWorkers(context: FaultActor, workers: readonly string[], now: number): Promise<readonly string[]>;
   claimDevice<Result>(context: FaultActor, workerId: string, now: number,
     update: (worker: FaultWorker, active: number, tasks: readonly FaultTask[]) => Result): Promise<Result | null>;
   expireDevices(context: FaultActor, now: number, update: (task: FaultTask) => void): Promise<void>;
@@ -73,7 +71,7 @@ function deviceWorkerId(owner: string, deviceId: string) {
   return deviceWorkerPrefix + hash(JSON.stringify([owner, deviceId]));
 }
 
-function deviceSupported(platform: string, item: FaultItem) {
+function recoveryScenario(platform: string, item: FaultItem) {
   return platform === reliabilityDevicePlatform && item.fault === reliabilityDeviceFault && item.submode === reliabilityDeviceSubmode;
 }
 
@@ -157,7 +155,7 @@ export function createFaultLifecycle(options: {
 }): FaultInjectionService {
   const { records, now = Date.now, leaseMs } = options;
   const onlineWorkers = async (context: FaultActor) => (await records.workers(context))
-    .filter(worker => (!worker.device || worker.device.owner === context.principalId) && Date.parse(worker.lastSeenAt) > now() - 60_000);
+    .filter(worker => worker.device?.owner === context.principalId && Date.parse(worker.lastSeenAt) > now() - 60_000);
   const actor = (context: { projectId: string; workerId: string; requestId: string }): FaultActor =>
     ({ projectId: context.projectId, principalId: 'fault-worker:' + context.workerId, requestId: context.requestId });
   const has = (inventory: WorkerHeartbeat['inventory'], platform: string) => inventory && Object.hasOwn(inventory, platform);
@@ -166,8 +164,11 @@ export function createFaultLifecycle(options: {
     const entry = has(worker.inventory, platform) ? worker.inventory![platform] : undefined;
     return !!entry?.ready && entry.agents.some(row => row.id === agent) && (!model || entry.models.some(row => row.id === model));
   }
+
+  const supportsScenario = (worker: FaultWorker, platform: string, item: FaultItem) =>
+    !worker.device || worker.device.catalogScenarios || recoveryScenario(platform, item);
   const available = (worker: FaultWorker, task: FaultTask) => canExecute(worker, task) &&
-    (!worker.device || task.draft.items.every(item => deviceSupported(task.draft.platform, item)));
+    task.draft.items.every(item => supportsScenario(worker, task.draft.platform, item));
 
   const expireDevices = (context: FaultActor) => {
     const current = now();
@@ -177,16 +178,19 @@ export function createFaultLifecycle(options: {
   };
   const artifacts = options.artifacts;
   const device: FaultDeviceGateway | undefined = artifacts && {
-    async register(context, deviceId, { hostname, version, inventory }) {
-      const platform = inventory?.[reliabilityDevicePlatform];
+    async register(context, deviceId, { hostname, version, inventory, catalogScenarios }) {
       await records.heartbeat(context, { hostname, version, lastSeenAt: time(now()),
-        id: deviceWorkerId(context.principalId, deviceId), device: { id: deviceId, owner: context.principalId },
-        inventory: platform ? { [reliabilityDevicePlatform]: platform } : {} });
+        id: deviceWorkerId(context.principalId, deviceId), device: { id: deviceId, owner: context.principalId, catalogScenarios },
+        inventory: catalogScenarios ? inventory ?? {} :
+          Object.fromEntries(Object.entries(inventory ?? {}).filter(([platform]) => platform === reliabilityDevicePlatform)) });
     },
     refresh(context, devices) {
       return records.refreshDevices(context, [...new Set(devices.map(({ ownerId, clientId }) => deviceWorkerId(ownerId, clientId)))], now());
     },
-    readyOwners(context, owners) { return records.readyOwners(context, owners, now()); },
+    async readyClients(context, devices) {
+      const ids = new Map(devices.map(({ ownerId, clientId }) => [deviceWorkerId(ownerId, clientId), clientId]));
+      return (await records.readyWorkers(context, [...ids.keys()], now())).map(id => ids.get(id)!);
+    },
     async claim(context, deviceId) {
       const id = deviceWorkerId(context.principalId, deviceId);
       const current = now();
@@ -196,10 +200,9 @@ export function createFaultLifecycle(options: {
         for (const task of tasks) {
           for (const [runId, run] of Object.entries(task.runs)) {
             if (taskTerminal(run.status) || (run.leaseUntil ?? 0) > current ||
-                !deviceSupported(task.draft.platform, run)) continue;
+                !supportsScenario(worker, task.draft.platform, run) || !canExecute(worker, task)) continue;
             if (interruptExpiredDevice(task, run, current)) continue;
             if (run.stop) { transition(task, run, 'stopped', current); continue; }
-            if (!canExecute(worker, task)) continue;
             run.worker = id;
             run.lease = undefined;
             run.leaseUntil = current + leaseMs;
@@ -238,15 +241,19 @@ export function createFaultLifecycle(options: {
       });
     },
     async complete(context, deviceId, messageId, { attempt, result }) {
-      if (result.allowPartial || result.leaseToken || result.stopped && result.failed || (!result.stopped && !result.failed &&
-          (!result.sessionId || typeof result.sessionAligned !== 'boolean' || typeof result.faultActivated !== 'boolean'))) {
-        throw faultError('INVALID_REQUEST', 'invalid-input', 'Supply a terminal device result and its session evidence.');
+      if (result.allowPartial || result.leaseToken || result.stopped && result.failed) {
+        throw faultError('INVALID_REQUEST', 'invalid-input', 'Supply a terminal device result.');
       }
       const current = now();
       const completed = await records.update(context, { runId: messageId, owned: true }, task => {
         const run = task.runs[messageId];
         if (run.worker !== deviceWorkerId(context.principalId, deviceId) || run.deviceAttempt !== attempt ||
             run.deviceAckAt === undefined) throw deviceLeaseInvalid();
+        if (recoveryScenario(task.draft.platform, run) &&
+            !result.stopped && !result.failed && (!result.sessionId || typeof result.sessionAligned !== 'boolean' ||
+            typeof result.faultActivated !== 'boolean')) {
+          throw faultError('INVALID_REQUEST', 'invalid-input', 'Supply the session evidence for the recovery trial.');
+        }
         if (interruptExpiredDevice(task, run, current) || run.deviceInterrupted) return;
         return recordResult(task, messageId, result, current, leaseMs);
       });
@@ -270,7 +277,7 @@ export function createFaultLifecycle(options: {
     };
     const online = await onlineWorkers(context);
     if (online.some(worker => has(worker.inventory, draft.platform) &&
-      (!worker.device || draft.items.every(item => deviceSupported(draft.platform, item)))) &&
+      draft.items.every(item => supportsScenario(worker, draft.platform, item))) &&
       !online.some(worker => available(worker, task))) {
       throw faultError('AGENT_UNAVAILABLE', 'invalid-input', 'The selected Agent or model is unavailable for this platform.');
     }
@@ -376,36 +383,6 @@ export function createFaultLifecycle(options: {
         }
       }
       return { ok: true, workerId: context.workerId, lastSeenAt: worker.lastSeenAt, renewed };
-    },
-    async claim(context, limit) {
-      const user = actor(context);
-      const runs = await records.claim(user, context.workerId, limit, (worker, active, tasks) => {
-        if (Date.parse(worker.lastSeenAt) <= now() - 60_000) {
-          throw faultError('WORKER_NOT_READY', 'unavailable', 'Send a worker heartbeat before claiming a run.');
-        }
-        const claims: WorkClaim[] = [];
-        const available = Math.min(limit, Math.max(0, 16 - active));
-        for (const task of tasks) {
-          const current = now();
-          for (const [runId, run] of Object.entries(task.runs)) {
-            if (taskTerminal(run.status) || (run.leaseUntil ?? 0) > current) continue;
-            if (interruptExpiredDevice(task, run, current)) continue;
-            if (run.stop) { transition(task, run, 'stopped', current); continue; }
-            if (claims.length >= available || !canExecute(worker, task)) continue;
-            run.worker = worker.id;
-            run.lease = randomUUID();
-            run.leaseUntil = current + leaseMs;
-            run.evidence = undefined;
-            transition(task, run, 'collecting', current);
-            const { draft } = task;
-            claims.push({ runId, taskKey: task.id, platform: draft.platform, agent: draft.agent, fault: run.fault,
-              submode: run.submode, model: draft.model ?? null, prompt: draft.prompt ?? '', workspaceLogical: draft.workspace ?? 'default',
-              timeoutSeconds: draft.timeoutSeconds ?? 120, stopRequested: false, leaseToken: run.lease, leaseMs });
-          }
-        }
-        return claims;
-      });
-      return { runs, commands: await records.stops(user, context.workerId) };
     },
     commands(context) { return records.stops(actor(context), context.workerId); },
     collect(context, id, input) {

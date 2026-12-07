@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../apps/client/src/communication/evaluation-websocket.ts';
+
 const root = new URL('../../', import.meta.url);
+const sqlite = process.env.OBS_TEST_TRANSACTIONAL === 'sqlite';
 
 async function launch(env, cleanups) {
   const socket = createServer();
@@ -51,7 +54,7 @@ async function launch(env, cleanups) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
-test('managed reliability workers claim, renew, report and rerun against a durable platform', { timeout: 100_000 }, async t => {
+test('registered reliability workers receive, acknowledge, report and rerun over WebSocket', { timeout: 180_000 }, async t => {
   const stack = 'fault-native-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args], {
@@ -66,10 +69,8 @@ test('managed reliability workers claim, renew, report and rerun against a durab
       compose('down', '-v', '--timeout', '3');
     }
   });
-  compose('up', '-d', '--wait', '--wait-timeout', '60', 'postgresql', 'clickhouse');
+  compose('up', '-d', '--wait', '--wait-timeout', '60', ...(sqlite ? [] : ['postgresql']), 'clickhouse');
   const token = randomUUID();
-  const workerToken = randomUUID();
-  const workerId = 'reliability-worker-st';
   const projectId = 'default';
   const fault = 'step-omission';
   const distribution = join(directory, 'release');
@@ -85,25 +86,35 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     writeFile(join(distribution, 'skills', fault, 'SKILL.md'), '# Step omission\n'),
   ]);
   const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('_MOCK'))),
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(name))),
     PROJECT_ID: projectId, OBS_TOKEN: token, OBS_HOST: '127.0.0.1', OBS_LOG_DIRECTORY: '',
-    OBS_DATABASE_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres',
+    ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') } :
+      { POSTGRESQL_URL: 'postgresql://omm@' + compose('port', 'postgresql', '5432').trim() + '/postgres' }),
     OBS_CLICKHOUSE_URL: 'http://' + compose('port', 'clickhouse', '8123').trim(),
     OBS_CLICKHOUSE_DATABASE: 'default', OBS_CLICKHOUSE_USER: '', OBS_CLICKHOUSE_PASSWORD: '',
-    OBS_ARTIFACT_DIRECTORY: directory, PLATFORM_FAULT_LEASE_MS: '3000',
-    PLATFORM_FAULT_WORKER_ID: workerId, PLATFORM_FAULT_WORKER_TOKEN: workerToken,
+    OBS_ARTIFACT_DIRECTORY: directory, PLATFORM_FAULT_LEASE_MS: '3000', OBS_WORK_FALLBACK_MS: '500',
     PLATFORM_FAULT_DISTRIBUTION_DIRECTORY: distribution,
   };
   execFileSync(process.execPath, ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 30_000 });
   const [a, b] = await Promise.all([launch(env, cleanups), launch(env, cleanups)]);
   const prefix = '/v1/platform/fault-injection';
-  async function call(origin, path, { method = 'GET', data, worker = false, code = 200 } = {}) {
-    const result = await fetch(origin + prefix + path, { method, signal: AbortSignal.timeout(5000),
-      headers: { Authorization: 'Bearer ' + (worker ? workerToken : token), ...(data !== undefined && { 'Content-Type': 'application/json' }) },
+  async function request(origin, path, { method = 'GET', data, credential = token, code = 200 } = {}) {
+    const result = await fetch(origin + path, { method, signal: AbortSignal.timeout(5000),
+      headers: { ...(credential && { Authorization: 'Bearer ' + credential }), ...(data !== undefined && { 'Content-Type': 'application/json' }) },
       body: data === undefined ? undefined : JSON.stringify(data) });
     assert.equal(result.status, code, method + ' ' + path + ' ' + await result.clone().text());
-    return path === '/setup' ? result.text() : result.json();
+    return path === prefix + '/setup' ? result.text() : result.json();
   }
+  const call = (origin, path, options) => request(origin, prefix + path, options);
+  const installation = await request(a, '/v1/platform/reliability/install-tokens', {
+    method: 'POST', data: { platform: 'linux' }, code: 201,
+  });
+  const device = await request(b, '/v1/projects/' + projectId + '/platform/reliability/clients/register', {
+    method: 'POST', credential: null, code: 201, data: {
+      installToken: installation.installToken, client: { name: 'Reliability worker ST' },
+    },
+  });
+  assert.ok(device.clientId && device.deviceCredential);
   assert.match(await call(a, '/setup'), /managed reliability worker/);
   assert.match((await call(b, '/faults/' + fault + '/skill')).content, /Step omission/);
   assert.ok((await call(b, '/faults?platform=opencode')).faults.some(item => item.id === fault));
@@ -117,27 +128,29 @@ test('managed reliability workers claim, renew, report and rerun against a durab
   const { task, needsWorker } = await call(a, '/tasks', { method: 'POST', data: draft });
   assert.equal(needsWorker, true);
   const inventory = { platforms: { opencode: { ready: true, agents: [{ id: draft.agent, label: 'Local agent' }], models: [{ id: draft.model }] } } };
-  const pulse = (origin, active = []) => call(origin, '/worker/heartbeat', { method: 'POST', data: { workerId, inventory, active }, worker: true });
-  await pulse(a);
+  function open(origin) {
+    const config = { url: origin, projectId, clientId: device.clientId, token: device.deviceCredential };
+    const connection = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, projectId,
+      [{ type: 'fault.execute', version: '1', inventory: { ...inventory, catalogScenarios: true } }]);
+    cleanups.push(() => connection.close());
+    return connection;
+  }
+  await call(a, '/worker/claim', { method: 'POST', data: {}, credential: device.deviceCredential, code: 404 });
+  const original = open(a);
+  const initial = await original.receive(AbortSignal.timeout(8000));
+  assert.equal(initial.input.prompt, draft.prompt);
+  assert.equal(initial.correlationId, task.id);
+  original.close();
+  const connection = open(b);
+  const resumed = await connection.receive(AbortSignal.timeout(16_000));
+  assert.equal(resumed.messageId, initial.messageId);
+  assert.equal(resumed.attempt, initial.attempt + 1);
   assert.equal((await call(b, '/health')).needsWorker, false);
   assert.equal((await call(b, '/platforms/opencode/agents')).default, draft.agent);
   assert.equal((await call(b, '/platforms/opencode/models')).default, draft.model);
-  const claim = origin => call(origin, '/worker/claim', { method: 'POST', data: { workerId }, worker: true });
-  assert.equal((await call(a, '/worker/claim', { method: 'POST', data: {}, code: 401 })).code, 'FAULT_WORKER_UNAUTHORIZED');
-  const initial = (await Promise.all([claim(a), claim(b)])).flatMap(item => item.runs);
-  assert.equal(initial.length, 1);
-  assert.equal(initial[0].prompt, draft.prompt);
-  assert.equal(initial[0].taskKey, task.id);
-  await delay(3150);
-  const [resumed] = (await claim(b)).runs;
-  assert.equal(resumed.runId, initial[0].runId);
-  assert.notEqual(resumed.leaseToken, initial[0].leaseToken);
-  const resultPath = '/runs/' + resumed.runId + '/collect-result';
-  const oldWrite = await call(a, resultPath, { method: 'POST', data: { leaseToken: initial[0].leaseToken }, worker: true, code: 409 });
-  assert.equal(oldWrite.code, 'FAULT_LEASE_INVALID');
-  assert.deepEqual((await pulse(a, [{ runId: initial[0].runId, leaseToken: initial[0].leaseToken }])).renewed, []);
-  assert.deepEqual((await pulse(a, [{ runId: resumed.runId, leaseToken: resumed.leaseToken }])).renewed, [resumed.runId]);
-  const incoming = { leaseToken: resumed.leaseToken, sessionTaskId: 'collector-session-1', faultActivated: true, sessionAligned: true,
+  await assert.rejects(connection.ack(initial, AbortSignal.timeout(5000)), { code: 'FAULT_LEASE_INVALID' });
+  assert.equal(await connection.ack(resumed, AbortSignal.timeout(5000)), 'received');
+  const incoming = { sessionTaskId: 'collector-session-1', faultActivated: true, sessionAligned: true,
     interactions: [{ role: 'assistant', content: 'Actual worker result' }], markers: [{ name: 'checked', time: 123 }],
     rasEvents: [{ deliveryId: 'worker-detection', type: 'anomaly', ts: 123, anomalyKind: 'loop', summary: 'Worker observation' },
       { deliveryId: 'worker-action', type: 'action_result', ts: 124, actionTypes: 'abort_stream', payload: { ok: true } }] };
@@ -148,17 +161,18 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     assert.equal(result.status, 200);
     return (await result.json()).byTask[incoming.sessionTaskId];
   }
-  const reportEvidence = (data, code) => call(a, resultPath, { method: 'POST', data, worker: true, code });
-  assert.equal((await reportEvidence({ ...incoming, leaseToken: initial[0].leaseToken }, 409)).code, 'FAULT_LEASE_INVALID');
-  assert.equal((await reportEvidence({ ...incoming, sessionAligned: false }, 400)).code, 'FAULT_RAS_EVIDENCE_INVALID');
+  const reportEvidence = data => connection.upload(resumed, data, AbortSignal.timeout(5000));
+  await assert.rejects(connection.upload(initial, incoming, AbortSignal.timeout(5000)), { code: 'FAULT_LEASE_INVALID' });
+  await assert.rejects(reportEvidence({ ...incoming, sessionAligned: false }), { code: 'FAULT_RAS_EVIDENCE_INVALID' });
   assert.equal((await rasSummary()).count, 0);
-  const complete = origin => call(origin, resultPath, { method: 'POST', data: incoming, worker: true });
-  assert.deepEqual(await complete(a), await complete(b));
+  assert.equal(await reportEvidence(incoming), 'processed');
+  assert.equal(await reportEvidence(incoming), 'processed');
+  connection.close();
   const summary = await rasSummary();
   assert.equal(summary.count, 2);
   assert.equal(summary.hasFault, true);
   assert.equal(summary.abortedStream, true);
-  const saved = await call(b, '/runs/' + resumed.runId + '/trace');
+  const saved = await call(b, '/runs/' + resumed.messageId + '/trace');
   assert.equal(saved.taskId, 'collector-session-1');
   assert.equal(saved.status, 'completed');
   assert.deepEqual(saved.interactions, incoming.interactions);
@@ -191,7 +205,7 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     framework: 'opencode', ts: timestamp, anomalyKind: 'loop', summary: 'A real collector observation', severity: 'warning' });
   let observed;
   for (let attempt = 0; attempt < 40; attempt++) {
-    observed = await call(b, '/runs/' + resumed.runId + '/trace');
+    observed = await call(b, '/runs/' + resumed.messageId + '/trace');
     if (observed.interactions.some(item => item.content === 'Recorded collector output')) break;
     await delay(100);
   }
@@ -206,7 +220,8 @@ test('managed reliability workers claim, renew, report and rerun against a durab
     "const { mkdirSync, symlinkSync, writeFileSync } = require('node:fs');",
     "const args=Object.fromEntries(process.argv.slice(3).map(x=>x.split(/=(.*)/s).slice(0,2)));",
     "const out=args['--output-dir']+'/'+args['--run-id'];",
-    "if(process.env.FAULT_WORKER_TOKEN) process.exit(9);",
+    "if(process.env.DEVICE_CLIENT_TOKEN) process.exit(9);",
+    "if(args['--prompt']==='Wait for stop.') setInterval(()=>{}, 1000);",
     "mkdirSync(out,{recursive:true});",
     "if(args['--prompt']==='Verify report scope.') symlinkSync(" + JSON.stringify(outside) + ",out+'/collect-result.json');",
     "else if(args['--prompt']==='Check the local sample.') writeFileSync(out+'/collect-result.json',JSON.stringify({sessionTaskId:'cli-session',interactions:[{role:'assistant',content:'Process ran the case.'}]}));",
@@ -215,35 +230,42 @@ test('managed reliability workers claim, renew, report and rerun against a durab
   await writeFile(inventoryPath, JSON.stringify(inventory.platforms));
   const { task: repeated } = await call(a, '/task/' + task.id + '/rerun', { method: 'POST', data: {} });
   assert.notEqual(repeated.id, task.id);
-  async function runClient() {
-    const worker = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-reliability.ts', '--once'], {
-      cwd: root, stdio: 'pipe', env: { ...env, FAULT_WORKER_PLATFORM_URL: b, FAULT_WORKER_TOKEN: workerToken,
-        FAULT_WORKER_PROJECT_ID: projectId, FAULT_WORKER_ID: workerId, FAULT_WORKER_INVENTORY: inventoryPath,
-        FAULT_WORKER_WORKSPACE_ROOT: workspaces, FAULT_WORKER_OUTPUT_DIRECTORY: output, FAULT_WORKER_RUNNER: runner },
-    });
-    let log = '';
-    worker.stderr.on('data', data => { log += data; });
-    assert.equal(await new Promise(resolve => worker.once('close', resolve)), 0, log);
+  const worker = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
+    cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: { ...env,
+      DEVICE_CLIENT_URL: b, DEVICE_CLIENT_PROJECT_ID: projectId, DEVICE_CLIENT_ID: device.clientId,
+      DEVICE_CLIENT_TOKEN: device.deviceCredential, DEVICE_CLIENT_STATE_DIRECTORY: join(directory, 'state'),
+      FAULT_WORKER_INVENTORY: inventoryPath, FAULT_WORKER_WORKSPACE_ROOT: workspaces,
+      FAULT_WORKER_OUTPUT_DIRECTORY: output, FAULT_WORKER_RUNNER: runner },
+  });
+  let log = '';
+  worker.stderr.on('data', data => { log += data; });
+  const workerExit = new Promise(resolve => worker.once('close', resolve));
+  cleanups.push(async () => {
+    if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGTERM');
+    const cutoff = setTimeout(() => worker.kill('SIGKILL'), 4000).unref();
+    try { await workerExit; } finally { clearTimeout(cutoff); }
+  });
+  async function pollTask(taskId, expected) {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const { task: value } = await call(a, '/task/' + taskId);
+      if (value.status === expected) return value;
+      if (worker.exitCode !== null) assert.fail('Device exited: ' + log);
+      await delay(100);
+    }
+    assert.fail('Task did not reach ' + expected + ': ' + log);
   }
-  await runClient();
-  const { task: fetched } = await call(a, '/task/' + repeated.id);
-  assert.equal(fetched.status, 'completed');
+  const fetched = await pollTask(repeated.id, 'completed');
   const reported = await call(a, '/runs/' + fetched.runs[0].run_id + '/trace');
   assert.equal(reported.interactions[0].content, 'Process ran the case.');
 
   const { task: linked } = await call(a, '/tasks', { method: 'POST', data: { ...draft, prompt: 'Verify report scope.' } });
-  await runClient();
-  const { task: linkedResult } = await call(a, '/task/' + linked.id);
-  assert.equal(linkedResult.status, 'failed');
+  const linkedResult = await pollTask(linked.id, 'failed');
   assert.deepEqual((await call(b, '/runs/' + linkedResult.runs[0].run_id + '/trace')).interactions, []);
 
-  const { task: pending } = await call(a, '/tasks', { method: 'POST', data: draft });
-  const [active] = (await claim(a)).runs;
-  assert.equal(active.taskKey, pending.id);
+  const { task: pending } = await call(a, '/tasks', { method: 'POST', data: { ...draft, prompt: 'Wait for stop.' } });
+  await pollTask(pending.id, 'running');
   assert.equal((await call(b, '/tasks/stop', { method: 'POST', data: { taskIds: [pending.id] } })).count, 1);
-  const { commands } = await call(a, '/worker/commands', { worker: true });
-  assert.deepEqual(commands, [{ type: 'stop', runId: active.runId }]);
-  await call(b, '/runs/' + active.runId + '/collect-result', { method: 'POST', data: { leaseToken: active.leaseToken, stopped: true }, worker: true });
+  await pollTask(pending.id, 'stopped');
   assert.equal((await call(a, '/tasks/delete', { method: 'POST', data: { taskIds: [pending.id] } })).deleted, 1);
   await call(b, '/task/' + pending.id, { code: 404 });
 });

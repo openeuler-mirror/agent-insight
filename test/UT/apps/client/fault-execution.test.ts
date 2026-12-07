@@ -40,7 +40,7 @@ if (parameters['--prompt'] === 'hold for stop') {
     FAULT_WORKER_WORKSPACE_ROOT: work, FAULT_WORKER_OUTPUT_DIRECTORY: output, FAULT_WORKER_FORWARD_ENV: 'FAULT_WORKER_TOKEN',
     FAULT_WORKER_TOKEN: 'must-not-forward' });
   assert.ok(handler);
-  assert.deepEqual(handler.capability, { type: 'fault.execute', version: '1', inventory: { platforms } });
+  assert.deepEqual(handler.capability, { type: 'fault.execute', version: '1', inventory: { platforms, catalogScenarios: true } });
   const input = { runId: 'b0bee222-e368-47a9-a5cc-a16c408b257d', taskKey: 'bedf6e3a-64e0-493d-a3df-367ec1f9da1d',
     platform: 'opencode', agent: 'build', model: null, prompt: 'a prompt with = symbols', fault: 'thinking-dead-loop',
     submode: '2', workspaceLogical: 'default', timeoutSeconds: 5 };

@@ -637,7 +637,7 @@ const nativeBenchmark = !benchmarkMockEnabled && benchmarkManifest ? (() => {
   });
 })() : undefined;
 const benchmark = benchmarkMockEnabled ? createBenchmarkMock({ callbacks: benchmarkCallbacks }) : nativeBenchmark;
-const benchmarkController = benchmark ? createBenchmarkController(benchmark, authorize, maxEvaluationBodyBytes, deviceLifecycle) : undefined;
+const benchmarkController = benchmark ? createBenchmarkController(benchmark, authorize, maxEvaluationBodyBytes) : undefined;
 const artifactUploadController = createArtifactUploadController(artifacts, benchmarkArtifactAdmissions(nativeBenchmark?.artifactUpload),
   Math.min(maxEvaluationBodyBytes, 16 * 1024 ** 2));
 const mockStandaloneTrajectory = process.env.EVALUATION_TRAJECTORY_MOCK === '1';
@@ -1272,15 +1272,13 @@ if (faultDevice) {
   deviceHandlers.push({
     type: 'fault.execute', version: '1',
     async register(context, clientId, value) {
-      await faultDevice.register(registeredDeviceOwner(context), clientId, { inventory: parseFaultInventory(value) });
+      await faultDevice.register(registeredDeviceOwner(context), clientId, { inventory: parseFaultInventory(value),
+        catalogScenarios: typeof value === 'object' && value !== null && 'catalogScenarios' in value && value.catalogScenarios === true });
     },
     refresh: (context, candidates) => faultDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
       context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
-    async readyClients(context, candidates) {
-      const ownerIds = [...new Set(candidates.flatMap(({ context }) => context.ownerId ? [context.ownerId] : []))];
-      const ready = new Set(await faultDevice.readyOwners(context, ownerIds));
-      return candidates.filter(({ context }) => context.ownerId && ready.has(context.ownerId)).map(({ clientId }) => clientId);
-    },
+    readyClients: (context, candidates) => faultDevice.readyClients(context, candidates.flatMap(({ clientId, context }) =>
+      context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
     claim: (context, clientId) => faultDevice.claim(registeredDeviceOwner(context), clientId),
     async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
       return (await faultDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;

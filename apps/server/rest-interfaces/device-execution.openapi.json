@@ -9,30 +9,16 @@
         { "$ref": "#/components/parameters/Client" }
       ],
       "get": {
-        "operationId": "claimDeviceEvaluation",
-        "summary": "建立评测命令 WebSocket 或领取一条命令",
-        "description": "常驻客户端使用同一路径和设备 Bearer 升级到 WebSocket。一次性客户端可使用普通 GET。",
+        "operationId": "connectDeviceExecution",
+        "summary": "建立设备命令 WebSocket",
+        "description": "常驻客户端使用设备 Bearer 升级到 WebSocket。",
         "x-websocket": {
           "fromDevice": { "type": "READY" },
           "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
-          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过既有 REST 确认和回传。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。"
+          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。"
         },
         "responses": {
           "101": { "description": "WebSocket 握手完成，后续消息遵循 x-websocket 定义。" },
-          "200": {
-            "description": "当前投递的命令。没有待执行命令时返回空数组。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["items"],
-                  "properties": {
-                    "items": { "type": "array", "maxItems": 1, "items": { "$ref": "#/components/schemas/Command" } }
-                  }
-                }
-              }
-            }
-          },
           "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
@@ -46,7 +32,7 @@
       "put": {
         "operationId": "acknowledgeDeviceEvaluation",
         "summary": "确认设备已经保存命令",
-        "description": "最大请求体 4 KiB。设备提交推送或领取响应中的命令编号、投递次数和已保存输入的内容摘要。",
+        "description": "最大请求体 4 KiB。设备提交推送消息中的命令编号、投递次数和已保存输入的内容摘要。",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandAck" } } }

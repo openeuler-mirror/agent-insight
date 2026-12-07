@@ -110,12 +110,6 @@ const clientScope = 'c.project_id=$1 AND c.workspace_id=$2 AND c.owner_id=$3 AND
 const sameClient = 'a.project_id=c.project_id AND a.workspace_id=c.workspace_id AND a.owner_id=c.owner_id AND a.client_id=c.client_id';
 const delivery = (alias: string) => `${alias}record_json::jsonb->'deviceDelivery'`;
 const acknowledged = (alias: string) => `${delivery(alias)}->>'acknowledgedAt'`;
-const forDevice = statement<'read', Owned & { clientId: string }, LocatedRow>('read', 'benchmark.device-find',
-  `${selectDevice} WHERE ${clientScope} AND c.state IN ('pending',${activeExecution})
-    AND ${delivery('c.')} IS NULL
-    AND NOT EXISTS (SELECT 1 FROM ${caseTable} a WHERE ${sameClient} AND a.state IN (${activeExecution})
-      AND ${delivery('a.')} IS NOT NULL)
-    ORDER BY (c.state='pending'),c.created_at,c.run_id LIMIT 1`, c => [...values(c), c.clientId]);
 function socketCandidate(at: string) {
   return `(c.state='pending' OR (c.state='dispatching' AND ${delivery('c.')} IS NOT NULL
     AND ${acknowledged('c.')} IS NULL AND c.available_at<=${at}))
@@ -265,12 +259,12 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
   }
   const mutateCase = storage.transaction('change-case', changeCaseIn);
   const claimExecution = storage.transaction('claim-execution', async <T>(
-    session: WriteSession, context: WorkspaceContext, clientId: string, delivery: 'legacy' | 'socket', at: number,
+    session: WriteSession, context: WorkspaceContext, clientId: string, at: number,
     claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator) => T,
   ) => {
     const key = { ...context, clientId, at };
     if (!(await session.lockRows(lockDevice, key, 'exclusive')).length) return;
-    const locator = location(context, (await session.query(delivery === 'socket' ? forSocket : forDevice, key))[0]);
+    const locator = location(context, (await session.query(forSocket, key))[0]);
     if (!locator) return;
     const experiment = data<NativeBenchmarkExperiment>((await session.query(readExperiment, { ...context, id: locator.experimentId }))[0]);
     return changeCaseIn(session, context, locator.id, row => claim(row, experiment, locator));

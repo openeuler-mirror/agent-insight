@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, rm } from 'node:fs/promises';
-import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { BenchmarkCallbackProgress, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import type { DeviceSocketCommand } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import { createBenchmarkChannel, parseBenchmarkDelivery, type BenchmarkChannel } from '../communication/benchmark-channel';
@@ -32,7 +32,10 @@ export function benchmarkSpoolScope(config: { url: string; projectId: string; cl
 
 type BenchmarkSpool = Awaited<ReturnType<typeof openBenchmarkSpool>>;
 type Run = Awaited<ReturnType<typeof createBenchmarkRunner>>;
-type Transfers = Pick<BenchmarkChannel, 'progress' | 'upload'>;
+type Transfers = {
+  progress(command: BenchmarkDeviceDelivery, stage: Extract<BenchmarkCallbackProgress, { kind: 'execution' }>['stage'], signal?: AbortSignal): Promise<void>;
+  upload: BenchmarkChannel['upload'];
+};
 export const benchmarkExecutionCapability = { type: 'benchmark.execute', version: '1' } as const;
 
 function benchmarkFence(error: DeviceRequestError) {
@@ -101,39 +104,6 @@ function persistedBenchmarkExecution(spool: BenchmarkSpool, run: Run) {
     if (record.completion) return record.completion;
     const workspace = spool.workspace(record.command.runId);
     return prepareCompletion(await collect(record, workspace, channel, signal), workspace, channel, signal);
-  };
-}
-
-export function createBenchmarkWorker(spool: BenchmarkSpool, channel: BenchmarkChannel, run: Run, onRejected?: (code: string) => void) {
-  const prepare = persistedBenchmarkExecution(spool, run);
-  async function process(record: StoredBenchmark, signal?: AbortSignal) {
-    const { command } = record;
-    try {
-      const prepared = await prepare(record, channel, signal);
-      await channel.complete(command, prepared, signal);
-      await spool.remove(command.runId);
-    } catch (error) {
-      if (!(error instanceof DeviceRequestError) || !benchmarkFence(error)) throw error;
-      await spool.archive(command.runId);
-      onRejected?.(error.code);
-    }
-  }
-
-  return {
-    async work(signal?: AbortSignal) {
-      signal?.throwIfAborted();
-      const [stored] = await spool.pending();
-      if (stored) {
-        await process(stored, signal);
-        return true;
-      }
-      const [command] = await channel.poll(signal);
-      if (!command) return false;
-      const record = { command: { ...command, messageId: command.runId } };
-      await spool.save(record);
-      await process(record, signal);
-      return true;
-    },
   };
 }
 
