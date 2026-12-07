@@ -60,8 +60,9 @@
                   "zh/hands-on/00-environment-setup",
                   "zh/hands-on/01-trace-observability",
                   "zh/hands-on/02-intelligent-diagnosis",
-                  "zh/hands-on/03-design-evaluation",
-                  "zh/hands-on/04-skill-optimization"
+                  "zh/hands-on/03-diagnosis-driven-fix",
+                  "zh/hands-on/04-evaluation-driven-gap",
+                  "zh/hands-on/05-evaluation-driven-optimization"
                 ]
               }
             ]

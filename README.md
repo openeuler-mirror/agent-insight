@@ -144,18 +144,32 @@ Run a small task in the connected Agent, then open the execution list in Agent I
 
 Start with the [quick-start tutorial](docs/zh/tutorial/platform/01-quick-start.md) to connect a real Agent and inspect its first trace. See the [Chinese README](README.zh.md) for the longer illustrated walkthrough.
 
+## Hands-On Tutorials: Trace → Diagnose → Fix → Evaluate → Optimize
+
+The [hands-on tutorial series](docs/zh/hands-on/README.md) (currently in Chinese) follows a single mini-dev Skill — a 24-point game solver — from V0 to V2 through a complete loop: connect an Agent and observe its execution trace, run intelligent diagnosis on a trace that "looks fine", fix the Skill from the diagnosis findings and confirm the fix by comparing traces, design an evaluation that quantifies the delivery gap once the requirement is upgraded, and finally drive the platform's Skill optimization from a score of 0 to 100.
+
+| # | Lesson | What you do |
+| --- | --- | --- |
+| 00 | [Environment setup](docs/zh/hands-on/00-environment-setup.md) | Install the server (npm / Docker), register a model, connect OpenCode, and capture the first trace |
+| 01 | [Trace observability](docs/zh/hands-on/01-trace-observability.md) | Implement a simple requirement with mini-dev V0 and read the trace tree, token usage, and timing |
+| 02 | [Intelligent diagnosis](docs/zh/hands-on/02-intelligent-diagnosis.md) | Diagnose the "looks normal" trace and review the findings, evidence, and recommendations |
+| 03 | [Diagnosis-driven fix](docs/zh/hands-on/03-diagnosis-driven-fix.md) | Produce V1 from the findings, rerun the same task, compare old and new traces, and upload the Skill |
+| 04 | [Evaluation design](docs/zh/hands-on/04-evaluation-driven-gap.md) | Upgrade the requirement, build an evaluation set with custom evaluators, and quantify the gap |
+| 05 | [Skill optimization](docs/zh/hands-on/05-evaluation-driven-optimization.md) | Drive platform Skill optimization to V2, rerun under the same conditions, and go from 0 to 100 |
+
 ## Documentation
 
 Start at the [documentation index](docs/README.md). Existing documentation is primarily Chinese; see the [English translation status](docs/en/README.md).
 
-| Category                                                                                                                                              | Contents                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| [Tutorials](docs/zh/tutorial/README.md)                                                                                                               | Guided first tasks and complete examples                |
-| [How-to guides](docs/zh/how-to/README.md)                                                                                                             | Installation, configuration, operation, and extension   |
-| [Reference](docs/zh/reference/README.md)                                                                                                              | APIs, configuration, protocols, and data fields         |
-| [Explanation](docs/zh/explanation/README.md)                                                                                                          | Concepts, architecture, and responsibility boundaries   |
-| [Agent RAS](docs/zh/explanation/reliability/agent-ras/README.md) / [Fault injection](docs/zh/explanation/reliability/agent-fault-injection/README.md) | Reliability documentation                               |
-| [Internal designs](design/README.md)                                                                                                                  | Requirements, proposals, plans, and historical material |
+| Category | Contents |
+| --- | --- |
+| [Tutorials](docs/zh/tutorial/README.md) | Guided first tasks and complete examples |
+| [Hands-on tutorials](docs/zh/hands-on/README.md) | Follow-along series covering the full loop, currently in Chinese |
+| [How-to guides](docs/zh/how-to/README.md) | Installation, configuration, operation, and extension |
+| [Reference](docs/zh/reference/README.md) | APIs, configuration, protocols, and data fields |
+| [Explanation](docs/zh/explanation/README.md) | Concepts, architecture, and responsibility boundaries |
+| [Agent RAS](docs/zh/explanation/reliability/agent-ras/README.md) / [Fault injection](docs/zh/explanation/reliability/agent-fault-injection/README.md) | Reliability documentation |
+| [Internal designs](design/README.md) | Requirements, proposals, plans, and historical material |
 
 ## Project Lifecycle
 
