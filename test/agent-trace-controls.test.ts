@@ -22,6 +22,7 @@ import React from 'react';
 import { getAgentActiveDurationMs } from '../src/lib/engine/observability/agent-trace';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAgentCallTree } from '@/lib/engine/observability/agent-trace';
+import { traceSpanTokenCount } from '@/lib/engine/observability/opencode-derived-metrics';
 import { createSpanScrollController } from '@/lib/client/trace-span-scroll';
 import { resolveEventRenderCount, TRACE_EVENT_RENDER_BATCH } from '@/lib/client/trace-render-budget';
 
@@ -823,4 +824,23 @@ test('agent trace marks usage as not provided when every call reports zeros', ()
     ])!;
     assert.equal(reported.stats.totalTokens, 15);
     assert.equal(reported.stats.usageReported, true);
+});
+
+test('Token Top 5 counts calls with split usage, preserves a reported total and excludes missing usage', () => {
+    const usage = [
+        { input: 10, output: 5 },
+        { input: 30, output: 8, reasoning: 3, cache: { read: 2, write: 1 } },
+        { total: 11, input: 10, output: 4 },
+        { total: 0, input: 2 },
+        undefined,
+    ];
+    const tree = buildAgentCallTree(usage.map((item, i) => ({
+        role: 'assistant', content: `Call ${i + 1}`, usage: item,
+    })))!;
+    assert.deepEqual(tree.events.map(event => traceSpanTokenCount(event.usage)), [15, 41, 11, 2, undefined]);
+    assert.equal(traceSpanTokenCount({ total: 0 }), 0);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0 }), 0);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0, total: 0 }, 'codex'), undefined);
+    assert.equal(traceSpanTokenCount({}), undefined);
+    assert.equal(traceSpanTokenCount({ input: 0, output: 0, total: 0 }, 'opencode'), undefined);
 });

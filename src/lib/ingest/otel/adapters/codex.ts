@@ -20,6 +20,7 @@ import type {
   TraceThreadEventRecord,
   TraceThreadRecord,
 } from '@/lib/storage/data-service';
+import { readOtlpTokenUsage } from '../../claude-otel/otlp-json';
 import type { OtelTraceEvent } from '../types';
 import type { OtelTraceAdapter } from './types';
 
@@ -105,6 +106,18 @@ function eventUsage(event: OtelTraceEvent) {
     output_tokens: number('output_tokens', 'output'),
     reasoning_tokens: number('reasoning_tokens', 'reasoning'),
   };
+}
+
+function interactionUsage(event: OtelTraceEvent) {
+  if (!event.usage) return undefined;
+  const counts = eventUsage(event);
+  if (counts.total || counts.input || counts.output || counts.reasoning || counts.cache.read) return counts;
+  // The OTLP normalizer supplies zero defaults. Only the original span attributes
+  // or a counter on a raw canonical event can confirm this was a measured zero.
+  const raw = event.usage as AnyObj;
+  const canonicalZero = [raw.total, raw.input, raw.output, raw.reasoning].some(value => value === 0);
+  if (canonicalZero || readOtlpTokenUsage(attrs(event))) return { ...counts, source: 'reported' };
+  return undefined;
 }
 
 function agentName(event: OtelTraceEvent, displayNames?: Map<string, string>): string {
@@ -1122,7 +1135,7 @@ export function aggregateCodexTraceEvents(
         ...interactionBase(event, { event, name: subagent, sessionId: event.spanId }),
         content: eventOutput(event) || '',
         model: eventModel(event),
-        usage: eventUsage(event),
+        usage: interactionUsage(event),
       };
       // SubagentStop is a lifecycle snapshot whose output is produced after the
       // child's work. Parent-before-child ordering would otherwise place that
@@ -1174,7 +1187,7 @@ export function aggregateCodexTraceEvents(
         content: eventOutput(event) || '',
         model: eventModel(event),
         provider: content(attrs(event)['llm.provider']),
-        usage: eventUsage(event),
+        usage: interactionUsage(event),
       };
       interactions.push(interaction);
       if (!owner.sessionId) {

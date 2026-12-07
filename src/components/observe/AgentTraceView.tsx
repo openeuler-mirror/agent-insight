@@ -51,6 +51,7 @@ import {
 import { SPAN_KIND_CLASSES } from '@/lib/charts/palette';
 import { cn } from '@/lib/utils';
 import { getAgentNodeDisplayLabel } from '@/lib/engine/observability/agent-registration';
+import { traceSpanTokenCount } from '@/lib/engine/observability/opencode-derived-metrics';
 import {
     getAgentActiveDurationMs,
     AgentEvent,
@@ -625,6 +626,7 @@ interface TraceCtxValue {
     onJumpToKey: (key: string) => void;
     topNDuration: SpanInfo[];
     topNTokens: SpanInfo[];
+    tokenUsageUnavailable: boolean;
     slowNodesList: SpanInfo[];
     rasNodeList: RasSpanInfo[];
     /** sub-agent 节点上"打开独立 trace"按钮的点击回调；未注入则不渲染按钮 */
@@ -637,7 +639,7 @@ const defaultCtx: TraceCtxValue = {
     searchQuery: '', matchedKeys: new Set(), activeMatchKey: null,
     treeKindFilter: [], revealAllSpans: false, minDurationMs: 0, minTokenK: 0, slowOnly: false,
     onJumpToKey: () => {},
-    topNDuration: [], topNTokens: [], slowNodesList: [], rasNodeList: [],
+    topNDuration: [], topNTokens: [], tokenUsageUnavailable: false, slowNodesList: [], rasNodeList: [],
     onSubagentNavigate: undefined,
     findEventAnomalies: undefined,
 };
@@ -1056,13 +1058,12 @@ export default function AgentTraceView({
                 const dur = ev.kind === 'task'
                     ? getAgentActiveDurationMs(childNode)
                     : (ev.startedAt != null && ev.completedAt != null) ? ev.completedAt - ev.startedAt : undefined;
-                const tok = ev.usage?.total || 0;
                 const label = ev.kind === 'task' && ev.spawnedChildId
                     ? `spawn → ${ev.args?.subagent_type || childNode?.agentName || 'subagent'}`
                     : ev.name || firstMeaningfulLine(ev.summary) || ev.kind;
                 spans.push({
                     key: evKey, label, kind: ev.kind,
-                    durationMs: dur, tokens: tok || undefined,
+                    durationMs: dur, tokens: traceSpanTokenCount(ev.usage, framework),
                     isSlow: (dur ?? 0) > SLOW_MS,
                     searchText: [ev.name, ev.summary, ev.kind,
                         ev.args ? (typeof ev.args === 'string' ? ev.args : JSON.stringify(ev.args)).slice(0, 300) : '',
@@ -1094,7 +1095,7 @@ export default function AgentTraceView({
         };
         visit(tree, []);
         return { allSpans: spans, rasNodeList: rasList };
-    }, [tree, nodeMap, rasMarkers]);
+    }, [tree, nodeMap, rasMarkers, framework]);
 
     const spanContentKeys = useMemo(() => allSpans.map(span => span.key), [allSpans]);
 
@@ -1144,7 +1145,7 @@ export default function AgentTraceView({
     const { topNDuration, topNTokens, slowNodesList } = useMemo(() => {
         const eventSpans = allSpans.filter(s => s.kind !== 'agent');
         const byDur = [...eventSpans].filter(s => s.durationMs).sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0));
-        const byTok = [...eventSpans].filter(s => s.tokens).sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0));
+        const byTok = eventSpans.filter(s => s.tokens !== undefined).sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0));
         return {
             topNDuration: byDur.slice(0, 5),
             topNTokens: byTok.slice(0, 5),
@@ -1234,6 +1235,7 @@ export default function AgentTraceView({
         searchQuery, matchedKeys, activeMatchKey,
         treeKindFilter, revealAllSpans, minDurationMs, minTokenK, slowOnly,
         onJumpToKey, topNDuration, topNTokens, slowNodesList, rasNodeList,
+        tokenUsageUnavailable: topNTokens.length === 0 && (totalStats?.llm ?? 0) > 0,
         onSubagentNavigate: onSubagentNavigate ? navigateToAgentTrace : undefined,
         loadFullContext: ensureAllInteractionsLoaded,
         findEventAnomalies,
@@ -4102,11 +4104,11 @@ function OverviewTab({ node, onSelectChild, parentAgent, childAgents, relationsU
 
 // ─── TopNPanel ────────────────────────────────────────────────────────────────
 function TopNPanel() {
-    const { topNDuration, topNTokens, slowNodesList, rasNodeList, onJumpToKey } = React.useContext(TraceCtx);
+    const { topNDuration, topNTokens, tokenUsageUnavailable, slowNodesList, rasNodeList, onJumpToKey } = React.useContext(TraceCtx);
     const { locale } = useLocale();
     const [tab, setTab] = useState<'duration' | 'tokens' | 'slow' | 'ras'>('duration');
 
-    if (topNDuration.length === 0 && topNTokens.length === 0 && slowNodesList.length === 0 && rasNodeList.length === 0) return null;
+    if (!tokenUsageUnavailable && topNDuration.length === 0 && topNTokens.length === 0 && slowNodesList.length === 0 && rasNodeList.length === 0) return null;
 
     const tabs: { id: 'duration' | 'tokens' | 'slow' | 'ras'; icon: string; label: string; count: number }[] = [
         { id: 'duration', icon: '⏱', label: '耗时 Top 5', count: topNDuration.length },
@@ -4133,7 +4135,7 @@ function TopNPanel() {
                             <span>{t.icon}</span>
                             <span style={{ whiteSpace: 'nowrap' }}>{t.label}</span>
                             <span style={{ fontSize: '0.5rem', padding: '0 3px', borderRadius: 6, background: tab === t.id ? 'var(--primary-subtle)' : 'var(--background-tertiary)', color: tab === t.id ? 'var(--primary)' : 'var(--foreground-muted)', minWidth: 14, textAlign: 'center' }}>
-                                {t.count}
+                                {t.id === 'tokens' && tokenUsageUnavailable ? (locale === 'zh' ? '未提供' : 'N/A') : t.count}
                             </span>
                         </button>
                     ))}
@@ -4141,7 +4143,11 @@ function TopNPanel() {
                 {/* Items */}
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                     {tab !== 'ras' && items.length === 0 ? (
-                        <div className="p-3 text-sm text-foreground-muted text-center italic">No data</div>
+                        <div className={cn('p-3 text-sm text-center italic', tab === 'tokens' ? 'text-foreground-secondary' : 'text-foreground-muted')}>
+                            {tab === 'tokens' && tokenUsageUnavailable
+                                ? (locale === 'zh' ? '采集端未提供 Token 用量' : 'Token usage was not reported')
+                                : 'No data'}
+                        </div>
                     ) : tab === 'ras' && rasNodeList.length === 0 ? (
                         <div className="p-3 text-sm text-foreground-muted text-center italic">No data</div>
                     ) : tab === 'ras' ? rasNodeList.map((ras, i) => {
@@ -4163,7 +4169,7 @@ function TopNPanel() {
                         );
                     }) : items.map((span, i) => {
                         const metric = tab === 'tokens'
-                            ? (span.tokens ? exactTokens(span.tokens) : '-')
+                            ? (span.tokens !== undefined ? exactTokens(span.tokens) : '-')
                             : (span.durationMs ? formatDuration(span.durationMs) : '-');
                         const isWarn = tab === 'slow' || span.isSlow;
                         return (
@@ -4178,7 +4184,7 @@ function TopNPanel() {
                                 <span className="text-xs text-foreground-muted tabular-nums w-3 shrink-0 text-right">{i + 1}</span>
                                 <KindBadge kind={span.kind} />
                                 <span className="flex-1 text-xs text-foreground truncate">{span.label}</span>
-                                <span className={cn('text-xs tabular-nums shrink-0 font-semibold', isWarn ? 'text-warning' : 'text-foreground-muted')}>{metric}</span>
+                                <span className={cn('text-xs tabular-nums shrink-0 font-semibold', tab === 'tokens' ? 'text-foreground' : isWarn ? 'text-warning' : 'text-foreground-muted')}>{metric}</span>
                                 <span className="text-xs text-primary shrink-0">→</span>
                             </div>
                         );

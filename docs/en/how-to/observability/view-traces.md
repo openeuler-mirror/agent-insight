@@ -6,6 +6,8 @@ Collector records retain their source namespace. Timestamp lists, statistics and
 
 ## Viewing traces
 
+In the detail view, open **Token Top 5** and select an entry to jump to that call. Calls with only component counts, such as input and output tokens, also qualify, including a reported zero. If the trace has LLM calls but no usable token counts, the tab shows **N/A**. All-zero placeholders from older collectors are treated as missing when the original measurement cannot be confirmed.
+
 For accounts with access to multiple users, the user filter counts published traces visible to the current account.
 
 The trace list supports filtering by agent, framework, user tags, and keywords. Click a row to open the trace detail; browser back returns to the list with the previous filters and page preserved. After a successful import, the same back/forward behavior applies to the imported trace's detail page.
