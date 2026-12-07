@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { messageFacts as facts, messageLog } from '../support/core-e2e/messages-fixture.mjs';
 
 const base = '/v1/projects/default';
 const datasetPath = base + '/evaluation/datasets';
 const experimentPath = base + '/evaluation/experiments';
 const optimizationPath = base + '/optimization';
 const evaluator = { key: 'preset-task-completion-no-ref', version: '1.0.0' };
-const facts = { total_lines: 2000, root_ssh_failures: 351, top_source: '150.183.249.110', top_source_failures: 80 };
-const fixtureHash = '6d50cefa82380651f910df35fda0995a237a3c788b7b2e3d2d37e51fb9debca9';
-const projectFile = new URL('../support/core-e2e/messages', import.meta.url);
 const scriptFile = new URL('../support/core-e2e/004/analyze_logs.py', import.meta.url);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const text = value => typeof value === 'string' ? value : JSON.stringify(value ?? '');
@@ -100,9 +98,9 @@ export async function scenario004(ctx) {
     }
   });
 
-  await copyFile(projectFile, logFile);
-  const log = await readFile(logFile, 'utf8');
-  assert.equal(sha(log), fixtureHash);
+  const log = messageLog;
+  const fixtureHash = sha(log);
+  await writeFile(logFile, log);
   const knownEvidence = log.split('\n').find(line =>
     line.includes('authentication failure;') && line.includes('user=root') && line.includes('rhost=' + facts.top_source))?.trimEnd();
   assert.ok(knownEvidence);

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { messageFacts, messageLog } from '../support/core-e2e/messages-fixture.mjs';
 
 const observation = '/v1/projects/default/observation';
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -9,7 +10,7 @@ const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export async function scenario002(ctx) {
   const { page, origin, workspace, stage, request, poll, modelId } = ctx;
-  const data = await readFile(new URL('../support/core-e2e/messages', import.meta.url));
+  const data = Buffer.from(messageLog);
   const file = join(workspace, 'messages');
   const text = data.toString().replace(/\n$/, '');
   const firstLine = text.split('\n')[0];
@@ -17,8 +18,8 @@ export async function scenario002(ctx) {
   const marker = 'core-e2e-observation-' + randomUUID();
   const command = `awk 'END{print NR}' ${shellQuote(file)} && head -n 1 ${shellQuote(file)}`;
   let executedTool = false;
-  assert.equal(lineCount, 2000);
-  await copyFile(new URL('../support/core-e2e/messages', import.meta.url), file);
+  assert.equal(lineCount, messageFacts.total_lines);
+  await writeFile(file, data);
   ctx.setModelHandler(input => {
     if (!input.tools?.length) return { content: 'Core E2E observation' };
     const toolMessages = (input.messages ?? []).filter(message => message.role === 'tool');

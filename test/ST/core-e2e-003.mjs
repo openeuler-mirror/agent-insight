@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { messageFacts, messageLog } from '../support/core-e2e/messages-fixture.mjs';
 
 const execute = promisify(execFile);
 const project = '/v1/projects/default';
@@ -14,7 +15,6 @@ const workbench = optimization + '/skill-workbench/sessions';
 const tests = evaluation + '/experiments';
 const datasets = evaluation + '/datasets';
 const scriptPath = 'scripts/count_root_ssh.py';
-const fixtureHash = '6d50cefa82380651f910df35fda0995a237a3c788b7b2e3d2d37e51fb9debca9';
 const evaluators = [{ key: 'preset-text-exact-match', version: '1.0.0' }];
 const summaryInstruction = 'Append an E2E-SUMMARY: line containing JSON with only root_ssh_failures, top_source and top_source_failures.';
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -234,13 +234,13 @@ export async function scenario003(ctx) {
   const uploadedName = 'e2e-messages-upload-' + id;
   const generationTitle = 'e2e-messages-generated-' + id;
   const script = await readFile(join(fixtureDirectory, 'count_root_ssh.py'), 'utf8');
-  const logs = await readFile(join(fixtureDirectory, '../messages'));
-  assert.equal(hash(logs), fixtureHash);
+  const logs = Buffer.from(messageLog);
+  const fixtureHash = hash(logs);
   const logFile = join(root, 'messages');
   await writeFile(logFile, logs);
-  const facts = { root_ssh_failures: 351, top_source: '150.183.249.110', top_source_failures: 80 };
-  const evidenceLines = logs.toString('utf8').split('\n').filter(line =>
-    line.includes('authentication failure;') && /rhost=150\.183\.249\.110\s/.test(line) && /\buser=root\b/.test(line));
+  const facts = logFacts(messageFacts);
+  const evidenceLines = messageLog.split('\n').filter(line =>
+    line.includes('authentication failure;') && line.includes('rhost=' + facts.top_source + ' ') && /\buser=root\b/.test(line));
   assert.equal(evidenceLines.length, facts.top_source_failures);
   const expected = { ...facts, evidence: evidenceLines.slice(0, 3).map(line => line.trimEnd()) };
   await stage('skill-upload', async () => {
