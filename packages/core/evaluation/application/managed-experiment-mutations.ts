@@ -7,7 +7,7 @@ import type { AppendExperimentCase, ExperimentCaseManagement, ManagedExperimentM
 import type { CaseResult, ExperimentCase, ExperimentState, FrozenExperimentPlan, ScoreExperimentCase } from '../interfaces/experiment-service';
 import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
-import { type ExperimentEvidence, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
+import { canScoreWithoutTraceOutput, type ExperimentEvidence, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
 
 type Page = { cursor?: string; limit: number };
 type Result = { added: number; reused: number; evaluating: boolean };
@@ -117,6 +117,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     const byCase = new Map(rows.map(item => [item.id, item]));
     const additions: Addition[] = [];
     const scorers = getExperimentEvaluators(evaluators, plan.evaluators, Boolean(evidence.readTrajectory));
+    const allowMissingOutput = canScoreWithoutTraceOutput(scorers);
     for (const input of candidates.values()) {
       const old = existing.get(input.caseId);
       if (old) {
@@ -136,8 +137,10 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
       }
       const saved = await evidence.readOutputs(context, input, 'managed-append:' + hash([id, key, input.traceId, input.revision]));
       const actual = saved.outputs.get(input.spanId);
-      if (actual == null) throw conflict('EXPERIMENT_TRACE_OUTPUT_MISSING', '所选 Span 没有可评分的输出。');
-      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', output: actual, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
+      if (actual == null && (!allowMissingOutput || !saved.outputs.has(input.spanId))) {
+        throw conflict('EXPERIMENT_TRACE_OUTPUT_MISSING', '所选 Span 没有可评分的输出。');
+      }
+      const frozen = { id: input.caseId, input: row?.input ?? (saved.inputForSpan ? saved.inputForSpan(input.spanId) : saved.input) ?? '', output: actual ?? null, reference: input.referenceOutput ?? row?.expectedOutput ?? '',
         traceId: trace.traceId, artifact: saved.artifact, ...readExperimentCaseInputs(row, dataset?.targetSkill) };
       const { caseId, traceId, revision, spanId, referenceOutput } = input;
       additions.push({ selection: { caseId, traceId, revision, spanId, ...(referenceOutput !== undefined && { referenceOutput }) }, frozen,

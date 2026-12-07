@@ -64,6 +64,10 @@ export function getExperimentEvaluators(evaluators: EvaluatorRegistry, refs: rea
   });
 }
 
+export function canScoreWithoutTraceOutput(scorers: readonly Evaluator[]) {
+  return scorers.length > 0 && scorers.every(scorer => scorer.required.includes('trajectory') && !scorer.required.includes('output'));
+}
+
 export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
   scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection,
   readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string): Promise<CaseResult[]> {
@@ -115,13 +119,15 @@ export function createExperimentService({
     if (plan.dataset && dataset?.digest !== plan.dataset.digest) {
       throw experimentError('EXPERIMENT_DATASET_CHANGED', 'conflict', '评测集摘要与指定版本不一致。');
     }
+    let allowMissingOutput = false;
     if (plan.mode === 'score_only' && plan.watch) validateExperimentWatchEvaluators(plan.evaluators);
     else {
       if (plan.evaluators.some(ref => ref.key === 'preset-agent-task-completion') &&
           plan.evaluators.some(ref => ref.key === 'preset-task-completion-no-ref')) {
         throw experimentError('EXPERIMENT_EVALUATORS_CONFLICT', 'invalid-input', '请选择一种任务完成度评估器。');
       }
-      getExperimentEvaluators(evaluators, plan.evaluators, plan.mode !== 'execute_then_score' && Boolean(evidence.readTrajectory));
+      const scorers = getExperimentEvaluators(evaluators, plan.evaluators, plan.mode !== 'execute_then_score' && Boolean(evidence.readTrajectory));
+      allowMissingOutput = plan.mode === 'score_only' && !plan.comparison && canScoreWithoutTraceOutput(scorers);
     }
     if (plan.mode !== 'score_only') {
       if (!dataset) throw invalidExperimentPlan();
@@ -181,7 +187,7 @@ export function createExperimentService({
       for (const { caseId, spanId, traceId, referenceOutput, contextSource, comparisonCaseId } of selections) {
         const item = comparisonCaseId ? byInput.get(byPairId.get(comparisonCaseId) ?? '') : byCaseId.get(caseId);
         const output = snapshot.outputs.get(spanId);
-        if (output === undefined || output === null) {
+        if (output == null && (!allowMissingOutput || !snapshot.outputs.has(spanId))) {
           throw experimentError('EXPERIMENT_TRACE_OUTPUT_MISSING', 'invalid-input', '所选 Span 没有可评分的输出。');
         }
         const { caseContext: frozenContext, ...caseInputs } = readExperimentCaseInputs(item, dataset?.targetSkill);
@@ -197,7 +203,7 @@ export function createExperimentService({
             throw experimentError('EXPERIMENT_CONTEXT_SOURCE_CHANGED', 'conflict', '工具与 Skill 目录与指定的评测集版本不一致。');
           }
         }
-        const pinned = { id: caseId, input: item?.input ?? (snapshot.inputForSpan ? snapshot.inputForSpan(spanId) : snapshot.input) ?? '', reference: referenceOutput ?? item?.expectedOutput ?? '', output,
+        const pinned = { id: caseId, input: item?.input ?? (snapshot.inputForSpan ? snapshot.inputForSpan(spanId) : snapshot.input) ?? '', reference: referenceOutput ?? item?.expectedOutput ?? '', output: output ?? null,
           artifact: snapshot.artifact, traceId, ...caseInputs, ...(caseContext && { caseContext }) };
         storedBytes += Buffer.byteLength(JSON.stringify(pinned));
         if (storedBytes > 4 * 1024 ** 2) {

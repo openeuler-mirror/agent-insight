@@ -67,7 +67,7 @@ export function createExperimentEvidence(
           span.attributes['agent_insight.framework.output'], role === 'assistant' || role === 'tool' ? content : undefined];
         const value = values.find(item => item != null && (typeof item !== 'string' || item.trim())) ??
           values.find(item => item != null);
-        if (value != null) outputs.set(span.spanId, value);
+        outputs.set(span.spanId, value ?? null);
       }
       const user = spans.find(span => span.attributes.role === 'user');
       const root = spans.find(span => !span.parentSpanId);
