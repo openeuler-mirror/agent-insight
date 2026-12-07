@@ -4,18 +4,25 @@ ARG NODE_IMAGE=node:22-bookworm-slim
 FROM ${NODE_IMAGE} AS api-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --replace-registry-host=always --no-audit --no-fund
+RUN --mount=type=cache,id=agent-insight-npm,target=/root/.npm \
+    npm ci --replace-registry-host=always --no-audit --no-fund
 
-FROM api-deps AS release
+FROM ${NODE_IMAGE} AS collector-tools
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3-venv && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/collector-build
 ENV PATH=/opt/collector-build/bin:$PATH
+
+FROM collector-tools AS release
+WORKDIR /app
+COPY --from=api-deps /app/node_modules ./node_modules
+COPY package.json ./
 COPY LICENSE* ./
 COPY deploy/collectors ./deploy/collectors
 COPY extensions ./extensions
 COPY apps/client ./apps/client
 COPY packages ./packages
-RUN node deploy/collectors/build-client-install.mjs /client-installers
+RUN --mount=type=cache,id=agent-insight-pip,target=/root/.cache/pip \
+    node deploy/collectors/build-client-install.mjs /client-installers
 
 FROM api-deps AS api
 WORKDIR /app
@@ -35,24 +42,28 @@ CMD ["node", "--import", "tsx", "apps/server/src/bootstrap/http.ts"]
 
 FROM ${NODE_IMAGE} AS web-build
 WORKDIR /app
-COPY package.json package-lock.json ./
+ARG TARGETARCH
+COPY package.json ./
 COPY apps/web/package.json apps/web/package-lock.json ./apps/web/
-RUN npm --prefix apps/web ci --replace-registry-host=always --no-audit --no-fund
+RUN --mount=type=cache,id=agent-insight-npm,target=/root/.npm \
+    npm --prefix apps/web ci --replace-registry-host=always --no-audit --no-fund
 COPY apps/web ./apps/web
 COPY packages ./packages
+ENV AGENT_INSIGHT_WEB_STANDALONE=1
 ENV AGENT_INSIGHT_API_URL=http://127.0.0.1:4310
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm --prefix apps/web run build
+RUN --mount=type=cache,id=agent-insight-next-${TARGETARCH},target=/app/apps/web/.next/cache,sharing=locked \
+    npm --prefix apps/web run build
 
 FROM ${NODE_IMAGE} AS web
-WORKDIR /app/apps/web
+WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV AGENT_INSIGHT_API_URL=http://127.0.0.1:4310
-COPY --from=web-build --chown=node:node /app/apps/web/package.json /app/apps/web/next.config.ts ./
-COPY --from=web-build --chown=node:node /app/apps/web/public ./public
-COPY --from=web-build --chown=node:node /app/apps/web/node_modules ./node_modules
-COPY --from=web-build --chown=node:node /app/apps/web/.next ./.next
+ENV HOSTNAME=0.0.0.0
+ENV PORT=4311
+COPY --from=web-build --chown=node:node /app/apps/web/.next/standalone/ ./
+COPY --from=web-build --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=web-build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 USER node
 EXPOSE 4311
-CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "4311"]
+CMD ["node", "apps/web/server.js"]

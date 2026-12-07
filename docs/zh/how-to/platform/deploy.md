@@ -47,6 +47,10 @@ bash scripts/start-image.sh
 
 已有发布镜像时，通过 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像。离线安装可先使用 `docker load` 加载平台和 ClickHouse 镜像。通过 `AGENT_INSIGHT_ENV_FILE` 可以指定自定义的环境文件。
 
+在异构构建机上，可以为两条构建命令同时指定 `--platform linux/amd64`（64 位 x86）或 `--platform linux/arm64`。Web 镜像只复制 Next.js 的生产运行产物和静态资源，容器继续处理动态页面及 API 转发。npm、pip 和 Next.js 编译缓存由 BuildKit 保存，可用于重复构建。
+
+更新镜像后，重跑 `bash scripts/start-image.sh`，保留原有数据卷。维护时通过同一套 Compose 配置显式重启 `api` 服务，Compose 会接着重启共享网络的 Web 服务。
+
 镜像启动脚本在未配置外置 ClickHouse 时启用配套 ClickHouse 容器，从镜像仓库拉取缺少的镜像。首次生成的 `.env` 已包含配套 ClickHouse 的账号和随机密码。沿用已有 `.env` 时，填写 `CLICKHOUSE_USER` 和 `CLICKHOUSE_PASSWORD` 以启用配套容器，或填写 `CLICKHOUSE_URL` 及对应认证参数以连接已有服务。外置数据库地址要能从容器内访问。Compose 在数据库可用后运行一次迁移容器，迁移成功后启动 API 和 Web。SQLite 与文件产物使用 `platform-data` 卷，配套 ClickHouse 使用自己的 `clickhouse-data` 卷。SQLite 的自定义路径应位于 API 容器挂载的数据目录内。在仓库根目录部署后，可以用下面的命令查看 API 和 Web 日志。
 
 ```sh
