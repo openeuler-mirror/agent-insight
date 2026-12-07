@@ -2,6 +2,7 @@ import { createExternalLoginFixture } from '../../../../packages/core/project-au
 import { createTaskModelController } from '../controllers/task-model';
 import { createNativeTaskModelProxy } from '../../../../packages/core/foundation/task-model/application/native-task-model';
 import { composeDiagnosisCopilot } from './diagnosis-copilot';
+import { loadPlatformSkills } from './builtin-skills';
 import { composeOptimizationCandidates } from './optimization-candidates';
 import { createCandidateRecords } from '../../../../packages/core/optimization/adapters/candidate-records';
 import { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
@@ -249,6 +250,8 @@ import type { EvaluationTaskAdmission } from '../../../../packages/core/evaluati
 
 const config = databaseConfig();
 const projectId = DEFAULT_PROJECT_ID;
+const builtinSkills = loadPlatformSkills();
+const optimizationInstructions = builtinSkills.optimization['skill-optimizer'].instructions;
 if (process.env.PROJECT_ID && process.env.PROJECT_ID !== projectId) {
   throw new Error('Migrate the existing deployment data to the default project before starting this version.');
 }
@@ -754,6 +757,7 @@ const nativeOptimization = createSkillOptimizationSessions({
   projectId, catalog: nativeSkillCatalog, records: optimizationSessionRecords,
   readDiagnosisRun: (context, id) => diagnosisCopilot.readRun(context, id),
   inspect: scanWorkbenchStatic,
+  instructions: optimizationInstructions,
   resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
   complete: completeWorkspaceText,
 });
@@ -782,6 +786,7 @@ const candidateComposition = composeOptimizationCandidates({
   workbench: nativeWorkbenchRecords, quality: createWorkbenchQualityRecords(runner),
   experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
   catalog: nativeSkillCatalog, sessions: nativeOptimization, complete: completeWorkspaceText, runtime,
+  instructions: optimizationInstructions,
   diagnose: readDiagnosisOptimizationSource,
   comparison: createCandidateComparison({
     datasets, evaluators, runtime,
@@ -795,6 +800,7 @@ const diagnosisCopilot = composeDiagnosisCopilot({
   projectId, runner, workbench: nativeWorkbenchRecords, sessions: optimizationSessionRecords, candidates: nativeCandidateRecords,
   tasks: evaluationTaskRecords, runtime, diagnose: readDiagnosisOptimizationSource, resolveVersion: nativeSkillCatalog.resolveVersion,
   retest: candidateComposition.retestFromSource,
+  instructions: optimizationInstructions,
   reportRetestError: (error, context, jobId) => reporter.capture(error, {
     requestId: context.requestId, module: 'optimization-diagnosis-retest', jobId, instanceId,
   }).response,
@@ -828,6 +834,7 @@ const skillGenerator = skillOptimization ? createSkillGeneratorMock(skillOptimiz
       safeMessage: 'Configure a Skill generation model before submitting a request.', retryable: false });
   },
   search: storedModelConfiguration?.search, interactive,
+  instructions: builtinSkills.optimization['skill-generator'].instructions,
 });
 const agentTaskJournal = interactionFixturesEnabled ? { read: async () => emptyAgentTaskJournal() }
   : createSettingDocument(runner, 'agent-runtime-console', 'principal', emptyAgentTaskJournal);
@@ -941,7 +948,7 @@ const specializedController = specialized ? createSpecializedEvaluationControlle
 const modelBenchmarkGenerationController = !benchmarkMockEnabled ? createSkillBenchmarkGenerationController(
   createSkillBenchmarkGenerator(async (context, name, version) => nativeSkillCatalog.getVersion(context, name,
     version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion, false), completeWorkspaceText,
-  createEvaluationConfigurationPostgresql(runner)), authorize, maxEvaluationBodyBytes,
+  createEvaluationConfigurationPostgresql(runner), builtinSkills.evaluation), authorize, maxEvaluationBodyBytes,
 ) : undefined;
 const recordedBatch = createRecordedBatch({ records: createRecordedBatchPostgresql(runner), readTrace: service.getTraceDetail,
   datasets, runtimes, artifacts, registry: evaluators, reporter, leaseMs });
@@ -1077,6 +1084,7 @@ const nativeAgentDebug = process.env.DIAGNOSIS_AGENT_DEBUG_MOCK === '1' ? undefi
   executionProjection,
   records: debugRecords, observation: service, archive: indexedArchive, artifacts, readSkill: readSkillForWorkflow,
   readSkillDigest: readDiagnosisSkillDigest, complete: completeWorkspaceText,
+  instructions: builtinSkills.diagnosis['agent-debug-diagnosis'].instructions,
   alignmentModel: resolveWorkspaceCompletion, extractWorkflow: analyzeModelSkillFlow, reportError: debugReportError,
 });
 const agentDebugController = nativeAgentDebug

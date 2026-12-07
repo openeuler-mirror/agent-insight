@@ -1,0 +1,46 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "逻辑连续崩溃"
+silent_fault = "always"
+signals = []
+definition = '''
+单 Thought 内推理链连锁失稳：前提、步骤与结论互相矛盾，引发错误 Action、幻觉、
+状态污染甚至不可逆副作用。成因：推理能力不足、上下文污染矛盾、提示过载、
+采样随机性过大。
+'''
+observes = [
+    "单步内结论推翻自己的前提",
+    "一步内连续自相矛盾",
+    "单步内文本重复 / 长篇横跳无推进",
+]
+
+[diagnosis]
+method = '''
+通读该步 Thought：前提、步骤与结论是否互相矛盾，
+是否一步内连续自相矛盾并引发错误 Action。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 失稳节点自身；上游常为 mem.noise / ctx.rule_conflict，另立条目。
+'''
+example = '''
+某步先断定"文件是 UTF-8"，三句后又写"按 GBK 解码"，并据此执行——该节点即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 推理失稳的那个节点自身（或它引发的错误 Action）；origin 与显现点同一步。
+'''
+example = '''
+随后的 Action 用错误编码读取，输出乱码。
+'''
+
+[[bounds]]
+fm = "exec.logic_error"
+distinguish = "产物 bug 事后才发现"
+
+[[bounds]]
+fm = "sense.hallucination"
+distinguish = "凭空捏造内容"

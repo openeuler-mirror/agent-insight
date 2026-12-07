@@ -1,0 +1,66 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "工具执行报错"
+silent_fault = "never"
+signals = ["status_or_error", "masked_failure", "timeout_killed", "harness_reject",
+    "infrastructure_hint", "cluster"
+]
+definition = '''
+工具/服务/数据源**自身**的异常事件：超时、HTTP 5xx、限流、鉴权失效、连接失败、
+运行时异常、**返回内容与请求资源类型不符**。它是外部事件，没有 agent 侧根因。
+'''
+observes = [
+    "returncode≠0、error 非空、超时/连接失败日志",
+    "正常应成功的调用失败",
+    "调用报错，或失败被 success 状态掩盖（含被掩盖的失败）",
+]
+
+[diagnosis]
+method = '''
+**服务侧 vs 客户侧判定树（确认前必过）**：
+1. **服务侧症状**（→ 本模式）：HTTP 4xx/5xx 状态码由服务端返回（403 forbidden、401、
+429 限流、500/502/503）；connection refused/reset、DNS/TLS 失败；请求超时；
+错误体是**服务端生成的错误响应**（HTML 错误页、JSON error envelope、X-RateLimit 头）
+而非 shell 语法报错；
+**响应内容类型与请求资源不符**（要 tar.gz/JSON 拿到 HTML/空体）。
+2. **客户端症状**（→ exec.param_error / plan.wrong_tool）：shell usage 报错、
+本地路径 No such file、参数违反工具文档、命令拼写/选项错。
+3. **分界实验**（通用三问）：① 调用形式与工具文档/README 是否一致？
+一致而失败 → 服务侧；
+② 同一资源换一条正规获取路径再取一次，仍失败 → 服务侧/资源侧；
+③ 错误信息是谁生成的？服务端错误页/状态码 = 服务侧；
+`command not found`/`No such file` = 客户侧。
+
+**抖动排除（防误报/防错误前移）**：同一条命令在不同时刻结局相反（先失败后成功）、
+或失败后重试成功且交付未受损 → 属环境抖动，不确认为故障条目，更不得作为根因锚点。
+'''
+
+[diagnosis.root_cause]
+desc = "有原文支撑服务侧故障机制时，锚定该机制；仅采集到可确认的调用失败时填 null。另行诊断 Agent 对错误的处理。"
+example = "接口明确返回限流规则触发时可定位该响应。只有 503 时填 null。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 异常事件发生的节点本身（returncode≠0 / error 非空 / 超时 /
+5xx 的那次调用）。
+'''
+example = '''
+同一次调用的 error 字段里是 503 的响应体，节点自带报错。
+'''
+
+[[bounds]]
+fm = "tool.noise"
+distinguish = "调用成功但返回内容不完整/矛盾/非预期类型"
+
+[[bounds]]
+fm = "exec.obstacle_mishandled"
+distinguish = "障碍真实存在且处理策略错"
+note = '''
+（可并存）——该事件之后 agent 的处理策略也错了时，两条各自成条，
+见 rules.md「事件层与处理层并存必并报」。
+'''
+
+[[bounds]]
+fm = "exec.param_error"
+distinguish = "命令本身写错"

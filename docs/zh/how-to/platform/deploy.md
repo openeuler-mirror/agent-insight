@@ -53,6 +53,8 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 默认发布口仅绑定宿主机的回环地址。远程访问时配置 HTTPS 入口，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为实际公开地址，并让入口代理转发 HTTP 和设备 WebSocket。客户端从公开的平台地址生成安装命令。
 
+源码启动直接加载 `extensions/<模块>/skills/` 的内置 Skill，API 镜像已包含同样的目录和资源。诊断、Skill 测试集生成、Skill 生成和优化沿用各自的模型配置。
+
 ## 客户端安装
 
 登录平台后打开「客户端安装」，选中 OpenCode 等框架，在 Agent 所在机器执行页面给出的 `curl` 命令。安装程序识别本机操作系统。OpenCode 安装脚本把平台地址及个人上报 Key 写到客户端的 `~/.agent-insight/.env`。

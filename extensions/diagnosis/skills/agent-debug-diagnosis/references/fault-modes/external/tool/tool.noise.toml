@@ -1,0 +1,53 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "工具噪音干扰"
+silent_fault = "either"
+signals = []
+definition = '''
+工具后端网络抖动、缓存不同步、分页截断、上游数据缺失、
+**返回内容类型/结构与请求不符** → 返回不完整、局部或相互矛盾的结果；
+输出模式缺完整性约束。agent 未核对覆盖率/时间戳/一致性，未重试换源。
+'''
+observes = [
+    '''
+内容类型不符——
+调用"成功"但拿到的东西不是声明的资源（要压缩包拿到 HTML 错误页/登录页、
+要 JSON 拿到 HTML、文件为空体）
+''',
+    "不完整/截断——字段缺失、分页截断、行数明显少于声明",
+    "自相矛盾——同一请求多次调用结果互相矛盾",
+    "同一工具多次调用结果互相矛盾",
+    "字段缺失/截断却被直接采用",
+]
+
+[diagnosis]
+method = '''
+对照多次调用。
+'''
+
+[diagnosis.root_cause]
+desc = "有可核对证据时锚定工具生成错误内容的机制。只知道实际返回不完整或矛盾时填 null，引用返回原文。"
+example = "响应只有 20 行而平台已确认应返回 200 行，生成原因未采集。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 矛盾、
+不完整或非预期类型的返回内容首次进入上下文的那一步（调用本身显示成功）；
+origin 与显现点通常同一步。
+'''
+example = '''
+同一次调用的输出只有 20 行，而响应里的总行数字段写的是 200。
+'''
+
+[[bounds]]
+fm = "tool.exec_error"
+distinguish = "调用显式失败"
+
+[[bounds]]
+fm = "sense.misread"
+distinguish = "agent 把坏输出读错"
+
+[[bounds]]
+fm = "ctx.env_info_error"
+distinguish = "环境状态层面失真（非单次工具返回）"

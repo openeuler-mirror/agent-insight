@@ -13,6 +13,12 @@
 | 设备消息与传输 | foundation/device-protocol 定义消息、确认、处理结果；foundation/device-commands 定义平台发给指定设备的命令服务 | 客户端 communication 负责连接、重连和本地持久收发，handlers 分派，capabilities 串联流程。评测作业与发给设备的单条命令分别跟踪。 |
 | 公共能力 | foundation/common 管调用上下文、产物引用、分页、错误和日志；foundation/storage 管存储契约与驱动；foundation/agent-runtime 管平台内置 Agent | foundation 只依赖自身或下层基础设施。通用存储不得出现实验、Trace 等业务流程，core 通过对应存储契约读写。 |
 
+## 平台内置 Skill
+
+诊断、评测和优化模块把内置 Skill 放在 `extensions/<模块>/skills/<名称>/`。每个目录包含 `SKILL.md` 及包内的脚本和资源。同层 `registry.json` 用相对路径指定平台调用时读取的说明文件。服务启动时载入清单和说明。诊断和优化各用适配当前 JSON 契约的说明，Benchmark 根据请求加载路由和效果生成说明，Skill 生成使用包内模板。
+
+业务用例负责 Trace 取证、版本绑定、数据校验及归档，模型按加载的说明生成结果。源码部署直接读取扩展目录，API 镜像通过 `COPY extensions` 交付这些包。旧脚本及参考资料随包保留供独立使用，平台调用沿用 Core 流程。开发接入和 PR 自检工具在 `tools/skills/`。
+
 ## TypeScript 接口怎样命名
 
 | 对象 | 命名规则 | 本项目示例 |

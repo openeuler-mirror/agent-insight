@@ -23,6 +23,12 @@ Under `packages/core/foundation/storage/interfaces/`, the `transactional/`, `ana
 
 Register storage operations in the business adapter at assembly. Use `registerTransactions()` for read snapshots and writes, and `registerAnalyticalOperations()` for ClickHouse queries, inserts and deletions. Adapters that define an operation catalog and runtime input parsers use `StorageOperationRegistry` with `createTransactionalStore()` or `createAnalyticalStore()`. Both forms validate the registered kind and trusted caller scope. SQL and sessions stay within the registered handlers. A write spanning several modules uses one registered operation and one connection. Document the coordination keys, lock order and replay behavior, and verify that unrelated writes commit independently of each other. [Storage operation host](../../../../packages/core/foundation/storage/runtime/operation-host.ts)
 
+## Platform built-in Skills
+
+Diagnosis, evaluation, and optimization keep built-in Skill bundles under `extensions/<module>/skills/<name>/`. Each bundle contains its `SKILL.md`, scripts, and resources. The module's `registry.json` selects the instruction file by its relative path. The API loads the registry at startup and supplies the instructions to the relevant workflow. Core handles evidence, version binding, result validation, and persistence.
+
+Source deployments load the extension directories directly. The API image includes the same bundles through `COPY extensions`. The bundles retain their legacy scripts and references for standalone use. Repository onboarding and PR self-check tools live under `tools/skills/`.
+
 ## Run unit and system tests
 
 Run `npm test` at the repository root to discover unit tests recursively. Tests are grouped by caller and business module. They guard contracts, authorization, errors, versioning, transactions, retries and state transitions. Run `npm --prefix apps/web test` for the Web subset.

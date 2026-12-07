@@ -59,6 +59,7 @@ const storedTurns = 128;
 const messageHistoryLimit = 512 * 1024;
 
 type Providers = {
+  instructions?: string;
   generate(context: CallContext, input: { settings: GeneratorSettings; prompt: string }): Promise<string>;
   interactive?: InteractiveAgentService;
   search?(context: CallContext, query: string): Promise<readonly { title: string; url: string; content: string }[]>;
@@ -174,7 +175,11 @@ async function buildPrompt(context: WorkspaceContext, record: GeneratorRecord, m
   ].join('\n');
   const prompt = instructions + '\n\n' + JSON.stringify({ request: message, currentDraft: current, history, attachments, sources });
   if (Buffer.byteLength(prompt) > promptLimit) throw fault('GENERATION_PROMPT_TOO_LARGE', 'payload-too-large', 'Reduce the current draft or generation instructions.');
-  return prompt;
+  return providers.instructions ? [
+    'Use this built-in Skill template for the generated files. Follow the generation request and output format below.',
+    providers.instructions,
+    prompt,
+  ].join('\n\n') : prompt;
 }
 
 const runHash = (message: string, settings: GeneratorSettings) => createHash('sha256').update(

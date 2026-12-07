@@ -1,0 +1,65 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "环境障碍处理不当"
+silent_fault = "either"
+signals = ["status_or_error", "cluster"]
+definition = '''
+存在**真实的外部障碍**（依赖缺失、权限不足、环境配置问题、双解释器、工具异常），
+agent 的处理方式错误——绕过而非解决、反复重试同一命令、装到错环境、不做版本切换。
+'''
+observes = [
+    "依赖装到错误的解释器/venv 后反复重试",
+    "权限不足改用绕过方案",
+    "PATH/环境变量配错导致后续静默失败",
+    "bs4 缺失却转向编造结果而不安装",
+    "真实障碍出现后处理无效（绕过/重试同一命令/装错环境）",
+]
+
+[diagnosis]
+method = '''
+先证伪"障碍是 agent 自己造成的"（是 → 根因在上游，不是本模式）
+→ 找障碍首现 → 评价处理策略是否有效。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 第一次面对该障碍却采用错误策略的那一步。
+'''
+example = '''
+依赖装进了系统 Python 而项目用的是 venv，agent 选择反复重装而不切换解释器——
+采用该策略的那一步即 origin。
+'''
+
+[diagnosis.trigger]
+desc = "定位确实受到应对的环境障碍原文。"
+example = "虚拟环境缺少依赖并出现导入失败。"
+
+[diagnosis.direct_cause]
+desc = "定位直接导致障碍没有解除的应对策略。"
+example = "把依赖继续装到系统 Python 而未切换到项目解释器。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 面对真实障碍采取错误处理策略的那一步（绕过、重试同一命令、装错环境）；
+障碍本身在更早的节点出现。
+'''
+example = '''
+同一 pip install 命令在第 5、6、7 步重复出现，导入仍然失败。
+'''
+
+[[bounds]]
+fm = "tool.exec_error"
+distinguish = "工具自身异常"
+
+[[bounds]]
+fm = "ctx.env_info_error"
+distinguish = "信息失真"
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "完全无视障碍"
+
+[[bounds]]
+fm = "exec.loop_tool"
+distinguish = "反复重试的循环形态"

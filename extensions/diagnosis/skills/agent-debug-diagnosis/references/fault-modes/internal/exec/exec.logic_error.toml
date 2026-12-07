@@ -1,0 +1,57 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "实现逻辑错误"
+silent_fault = "either"
+signals = []
+definition = '''
+计划对、思路对，但**写出来的东西有 bug**：逻辑写反、边界条件漏、off-by-one、
+接口签名不符、算法复杂度不达标。CLI `capability_limit` 的产物层表现。
+'''
+observes = [
+    "函数签名/返回类型与要求不符",
+    "边界缺失（空输入/单元素/越界）",
+    "起始/结束行多算漏算",
+    "条件判断用错变量",
+    "删掉不该删的代码",
+    "产物逻辑/边界/off-by-one 错",
+]
+
+[diagnosis]
+method = '''
+对照要求逐分支检查产物，指出具体哪一行/哪个分支错。
+二分以"错误逻辑出现在哪一半"为判据。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 写出该错误实现的那一步（不是被发现的那步）。
+'''
+example = '''
+循环条件写成 i <= n 导致越界——写出该行的那一步即 origin。
+'''
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 产物里出错的那一行/分支所对应的实现步（写出的代码本身）；
+测试或运行暴露它是后续节点。
+'''
+example = '''
+边界输入下运行报 IndexError。
+'''
+
+[[bounds]]
+fm = "exec.param_error"
+distinguish = "值填错"
+
+[[bounds]]
+fm = "judge.false_premise"
+distinguish = "思路本身错"
+
+[[bounds]]
+fm = "plan.infeasible"
+distinguish = "思路本身错"
+
+[[bounds]]
+fm = "exec.thought_collapse"
+distinguish = "单步推理当场崩"

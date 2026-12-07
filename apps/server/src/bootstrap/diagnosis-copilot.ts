@@ -40,6 +40,7 @@ export function composeDiagnosisCopilot(options: {
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
   reportRetestError(error: unknown, context: WorkspaceContext, runId: string): ApiError;
   runtime?: ReturnType<typeof createOpenCodeRuntime>;
+  instructions: string;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
 }) {
@@ -141,7 +142,7 @@ export function composeDiagnosisCopilot(options: {
         if (Array.isArray(task.view) && task.view.length) await append({ kind: 'restart' });
         const draft = await runDiagnosisPlan({
           context: owner, row, input: task.input as DiagnosisRunInput, original: files, inspect: scanWorkbenchStatic,
-          run: options.runtime.runWorkspace, append,
+          run: options.runtime.runWorkspace, instructions: options.instructions, append,
         });
         const candidate = diagnosisCandidate({ sessionId: row.id, base: row.base, name: row.skillName, version: row.baseVersion,
           original: files, draft, source: row.diagnosisSource });

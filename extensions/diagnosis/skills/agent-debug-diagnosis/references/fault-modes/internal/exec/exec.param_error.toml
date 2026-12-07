@@ -1,0 +1,59 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "调用入参错误"
+silent_fault = "either"
+signals = ["command_not_found"]
+definition = '''
+工具、命令、接口的**参数或配置值**选错：
+端点/路径/阈值/模式取了"说得通"的值但不是约定值或不适配当前环境。错在取值，
+不在选工具。
+'''
+observes = [
+    "同一参数先后两个不同取值",
+    "参数值来自\"合理推断\"而非文档/约定/输出",
+    "环境提示 deprecation/not found 后换个值继续跑但未核验语义",
+]
+
+[diagnosis]
+method = '''
+找定值步（首次写入/使用 = origin，或最后一次未核验的修改步）
+→ 找约定源（文档/测试/样例）：约定在轨迹内 → constraint = 载入节点，
+未读入 → origin 前移到"本应读取而未读取"的步；约定不在轨迹内 → 降级注明。反事实：
+改成约定值后错误是否消失。
+'''
+
+[diagnosis.root_cause]
+desc = '''
+origin = 定值步：首次写入/使用该参数值的步，或最后一次未核验的修改步；
+约定在轨迹内却未被读入时，前移到"本应读取而未读取"的步。
+'''
+example = '''
+API 的 page_size 上限是 100，agent 凭"合理推断"填了 500 且没查文档——
+定值的那一步即 origin。
+'''
+
+[diagnosis.trigger]
+desc = "定位促使错误取值实际进入使用场景的输入或状态。参数文档留在判定依据。"
+example = "下一次请求走了需要分页取值的分支。"
+
+[diagnosis.direct_cause]
+desc = "定位实际把错误值传给工具的调用。"
+example = "API 请求实际传入 page_size=500。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 带错误参数值的那次调用步（命令、接口或配置里取了错误的值）；错在取值，
+不在选工具。
+'''
+example = '''
+调用步返回 400 Invalid page_size。
+'''
+
+[[bounds]]
+fm = "exec.logic_error"
+distinguish = "逻辑/结构错"
+
+[[bounds]]
+fm = "plan.wrong_tool"
+distinguish = "工具本身选错"

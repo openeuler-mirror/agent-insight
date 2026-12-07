@@ -2,7 +2,9 @@
 **/node_modules
 **/.next
 **/.env*
+!extensions/optimization/skills/skill-optimizer/.env.example
 **/*.log
 data
 logs
 exclude
+tools/skills

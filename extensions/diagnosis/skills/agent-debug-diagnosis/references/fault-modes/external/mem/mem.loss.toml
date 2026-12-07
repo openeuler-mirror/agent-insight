@@ -1,0 +1,41 @@
+# 故障模式库 fm/3 —— 字段含义与写法见 references/fault-modes/schema.md
+
+schema = "fm/3"
+name = "记忆丢失或损坏"
+silent_fault = "always"
+signals = []
+definition = '''
+历史记忆丢失、损坏或**检索不可达**（含：存储写入失败、检索路由错误、
+上下文窗口溢出裁剪、会话状态未持久化、检索策略与表述不匹配/召回排序过低）。
+'''
+observes = [
+    "重复做早已完成的工作",
+    "引用\"之前\"的内容在轨迹中找不到",
+    "信息早期出现过、后续需要时却检索不到（重新搜索/探索）",
+]
+
+[diagnosis]
+method = '''
+确认对象早期真实存在 → 检索当前上下文与压缩事件。
+'''
+
+[diagnosis.root_cause]
+desc = "能核对裁剪、压缩或恢复失败时，以致使信息不可达的节点为锚。仅见重复工作不足以确认记忆丢失。若有独立的丢失证据但根因未采集，填 null。"
+example = "压缩前后摘要的差异直接证实丢失了已确认的输出路径。"
+
+[diagnosis.manifestation]
+desc = '''
+显现点 = 重复做早已完成的工作，或引用、重新检索本应已知的信息的那一步；
+丢失发生在它之前的裁剪、压缩或失败步。
+'''
+example = '''
+agent 之后重新全盘搜索项目结构，把开头做过的探索又做了一遍。
+'''
+
+[[bounds]]
+fm = "sense.ignored"
+distinguish = "信息就在当前上下文而不用"
+
+[[bounds]]
+fm = "sense.hallucination"
+distinguish = "引用了不存在的"
