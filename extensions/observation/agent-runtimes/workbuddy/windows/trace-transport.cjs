@@ -581,6 +581,11 @@ function canonicalSpanAttributes(event, options = {}) {
   return attrs;
 }
 
+function validOtlpId(value, length) {
+  return typeof value === "string" && value.length === length && /^[0-9a-f]+$/i.test(value) && !/^0+$/.test(value)
+    ? value.toLowerCase() : undefined;
+}
+
 function canonicalEventsToOtlp(events, options = {}) {
   const framework = options.framework || events[0]?.framework || "unknown";
   const scopeName = options.scopeName || `agent-insight-${framework}`;
@@ -611,10 +616,12 @@ function canonicalEventsToOtlp(events, options = {}) {
           const startedAt = Number(event.startTimeMs) || Date.now();
           const endedAt = Math.max(startedAt, Number(event.endTimeMs) || startedAt);
           const statusCode = event.status === "error" || event.status === "failed" ? 2 : 1;
+          const traceId = validOtlpId(event.traceId, 32) ?? stableTraceId(framework, event.traceId || event.sessionId);
+          const spanId = (id) => validOtlpId(id, 16) ?? stableSpanId(traceId, id);
           return {
-            traceId: event.traceId || stableTraceId(framework, event.sessionId),
-            spanId: event.spanId || stableSpanId(event.eventId || JSON.stringify(event)),
-            ...(event.parentSpanId ? { parentSpanId: event.parentSpanId } : {}),
+            traceId,
+            spanId: event.spanId ? spanId(event.spanId) : stableSpanId(event.eventId || JSON.stringify(event)),
+            ...(event.parentSpanId ? { parentSpanId: spanId(event.parentSpanId) } : {}),
             name: event.name || `${event.kind || "span"}.${framework}`,
             kind: 1,
             startTimeUnixNano: toUnixNano(startedAt),

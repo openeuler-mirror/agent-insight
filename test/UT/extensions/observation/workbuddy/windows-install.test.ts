@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { replayCollectorTrace } from '../../../../support/observation-collector';
 
 const repository = fileURLToPath(new URL('../../../../../', import.meta.url));
 const projectPath = '/v1/projects/default/observation/otlp/v1/traces';
@@ -130,7 +131,8 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
         toolOutput: JSON.stringify([{ model: 'fixture-model', choices: [{ message: { content: 'Trace reported' }, finish_reason: 'stop' }] }]) },
     ] });
   }
-  write(watcherPath, trace('fixture-1'));
+  const nativeTraceId = 'trace_' + '1'.repeat(32);
+  write(watcherPath, trace(nativeTraceId));
   await until(() => uploads.length >= 1);
   const stopped = once(first.child, 'exit');
   first.child.kill('SIGKILL');
@@ -141,7 +143,8 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
   await until(() => uploads.length >= 2);
   assert.equal(uploads[1].body, uploads[0].body);
   const newTrace = join(dirname(watcherPath), 'trace_new.json');
-  write(newTrace, trace('fixture-2'));
+  const hexTraceId = '2'.repeat(32);
+  write(newTrace, trace(hexTraceId));
   await until(() => uploads.length >= 3);
   const finished = once(second.child, 'exit');
   second.child.kill();
@@ -152,6 +155,23 @@ test('Windows WorkBuddy schedules the legacy watcher and persists a scoped OTLP 
   assert(payload.resourceSpans[0].resource.attributes.some((attribute: { key: string; value: { stringValue?: string } }) =>
     attribute.key === 'session.id' && attribute.value.stringValue === 'session-fixture'));
   assert(uploads[2].body.includes('fixture-model'));
+  const { detail, executions: [execution] } = await replayCollectorTrace(Buffer.from(uploads[2].body));
+  assert.equal(execution.framework, 'workbuddy');
+  assert.equal(execution.model, 'fixture-model');
+  assert.equal(detail.traceId, hexTraceId);
+  assert.equal(execution.input, 'WorkBuddy retry fixture');
+  assert.equal(execution.llmCalls, 1);
+  const model = detail.spans.find(span => span.attributes['gen_ai.operation.name'] === 'chat');
+  assert.ok(model);
+  assert.equal(model.attributes.output, 'Trace reported');
+  const agent = detail.spans.find(span => span.spanId === model.parentSpanId);
+  assert.ok(agent);
+  assert.equal(agent.parentSpanId, detail.rootSpanId);
+  const { detail: recovered } = await replayCollectorTrace(Buffer.from(uploads[1].body));
+  assert.match(recovered.traceId, /^[a-f0-9]{32}$/);
+  assert.notEqual(recovered.traceId, detail.traceId);
+  assert.equal(recovered.spans.find(span => span.spanId === recovered.rootSpanId)?.attributes['workbuddy.trace_id'], nativeTraceId);
+  assert.equal(recovered.spans.length, detail.spans.length);
   assert.equal(readFileSync(legacy, 'utf8'), '{"endpoint":"https://legacy.example","apiKey":"legacy-test"}');
   assert.equal(readFileSync(legacySpool, 'utf8'), 'old transfer');
 });
