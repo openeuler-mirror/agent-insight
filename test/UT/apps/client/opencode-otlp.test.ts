@@ -10,6 +10,7 @@ import { readOpenCodeRuns } from '../../../../extensions/observation/agent-runti
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { replayCollectorTrace } from '../../../support/observation-collector';
 
 const start = 1_800_000_000_000;
 const run = {
@@ -107,14 +108,18 @@ test('OpenCode uses the same trace and span identities during execution and at c
   assert.notEqual(parseOtlp(encodeOpenCodeRun({ ...run, turnId: 'msg_next' }))[0].traceId, root.traceId);
 });
 
-test('OpenCode retains errors reported by the native task on its tool and child Agent spans', () => {
+test('OpenCode retains errors reported by the native task on its tool and child Agent spans', async () => {
   const interactions = run.interactions.map(message => ({
     ...message,
     parts: message.parts?.map(part => ({
       ...part, state: { ...part.state, status: 'error', error: 'Cannot open fixture' },
     })),
   }));
-  const spans = parseOtlp(encodeOpenCodeRun({ ...run, interactions, endedAt: start + 6, status: 'success' }));
+  const { detail: { spans }, executions: [main, childExecution] } = await replayCollectorTrace(
+    encodeOpenCodeRun({ ...run, interactions, endedAt: start + 6, status: 'success' }));
+  assert.equal(main.framework, 'opencode');
+  assert.equal(main.toolCallErrorCount, 1);
+  assert.equal(childExecution.traceStatus, 'failed');
   const task = spans.find(span => span.attributes['gen_ai.tool.name'] === 'task');
   const child = spans.find(span => span.attributes.subagentSessionId === 'ses_child');
   assert.equal(task?.attributes['otel.status_code'], 'ERROR');

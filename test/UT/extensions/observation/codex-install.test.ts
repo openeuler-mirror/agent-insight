@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -113,6 +114,16 @@ test('published Codex installers preserve the profile and collect using the auth
   }
   assert.ok(completed);
   assert.match(JSON.stringify(completed), /app server fixture prompt/);
+  const replay = createCollectorReplay();
+  for (const batch of wire) await replay.ingest('traces', batch.payload);
+  const traces = await replay.read();
+  const completedTrace = traces.find(trace => trace.detail.traceId === completed.traceId);
+  assert.ok(completedTrace);
+  const [execution] = completedTrace.executions;
+  assert.equal(execution.framework, 'codex');
+  assert.equal(execution.input, 'app server fixture prompt');
+  assert.equal(execution.traceStatus, 'success');
+  assert.ok(traces.some(trace => trace.executions.some(row => row.output === 'codex fixture result')));
 });
 
 test('Codex keeps existing exporter details private and refuses incompatible nested and inline config', () => {

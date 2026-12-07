@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
+import { replayCollectorTrace } from '../../../../support/observation-collector';
 
 const projectPath = '/v1/projects/test-qoder/observation/otlp/v1/traces';
 
@@ -104,12 +104,22 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
     { hook_event_name: name, session_id: 'qoder-native-fixture', qoder_product: 'cli', cwd: folder, ...extra },
     { HOME: home, PATH: process.env.PATH });
   await invoke('UserPromptSubmit', { prompt: 'Inspect the fixture' });
-  await invoke('Stop');
+  const read = { tool_use_id: 'read-order', tool_name: 'Read', tool_input: { file_path: 'order.txt' } };
+  await invoke('PreToolUse', read);
+  await invoke('PostToolUseFailure', { ...read, error: 'order is unavailable' });
+  await invoke('Stop', { last_assistant_message: 'Order is unavailable.' });
   for (let attempt = 0; !received.length && attempt < 50; ++attempt) await delay(100);
   assert.equal(received[0]?.path, projectPath);
   assert.equal(received[0]?.auth, 'Bearer qoder-fixture');
   assert.equal(received[0]?.legacy, undefined);
-  const spans = parseOtlp(received[0]?.body);
+  const { detail: { spans }, executions: [execution] } = await replayCollectorTrace(received[0]?.body);
+  assert.equal(execution.taskId, 'qoder-native-fixture');
+  assert.equal(execution.input, 'Inspect the fixture');
+  assert.equal(execution.output, 'Order is unavailable.');
+  assert.equal(execution.toolCallErrorCount, 1);
+  const tool = spans.find(span => span.attributes['gen_ai.tool.name'] === 'Read');
+  assert.ok(tool);
+  assert.equal(tool.attributes['otel.status_code'], 'ERROR');
   const root = spans.find(row => !row.parentSpanId);
   assert(root);
   assert.equal(root.attributes['agent_insight.framework'], 'qoder');
@@ -117,6 +127,7 @@ test('Qoder CN CLI distribution installs isolated hooks and reports to the scope
   assert.equal(root.attributes['gen_ai.operation.name'], 'invoke_agent');
   assert.equal(root.attributes.input, 'Inspect the fixture');
   assert(spans.every(row => row.traceId === root.traceId));
+  assert.equal(tool.parentSpanId, root.spanId);
   assert(existsSync(join(home, '.qoder-cn/settings.json')));
 });
 

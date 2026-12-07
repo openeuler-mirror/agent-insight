@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { decodeOtlpAttributes, decodeOtlpValue, parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
+import { createCollectorReplay } from '../../../../support/observation-collector';
+import { createObservationRelationshipsMock } from '../../../../../packages/core/observation/adapters/observation-relationships-mock';
 import { parseCollaborationBinding, parseCollaborationEvent } from '../../../../../packages/core/observation/validation/observation-relationship-input';
 
 const runCommand = promisify(execFile);
@@ -154,6 +156,24 @@ if (!stream.includes('MCTS fixture answer')) throw Error('Lost upstream SSE byte
   assert.equal(relationships.length, 1);
   assert(bindings.some(binding => binding.sessionId === relationships[0].fromSessionId));
   assert(bindings.some(binding => binding.sessionId === relationships[0].toSessionId));
+
+  const collaborations = createObservationRelationshipsMock({ observation: { async listTraces() { return { items: [] }; } } });
+  const replay = createCollectorReplay({ collaborations });
+  for (const item of delivered.slice(1)) {
+    await replay.ingest(item.path === logs ? 'logs' : 'traces', item.body);
+  }
+  const indexed = await replay.read();
+  const coordinator = indexed.find(row => row.detail.spans.some(span => span.name === 'agent.mcts.coordinator'));
+  assert.ok(coordinator);
+  assert.equal(coordinator.executions[0].framework, 'mcts-xgovernor');
+  const storedTurn = indexed.flatMap(row => row.detail.spans).find(span => span.name === 'llm.xgovernor.turn');
+  assert.equal(storedTurn?.attributes.output, 'MCTS fixture answer');
+  assert.equal(storedTurn?.attributes['gen_ai.usage.input_tokens'], '7');
+  assert.equal(storedTurn?.attributes['gen_ai.usage.output_tokens'], '3');
+  const [handoff] = relationships;
+  const graph = await collaborations.getCollaboration(replay.context, handoff.collaborationId, { offset: 0, limit: 10 });
+  assert.deepEqual(graph.events.map(({ fromSessionId, toSessionId, eventId }) => ({ fromSessionId, toSessionId, eventId })),
+    [{ fromSessionId: handoff.fromSessionId, toSessionId: handoff.toSessionId, eventId: handoff.eventId }]);
   assert.equal(readFileSync(join(legacyState, 'trace.jsonl'), 'utf8'), 'Keep the older scope');
 });
 

@@ -172,6 +172,8 @@ class InstallerTest(unittest.TestCase):
                     self.assertIn({"key": "llm.token_count.prompt", "value": {"intValue": "12"}}, model["attributes"])
                     self.assertIn({"key": "output.value", "value": {"stringValue": "The order shipped"}}, model["attributes"])
                     self.assertEqual(tool["status"]["code"], 2)
+                    if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+                        Path(fixture).write_text(json.dumps(payloads))
                     archived = list(spool.rglob("*.json.sent"))
                     self.assertTrue(archived)
                     self.assertTrue(all(file.stat().st_mode & 0o777 == 0o600 for file in archived))

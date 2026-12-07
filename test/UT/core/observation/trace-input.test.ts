@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
 import { serializeTraceBundle } from '../../../../packages/core/observation/application/trace-bundle';
+import { createCollectorReplay, replayCollectorTrace } from '../../../support/observation-collector';
 
 const span = {
   traceId: '1'.repeat(32), spanId: '2'.repeat(16), parentSpanId: '3'.repeat(16),
@@ -20,8 +22,11 @@ test('OTLP JSON preserves parent relationship, nanoseconds and large integers', 
   assert.equal(first.attributes.count, '9007199254740993');
 });
 
-test('rejects a packet containing an invalid span before persisting it', () => {
-  assert.throws(() => parseOtlp(packet([span, { ...span, spanId: '0000000000000000' }])));
+test('rejects a packet containing an invalid span before persisting it', async () => {
+  const replay = createCollectorReplay();
+  await assert.rejects(replay.ingest('traces', packet([span, { ...span, spanId: '0000000000000000' }])),
+    error => error instanceof ApplicationError && error.definition.code === 'TRACE_INVALID_OTLP');
+  assert.deepEqual(await replay.read(), []);
 });
 
 test('import validates the root before generating persistable spans', () => {
@@ -61,7 +66,7 @@ test('normalized import rejects mixed traces, duplicate span IDs and invalid tim
   assert.throws(() => parseTraceImport({ ...bundle, spans: [{ ...spans[0], endTimeUnixNano: '42' }] }, 'archive'));
 });
 
-test('native Dify spans expose their framework, node calls, text aliases and usage to the common projection', () => {
+test('native Dify spans expose their framework, node calls, text aliases and usage to the common projection', async () => {
   const attributes = (values: Record<string, string>) => Object.entries(values)
     .map(([key, stringValue]) => ({ key, value: { stringValue } }));
   const rootId = 'a'.repeat(16);
@@ -76,9 +81,15 @@ test('native Dify spans expose their framework, node calls, text aliases and usa
     'gen_ai.framework': 'dify', 'node.type': 'tool', 'gen_ai.tool.name': 'lookup_order',
   }) };
   const other = { ...model, spanId: 'c'.repeat(16), attributes: [...model.attributes, ...attributes({ 'agent.insight.framework': 'foreign' })] };
-  const [workflow, llm, call, foreign] = parseOtlp({ resourceSpans: [{
+  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
     resource: { attributes: attributes({ 'service.name': 'langgenius/dify' }) }, scopeSpans: [{ spans: [root, model, tool, other] }],
   }] });
+  const [workflow, llm, call, foreign] = detail.spans;
+  assert.equal(detail.rootSpanId, rootId);
+  assert.equal(execution.framework, 'dify');
+  assert.equal(execution.llmCalls, 1);
+  assert.equal(execution.tokens, 15);
+  assert.equal(execution.toolCallErrorCount, 1);
   assert.equal(workflow.attributes['agent_insight.framework'], 'dify');
   assert.equal(llm.parentSpanId, rootId);
   assert.equal(llm.attributes['gen_ai.operation.name'], 'chat');
@@ -97,12 +108,16 @@ test('native Dify spans expose their framework, node calls, text aliases and usa
   assert.equal(foreignInDifyResource.attributes['gen_ai.operation.name'], undefined);
 });
 
-test('Dify Agent trajectory retains native final output and aggregate token counts', () => {
+test('Dify Agent trajectory retains native final output and aggregate token counts', async () => {
   const attributes = Object.entries({
     'dify.agent_id': 'agent-1', final_result: 'Dispatched', 'gen_ai.usage.input_tokens': '11',
     'gen_ai.aggregated_usage.input_tokens': '14', 'gen_ai.aggregated_usage.output_tokens': '4',
   }).map(([key, stringValue]) => ({ key, value: { stringValue } }));
-  const [item] = parseOtlp(packet([{ ...span, attributes }]));
+  const { detail: { spans: [item] }, executions: [execution] } = await replayCollectorTrace(packet([
+    { ...span, parentSpanId: undefined, name: 'Dify Agent trajectory', attributes },
+  ]));
+  assert.equal(execution.output, 'Dispatched');
+  assert.equal(execution.tokens, 15);
   assert.equal(item.attributes['agent_insight.framework'], 'dify');
   assert.equal(item.attributes.output, 'Dispatched');
   assert.equal(item.attributes['gen_ai.usage.input_tokens'], '11');
@@ -147,10 +162,12 @@ test('collector OTLP aliases feed the shared projection and keep explicit GenAI 
   assert.equal(skipped.attributes['gen_ai.operation.name'], undefined);
 });
 
-test('OpenClaw OTLP identifies the framework and separates aggregate token usage', () => {
-  const [usage, call] = parseOtlp({ resourceSpans: [{
+test('OpenClaw OTLP identifies the framework and separates aggregate token usage', async () => {
+  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
     resource: { attributes: [{ key: 'service.name', value: { stringValue: 'openclaw' } }] },
     scopeSpans: [{ spans: [
+      { ...span, spanId: span.parentSpanId, parentSpanId: undefined, name: 'openclaw.run',
+        attributes: otlpTextAttributes({ 'openclaw.sessionId': 'legacy-native-session' }) },
       { ...span, name: 'openclaw.model.usage', attributes: [
         { key: 'openclaw.sessionId', value: { stringValue: 'legacy-native-session' } },
         { key: 'openclaw.model', value: { stringValue: 'model' } },
@@ -159,10 +176,17 @@ test('OpenClaw OTLP identifies the framework and separates aggregate token usage
       ] },
       { ...span, spanId: 'a'.repeat(16), name: 'openclaw.model.call', attributes: [
         { key: 'gen_ai.operation.name', value: { stringValue: 'chat' } },
+        { key: 'gen_ai.request.model', value: { stringValue: 'actual-model' } },
         { key: 'gen_ai.usage.input_tokens', value: { intValue: '11' } },
+        { key: 'gen_ai.usage.output_tokens', value: { intValue: '5' } },
       ] },
     ] }],
   }] });
+  const [, usage, call] = detail.spans;
+  assert.equal(detail.rootSpanId, span.parentSpanId);
+  assert.equal(execution.model, 'actual-model');
+  assert.equal(execution.tokens, 16);
+  assert.equal(execution.llmCalls, 1);
   assert.equal(usage.attributes['agent_insight.framework'], 'openclaw');
   assert.equal(usage.attributes['gen_ai.operation.name'], 'chat');
   assert.equal(usage.attributes['agent_insight.model.aggregate'], true);
@@ -172,26 +196,33 @@ test('OpenClaw OTLP identifies the framework and separates aggregate token usage
   assert.equal(call.attributes['agent_insight.model.aggregate'], undefined);
 });
 
-test('Qwen Code spans exported under the installed service name retain framework and tool information', () => {
-  const [tool, other] = parseOtlp({ resourceSpans: [{
+test('Qwen Code spans exported under the installed service name retain framework and tool information', async () => {
+  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
     resource: { attributes: otlpTextAttributes({ 'service.name': 'qwencode' }) },
     scopeSpans: [{ spans: [
+      { ...span, spanId: span.parentSpanId, parentSpanId: undefined, name: 'Qwen session',
+        attributes: otlpTextAttributes({ 'gen_ai.operation.name': 'invoke_agent', 'session.id': 'qwen-fixture' }) },
       { ...span, name: 'read_file', attributes: otlpTextAttributes({
         'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'read_file', 'gen_ai.tool.call.result': 'order shipped',
       }) },
       { ...span, spanId: 'a'.repeat(16), attributes: otlpTextAttributes({ 'agent.insight.framework': 'foreign' }) },
     ] }],
   }] });
+  const [, tool, other] = detail.spans;
+  assert.equal(execution.framework, 'qwencode');
+  assert.equal(execution.taskId, 'qwen-fixture');
+  assert.deepEqual(execution.toolCalls?.map(({ name }) => name), ['read_file']);
+  assert.equal(tool.parentSpanId, detail.rootSpanId);
   assert.equal(tool.attributes['agent_insight.framework'], 'qwencode');
   assert.equal(tool.attributes['gen_ai.tool.call.result'], 'order shipped');
   assert.equal(other.attributes['agent_insight.framework'], 'foreign');
 });
 
-test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', () => {
+test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in the same Trace', async () => {
   const rootId = 'a'.repeat(16);
   const userMessage = '[{"role":"user","parts":[{"type":"text","content":"Check the order"}]}]';
   const assistantMessage = '[{"role":"assistant","parts":[{"type":"text","content":"The order shipped"}]}]';
-  const [agent, model, tool] = parseOtlp({ resourceSpans: [{
+  const { detail, executions: [execution] } = await replayCollectorTrace({ resourceSpans: [{
     resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) },
     scopeSpans: [{ scope: { name: 'openjiuwen' }, spans: [
       { ...span, spanId: rootId, parentSpanId: undefined, name: 'invoke_agent order-agent', attributes: otlpTextAttributes({
@@ -209,6 +240,12 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
         }) },
     ] }],
   }] });
+  const [agent, model, tool] = detail.spans;
+  assert.equal(detail.rootSpanId, rootId);
+  assert.equal(execution.agentName, 'order-agent');
+  assert.equal(execution.model, 'fixture');
+  assert.equal(execution.tokens, 17);
+  assert.equal(execution.toolCallErrorCount, 1);
   assert.deepEqual([agent, model, tool].map(item => item.attributes['agent_insight.framework']), ['jiuwen', 'jiuwen', 'jiuwen']);
   assert.deepEqual([agent, model, tool].map(item => item.traceId), [span.traceId, span.traceId, span.traceId]);
   assert.equal(agent.attributes['gen_ai.conversation.id'], 'jiuwen-order-session');

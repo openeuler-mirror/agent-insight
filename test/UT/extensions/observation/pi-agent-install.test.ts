@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 test('the packaged Pi Agent extension preserves native settings and exports stable task spans with the personal key', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pi-agent-install-'));
@@ -90,7 +91,9 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
     'collector.startSession("pi-session", ctx);',
     'collector.recordInput("fixture input", "user");',
     'collector.beginAgent({ prompt: "fixture input" }, ctx);',
-    'collector.recordMessage({ role: "assistant", content: [{ type: "text", text: "fixture output" }], timestamp: Date.now() });',
+    'collector.beginTool({ toolName: "read", toolCallId: "read-order", args: { path: "order.txt" } });',
+    'collector.endTool({ toolName: "read", toolCallId: "read-order", isError: true, result: { content: [{ type: "text", text: "Missing file" }] } });',
+    'collector.recordMessage({ role: "assistant", content: [{ type: "text", text: "fixture output" }], usage: { input: 7, output: 3 }, timestamp: Date.now() });',
     'collector.settleAgent().then(() => collector.shutdown()).catch(error => { console.error(error); process.exitCode = 1; });',
   ].join('\n');
   const child = spawn(process.execPath, ['-e', exercise, join(installed, 'lib', 'pi-trace-core.cjs')],
@@ -105,6 +108,19 @@ test('the packaged Pi Agent extension preserves native settings and exports stab
     assert.equal(request.legacy, undefined);
   }
   assert.equal(received[0].body, received[1].body);
-  assert.match(received[1].body, /fixture input/);
-  assert.match(received[1].body, /fixture-pi-model/);
+  const replay = createCollectorReplay();
+  for (const { body } of received.slice(1)) await replay.ingest('traces', Buffer.from(body));
+  const traces = await replay.read();
+  assert.equal(traces.length, 1);
+  const { detail, executions: [execution] } = traces[0];
+  assert.equal(execution.framework, 'pi-agent');
+  assert.equal(execution.taskId, 'pi-session__task0');
+  assert.equal(execution.input, 'fixture input');
+  assert.equal(execution.output, 'fixture output');
+  assert.equal(execution.model, 'fixture-pi-model');
+  assert.equal(execution.tokens, 10);
+  assert.equal(execution.toolCallErrorCount, 1);
+  const read = detail.spans.find(span => span.attributes['gen_ai.tool.name'] === 'read');
+  assert.ok(read);
+  assert.equal(read.parentSpanId, detail.rootSpanId);
 });

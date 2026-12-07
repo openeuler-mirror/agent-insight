@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { test } from 'node:test';
+import { replayCollectorTrace } from '../../../../support/observation-collector';
 
 const projectPath = '/v1/projects/qwen-install/observation/otlp/v1/traces';
 
@@ -97,7 +98,10 @@ test('Qwen Code native installer updates scoped OTLP and retires only its legacy
   assert(response.ok);
   assert.equal(receipt?.url, projectPath);
   assert.equal(receipt?.credential, 'Bearer qwen-fixture');
-  assert.equal(JSON.parse(receipt.body).resourceSpans[0].resource.attributes[0].value.stringValue, 'qwencode');
+  const { detail, executions: [execution] } = await replayCollectorTrace(Buffer.from(receipt.body));
+  assert.equal(execution.framework, 'qwencode');
+  assert.equal(detail.spans[0].name, 'qwen-code.interaction');
+  assert.equal(detail.spans[0].endTimeUnixNano, '2');
   const badEndpoint = spawnSync('bash', [script], { env: { ...env, AGENT_INSIGHT_OTLP_TRACES_URL: 'https://other.example' + projectPath } });
   assert.notEqual(badEndpoint.status, 0);
   assert.equal(readFileSync(envPath, 'utf8'), saved);

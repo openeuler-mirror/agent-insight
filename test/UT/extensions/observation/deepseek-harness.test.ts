@@ -10,6 +10,7 @@ import { parseEnv } from 'node:util';
 import { createFilesystemInstallDownloads } from '../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { projectFrameworkLogSpans } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
 import { parseObservedLogs } from '../../../../packages/core/observation/validation/observation-telemetry-input';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const source = new URL('../../../../extensions/observation/agent-runtimes/deepseek-harness/index.js', import.meta.url);
@@ -119,4 +120,14 @@ test('Harness runtime keeps native metadata and redaction without sending raw TT
   const projected = projectFrameworkLogSpans(context, received.flatMap(r => parseObservedLogs(JSON.parse(r.body))));
   assert.ok(projected.some(span => span.name === 'assistant/message' && span.attributes.output === 'normal body Bearer [REDACTED]' &&
     span.attributes['gen_ai.request.model'] === 'fixture-model' && span.attributes['session.parent_id'] === 'parent-session'));
+  const replay = createCollectorReplay();
+  for (const { body } of received) await replay.ingest('logs', Buffer.from(body));
+  const indexed = await replay.read();
+  assert.equal(indexed.length, 1);
+  const [execution] = indexed[0].executions;
+  assert.equal(execution.framework, 'deepseek-harness');
+  assert.equal(execution.output, 'normal body Bearer [REDACTED]');
+  assert.equal(execution.model, 'fixture-model');
+  assert.equal(execution.tokens, 12);
+  assert.equal(execution.llmCalls, 1);
 });

@@ -115,6 +115,8 @@ class LlamaIndexDistributionTest(unittest.TestCase):
                 self.assertEqual(tool["parentSpanId"], agent["spanId"])
                 self.assertIn({"key": "gen_ai.usage.input_tokens", "value": {"intValue": "12"}}, model["attributes"])
                 self.assertEqual(tool["status"], {"code": 2, "message": "timeout"})
+                if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+                    Path(fixture).write_text(json.dumps([json.loads(requests[0][3])]))
             finally:
                 server.shutdown()
                 thread.join()

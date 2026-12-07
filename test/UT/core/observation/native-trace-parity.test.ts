@@ -10,6 +10,7 @@ import { structureClaudeSubagents } from '../../../../packages/core/observation/
 import { createObservation, traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { canonicalObservationJson, parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 test('preserves imported native call evidence without treating ordinary tools as Agents', () => {
   const started = '2026-11-28T01:00:00.000Z';
@@ -234,7 +235,7 @@ test('LlamaIndex keeps one graph node per reported instance and anchors a unique
   assert.equal(graph.automaticEvents[0].fromAnchor.spanId, tool.spanId);
 });
 
-test('AcTrail native OTLP preserves framework, model usage and tool evidence across export batches', () => {
+test('AcTrail native OTLP preserves framework, model usage and tool evidence across export batches', async () => {
   const traceId = 'a'.repeat(32);
   const identity = '1'.repeat(16), request = '2'.repeat(16), response = '3'.repeat(16), call = '4'.repeat(16);
   const tool = '5'.repeat(16), toolResult = '6'.repeat(16);
@@ -258,8 +259,13 @@ test('AcTrail native OTLP preserves framework, model usage and tool evidence acr
     span(tool, 'Read tool', 'llm.tool_call', { 'llm.tool_call.id': 'action-read', 'llm.tool_call.name': 'read_file' }, response),
     span(toolResult, 'Read result', 'llm.tool_result', { 'llm.tool_result.id': 'action-read', 'llm.tool_result.content_json': '"fixture contents"' }, tool),
   ];
-  const spans = input.flatMap(item => parseOtlp({ resourceSpans: [{ resource, scopeSpans: [{ scope, spans: [item] }] }] }));
-  const [execution] = indexedExecutions(testTrace(spans));
+  const replay = createCollectorReplay();
+  for (const item of input) await replay.ingest('traces', { resourceSpans: [{ resource, scopeSpans: [{ scope, spans: [item] }] }] });
+  const traces = await replay.read();
+  assert.equal(traces.length, 1);
+  const { detail: { spans, rootSpanId }, executions: [execution] } = traces[0];
+  assert.equal(rootSpanId, identity);
+  assert.equal(spans.length, input.length);
   assert.equal(execution.framework, 'actrail');
   assert.equal(execution.model, 'test-model');
   assert.equal(execution.tokens, 10);

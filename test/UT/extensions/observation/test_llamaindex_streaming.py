@@ -1,4 +1,6 @@
 import inspect
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ from llama_index.core.instrumentation.events.llm import (
 from agent_insight_llamaindex.config import CollectorConfig
 from agent_insight_llamaindex.event_handler import LlamaIndexEventHandler
 from agent_insight_llamaindex.span_handler import LlamaIndexSpanHandler
+from agent_insight_llamaindex.otlp import encode_batch
 
 
 class LlamaIndexStreamingTest(unittest.IsolatedAsyncioTestCase):
@@ -29,10 +32,8 @@ class LlamaIndexStreamingTest(unittest.IsolatedAsyncioTestCase):
             return True
 
         with tempfile.TemporaryDirectory() as directory:
-            span_handler = LlamaIndexSpanHandler(
-                CollectorConfig(spool_dir=Path(directory)),
-                emit=capture,
-            )
+            config = CollectorConfig(spool_dir=Path(directory))
+            span_handler = LlamaIndexSpanHandler(config, emit=capture)
             handler = LlamaIndexEventHandler(span_handler=span_handler)
             args = inspect.signature(lambda: None).bind()
             span_id = "OpenAILike.astream_chat-53e869e1-dff1-43bc-bcbb-43f731136af0"
@@ -67,6 +68,8 @@ class LlamaIndexStreamingTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(attrs["gen_ai.usage.output_tokens"], 6)
                 self.assertEqual(attrs["gen_ai.usage.total_tokens"], 15)
                 self.assertNotIn(span_id, span_handler.open_spans)
+                if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+                    Path(fixture).write_text(json.dumps([encode_batch(emitted, config)]))
             finally:
                 span_handler.close()
 

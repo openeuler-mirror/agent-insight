@@ -6,6 +6,7 @@ import { encodeTraeTrace } from '../../../../../extensions/observation/agent-run
 import { SpoolReader, type SpoolEvent } from '../../../../../extensions/observation/agent-runtimes/trae/src/uploader/spool';
 import { traceRunStatus } from '../../../../../packages/core/observation/application/observation';
 import { parseOtlp } from '../../../../../packages/core/observation/application/trace-input';
+import { replayCollectorTrace } from '../../../../support/observation-collector';
 
 const start = Date.parse('2026-12-06T08:00:00.000Z');
 
@@ -16,7 +17,7 @@ function event(offset: number, kind: string, payload: Record<string, unknown> = 
 const encode = (events: readonly SpoolEvent[], scope = 'fixture-account', root = 'main') =>
   encodeTraeTrace(scope, root, new SpoolReader().buildSessionState([...events]));
 
-test('Trae emits one canonical OTLP trace for two turns with paired tool calls and nested subagents', () => {
+test('Trae emits one canonical OTLP trace for two turns with paired tool calls and nested subagents', async () => {
   const child = { sessionID: 'child', agent_id: 'child-agent', agent_type: 'search_agent' };
   const events = [
     event(0, 'agent.session.start'),
@@ -36,7 +37,13 @@ test('Trae emits one canonical OTLP trace for two turns with paired tool calls a
     event(14, 'agent.response', { finalResult: 'The order shipped.' }),
     event(15, 'agent.session.stop', { reason: 'stop-hook' }),
   ];
-  const spans = parseOtlp(encode(events));
+  const { detail: { spans }, executions: [main, ...children] } = await replayCollectorTrace(encode(events));
+  assert.equal(main.taskId, 'main');
+  assert.equal(main.tokens, 11);
+  assert.equal(main.llmCalls, 1);
+  assert.equal(main.toolCallCount, 3);
+  assert.equal(main.toolCallErrorCount, 1);
+  assert.deepEqual(children.map(child => child.agentName).sort(), ['child-agent', 'lookup_agent']);
   const root = spans.find(span => !span.parentSpanId)!;
   assert.equal(spans.filter(span => !span.parentSpanId).length, 1);
   assert.ok(spans.every(span => span.traceId === root.traceId));

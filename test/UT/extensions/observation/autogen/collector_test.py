@@ -1,9 +1,11 @@
 import asyncio
+import base64
 import json
 import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 from autogen_agentchat.conditions import TextMentionTermination
@@ -29,8 +31,9 @@ class AutoGenCollectorTest(unittest.TestCase):
                     self.send_response(410)
                     self.end_headers()
                     return
-                packet = ExportTraceServiceRequest.FromString(self.rfile.read(int(self.headers["Content-Length"])))
-                captures.append((self.path, self.headers["Authorization"], packet))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                packet = ExportTraceServiceRequest.FromString(body)
+                captures.append((self.path, self.headers["Authorization"], packet, body))
                 reply = ExportTraceServiceResponse().SerializeToString()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-protobuf")
@@ -81,10 +84,10 @@ class AutoGenCollectorTest(unittest.TestCase):
                 thread.join()
 
         self.assertTrue(captures)
-        self.assertTrue(all(path == route and authorization == "Bearer fixture-key" for path, authorization, _ in captures))
+        self.assertTrue(all(path == route and authorization == "Bearer fixture-key" for path, authorization, _, _ in captures))
         spans = [
             (span, {attr.key: getattr(attr.value, attr.value.WhichOneof("value")) for attr in span.attributes})
-            for _, _, packet in captures
+            for _, _, packet, _ in captures
             for resource in packet.resource_spans
             for scope in resource.scope_spans
             for span in scope.spans
@@ -106,6 +109,8 @@ class AutoGenCollectorTest(unittest.TestCase):
         tool, tool_attrs = next((span, attrs) for span, attrs in spans if attrs.get("gen_ai.tool.name") == "lookup_order")
         self.assertEqual(tool.parent_span_id, agents["researcher"].span_id)
         self.assertEqual(tool_attrs["gen_ai.tool.call.id"], "lookup-A42")
+        if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+            Path(fixture).write_text(json.dumps([base64.b64encode(body).decode("ascii") for _, _, _, body in captures]))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createOpenClawSessionTrace } from '../../../../apps/client/src/capabilities/openclaw-session-trace';
-import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+import { replayCollectorTrace } from '../../../support/observation-collector';
 
 test('projects an older OpenClaw transcript with tool results, usage and linked native children', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'openclaw-session-trace-'));
@@ -58,7 +58,13 @@ test('projects an older OpenClaw transcript with tool results, usage and linked 
     ].map(item => JSON.stringify(item)).join('\n') + '\n');
 
     const trace = await createOpenClawSessionTrace(directory, rootKey, true);
-    const spans = parseOtlp(trace.payload);
+    const { detail: { spans }, executions: [execution, childExecution] } = await replayCollectorTrace(trace.payload);
+    assert.equal(execution.framework, 'openclaw');
+    assert.equal(execution.output, 'B-817 VERIFIED');
+    assert.equal(execution.llmCalls, 6);
+    assert.equal(execution.toolCallErrorCount, 1);
+    assert.equal(childExecution.agentName, 'verifier');
+    assert.equal(childExecution.llmCalls, 2);
     const roots = spans.filter(s => s.attributes['gen_ai.operation.name'] === 'invoke_agent');
     const main = roots.find(s => !s.parentSpanId);
     assert.ok(main);

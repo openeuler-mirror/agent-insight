@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { createCollectorRelay } from '../../../../apps/client/src/communication/collector-relay';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 const sourceToken = 'existing-collector-test-token';
 const projectToken = 'new-project-capture-test-token';
@@ -91,6 +92,20 @@ test('the compatibility relay sends Claude context as scoped OTLP and requires e
   assert.equal(log.framework, 'claude-code');
   assert.equal(log.payload.eventName, 'agent_insight.claude.context');
   assert.deepEqual(decodeOtlpValue(log.payload.body), payload);
+  const accepted: unknown[] = [];
+  const replay = createCollectorReplay({ framework: {
+    async bindClaudeLogTrace() {},
+    async supplementClaudeContext(_context, sessionId, items) {
+      accepted.push({ sessionId, items });
+      return { stored: items.length, truncated: 0 };
+    },
+  } });
+  const receipt = await replay.ingest('logs', received[1].body);
+  assert.equal(receipt && 'observationEventsAccepted' in receipt && receipt.observationEventsAccepted, true);
+  assert.deepEqual(accepted, [{ sessionId: payload.sessionId,
+    items: [{ kind: 'hook_context', value: payload.items[0] }],
+  }]);
+  assert.deepEqual(await replay.read(), []);
   assert.equal((await send('{')).status, 400);
   assert.equal(received.length, 2);
 });

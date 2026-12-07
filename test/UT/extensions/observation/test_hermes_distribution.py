@@ -135,6 +135,8 @@ for variable, route in cases:
                     ("/custom/v1/traces", None, "legacy-process-key"),
                 ])
                 self.assertEqual(legacy.read_text(), "AGENT_INSIGHT_API_KEY=old-key\nAGENT_INSIGHT_HOST=https://legacy.example\n")
+                if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+                    Path(fixture).write_text(json.dumps([payload for _, _, _, payload in received[:-5]]))
             finally:
                 receiver.shutdown()
                 thread.join()

@@ -7,6 +7,7 @@ import { createObservationTelemetryMock } from '../../../../packages/core/observ
 import { createStoredObservationFramework, frameworkDigest, type FrameworkSessionState } from '../../../../packages/core/observation/application/stored-framework-intake';
 import type { FrameworkContextItem } from '../../../../packages/core/observation/interfaces/observation-framework-service';
 import type { NormalizedTraceIntake, ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
+import { createCollectorReplay } from '../../../support/observation-collector';
 
 const context = { projectId: 'project', workspaceId: 'workspace', principalId: 'collector', requestId: 'request' };
 const wire = { media: 'json', compression: 'identity', maxBytes: 1024 } as const;
@@ -99,6 +100,21 @@ test('recognized framework logs produce replay-safe Trace spans within the authe
   assert.equal(under('codeagent').filter(span => span.attributes['gen_ai.operation.name'] === 'chat').length, 1);
   assert.equal(under('deepseek-harness')[0].attributes['gen_ai.usage.input_tokens'], 7);
   assert.equal(under('deepseek-harness')[0].attributes['agent_insight.framework.output'], 'Finished');
+  const replay = createCollectorReplay();
+  await replay.ingest('logs', body, wire);
+  const traces = await replay.read();
+  assert.equal(traces.length, 3);
+  const executions = new Map(traces.map(({ executions: [main] }) => [main.framework, main]));
+  for (const [framework, tokens, output] of [
+    ['claudecode', 11, 'Dispatched'], ['codeagent', 11, 'Done'], ['deepseek-harness', 8, 'Finished'],
+  ] as const) {
+    const execution = executions.get(framework);
+    assert.ok(execution, framework);
+    assert.equal(execution.llmCalls, 1);
+    assert.equal(execution.tokens, tokens);
+    assert.equal(execution.output, output);
+  }
+  assert.equal(executions.get('claudecode')?.toolCallErrorCount, 1);
 });
 
 function claudeContextFixture(options: {

@@ -36,6 +36,8 @@ class TraceCollectionTest(unittest.TestCase):
         self.assertEqual(by_name['file_read']['parentSpanId'], by_name['Verifier']['spanId'])
         self.assertIn({'key': 'gen_ai.usage.input_tokens', 'value': {'intValue': '12'}}, by_name['chat fixture']['attributes'])
         self.assertEqual(state, {})
+        if fixture := os.environ.get("COLLECTOR_TEST_OTLP_OUTPUT"):
+            Path(fixture).write_text(json.dumps([payload]))
 
     def test_ambiguous_unidentified_event_is_skipped(self):
         state = {}

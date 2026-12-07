@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWorkBuddyLocalTrace } from '../../../../extensions/observation/agent-runtimes/workbuddy/local-trace';
-import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
+import { replayCollectorTrace } from '../../../support/observation-collector';
 
 const traceId = 'trace_b77ab1ebb82c4081873a7820b01ae15a';
 const startedAt = '2026-12-01T02:07:15.518Z';
@@ -33,9 +33,16 @@ const data = [
 ];
 const jsonl = (events: unknown[]) => events.map(value => JSON.stringify(value)).join('\n');
 
-test('exports the selected completed WorkBuddy JSONL task with actual tool evidence and safe token counts', () => {
+test('exports the selected completed WorkBuddy JSONL task with actual tool evidence and safe token counts', async () => {
   const { payload } = parseWorkBuddyLocalTrace(jsonl(data), { sessionId: 'session-test', includeContent: true });
-  const spans = parseOtlp(payload);
+  const { detail: { spans }, executions: [execution] } = await replayCollectorTrace(payload);
+  assert.equal(execution.framework, 'workbuddy');
+  assert.equal(execution.taskId, 'session-test');
+  assert.equal(execution.output, 'WB_READ_OK');
+  assert.equal(execution.tokens, 36);
+  assert.equal(execution.llmCalls, 2);
+  assert.equal(execution.toolCallCount, 1);
+  assert.equal(execution.latencyMs, 3450);
   const main = spans.find(span => !span.parentSpanId)!;
   const read = spans.find(span => span.name === 'Read')!;
   assert.equal(spans.length, 4);
