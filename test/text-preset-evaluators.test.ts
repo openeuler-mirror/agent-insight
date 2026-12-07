@@ -65,6 +65,34 @@ describe('文本预置评估器接入', () => {
     assert.deepEqual(output.points?.map((point) => point.score), [100, 100, 100]);
   });
 
+  it('ROUGE 超长文本截断后摘要与证据都带截断标记', async () => {
+    // 公共前缀超过参与计算的字符上限，差异只在前缀之后：截断后两侧文本完全一致，
+    // 分数会是满分，因此必须同时断言摘要与证据都反映出「只比较了截断内容」。
+    const longPrefix = 'the cat sat on the mat. '.repeat(600);
+    const longOutput = await runTextPreset(
+      'preset-text-rouge',
+      USER,
+      context(`${longPrefix}alpha tail`, `${longPrefix}beta tail`),
+    );
+    assert.equal(longOutput.score, 100);
+    assert.match(longOutput.summary ?? '', /截断/);
+    const longEvidence = longOutput.evidence && 'json' in longOutput.evidence
+      ? (longOutput.evidence.json as Record<string, unknown>)
+      : {};
+    assert.equal(longEvidence.truncated, true);
+
+    const shortOutput = await runTextPreset(
+      'preset-text-rouge',
+      USER,
+      context('the cat sat on the mat', 'the cat sat on the mat'),
+    );
+    assert.doesNotMatch(shortOutput.summary ?? '', /截断/);
+    const shortEvidence = shortOutput.evidence && 'json' in shortOutput.evidence
+      ? (shortOutput.evidence.json as Record<string, unknown>)
+      : {};
+    assert.equal(shortEvidence.truncated, undefined);
+  });
+
   it('精确匹配预置支持参考答案 JSON 多候选', async () => {
     const output = await runTextPreset(
       'preset-text-exact-match',
