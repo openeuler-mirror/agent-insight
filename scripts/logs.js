@@ -35,7 +35,7 @@ function resolveLogPath() {
   return dataRootLog
 }
 
-async function run(options) {
+async function run(_options) {
   const logPath = resolveLogPath()
   
   if (!fs.existsSync(logPath)) {

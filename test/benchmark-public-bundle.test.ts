@@ -23,7 +23,6 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const { PublicBundleWorkspaceProvider, SingleFileCollector, canonical, digest } = require('../services/executor/src/public-bundle.cjs')
-const { BenchmarkExecutionRunner, WorkspaceProviderRegistry, AgentRuntimeRegistry, ArtifactCollectorRegistry, FileRunStore, LocalPolicyEnforcer, WorkspaceCleanupManager, BenchmarkExecutorError } = require('../services/executor/src/index.cjs')
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'insight-public-bundle-'))

@@ -9,7 +9,6 @@ import {loginThroughUi} from './accounts.mjs';
 export async function loginAndModel(ctx, page) {
   const { baseUrl, runId, root, key, stage, secrets } = ctx;
   const responseFor = (...args) => { const promise = page.waitForResponse(...args);promise.catch(() => {});return promise; };
-  const requestFor = (...args) => { const promise = page.waitForRequest(...args);promise.catch(() => {});return promise; };
   const username = ctx.testUsername || `test_e2e_${runId}_${ctx.caseId || "003"}@example.com`;
   let account;
   const api = async (route, init = {}) => {

@@ -23,7 +23,6 @@ const path = require('path')
 const {
   ensureEnvFile,
   ensureDataDirectory,
-  runCommand,
   getDataRoot,
   migrateDataIfNeeded
 } = require('./utils.js')
@@ -85,7 +84,6 @@ try {
   const envPath = path.join(dataRoot, '.env')
   const fileEnv = fs.existsSync(envPath) ? require('dotenv').parse(fs.readFileSync(envPath)) : {}
   const dbUrl = resolveStartupDatabaseUrl(fileEnv, process.env, dataRoot)
-  const dbPath = dbUrl.startsWith('file:') ? dbUrl.slice(5) : dbUrl
   if (!process.env.AGENT_INSIGHT_HOME && !process.env.DATABASE_URL && !fileEnv.DATABASE_URL) {
     migrateDataIfNeeded()
   }

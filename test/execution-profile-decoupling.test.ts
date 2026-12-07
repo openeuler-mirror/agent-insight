@@ -21,8 +21,6 @@ import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
-import { inspectBenchmarkExecutionTargets } from '../src/lib/benchmark/execution-targets'
-import { parseCapabilities, mergeCapabilities } from '../src/lib/reliability/client-registry'
 
 const require = createRequire(import.meta.url)
 const { normalizeExecutionConfig, describeProfile, digest, validateExecution } = require('../packages/benchmark-protocol/execution.cjs')
@@ -34,8 +32,6 @@ function configuration() {
 }
 const runtimeProbe = () => ({ ready: true, canResolveTraceId: true })
 function capability() { return executionCapabilities({ config: configuration(), runtimeProbe }) }
-const row = (value: unknown) => ({ clientId: 'fixture', name: 'host', status: 'online', serviceHealth: 'healthy', lastSeenAt: new Date(), unboundAt: null, capabilitiesJson: JSON.stringify(value) }) as never
-const manifest = { adapterKey: 'fixture', requiredCapabilities: [] } as never
 
 test('legacy and explicit xGovernor configuration preserve the previously frozen profile digest', () => {
   const legacy = normalizeExecutionConfig()

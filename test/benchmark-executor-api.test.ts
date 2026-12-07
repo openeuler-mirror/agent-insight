@@ -18,23 +18,18 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 
 import {
   benchmarkDispatchDigest,
-  canonicalJson,
-  fingerprintJson,
   type AgentTaskEnvelope,
 } from '../packages/benchmark-protocol/src/contracts'
 import {
   createBenchmarkDispatchToken,
   createBenchmarkHealthToken,
   deviceCredentialHash,
-  type BenchmarkExecutionCompletion,
 } from '../packages/benchmark-protocol/src/executor-contracts'
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-insight-executor-api-'))

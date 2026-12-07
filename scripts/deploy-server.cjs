@@ -2,7 +2,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { getAgentInsightHome } = require('./agent-insight-home.cjs');
 const { validateConfiguration } = require('./storage-core-preflight.cjs');
 const runtime = require('./local-runtime.cjs');
 const install = require('./local-runtime-install.cjs');
@@ -256,28 +255,6 @@ async function prepareProject(home, env, plan, opts, started, dependencies = {})
     { env: { ...env, PYTHONPATH: runtime.ROOT } },
   )))(file, python);
   return prepareCore(home, { ...env, AGENT_INSIGHT_STORAGE_CORE_CONFIG: file }, started);
-}
-
-function loadEnvironment(home) {
-  for (const file of [path.join(home, '.env'), path.join(runtime.ROOT, '.env')]) {
-    if (present(file)) process.loadEnvFile(file);
-  }
-}
-
-async function main(args) {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0])) { console.log(help); return; }
-  const opts = options(args);
-  if (!['linux', 'darwin'].includes(process.platform)) throw Error('当前支持 macOS 和 Linux；Windows 请在 WSL 中运行');
-  if (typeof process.loadEnvFile !== 'function') throw Error('项目部署需要 Node.js 22 或更新版本');
-  if (opts.action === '--apply' && process.getuid() === 0) throw Error('请用项目运行账号执行本入口。ClickHouse 系统安装步骤会单独使用 sudo');
-  const home = getAgentInsightHome();
-  loadEnvironment(home);
-  const env = { ...process.env, AGENT_INSIGHT_HOME: home,
-    AGENT_INSIGHT_BIND_HOST: process.env.AGENT_INSIGHT_BIND_HOST || '127.0.0.1' };
-  const plan = deploymentPlan(home, env, opts);
-  console.log(JSON.stringify({ home, ...plan }, null, 2));
-  if (opts.action === '--plan') return;
-  await startProject(home, env, 'production', opts);
 }
 
 async function startProject(home, env, mode, opts = { action: '--apply' }) {

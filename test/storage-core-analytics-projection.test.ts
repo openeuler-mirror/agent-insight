@@ -79,7 +79,7 @@ test('analytics skips repeated LLM history while preserving error classification
   const compact = buildFaultPathSteps(turns, 'zh', {includeLlmHistory: false});
   assert.ok(full.some(step => step.kind === 'llm' && step.rawInput?.includes('first response')));
   assert.ok(compact.filter(step => step.kind === 'llm').every(step => step.rawInput === undefined));
-  assert.deepEqual(compact.map(({rawInput, ...step}) => step), full.map(({rawInput, ...step}) => step));
+  assert.deepEqual(compact.map(({rawInput: _rawInput, ...step}) => step), full.map(({rawInput: _rawInput, ...step}) => step));
   assert.deepEqual(clusterErrorSteps([{executionId: 'exec', steps: compact}]), clusterErrorSteps([{executionId: 'exec', steps: full}]));
 });
 

@@ -54,7 +54,7 @@ test('Agent Debug mock completes only after the native scan fixture succeeds', (
  assert.equal(coreMockReply({tools,messages:[user,{role:'tool',content:'E2E-AGENT-DEBUG-REPORT-READY'}]}).content, '诊断完成。');
 });
 test('no-reference evaluator provides matching requirements and verdicts',()=>{
- const r=JSON.parse(coreMockReply({messages:[{role:'system',content:'你是任务完成度评估专家。在无标准答案的情况下，需求推断 + 逐条对齐 + 置信度标记。'},{role:'user',content:'**用户输入**\n分析离线日志\n**Agent 输出**\n实际分析内容'}]}).content);assert.ok(r.inferred_requirements.length);assert.deepEqual(r.inferred_requirements,r.requirement_results.map(({verdict,reason,...r})=>r));
+ const r=JSON.parse(coreMockReply({messages:[{role:'system',content:'你是任务完成度评估专家。在无标准答案的情况下，需求推断 + 逐条对齐 + 置信度标记。'},{role:'user',content:'**用户输入**\n分析离线日志\n**Agent 输出**\n实际分析内容'}]}).content);assert.ok(r.inferred_requirements.length);assert.deepEqual(r.inferred_requirements,r.requirement_results.map(({verdict:_verdict,reason:_reason,...r})=>r));
 });
 test('key-action mock retains actual action IDs and existing trace indexes',()=>{
  const payload={comparison_mode:'skill_key_actions',reference_key_actions:[{actionId:'ka_17',content:'读取脚本结果'}],actual_flat_trace_steps:[{index:9,name:'shell'}]};

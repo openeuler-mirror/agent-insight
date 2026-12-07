@@ -16,7 +16,6 @@
 
 const crypto = require('crypto')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { getAgentInsightHome } = require('../agent-insight-home.cjs')
 const { spawnSync } = require('child_process')

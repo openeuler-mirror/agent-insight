@@ -1744,7 +1744,7 @@ const runtimeAdapters = {
 async function runExperimentCase(cfg, payload, onTraceId = async () => {}) {
   payload.signal?.throwIfAborted()
   const conversation = normalizeExecutionConversation(payload.conversation)
-  const { conversationSessionId: ignoredSessionId, ...safePayload } = payload
+  const { conversationSessionId: _ignoredSessionId, ...safePayload } = payload
   payload = safePayload
   if (conversation && (payload.platform !== 'opencode' || payload.skillExecution?.version === 2)) {
     throw createAgentRunError('MULTI_TURN_UNSUPPORTED', '当前执行端或评测模式不支持多轮对话')

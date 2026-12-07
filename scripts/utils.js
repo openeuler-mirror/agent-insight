@@ -139,7 +139,7 @@ function isPortListening(port) {
       path: '/',
       method: 'HEAD',
       timeout: 1000
-    }, (res) => {
+    }, () => {
       resolve(true)
     })
 
@@ -192,7 +192,7 @@ function getPort(options) {
   return Number(value)
 }
 
-function ensureEnvFile(packageRoot) {
+function ensureEnvFile(_packageRoot) {
   const root = getDataRoot()
   const envPath = path.join(root, '.env')
   const envExamplePath = path.join(path.resolve(__dirname, '..'), '.env.example')
@@ -214,7 +214,7 @@ function ensureEnvFile(packageRoot) {
   }
 }
 
-function ensureDataDirectory(packageRoot) {
+function ensureDataDirectory(_packageRoot) {
   const root = getDataRoot()
   const dataPath = path.join(root, 'data')
   if (!fs.existsSync(dataPath)) {

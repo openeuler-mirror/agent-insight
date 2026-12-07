@@ -240,23 +240,6 @@ function outputText(payload) {
   return text(raw);
 }
 
-/** 0.164 起 reasoning 正文从 summary 改名为 summary_text/raw_content。 */
-function reasoningText(payload) {
-  for (const key of ["summary_text", "raw_content", "summary", "text", "content"]) {
-    const value = payload?.[key];
-    if (Array.isArray(value)) {
-      const parts = value
-        .map((item) => (item && typeof item === "object" ? text(item.text ?? item.content) : text(item)))
-        .filter(Boolean);
-      if (parts.length > 0) return parts.join("\n") || undefined;
-    } else if (typeof value === "string") {
-      const single = text(value);
-      if (single) return single;
-    }
-  }
-  return undefined;
-}
-
 /** item_completed 的 item.content[].text（UserMessage/AgentMessage 同形）。 */
 function itemContentText(item) {
   const content = Array.isArray(item?.content) ? item.content : [];

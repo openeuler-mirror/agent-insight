@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';import test from 'node:test';import {execFileSync,spawn} from 'node:child_process';import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import http from 'node:http';import {createHash} from 'node:crypto';import {createRequire} from 'node:module';
 
-import type {BenchmarkCallbackContext} from '@/lib/benchmark/core-store';
-
 
 
 import {createIsolatedDatabase} from './helpers/isolated-database';
@@ -26,7 +24,7 @@ const database=createIsolatedDatabase();
 process.env.AGENT_INSIGHT_TRACE_STORAGE='core';
 const require=createRequire(import.meta.url);
 const {withCoreExperiments,runWithCoreExperimentContext,requireCoreExperimentContext}=require('@/lib/storage-core/experiments');
-const {benchmarkCoreRpc,benchmarkCallbackRpc}=require('@/lib/benchmark/core-store') as typeof import('@/lib/benchmark/core-store');
+const {benchmarkCoreRpc}=require('@/lib/benchmark/core-store') as typeof import('@/lib/benchmark/core-store');
 const {resumeCoreBenchmarkIntents}=require('@/lib/benchmark/core-runtime');
 const {maybeCancelCoreBenchmarkExecution,reconcileCoreBenchmarkCancellation}=require('@/lib/benchmark/core-cancellation');
 const {retryCoreBenchmarkCase}=require('@/lib/benchmark/core-retry');

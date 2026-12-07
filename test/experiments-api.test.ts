@@ -683,7 +683,6 @@ test('Skill A/B 和触发分析同配置实验创建独立任务并沿用冻结�
 test('Skill A/B 两侧无 Skill、V0 与其他版本创建和同配置复用保持有效绑定', async (t) => {
   const { POST: createSkillExperiment } = await import('@/app/api/skill-workbench/skills/[name]/experiments/route');
   const { isGrayscaleTaskBindingValid } = await import('@/lib/grayscale/task-binding');
-  const { NextRequest } = await import('next/server');
   const user = `ab-binding-${Date.now()}`;
   await ensureTestApiUsers(user);
   t.after(async () => {
