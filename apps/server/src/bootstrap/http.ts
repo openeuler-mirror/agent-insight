@@ -1175,6 +1175,7 @@ const server = createServer((req, res) => {
     if (requestedProject && requestedProject !== projectId) {
       throw new ApplicationError({ code: 'PROJECT_FORBIDDEN', category: 'forbidden', safeMessage: '无权访问该地址。', retryable: false });
     }
+    if (namespace === 'artifacts' && await artifactUploadController(req, res, url, requestId)) return;
     if (await accountsController(req, res, url, requestId)) return;
     if (installDownloadController && await installDownloadController(req, res, url, requestId)) return;
     if (taskModelController && await taskModelController(req, res, url, requestId)) return;
@@ -1187,7 +1188,6 @@ const server = createServer((req, res) => {
     if (modelConfigurationController && await modelConfigurationController(req, res, url, requestId)) return;
     if (quickstartGuideController && await quickstartGuideController(req, res, url, requestId)) return;
     if (modelBenchmarkGenerationController && await modelBenchmarkGenerationController(req, res, url, requestId)) return;
-    if (namespace === 'artifacts' && await artifactUploadController(req, res, url, requestId)) return;
     if (benchmarkController && await benchmarkController(req, res, url, requestId)) return;
     if (await faultModeController(req, res, url, requestId)) return;
     if (await experimentFeedbackController(req, res, url, requestId)) return;
