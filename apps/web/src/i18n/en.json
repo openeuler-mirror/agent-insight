@@ -4116,7 +4116,7 @@
   "evaluation.experimentForm.noDataset": "No dataset",
   "evaluation.experimentForm.selectTraces": "Select traces",
   "evaluation.experimentForm.scoreSelectedTracesHelp": "Select existing traces to score their final outputs. You can add reference answers in the next step.",
-  "evaluation.experimentForm.selectedTraces": "{count} traces selected",
+  "evaluation.experimentForm.selectedTraces": "{{count}} traces selected",
   "evaluation.experimentForm.traceOutputUnavailable": "This trace is still being indexed or has no output to score.",
   "evaluation.experimentForm.tooManyTraces": "Select up to 100 traces per experiment.",
   "evaluation.experimentForm.selectAnEvaluator": "Select at least one evaluator.",
