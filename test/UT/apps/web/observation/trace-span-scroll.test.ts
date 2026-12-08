@@ -202,6 +202,73 @@ test('a queued bottom-scroll event cannot undo an explicit upward-scroll intent'
     assert.equal(controller.getSnapshot().following, false);
 });
 
+test('downward scrolling requests one page near the bottom and keeps the reading position on append', () => {
+    const { viewport, controller } = fixture(500);
+    const firstPage = ['root', 'user:0', 'llm:1'];
+    controller.refresh(firstPage, 'revision-1');
+    let pages = 0;
+    const loadNext = () => { pages++; };
+    controller.userScroll(false, loadNext);
+    viewport.scrollTop = 599;
+    controller.onScroll(loadNext);
+    assert.equal(pages, 0);
+    viewport.scrollTop = 650;
+    controller.onScroll(loadNext);
+    controller.onScroll(loadNext);
+    assert.equal(pages, 1);
+
+    viewport.scrollHeight = 1800;
+    controller.refresh([...firstPage, 'user:2'], 'revision-1');
+    controller.onScroll(loadNext);
+    assert.equal(pages, 1);
+    assert.equal(viewport.scrollTop, 650);
+    assert.deepEqual(controller.getSnapshot(), { following: false, hasNewContent: false });
+    controller.refresh([...firstPage, 'user:2', 'llm:3'], 'revision-2');
+    assert.equal(controller.getSnapshot().hasNewContent, true);
+});
+
+test('reaching the last page only resumes following after scrolling to its end', () => {
+    const { viewport, controller } = fixture(500);
+    let pages = 0;
+    const loadNext = () => { pages++; };
+    controller.userScroll(false, loadNext);
+    viewport.scrollTop = 600;
+    controller.onScroll(loadNext);
+    assert.equal(pages, 1);
+    viewport.scrollHeight = 1400;
+    controller.refresh(['root', 'user:0', 'llm:1', 'user:2'], 'revision-1');
+    assert.equal(controller.getSnapshot().following, false);
+    controller.userScroll();
+    viewport.scrollTop = 1200;
+    controller.onScroll();
+    assert.deepEqual(controller.getSnapshot(), { following: true, hasNewContent: false });
+    assert.equal(pages, 1);
+});
+
+test('jumping, changing view, and scrolling upward do not load pages', () => {
+    const { viewport, controller } = fixture();
+    const unexpectedLoad = () => assert.fail('unexpected page load');
+    controller.jumpToBottom();
+    controller.onScroll(unexpectedLoad);
+    controller.userScroll(true, unexpectedLoad);
+    viewport.scrollTop = 700;
+    controller.onScroll(unexpectedLoad);
+    controller.resetView(['root']);
+    viewport.scrollTop = 800;
+    controller.onScroll(unexpectedLoad);
+});
+
+test('downward input can continue paging when the current results fit in the viewport', () => {
+    const { controller } = fixture(0, 80, 200);
+    let pages = 0;
+    const loadNext = () => { pages++; };
+    controller.onScroll(loadNext);
+    controller.userScroll(true, loadNext);
+    assert.equal(pages, 0);
+    controller.userScroll(false, loadNext);
+    assert.equal(pages, 1);
+    assert.equal(controller.getSnapshot().following, false);
+});
 
 test('clearing a filter can keep the selected Span at the same viewport offset', () => {
     const anchor = captureSpanScrollAnchor({ top: 200, bottom: 500 }, [

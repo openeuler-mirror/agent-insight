@@ -86,13 +86,14 @@ function matchesSearch(row: SpanRow, term: string) {
 }
 
 export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, evidence,
-  loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
+  revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
   projectId: string;
   initialSpanId?: string;
   spanHref(id: string): string;
   evidence?: ReactNode;
+  revision?: string;
   loadSpanPage?: () => void;
   spanPageLoading?: boolean;
   spanPageError?: string;
@@ -208,6 +209,15 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   const activeMatchIndex = rows.findIndex(row => row.id === activeMatchId);
   const selectedIndex = rows.findIndex(row => row.id === selected?.span.spanId);
   const renderLimit = Math.max(limit, selectedIndex + 1, activeMatchIndex + 1);
+  const hasHiddenRows = renderLimit < rows.length;
+  const loadMoreRows = () => {
+    if (hasHiddenRows) setLimit(renderLimit + pageSize);
+    else if (loadSpanPage && !spanPageLoading && spanPageError === undefined) {
+      // Reserve room for the incoming page so it appears without a second scroll.
+      setLimit(previous => Math.max(previous, rows.length + pageSize));
+      loadSpanPage();
+    }
+  };
   const loadedKeys = useMemo(() => spanRows.map(row => row.id), [spanRows]);
   const navigationKey = useMemo(() => ({
     query, matchPosition, allExpanded, branchState, kinds, minDuration, minTokens, slowOnly, errorsOnly,
@@ -387,7 +397,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
           <span className={spanStatusCell} />
         </div>
         <TraceSpanViewport ref={viewport} navigationKey={navigationKey} contentKeys={loadedKeys}
-          hasNextPage={!!loadSpanPage} onFollowingLatest={revealLoadedRows}>
+          revision={revision} onLoadMore={hasHiddenRows || loadSpanPage ? loadMoreRows : undefined}
+          onFollowingLatest={revealLoadedRows}>
           {rows.slice(0, renderLimit).map(row => {
             const item = index.byId.get(row.id)!;
             const nested = parentIds.has(row.id);
@@ -445,13 +456,13 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
             </li>;
           })}
           {rows.length === 0 && <li className="p-4 text-sm text-foreground-muted">{t('observation.trace-timeline.no-matching-steps')}</li>}
-          {(renderLimit < rows.length || loadSpanPage) && <li className="space-y-2 p-2">
+          {(spanPageLoading || spanPageError !== undefined || (activeTerm && loadSpanPage)) && <li className="space-y-2 p-2">
             {activeTerm && loadSpanPage && <p className="text-xs text-foreground-muted">{t('traceTree.searchLoadedSpans')}</p>}
-            <Button size="sm" variant="outline" disabled={spanPageLoading}
-              onClick={() => renderLimit < rows.length ? setLimit(renderLimit + pageSize) : loadSpanPage?.()}>
-              {t('observation.trace-workspace.load-more')}
-            </Button>
-            {spanPageError && <p role="alert" className="text-xs text-error">{spanPageError}</p>}
+            {spanPageLoading && <p role="status" aria-live="polite" className="text-xs text-foreground-muted">{t('traceTree.loadingSpans')}</p>}
+            {spanPageError !== undefined && <>
+              <p role="alert" className="text-xs text-error">{spanPageError}</p>
+              {loadSpanPage && <Button size="sm" variant="outline" onClick={loadSpanPage}>{t('traceTree.retrySpans')}</Button>}
+            </>}
           </li>}
         </TraceSpanViewport>
       </section>
