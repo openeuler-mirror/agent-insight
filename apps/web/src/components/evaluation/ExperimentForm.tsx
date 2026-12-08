@@ -170,7 +170,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const initialCaseIds = plan?.mode === 'execute_then_score' || plan?.mode === 'device_execute_then_score' ? plan.caseIds : undefined;
   const [agents, setAgents] = useState<ExperimentAgent[]>();
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
-  const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialDevice?.selection.agent ?? source?.listSummary?.agentName ?? '';
+  const initialAgent = initialWatch?.agentName ?? initialComparison?.agentName ?? initialDevice?.selection.agent ??
+    (plan?.mode === 'benchmark' ? plan.agent : source?.listSummary?.agentName) ?? '';
   const [agentName, setAgentName] = useState(initialAgent);
   const [step, setStep] = useState(1);
   const [visited, setVisited] = useState(1);
@@ -671,7 +672,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   </>;
   if (dataset?.datasetKind === 'benchmark' && dataset.id === datasetId) {
     return <BenchmarkExperimentForm key={dataset.id + '@' + dataset.revision} projectId={projectId} dataset={dataset} evaluators={assets.evaluators}
-      initialPlan={plan?.mode === 'benchmark' && plan.dataset.id === dataset.id ? plan : undefined} initialName={experimentNameText}>
+      initialPlan={plan?.mode === 'benchmark' && plan.dataset.id === dataset.id ? plan : undefined}
+      name={experimentNameText} onNameChange={setName} agent={agentName} onAgentChange={setAgentName}>
       {datasetFields}
     </BenchmarkExperimentForm>;
   }
@@ -890,7 +892,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           (step === 2 && mode === 'execute_then_score' && selectedExecutionCaseIds.size === 0)}>
           {t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) })} →
         </Button> : <Button key="submit" type="submit" size="sm" disabled={(mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || !selectedRefs.length || saving || selectingTraces > 0}>
-          {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWorkspace.startExperiment')}
+          {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}
         </Button>}
       </div>
     </fieldset>

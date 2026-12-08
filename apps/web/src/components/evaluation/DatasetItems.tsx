@@ -8,6 +8,7 @@ import { Plus, RefreshCw, Upload } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MenuSelect } from '@/components/ui/menu-select';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetVersion } from '@/lib/api/evaluation';
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/dataset-drafts';
@@ -269,7 +270,7 @@ function FaultModeGuide({ modes, cases, error, loading }: { modes: FaultMode[]; 
 export function DatasetItems({ projectId, id, revision, caseId }: {
   projectId: string; id: string; revision?: string; caseId?: string;
 }) {
-  const { t, localeTag, locale } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const path = usePathname();
   const [head, setHead] = useState<DatasetVersion>();
@@ -419,9 +420,16 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
     ...(reliability ? [{ key: 'fault_injection_type', label: t('evaluation.datasetWorkspace.faultMode'), type: 'text' as const }] : []),
     ...content.fields.filter(field => !['input', 'reference_output', 'trajectory', 'fault_injection_type', 'turns'].includes(field.key)),
   ];
+  const latestRevision = head?.revision ?? dataset.revision;
   const versions = [];
-  for (let n = BigInt(head?.revision ?? dataset.revision); n > 0 && versions.length < 100; n--) versions.push(String(n));
-  if (!versions.includes(dataset.revision)) versions.push(dataset.revision);
+  for (let n = BigInt(latestRevision) - 1n; n > 0 && versions.length < 99; n--) versions.push(String(n));
+  if (revision && !versions.includes(revision)) versions.push(revision);
+  const versionChoices = [
+    { value: '', label: t('evaluation.datasetParity.latestVersion', { revision: latestRevision }) },
+    ...versions.map(value => ({ value, label: 'v' + value })),
+  ];
+  const updatedAt = new Date(dataset.updatedAt);
+  const updatedTime = Number.isNaN(updatedAt.valueOf()) ? '—' : updatedAt.toLocaleString('sv-SE', { hourCycle: 'h23' });
 
   function revert(caseKey: string) {
     const published = dataset!.cases.find(item => item.id === caseKey);
@@ -463,17 +471,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
           {!readOnly && <DeleteDataset projectId={projectId} id={id} name={dataset.name} />}
         </div>
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
-          <label>{t('common.version')}{' '}
-            <select className="rounded border border-border bg-card px-2 py-1"
-              value={revision ?? ''} disabled={busy} onChange={event => {
-                const params = new URLSearchParams();
-                if (event.target.value) params.set('revision', event.target.value);
-                router.push(path + (params.size ? '?' + params : ''));
-              }}>
-              <option value="">{t('evaluation.datasetParity.latestVersion', { revision: head?.revision ?? dataset.revision })}</option>
-              {versions.map(version => <option key={version} value={version}>v{version}</option>)}
-            </select>
-          </label>
+          <MenuSelect title={t('evaluation.datasetParity.datasetVersion')} value={revision ?? ''} choices={versionChoices}
+            disabled={busy} change={value => router.push(value ? path + '?' + new URLSearchParams({ revision: value }) : path)} />
           {draft && !readOnly && <>
             {staleDraft && <span role="status" className="text-warning">{t('evaluation.datasetParity.staleDraft')}</span>}
             <span className="text-foreground-muted">{t('evaluation.datasetParity.draftVersionHint', { revision: draft.baseRevision })}</span>
@@ -484,8 +483,8 @@ export function DatasetItems({ projectId, id, revision, caseId }: {
             <button className="ai-btn-s" type="button" disabled={busy} onClick={discard}>{t('evaluation.datasetParity.discardDraft')}</button>
           </>}
         </div>
-        <p className="text-xs text-foreground-muted">{t('evaluation.datasetParity.updatedAt', { date: new Date(dataset.updatedAt).toLocaleString(localeTag) })} ·{' '}
-          {t('evaluation.datasetWorkspace.cases', { caseCount: content.cases.length })}</p>
+        <p className="text-[12px] text-foreground-muted">{t('evaluation.datasetParity.updatedAt', { date: updatedTime })} ·{' '}
+          {t('evaluation.datasetParity.itemTotal', { count: content.cases.length })}</p>
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto px-[22px] py-3">

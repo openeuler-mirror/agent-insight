@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { casePageParams, experimentCasePageSizes, type ExperimentCasePage } from '@/lib/experiment-case-page';
 
@@ -71,24 +70,27 @@ export function ExperimentOverallScore({ total, score }: { total?: number; score
   </section>;
 }
 
-export function ExperimentReportPagination({ page, limit, lastPage, hasNextPage, onPage, onLimit }: {
-  page: number; limit: number; lastPage?: number; hasNextPage: boolean;
+export function ExperimentReportPagination({ page, limit, total, lastPage, hasNextPage, onPage, onLimit }: {
+  page: number; limit: number; total?: number; lastPage?: number; hasNextPage: boolean;
   onPage: (page: number) => void; onLimit: (limit: number) => void;
 }) {
   const { t } = useI18n();
-  return <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 text-xs text-foreground-muted">
+  const buttonClass = 'rounded-md border border-border bg-background-secondary px-2 py-0.5 text-foreground disabled:opacity-50';
+  return <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2 text-xs text-foreground-muted">
+    {total !== undefined && <span>{t('evaluation.experimentReport.caseTotal', { total })}</span>}
     <label className="inline-flex items-center gap-1.5">{t('evaluation.experimentList.pageSize')}
-      <select className="rounded border border-border bg-card px-2 py-1" value={limit} onChange={event => onLimit(Number(event.target.value))}>
+      <select className="rounded-md border border-border bg-card px-1 py-0.5 text-foreground" value={limit} onChange={event => onLimit(Number(event.target.value))}>
         {experimentCasePageSizes.map(size => <option key={size} value={size}>{size}</option>)}
         {!experimentCasePageSizes.includes(limit) && <option value={limit}>{limit}</option>}
       </select>
     </label>
-    <Button size="sm" variant="outline" type="button" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+    <span className="flex-1" />
+    <button className={buttonClass} type="button" disabled={page <= 1} onClick={() => onPage(page - 1)}>
       {t('evaluation.benchmarkResultView.previousPage')}
-    </Button>
+    </button>
     <span>{page}{lastPage !== undefined ? ' / ' + lastPage : ''}</span>
-    <Button size="sm" variant="outline" type="button" disabled={!hasNextPage} onClick={() => onPage(page + 1)}>
+    <button className={buttonClass} type="button" disabled={!hasNextPage} onClick={() => onPage(page + 1)}>
       {t('evaluation.benchmarkResultView.nextPage')}
-    </Button>
+    </button>
   </div>;
 }

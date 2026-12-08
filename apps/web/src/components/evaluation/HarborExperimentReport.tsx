@@ -183,7 +183,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
     });
   }
   const casePage = casePageParams({ page, limit, cursors: [] }).toString();
-  const experimentScore = report && (report.status === 'completed' || report.status === 'cancelled' || report.status === 'failed')
+  const experimentScore = report?.status === 'completed'
     ? averageExperimentScore(results) ?? report.metrics.averageScore.value ?? undefined : undefined;
 
   return <div className="space-y-3.5">
@@ -245,7 +245,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
           })}</tbody>
         </table>
       </div> : currentPage && <p className="p-4 text-xs text-foreground-muted">{t('evaluation.experimentWorkspace.noScoresYet')}</p>}
-      {lastPage !== undefined && <ExperimentReportPagination page={page} limit={limit} lastPage={lastPage}
+      {lastPage !== undefined && <ExperimentReportPagination page={page} limit={limit} total={currentPage?.pagination.total} lastPage={lastPage}
         hasNextPage={page < lastPage} onLimit={size => show(1, size)} onPage={next => show(next)} />}
     </section>
   </div>;

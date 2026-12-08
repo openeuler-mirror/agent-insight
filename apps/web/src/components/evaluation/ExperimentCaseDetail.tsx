@@ -18,7 +18,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { createEvaluationClient, type EvaluatorDescriptor, type Experiment } from '@/lib/api/evaluation';
 import { readExperimentCase, readExperimentDatasetCase } from '@/lib/api/evaluation-details';
@@ -68,7 +68,7 @@ const action = {
   padding: '4px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--background-secondary)',
 } as const;
 
-export { action as experimentCaseAction, card as experimentCaseCard };
+export { action as experimentCaseAction };
 
 export function ExecutionFailureNotice({ failure, jobFailure, label }: {
   failure?: ExperimentCaseFailure; jobFailure?: boolean; label?: string;
@@ -138,7 +138,7 @@ function ExperimentReferenceOverride({ dataset, original, catalogSource }: {
   </section>;
 }
 
-export function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged, diagnosis, allowRetry }: {
+export function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory, traceId, onChanged, diagnosis, allowRetry, official, emptyMessage }: {
   projectId: string;
   id: string;
   title: string;
@@ -149,24 +149,30 @@ export function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory
   onChanged: () => void;
   diagnosis?: DiagnosisSelection;
   allowRetry?: boolean;
+  official?: { card: ReactNode; result?: CaseScore };
+  emptyMessage?: string;
 }) {
   const { t, localeTag } = useI18n();
-  const scored = experimentScoreValues(rows);
-  const adjusted = rows.filter(result => result.status === 'scored' && typeof result.humanScore === 'number').length;
+  const results = official?.result ? [official.result, ...rows] : rows;
+  const scored = experimentScoreValues(results);
+  const adjusted = results.filter(result => result.status === 'scored' && typeof result.humanScore === 'number').length;
   const average = scored.length ? scored.reduce((sum, score) => sum + score, 0) / scored.length : undefined;
-  if (!rows.length) return null;
+  if (!rows.length && !official && !emptyMessage) return null;
   return <section className="mb-3.5 min-w-0 overflow-hidden" style={card}>
     <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-4 py-[11px]">
       <h2 className="text-[12.5px] font-semibold">{title}</h2>
-      {diagnosis && <span className="hidden text-[10.5px] text-foreground-muted sm:inline">{t('evaluation.experimentCaseDiagnosis.selectAbove')}</span>}
-      <span className="flex-1" />
-      <strong className="text-[17px] text-primary">{average?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</strong>
-      <span className="text-[10.5px] text-foreground-muted">
-        {t('evaluation.caseStyle.categoryAverage', { scored: scored.length, total: rows.length })}
-        {adjusted > 0 && ` · ${t('evaluation.caseStyle.adjustedCount', { count: adjusted })}`}
-      </span>
+      {!!rows.length && <>
+        {diagnosis && <span className="hidden text-[10.5px] text-foreground-muted sm:inline">{t('evaluation.experimentCaseDiagnosis.selectAbove')}</span>}
+        <span className="flex-1" />
+        <strong className="text-[17px] text-primary">{average?.toLocaleString(localeTag, { maximumFractionDigits: 1 }) ?? '—'}</strong>
+        <span className="text-[10.5px] text-foreground-muted">
+          {t('evaluation.caseStyle.categoryAverage', { scored: scored.length, total: rows.length + (official ? 1 : 0) })}
+          {adjusted > 0 && ` · ${t('evaluation.caseStyle.adjustedCount', { count: adjusted })}`}
+        </span>
+      </>}
     </div>
-    <ul className="grid gap-2.5 p-3">
+    {rows.length || official ? <ul className="grid gap-2.5 p-3">
+      {official && <li>{official.card}</li>}
       {rows.map(result => {
         const selection = diagnosis && isDiagnosableCaseScore(result) ? {
           checked: diagnosis.ids.includes(result.id),
@@ -178,7 +184,7 @@ export function ScoreGroup({ projectId, id, title, rows, descriptors, trajectory
           descriptor={descriptors.find(item => item.key === result.evaluator.key && item.version === result.evaluator.version)}
           onChanged={onChanged} diagnosis={selection} allowRetry={allowRetry} />;
       })}
-    </ul>
+    </ul> : <p className="px-4 py-5 text-center text-xs text-foreground-muted">{emptyMessage}</p>}
   </section>;
 }
 
@@ -280,7 +286,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           {title.length > 60 ? title.slice(0, 60) + '…' : title}
         </span>}
         <span className="flex-1" />
-        {detail && <>
+        {detail && onBack && <>
           {(!nativeWorkbench || detail.row?.comparisonSide) && <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
             onClick={() => {
               setNotice('');
@@ -313,7 +319,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
             {t('evaluation.experimentWorkspace.viewTrace')} →
           </Link>;
         })}
-        <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>
+        {(onBack || error !== undefined) && <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>}
       </div>
       {notice && <p role="status" className="mb-3 text-xs text-foreground-muted">{notice}</p>}
       {operation.error && <p role="alert" className="mb-3 break-words text-xs text-error">{operation.error}</p>}
@@ -328,12 +334,12 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
       )}
       {!detail && error === undefined && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.experimentCaseDetail.loadingCase')}</p>}
       {detail && <>
-        <div className="mb-3 flex flex-wrap gap-4 break-words text-xs text-foreground-muted">
+        {onBack && <div className="mb-3 flex flex-wrap gap-4 break-words text-xs text-foreground-muted">
           <span>{t('evaluation.experimentCaseDetail.caseId')} <span className="font-mono">{caseId}</span></span>
           {detail.experiment.plan.dataset && <span>{t('evaluation.experimentCaseDetail.datasetVersion')} · {detail.experiment.plan.dataset.revision}</span>}
           {detail.row && <span>{t('evaluation.experimentManagement.runStatus')} · {t('evaluation.experimentWorkspace.' +
             (detail.row.state === 'cancelled' ? 'canceled' : detail.row.state))}</span>}
-        </div>
+        </div>}
         {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure} />}
         {referenceDataset && override && <ExperimentReferenceOverride dataset={referenceDataset} original={override}
           catalogSource={selectedTrace?.contextSource} />}

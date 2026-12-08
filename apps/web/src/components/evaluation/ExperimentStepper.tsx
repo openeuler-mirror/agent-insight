@@ -27,11 +27,12 @@ export function CheckMark({ size = 10 }: { size?: number }) {
   );
 }
 
-export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, summaries, disabled, onNavigate: onJump }: {
+export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, summaries, disabled, configureAnswer, onNavigate: onJump }: {
   currentStep: number;
   availableThrough: number;
   summaries: readonly string[];
   disabled?: boolean;
+  configureAnswer?: boolean;
   onNavigate: (s: number) => void;
 }) {
   const { t } = useI18n();
@@ -74,14 +75,14 @@ export function ExperimentStepper({ currentStep: step, availableThrough: maxVisi
                   fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
                   color: active ? 'var(--primary)' : reachable ? 'var(--foreground)' : 'var(--foreground-muted)',
                 }}>
-                  {t('evaluation.experimentWizard.' + key)}
+                  {t('evaluation.experimentWizard.' + (configureAnswer && idx === 2 ? 'configureAnswer' : key))}
                   {idx === 3 && (
                     <span style={{
                       fontSize: 8.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4,
                       background: 'var(--background-secondary)', color: 'var(--foreground-muted)',
                       marginLeft: 4, verticalAlign: 1,
                     }}>
-                      {t('evaluation.evaluationConfigWorkspace.optional')}
+                      {t('evaluation.experimentWizard.optional')}
                     </span>
                   )}
                 </span>

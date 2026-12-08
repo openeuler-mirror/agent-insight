@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentResult } from '@/lib/api/evaluation';
+import { createEvaluationClient, type EvaluatorDescriptor, type EvaluatorRef, type ExperimentResult } from '@/lib/api/evaluation';
 import { createExperimentManagementApi } from '@/lib/api/experiment-management';
 import type { BenchmarkCaseResult } from '@/lib/api/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -10,7 +10,7 @@ import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-p
 import { harborCaseCanRerun, harborCaseFailed, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
-import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentCaseAction, experimentCaseCard, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
+import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentCaseAction, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
 import type { DiagnosableCaseScore } from './ExperimentCaseScoreCard';
 import { useHarborReport } from './HarborExperimentReport';
@@ -21,10 +21,10 @@ import { ExperimentComments } from './ExperimentManagement';
 const evaluation = createEvaluationClient();
 const management = createExperimentManagementApi();
 
-function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, busy, onDiagnosis, onRetry, canRetry }: {
+function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagnosis }: {
   projectId: string; item: BenchmarkCaseResult; name: string; diagnosis?: { checked: boolean; disabled: boolean };
   adjustment?: ExperimentResult;
-  busy: boolean; onDiagnosis: (checked: boolean) => void; onRetry: () => void; canRetry: boolean;
+  onDiagnosis: (checked: boolean) => void;
 }) {
   const { t, localeTag } = useI18n();
   const verdicts = verdictNames(t);
@@ -38,10 +38,7 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, busy, o
   const score = formatScore(adjustment?.humanScore ?? item.score);
   const archive = harborVerifierArchive(item);
 
-  return <section className="mb-3.5 overflow-hidden" style={experimentCaseCard}>
-    <h2 className="border-b border-border px-4 py-[11px] text-[12.5px] font-semibold">{t('evaluation.customEvaluatorWorkspace.resultEvaluation')}</h2>
-    <div className="p-3">
-      <div className="overflow-hidden rounded-[9px] border border-border">
+  return <div className="overflow-hidden rounded-[9px] border border-border">
         <div className="flex flex-wrap items-center gap-[7px] border-b border-border px-[13px] py-[11px]">
           {diagnosis && <input type="checkbox"
             aria-label={t('evaluation.experimentCaseDiagnosis.includeEvaluator', { name })}
@@ -67,12 +64,8 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, busy, o
           </p>}
           {archive && <ul><BenchmarkArtifactItem projectId={projectId} artifact={archive}
             evaluationId={item.evaluation?.evaluationId} downloadOnly={t('evaluation.harborReport.downloadEvidence')} /></ul>}
-          {canRetry && <div><button type="button" style={experimentCaseAction} className="disabled:opacity-50"
-            disabled={busy} onClick={onRetry}>{t('evaluation.harborReport.retryEvaluation')}</button></div>}
         </div>
-      </div>
-    </div>
-  </section>;
+  </div>;
 }
 
 export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }: {
@@ -81,9 +74,9 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState('');
-  const [results, setResults] = useState<ExperimentResult[]>([]);
+  const [scoring, setScoring] = useState<{ results: ExperimentResult[]; evaluators: EvaluatorRef[] }>();
   const [additionalError, setAdditionalError] = useState<unknown>();
-  const [descriptors, setDescriptors] = useState<readonly EvaluatorDescriptor[]>([]);
+  const [descriptors, setDescriptors] = useState<readonly EvaluatorDescriptor[]>();
   const [diagnosisBusy, setDiagnosisBusy] = useState(false);
   const operation = useEvaluationMutation();
   const { report, error } = useHarborReport(projectId, id, 1, 1, revision, caseId);
@@ -106,8 +99,9 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
     if (!evaluatorKey || !runId) return;
     const request = new AbortController();
     setAdditionalError(undefined);
-    void evaluation.getExperimentReport(projectId, id, request.signal).then(({ results }) => {
-      if (!request.signal.aborted) setResults(results.filter(result => result.caseId === caseId));
+    void evaluation.getExperimentReport(projectId, id, request.signal).then(({ experiment, results }) => {
+      if (!request.signal.aborted) setScoring({ results: results.filter(result => result.caseId === caseId),
+        evaluators: experiment.plan.mode === 'benchmark' ? experiment.plan.additionalEvaluators ?? [] : [] });
     }, failure => {
       if (!request.signal.aborted) setAdditionalError(failure);
     });
@@ -119,9 +113,8 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
   const backPath = reportPath + '?' + casePageParams({ ...returnPage, focus: caseId });
   const title = item?.instruction ? truncate(item.instruction, 60) : item?.externalCaseId;
   const canRerun = Boolean(item && status && harborCaseCanRerun(item, status));
-  const canRetryEvaluation = item?.canRetryEvaluation ?? Boolean(status === 'completed' && runStatus === 'evaluation_failed' && evaluationId &&
-    item?.execution.submissionSource !== 'imported' && item?.submissions.some(artifact => artifact.name === 'harbor-trial.json'));
   const historical = item?.execution.submissionSource === 'legacy';
+  const results = scoring?.results ?? [];
   const officialHistory = historical && evaluationId ? results.find(result => result.evaluator.key === evaluatorKey) : undefined;
   const additional = results.filter(result => result.evaluator.key !== evaluatorKey);
   const official: DiagnosableCaseScore | undefined = evaluationId && evaluatorKey && item?.runStatus === 'evaluated' && item.score !== null
@@ -129,21 +122,24 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
       score: item.score, minimum: 0, maximum: 100, traceId: traceId ?? undefined } : undefined;
   const diagnosis = useCaseDiagnosisSelection(official ? [official, ...additional] : additional, diagnosisBusy);
   const officialChecked = official ? diagnosis.selection.ids.includes(official.id) : false;
-  const refresh = () => { setResults([]); setRevision(value => value + 1); };
+  const refresh = () => { setScoring(undefined); setRevision(value => value + 1); };
 
-  function retry(scoring: boolean) {
-    if (scoring ? !canRetryEvaluation : !canRerun) return;
+  function rerun() {
+    if (!canRerun) return;
     setNotice('');
-    void operation.run(scoring ? 'retry-score' : 'retry-case', async (signal, key) => {
-      if (scoring && evaluationId) await management.retryResult(projectId, id, evaluationId, key, signal);
-      else await management.retryCase(projectId, id, caseId, key, signal);
+    void operation.run('retry-case', async (signal, key) => {
+      await management.retryCase(projectId, id, caseId, key, signal);
       if (signal.aborted) return;
       setNotice(t('evaluation.experimentManagement.rerunSubmitted'));
       refresh();
     });
   }
 
-  const trajectory = (result: ExperimentResult) => isHarborTrajectoryScore(result, descriptors);
+  const trajectory = (result: ExperimentResult) => isHarborTrajectoryScore(result, descriptors ?? []);
+  const expectsTrajectory = scoring?.evaluators.some(ref => descriptors?.some(descriptor =>
+    descriptor.key === ref.key && descriptor.version === ref.version && descriptor.required.includes('trajectory')));
+  const trajectoryPlaceholder = scoring && (descriptors || !scoring.evaluators.length)
+    ? t(expectsTrajectory ? 'evaluation.harborReport.waitingForTrajectoryScores' : 'evaluation.harborReport.noTrajectoryEvaluator') : undefined;
   if (report && report.benchmark.key !== 'harbor') {
     return <ExperimentCaseDetail projectId={projectId} id={id} caseId={caseId} returnPage={returnPage} />;
   }
@@ -154,7 +150,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
       <span className="flex-1" />
       {item && item.execution.submissionSource !== 'imported' && <button type="button" style={experimentCaseAction}
         className="disabled:opacity-50" disabled={!canRerun || operation.busy}
-        onClick={() => retry(false)}>↻ {t('evaluation.harborReport.rerunCase')}</button>}
+        onClick={rerun}>↻ {t('evaluation.harborReport.rerunCase')}</button>}
       {traceId ? <Link href={'/trace/' + encodeURIComponent(traceId)} className="text-xs text-primary hover:underline">
         {t('evaluation.harborReport.viewExecutionTrace')} →
       </Link> : item?.traceStatus && <span className="text-xs text-foreground-muted">{t('evaluation.harborReport.traceStatus.' + item.traceStatus)}</span>}
@@ -174,22 +170,22 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
         label={stateNames(t)[item.runStatus]} />}
       <CaseEvidence input={item.instruction ?? ''} referenceContract={{ title: t('evaluation.harborReport.referenceContract'),
         value: t('evaluation.harborReport.referenceDescription') }} />
-      <HarborScoreCard key={item.execution.runId} projectId={projectId} item={item}
-        name={t('evaluation.experimentDataset.evaluatorName', { name: report.benchmark.displayName })}
-        adjustment={officialHistory}
-        busy={operation.busy || diagnosisBusy} diagnosis={official && { checked: officialChecked, disabled: diagnosisBusy || diagnosis.full && !officialChecked }}
-        canRetry={canRetryEvaluation} onRetry={() => retry(true)}
-        onDiagnosis={checked => { if (official) diagnosis.selection.update(official.id, checked); }} />
+      <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
+        rows={additional.filter(result => !trajectory(result))} descriptors={descriptors ?? []} trajectory={false}
+        traceId={traceId ?? undefined} onChanged={refresh} diagnosis={diagnosis.selection} allowRetry={!historical}
+        official={{ result: official ?? results.find(result => result.evaluator.key === evaluatorKey),
+          card: <HarborScoreCard key={item.execution.runId} projectId={projectId} item={item}
+            name={t('evaluation.experimentDataset.evaluatorName', { name: report.benchmark.displayName })}
+            adjustment={officialHistory}
+            diagnosis={official && { checked: officialChecked, disabled: diagnosisBusy || diagnosis.full && !officialChecked }}
+            onDiagnosis={checked => { if (official) diagnosis.selection.update(official.id, checked); }} /> }} />
       {historical && evaluationId && <div className="mb-3.5 rounded-[10px] border border-border bg-card px-4 py-3.5">
         <ExperimentComments projectId={projectId} id={id} scope={{ resultId: evaluationId }} inline title={t('evaluation.experimentManagement.resultComments')} />
       </div>}
       {additionalError !== undefined && <p role="alert" className="mb-3 break-words text-xs text-error">{errorMessage(additionalError)}</p>}
-      <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
-        rows={additional.filter(result => !trajectory(result))} descriptors={descriptors} trajectory={false}
-        traceId={traceId ?? undefined} onChanged={refresh} diagnosis={diagnosis.selection} allowRetry={!historical} />
       <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation')}
-        rows={additional.filter(trajectory)} descriptors={descriptors} trajectory traceId={traceId ?? undefined} onChanged={refresh}
-        diagnosis={diagnosis.selection} allowRetry={!historical} />
+        rows={additional.filter(trajectory)} descriptors={descriptors ?? []} trajectory traceId={traceId ?? undefined} onChanged={refresh}
+        diagnosis={diagnosis.selection} allowRetry={!historical} emptyMessage={trajectoryPlaceholder} />
       <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId} selected={diagnosis.selectedScores}
         completedCount={diagnosis.scores.length} evidenceAvailable={Boolean(traceId || item.submissions.length || item.evidenceArtifacts.length)}
         evidenceKey={JSON.stringify([item.execution.runId, evaluationId, traceId])} onBusyChange={setDiagnosisBusy} />

@@ -30,7 +30,7 @@ import { evaluatorLabels } from './EvaluatorCatalog';
 import { CheckMark } from './ExperimentStepper';
 import { presetMetadata } from './PresetEvaluatorPresentation';
 
-const sources = ['all', 'preset', 'custom'] as const;
+const sources = ['all', 'preset', 'custom', 'benchmark'] as const;
 type Source = typeof sources[number];
 const pageSize = 12;
 
@@ -42,11 +42,13 @@ function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
   return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
 }
 
-export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, onChange }: {
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, onChange }: {
   evaluators: readonly EvaluatorDescriptor[];
   selected: readonly EvaluatorRef[];
   summary: readonly [string, string][];
-  context: ExperimentEvaluatorContext;
+  context?: ExperimentEvaluatorContext;
+  official?: EvaluatorDescriptor & { name: string; description?: string };
+  names?: ReadonlyMap<string, string>;
   onChange: (refs: EvaluatorRef[]) => void;
 }) {
   const { t } = useI18n();
@@ -54,22 +56,27 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const [source, setSource] = useState<Source>('all');
   const [page, setPage] = useState(1);
   const labels = evaluatorLabels(t);
+  const isOfficial = (reference: EvaluatorRef) => Boolean(official && sameEvaluator(reference, official));
+  const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark' : names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key);
+  const nameOf = (reference: EvaluatorRef) => official && isOfficial(reference)
+    ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key;
   const search = query.trim().toLocaleLowerCase();
   const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
   const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [
-    ...evaluators.map(card => ({ card, issue: evaluatorSelectionIssue(card, context) })),
+    ...(official ? [{ card: official }] : []),
+    ...evaluators.map(card => ({ card, issue: context && evaluatorSelectionIssue(card, context) })),
     ...unavailable.map(reference => ({ card: { ...reference, required: [] }, issue: { code: 'versionUnavailable' as const } })),
   ];
   const filtered = cards.filter(({ card }) => {
     const copy = labels[card.key];
-    return (source === 'all' || source === evaluatorSource(card.key)) &&
-      [card.key, copy?.name, copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
+    return (source === 'all' || source === sourceOf(card)) &&
+      [card.key, nameOf(card), isOfficial(card) ? official?.description : copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
   });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const selectedCount = t('evaluation.experimentParity.selectedEvaluators', { count: selected.length });
-  const selectionIssue = selectedEvaluatorIssue(evaluators, selected, context);
+  const selectedCount = t('evaluation.experimentParity.selectedEvaluators', { count: selected.length + (official ? 1 : 0) });
+  const selectionIssue = context && selectedEvaluatorIssue(evaluators, selected, context);
 
   function remove(reference: EvaluatorRef) {
     onChange(selected.filter(item => !sameEvaluator(item, reference)));
@@ -94,14 +101,15 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
         {t('evaluation.experimentParity.evaluatorSource')}
         <select value={source} className="h-[34px] rounded-lg border border-input-border bg-background px-2.5 text-sm"
           onChange={event => { setSource(event.target.value as Source); setPage(1); }}>
-          {sources.map(value => <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
+          {sources.filter(value => value !== 'benchmark' || official).map(value =>
+            <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
         </select>
       </label>
       <span aria-live="polite" className="ml-auto text-xs text-foreground-muted">{selectedCount}</span>
     </div>
     {selected.length > 0 && <ul aria-label={selectedCount} className="mb-3 flex flex-wrap gap-1.5">
       {selected.map(item => {
-        const name = labels[item.key]?.name ?? item.key;
+        const name = nameOf(item);
         const unregistered = unavailable.some(reference => sameEvaluator(item, reference));
         const title = unregistered ? name + ' · v' + item.version : name;
         return <li key={item.key + '@' + item.version}>
@@ -116,18 +124,20 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     {!filtered.length && <p className="py-4 text-sm text-foreground-muted">{t('evaluation.evaluatorLibrary.noMatches')}</p>}
     <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }}>
       {visible.map(({ card, issue }) => {
-        const checked = selected.some(ref => sameEvaluator(ref, card));
-        const name = labels[card.key]?.name ?? card.key;
+        const fixed = isOfficial(card);
+        const checked = fixed || selected.some(ref => sameEvaluator(ref, card));
+        const name = nameOf(card);
         const metadata = card.version === '1.0.0' ? presetMetadata(card.key) : undefined;
         const trajectory = metadata ? metadata.target === 'trajectory' : card.required.includes('trajectory');
-        const incompatible = conflictsWithSelectedCompletion(card.key, selected);
-        const reason = issue ? issueText(t, issue)
+        const incompatible = context && conflictsWithSelectedCompletion(card.key, selected);
+        const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed') : issue ? issueText(t, issue)
           : incompatible ? issueText(t, { code: 'conflictingCompletion' })
-          : !checked && selected.length >= maximumExperimentEvaluators ? issueText(t, { code: 'selectionLimit', total: maximumExperimentEvaluators })
+          : !checked && selected.length >= (context ? maximumExperimentEvaluators : 100)
+            ? issueText(t, { code: 'selectionLimit', total: context ? maximumExperimentEvaluators : 100 })
           : undefined;
-        const disabled = !checked && Boolean(reason);
+        const disabled = fixed || !checked && Boolean(reason);
         const tags = [
-          t('evaluation.experimentParity.source.' + evaluatorSource(card.key)),
+          t('evaluation.experimentParity.source.' + sourceOf(card)),
           ...(metadata ? [t(metadata.type === 'llm' ? 'evaluation.evaluatorLibrary.judge' : 'evaluation.presetParity.code')] : []),
           t('evaluation.evaluatorLibrary.' + (trajectory ? 'trajectory' : 'result')),
           ...(card.required.includes('reference') ? [t('evaluation.evaluatorLibrary.reference')] : []),
@@ -136,11 +146,12 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
         return <button type="button" key={card.key + '@' + card.version} aria-pressed={checked}
           title={reason} disabled={disabled}
           onClick={() => checked ? remove(card) : onChange([...selected, { key: card.key, version: card.version }])}
-          className="rounded-[11px] border px-[15px] py-[13px] text-left transition-colors focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-55"
+          className={'rounded-[11px] border px-[15px] py-[13px] text-left transition-colors focus-visible:ring-2 focus-visible:ring-primary' +
+            (fixed ? '' : ' disabled:cursor-not-allowed disabled:opacity-55')}
           style={{ background: checked ? 'var(--primary-subtle)' : 'var(--card-bg)',
             borderColor: checked ? 'var(--primary)' : 'var(--border)',
             boxShadow: checked ? '0 8px 24px var(--shadow-primary)' : 'none' }}>
-          {reason && context.mode === 'comparison' && <span className="mb-2 block rounded-md border border-warning bg-warning-subtle px-2.5 py-1.5 text-[11px] text-warning">
+          {reason && context?.mode === 'comparison' && <span className="mb-2 block rounded-md border border-warning bg-warning-subtle px-2.5 py-1.5 text-[11px] text-warning">
             {reason}
           </span>}
           <span className="flex items-center gap-2">
@@ -151,12 +162,13 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
             </span>
           </span>
           <span className="mt-[5px] line-clamp-2 min-h-[33px] text-[11px] leading-normal text-foreground-muted">
-            {labels[card.key]?.description ?? card.key}
+            {fixed ? official?.description ?? reason : labels[card.key]?.description ?? name}
           </span>
           <span className="mt-2 flex flex-wrap gap-[5px]">
             {tags.map(tag => <span key={tag} className="rounded-md bg-background-secondary px-2 py-0.5 text-[10.5px] font-semibold text-foreground-secondary">{tag}</span>)}
           </span>
-          {reason && context.mode !== 'comparison' && <span className="mt-2 block text-[11px] text-foreground-secondary">{reason}</span>}
+          {reason && (!fixed || official?.description) && context?.mode !== 'comparison' &&
+            <span className="mt-2 block text-[11px] text-foreground-secondary">{reason}</span>}
         </button>;
       })}
     </div>

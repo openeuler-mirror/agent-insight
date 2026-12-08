@@ -5,8 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { EmptyState } from '@/components/feedback/EmptyState';
-import { TraceListPagination } from '@/components/observation/TraceListPagination';
-import { PageContainer, PageContent, PageFooter } from '@/components/shell/PageContainer';
+import { PageContainer } from '@/components/shell/PageContainer';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
@@ -191,22 +190,22 @@ export function ExperimentList({ projectId }: { projectId: string }) {
 
   function refresh() { setRevision(value => value + 1); }
   function showPage(next: number) { if (page !== next) { setItems(undefined); setPage(next); } }
-  const create = <Button asChild size="sm"><Link href="/experiments/new"><Plus className="size-3.5" />{t('evaluation.experimentWorkspace.createExperiment')}</Link></Button>;
+  const create = <Button asChild size="sm"><Link href="/experiments/new"><Plus className="size-3.5" />{t('evaluation.experimentList.new')}</Link></Button>;
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
 
   return <>
     <WorkspaceTopBar title={t('nav.experiments')} actions={create} />
-    <PageContainer className="overflow-hidden pb-0">
-      <PageContent className="flex min-w-0 flex-col overflow-auto">
+    <PageContainer>
         <PendingExperimentCancellations projectId={projectId} revision={revision} />
         {error && <p role="alert" className="mb-3 flex shrink-0 items-center gap-2 break-words text-sm text-error">{error}
           <Button variant="outline" size="sm" onClick={refresh}>{t('evaluation.experimentWorkspace.refresh')}</Button>
         </p>}
-        <div className="flex-1 rounded-md border border-card-border bg-card">
+        <div className="min-w-0 shrink-0 overflow-x-auto rounded-[10px] border border-card-border bg-card">
           {!items && !error && <p role="status" className="p-8 text-center text-xs text-foreground-muted">{t('evaluation.experimentWorkspace.loadingExperiments')}</p>}
           {items && !total && <EmptyState icon={FlaskConical} title={t('evaluation.experimentWorkspace.noExperimentsYet')}
             description={t('evaluation.experimentList.emptyDescription')} action={create} />}
           {items && total > 0 && <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead className="sticky top-0 z-10 bg-background-secondary"><tr>
+            <thead><tr>
               <th scope="col" style={heading}>{t('nav.experiments')}</th>
               <th scope="col" style={heading}>{t('evaluation.experimentList.agent')}</th>
               <th scope="col" style={heading}>{t('evaluation.experimentList.type')}</th>
@@ -221,11 +220,22 @@ export function ExperimentList({ projectId }: { projectId: string }) {
               key={item.id} item={item} projectId={projectId} onChanged={refresh} />)}</tbody>
           </table>}
         </div>
-      </PageContent>
-      {total > 0 && <PageFooter className="mt-0 shrink-0 border-0 py-3">
-        <TraceListPagination page={page} size={pageSize} total={total} itemCount={items?.length ?? 0} hasMore={page * pageSize < total}
-          onPage={showPage} onSize={size => { setItems(undefined); setPageSize(size); setPage(1); }} />
-      </PageFooter>}
+      {total > 0 && <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3 text-xs text-foreground-muted">
+        <span>{t('evaluation.experimentList.total', { total })}</span>
+        <label className="inline-flex items-center gap-1.5">{t('evaluation.experimentList.pageSize')}
+          <select className="rounded-md border border-border bg-card px-1.5 py-0.5 text-foreground" value={pageSize}
+            onChange={event => { setItems(undefined); setPageSize(Number(event.target.value)); setPage(1); }}>
+            {[20, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
+        <Button type="button" size="sm" variant="outline" className="border-border" disabled={page <= 1} onClick={() => showPage(page - 1)}>
+          {t('evaluation.benchmarkResultView.previousPage')}
+        </Button>
+        <span>{page} / {lastPage}</span>
+        <Button type="button" size="sm" variant="outline" className="border-border" disabled={page >= lastPage} onClick={() => showPage(page + 1)}>
+          {t('evaluation.benchmarkResultView.nextPage')}
+        </Button>
+      </div>}
     </PageContainer>
   </>;
 }

@@ -1,5 +1,5 @@
 import type { ExperimentComparisonPair, ExperimentResult } from './api/evaluation';
-import { effectiveExperimentScore } from './experiment-score';
+import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
 
 export type AutomaticExperimentMode = 'watch' | 'comparison';
 
@@ -33,15 +33,19 @@ export function comparisonScores(pairs: readonly ExperimentComparisonPair[], res
   const byCase = new Map([...totals].map(([id, score]) => [id, score.sum / score.count]));
   const comparable = pairs.filter(pair => pair.status === 'paired');
   const mean = (side: 'caseA' | 'caseB') => {
-    const values = comparable.flatMap(pair => {
-      const score = pair[side] && byCase.get(pair[side]);
-      return typeof score === 'number' ? [score] : [];
-    });
-    return values.length ? values.reduce((sum, score) => sum + score, 0) / values.length : undefined;
+    const ids = new Set(comparable.map(pair => pair[side]));
+    return averageExperimentScore(results.filter(row => ids.has(row.caseId)));
   };
   return {
     paired: comparable.length, unpaired: pairs.filter(pair => pair.status === 'unpaired').length,
     incomparable: pairs.filter(pair => pair.status === 'incomparable').length,
     scores: { a: mean('caseA'), b: mean('caseB') }, byCase,
   };
+}
+
+export function comparisonPairVerdict(a: number | undefined, b: number | undefined) {
+  if (a === undefined && b === undefined) return 'pending';
+  if (b === undefined || (a !== undefined && a > b)) return 'a';
+  if (a === undefined || b > a) return 'b';
+  return 'tie';
 }

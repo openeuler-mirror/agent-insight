@@ -2,23 +2,36 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { benchmarkColumnText, benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient } from '@/lib/api/benchmark';
-import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
+import type { BenchmarkAgentOptions, BenchmarkColumn, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
 import { createEvaluationClient } from '@/lib/api/evaluation';
 import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
+import { ExperimentEvaluatorPicker } from './ExperimentEvaluatorPicker';
 
 const benchmarkApi = createBenchmarkClient();
 const experiments = createEvaluationClient();
 const customEvaluatorApi = createCustomEvaluatorApi();
 const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
+type DatasetCase = DatasetVersion['cases'][number];
+
+function caseTaskLabel(item: DatasetCase) {
+  return item.externalCaseId || benchmarkColumnText(item, 'values.externalCaseId') || item.id;
+}
+
+function caseText(item: DatasetCase, path: string) {
+  if (path === 'externalCaseId') return caseTaskLabel(item);
+  const value = benchmarkColumnText(item, path);
+  return path === 'input' ? value.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/\s+/g, ' ').trim() : value;
+}
 
 function RuntimeParameter({ definition, value, onChange }: {
   definition: BenchmarkRuntimeParameter;
@@ -46,23 +59,25 @@ function RuntimeParameter({ definition, value, onChange }: {
   </label>;
 }
 
-export function BenchmarkExperimentForm({ projectId, dataset, evaluators, children, initialPlan, initialName }: {
+export function BenchmarkExperimentForm({ projectId, dataset, evaluators, children, initialPlan, name, onNameChange, agent, onAgentChange }: {
   projectId: string;
   dataset: DatasetVersion;
   evaluators: EvaluatorDescriptor[];
   children: ReactNode;
   initialPlan?: BenchmarkPlan;
-  initialName?: string;
+  name: string;
+  onNameChange: (name: string) => void;
+  agent: string;
+  onAgentChange: (name: string) => void;
 }) {
   const { t } = useI18n();
   const router = useRouter();
   const [step, setStep] = useState(1);
-  const [name, setName] = useState(initialName ?? '');
   const advanceOnReady = useRef(false);
   const [targets, setTargets] = useState<BenchmarkTarget[]>();
   const [targetIndex, setTargetIndex] = useState(-1);
   const refreshSelection = useRef<BenchmarkTarget>(undefined);
-  const [agent, setAgent] = useState('');
+  const initialAgent = useRef(agent);
   const [model, setModel] = useState('');
   const [runtimeKey, setRuntimeKey] = useState('');
   const [values, setValues] = useState<BenchmarkAgentOptions['values']>({});
@@ -108,7 +123,6 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           item.agents.includes(initialPlan.agent));
         if (index < 0) return;
         setTargetIndex(index);
-        setAgent(initialPlan.agent);
         setModel(initialPlan.model);
         const options = initialPlan.agentOptions;
         if (options) {
@@ -116,6 +130,16 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           setValues(options.values);
           setRuntimeJson(JSON.stringify(options.values, null, 2));
         }
+      } else if (!restoredTarget.current && initialAgent.current) {
+        restoredTarget.current = true;
+        const index = value.items.findIndex(item => item.agents.includes(initialAgent.current) && (item.ready || item.canPrepare));
+        if (index < 0) return;
+        const next = value.items[index];
+        const models = next.agentModels?.[initialAgent.current] ?? next.models;
+        setTargetIndex(index);
+        if (dataset.benchmark?.adapterKey === 'harbor' && models.length === 1) setModel(models[0]);
+        configure(next.parameterDefinitions.find(definition =>
+          definition.targets.some(entry => entry.platform === next.platform && entry.agent === initialAgent.current)));
       }
     }).catch(failure => { if (!active.signal.aborted) setTargetError(errorMessage(failure)); });
     return () => active.abort();
@@ -159,6 +183,8 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     : [];
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset.benchmark;
+  const isHarbor = benchmark?.adapterKey === 'harbor';
+  const availableAgents = [...new Set(targets?.filter(item => item.ready || item.canPrepare).flatMap(item => item.agents))].sort();
   const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
   useEffect(() => {
     if (step !== 4 || !supportsAdditional) return;
@@ -195,13 +221,36 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     return () => active.abort();
   }, [initialPlan, projectId, step, supportsAdditional, t]);
   const builtinOptions = evaluators.filter(item => !item.key.startsWith('benchmark:') && item.key !== benchmark?.evaluatorKey &&
-    !item.required.includes('reference')).map(item => ({ key: item.key, version: item.version, name: item.key }));
+    !item.required.includes('reference'));
   const evaluatorOptions = [...builtinOptions, ...(customOptions ?? []).filter(item =>
-    !builtinOptions.some(ref => ref.key === item.key && ref.version === item.version))];
-  const searchPaths = benchmark?.presentation?.caseTable.searchPaths.length
-    ? benchmark.presentation.caseTable.searchPaths : ['externalCaseId', 'input'];
-  const matched = dataset.cases.filter(item => !query.trim() ||
-    searchPaths.some(path => benchmarkColumnText(item, path).toLowerCase().includes(query.trim().toLowerCase())));
+    !builtinOptions.some(ref => ref.key === item.key && ref.version === item.version)).map(item => ({ ...item, required: [] }))];
+  const caseTable = benchmark?.presentation?.caseTable;
+  const searchPaths = caseTable?.searchPaths.length ? caseTable.searchPaths : ['externalCaseId', 'input'];
+  const fallbackColumns: BenchmarkColumn[] = [
+    { path: 'externalCaseId', label: t('evaluation.datasetParity.harborTaskIdentifier'), type: 'code' },
+    { path: 'input', label: t('evaluation.datasetParity.harborTaskInstruction'), type: 'text' },
+  ];
+  const columns = caseTable?.columns.length ? caseTable.columns : fallbackColumns;
+  const needle = query.trim().toLowerCase();
+  const compact = /^[\da-z\s._:/-]+$/.test(needle) ? needle.replace(/[^\da-z]/g, '') : '';
+  const matched = dataset.cases.filter(item => !needle ||
+    searchPaths.some(path => {
+      const value = caseText(item, path).toLowerCase();
+      return value.includes(needle) || (compact && value.replace(/[^\da-z]/g, '').includes(compact));
+    }));
+  const selectedIds = new Set(caseIds);
+  const validExecution = Boolean(target && (target.ready || target.canPrepare) && target.agents.includes(agent) &&
+    (!isHarbor || selectedModels.includes(model)) && selectedIds.size > 0);
+
+  function caseCells(item: DatasetCase) {
+    return columns.map(column => {
+      const value = caseText(item, column.path);
+      return <td key={column.path} title={value} className={'truncate px-3 py-2' +
+        (column.type === 'code' ? ' font-mono' : column.type === 'number' ? ' text-right tabular-nums' : '')}>
+        {(column.truncate && value.length > column.truncate ? value.slice(0, column.truncate) + '…' : value) || '—'}
+      </td>;
+    });
+  }
 
   function resetPreparation() {
     advanceOnReady.current = false;
@@ -216,19 +265,32 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     resetPreparation();
   }
 
-  function selectTarget(index: number, chosenAgent?: string) {
+  function selectTarget(index: number, chosenAgent = agent) {
     const next = targets?.[index];
-    const nextAgent = chosenAgent ?? next?.agents[0] ?? '';
     setTargetIndex(index);
-    setAgent(nextAgent);
-    const models = next?.agentModels?.[nextAgent] ?? next?.models ?? [];
-    setModel(dataset.benchmark?.adapterKey === 'harbor' && models.length === 1 ? models[0] : '');
+    if (chosenAgent !== agent) onAgentChange(chosenAgent);
+    const models = next?.agentModels?.[chosenAgent] ?? next?.models ?? [];
+    setModel(isHarbor && models.length === 1 ? models[0] : '');
     configure(next?.parameterDefinitions.find(item =>
-      item.targets.some(value => value.platform === next.platform && value.agent === nextAgent)));
+      item.targets.some(value => value.platform === next.platform && value.agent === chosenAgent)));
+  }
+
+  function setCaseSelected(id: string, checked: boolean) {
+    setCaseIds(previous => checked ? [...new Set([...previous, id])] : previous.filter(value => value !== id));
+    resetPreparation();
+  }
+
+  function refreshExecutionTargets() {
+    if (target) refreshSelection.current = target;
+    setTargets(undefined);
+    setTargetError('');
+    refreshTargets(value => value + 1);
   }
 
   function selection(): BenchmarkSelection {
-    if (!target || !benchmark) throw new Error(t('evaluation.benchmarkExperimentForm.noExecutionTargetsAreAvailableFor') + ' · WEB_BENCHMARK_TARGET');
+    if (!target || !benchmark || !target.agents.includes(agent) || (!target.ready && !target.canPrepare)) {
+      throw new Error(t('evaluation.benchmarkExperimentForm.noExecutionTargetsAreAvailableFor') + ' · WEB_BENCHMARK_TARGET');
+    }
     if (benchmark.adapterKey === 'harbor' && !selectedModels.includes(model)) {
       throw new Error(t('evaluation.benchmarkExperimentForm.selectHarborModel'));
     }
@@ -253,7 +315,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       };
     }
     return {
-      caseIds: dataset.cases.filter(item => caseIds.includes(item.id)).map(item => item.id),
+      caseIds: dataset.cases.filter(item => selectedIds.has(item.id)).map(item => item.id),
       clientId: target.clientId, platform: target.platform, agent, model, timeoutSeconds, concurrency, agentOptions,
       executionProfileDigest: target.executionProfile?.definitionDigest,
     };
@@ -302,6 +364,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       setError(t('evaluation.benchmarkExperimentForm.enterAnExperimentName') + ' · WEB_BENCHMARK_NAME');
       return;
     }
+    if (step === 1 && !availableAgents.includes(agent)) return;
     if (step === 2) {
       try {
         const selected = selection();
@@ -358,56 +421,103 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     }
   }
 
+  const officialName = benchmark?.presentation?.evaluator?.displayName ?? (isHarbor
+    ? t('evaluation.experimentDataset.evaluatorName', { name: benchmark.displayName }) : benchmark?.evaluatorKey);
   const summaries = [
-    dataset.name,
-    target ? target.name + ' · ' + agent : t('evaluation.experimentForm.runAndScore'),
+    [name, dataset.name].filter(Boolean).join(' · '),
+    t('evaluation.benchmarkExperimentForm.answerCaseCount', { count: caseIds.length }),
     t('evaluation.benchmarkExperimentForm.hiddenReference'),
-    benchmark?.presentation?.evaluator?.displayName ?? benchmark?.evaluatorKey ?? '—',
+    t('evaluation.experimentParity.selectedEvaluators', { count: additionalEvaluators.length + 1 }),
   ];
+  const stepLabel = (index: number) => t('evaluation.experimentWizard.' + (index === 1 ? 'configureAnswer' : experimentSteps[index]));
+  const refreshTargetsButton = <Button type="button" size="sm" variant="outline" className="border-border" onClick={refreshExecutionTargets}>
+    {t('evaluation.benchmarkExperimentForm.refreshExecutionTargets')}
+  </Button>;
+  const clientField = <label className="block space-y-1 text-sm">
+    {t('evaluation.benchmarkExperimentForm.executionClient')}
+    <select className={field} value={targetIndex} onChange={event => selectTarget(Number(event.target.value))} required>
+      <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
+      {targets?.map((item, index) => (item.agents.includes(agent) || index === targetIndex) &&
+        <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
+          {item.name} · {item.platform}{item.hostname ? ' · ' + item.hostname : ''} · {t(item.ready
+            ? 'evaluation.benchmarkExperimentForm.ready' : item.canPrepare ? 'evaluation.benchmarkExperimentForm.setupRequired' : 'evaluation.benchmarkExperimentForm.unavailable')}
+        </option>)}
+    </select>
+  </label>;
+  const modelField = <label className="block space-y-1 text-sm">{t(isHarbor ? 'evaluation.benchmarkExperimentForm.executionModel' : 'evaluation.benchmarkExperimentForm.model')}
+    <select className={field} disabled={!target} value={model} onChange={event => {
+      setModel(event.target.value); resetPreparation();
+    }}>
+      <option value="">{t(isHarbor ? 'evaluation.benchmarkExperimentForm.selectHarborModel' : 'evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
+      {selectedModels.map(value => <option key={value}>{value}</option>)}
+    </select>
+  </label>;
+  const runLimits = <>
+    <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.concurrency')}<Input type="number" min={1} max={1024}
+      required value={concurrency} onChange={event => {
+        setConcurrency(Number(event.target.value)); resetPreparation();
+      }} /></label>
+    <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
+      required value={timeoutSeconds} onChange={event => {
+        setTimeoutSeconds(Number(event.target.value)); resetPreparation();
+      }} /></label>
+  </>;
   return <form noValidate onSubmit={submit}>
     <ExperimentStepper currentStep={step} availableThrough={step} summaries={summaries} disabled={!!busy || !!saved}
-      onNavigate={navigate} />
-    <fieldset className="space-y-4 rounded-xl border border-border bg-card px-4 py-3" disabled={!!busy || !!saved}>
+      configureAnswer onNavigate={navigate} />
+    <fieldset className="min-w-0 space-y-4 rounded-xl border border-border bg-card px-4 py-3" disabled={!!busy || !!saved}>
       {step === 1 && <section className="space-y-4">
-        <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.experimentName')}<Input name="name" required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+        <div className="grid gap-3.5 sm:grid-cols-2">
+          <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.experimentName')}
+            <Input name="name" required maxLength={100} value={name} placeholder={t('evaluation.experimentParity.namePlaceholder')}
+              onChange={event => onNameChange(event.target.value)} />
+          </label>
+          <div>
+            <label className="block space-y-1 text-sm">{t('evaluation.experimentForm.requiredAgent')}
+              <select className={field} value={agent} onChange={event => {
+                const agentName = event.target.value;
+                const firstClient = targets?.findIndex(item => item.agents.includes(agentName) && (item.ready || item.canPrepare)) ?? -1;
+                selectTarget(firstClient, agentName);
+              }} required>
+                <option value="">{t('evaluation.experimentForm.chooseAgent')}</option>
+                {agent && !availableAgents.includes(agent) && <option value={agent}>{agent}</option>}
+                {availableAgents.map(value => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+            <p className="mt-1 text-[10px] text-foreground-muted">{t('evaluation.benchmarkExperimentForm.harborAgentHelp')}</p>
+            {!targets && !targetError && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
+            {targetError && <p role="alert" className="text-xs text-error">{targetError}</p>}
+            {targets && !availableAgents.length && <p className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noExecutionTargetsAreAvailableFor')}</p>}
+            {(!availableAgents.length || targetError) && refreshTargetsButton}
+          </div>
+        </div>
         {children}
+        {isHarbor && <p className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.harborDatasetHelp')}</p>}
+        <div>
+          <p className="mb-1 text-xs font-medium text-foreground-muted">{t('evaluation.experimentParity.experimentType')}</p>
+          <span className="ai-badge border border-primary-border bg-primary-subtle text-primary">{t('evaluation.experimentParity.singleGroup')}</span>
+        </div>
         {benchmark ? <div className="space-y-1 text-sm">
-          <p className="font-medium">{benchmark.displayName}</p>
-          <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.officialEvaluator', { evaluatorKey: (benchmark.presentation?.evaluator?.displayName ?? benchmark.evaluatorKey) ?? '' })}</p>
           {benchmark.status !== 'ready' && <p role="alert" className="text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsNotReady') + ' · WEB_BENCHMARK_DATASET_UNREADY'}</p>}
           {benchmark.presentation?.execution?.notice && <p>{benchmark.presentation.execution.notice}</p>}
         </div> : <p role="alert" className="text-sm text-error">{t('evaluation.benchmarkExperimentForm.theDatasetIsMissingItsBenchmark') + ' · WEB_BENCHMARK_DATASET'}</p>}
       </section>}
       {step === 2 && <section className="space-y-4">
-        <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.devicesAndPlatforms')}
-          <select className={field} value={targetIndex} onChange={event => selectTarget(Number(event.target.value))} required>
-            <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
-            {targets?.map((item, index) => <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
-              {item.name} · {item.platform}{item.hostname ? ' · ' + item.hostname : ''} · {item.ready ? t('evaluation.benchmarkExperimentForm.ready') : item.canPrepare ? t('evaluation.benchmarkExperimentForm.setupRequired') : t('evaluation.benchmarkExperimentForm.unavailable')}
-            </option>)}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">{t('evaluation.benchmarkExperimentForm.configureBenchmarkAnswer')}</h2>
+            <p className="mt-1 text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.configureBenchmarkAnswerHelp', { agent })}</p>
+          </div>
+          {refreshTargetsButton}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {clientField}{modelField}{runLimits}
+        </div>
         {targetError && <p role="alert" className="text-sm text-error">{targetError}</p>}
         {!targets && !targetError && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingExecutionTargets')}</p>}
-        {targets?.flatMap(item => item.unavailableReasons.map(reason =>
+        {targets?.filter(item => item.agents.includes(agent)).flatMap(item => item.unavailableReasons.map(reason =>
           <p key={item.clientId + ':' + item.platform + ':' + reason} className="text-sm text-foreground-muted">{item.name} · {reason}</p>))}
-        <Button type="button" size="sm" variant="outline" onClick={() => {
-          if (target) refreshSelection.current = target;
-          setTargets(undefined); setTargetError(''); refreshTargets(value => value + 1);
-        }}>{t('evaluation.benchmarkExperimentForm.refreshExecutionTargets')}</Button>
         {target && <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.agentToRun')}<select className={field} required value={agent}
-              onChange={event => selectTarget(targetIndex, event.target.value)}>
-              {target.agents.map(value => <option key={value}>{value}</option>)}
-            </select></label>
-            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.model')}<select className={field} value={model} onChange={event => {
-              setModel(event.target.value); resetPreparation();
-            }}>
-              <option value="">{t(benchmark?.adapterKey === 'harbor' ? 'evaluation.benchmarkExperimentForm.selectHarborModel' : 'evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
-              {selectedModels.map(value => <option key={value}>{value}</option>)}
-            </select></label>
-          </div>
           {target.executionProfile && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.runConfiguration', { key: target.executionProfile.label ?? target.executionProfile.key })}</p>}
           {runtimes.length > 1 && <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.runtimeParameterTemplate')}
             <select className={field} value={runtime?.runtimeKey} onChange={event => configure(runtimes.find(item => item.runtimeKey === event.target.value))}>
@@ -440,49 +550,58 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
                 resetPreparation();
               }} />)}
           </fieldset>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds')}<Input type="number" min={30} max={3600}
-              required value={timeoutSeconds} onChange={event => {
-                setTimeoutSeconds(Number(event.target.value)); resetPreparation();
-              }} /></label>
-            <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.concurrency')}<Input type="number" min={1} max={1024}
-              required value={concurrency} onChange={event => {
-                setConcurrency(Number(event.target.value)); resetPreparation();
-              }} /></label>
-          </div>
         </>}
-        <fieldset className="space-y-2">
+        <fieldset className="min-w-0 space-y-2">
           <legend className="text-sm font-medium">{t('evaluation.benchmarkExperimentForm.casesOfSelected', { length: caseIds.length, caseCount: dataset.caseCount })}</legend>
-          <Input aria-label={t('evaluation.benchmarkExperimentForm.filterCases')} placeholder={benchmark?.presentation?.caseTable.searchPlaceholder ?? t('evaluation.benchmarkExperimentForm.filterCases')} value={query}
-            onChange={event => setQuery(event.target.value)} />
-          <div className="flex gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={!matched.length} onClick={() => {
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" className="border-border" disabled={!matched.length} onClick={() => {
               setCaseIds(previous => [...new Set([...previous, ...matched.map(item => item.id)])]); resetPreparation();
-            }}>{t('evaluation.benchmarkExperimentForm.selectFilteredCases')}</Button>
-            <Button type="button" size="sm" variant="outline" disabled={!caseIds.length} onClick={() => {
+            }}>{t(!needle ? 'evaluation.experimentTraceSource.selectAllCases' : 'evaluation.benchmarkExperimentForm.selectFilteredCases')}</Button>
+            <Button type="button" size="sm" variant="outline" className="border-border" disabled={!caseIds.length} onClick={() => {
               setCaseIds([]); resetPreparation();
             }}>{t('evaluation.benchmarkExperimentForm.clearSelection')}</Button>
           </div>
-          <ul className="max-h-64 overflow-auto divide-y divide-border rounded-md border border-border">
-            {matched.map(item => <li key={item.id}><label className="flex gap-2 p-2 text-sm">
-              <input type="checkbox" checked={caseIds.includes(item.id)} onChange={event => {
-                const checked = event.target.checked;
-                setCaseIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
-                resetPreparation();
-              }} />
-              <span className="min-w-0 break-words">{item.externalCaseId ?? item.id} · {item.input.slice(0, 180)}</span>
-            </label></li>)}
-          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full max-w-[420px]">
+              <Search aria-hidden className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-foreground-muted" />
+              <Input className="h-8 pl-8 pr-8" value={query} onChange={event => setQuery(event.target.value)}
+                aria-label={t('evaluation.benchmarkExperimentForm.searchBenchmarkCases')}
+                placeholder={benchmark?.presentation?.caseTable.searchPlaceholder ?? t('evaluation.benchmarkExperimentForm.searchBenchmarkCases')} />
+              {query && <button type="button" className="absolute right-2 top-2 text-foreground-muted"
+                aria-label={t('evaluation.benchmarkExperimentForm.clearCaseSearch')} onClick={() => setQuery('')}><X aria-hidden className="size-4" /></button>}
+            </div>
+            {needle && <span className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.matchCount', { count: matched.length })}</span>}
+          </div>
+          <div className="max-h-[360px] overflow-auto rounded-[10px] border border-border">
+            <table className="w-full min-w-[550px] table-fixed text-left text-xs">
+              <thead className="sticky top-0 z-10 bg-background-secondary text-foreground-muted"><tr>
+                <th scope="col" className="w-11" aria-label={t('evaluation.experimentTraceSource.selectAllCases')} />
+                {columns.map(column => <th scope="col" key={column.path}
+                  className={'px-3 py-2' + (column.path === 'externalCaseId' ? ' w-[32%]' : column.type === 'number' ? ' text-right' : '')}>
+                  {column.label}
+                </th>)}
+              </tr></thead>
+              <tbody className="divide-y divide-border">{matched.map(item => {
+                const checked = selectedIds.has(item.id);
+                return <tr key={item.id} className={'cursor-pointer hover:bg-background-secondary' + (checked ? ' bg-primary-subtle' : '')}
+                  onClick={() => setCaseSelected(item.id, !checked)}>
+                  <td className="px-3 py-2"><input type="checkbox" checked={checked} aria-label={caseTaskLabel(item)}
+                    onClick={event => event.stopPropagation()} onChange={event => setCaseSelected(item.id, event.target.checked)} /></td>
+                  {caseCells(item)}
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
           {!matched.length && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noMatchingCases')}</p>}
         </fieldset>
         {target?.canPrepare && <Button type="button" variant="outline" onClick={() => void prepare()}
-          disabled={benchmark?.status !== 'ready' || !caseIds.length || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
+          disabled={benchmark?.status !== 'ready' || !validExecution || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
         {preparation && <div aria-live="polite" className="space-y-1 text-sm">
           <p role={preparation.task.state === 'failed' || preparation.task.state === 'needs_action' ? 'alert' : 'status'}>
             {preparation.task.state === 'checking' ? t('evaluation.benchmarkExperimentForm.preparationChecking')
               : preparation.task.state === 'ready' ? t('evaluation.benchmarkExperimentForm.preparationReady')
                 : preparation.task.issues.length ? t('evaluation.benchmarkExperimentForm.preparationNeedsAction')
-                  : preparation.task.message} · {preparation.task.taskId}
+                  : preparation.task.message}{!isHarbor && ` · ${preparation.task.taskId}`}
             {(preparation.task.state === 'failed' || preparation.task.state === 'needs_action') && !preparation.task.issues.length && ' · WEB_BENCHMARK_ENVIRONMENT'}
           </p>
           {preparation.task.issues.map(issue => {
@@ -495,55 +614,48 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           onClick={() => { setError(''); refreshPreparation(value => value + 1); }}>{t('evaluation.benchmarkExperimentForm.refreshSetupProgress')}</Button>}
       </section>}
       {step === 3 && <section className="space-y-4">
-        <h2 className="text-sm font-semibold">{benchmark?.presentation?.referencePanel?.title || t('evaluation.benchmarkExperimentForm.confirmContract')}</h2>
+        <h2 className="text-sm font-extrabold">{t('evaluation.benchmarkExperimentForm.confirmContract')}</h2>
         {benchmark?.presentation?.referencePanel?.description && <p className="text-sm text-foreground-muted">{benchmark.presentation.referencePanel.description}</p>}
-        <div className="rounded-md border border-border bg-background-secondary px-3 py-2 text-sm text-foreground-muted">
-          {t('evaluation.benchmarkExperimentForm.hiddenReferenceDescription')}
+        <div className="rounded-[10px] border border-primary-border bg-primary-subtle px-3.5 py-3 text-xs text-foreground-secondary">
+          <h3 className="mb-1 font-semibold text-primary">{benchmark?.presentation?.referencePanel?.title ?? t('evaluation.benchmarkExperimentForm.referenceContract')}</h3>
+          <p>{t('evaluation.benchmarkExperimentForm.hiddenReferenceDescription')}</p>
         </div>
         <div className="max-h-96 overflow-auto rounded-md border border-border">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[550px] table-fixed text-left text-xs">
             <thead className="sticky top-0 bg-background-secondary text-foreground-muted"><tr>
-              <th scope="col" className="px-3 py-2">Case</th>
-              <th scope="col" className="px-3 py-2">{t('evaluation.experimentCaseDetail.input')}</th>
-              <th scope="col" className="px-3 py-2">{t('evaluation.benchmarkExperimentForm.referenceContract')}</th>
+              {columns.map(column => <th scope="col" key={column.path} className={'px-3 py-2' + (column.type === 'number' ? ' text-right' : '')}>{column.label}</th>)}
+              <th scope="col" className="w-36 px-3 py-2">{t('evaluation.benchmarkExperimentForm.referenceContract')}</th>
             </tr></thead>
             <tbody className="divide-y divide-border">
-              {dataset.cases.filter(item => caseIds.includes(item.id)).map(item => <tr key={item.id}>
-                <td className="px-3 py-2">{item.externalCaseId ?? item.id}</td>
-                <td className="max-w-xl break-words px-3 py-2">{item.input}</td>
+              {dataset.cases.filter(item => selectedIds.has(item.id)).map(item => <tr key={item.id}>
+                {caseCells(item)}
                 <td className="min-w-36 px-3 py-2"><span className="rounded bg-success-subtle px-2 py-1 text-xs text-success">{t('evaluation.benchmarkExperimentForm.hiddenReference')}</span></td>
               </tr>)}
             </tbody>
           </table>
         </div>
       </section>}
-      {step === 4 && <section className="space-y-4">
-        <div className="grid gap-3 rounded-md border border-border bg-background-secondary p-3 text-sm md:grid-cols-2">
-          <p className="break-words font-semibold">{name}</p>
-          <p>{dataset.name} · v{dataset.revision}</p>
-          <p>{target?.name} · {agent}{model && ' · ' + model}</p>
-          <p>{t('evaluation.benchmarkExperimentForm.casesOfSelected', { length: caseIds.length, caseCount: dataset.caseCount })}</p>
-        </div>
-        {benchmark && <div className="space-y-1 rounded-md border border-border p-3 text-sm">
-          <p className="font-semibold">{t('evaluation.benchmarkExperimentForm.officialEvaluator', { evaluatorKey: benchmark.presentation?.evaluator?.displayName ?? benchmark.evaluatorKey })}</p>
-          {benchmark.presentation?.evaluator?.description && <p className="text-foreground-muted">{benchmark.presentation.evaluator.description}</p>}
-        </div>}
-        {benchmark?.supportsAdditionalEvaluators && <details className="space-y-2 rounded-md border border-border p-3 text-sm">
-          <summary className="cursor-pointer font-medium">{t('evaluation.benchmarkExperimentForm.additionalEvaluators')}</summary>
-          {evaluatorOptions.map(item => <label key={item.key + '@' + item.version} className="flex items-center gap-2">
-            <input type="checkbox" checked={additionalEvaluators.some(ref => ref.key === item.key && ref.version === item.version)}
-              onChange={event => {
-                const checked = event.target.checked;
-                setAdditionalEvaluators(previous => checked ? [...previous, { key: item.key, version: item.version }]
-                  : previous.filter(ref => ref.key !== item.key || ref.version !== item.version));
-              }} />
-            {item.name} · {item.version}
-          </label>)}
+      {step === 4 && benchmark && <section className="space-y-3">
+        <ExperimentEvaluatorPicker evaluators={benchmark.supportsAdditionalEvaluators ? evaluatorOptions : []}
+          selected={additionalEvaluators} onChange={setAdditionalEvaluators}
+          official={{ key: benchmark.evaluatorKey, version: '1', required: [], name: officialName ?? benchmark.evaluatorKey,
+            description: benchmark.presentation?.evaluator?.description }}
+          names={new Map(customOptions?.map(item => [item.key, item.name]))} summary={[
+            [t('evaluation.experimentForm.experimentName'), name],
+            [t('evaluation.experimentList.agent'), agent],
+            [t('evaluation.experimentForm.datasetVersion'), dataset.name + ' · v' + dataset.revision],
+            [t('evaluation.benchmarkExperimentForm.answerScope'), t('evaluation.experimentParity.caseCount', { count: caseIds.length })],
+            [t('evaluation.experimentWizard.expectedAnswers'), t('evaluation.benchmarkExperimentForm.hiddenReference')],
+            [t('evaluation.experimentParity.hostAndModel'), [target?.hostname || target?.name, model].filter(Boolean).join(' / ') || '—'],
+            [t('evaluation.benchmarkExperimentForm.concurrency'), String(concurrency)],
+            [t('evaluation.benchmarkExperimentForm.timeoutPerCaseSeconds'), String(timeoutSeconds)],
+          ]} />
+        {benchmark.supportsAdditionalEvaluators && <>
           {customOptions === undefined && <p role="status" className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingCustomEvaluators')}</p>}
           {customError && <p role="alert" className="text-error">{customError}</p>}
           {customOptions && !evaluatorOptions.length && !customError &&
             <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noAdditionalEvaluatorsAreAvailable')}</p>}
-        </details>}
+        </>}
       </section>}
       {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}
       {draftId && error && <Link className="text-sm text-primary hover:underline" href={`/experiments/${encodeURIComponent(draftId)}`}>{t('evaluation.experimentList.openDraft')}</Link>}
@@ -551,12 +663,13 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
         {step > 1 && <Button type="button" size="sm" variant="outline" onClick={() => navigate(step - 1)}>
           ← {t('evaluation.experimentWizard.previous')}
         </Button>}
-        {step < 4 ? <Button type="button" size="sm" onClick={nextStep} disabled={benchmark?.status !== 'ready' || (step === 2 && checking)}>
+        {step < 4 ? <Button key="advance" type="button" size="sm" onClick={event => { event.preventDefault(); nextStep(); }} disabled={benchmark?.status !== 'ready' || (step === 2 && (checking || !validExecution)) ||
+          (step === 1 && (!name.trim() || !availableAgents.includes(agent)))}>
           {step === 2 && (checking || busy === 'preparing')
             ? t('evaluation.benchmarkExperimentForm.checkingEnvironment')
-            : t('evaluation.experimentWizard.advance', { step: t('evaluation.experimentWizard.' + experimentSteps[step]) }) + ' →'}
-        </Button> : <Button type="submit" size="sm" disabled={benchmark?.status !== 'ready' || !target || !!saved}>
-          {busy === 'creating' ? t('evaluation.benchmarkExperimentForm.creating') : t('evaluation.experimentWorkspace.startExperiment')}
+            : t('evaluation.experimentWizard.advance', { step: stepLabel(step) }) + ' →'}
+        </Button> : <Button key="submit" type="submit" size="sm" disabled={benchmark?.status !== 'ready' || !target || !!saved}>
+          {busy === 'creating' ? t('evaluation.benchmarkExperimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}
         </Button>}
       </div>
     </fieldset>
