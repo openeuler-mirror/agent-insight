@@ -78,6 +78,11 @@ CORE_E2E_CASES=all node --test test/ST/core-e2e.test.mjs
 
 将 `all` 改为逗号分隔的场景编号可单独复验。可通过 `CORE_E2E_CHROME_PATH` 和 `CORE_E2E_OPENCODE_BINARY` 指定工具路径，通过 `CORE_E2E_ARTIFACTS` 指定证据目录。执行时生产编译 Web，逐例启动独立 SQLite、ClickHouse 和 API。模型 HTTP 响应来自本地协议夹具，浏览器、OpenCode 工具和 Trace 上报实际执行。报告记录源码提交、工作区状态和各阶段结果。缺少产品能力或部署依赖的用例记录为 `BLOCKED`，整轮以非零状态退出。
 
+
+AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
+
+流水线使用固定摘要的 CI 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。依赖按仓库锁文件安装。CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
+
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 
 在仓库根目录使用 TypeScript 5.9.3 检查全部 core 接口、SDK 声明和契约调用示例：

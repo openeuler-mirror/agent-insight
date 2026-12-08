@@ -258,11 +258,13 @@ export async function scenario005(ctx) {
       assert.ok(marker?.nativeEventId, 'Missing actual successful OpenCode terminal event');
       assert.equal(marker.sessionId, report.taskId);
       assert.equal(marker.clientId, interrupted.clientId);
-      assert.ok(report.interactions.some(row => row.role === 'assistant' && row.content.includes(answer)));
-      assert.deepEqual(report.rasMarkers, []);
       const trace = await observedTrace(recoveryPrompt, report.taskId, 'success');
       assert.notEqual(trace.id, interrupted.traceId);
       assert.ok(JSON.stringify(trace.detail).includes(answer), 'Indexed recovery Trace lacks the actual model output');
+      const completedReport = await poll(() => request(faults + '/runs/' + report.runId + '/trace'),
+        value => value.interactions.some(row => row.role === 'assistant' && row.content.includes(answer)));
+      await ctx.evidence('recovery-report', completedReport);
+      assert.deepEqual(completedReport.rasMarkers, []);
       assert.equal(promptRequests.recovery, 1);
       assert.equal(worker.exitCode, null, workerLog);
       return { runId: report.runId, sessionId: report.taskId, traceId: trace.id, clientId: marker.clientId, workerPid: worker.pid };
