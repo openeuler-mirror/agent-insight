@@ -1,5 +1,5 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
-import { allowsHttpLoopbackAccount, readLoginMode } from './account-transport';
+import { readLoginMode } from './account-transport';
 import { requestResponse } from './json-request';
 import type { Translate } from '../../i18n/messages';
 import { ApiRequestError, errorMessage } from '../errors/api-request';
@@ -85,11 +85,10 @@ function unreadable() {
 }
 
 export function createLoginClient(
-  transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname,
+  transport: typeof fetch = fetch, protocol = globalThis.location?.protocol,
 ) {
   async function login(path: string, signal?: AbortSignal, init?: RequestInit): Promise<LoginState> {
-    if (protocol !== 'https:' &&
-        (path !== passwordLoginPath || !await allowsHttpLoopbackAccount(transport, protocol, hostname, signal))) {
+    if (path !== passwordLoginPath && protocol !== 'https:') {
       throw createUiError("web.errors.login.httpsRequired", "WEB_HTTPS_REQUIRED");
     }
     try {

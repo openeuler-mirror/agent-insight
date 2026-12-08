@@ -1,5 +1,4 @@
 import { clientMessage, createUiError } from '../../i18n/client-message';
-import { allowsHttpLoopbackAccount } from './account-transport';
 import { ApiRequestError, type ApiError } from '../errors/api-request';
 import { requestJson } from './json-request';
 
@@ -45,15 +44,8 @@ function isAccountSummary(value: Partial<AccountSummary> | null): value is Accou
     (value.passwordUpdatedAt === null || typeof value.passwordUpdatedAt === 'string');
 }
 
-export function createAccountSettingsClient(
-  transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname,
-) {
+export function createAccountSettingsClient(transport: typeof fetch = fetch) {
   async function write(path: string, method: 'POST' | 'DELETE', payload: object | undefined, signal?: AbortSignal) {
-    if (protocol !== 'https:' &&
-        (path !== passwordPath || !await allowsHttpLoopbackAccount(transport, protocol, hostname, signal))) {
-      throw createUiError("web.errors.accountSettings.httpsRequired", "WEB_HTTPS_REQUIRED");
-    }
-
     let response: Response;
     try {
       response = await transport(path, {

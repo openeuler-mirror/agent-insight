@@ -33,7 +33,9 @@ bash scripts/start-source.sh
 
 脚本首次运行会生成 `.env`。需要提前配置外置库时，可先运行 `bash scripts/prepare-deployment-env.sh .env source` 生成含初始密码和 `OBS_TOKEN` 的配置，填写连接参数后再启动。默认账号名是 `admin`，初始密码见 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。如果本机已经有 ClickHouse，默认来源是 `http://127.0.0.1:8123`，其他地址填入 `CLICKHOUSE_URL`。自行部署时，按官方指南安装 ClickHouse 并配置认证。[ClickHouse 官方部署指南](https://clickhouse.com/docs/install)
 
-脚本分别安装平台和 Web 的 npm 依赖，生成客户端安装产物并构建 Web，然后执行数据库迁移。API 的 `/ready` 通过后启动 Web。默认入口是 `http://127.0.0.1:4311`。文件产物放在 `data/artifacts/`，日志从 `logs/` 查看。可以通过 `PLATFORM_DATA_DIRECTORY`、`PLATFORM_LOG_DIRECTORY` 指定路径。远程访问时配置 HTTPS 入口，并把 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的源。
+脚本分别安装平台和 Web 的 npm 依赖，生成客户端安装产物并构建 Web，然后执行数据库迁移。API 的 `/ready` 通过后启动 Web。默认入口是 `http://127.0.0.1:4311`。文件产物放在 `data/artifacts/`，日志从 `logs/` 查看。可以通过 `PLATFORM_DATA_DIRECTORY`、`PLATFORM_LOG_DIRECTORY` 指定路径。
+
+通过服务器 IP 访问时，在 `.env` 中把 `WEB_BIND_HOST` 设为服务器的监听 IP，把 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为浏览器访问的地址，例如 `http://192.0.2.40:4311`。登录时使用配置中的协议、主机和端口。也可以用反向代理提供 HTTPS，把该变量改为代理公开的 HTTPS 地址。
 
 ## 镜像安装
 
@@ -57,7 +59,7 @@ bash scripts/start-image.sh
 AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --env-file .env -f deploy/compose/platform.yaml logs api web
 ```
 
-默认发布口仅绑定宿主机的回环地址。远程访问时配置 HTTPS 入口，将 `PLATFORM_LOCAL_ACCOUNT_ORIGIN` 设为实际公开地址，并让入口代理转发 HTTP 和设备 WebSocket。客户端从公开的平台地址生成安装命令。
+默认发布口仅绑定宿主机的回环地址。通过服务器 IP 访问时，在 Compose 使用的 `.env` 中设置 `WEB_BIND_HOST` 和 `PLATFORM_LOCAL_ACCOUNT_ORIGIN`。独立账号登录支持 HTTP 和 HTTPS。使用入口代理时，同时转发 HTTP 和设备 WebSocket。客户端从浏览器访问的平台地址生成安装命令。
 
 源码启动直接加载 `extensions/<模块>/skills/` 的内置 Skill，API 镜像已包含同样的目录和资源。诊断、Skill 测试集生成、Skill 生成和优化沿用各自的模型配置。
 
@@ -67,7 +69,7 @@ AGENT_INSIGHT_ENV_FILE="$PWD/.env" docker compose --project-directory "$PWD" --e
 
 需要接受实验任务时勾选「同时安装常驻客户端」，生成一次性安装令牌并执行同一条命令。常驻客户端用已有的 OpenCode 可执行文件及用户配置运行任务。Linux 需要可用的 systemd 用户会话，macOS 使用 LaunchAgent。安装程序将设备身份保存在 Agent Insight 客户端目录，使用经平台确认的 WebSocket 启动回执判断设备是否上线。重装时复用同一账号的设备身份。独立部署、DNS 或代理配置发生变化时，请确认脚本发布地址与控制台的公开地址一致。
 
-源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。客户端主机需要 Node.js 20.3 或以上版本，本机 HTTP 可用于本地部署，跨主机部署使用 HTTPS 和 WebSocket 转发。
+源码和镜像都提供 `/install` 及同一套客户端产物。自定义 `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` 的部署需要发布包含常驻客户端的安装产物目录。常驻客户端主机需要 Node.js 20.3 或以上版本。跨主机注册常驻客户端时使用 HTTPS，并转发设备 WebSocket。
 
 ## 数据库依赖怎么交付
 

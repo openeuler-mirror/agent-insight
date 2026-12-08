@@ -1,7 +1,6 @@
 import { createTranslator, LOCALE_PREFERENCE, parseLocale } from '../../i18n/messages';
 import type { Logger } from '../../../../../packages/core/foundation/common/logging/logger';
 import { randomUUID } from 'node:crypto';
-import { isHttpLoopback } from './account-transport';
 
 interface SessionOptions { apiUrl: string; projectId: string; transport?: typeof fetch; logger?: Logger }
 
@@ -52,11 +51,10 @@ export function clearSession(request: Request, logger?: Logger): Response {
   const origin = sameOrigin(request);
   if (!origin) return failure('FORBIDDEN', requestTranslation(request)('web.errors.session.message'), 403, logger);
   const secure = origin.protocol === 'https:' ? '; Secure' : '';
-  const secureAccount = isHttpLoopback(origin.protocol, origin.hostname) ? '' : '; Secure';
   const headers = new Headers({ 'cache-control': 'no-store' });
   headers.append('set-cookie', `obs_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
-  headers.append('set-cookie', `ai_account_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secureAccount}`);
-  headers.append('set-cookie', `ai_password_setup=; Path=/v1/auth/password; Max-Age=0; HttpOnly; SameSite=Strict${secureAccount}`);
+  headers.append('set-cookie', `ai_account_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
+  headers.append('set-cookie', `ai_password_setup=; Path=/v1/auth/password; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
   return new Response(null, { status: 204, headers });
 }
 

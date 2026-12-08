@@ -1261,7 +1261,6 @@
   "web.pages.backToTraces": "Back to Traces",
   "web.errors.accountSettings.invalidAccount": "The account name is invalid.",
   "web.errors.accountSettings.apiResponseError": "Could not read account data.",
-  "web.errors.accountSettings.httpsRequired": "Use HTTPS to manage accounts.",
   "web.errors.accountSettings.networkUnavailable": "Could not reach the service. Check your connection and try again.",
   "web.errors.accountSettings.apiResponseError.5": "The account operation failed (HTTP {{status}}).",
   "web.errors.agentDebug.apiResponseError": "Could not read the Agent debugging task.",

@@ -1261,7 +1261,6 @@
   "web.pages.backToTraces": "返回 Trace",
   "web.errors.accountSettings.invalidAccount": "账号名无效。",
   "web.errors.accountSettings.apiResponseError": "无法读取账号数据。",
-  "web.errors.accountSettings.httpsRequired": "请使用 HTTPS 执行账号操作。",
   "web.errors.accountSettings.networkUnavailable": "连接服务失败，请检查网络后重试。",
   "web.errors.accountSettings.apiResponseError.5": "账号操作返回异常（HTTP {{status}}）。",
   "web.errors.agentDebug.apiResponseError": "无法读取 Agent 调试任务。",

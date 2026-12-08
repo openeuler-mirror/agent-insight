@@ -225,9 +225,9 @@ function nativeExternalRoutes(service: NativeExternalIdentityService, reporter: 
 
 export function createAccountsController(
   accounts: AccountSessionService | undefined, maxBytes: number, origin?: string, external?: AccountsExternalFixture,
-  native?: { service: NativeExternalIdentityService; reporter: ErrorReporter }, allowHttpLoopback = false,
+  native?: { service: NativeExternalIdentityService; reporter: ErrorReporter },
 ) {
-  const localSessionOptions = { secure: !allowHttpLoopback };
+  const localSessionOptions = { secure: !origin?.startsWith('http://') };
   const fixture = accounts && origin && external ? createExternalController(external, origin, maxBytes) : undefined;
   const nativeRoutes = native && nativeExternalRoutes(native.service, native.reporter);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId = '') => {
@@ -235,7 +235,7 @@ export function createAccountsController(
     const path = url.pathname;
     if (method === 'GET' && path === '/v1/auth/login-mode') {
       const mode = native?.service.mode ?? (fixture && external ? external.mode : accounts ? 'standalone' : 'project');
-      json(res, 200, allowHttpLoopback ? { mode, allowHttpLoopback: true } : { mode });
+      json(res, 200, { mode });
       return true;
     }
     if (nativeRoutes && await nativeRoutes(req, res, url, requestId)) return true;

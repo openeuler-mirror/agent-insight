@@ -13,32 +13,27 @@ test('changes a password through the HTTPS session without a user or token in th
     assert.equal(new Headers(init?.headers).has('authorization'), false);
     assert.deepEqual(JSON.parse(String(init?.body)), { newPassword: 'example-password' });
     return new Response(null, { status: 204 });
-  }, 'https:');
+  });
   assert.equal(await client.changePassword('example-password'), undefined);
 });
 
-test('rejects cleartext submission before the credential leaves the browser', async () => {
-  const client = createAccountSettingsClient(async () => {
-    assert.fail('unexpected cleartext request');
-  }, 'http:');
-  await assert.rejects(client.changePassword('example-password'), /WEB_HTTPS_REQUIRED/);
-});
-
-test('sets and changes the signed-in password on approved HTTP loopback', async () => {
+test('sets, changes and provisions accounts on the same-origin server IP', async () => {
+  const server = 'http://192.0.2.40:4311';
   const passwords: unknown[] = [];
   const client = createAccountSettingsClient(async (path, init) => {
-    if (path === '/v1/auth/login-mode') {
-      assert.equal(init?.body, undefined);
-      return Response.json({ mode: 'standalone', allowHttpLoopback: true });
+    assert.equal(new URL(String(path), server).origin, server);
+    assert.equal(init?.credentials, 'same-origin');
+    if (path === '/v1/access/admin/accounts') {
+      return Response.json({ username: 'user', initialPassword: 'temporary-password', adminGranted: false }, { status: 201 });
     }
     assert.equal(path, '/v1/auth/password');
-    assert.equal(init?.credentials, 'same-origin');
     passwords.push(JSON.parse(String(init?.body)));
     return new Response(null, { status: 204 });
-  }, 'http:', '127.0.0.1');
+  });
   await client.changePassword('example-password');
   await client.changePassword('updated-password', 'example-password');
-  await assert.rejects(client.createAccount('user', false), /WEB_HTTPS_REQUIRED/);
+  assert.deepEqual(await client.createAccount('user', false),
+    { username: 'user', initialPassword: 'temporary-password', adminGranted: false });
   assert.deepEqual(passwords, [
     { newPassword: 'example-password' },
     { newPassword: 'updated-password', currentPassword: 'example-password' },
@@ -49,7 +44,7 @@ test('preserves diagnostic identifiers and discards a password endpoint’s mess
   const client = createAccountSettingsClient(async () => Response.json({
     code: 'CURRENT_PASSWORD_INVALID', message: 'echo-example',
     request_id: 'request-1', error_id: 'error-1', retryable: false,
-  }, { status: 400 }), 'https:');
+  }, { status: 400 }));
   await assert.rejects(client.changePassword('example-password', 'old-example-password'), (error: unknown) => {
     assert.ok(error instanceof ApiRequestError);
     assert.equal(error.details.code, 'CURRENT_PASSWORD_INVALID');
@@ -73,7 +68,7 @@ test('submits account activation and batch creation under the HTTPS administrato
     assert.equal(path, '/v1/access/admin/accounts');
     assert.deepEqual(input, { username: 'alice@example.test', acknowledgeAdmin: true });
     return Response.json({ ...credential, adminGranted: true, apiKey: 'not-a-response-field' }, { status: 201 });
-  }, 'https:');
+  });
   assert.deepEqual(await client.createAccount('alice@example.test', true), { ...credential, adminGranted: true });
   assert.deepEqual(await client.importAccounts(['alice@example.test', 'bob@example.test']), {
     created: [credential], skipped: [{ username: 'bob@example.test', reason: 'exists' }],
