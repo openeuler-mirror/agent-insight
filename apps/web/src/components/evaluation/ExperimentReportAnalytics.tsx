@@ -23,7 +23,6 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { WorkbenchExperimentProgress } from '@/components/skill-workbench/WorkbenchExperimentProgress';
 import { useI18n } from '@/i18n/provider';
-import { ExperimentBaselineTrend } from './ExperimentBaselineTrend';
 import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentComparisonPair, type ExperimentReport, type ExperimentResult } from '@/lib/api/evaluation';
 import { createExperimentManagementApi, type ExperimentCaseRow, type ExperimentManagement } from '@/lib/api/experiment-management';
 import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api/workbench-evaluation';
@@ -425,7 +424,6 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   }, [data?.watchMode, job?.state, onChanged]);
 
   if (experiment.plan.mode === 'benchmark') return null;
-  const expected = experiment.plan.evaluators;
   const total = data?.caseTotal ?? job?.totalCases ?? (experiment.plan.mode === 'score_only' ? experiment.plan.evidence.length : undefined);
   const lastPage = total === undefined ? undefined : Math.max(1, Math.ceil(total / limit));
   const hasNextPage = cursor || !data?.casePage ? Boolean(data?.nextCursor) : lastPage !== undefined && currentPage < lastPage;
@@ -445,11 +443,6 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     setCursors(nextCursors);
     if (!embedded) replaceCasePageUrl({ cursors: nextCursors, limit: nextLimit, ...(nextCursors.length ? {} : { page: nextPage }) });
   }
-  const breakdown = expected.map(evaluator => {
-    const rows = results.filter(row => row.evaluator.key === evaluator.key && row.evaluator.version === evaluator.version);
-    return { evaluator, scored: rows.filter(row => row.status === 'scored').length, failed: rows.filter(row => row.status === 'unscored').length,
-      adjusted: rows.filter(row => row.humanScore != null).length, score: !workbench || published ? average(rows) : undefined };
-  });
 
   return <div className="space-y-3.5">
     {workbench && <>
@@ -493,28 +486,6 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
         <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentAnalytics.averageNote')}</span>
       </p>
     </section>}
-    {breakdown.length > 0 && <section className={box}>
-      <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('evaluation.experimentAnalytics.breakdown')}</h2>
-      <div className="space-y-3 px-4 py-3">
-        {breakdown.map(({ evaluator, scored, failed, adjusted, score }) => <div key={evaluator.key + '@' + evaluator.version}
-          className="grid items-center gap-2.5 sm:grid-cols-[minmax(7rem,15rem)_1fr_auto]">
-          <Link className="min-w-0 break-words text-xs font-semibold hover:text-primary" href={'/metrics/evaluators/' +
-            encodeURIComponent(evaluator.key) + '?' + new URLSearchParams({ version: evaluator.version })}>{evaluator.key} · {evaluator.version}</Link>
-          <div className="flex items-center gap-2.5">
-            <div className="h-2 grow overflow-hidden rounded bg-background-secondary" aria-hidden>
-              <div className="h-full rounded bg-primary" style={{ width: `${Math.min(100, Math.max(0, score ?? 0))}%` }} />
-            </div>
-            <span className="min-w-10 text-right text-sm font-bold text-primary">{scoreText(score, localeTag)}</span>
-          </div>
-          <div className="text-right text-[11px] text-foreground-muted">
-            <p>{t('evaluation.experimentAnalytics.scored', { scored, total: total ?? '—' })}</p>
-            {failed > 0 && <p className="text-error">{t('evaluation.experimentAnalytics.failed', { count: failed })}</p>}
-            {adjusted > 0 && <p className="text-warning">{t('evaluation.experimentAnalytics.adjusted', { count: adjusted })}</p>}
-          </div>
-        </div>)}
-      </div>
-    </section>}
-    {!!report.baselineTrend?.length && <ExperimentBaselineTrend key={experiment.id} points={report.baselineTrend} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { datasetError, maxDatasetBytes } from '../../../../packages/core/evaluation/validation/dataset-input';
 import type { DatasetDraft, DatasetDraftService, DatasetService, DatasetVersion } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { BenchmarkDataset, BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import type { HarborImportCatalogue } from '../../../../packages/core/evaluation/interfaces/harbor-import';
 import type { EvaluatorRegistry } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import { json, readJsonPayload, readPayload } from '../http/project-request';
@@ -52,10 +53,22 @@ export function createEvaluationController(service: DatasetService, config: {
   maxBodyBytes: number;
   evaluators: EvaluatorRegistry;
   benchmark?: BenchmarkService;
+  harborCatalog?: HarborImportCatalogue;
   drafts?: DatasetDraftService;
 }) {
   const maxBytes = Math.min(config.maxBodyBytes, maxDatasetBytes);
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
+    const catalog = /^\/v1\/projects\/([A-Za-z0-9_-]+)\/evaluation\/benchmark\/dataset-catalog(?:\/([a-z0-9_-]{1,128})\/import)?$/.exec(url.pathname);
+    if (catalog) {
+      const [, projectId, id] = catalog;
+      const context = await config.authorize(req, projectId, requestId);
+      if (req.method === 'GET' && !id) return json(res, 200, { items: await config.harborCatalog?.catalog(context) ?? [] });
+      if (req.method === 'POST' && id && config.harborCatalog) {
+        await config.harborCatalog.request(context, id);
+        return json(res, 202, { accepted: true });
+      }
+      throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
+    }
     const draftRoute = /^\/v1\/projects\/([a-zA-Z0-9_-]+)\/evaluation\/datasets\/([^/]+)\/draft(?:\/(publish))?$/.exec(url.pathname);
     if (draftRoute && config.drafts) {
       const [, projectId, id, publish] = draftRoute;
@@ -83,7 +96,14 @@ export function createEvaluationController(service: DatasetService, config: {
     const [, projectId, resource, id] = match;
     const context = await config.authorize(req, projectId, requestId);
     if (resource === 'evaluators') {
-      if (req.method === 'GET' && !id) return json(res, 200, { items: config.evaluators.list() });
+      if (req.method === 'GET' && !id) {
+        const builtin = config.evaluators.list();
+        const benchmarks = url.searchParams.get('includeBenchmark') === '1' ? await config.benchmark?.listDatasets?.(context) ?? [] : [];
+        return json(res, 200, { items: [...builtin, ...benchmarks.filter(item => item.benchmark.status === 'ready').map(item => ({
+          key: 'benchmark:' + item.id, version: item.revision, required: [],
+          benchmarkDataset: { id: item.id, name: item.name },
+        }))] });
+      }
       throw datasetError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     }
     if (req.method === 'GET') {

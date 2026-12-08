@@ -56,6 +56,7 @@ export interface EvaluatorDescriptor {
   key: string;
   version: string;
   required: string[];
+  benchmarkDataset?: { id: string; name: string };
 }
 
 export interface EvaluatorRef {
@@ -216,9 +217,9 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
     cancelExperiment(projectId: string, id: string, signal?: AbortSignal) {
       return request<ExperimentReport>(experiment(projectId, id) + '/cancellation', { method: 'PUT', signal });
     },
-    listEvaluators(projectId: string, signal?: AbortSignal) {
+    listEvaluators(projectId: string, signal?: AbortSignal, includeBenchmark = false) {
       return request<{ items: EvaluatorDescriptor[] }>(
-        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators`, { signal },
+        `/v1/projects/${encodeURIComponent(projectId)}/evaluation/evaluators` + (includeBenchmark ? '?includeBenchmark=1' : ''), { signal },
       );
     },
     list(projectId: string, cursor?: string, signal?: AbortSignal) {

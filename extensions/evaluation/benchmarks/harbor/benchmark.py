@@ -1121,6 +1121,17 @@ def stage_dataset_trial(case, trial, ready):
             "agent_info": {key: info.get(key) for key in ("name", "version")},
             "verifier_result": {"rewards": rewards},
         }
+        if case["agent"] == JIUWEN_ENTERPRISE_AGENT:
+            reference_file = trial / "agent" / "enterprise-session.json"
+            if not reference_file.is_symlink() and reference_file.is_file() and reference_file.stat().st_size <= 1024:
+                try:
+                    reference = read_json(reference_file)
+                    if reference.get("trialId") == result["id"] and re.fullmatch(r"web_[A-Za-z0-9_-]{1,124}", reference.get("sessionId", "")) and re.fullmatch(
+                        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", reference.get("requestId", ""),
+                    ):
+                        packet["enterpriseTrace"] = {key: reference[key] for key in ("sessionId", "requestId")}
+                except (ValueError, TypeError, AttributeError, OSError):
+                    pass
         evidence = {}
         used = 0
         for file in sorted((trial / "verifier").glob("*")):
@@ -1196,7 +1207,8 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
     if any(case["agent"] != agent or case["model"] != request["model"] for case in cases):
         raise ValueError("Harbor Job requires the same agent and model across Cases")
     mounted = agent.startswith("opencode-host.")
-    model_env = xiaoo_host_model_env(request["model"], mounted_store=True) if agent == XIAOO_AGENT else None
+    mounted_xiaoo_secrets = bool(plan.get("xiaooConfig")) and xiaoo_config_path().with_name("llm_secrets.json").is_file()
+    model_env = xiaoo_host_model_env(request["model"], mounted_store=mounted_xiaoo_secrets) if agent == XIAOO_AGENT else None
     agent_args, model_env = agent_run_options(
         request, os.environ.get("HARBOR_MODEL_API_KEY_NAME"), os.environ.get("HARBOR_MODEL_BASE_URL"), model_env, mounted,
         agent_config=config["agents"][0] if timeout is not None else None,

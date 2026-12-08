@@ -78,6 +78,7 @@ export function normalizeCollectorOtlpAttributes(name: string, declared: string 
     if (name === 'openclaw.tool.execution') values['gen_ai.operation.name'] ??= 'execute_tool';
   }
   applyAliases(values, collectorAliases);
+  if (framework === 'jiuwen') applyAliases(values, { 'gen_ai.conversation.id': ['agentteam.session.id'] });
   if (framework === 'llamaindex') normalizeLlamaIndexOtlpSpan(name, values, reported['gen_ai.operation.name']);
   const session = values['session.id'] ?? resource['session.id'];
   if (values['gen_ai.conversation.id'] == null && typeof session === 'string') values['gen_ai.conversation.id'] = session;

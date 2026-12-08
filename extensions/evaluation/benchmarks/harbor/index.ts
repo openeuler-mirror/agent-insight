@@ -12,6 +12,17 @@ import { benchmarkError } from '../../../../packages/core/evaluation/validation/
 
 const script = fileURLToPath(new URL('./job.py', import.meta.url));
 
+export async function readLegacyHarborSnapshots(store: string, python: string,
+  cases: readonly { taskId: string; datasetVersion: string }[]): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(python, [script, 'legacy-snapshots', store], { timeout: 300_000, maxBuffer: 2 * 1024 ** 2 }, (error, stdout) => {
+      if (error) return reject(error);
+      try { resolve(JSON.parse(stdout)); } catch (error) { reject(error); }
+    });
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(JSON.stringify(cases));
+  });
+}
 interface HarborBundleResponse {
   timeoutSeconds?: number;
   failure?: { code: string; taskId: string; actual: number; limit: number };

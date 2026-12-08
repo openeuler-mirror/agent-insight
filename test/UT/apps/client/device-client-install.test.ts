@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -227,7 +227,7 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(requests.filter(item => item.url === '/v1/platform/install-assets/device-client').every(item => item.auth === 'Bearer ' + captureKey), true);
 });
 
-test('the standalone worker outside the repository only confirms readiness after its authenticated WebSocket heartbeat', { skip: unsupported }, async t => {
+test('the standalone worker outside the repository detects platforms and Harbor before confirming readiness', { skip: unsupported }, async t => {
   const { root, directory } = await buildInto(t);
   const platform = createServer();
   const sockets = new WebSocketServer({ server: platform });
@@ -243,28 +243,72 @@ test('the standalone worker outside the repository only confirms readiness after
   const settings = join(root, 'service.json');
   const startId = randomUUID();
   const readyFile = join(root, 'ready-' + startId + '.json');
+  const binaries = join(root, 'bin');
+  await mkdir(binaries);
+  const fixture = (code: string) => `#!${process.execPath}\n${code}\n`;
+  await Promise.all([
+    writeFile(join(binaries, 'docker'), fixture("if (process.argv[2] === 'info') console.log('27.5.1');"), { mode: 0o700 }),
+    writeFile(join(binaries, 'uv'), fixture("if (process.argv[2] === '--version') console.log('uv 0.9.0'); else process.exitCode = 1;"), { mode: 0o700 }),
+    writeFile(join(binaries, 'opencode'), fixture(`
+      if (process.argv.slice(2).join(' ') !== '--standalone api model.list') process.exit(1);
+      const provider = '@opencode/ai/providers/local';
+      console.log(JSON.stringify({ data: [
+        { enabled: true, providerID: 'local', id: 'opencode', package: provider },
+        { enabled: false, providerID: 'local', id: 'disabled', package: provider },
+      ] }));
+    `), { mode: 0o700 }),
+    writeFile(join(binaries, 'xiaoo'), fixture("if (process.argv[2] === '--cli') console.log('0.1.0');"), { mode: 0o700 }),
+    writeFile(join(binaries, 'python3.11'), fixture(`
+      if (process.argv[2] === '-I') console.log('1');
+      else if (process.argv[3] === 'xiaoo-model' && require('node:fs').statSync(process.argv[2]).isFile()) console.log('{"model":"local/xiaoo"}');
+      else process.exitCode = 1;
+    `), { mode: 0o700 }),
+  ]);
   await writeFile(settings, JSON.stringify({ version: 1, agentVersion: 'fixture', workingDirectory: root, stateDirectory: root,
-    path: process.env.PATH, startId, readyFile }), { mode: 0o600 });
+    path: binaries, startId, readyFile }), { mode: 0o600 });
   await writeFile(join(root, 'identity.json'), JSON.stringify({ version: 1, origin, clientId: 'device-bundle',
     deviceCredential, captureKey, enrollmentFingerprint: 'a'.repeat(64) }), { mode: 0o600 });
 
+  sockets.on('connection', (socket, request) => {
+    if (request.url !== '/ws') return;
+    socket.once('message', raw => {
+      assert.deepEqual(JSON.parse(raw.toString()), { type: 'req', id: 'catalog', method: 'models.list', params: {} });
+      socket.send(JSON.stringify({ id: 'catalog', ok: true, payload: { models: [{ model_name: 'local-jiuwen' }] } }));
+    });
+  });
   const worker = spawn(process.execPath, [join(directory, 'device-client.cjs'), settings], {
-    cwd: root, env: { HOME: root, PATH: process.env.PATH }, stdio: 'ignore',
+    cwd: root, env: { HOME: root, PATH: process.env.PATH, AGENT_INSIGHT_JIUWEN_WS_URL: origin.replace('http:', 'ws:') + '/ws' }, stdio: 'ignore',
   });
   const finished = once(worker, 'close');
   t.after(async () => { worker.kill('SIGTERM'); await finished; });
   const signal = AbortSignal.timeout(8_000);
+  await once(sockets, 'connection', { signal });
   const [socket, request] = await once(sockets, 'connection', { signal });
   assert.equal(request.url, '/v1/projects/default/clients/device-bundle/commands');
   assert.equal(request.headers.authorization, 'Bearer ' + deviceCredential);
-  const [frame] = await once(socket, 'message', { signal });
-  const heartbeat = JSON.parse(frame.toString());
+  const frames = on(socket, 'message', { signal });
+  const next = async () => JSON.parse((await frames.next()).value![0].toString());
+  assert.deepEqual(await next(), { type: 'READY', capabilities: [
+    { type: 'evaluation.execute', version: '1' },
+    { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
+  ] });
+  const heartbeat = await next();
   assert.equal(heartbeat.type, 'REQUEST');
   assert.equal(heartbeat.operation, 'device.heartbeat');
   await assert.rejects(readFile(readyFile), { code: 'ENOENT' });
   socket.send(JSON.stringify({ type: 'RECEIPT', requestId: heartbeat.requestId,
     data: { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] } }));
+  const inventory = await next();
+  assert.equal(inventory.operation, 'device.capabilities');
+  assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'] },
+    { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'] },
+    { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }] }]);
+  socket.send(JSON.stringify({ type: 'RECEIPT', requestId: inventory.requestId, data: { acceptedRevision: inventory.payload.revision } }));
   while (await stat(readyFile).then(() => false, () => true)) await delay(20, undefined, { signal });
+  await frames.return?.();
+  const [assets] = await readdir(join(root, 'harbor-assets'));
+  assert.equal((await stat(join(root, 'harbor-assets', assets, 'job.py'))).isFile(), true);
+  await assert.rejects(stat(join(root, 'benchmark-runtime')), { code: 'ENOENT' });
   assert.deepEqual(JSON.parse(await readFile(readyFile, 'utf8')), { clientId: 'device-bundle', startId });
   assert.equal((await stat(readyFile)).mode & 0o777, 0o600);
 });

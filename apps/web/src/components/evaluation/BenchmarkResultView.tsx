@@ -113,7 +113,7 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
         if (active.signal.aborted) return;
         setReport(data);
         setError('');
-        if (['running', 'preparing', 'queued'].includes(data.status)) timer = setTimeout(() => void load(), 2000);
+        if (data.traceLinksPending || ['running', 'preparing', 'queued'].includes(data.status)) timer = setTimeout(() => void load(), 2000);
       } catch (failure) {
         if (!active.signal.aborted) setError(errorMessage(failure));
       } finally {
@@ -128,6 +128,7 @@ export function BenchmarkResultView({ projectId, experimentId, revision }: {
     {report && <div className="grid gap-3 rounded-md border border-border p-4 text-sm sm:grid-cols-3">
       <p>{report.benchmark.displayName} · {report.benchmark.evaluatorKey}</p>
       <p>{t('evaluation.benchmarkResultView.coverage', { completed: report.progress.completed, total: report.progress.total, coverageRate: report.progress.coverageRate })}</p>
+      {report.traceLinksPending && <p role="status">{t('evaluation.benchmarkResultView.linkingTraces')}</p>}
       <p>{t('evaluation.benchmarkResultView.averageScoreItems', { value1: report.metrics.averageScore.value ?? '—', count: report.metrics.averageScore.count })}</p>
       {report.metrics.primary && <p>{report.metrics.primary.key} {report.metrics.primary.value ?? '—'}
         {report.metrics.primary.numerator === undefined ? '' : ' · ' + report.metrics.primary.numerator + '/' + report.metrics.primary.denominator}</p>}

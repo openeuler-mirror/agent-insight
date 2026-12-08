@@ -58,7 +58,7 @@ def import_one(store, entry, cli):
                 raise ValueError("Harbor Hub export did not produce the dataset directory")
         else:
             source = Path(entry["source"])
-        manifest = create_manifest(argparse.Namespace(source=source, store=store, hub=hub, id=dataset_id,
+        manifest = create_manifest(argparse.Namespace(source=source, store=store, hub=hub, benchmark_key=entry.get("benchmarkKey"), id=dataset_id,
             name=entry["name"], revision="1", created_at=datetime.now(timezone.utc).isoformat()))
     verify_manifest(manifest, store)
     return {"state": "ready", "manifest": manifest}

@@ -29,11 +29,18 @@ const digest = (credential: string) => createHash('sha256').update(credential).d
 export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
   if (!Array.isArray(value) || value.length > 100) invalid();
   return value.flatMap(item => {
-    const { id, version, models } = object(item);
+    const { id, version, models, benchmarkAgents } = object(item);
     if (typeof id !== 'string') invalid();
     if (id !== 'opencode' && id !== 'openjiuwen' && id !== 'xiaoo') return [];
     if (models !== undefined && !Array.isArray(models)) invalid();
-    return [{ id, version: maybe(version), models: models?.map(model => text(model)) }];
+    if (benchmarkAgents !== undefined && (id !== 'openjiuwen' || !Array.isArray(benchmarkAgents) || benchmarkAgents.length > 2)) invalid();
+    const agents = benchmarkAgents?.map(item => {
+      const { id, models } = object(item);
+      if ((id !== 'jiuwenswarm' && id !== 'jiuwenswarm-enterprise') || !Array.isArray(models)) invalid();
+      return { id, models: models.map(model => text(model)) };
+    });
+    if (agents && new Set(agents.map(agent => agent.id)).size !== agents.length) invalid();
+    return [{ id, version: maybe(version), models: models?.map(model => text(model)), benchmarkAgents: agents }];
   });
 }
 

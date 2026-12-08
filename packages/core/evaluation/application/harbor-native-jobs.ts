@@ -37,6 +37,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     });
     for (const row of rows) row.harborAnchorId = runIds[0];
     rows[0].harborJob = { id, bundle: artifact, runIds, timeoutSeconds,
+      selection: { agent: plan.agent, model: plan.model },
       ...(extractionLimit !== undefined && { taskMaxExtractedBytes: extractionLimit }) };
     return rows;
   }
@@ -50,7 +51,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
         row.result.runStatus !== 'pending' && (row.result.runStatus !== 'dispatching' || row.availableAt > current)) return;
       const input: HarborJobInput = { kind: 'harbor-job', jobId: job.id, runIds: job.runIds,
         bundle: { digest: job.bundle.digest, sizeBytes: job.bundle.sizeBytes }, timeoutSeconds: job.timeoutSeconds,
-        callbackToken: token(context.projectId, locator.id) };
+        callbackToken: token(context.projectId, locator.id), ...(job.selection && { selection: job.selection }) };
       const bytes = Buffer.from(JSON.stringify(input));
       const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
       if (previous && previous.digest !== digest) throw staleBenchmarkAttempt();
@@ -84,7 +85,12 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       if (record.cancelled || job.finish) return { value: record.cancelled ? 'failed' as const : state(job) };
       if (delivery.acknowledgedAt === undefined) {
         if (anchor.availableAt <= current) throw staleBenchmarkAttempt();
-        const deadline = current + job.timeoutSeconds * 1000;
+        const deadline = Math.min(current + job.timeoutSeconds * 1000, job.recoveryDeadline ?? Infinity);
+        if (deadline <= current) {
+          job.finish = 'failed';
+          for (const row of unfinished(locator, rows)) failInterrupted(row);
+          return { value: 'failed' as const };
+        }
         for (const row of rows) {
           if (row.harborAnchorId !== locator.id) continue;
           row.deviceDelivery = { ...delivery, acknowledgedAt: current };
@@ -135,12 +141,21 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       const job = anchor?.harborJob;
       if (!job || anchor.deviceDelivery?.attempt !== attempt || anchor.deviceDelivery.acknowledgedAt === undefined) throw staleBenchmarkAttempt();
       if (job.finish) return { value: state(job) };
+      if (result.status === 'interrupted' && !record.cancelled) {
+        for (const row of rows) {
+          if (row.harborAnchorId === locator.id && row.deviceDelivery && (!row.executionReceipt || row === anchor)) {
+            row.deviceDelivery.leaseExpiresAt = Math.min(row.deviceDelivery.leaseExpiresAt ?? current, current);
+          }
+        }
+        return { value: 'failed' as const };
+      }
       if (!record.cancelled && harborExecutionExpires(anchor) <= current) throw staleBenchmarkAttempt();
-      job.finish = record.cancelled ? 'cancelled' : result.status;
+      job.finish = record.cancelled || result.status === 'interrupted' ? 'cancelled' : result.status;
       for (const row of rows) {
         if (row.harborAnchorId !== locator.id || row.executionReceipt || settledBenchmarkCase(row.result)) continue;
         row.result.runStatus = job.finish === 'cancelled' ? 'cancelled' : 'execution_failed';
-        row.result.failure = { code: 'HARBOR_TRIAL_RESULT_MISSING', message: 'The Harbor Job ended without receiving the Trial result.' };
+        row.result.failure = result.issue ? { code: result.issue, message: 'The Harbor execution device could not start the Job.' }
+          : { code: 'HARBOR_TRIAL_RESULT_MISSING', message: 'The Harbor Job ended without receiving the Trial result.' };
       }
       return { value: state(job) };
     });
@@ -178,7 +193,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
         return { value: undefined };
       }
       job.recovery = { ticket, expiresAt: current + executionLeaseMs };
-      return { value: { record, jobId: job.id, taskMaxExtractedBytes: job.taskMaxExtractedBytes ?? 8 * 1024 ** 2,
+      return { value: { record, jobId: job.id, deadline: anchor.executionDeadline!, taskMaxExtractedBytes: job.taskMaxExtractedBytes ?? 8 * 1024 ** 2,
         caseIds: new Set(pending.map(row => row.result.caseId)) } };
     });
     if (!claimed) return false;
@@ -203,9 +218,11 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
           job.recovery = undefined;
           for (const row of unfinished(locator, rows)) {
             failInterrupted(row);
-            row.superseded = true;
+            if (claimed.deadline > current) row.superseded = true;
           }
+          if (claimed.deadline <= current) return { value: undefined };
           added[0].harborJob!.recoveryCount = (job.recoveryCount ?? 0) + 1;
+          added[0].harborJob!.recoveryDeadline = claimed.deadline;
           return { value: undefined, added };
         });
       });

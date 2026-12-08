@@ -1,13 +1,19 @@
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
 import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
+import { harborJobScript } from '../src/capabilities/execution/harbor-assets';
+import { detectHarborRuntime } from '../src/capabilities/execution/harbor-runtime';
+import { detectDevicePlatforms, resolveHarborOpenCodeModel } from '../src/capabilities/execution/device-platforms';
+import { findExecutable, probeCommand } from '../src/capabilities/execution/environment-probe';
+import type { HarborPreparationInput, HarborPreparationResult } from '../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
@@ -57,7 +63,7 @@ async function readPlatformInventory(path: string): Promise<DevicePlatformReport
 
 async function openWorker(config: { url: string; token: string; projectId: string; clientId: string }, scope: string) {
   const directory = required('DEVICE_CLIENT_STATE_DIRECTORY');
-  const binary = process.env.DEVICE_OPENCODE_BINARY;
+  const binary = process.env.DEVICE_OPENCODE_BINARY ?? await findExecutable('opencode');
   const model = process.env.DEVICE_OPENCODE_MODEL;
   const runtime = binary && createNativeOpenCodeEvaluationRuntime({
     binary, cwd: process.env.DEVICE_OPENCODE_WORKING_DIRECTORY || process.cwd(),
@@ -72,22 +78,55 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     .filter(handler => handler !== undefined);
   const benchmarkBinary = process.env.DEVICE_BENCHMARK_RUNNER;
   const benchmark = benchmarkBinary ? await createBenchmarkRunner(benchmarkBinary, process.env.DEVICE_BENCHMARK_RUNNER_CONFIG) : undefined;
-  const harbor = process.env.DEVICE_HARBOR_CLI ? await createHarborJobRunner({ binary: process.env.DEVICE_HARBOR_CLI,
-    python: process.env.DEVICE_HARBOR_PYTHON, script: process.env.DEVICE_HARBOR_JOB_SCRIPT,
-    captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache') }, config) : undefined;
+  const legacyRuntime = resolve(process.env.AGENT_INSIGHT_HOME || resolve(homedir(), '.agent-insight'), 'client', 'benchmark-runtime');
+  const script = process.env.DEVICE_HARBOR_JOB_SCRIPT ?? await harborJobScript(directory).catch(() => undefined);
+  const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
+  const [prepare, platforms] = await Promise.all([
+    script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON),
+    inventory ? readPlatformInventory(inventory) : detectDevicePlatforms(binary, model, script),
+  ]);
+  const harbor = script && prepare ? await createHarborJobRunner({
+    prepare, script, openCode: binary, captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache'),
+  }, config).catch(error => {
+    process.stderr.write(errorCode(error) + '\n');
+    return undefined;
+  }) : undefined;
   const benchmarkSpool = benchmark || harbor ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
   const capabilities = handlers.map(handler => handler.capability);
-  if (benchmark || harbor) capabilities.push({ ...benchmarkExecutionCapability, ...(harbor && { inventory: { harborJob: true } }) });
+  if (benchmark || harbor) capabilities.push({ ...benchmarkExecutionCapability, ...(harbor && { inventory: { harborJob: true, harborPreparation: true } }) });
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
   if (!!readyPath !== !!startId) throw new Error('DEVICE_CLIENT_READINESS_CONFIGURATION_INVALID');
-  const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
-  const platforms: DevicePlatformReport | undefined = inventory ? await readPlatformInventory(inventory)
-    : runtime ? [{ id: 'opencode', ...(model && { models: [model] }) }] : undefined;
-  if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
+  if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms.length) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
-  if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor));
+  const adapters: Readonly<Record<string, string>> = {
+    opencode: 'opencode_v2:OpenCodeV2', xiaoo: 'xiaoo_agent:XiaoO',
+    jiuwenswarm: 'jiuwen_agent:JiuwenSwarm', 'jiuwenswarm-enterprise': 'jiuwen_enterprise_agent:JiuwenEnterprise',
+  };
+  const checkHarbor = script && prepare && harbor ? async (input: HarborPreparationInput, signal: AbortSignal): Promise<HarborPreparationResult> => {
+    try {
+      const detected = await detectDevicePlatforms(binary, model, script);
+      const platform = detected.find(item => item.id === input.platform);
+      const models = input.platform === 'openjiuwen' ? platform?.benchmarkAgents?.find(item => item.id === input.agent)?.models
+        : input.agent === input.platform ? platform?.models : undefined;
+      const adapter = adapters[input.agent];
+      if (!adapter || !models?.includes(input.model)) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' };
+      if (input.agent === 'opencode') await resolveHarborOpenCodeModel(binary, input.model, signal);
+      const runtime = await prepare(signal);
+      const checked = await probeCommand(runtime.python, [script, 'check-agent', input.agent, '--', input.model], { signal, timeout: 20_000 });
+      if (!checked) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_CONFIGURATION_UNAVAILABLE' };
+      const schema = await probeCommand(runtime.binary, ['agent', 'schema', adapter, '--json'], {
+        signal, timeout: 10_000, env: { ...process.env, PYTHONPATH: dirname(script), LITELLM_LOCAL_MODEL_COST_MAP: 'True' },
+      });
+      return { kind: 'harbor-prepare', ...(!schema && { issue: 'DEVICE_HARBOR_ADAPTER_UNAVAILABLE' }) };
+    } catch (error) {
+      signal.throwIfAborted();
+      return { kind: 'harbor-prepare', issue: error instanceof Error && /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(error.message)
+        ? error.message : 'DEVICE_HARBOR_PREPARATION_FAILED' };
+    }
+  } : undefined;
+  if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor, checkHarbor || undefined));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +15,29 @@ const worker = 'device-client.cjs';
 const installer = 'device-client-install.sh';
 const options = ['--bundle', '--platform=node', '--target=node20', '--format=cjs',
   '--define:process.env.WS_NO_BUFFER_UTIL="1"', '--define:process.env.WS_NO_UTF_8_VALIDATE="1"'];
-execFileSync(executable, [join(cli, 'run-installed-device.ts'), ...options, '--outfile=' + join(output, worker)], { stdio: 'inherit' });
+const harborDirectory = join(root, 'extensions/evaluation/benchmarks/harbor');
+const harborAssets = {};
+function addHarborAssets(prefix = '') {
+  const entries = readdirSync(join(harborDirectory, prefix), { withFileTypes: true });
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name, 'en'))) {
+    if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
+    const name = prefix + entry.name;
+    if (entry.isDirectory()) addHarborAssets(name + '/');
+    else if (entry.isFile() && /\.(?:py|cjs|Dockerfile|lock|json)$/.test(name)) {
+      harborAssets[name] = readFileSync(join(harborDirectory, name), 'utf8');
+    }
+  }
+}
+addHarborAssets();
+const temporary = mkdtempSync(join(tmpdir(), 'agent-insight-device-build-'));
+try {
+  const injected = join(temporary, 'harbor-assets.js');
+  writeFileSync(injected, 'export const __AGENT_INSIGHT_HARBOR_ASSETS__ = ' + JSON.stringify(harborAssets) + ';\n');
+  execFileSync(executable, [join(cli, 'run-installed-device.ts'), ...options, '--inject:' + injected,
+    '--log-override:empty-import-meta=silent', '--outfile=' + join(output, worker)], { stdio: 'inherit' });
+} finally {
+  rmSync(temporary, { recursive: true, force: true });
+}
 const code = execFileSync(executable, [join(cli, 'install-device-client.ts'), ...options,
   '--define:__AGENT_INSIGHT_DEVICE_VERSION__=' + JSON.stringify(version)], { encoding: 'utf8' });
 if (code.split('"__AGENT_INSIGHT_INSTALL_ORIGIN__"').length !== 2) throw new Error('Expected exactly one device installer origin placeholder.');

@@ -67,12 +67,21 @@ export interface BenchmarkTarget {
   platform: string;
   agents: string[];
   models: string[];
+  agentModels?: Record<string, string[]>;
   ready: boolean;
   canPrepare: boolean;
   unavailableReasons: string[];
   missingCapabilities: string[];
   parameterDefinitions: BenchmarkRuntimeDefinition[];
   executionProfile?: { key: string; definitionDigest: string; label?: string };
+}
+
+export interface BenchmarkCatalogItem {
+  id: string;
+  name: string;
+  state: 'available' | 'importing' | 'retrying' | 'ready' | 'unavailable';
+  datasetId?: string;
+  caseCount?: number;
 }
 
 export interface BenchmarkSelection {
@@ -152,6 +161,7 @@ export interface BenchmarkReport {
   status: string;
   benchmark: { key: string; displayName: string; evaluatorKey: string; presentation?: BenchmarkPresentation | null };
   progress: { total: number; completed: number; pending: number; coverageRate: number };
+  traceLinksPending?: boolean;
   outcomes: Record<BenchmarkVerdict, number>;
   metrics: {
     primary: { key: string; value: number | null; numerator?: number; denominator: number } | null;
@@ -245,6 +255,12 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
     return body as T;
   }
   return {
+    catalog(projectId: string, signal?: AbortSignal) {
+      return read<{ items: BenchmarkCatalogItem[] }>(evaluation(projectId) + '/benchmark/dataset-catalog', signal);
+    },
+    importDataset(projectId: string, id: string, signal?: AbortSignal) {
+      return post<{ accepted: true }>(evaluation(projectId) + '/benchmark/dataset-catalog/' + identifier(id) + '/import', {}, signal);
+    },
     targets(projectId: string, dataset: BenchmarkDatasetRevision, signal?: AbortSignal) {
       return read<{ benchmarkKey: string; items: BenchmarkTarget[] }>('/v1/platform/execution-targets?' +
         new URLSearchParams({ projectId, datasetId: dataset.id, revision: dataset.revision }), signal);

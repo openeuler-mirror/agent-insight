@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
 import { access, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -6,8 +6,6 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { maximumHarborTrialBytes, type HarborCaseResult, type HarborJobInput, type HarborJobProgress,
   type HarborJobResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
@@ -15,8 +13,11 @@ import type { BenchmarkExecutionCompletion } from '../../../../../packages/core/
 import { harborTrialArtifactName } from '../../../../../packages/core/evaluation/interfaces/harbor-benchmark';
 import { createBenchmarkChannel } from '../../communication/benchmark-channel';
 import { DeviceRequestError, deviceBaseUrl } from '../../communication/device-request';
+import { deviceSearchPath } from './environment-probe';
+import { harborJobScript } from './harbor-assets';
+import { checkHarborVersion, type HarborRuntime } from './harbor-runtime';
+import { resolveHarborOpenCodeModel } from './device-platforms';
 
-const execute = promisify(execFile);
 const exists = (path: string) => access(path).then(() => true, (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return false;
   throw error;
@@ -27,17 +28,21 @@ interface HarborJobReporter {
   complete(input: HarborCaseResult<BenchmarkExecutionCompletion>, signal: AbortSignal): Promise<void>;
 }
 
-export async function createHarborJobRunner(configuration: { binary: string; python?: string; cache: string; script?: string; captureKey?: string },
+type RuntimeSource = { binary: string; python?: string } | { prepare: (signal: AbortSignal) => Promise<HarborRuntime> };
+
+export async function createHarborJobRunner(configuration: RuntimeSource & { cache: string; script?: string; captureKey?: string; openCode?: string },
   config: Parameters<typeof createBenchmarkChannel>[0]) {
-  const { binary, python = 'python3', cache, captureKey } = configuration;
-  const script = configuration.script ?? (typeof import.meta.url === 'string'
-    ? fileURLToPath(new URL('../../../../../extensions/evaluation/benchmarks/harbor/job.py', import.meta.url))
-    : undefined);
-  if (!isAbsolute(binary) || !isAbsolute(cache) || !script || !isAbsolute(script) || !await exists(script)) {
+  const { cache, captureKey } = configuration;
+  const script = configuration.script ?? await harborJobScript(cache);
+  if (!isAbsolute(cache) || !isAbsolute(script) || !await exists(script)) {
     throw new Error('DEVICE_HARBOR_CONFIGURATION_INVALID');
   }
-  const checked = await execute(binary, ['--version'], { timeout: 10_000, maxBuffer: 8192 });
-  if (checked.stdout.trim() !== '0.27.0') throw new Error('DEVICE_HARBOR_VERSION_UNSUPPORTED');
+  if ('binary' in configuration) {
+    if (!isAbsolute(configuration.binary)) throw new Error('DEVICE_HARBOR_CONFIGURATION_INVALID');
+    if (!await checkHarborVersion(configuration.binary)) throw new Error('DEVICE_HARBOR_VERSION_UNSUPPORTED');
+  }
+  const prepare = 'prepare' in configuration ? configuration.prepare :
+    async () => ({ binary: configuration.binary, python: configuration.python ?? 'python3' });
   const project = deviceBaseUrl(config).href.replace(/\/$/, '') + '/v1/projects/' + config.projectId;
   const base = project + '/evaluation/benchmark';
   const channel = createBenchmarkChannel(config);
@@ -69,15 +74,23 @@ export async function createHarborJobRunner(configuration: { binary: string; pyt
     }
   }
 
-  function start(workspace: string, archive: string, signal: AbortSignal) {
+  function start({ python, binary }: HarborRuntime, workspace: string, archive: string, signal: AbortSignal,
+    model?: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-      /^(?:PATH|HOME|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|JIUWEN_[A-Z0-9_]+))$/.test(name)));
+      /^(?:HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XIAOO_CONFIG|JIUWENSWARM_DATA_DIR|EXTENSION_DIRS|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|HARBOR_ENTERPRISE_CONFIG|JIUWEN_[A-Z0-9_]+))$/.test(name)));
+    env.PATH = deviceSearchPath();
+    env.LITELLM_LOCAL_MODEL_COST_MAP = 'True';
+    if (model) {
+      env.INSIGHT_HARBOR_MODEL_CONFIG = model.config;
+      env.INSIGHT_HARBOR_MODEL_API_KEY = model.apiKey;
+      env.INSIGHT_HARBOR_MODEL_BASE_URL = model.baseURL;
+    }
     if (captureKey) env.DEVICE_HARBOR_TRACE = '1';
     const apiKeyName = env.HARBOR_MODEL_API_KEY_NAME;
     if (apiKeyName && /^[A-Z][A-Z0-9_]{0,63}$/.test(apiKeyName) && !/^(?:DEVICE_|EVALUATION_|AGENT_INSIGHT_|OBS_|PLATFORM_)/.test(apiKeyName)) {
       env[apiKeyName] = process.env[apiKeyName];
     }
-    const child = spawn(python, [script!, 'execute', archive, workspace, binary, cache], {
+    const child = spawn(python, [script, 'execute', archive, workspace, binary, cache], {
       cwd: workspace, env, detached: true, shell: false, stdio: ['ignore', 'ignore', 'inherit'],
     });
     let timer: NodeJS.Timeout | undefined;
@@ -161,14 +174,18 @@ export async function createHarborJobRunner(configuration: { binary: string; pyt
       } finally { await handle.close(); }
       const sha256 = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
       const delivery = { runId, callbackToken: job.callbackToken };
-      const packet = JSON.parse(bytes.toString('utf8')) as { runId?: string; error?: unknown };
+      const packet = JSON.parse(bytes.toString('utf8')) as { runId?: string; error?: unknown;
+        enterpriseTrace?: { sessionId: string; requestId: string } };
       if (packet.runId !== runId) throw new Error('DEVICE_HARBOR_TRIAL_INVALID');
       const receipt = await channel.upload(delivery, { name: harborTrialArtifactName, mediaType: 'application/json', sha256, bytes }, signal);
       const error = typeof packet.error === 'string'
         ? { code: 'HARBOR_TRIAL_FAILED', message: 'The Harbor Trial did not produce a valid result. See the submitted Trial packet.' } : undefined;
       const traceId = await traceReceipt(workspace, runId, signal);
+      const reference = packet.enterpriseTrace;
+      const runFacts: BenchmarkExecutionCompletion['runFacts'] = traceId ? { traceId }
+        : reference ? { jiuwenSessionId: reference.sessionId, jiuwenRequestId: reference.requestId } : {};
       const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
-        artifacts: [receipt], runFacts: traceId ? { traceId } : {}, cleanup: {}, ...(error && { error }) };
+        artifacts: [receipt], runFacts, cleanup: {}, ...(error && { error }) };
       await reporter.complete({ kind: 'harbor-case', runId, completion }, signal);
       await writeFile(join(workspace, runId + '.received'), '', { mode: 0o600 });
       pending.delete(runId);
@@ -186,26 +203,50 @@ export async function createHarborJobRunner(configuration: { binary: string; pyt
     const signal = outer ?? new AbortController().signal;
     const started = join(workspace, 'started');
     const finished = join(workspace, 'finished');
-    let process: ReturnType<typeof start> | undefined;
+    let running: ReturnType<typeof start> | undefined;
+    const deadline = new AbortController();
+    let timeout: NodeJS.Timeout | undefined;
+    function enforceDeadline(at: number) {
+      const remaining = at - Date.now();
+      if (remaining <= 0) deadline.abort();
+      else timeout = setTimeout(() => enforceDeadline(at), Math.min(remaining, 2 ** 31 - 1)).unref();
+    }
     try {
       if (!await exists(started)) {
+        let runtime: HarborRuntime;
+        let model: Awaited<ReturnType<typeof resolveHarborOpenCodeModel>>;
+        try {
+          runtime = await prepare(signal);
+          if (configuration.openCode && job.selection?.agent === 'opencode') {
+            model = await resolveHarborOpenCodeModel(configuration.openCode, job.selection.model, signal);
+          }
+        } catch (error) {
+          signal.throwIfAborted();
+          const code = error instanceof Error && /^DEVICE_HARBOR_[A-Z0-9_]+$/.test(error.message)
+            ? error.message : 'DEVICE_HARBOR_PREPARATION_FAILED';
+          process.stderr.write(code + '\n');
+          return { kind: 'harbor-job', status: 'failed', issue: code };
+        }
         const archive = join(workspace, 'job.zip');
         await download(job, archive, signal);
         const mark = await open(started, 'wx', 0o600);
         try { await mark.sync(); } finally { await mark.close(); }
         const directoryHandle = await open(workspace, 'r');
         try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
-        process = start(workspace, archive, AbortSignal.any([signal, AbortSignal.timeout(job.timeoutSeconds * 1000)]));
+        enforceDeadline(Date.now() + job.timeoutSeconds * 1000);
+        running = start(runtime, workspace, archive, AbortSignal.any([signal, deadline.signal]), model);
       }
       await reportProgress(job, pending, reporter, signal);
-      let successful = await exists(finished);
-      if (process) {
+      let outcome: 'failed' | 'succeeded' | undefined = await exists(finished)
+        ? (await readFile(finished, 'utf8') === 'failed' ? 'failed' : 'succeeded') : undefined;
+      if (running) {
         for (;;) {
           signal.throwIfAborted();
-          const exit = await Promise.race([process.finished, delay(250, undefined, { signal })]);
+          const exit = await Promise.race([running.finished, delay(250, undefined, { signal })]);
           if (exit !== undefined) {
-            successful = exit;
-            if (successful) await writeFile(finished, '', { mode: 0o600 });
+            signal.throwIfAborted();
+            outcome = exit ? 'succeeded' : 'failed';
+            await writeFile(finished, outcome, { mode: 0o600 });
             break;
           }
           try {
@@ -215,15 +256,16 @@ export async function createHarborJobRunner(configuration: { binary: string; pyt
             if (!(error instanceof TypeError) &&
                 !(error instanceof DOMException && error.name === 'TimeoutError') &&
                 !(error instanceof DeviceRequestError && (error.status >= 500 || error.status === 408 || error.status === 429))) throw error;
-            await Promise.race([process.finished, delay(1000, undefined, { signal })]);
+            await Promise.race([running.finished, delay(1000, undefined, { signal })]);
           }
         }
       }
       await deliver(job, workspace, pending, reporter, signal);
-      return { kind: 'harbor-job', status: successful && pending.size === 0 ? 'succeeded' : 'failed' };
+      return { kind: 'harbor-job', status: !pending.size ? outcome ?? 'succeeded' : outcome === 'failed' ? 'failed' : 'interrupted' };
     } finally {
-      process?.stop();
-      await process?.finished;
+      if (timeout) clearTimeout(timeout);
+      running?.stop();
+      await running?.finished;
     }
   };
 }

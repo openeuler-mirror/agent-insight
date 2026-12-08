@@ -173,6 +173,12 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
         throw invalidArtifact();
       }
       trace(row, typeof input.runFacts.traceId === 'string' ? input.runFacts.traceId : undefined);
+      const { jiuwenSessionId, jiuwenRequestId } = input.runFacts;
+      if (harborAnchorId && record.experiment.plan.agent === 'jiuwenswarm-enterprise' &&
+        typeof jiuwenSessionId === 'string' && /^web_[A-Za-z0-9_-]{1,124}$/.test(jiuwenSessionId) &&
+        typeof jiuwenRequestId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(jiuwenRequestId)) {
+        row.enterpriseTrace = { sessionId: jiuwenSessionId, requestId: jiuwenRequestId };
+      }
       const absent = input.status === 'succeeded' && record.manifest.requiredArtifacts.some(name => !uploads.some(item => item.name === name));
       const status = input.status === 'failed' ? 'execution_failed' : absent ? 'submission_invalid' : 'submitted';
       const receipt = { accepted: true as const, status };
@@ -182,6 +188,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
       if (status !== 'submitted') {
         row.result.failure = absent ? { code: 'BENCHMARK_REQUIRED_ARTIFACT_MISSING', message: 'The submission lacks a required Benchmark artifact.' } :
           input.error ?? { code: 'BENCHMARK_EXECUTION_FAILED', message: 'Benchmark device execution failed.' };
+        if (row.enterpriseTrace) queueHarborAdditionalEvaluation(row, { ...record.experiment.plan, additionalEvaluators: [] }, at);
         return receipt;
       }
       const evaluationId = 'be-' + randomUUID();

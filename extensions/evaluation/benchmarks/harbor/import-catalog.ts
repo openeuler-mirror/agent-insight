@@ -7,7 +7,7 @@ import type { BenchmarkManifest } from '../../../../packages/core/evaluation/int
 
 const script = fileURLToPath(new URL('./import_catalog.py', import.meta.url));
 const hubRef = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*(?:@[A-Za-z0-9][\w.:-]*)?$/;
-type ImportEntry = { id: string; name: string } & ({ hub: string } | { source: string });
+type ImportEntry = { id: string; name: string; autoImport: boolean } & ({ hub: string } | { source: string; benchmarkKey?: string });
 
 function readImports(path: string, reservedIds: readonly string[]): ImportEntry[] {
   const input: unknown = JSON.parse(readFileSync(path, 'utf8'));
@@ -19,19 +19,20 @@ function readImports(path: string, reservedIds: readonly string[]): ImportEntry[
         (item.autoImport !== undefined && typeof item.autoImport !== 'boolean')) {
       throw new Error('Invalid Harbor dataset import entry.');
     }
-    if (item.autoImport !== true) continue;
-    const { id, name, hub, source } = item;
+    if (item.autoImport === undefined) continue;
+    const { id, name, hub, source, benchmarkKey } = item;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || ids.has(id.toLowerCase()) ||
         (name !== undefined && (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name) > 200 || name.includes('\0'))) ||
         (hub === undefined) === (source === undefined) ||
         (hub !== undefined && (typeof hub !== 'string' || hub.length > 256 || !hubRef.test(hub))) ||
-        (source !== undefined && (typeof source !== 'string' || !source.trim() || source.includes('\0')))) {
+        (source !== undefined && (typeof source !== 'string' || !source.trim() || source.includes('\0'))) ||
+        (benchmarkKey !== undefined && (source === undefined || benchmarkKey !== 'swe-bench/swe-bench-verified'))) {
       throw new Error('A Harbor dataset import needs a unique ID and exactly one valid Hub or local source.');
     }
     ids.add(id.toLowerCase());
     const label = name?.trim() ?? hub?.split('/')[1].split('@')[0] ?? id;
     if (Buffer.byteLength(label) > 200) throw new Error('Harbor dataset name exceeds its length limit.');
-    entries.push({ id, name: label, ...(hub ? { hub } : { source: resolve(dirname(path), source) }) });
+    entries.push({ id, name: label, autoImport: item.autoImport, ...(hub ? { hub } : { source: resolve(dirname(path), source), benchmarkKey }) });
   }
   return entries;
 }
@@ -62,7 +63,10 @@ export function createHarborImports(options: {
 
   return entries.map(entry => ({
     id: entry.id.toLowerCase(),
-    digest: createHash('sha256').update(JSON.stringify([entry.id, 'hub' in entry ? ['hub', entry.hub] : ['source', entry.source]])).digest('hex'),
+    name: entry.name,
+    autoImport: entry.autoImport,
+    digest: createHash('sha256').update(JSON.stringify([entry.id, 'hub' in entry ? ['hub', entry.hub]
+      : ['source', entry.source, ...(entry.benchmarkKey ? [entry.benchmarkKey] : [])]])).digest('hex'),
     load: (signal: AbortSignal) => importOne(entry, signal),
   }));
 }

@@ -26,9 +26,11 @@ export interface HarborJob {
   bundle: ArtifactRef;
   runIds: string[];
   timeoutSeconds: number;
+  selection?: { agent: string; model: string };
   taskMaxExtractedBytes?: number;
   progress?: { startedAt: number; completedTrials: number };
   recoveryCount?: number;
+  recoveryDeadline?: number;
   recovery?: { ticket: string; expiresAt: number };
   finish?: 'succeeded' | 'failed' | 'cancelled';
 }
@@ -46,9 +48,11 @@ export interface NativeBenchmarkCase {
   superseded?: boolean;
   retryKey?: string;
   harborEvaluationRetries?: Record<string, string>;
+  enterpriseTrace?: { sessionId: string; requestId: string };
   additionalEvaluation?: {
     state: 'pending' | 'completed' | 'cancelled';
     traceDeadline: number;
+    traceOnly?: boolean;
     results: CaseResult[];
     ticket?: string;
     evidence?: { artifact: ArtifactRef; output?: EvaluationValue };
@@ -63,6 +67,22 @@ export interface NativeBenchmarkCase {
 
 export function harborExecutionExpires(row: NativeBenchmarkCase) {
   return Math.min(row.executionDeadline ?? 0, row.deviceDelivery?.leaseExpiresAt ?? Infinity);
+}
+
+export interface NativeHarborPreparation {
+  clientId: string;
+  input: HarborPreparationInput;
+  expiresAt: number;
+  attempt?: number;
+  offeredUntil?: number;
+  digest?: string;
+  acknowledged?: boolean;
+}
+
+export interface NativePreparationRecord {
+  preparation: BenchmarkEnvironment;
+  requestHash: string;
+  harbor?: NativeHarborPreparation;
 }
 
 export interface BenchmarkCaseLocator {
@@ -81,12 +101,16 @@ export interface NativeBenchmarkRecords {
   listCases(context: WorkspaceContext, id: string): Promise<NativeBenchmarkCase[]>;
   changeExperiment<T>(context: WorkspaceContext, id: string, change: (row: NativeBenchmarkExperiment, cases: NativeBenchmarkCase[], at: number) =>
     { value: T; added?: NativeBenchmarkCase[] }): Promise<T>;
-  createPreparation(context: WorkspaceContext, preparation: BenchmarkEnvironment, requestHash: string): Promise<BenchmarkEnvironment>;
+  createPreparation(context: WorkspaceContext, preparation: BenchmarkEnvironment, requestHash: string,
+    harbor?: NativeHarborPreparation): Promise<BenchmarkEnvironment>;
   getPreparation(context: WorkspaceContext, id: string): Promise<BenchmarkEnvironment>;
+  readyHarborPreparations?(context: WorkspaceContext, ids: readonly string[]): Promise<string[]>;
+  pendingHarborPreparation?(context: WorkspaceContext, clientId: string): Promise<string | undefined>;
+  changeHarborPreparation?<T>(context: WorkspaceContext, id: string, change: (record: NativePreparationRecord, at: number) => T): Promise<T>;
   lookup(projectId: string, kind: 'execution' | 'evaluation', resourceId: string, requestId?: string): Promise<BenchmarkCaseLocator | undefined>;
-  recordPoll(context: WorkspaceContext, clientId: string, harbor?: boolean): Promise<void>;
+  recordPoll(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
   refreshDevices(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
-  activeDevices(context: WorkspaceContext, harbor?: boolean): Promise<Set<string>>;
+  activeDevices(context: WorkspaceContext, harbor?: boolean, preparation?: boolean): Promise<Set<string>>;
   readySocketClients(context: WorkspaceContext, clientIds: readonly string[], at: number, harbor?: boolean): Promise<readonly string[]>;
   claimExecution<T>(context: WorkspaceContext, clientId: string, delivery: 'socket' | 'harbor', at: number,
     claim: (row: NativeBenchmarkCase, experiment: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, at: number) => T): Promise<T | undefined>;
@@ -96,3 +120,4 @@ export interface NativeBenchmarkRecords {
   getCase(locator: BenchmarkCaseLocator): Promise<NativeBenchmarkCase>;
   changeCase<T>(locator: BenchmarkCaseLocator, change: (row: NativeBenchmarkCase, at: number) => T): Promise<T>;
 }
+import type { HarborPreparationInput } from '../../foundation/device-protocol/benchmark-execution';

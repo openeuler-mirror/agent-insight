@@ -338,7 +338,7 @@ LLM 对比报告的「配对详情」可并排查看两条 Trace 已归档的输
 
 在设备上设置以下配置，再从仓库根目录执行 `node --import tsx apps/client/cli/execute-evaluations.ts`。客户端使用项目已声明的 Node.js `ws` 依赖。常驻进程以设备 Bearer 建立双向 WebSocket，收到包含完整输入的命令后持久化，通过同一连接确认收件和回传结果。重连时重新声明就绪，平台补投未确认命令。
 
-注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。设置 `DEVICE_CLIENT_PLATFORM_INVENTORY` 可上报设备能力。该变量指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。省略时保留注册时的清单。
+注册设备的心跳、能力清单、RAS 配置和事件，以及普通实验、故障试验和 Benchmark 命令共用该连接。首次设备注册、OTLP 遥测和 Benchmark 产物文件上传使用 HTTP。管理页面通过 REST 保存和读取设备设置。客户端启动时检测本机 Agent，并上报平台和模型。需要覆盖自动检测时，可将 `DEVICE_CLIENT_PLATFORM_INVENTORY` 指向 JSON 文件，例如 `[{"id":"opencode","models":["provider/model"]}]`。
 
 设备地址经过反向代理或入口网关时，请为 `/v1/projects/{projectId}/clients/{clientId}/commands` 转发 `Upgrade: websocket` 和 `Connection: upgrade`，并允许连接跨越 30 秒心跳间隔。普通 HTTP 可达时仍需单独检查 WebSocket 握手是否返回 `101`。设备到非本机地址使用 HTTPS/WSS。
 

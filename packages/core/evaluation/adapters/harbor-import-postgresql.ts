@@ -19,8 +19,9 @@ const selection = (input: Selection) => [input.projectId, input.ids];
 const register = statement<'write', Source, never>('write', 'harbor.import-register',
   `INSERT INTO ${table} (project_id,dataset_id,source_digest,available_at) VALUES ($1,$2,$3,clock_timestamp())
     ON CONFLICT (project_id,dataset_id) DO NOTHING`, sourceValues);
-const readSources = statement<'read', Selection, { dataset_id: string; source_digest: string }>('read', 'harbor.import-sources',
-  `SELECT dataset_id,source_digest FROM ${table} WHERE project_id=$1 AND dataset_id=ANY($2::varchar[])`, selection);
+const readSources = statement<'read', Selection, { dataset_id: string; source_digest: string; retrying: boolean }>('read', 'harbor.import-sources',
+  `SELECT dataset_id,source_digest,(attempts>0 AND ticket IS NULL AND manifest_json IS NULL) AS retrying
+   FROM ${table} WHERE project_id=$1 AND dataset_id=ANY($2::varchar[])`, selection);
 const selectPublished = statement<'read', Selection, { dataset_id: string; source_digest: string; manifest_json: string }>(
   'read', 'harbor.import-published', `SELECT dataset_id,source_digest,manifest_json FROM ${table}
     WHERE project_id=$1 AND dataset_id=ANY($2::varchar[]) AND manifest_json IS NOT NULL`, selection);
@@ -51,6 +52,8 @@ export function createHarborImportRecords(runner: TransactionRunner<WorkspaceCon
       (await session.query(selectPublished, { projectId, ids })).map(row => ({
         id: row.dataset_id, digest: row.source_digest, manifest: JSON.parse(row.manifest_json) as BenchmarkManifest,
       }))),
+    states: storage.snapshot('states', async (session, { projectId }, ids) => (await session.query(readSources, { projectId, ids }))
+      .map(row => ({ id: row.dataset_id, digest: row.source_digest, retrying: !!row.retrying }))),
     due: storage.snapshot('due', async (session, { projectId }, ids) =>
       (await session.query(selectDue, { projectId, ids }))[0]?.dataset_id),
     claim: storage.transaction('claim', async (session, { projectId }, input, delayMs) =>

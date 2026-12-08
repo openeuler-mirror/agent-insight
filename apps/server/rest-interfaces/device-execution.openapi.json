@@ -18,6 +18,11 @@
           "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
           "harborBenchmark": {
             "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
+            "preparation": {
+              "description": "支持环境预检的设备在 READY.inventory 声明 harborPreparation: true。使用同一命令类型接收预检，检查并准备所选 Agent、模型和 Harbor 环境。",
+              "input": { "kind": "harbor-prepare", "platform": "opencode", "agent": "opencode", "model": "provider/model" },
+              "result": { "kind": "harbor-prepare", "issue": "<可选的 DEVICE_HARBOR_ 错误码>" }
+            },
             "progress": {
               "type": "PROGRESS",
               "progress": { "kind": "harbor-job", "completedTrials": 0 },
@@ -31,7 +36,7 @@
             "jobResult": {
               "type": "RESULT",
               "result": { "kind": "harbor-job", "status": "succeeded" },
-              "description": "status 可为 succeeded、failed 或 cancelled。此消息提交整个 Job 的终态。"
+              "description": "status 可为 succeeded、failed、cancelled 或 interrupted。前三种提交 Job 终态。客户端重启时使用 interrupted 交还未完成的 Trial，平台保留已确认结果并按恢复策略处理剩余题目。"
             }
           }
         },

@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createHarborBenchmark } from '../../extensions/evaluation/benchmarks/harbor/index.ts';
+import { createHarborBenchmark, readLegacyHarborSnapshots } from '../../extensions/evaluation/benchmarks/harbor/index.ts';
 import { createHarborImports } from '../../extensions/evaluation/benchmarks/harbor/import-catalog.ts';
 import { createBenchmarkRecords } from '../../packages/core/evaluation/adapters/benchmark-native-postgresql.ts';
 import { createHarborImportRecords } from '../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
 import { createHarborImportCatalog } from '../../packages/core/evaluation/application/harbor-import-catalog.ts';
 import { createNativeBenchmark, parseBenchmarkManifest } from '../../packages/core/evaluation/application/benchmark-native.ts';
+import { migrateLegacyHarborExperiment } from '../../packages/core/evaluation/application/legacy-harbor-history.ts';
 import { createFilesystemArtifactStore } from '../../packages/core/foundation/storage/adapters/artifacts/filesystem/index.ts';
 import { migrateSqlite } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance.ts';
 import { createSqliteRunner } from '../../packages/core/foundation/storage/adapters/transactional/sqlite/session.ts';
@@ -115,7 +116,7 @@ test('published Hub tasks run in version-1 Jobs with independent official and ad
   await writeFile(catalogPath, JSON.stringify([
     { id: 'fixture', name: 'Harbor fixture', hub: 'example/fixture@v1', autoImport: true },
     { id: 'local-fixture', source: 'tasks', autoImport: true },
-    { id: 'disabled', hub: 'example/disabled', autoImport: false },
+    { id: 'on-demand', source: 'tasks', autoImport: false },
   ]));
   await writeFile(cli, `#!/usr/bin/env python3
 import hashlib, json, shutil, sys, time, tomllib
@@ -209,6 +210,13 @@ for index, item in enumerate(config['tasks']):
   assert.equal(await legacy.work(context), true);
   assert.deepEqual(await legacy.list(context), [{ ...existing, id: legacyId }]);
   assert.equal(await readFile(downloads, 'utf8'), 'fixture\n', 'an existing frozen snapshot does not download again');
+  assert.equal((await reopened.catalog(context)).find(item => item.id === 'on-demand').state, 'available');
+  await Promise.all([catalog.request(context, 'on-demand'), reopened.request(context, 'on-demand')]);
+  assert.equal((await reopened.catalog(context)).find(item => item.id === 'on-demand').state, 'importing');
+  assert.equal(await reopened.work(context), true);
+  assert.deepEqual((await catalog.catalog(context)).find(item => item.id === 'on-demand'), {
+    id: 'on-demand', name: 'on-demand', state: 'ready', datasetId: 'on-demand', caseCount: 2,
+  });
   const artifacts = createFilesystemArtifactStore(join(directory, 'artifacts'));
   const cappedHarbor = createHarborBenchmark(store, artifacts, 'python3', 8 * 1024 ** 2);
   await assert.rejects(cappedHarbor.bundle(context, [{ ...hubDataset.cases[0].evaluationPayload,
@@ -247,7 +255,8 @@ for index, item in enumerate(config['tasks']):
       },
     } : undefined,
   };
-  const benchmark = createNativeBenchmark({ records: createBenchmarkRecords(database), artifacts, importedManifests: catalog.list,
+  const records = createBenchmarkRecords(database);
+  const benchmark = createNativeBenchmark({ records, artifacts, importedManifests: catalog.list,
     harborExecutionLeaseMs: 1_000,
     signingKey: 'harbor-test-only-signing-key-32-bytes', harbor: createHarborBenchmark(store, artifacts), devices: {
       async listRegistered() { return [{ id: clientId, name: 'Harbor', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['fixture-model'] }] }]; },
@@ -287,7 +296,7 @@ for index, item in enumerate(config['tasks']):
   const api = createBenchmarkController(benchmark, async () => context, undefined, benchmark);
   const datasetApi = createEvaluationController({
     async list() { return { items: [{ id: 'ordinary-dataset' }] }; },
-  }, { authorize: async () => context, maxBodyBytes: 4 * 1024 ** 2, evaluators: registry, benchmark });
+  }, { authorize: async () => context, maxBodyBytes: 4 * 1024 ** 2, evaluators: registry, benchmark, harborCatalog: catalog });
   const experimentApi = createExperimentController({}, async () => context, {}, benchmark);
   const upload = createArtifactUploadController(artifacts, benchmarkArtifactAdmissions(benchmark.artifactUpload), 4 * 1024 ** 2);
   let dropNextCaseReceipt = false;
@@ -298,7 +307,8 @@ for index, item in enumerate(config['tasks']):
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
-      if (url.pathname.startsWith('/v1/projects/default/evaluation/datasets')) {
+      if (['datasets', 'evaluators', 'benchmark/dataset-catalog'].some(route =>
+        url.pathname.startsWith('/v1/projects/default/evaluation/' + route))) {
         await datasetApi(req, res, url, context.requestId);
         return;
       }
@@ -374,13 +384,41 @@ for index, item in enumerate(config['tasks']):
   assert.equal(asset.benchmark.supportsAdditionalEvaluators, true);
   const lists = config.url + '/v1/projects/default/evaluation/datasets';
   let cursor;
-  for (const id of ['fixture', 'local-fixture', 'ordinary-dataset']) {
+  for (const id of ['fixture', 'local-fixture', 'on-demand', 'ordinary-dataset']) {
     const page = await (await fetch(lists + '?limit=1' + (cursor ? '&cursor=' + cursor : ''))).json();
     assert.deepEqual(page.items.map(item => item.id), [id]);
     cursor = page.nextCursor;
   }
   const local = await (await fetch(lists + '/local-fixture?revision=1')).json();
   assert.equal(local.id, 'local-fixture');
+  const datasetCatalogUrl = config.url + '/v1/projects/default/evaluation/benchmark/dataset-catalog';
+  const { items: catalogItems } = await (await fetch(datasetCatalogUrl)).json();
+  assert.equal(catalogItems.find(item => item.id === 'on-demand').state, 'ready');
+  const catalogAcceptance = await fetch(datasetCatalogUrl + '/on-demand/import', { method: 'POST' });
+  assert.equal(catalogAcceptance.status, 202);
+  const evaluatorsUrl = config.url + '/v1/projects/default/evaluation/evaluators';
+  const { items: standardEvaluators } = await (await fetch(evaluatorsUrl)).json();
+  assert(standardEvaluators.every(item => !item.benchmarkDataset));
+  const { items: allEvaluators } = await (await fetch(evaluatorsUrl + '?includeBenchmark=1')).json();
+  assert(allEvaluators.some(item => item.benchmarkDataset?.id === 'on-demand'));
+  const historicalId = 'bexp_' + 'c'.repeat(32);
+  const oldTraceId = '1'.repeat(32);
+  const historical = { id: historicalId, name: 'Historical Benchmark', state: 'done', runId: 'old-run',
+    createdAt: '2026-01-01T00:00:00.000Z', datasetId: hubDataset.id, datasetName: hubDataset.name,
+    hub: 'example/fixture@v1', platform: 'opencode', agent: 'build', model: 'fixture-model', timeoutSeconds: 2, concurrency: 1, clientId,
+    cases: [{ id: 'legacy-case', input: 'fixture-b', taskId: hubDataset.cases[0].externalCaseId,
+      datasetVersion: hubDataset.cases[0].evaluationPayload.datasetVersion, runId: 'old-trial', evaluationId: 'old-score',
+      score: 100, verdict: 'pass', traceId: 'jiuwen-' + oldTraceId }] };
+  const snapshots = await readLegacyHarborSnapshots(store, 'python3', historical.cases);
+  assert.equal(snapshots[0].publicHash, hubDataset.cases[0].evaluationPayload.publicHash);
+  const migrated = await migrateLegacyHarborExperiment(context, records, historical, snapshots);
+  assert.equal(migrated.missingSnapshots, 0);
+  assert.deepEqual(await migrateLegacyHarborExperiment(context, records, historical, snapshots), migrated);
+  const historicalReportUrl = config.url + '/v1/projects/default/evaluation/benchmark/experiments/' + historicalId;
+  const historicalReport = await (await fetch(historicalReportUrl)).json();
+  assert.equal(historicalReport.metrics.averageScore.value, 100);
+  assert.equal(historicalReport.cases[0].execution.traceId, oldTraceId);
+  assert.equal(historicalReport.cases[0].caseId, historical.cases[0].id);
   await waitFor(async () => (await benchmark.targets(context, asset.id, asset.revision)).items[0].ready, 'Harbor capability was not registered');
   let retriedCase;
   let sourceExperimentId;
@@ -391,9 +429,11 @@ for index, item in enumerate(config['tasks']):
     assert.equal(prep.state, 'ready');
     const draft = { name: 'Harbor ' + count, plan: { ...selection, mode: 'benchmark',
       adapterKey: 'harbor', evaluatorKey: 'harbor', dataset: { id: asset.id, revision: asset.revision, digest: asset.digest },
+      ...(count === 1 && { agentOptions: { runtimeKey: 'legacy-options', definitionDigest: 'sha256:' + '0'.repeat(64), values: {} } }),
       additionalEvaluators: [...refs, customRef],
       environment: { taskId: prep.taskId, contextDigest: prep.contextDigest } } };
     const experiment = await benchmark.create(context, draft, 'experiment-' + count);
+    assert.equal(experiment.plan.agentOptions, undefined);
     assert.deepEqual(await benchmark.create(context, draft, 'experiment-' + count), experiment);
     if (count === 1) sourceExperimentId = experiment.id;
     dropNextCaseReceipt = count === 2;

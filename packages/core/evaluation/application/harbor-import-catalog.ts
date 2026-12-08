@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { BenchmarkManifest } from '../interfaces/benchmark-service';
-import type { HarborImportRecords, HarborImportSource } from '../interfaces/harbor-import';
+import type { HarborCatalogItem, HarborImportRecords, HarborImportSource } from '../interfaces/harbor-import';
+import { benchmarkError } from '../validation/benchmark-input';
 import { runWithHarborLease } from './harbor-work-lease';
 
 export interface HarborImport extends HarborImportSource {
+  name?: string;
+  autoImport?: boolean;
   load(signal: AbortSignal): Promise<BenchmarkManifest>;
 }
 
@@ -17,7 +20,7 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
   function eligible(context: WorkspaceContext) {
     let result = registered.get(context.projectId);
     if (!result) {
-      result = records.register(context, entries).then(conflicts => {
+      result = records.register(context, entries.filter(entry => entry.autoImport !== false)).then(conflicts => {
         for (const id of conflicts) report(new Error(`Harbor dataset ${id} is already registered with another source.`));
         const excluded = new Set(conflicts);
         return ids.filter(id => !excluded.has(id));
@@ -31,6 +34,26 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
   }
 
   return {
+    async catalog(context: WorkspaceContext): Promise<HarborCatalogItem[]> {
+      if (!ids.length) return [];
+      const [rows, manifests] = await Promise.all([records.states(context, ids), records.published(context, ids)]);
+      const states = new Map(rows.map(row => [row.id, row]));
+      const ready = new Map(manifests.map(row => [row.id, row.manifest]));
+      return entries.map(entry => {
+        const state = states.get(entry.id);
+        const manifest = state?.digest === entry.digest ? ready.get(entry.id) : undefined;
+        return { id: entry.id, name: manifest?.name ?? entry.name ?? entry.id,
+          state: manifest ? 'ready' : !state ? 'available' : state.digest !== entry.digest ? 'unavailable' : state.retrying ? 'retrying' : 'importing',
+          ...(manifest && { datasetId: manifest.id, caseCount: manifest.cases.length }) };
+      });
+    },
+    async request(context: WorkspaceContext, id: string) {
+      const source = sources.get(id);
+      if (!source) throw benchmarkError('BENCHMARK_NOT_FOUND', 'not-found', 'The selected dataset is unavailable.');
+      if ((await records.register(context, [source])).length) {
+        throw benchmarkError('HARBOR_IMPORT_SOURCE_CHANGED', 'conflict', 'The configured dataset source has changed.');
+      }
+    },
     async list(context: WorkspaceContext, datasetId?: string) {
       const selected = datasetId === undefined ? ids : ids.filter(id => id === datasetId.toLowerCase());
       if (!selected.length) return [];
@@ -41,7 +64,8 @@ export function createHarborImportCatalog(records: HarborImportRecords, entries:
     async work(context: WorkspaceContext) {
       const allowed = await eligible(context);
       if (!allowed.length || context.signal?.aborted) return false;
-      const id = await records.due(context, allowed);
+      const matched = (await records.states(context, allowed)).filter(row => row.digest === sources.get(row.id)?.digest);
+      const id = matched.length ? await records.due(context, matched.map(row => row.id)) : undefined;
       if (!id) return false;
       const source = sources.get(id)!;
       const claim = { id, digest: source.digest, ticket: randomUUID() };

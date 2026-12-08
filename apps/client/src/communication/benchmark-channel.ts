@@ -18,7 +18,8 @@ export function parseHarborJob(input: unknown, messageId: string): HarborJobInpu
     job.bundle.sizeBytes < 1 || job.bundle.sizeBytes > maximumHarborJobBundleBytes ||
     typeof job.timeoutSeconds !== 'number' || !Number.isSafeInteger(job.timeoutSeconds) ||
     job.timeoutSeconds < 1 || job.timeoutSeconds > 30 * 86400 ||
-    typeof job.callbackToken !== 'string' || !callbackPattern.test(job.callbackToken)) {
+    typeof job.callbackToken !== 'string' || !callbackPattern.test(job.callbackToken) ||
+    (job.selection !== undefined && (!job.selection || !safeText(job.selection.agent, 128) || typeof job.selection.model !== 'string' || job.selection.model.length > 256))) {
     throw new Error('DEVICE_HARBOR_JOB_INVALID');
   }
   return job as HarborJobInput;

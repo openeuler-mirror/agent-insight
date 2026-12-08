@@ -17,7 +17,7 @@ import { useInsightRead } from './InsightReadState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createEvaluationClient } from '@/lib/api/evaluation';
-import { createBenchmarkClient } from '@/lib/api/benchmark';
+import { createBenchmarkClient, type BenchmarkCatalogItem } from '@/lib/api/benchmark';
 import {
   createAgentEvaluationVersionApi, type AgentEvaluationVersion, type AgentEvaluationVersionRef,
 } from '@/lib/api/agent-evaluation-versions';
@@ -186,6 +186,11 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const [datasetId, setDatasetId] = useState(initialDataset?.id ?? '');
   const [pinnedRevision, setPinnedRevision] = useState(initialDataset?.revision);
   const [loadedDataset, setDataset] = useState<DatasetVersion>();
+  const [datasetMenuOpen, setDatasetMenuOpen] = useState(false);
+  const [datasetQuery, setDatasetQuery] = useState('');
+  const [datasetCatalog, setDatasetCatalog] = useState<BenchmarkCatalogItem[]>([]);
+  const [pendingImport, setPendingImport] = useState<{ id: string; name: string }>();
+  const [importedId, setImportedId] = useState<string>();
   const revision = pinnedRevision ?? assets?.datasets.find(item => item.id === datasetId)?.revision;
   const dataset = loadedDataset?.id === datasetId && (!revision || loadedDataset.revision === revision) ? loadedDataset : undefined;
   const [executionCaseSelection, setExecutionCaseSelection] = useState<{ datasetKey: string; ids: ReadonlySet<string> }>();
@@ -224,6 +229,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const creation = useRef<{ content: string; key: string; startKey: string }>(undefined);
   const pending = useRef<AbortController>(undefined);
   const datasetsRequest = useRef<AbortController>(undefined);
+  const importRequest = useRef<AbortController>(undefined);
   const manualTraceSelection = mode === 'score_only' || mode === 'watch';
   const automatic = mode === 'watch' || mode === 'comparison' ? automaticTraceSource(mode, agentName, modelA, modelB) : undefined;
   const eligibleEvaluators = assets
@@ -276,6 +282,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       active.abort();
       pending.current?.abort();
       datasetsRequest.current?.abort();
+      importRequest.current?.abort();
       for (const request of selections.values()) request.abort();
       selections.clear();
     };
@@ -317,6 +324,38 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     }).catch(failure => { if (!active.signal.aborted) setDatasetError(errorMessage(failure)); });
     return () => active.abort();
   }, [projectId, datasetId, revision]);
+
+  useEffect(() => {
+    const active = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    async function load() {
+      try {
+        const { items } = await benchmark.catalog(projectId, active.signal);
+        if (active.signal.aborted) return;
+        setDatasetCatalog(items);
+        if (!pendingImport) return;
+        const item = items.find(entry => entry.id === pendingImport.id);
+        if (item?.state === 'ready' && item.datasetId) {
+          setDatasetId(item.datasetId);
+          setImportedId(item.datasetId);
+          setPendingImport(undefined);
+          setMode(previous => previous === 'comparison' ? previous : 'execute_then_score');
+          setDatasetError('');
+          return;
+        }
+        if (item?.state === 'unavailable') {
+          setPendingImport(undefined);
+          setDatasetError(t('evaluation.experimentDataset.importUnavailable'));
+          return;
+        }
+      } catch (error) {
+        if (!active.signal.aborted && pendingImport) setDatasetError(errorMessage(error));
+      }
+      if (!active.signal.aborted && pendingImport) timeout = setTimeout(() => void load(), 2_000);
+    }
+    void load();
+    return () => { active.abort(); if (timeout) clearTimeout(timeout); };
+  }, [projectId, pendingImport, datasetMenuOpen, t]);
 
   useEffect(() => {
     if (mode !== 'comparison' || !agentName) return;
@@ -430,6 +469,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       : datasetId && dataset?.id !== datasetId ? 'evaluation.experimentForm.selectADataset' : undefined;
 
   function nextStep() {
+    if (pendingImport) return;
     if (step === 1 && designIssue) {
       setError(t(designIssue));
       return;
@@ -458,6 +498,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingImport) return;
     if (pending.current) return;
     if (step < 4) { nextStep(); return; }
     if (designIssue) { setError(t(designIssue)); return; }
@@ -545,29 +586,85 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
 
   const selectedDataset = assets.datasets.find(item => item.id === datasetId);
   const selectedAgent = agents?.find(agent => agent.name === agentName);
+  function chooseDataset(nextDatasetId: string) {
+    importRequest.current?.abort();
+    setDatasetMenuOpen(false);
+    setDataset(undefined);
+    setDatasetError('');
+    setPendingImport(undefined);
+    setImportedId(undefined);
+    setExecutionCaseSelection(undefined);
+    clearTraceSelections();
+    setAdvancedTarget(undefined);
+    setPinnedRevision(undefined);
+    setRefs([]);
+    setDatasetId(nextDatasetId);
+    if (mode !== 'comparison') setMode(nextDatasetId ? 'execute_then_score' : 'score_only');
+  }
+  const datasetRows = [
+    ...assets.datasets.map(item => ({ id: item.id, name: item.name, datasetId: item.id, count: item.caseCount, state: 'ready' as const })),
+    ...datasetCatalog.filter(item => !assets.datasets.some(dataset => dataset.id === item.datasetId))
+      .map(item => ({ ...item, count: item.caseCount })),
+  ].filter(item => item.name.toLocaleLowerCase().includes(datasetQuery.trim().toLocaleLowerCase()));
+  function useCatalogDataset(item: typeof datasetRows[number]) {
+    if (item.datasetId) { chooseDataset(item.datasetId); return; }
+    chooseDataset('');
+    const pending = { id: item.id, name: item.name };
+    setPendingImport(pending);
+    if (item.state !== 'available') return;
+    const active = new AbortController();
+    importRequest.current = active;
+    void benchmark.importDataset(projectId, item.id, active.signal).catch(error => {
+      if (active.signal.aborted) return;
+      setPendingImport(current => current === pending ? undefined : current);
+      setDatasetError(errorMessage(error));
+    }).finally(() => {
+      if (importRequest.current === active) importRequest.current = undefined;
+    });
+  }
+  const datasetStatus = pendingImport ? datasetCatalog.find(item => item.id === pendingImport.id)?.state : undefined;
+  const noDataset = t('evaluation.experimentForm.noDataset');
+  const viewDataset = t('evaluation.experimentDataset.view');
   const datasetFields = <>
-    <label className="block">
-      <span style={wizardLabel}>{t('evaluation.experimentForm.optionalDataset')}</span>
-      <select style={wizardField} value={datasetId} onChange={event => {
-        const nextDatasetId = event.target.value;
-        setDataset(undefined);
-        setDatasetError('');
-        setExecutionCaseSelection(undefined);
-        clearTraceSelections();
-        setAdvancedTarget(undefined);
-        setPinnedRevision(undefined);
-        setRefs([]);
-        setDatasetId(nextDatasetId);
-        if (mode !== 'comparison') setMode(nextDatasetId ? 'execute_then_score' : 'score_only');
-      }}>
-        <option value="">{t('evaluation.experimentForm.noDataset')}</option>
-        {datasetId && !selectedDataset && <option value={datasetId}>{dataset?.name ?? datasetId} · v{dataset?.revision ?? revision ?? t('evaluation.experimentForm.latest')}</option>}
-        {assets.datasets.map(item => <option key={item.id} value={item.id}>
-          {item.name} · v{item.id === datasetId && pinnedRevision ? pinnedRevision : item.revision}{item.datasetKind === 'benchmark' ? ' · Benchmark' : ''}
-        </option>)}
-      </select>
-    </label>
-    {!assets.datasets.length && <Link href="/dataset/new" className="text-sm text-primary hover:underline">{t('evaluation.experimentForm.createDataset')}</Link>}
+    <div className="relative" onKeyDown={event => { if (event.key === 'Escape') setDatasetMenuOpen(false); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDatasetMenuOpen(false); }}>
+      <span id={modelOptionsId + '-dataset-label'} style={wizardLabel}>{t('evaluation.experimentForm.optionalDataset')}</span>
+      <button style={{ ...wizardField, textAlign: 'left' }} type="button" aria-expanded={datasetMenuOpen}
+        aria-labelledby={modelOptionsId + '-dataset-label ' + modelOptionsId + '-dataset-name'}
+        onClick={() => { setDatasetQuery(''); setDatasetMenuOpen(value => !value); }}>
+        <span id={modelOptionsId + '-dataset-name'}>{pendingImport?.name ?? dataset?.name ?? selectedDataset?.name ?? (datasetId || noDataset)}</span>
+        <span className="float-right" aria-hidden="true">⌄</span>
+      </button>
+      {datasetMenuOpen && <div className="absolute z-30 mt-1 w-full rounded-xl border border-border bg-background p-2 shadow-lg">
+        <Input autoFocus value={datasetQuery} aria-label={t('evaluation.experimentDataset.search')} placeholder={t('evaluation.experimentDataset.search')}
+          onChange={event => setDatasetQuery(event.target.value)} />
+        <ul className="mt-1 max-h-72 overflow-y-auto">
+          {!datasetQuery && <li><button type="button" className="w-full rounded p-2 text-left text-sm hover:bg-background-secondary"
+            onClick={() => chooseDataset('')}>{noDataset}</button></li>}
+          {datasetRows.map(item => <li key={item.id + (item.datasetId ? '-ready' : '-catalog')} className="flex items-center gap-2 rounded px-2 hover:bg-background-secondary">
+            <button type="button" className="flex flex-1 justify-between gap-4 py-2 text-left text-sm" disabled={item.state === 'unavailable'}
+              onClick={() => useCatalogDataset(item)}>
+              <span>{item.name}</span>
+              <span className="shrink-0 text-foreground-muted">
+                {item.count !== undefined && t('evaluation.experimentDataset.caseCount', { count: item.count })}{' '}
+                {t('evaluation.experimentDataset.state.' + item.state)}
+              </span>
+            </button>
+            {item.datasetId && <Link href={'/dataset/' + encodeURIComponent(item.datasetId)} target="_blank" rel="noopener"
+              className="shrink-0 text-xs text-primary hover:underline">{viewDataset}</Link>}
+          </li>)}
+        </ul>
+        {datasetQuery && !datasetRows.length && <p className="p-2 text-sm text-foreground-muted">{t('evaluation.experimentDataset.noMatch')}</p>}
+      </div>}
+    </div>
+    {pendingImport && <p role="status" className="text-sm text-foreground-muted">
+      {t(datasetStatus === 'retrying' ? 'evaluation.experimentDataset.state.retrying' : 'evaluation.experimentDataset.state.importing')}
+    </p>}
+    {!!datasetId && <div className="flex gap-3 text-sm">
+      {importedId === datasetId && <span role="status" className="text-success">{t('evaluation.experimentDataset.imported')}</span>}
+      <Link href={'/dataset/' + encodeURIComponent(datasetId)} target="_blank" rel="noopener" className="text-primary hover:underline">{viewDataset}</Link>
+    </div>}
+    {!assets.datasets.length && !datasetCatalog.length && <Link href="/dataset/new" className="text-sm text-primary hover:underline">{t('evaluation.experimentForm.createDataset')}</Link>}
     {assets.nextDatasetCursor && <Button type="button" variant="outline" size="sm" disabled={loadingDatasets}
       onClick={() => void loadMoreDatasets()}>{t('evaluation.experimentForm.loadMoreDatasets')}</Button>}
     {datasetError && <p role="alert" className="break-words text-sm text-error">{datasetError}</p>}

@@ -1,6 +1,6 @@
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
-import { deviceBenchmarkKind, supportsHarborJob, type HarborCaseResult, type HarborJobProgress,
-  type HarborJobResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import { deviceBenchmarkKind, supportsHarborJob, supportsHarborPreparation, type HarborCaseResult, type HarborJobProgress,
+  type HarborJobResult, type HarborPreparationResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import type { BenchmarkDeviceSocket, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { benchmarkError, benchmarkString } from '../../../../packages/core/evaluation/validation/benchmark-input';
 import type { DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
@@ -29,23 +29,27 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
   completeHarborCase(context: WorkspaceContext, clientId: string, id: string, attempt: number,
     result: HarborCaseResult<BenchmarkExecutionCompletion>): Promise<void>;
   renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number): Promise<void>;
+  completeHarborPreparation?(context: WorkspaceContext, clientId: string, id: string, attempt: number, result: HarborPreparationResult): Promise<DeviceSocketState>;
   stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }): Promise<boolean>;
 }, registeredDeviceOwner: (context: WorkspaceContext & { ownerId?: string }) => WorkspaceContext): DeviceSocketHandler {
   const benchmarkDevice = nativeBenchmark.deviceSocket;
   return {
     type: deviceBenchmarkKind, version: '1',
-    register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId, supportsHarborJob(inventory)),
+    register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId,
+      supportsHarborJob(inventory), supportsHarborPreparation(inventory)),
     refresh: (context, candidates) => benchmarkDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
       context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
     async readyClients(context, candidates) {
       const owned = candidates.filter(({ context }) => context.ownerId);
-      const [legacy, harbor] = await Promise.all([
+      const [legacy, harbor, preparations] = await Promise.all([
         benchmarkDevice.readyClients(context, owned.map(({ clientId }) => clientId)),
         benchmarkDevice.readyClients(context, owned.filter(({ inventory }) => supportsHarborJob(inventory)).map(({ clientId }) => clientId), true),
+        benchmarkDevice.readyClients(context, owned.filter(({ inventory }) => supportsHarborPreparation(inventory)).map(({ clientId }) => clientId), true, true),
       ]);
-      return [...legacy, ...harbor];
+      return [...legacy, ...harbor, ...preparations];
     },
-    claim: (context, clientId, inventory) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId, supportsHarborJob(inventory)),
+    claim: (context, clientId, inventory) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId,
+      supportsHarborJob(inventory), supportsHarborPreparation(inventory)),
     async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
       return (await benchmarkDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;
     },
@@ -59,6 +63,13 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
     },
     async complete(context, clientId, { messageId, attempt, result }) {
       const owner = registeredDeviceOwner(context);
+      if (nativeBenchmark.completeHarborPreparation && result && typeof result === 'object' && 'kind' in result && result.kind === 'harbor-prepare') {
+        const issue = 'issue' in result ? result.issue : undefined;
+        if (issue !== undefined && (typeof issue !== 'string' || !/^DEVICE_HARBOR_[A-Z0-9_]{1,64}$/.test(issue))) {
+          throw benchmarkError('HARBOR_PREPARATION_RESULT_INVALID', 'invalid-input', 'Invalid Harbor preparation result.');
+        }
+        return nativeBenchmark.completeHarborPreparation(owner, clientId, messageId, attempt, { kind: 'harbor-prepare', issue });
+      }
       const caseResult = parseHarborCaseResult(result);
       if (caseResult) {
         await nativeBenchmark.completeHarborCase(owner, clientId, messageId, attempt, caseResult);

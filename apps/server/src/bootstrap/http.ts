@@ -643,6 +643,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     records: createBenchmarkRecords(runner), artifacts, devices: deviceLifecycle, signingKey, faultModes: builtinFaultModes.list,
     deviceLeaseMs: positiveInt('EVALUATION_BENCHMARK_DEVICE_LEASE_MS', 30_000, 1000, 120_000),
     manifest: benchmarkManifest,
+    harborPreflight: true,
     importedManifests: harborImports?.list,
     harbor: process.env.EVALUATION_HARBOR_STORE
       ? createHarborBenchmark(process.env.EVALUATION_HARBOR_STORE, artifacts, process.env.EVALUATION_HARBOR_PYTHON,
@@ -650,6 +651,22 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
       : undefined,
     additionalEvaluation: {
       evaluators, readTrajectory: experimentEvidence.readTrajectory,
+      async resolveEnterpriseTrace(context, { sessionId, requestId }) {
+        const page = await indexedBrowser.listExecutions(context, { taskId: sessionId, scope: 'main', limit: 20 });
+        if (page.nextCursor) return;
+        const matches = [];
+        for (const candidate of page.items) {
+          if (!candidate.traceId) continue;
+          const { spans } = await service.getTraceDetail(context, candidate.traceId);
+          if (spans.some(span => {
+            const a = span.attributes;
+            return span.endTimeUnixNano && (a['agentteam.session.id'] ?? a['gen_ai.conversation.id']) === sessionId &&
+              a['openjiuwen.execution.subject.kind'] === 'main_agent' && a['openjiuwen.request.id'] === requestId &&
+              (a['openjiuwen.trace.root'] ? a['openjiuwen.trace.complete'] === true : !span.parentSpanId && span.name.startsWith('team.'));
+          })) matches.push(candidate.traceId);
+        }
+        if (matches.length === 1) return matches[0];
+      },
       custom: { resolve: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory },
       async freezeTrace(context, traceId, key) {
         try {
@@ -1073,6 +1090,7 @@ const evaluationController = createEvaluationController(datasets, {
   evaluators,
   maxBodyBytes: maxEvaluationBodyBytes,
   benchmark,
+  harborCatalog: harborImports,
 });
 const findIndexedTrace = traceTagExecutionLookup(service);
 const executionAnnotations = createExecutionAnnotationRecords(runner);

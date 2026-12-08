@@ -11,7 +11,7 @@ export interface PlatformClient {
   status: DeviceStatus;
   lastSeenAt: string;
   agentVersion?: string;
-  platforms: { id: RasPlatform; version?: string; models?: string[] }[];
+  platforms: { id: RasPlatform; version?: string; models?: string[]; benchmarkAgents?: { id: string; models: string[] }[] }[];
 }
 
 export interface PlatformClientQuery {

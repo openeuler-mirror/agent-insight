@@ -139,6 +139,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   }, [projectId, taskId, checking, preparationRefresh]);
 
   const target = targets?.[targetIndex];
+  const selectedModels = target?.agentModels?.[agent] ?? target?.models ?? [];
   const runtimes = target && agent
     ? target.parameterDefinitions.filter(item => item.targets.some(value => value.platform === target.platform && value.agent === agent))
     : [];
@@ -206,13 +207,17 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     const nextAgent = chosenAgent ?? next?.agents[0] ?? '';
     setTargetIndex(index);
     setAgent(nextAgent);
-    setModel('');
+    const models = next?.agentModels?.[nextAgent] ?? next?.models ?? [];
+    setModel(dataset.benchmark?.adapterKey === 'harbor' && models.length === 1 ? models[0] : '');
     configure(next?.parameterDefinitions.find(item =>
       item.targets.some(value => value.platform === next.platform && value.agent === nextAgent)));
   }
 
   function selection(): BenchmarkSelection {
     if (!target || !benchmark) throw new Error(t('evaluation.benchmarkExperimentForm.noExecutionTargetsAreAvailableFor') + ' · WEB_BENCHMARK_TARGET');
+    if (benchmark.adapterKey === 'harbor' && !selectedModels.includes(model)) {
+      throw new Error(t('evaluation.benchmarkExperimentForm.selectHarborModel'));
+    }
     let agentOptions: BenchmarkAgentOptions | undefined;
     if (runtime) {
       let parameters = values;
@@ -384,8 +389,8 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
             <label className="block space-y-1 text-sm">{t('evaluation.benchmarkExperimentForm.model')}<select className={field} value={model} onChange={event => {
               setModel(event.target.value); resetPreparation();
             }}>
-              <option value="">{t('evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
-              {target.models.map(value => <option key={value}>{value}</option>)}
+              <option value="">{t(benchmark?.adapterKey === 'harbor' ? 'evaluation.benchmarkExperimentForm.selectHarborModel' : 'evaluation.benchmarkExperimentForm.useTheDeviceSDefaultModel')}</option>
+              {selectedModels.map(value => <option key={value}>{value}</option>)}
             </select></label>
           </div>
           {target.executionProfile && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.runConfiguration', { key: target.executionProfile.label ?? target.executionProfile.key })}</p>}
@@ -459,10 +464,17 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           disabled={benchmark?.status !== 'ready' || !caseIds.length || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
         {preparation && <div aria-live="polite" className="space-y-1 text-sm">
           <p role={preparation.task.state === 'failed' || preparation.task.state === 'needs_action' ? 'alert' : 'status'}>
-            {preparation.task.message} · {preparation.task.taskId}
+            {preparation.task.state === 'checking' ? t('evaluation.benchmarkExperimentForm.preparationChecking')
+              : preparation.task.state === 'ready' ? t('evaluation.benchmarkExperimentForm.preparationReady')
+                : preparation.task.issues.length ? t('evaluation.benchmarkExperimentForm.preparationNeedsAction')
+                  : preparation.task.message} · {preparation.task.taskId}
             {(preparation.task.state === 'failed' || preparation.task.state === 'needs_action') && !preparation.task.issues.length && ' · WEB_BENCHMARK_ENVIRONMENT'}
           </p>
-          {preparation.task.issues.map(issue => <p key={issue.code} className="text-error">{issue.message} · {issue.code}</p>)}
+          {preparation.task.issues.map(issue => {
+            const key = 'evaluation.benchmarkExperimentForm.preparationIssue.' + issue.code;
+            const message = t(key);
+            return <p key={issue.code} className="text-error">{message === key ? issue.message : message} · {issue.code}</p>;
+          })}
         </div>}
         {checking && error && <Button type="button" size="sm" variant="outline"
           onClick={() => { setError(''); refreshPreparation(value => value + 1); }}>{t('evaluation.benchmarkExperimentForm.refreshSetupProgress')}</Button>}

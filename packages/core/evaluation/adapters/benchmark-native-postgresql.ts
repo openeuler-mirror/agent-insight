@@ -5,7 +5,7 @@ import { defineStatement as statement } from '../../foundation/storage/runtime/s
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
 import { benchmarkError } from '../validation/benchmark-input';
 import type {
-  BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords,
+  BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, NativeHarborPreparation, NativePreparationRecord,
 } from '../application/benchmark-native-records';
 import type { BenchmarkEnvironment, BenchmarkExperiment } from '../interfaces/benchmark-service';
 import { settledBenchmarkStates } from '../application/benchmark';
@@ -90,6 +90,23 @@ const addPreparation = statement<'write', Select & { payload: string }, never>('
   `INSERT INTO ${preparationTable} (project_id,workspace_id,owner_id,preparation_id,record_json)
     VALUES ($1,$2,$3,$4,$5) ON CONFLICT (project_id,workspace_id,owner_id,preparation_id) DO NOTHING`,
   c => [...selected(c), c.payload]);
+const lockPreparation = statement<'lock', Select, TextRow>('lock', 'benchmark.prepare-lock',
+  `SELECT record_json FROM ${preparationTable} WHERE ${owner} AND preparation_id=$4`, selected);
+const savePreparation = statement<'write', Select & { row: NativePreparationRecord }, never>('write', 'benchmark.prepare-update',
+  `UPDATE ${preparationTable} SET record_json=$5 WHERE ${owner} AND preparation_id=$4`, c => [...selected(c), JSON.stringify(c.row)]);
+const preparationClient = "(record_json::jsonb->'harbor'->>'clientId')";
+const runnablePreparation = (at: string) =>
+  `record_json::jsonb->'preparation'->>'state'='checking'
+   AND (record_json::jsonb->'harbor'->>'expiresAt')::bigint>${at}
+   AND COALESCE((record_json::jsonb->'harbor'->>'offeredUntil')::bigint,0)<=${at}`;
+const pendingPreparation = statement<'read', Owned & { clientId: string; at: number }, { preparation_id: string }>('read',
+  'benchmark.prepare-pending', `SELECT preparation_id FROM ${preparationTable} WHERE ${owner} AND ${preparationClient}=$4
+   AND ${runnablePreparation('$5')} ORDER BY preparation_id LIMIT 1`, c => [...values(c), c.clientId, c.at]);
+const preparationClients = statement<'read', Pick<Owned, 'projectId' | 'workspaceId'> & { clients: readonly string[]; at: number },
+  { client_id: string }>('read', 'benchmark.prepare-clients',
+  `SELECT DISTINCT ${preparationClient} AS client_id FROM ${preparationTable}
+   WHERE project_id=$1 AND workspace_id=$2 AND ${preparationClient}=ANY($3::varchar[]) AND ${runnablePreparation('$4')}`,
+  c => [c.projectId, c.workspaceId, c.clients, c.at]);
 const listCases = statement<'read', Select, TextRow>('read', 'benchmark.cases-list', caseList, selected);
 const lockCases = statement<'lock', Select, TextRow>('lock', 'benchmark.cases-lock', caseList, selected);
 const readCase = statement<'read', Select, TextRow>('read', 'benchmark.case-read', caseRead, selected);
@@ -135,16 +152,19 @@ const socketClients = statement<'read', Pick<Owned, 'projectId' | 'workspaceId'>
     AND ${socketCandidate('$4')}
     AND (CASE WHEN $5 THEN ${harborLeader} IS NOT NULL ELSE ${harborAnchor} IS NULL END)
     ORDER BY c.client_id`, c => [c.projectId, c.workspaceId, c.clientIds, new Date(c.at), c.harbor]);
-const poll = statement<'write', Owned & { clientId: string; harbor?: boolean }, never>('write', 'benchmark.device-poll',
-  `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at,harbor_jobs)
-    VALUES ($1,$2,$3,$4,clock_timestamp(),COALESCE($5::boolean,false))
+const poll = statement<'write', Owned & { clientId: string; harbor?: boolean; preparation?: boolean }, never>('write', 'benchmark.device-poll',
+  `INSERT INTO benchmark_native_devices (project_id,workspace_id,owner_id,client_id,polled_at,harbor_jobs,harbor_preparation)
+    VALUES ($1,$2,$3,$4,clock_timestamp(),COALESCE($5::boolean,false),COALESCE($6::boolean,false))
     ON CONFLICT (project_id,workspace_id,owner_id,client_id) DO UPDATE SET polled_at=excluded.polled_at,
-      harbor_jobs=COALESCE($5::boolean,benchmark_native_devices.harbor_jobs)
+      harbor_jobs=COALESCE($5::boolean,benchmark_native_devices.harbor_jobs),
+      harbor_preparation=COALESCE($6::boolean,benchmark_native_devices.harbor_preparation)
     WHERE benchmark_native_devices.polled_at < clock_timestamp() - interval '15 seconds'
-      OR ($5 IS NOT NULL AND benchmark_native_devices.harbor_jobs<>excluded.harbor_jobs)`, c => [...values(c), c.clientId, c.harbor ?? null]);
-const activeDevices = statement<'read', Owned & { harbor: boolean }, { client_id: string }>('read', 'benchmark.active-devices',
+      OR ($5 IS NOT NULL AND benchmark_native_devices.harbor_jobs<>excluded.harbor_jobs)
+      OR ($6 IS NOT NULL AND benchmark_native_devices.harbor_preparation<>excluded.harbor_preparation)`,
+  c => [...values(c), c.clientId, c.harbor ?? null, c.preparation ?? null]);
+const activeDevices = statement<'read', Owned & { harbor: boolean; preparation: boolean }, { client_id: string }>('read', 'benchmark.active-devices',
   `SELECT client_id FROM benchmark_native_devices WHERE ${owner} AND polled_at > clock_timestamp() - interval '90 seconds'
-     AND (NOT $4 OR harbor_jobs)`, c => [...values(c), c.harbor]);
+     AND (NOT $4 OR harbor_jobs) AND (NOT $5 OR harbor_preparation)`, c => [...values(c), c.harbor, c.preparation]);
 const refreshDevice = statement<'write', Owned & { clientId: string }, never>('write', 'benchmark.device-refresh',
   `UPDATE benchmark_native_devices SET polled_at=clock_timestamp() WHERE ${owner} AND client_id=$4
     AND polled_at < clock_timestamp() - interval '15 seconds'`, c => [...values(c), c.clientId]);
@@ -247,21 +267,42 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
       }).reverse();
     });
   const createPreparationOperation = storage.transaction('create-preparation',
-    async (session, context, preparation: BenchmarkEnvironment, requestHash: string) => {
+    async (session, context, preparation: BenchmarkEnvironment, requestHash: string, harbor?: NativeHarborPreparation) => {
       const key = { ...context, id: preparation.taskId };
-      await session.execute(addPreparation, { ...key, payload: JSON.stringify({ requestHash, preparation }) });
-      const prior = data<{ requestHash: string; preparation: BenchmarkEnvironment }>((await session.query(readPreparation, key))[0]);
+      const inserted = await session.execute(addPreparation, { ...key, payload: JSON.stringify({ requestHash, preparation, harbor }) });
+      if (harbor && inserted.affectedRows === 1) await notifyWork(session, 'device-execution');
+      const prior = data<NativePreparationRecord>((await session.query(readPreparation, key))[0]);
       if (prior.requestHash !== requestHash) throw conflict();
       return prior.preparation;
     });
   const getPreparationOperation = storage.snapshot('get-preparation',
-    async (session, context, id: string) =>
-      data<{ preparation: BenchmarkEnvironment }>((await session.query(readPreparation, { ...context, id }))[0]).preparation);
+    async (session, context, id: string) => {
+      const { preparation, harbor } = data<NativePreparationRecord>((await session.query(readPreparation, { ...context, id }))[0]);
+      if (harbor && preparation.state === 'checking' && harbor.expiresAt <= await storageTime(session)) {
+        return { ...preparation, state: 'needs_action' as const, message: 'The execution device did not complete the environment check in time.',
+          issues: [{ code: 'HARBOR_PREPARATION_TIMEOUT', message: 'Confirm the execution device is online and can receive commands.' }] };
+      }
+      return preparation;
+    });
+  const findPreparation = storage.snapshot('find-harbor-preparation', async (session, context, clientId: string) =>
+    (await session.query(pendingPreparation, { ...context, clientId, at: await storageTime(session) }))[0]?.preparation_id);
+  const findPreparationClients = storage.snapshot('find-harbor-preparation-clients', async (session, context, clients: readonly string[]) =>
+    (await session.query(preparationClients, { ...context, clients, at: await storageTime(session) })).map(row => row.client_id));
+
+  const changeHarborPreparation = storage.transaction('change-harbor-preparation',
+    async <T>(session: WriteSession, context: WorkspaceContext, id: string, change: (record: NativePreparationRecord, at: number) => T) => {
+      const key = { ...context, id };
+      const [before] = await session.lockRows(lockPreparation, key, 'exclusive');
+      const row = data<NativePreparationRecord>(before);
+      const result = change(row, await storageTime(session));
+      if (JSON.stringify(row) !== before.record_json) await session.execute(savePreparation, { ...key, row });
+      return result;
+    });
   const lookupCaseOperation = storage.snapshot('lookup-case',
     async (session, context, kind: 'execution' | 'evaluation', projectId: string, id: string) =>
       location(context, (await session.query(kind === 'execution' ? byRun : byEvaluation, { projectId, id }))[0]));
-  const recordPollOperation = storage.transaction('record-poll', async (session, context, clientId: string, harbor?: boolean) => {
-    await session.execute(poll, { ...context, clientId, harbor });
+  const recordPollOperation = storage.transaction('record-poll', async (session, context, clientId: string, harbor?: boolean, preparation?: boolean) => {
+    await session.execute(poll, { ...context, clientId, harbor, preparation });
   });
   const refreshDevicesOperation = storage.transaction('refresh-devices', async (session, context,
     devices: readonly { clientId: string; ownerId: string }[],
@@ -269,8 +310,8 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     await session.executeMany(refreshDevice, devices.map(device => ({ ...context, clientId: device.clientId, principalId: device.ownerId })));
   });
   const activeDevicesOperation = storage.snapshot('active-devices',
-    async (session, context, harbor: boolean = false) =>
-      new Set((await session.query(activeDevices, { ...context, harbor })).map(row => row.client_id)));
+    async (session, context, harbor: boolean = false, preparation: boolean = false) =>
+      new Set((await session.query(activeDevices, { ...context, harbor, preparation })).map(row => row.client_id)));
   const readySocketClients = storage.snapshot('ready-socket-clients',
     async (session, context, clientIds: readonly string[], at: number, harbor: boolean) =>
       (await session.query(socketClients, { ...context, clientIds, at: harbor ? await storageTime(session) : at, harbor })).map(row => row.client_id));
@@ -348,6 +389,9 @@ export function createBenchmarkRecords(runner: TransactionRunner<WorkspaceContex
     changeExperiment,
     createPreparation: createPreparationOperation,
     getPreparation: getPreparationOperation,
+    pendingHarborPreparation: findPreparation,
+    readyHarborPreparations: (context, clients) => clients.length ? findPreparationClients(context, clients) : Promise.resolve([]),
+    changeHarborPreparation,
     lookup(projectId, kind, id, requestId = 'benchmark-callback') {
       const context = jobContext(projectId, requestId);
       return lookupCaseOperation(context, kind, projectId, id);

@@ -13,6 +13,42 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/evaluation/benchmark/dataset-catalog": {
+      "parameters": [{ "name": "projectId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "operationId": "listSupportedBenchmarkDatasets",
+        "summary": "列出支持评测的数据集及导入状态",
+        "responses": {
+          "200": {
+            "description": "当前项目可选择的目录及本地状态。",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["items"],
+              "properties": { "items": { "type": "array", "items": {
+                "type": "object", "required": ["id", "name", "state"],
+                "properties": { "id": { "type": "string" }, "name": { "type": "string" },
+                  "state": { "type": "string", "enum": ["available", "importing", "retrying", "ready", "unavailable"] },
+                  "datasetId": { "type": "string" }, "caseCount": { "type": "integer", "minimum": 1 } }
+              } } }
+            } } }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/evaluation/benchmark/dataset-catalog/{id}/import": {
+      "parameters": [
+        { "name": "projectId", "in": "path", "required": true, "schema": { "type": "string" } },
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9_-]{1,128}$" } }
+      ],
+      "post": {
+        "operationId": "requestSupportedBenchmarkDataset",
+        "summary": "将已配置题集加入导入队列",
+        "responses": {
+          "202": { "description": "已经登记。重复请求复用同一个项目内的导入状态。" },
+          "404": { "description": "目录没有该题集。" },
+          "409": { "description": "相同题集标识绑定了不同来源。" }
+        }
+      }
+    },
     "/v1/projects/{projectId}/evaluation/datasets/{datasetId}/draft": {
       "parameters": [
         {
@@ -736,6 +772,14 @@
       "get": {
         "operationId": "listEvaluators",
         "summary": "查看已注册的评估器及其必需输入",
+        "parameters": [
+          {
+            "name": "includeBenchmark",
+            "in": "query",
+            "description": "传入 1 时同时返回已就绪数据集的官方评估器。",
+            "schema": { "type": "string", "enum": ["1"] }
+          }
+        ],
         "responses": {
           "200": {
             "description": "评估器清单",
@@ -767,6 +811,14 @@
                             "type": "array",
                             "items": {
                               "type": "string"
+                            }
+                          },
+                          "benchmarkDataset": {
+                            "type": "object",
+                            "required": ["id", "name"],
+                            "properties": {
+                              "id": { "type": "string" },
+                              "name": { "type": "string" }
                             }
                           }
                         }

@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { EvaluationAsset } from '../interfaces/evaluation-service';
 import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
-  type HarborJobResult } from '../../foundation/device-protocol/benchmark-execution';
+  type HarborJobResult, type HarborPreparationResult } from '../../foundation/device-protocol/benchmark-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
@@ -80,7 +80,7 @@ function status(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmar
 }
 
 function fullySettled(row: NativeBenchmarkCase) {
-  return settledBenchmarkCase(row.result) && row.additionalEvaluation?.state !== 'pending';
+  return settledBenchmarkCase(row.result) && (row.additionalEvaluation?.traceOnly || row.additionalEvaluation?.state !== 'pending');
 }
 
 function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
@@ -109,6 +109,7 @@ export interface NativeBenchmarkConfig {
   harborExecutionLeaseMs?: number;
   harborWorkerLeaseMs?: number;
   harbor?: HarborBenchmark;
+  harborPreflight?: boolean;
   additionalEvaluation?: HarborAdditionalEvaluation;
   now?: () => number;
 }
@@ -122,6 +123,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   completeHarborCase(context: WorkspaceContext, clientId: string, id: string, attempt: number,
     result: HarborCaseResult<BenchmarkExecutionCompletion>): Promise<void>;
   renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number): Promise<void>;
+  completeHarborPreparation(context: WorkspaceContext, clientId: string, id: string, attempt: number,
+    result: HarborPreparationResult): Promise<'processed' | 'failed'>;
   stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }): Promise<boolean>;
   retryHarborCase(context: WorkspaceContext, experimentId: string, caseId: string, key: string): Promise<{ id: string; state: 'queued' }>;
   retryHarborResult(context: WorkspaceContext, experimentId: string, resultId: string, key: string): Promise<{ id: string; state: 'queued' }>;
@@ -170,8 +173,9 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     return { id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest) };
   }
   const callbacks = createNativeBenchmarkCallbacks(config);
+  const executionLeaseMs = config.harborExecutionLeaseMs ?? 90_000;
   const harborJobs = createHarborJobs(records, config.artifacts, config.harbor, callbacks.harborToken, now, deviceLeaseMs,
-    config.harborExecutionLeaseMs ?? 90_000, runRows);
+    executionLeaseMs, runRows);
 
   function executionJob(record: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, row: NativeBenchmarkCase): BenchmarkDeviceJob {
     const { plan } = record.experiment;
@@ -189,10 +193,31 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   }
 
   const deviceSocket: BenchmarkDeviceSocket = {
-    register: (context, clientId, harbor) => records.recordPoll(context, clientId, harbor),
+    register: (context, clientId, harbor, preparation) => records.recordPoll(context, clientId, harbor, preparation),
     refresh: (context, clients) => records.refreshDevices(context, clients),
-    readyClients: (context, clients, harbor) => records.readySocketClients(context, clients, now(), harbor),
-    async claim(context, clientId, supportsHarbor) {
+    readyClients: (context, clients, harbor, preparation) => preparation
+      ? records.readyHarborPreparations?.(context, clients) ?? Promise.resolve([])
+      : records.readySocketClients(context, clients, now(), harbor),
+    async claim(context, clientId, supportsHarbor, supportsPreparation) {
+      if (supportsPreparation && config.harborPreflight && records.pendingHarborPreparation && records.changeHarborPreparation) {
+        const id = await records.pendingHarborPreparation(context, clientId);
+        const command = id && await records.changeHarborPreparation(context, id, ({ harbor, preparation }, current) => {
+          if (!harbor || harbor.clientId !== clientId || preparation.state !== 'checking' ||
+            current >= harbor.expiresAt || (harbor.offeredUntil ?? 0) > current) return;
+          const bytes = Buffer.from(JSON.stringify(harbor.input));
+          harbor.digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+          harbor.attempt = (harbor.attempt ?? 0) + 1;
+          harbor.offeredUntil = current + deviceLeaseMs;
+          harbor.acknowledged = false;
+          return { bytes, input: harbor.input, attempt: harbor.attempt };
+        });
+        if (id && command) {
+          const { bytes, input, attempt } = command;
+          async function* content() { yield bytes; }
+          return { messageId: id, correlationId: id, type: deviceBenchmarkKind, version: '1', attempt, input,
+            payload: await config.artifacts.put(context, content()) };
+        }
+      }
       if (supportsHarbor) {
         const job = await harborJobs.claim(context, clientId);
         if (job) return job;
@@ -224,6 +249,16 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         version: '1', attempt, input, payload };
     },
     async acknowledge(context, clientId, messageId, { attempt, receivedDigest }) {
+      if (messageId.startsWith('bp-') && records.changeHarborPreparation) {
+        return records.changeHarborPreparation(context, messageId, ({ preparation, harbor }, current) => {
+          if (!harbor || harbor.clientId !== clientId || harbor.attempt !== attempt || harbor.digest !== receivedDigest) throw staleBenchmarkAttempt();
+          if (preparation.state !== 'checking' || current >= harbor.expiresAt) return { state: 'failed' as const };
+          if ((harbor.offeredUntil ?? 0) <= current) throw staleBenchmarkAttempt();
+          harbor.acknowledged = true;
+          harbor.offeredUntil = Math.min(current + executionLeaseMs, harbor.expiresAt);
+          return { state: 'received' as const };
+        });
+      }
       const locator = await locateDevice(context, clientId, messageId);
       if ((await records.getCase(locator)).harborJob) return { state: await harborJobs.acknowledge(locator, attempt, receivedDigest) };
       const current = now();
@@ -255,32 +290,38 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   async function targets(context: WorkspaceContext, adapterKey: string) {
     const isHarbor = adapterKey === 'harbor';
     const availableEvaluator = isHarbor ? config.harbor : config.dispatchEvaluation;
-    const [registered, workers] = await Promise.all([devices.listRegistered(context), records.activeDevices(context, isHarbor)]);
+    const [registered, workers] = await Promise.all([devices.listRegistered(context),
+      records.activeDevices(context, isHarbor, isHarbor && config.harborPreflight === true)]);
     return registered.flatMap(device => device.platforms.map(platform => {
       const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
       const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
-      const agents = isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
+      const agentModels = isHarbor && platform.benchmarkAgents
+        ? Object.fromEntries(platform.benchmarkAgents.map(agent => [agent.id, agent.models])) : undefined;
+      const agents = agentModels ? Object.keys(agentModels) : isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
       return { clientId: device.id, name: device.name, hostname: device.hostname, platform: platform.id,
-        agents, models: platform.models ?? [], ready, canPrepare: ready,
+        agents, models: platform.models ?? [], ...(agentModels && { agentModels }), ready, canPrepare: ready,
         unavailableReasons, missingCapabilities, parameterDefinitions: [] };
     }));
   }
 
   function selectionDigest(targetAsset: EvaluationAsset, selection: BenchmarkSelection) {
     const { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions } = selection;
-    return benchmarkFingerprint([targetAsset, { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions }]);
+    return benchmarkFingerprint([targetAsset, { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency,
+      ...(agentOptions && Object.keys(agentOptions.values).length && { agentOptions }) }]);
   }
 
   function validateCases(selected: BenchmarkSelection, source: BenchmarkManifest) {
     const cases = new Set(source.cases.map(row => row.id));
-    if (selected.caseIds.some(caseId => !cases.has(caseId)) || selected.agentOptions) throw changed();
+    if (selected.caseIds.some(caseId => !cases.has(caseId)) ||
+      selected.agentOptions && Object.keys(selected.agentOptions.values).length) throw changed();
   }
 
   async function selectionReady(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
     const target = (await targets(context, adapterKey)).find(item => item.clientId === selection.clientId && item.platform === selection.platform);
+    if (adapterKey === 'harbor' && config.harborPreflight && !selection.model) return false;
     return !!target?.ready && target.agents.some(agent => agent === selection.agent) &&
-      (!selection.model || target.models.includes(selection.model));
+      (!selection.model || (target.agentModels?.[selection.agent] ?? target.models).includes(selection.model));
   }
 
   async function readySelection(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
@@ -300,7 +341,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const official: BenchmarkExperimentOverview['results'] = result.runStatus === 'evaluated' && result.score !== null
         ? [{ caseId: result.caseId, status: 'scored', score: result.score, minimum: 0, maximum: 100,
           evaluator: { key: record.manifest.evaluatorKey, version: '1' } }] : [];
-      const supplemental = additionalEvaluation?.results ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
+      const supplemental = (!additionalEvaluation?.traceOnly ? additionalEvaluation?.results : undefined) ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
         result.runStatus !== 'cancelled' ? (record.experiment.plan.additionalEvaluators ?? []).map(ref =>
           unavailableHarborResult(result.caseId, ref, 'BENCHMARK_ADDITIONAL_CASE_FAILED', result.execution.traceId ?? undefined)) : []);
       return [...official, ...supplemental];
@@ -311,8 +352,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   }
 
   function draftRecord(draft: BenchmarkDraft, source: BenchmarkManifest): NativeBenchmarkExperiment {
-    const selected = new Set(draft.plan.caseIds);
-    return { manifest: { ...source, cases: source.cases.filter(item => selected.has(item.id)) }, experiment: { ...draft, id: experimentPrefix + randomUUID(),
+    const { agentOptions, ...plan } = draft.plan;
+    const selected = new Set(plan.caseIds);
+    if (agentOptions && Object.keys(agentOptions.values).length) throw changed();
+    return { manifest: { ...source, cases: source.cases.filter(item => selected.has(item.id)) }, experiment: { ...draft, plan, id: experimentPrefix + randomUUID(),
       createdAt: new Date().toISOString(), state: 'draft' } };
   }
 
@@ -330,7 +373,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       });
     },
     recognizesDataset: async (id, context) => Boolean(await resolveManifest(context, id)),
-    recognizesExperiment: id => id.startsWith(experimentPrefix),
+    recognizesExperiment: id => id.startsWith(experimentPrefix) || /^bexp_[a-f0-9]{32}$/.test(id),
     async targets(context, id, revision) {
       const manifest = await resolveManifest(context, id, revision);
       if (!manifest) throw missing();
@@ -354,6 +397,11 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       if (!await selectionReady(context, selection, manifest.adapterKey)) {
         preparation = { taskId, contextDigest, state: 'needs_action', message: 'Benchmark worker or evaluator is unavailable.',
           issues: [{ code: 'BENCHMARK_ENVIRONMENT_NOT_READY', message: 'Start the registered Benchmark worker and configure its evaluator.' }] };
+      }
+      if (preparation.state === 'ready' && manifest.adapterKey === 'harbor' && config.harborPreflight && records.changeHarborPreparation) {
+        return records.createPreparation(context, { ...preparation, state: 'checking', message: 'Checking the selected execution device.' },
+          benchmarkFingerprint(input), { clientId: selection.clientId, expiresAt: now() + 12 * 60_000,
+            input: { kind: 'harbor-prepare', platform: selection.platform, agent: selection.agent, model: selection.model } });
       }
       return records.createPreparation(context, preparation, benchmarkFingerprint(input));
     },
@@ -417,6 +465,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async start(context, id, key) {
       const operation = keyValue(key);
       const row = await records.getExperiment(context, id);
+      if (row.cancelled) throw changed();
       if (!row.runId) await readySelection(context, row.experiment.plan, row.manifest.adapterKey);
       const jobId = 'benchmark-job-' + randomUUID();
       const cases = row.runId ? [] : await harborJobs.prepare(context, row, runRows(row), jobId);
@@ -498,6 +547,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const result: BenchmarkReport = { experimentId: id, status: status(record, rows), outcomes,
         benchmark: { key: record.manifest.adapterKey, displayName: record.manifest.name, evaluatorKey: record.manifest.evaluatorKey },
         progress: { total, completed: complete, pending: total - complete, coverageRate },
+        ...(rows.some(row => row.enterpriseTrace && !row.result.execution.traceId && row.additionalEvaluation?.state === 'pending') &&
+          { traceLinksPending: true }),
         metrics: { primary: rewards.length ? { key: 'reward', value: rewardSum / rewards.length, numerator: rewardSum, denominator: rewards.length } :
           scored.length ? { key: 'benchmark.score', value: sum / scored.length,
           numerator: sum, denominator: scored.length } : null,
@@ -535,16 +586,44 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       await callbacks.completeHarborCase(await locateDevice(context, clientId, result.runId), id, attempt, result.completion);
     },
     async renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number) {
+      if (id.startsWith('bp-') && records.changeHarborPreparation) {
+        await records.changeHarborPreparation(context, id, ({ harbor, preparation }, current) => {
+          if (harbor?.clientId === clientId && harbor.attempt === attempt && harbor.acknowledged &&
+            preparation.state === 'checking' && (harbor.offeredUntil ?? 0) > current) {
+            harbor.offeredUntil = Math.min(current + executionLeaseMs, harbor.expiresAt);
+          }
+        });
+        return;
+      }
       const locator = await locateDevice(context, clientId, id);
       const row = await records.getCase(locator);
       if (row.harborJob && !row.harborJob.finish && row.deviceDelivery?.acknowledgedAt !== undefined) await harborJobs.renew(locator, attempt);
     },
     async stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }) {
+      if (active.messageId.startsWith('bp-')) return false;
       const locator = await locateDevice(context, clientId, active.messageId);
       const row = await records.getCase(locator);
       return !!row.harborJob && row.deviceDelivery?.attempt === active.attempt &&
         (Boolean(row.harborJob.recovery) || row.harborJob.finish === 'failed' || row.harborJob.finish === 'cancelled' ||
           (await records.getExperiment(context, locator.experimentId)).cancelled === true);
+    },
+    async completeHarborPreparation(context: WorkspaceContext, clientId: string, id: string, attempt: number, result: HarborPreparationResult) {
+      if (!id.startsWith('bp-') || !records.changeHarborPreparation) throw staleBenchmarkAttempt();
+      return records.changeHarborPreparation(context, id, ({ harbor, preparation }, current) => {
+        if (!harbor || harbor.clientId !== clientId || harbor.attempt !== attempt || !harbor.acknowledged) throw staleBenchmarkAttempt();
+        if (preparation.state !== 'checking' || current >= harbor.expiresAt) return 'processed' as const;
+        if ((harbor.offeredUntil ?? 0) <= current) throw staleBenchmarkAttempt();
+        if (result.issue) {
+          preparation.state = 'needs_action';
+          preparation.message = 'The execution device could not prepare the selected Harbor environment.';
+          preparation.issues = [{ code: result.issue, message: 'Check the selected Agent, model, Docker, and Harbor installation on the device.' }];
+        } else {
+          preparation.state = 'ready';
+          preparation.message = 'The selected Harbor environment is ready.';
+          preparation.issues = [];
+        }
+        return 'processed' as const;
+      });
     },
     async retryHarborCase(context: WorkspaceContext, id: string, caseId: string, key: string) {
       const operation = benchmarkFingerprint([caseId, keyValue(key)]);

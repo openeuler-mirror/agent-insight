@@ -23,10 +23,14 @@ export const parseBenchmarkDeviceResult = parseBenchmarkExecutionCompletion;
 export function parseHarborJobResult(input: unknown): HarborJobResult | undefined {
   if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'harbor-job') return;
   const status = 'status' in input ? input.status : undefined;
-  if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') {
+  if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled' && status !== 'interrupted') {
     throw benchmarkError('HARBOR_JOB_RESULT_INVALID', 'invalid-input', 'Invalid Harbor Job result.');
   }
-  return { kind: 'harbor-job', status };
+  const issue = 'issue' in input ? input.issue : undefined;
+  if (issue !== undefined && (status !== 'failed' || typeof issue !== 'string' || !/^DEVICE_HARBOR_[A-Z0-9_]{1,64}$/.test(issue))) {
+    throw benchmarkError('HARBOR_JOB_RESULT_INVALID', 'invalid-input', 'Invalid Harbor Job failure code.');
+  }
+  return { kind: 'harbor-job', status, ...(issue && { issue }) };
 }
 
 export function benchmarkArtifactAdmissions(upload?: BenchmarkArtifactAdmission) {

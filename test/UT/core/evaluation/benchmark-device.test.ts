@@ -20,9 +20,12 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
     import.meta.url), 'utf8');
   const harborRecovery = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/004-harbor-multi-instance.sql',
     import.meta.url), 'utf8');
+  const harborPreparation = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/005-harbor-preparation-capability.sql',
+    import.meta.url), 'utf8');
   const plan = [{ version: '001-platform.sql', checksum: 'benchmark-device', sql: schema },
     { version: '003-harbor-job-capability.sql', checksum: 'benchmark-harbor-capability', sql: capability },
-    { version: '004-harbor-multi-instance.sql', checksum: 'benchmark-harbor-multi-instance', sql: harborRecovery }];
+    { version: '004-harbor-multi-instance.sql', checksum: 'benchmark-harbor-multi-instance', sql: harborRecovery },
+    { version: '005-harbor-preparation-capability.sql', checksum: 'benchmark-harbor-preparation', sql: harborPreparation }];
   await migrateSqlite(filename, plan);
   const notified: string[] = [];
   const first = createSqliteRunner(filename, plan, queue => notified.push(queue));

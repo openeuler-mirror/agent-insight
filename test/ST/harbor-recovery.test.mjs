@@ -24,6 +24,8 @@ const context = { projectId: 'default', workspaceId: 'default', principalId: 'ha
 const clientId = 'harbor-device';
 const leaseMs = 1_000;
 const ref = { key: 'fixture-supplement', version: '1' };
+const enterpriseReference = { sessionId: 'web_harbor-trial', requestId: '98765432-1234-4123-8123-123456789012' };
+const enterpriseTraceId = 'e'.repeat(32);
 const manifest = {
   id: 'harbor-recovery', name: 'Harbor recovery', revision: '1', createdAt: '2026-01-01T00:00:00Z',
   adapterKey: 'harbor', evaluatorKey: 'harbor', requiredArtifacts: ['harbor-trial.json'],
@@ -59,10 +61,15 @@ async function runReplica(options) {
     if (blocked.has(stage)) await delay(60_000, undefined, { signal: actor.signal });
   }
   const service = createNativeBenchmark({
-    records, manifest, artifacts, signingKey: 'harbor-recovery-integration-test-signing-key',
+    records, manifest, artifacts, signingKey: 'harbor-recovery-integration-test-signing-key', harborPreflight: true,
     harborExecutionLeaseMs: leaseMs, harborWorkerLeaseMs: leaseMs,
     devices: { async listRegistered() {
-      return [{ id: clientId, name: 'Device', hostname: null, status: 'online', platforms: [{ id: 'opencode', models: ['model'] }] }];
+      return [{ id: clientId, name: 'Device', hostname: null, status: 'online', platforms: [
+        { id: 'opencode', models: ['model'] },
+        { id: 'openjiuwen', models: ['enterprise-model', 'personal-model'], benchmarkAgents: [
+          { id: 'jiuwenswarm', models: ['personal-model'] }, { id: 'jiuwenswarm-enterprise', models: ['enterprise-model'] },
+        ] },
+      ] }];
     } },
     harbor: {
       async bundle(actor, trials, settings) {
@@ -75,6 +82,10 @@ async function runReplica(options) {
       },
     },
     additionalEvaluation: {
+      async resolveEnterpriseTrace(_actor, reference) {
+        assert.deepEqual(reference, enterpriseReference);
+        return enterpriseTraceId;
+      },
       async freezeTrace(actor, id) { await checkpoint('freeze', actor); return { artifact: await store(actor, id), output: 'saved' }; },
       async readTrajectory(_actor, traceId, artifact) {
         return { trajectory: { traceId, artifact }, reader: { async read() { return { items: [] }; } } };
@@ -105,15 +116,31 @@ async function runReplica(options) {
   const calls = {
     block: stage => { blocked.add(stage); },
     failVerification: () => { failVerification = true; },
-    register: () => service.deviceSocket.register(context, clientId, true),
-    async create(key = 'create', count = 2) {
+    register: (preparation = true) => service.deviceSocket.register(context, clientId, true, preparation),
+    async prepareCheck(requestId) {
+      const dataset = await service.dataset(context);
+      return service.prepare(context, { clientId, platform: 'opencode', agent: 'opencode', model: 'model',
+        timeoutSeconds: 4, concurrency: 2, caseIds: [dataset.cases[0].id], requestId, datasetId: dataset.id, mode: 'trigger' });
+    },
+    claimCheck: () => service.deviceSocket.claim(context, clientId, true, true),
+    confirmCheck: command => service.completeHarborPreparation(context, clientId, command.messageId, command.attempt, { kind: 'harbor-prepare' }),
+    preparation: id => service.preparation(context, id),
+    async create(key = 'create', count = 2, enterprise = false) {
       const dataset = await service.dataset(context);
       const selection = { clientId, platform: 'opencode', agent: 'opencode', model: 'model',
-        timeoutSeconds: 4, concurrency: 2, caseIds: dataset.cases.slice(0, count).map(row => row.id) };
+        timeoutSeconds: 4, concurrency: 2, caseIds: dataset.cases.slice(0, count).map(row => row.id),
+        ...(enterprise && { platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'enterprise-model' }) };
       const prep = await service.prepare(context, { ...selection, requestId: 'prepare-' + key, datasetId: dataset.id, mode: 'trigger' });
+      assert.equal(prep.state, 'checking');
+      assert.deepEqual(await service.deviceSocket.readyClients(context, [clientId], true, true), [clientId]);
+      const check = await service.deviceSocket.claim(context, clientId, true, true);
+      assert.equal(check.input.kind, 'harbor-prepare');
+      await service.deviceSocket.acknowledge(context, clientId, check.messageId, { attempt: check.attempt, receivedDigest: check.payload.digest });
+      await service.completeHarborPreparation(context, clientId, check.messageId, check.attempt, { kind: 'harbor-prepare' });
+      assert.equal((await service.preparation(context, prep.taskId)).state, 'ready');
       return service.create(context, { name: 'Harbor recovery', plan: { ...selection, mode: 'benchmark', adapterKey: 'harbor',
         evaluatorKey: 'harbor', dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
-        additionalEvaluators: [ref], environment: { taskId: prep.taskId, contextDigest: prep.contextDigest } } }, key);
+        additionalEvaluators: enterprise ? [] : [ref], environment: { taskId: prep.taskId, contextDigest: prep.contextDigest } } }, key);
     },
     start: id => service.start(context, id, 'start'),
     cancel: id => service.cancel(context, id),
@@ -122,12 +149,14 @@ async function runReplica(options) {
       { attempt: command.attempt, receivedDigest: command.payload.digest }),
     renew: command => service.renewHarborJob(context, clientId, command.messageId, command.attempt),
     finish: command => service.completeHarborJob(context, clientId, command.messageId, command.attempt, { kind: 'harbor-job', status: 'succeeded' }),
+    interrupt: command => service.completeHarborJob(context, clientId, command.messageId, command.attempt, { kind: 'harbor-job', status: 'interrupted' }),
     async submit(command, runId) {
       const { callback, completion } = await prepareTrial(command, runId);
       return service.callbacks.completeExecution(callback, completion);
     },
-    async prepareCase(command, runId) {
+    async prepareCase(command, runId, enterprise = false) {
       const { completion } = await prepareTrial(command, runId);
+      if (enterprise) completion.runFacts = { jiuwenSessionId: enterpriseReference.sessionId, jiuwenRequestId: enterpriseReference.requestId };
       return { kind: 'harbor-case', runId, completion };
     },
     completeCase: (command, result) => service.completeHarborCase(context, clientId, command.messageId, command.attempt, result),
@@ -233,7 +262,22 @@ if (process.argv[2] === 'replica') {
     assert.equal(await b.call('publishImport', nextImport), true);
     assert.deepEqual((await a.call('imports', source.id)).map(row => row.manifest.id), [manifest.id]);
 
+    await a.call('register', false);
+    assert.equal((await a.call('prepareCheck', 'old-client')).state, 'needs_action');
     await a.call('register');
+    const check = await a.call('prepareCheck', 'reconnect-check');
+    const firstCheck = await a.call('claimCheck');
+    await a.call('ack', firstCheck);
+    await a.call('renew', firstCheck);
+    assert.equal(await b.call('claimCheck'), null, 'a live device keeps its preparation lease');
+    const resumedCheck = await eventually(() => b.call('claimCheck'), 'device preparation recovery');
+    assert.equal(resumedCheck.messageId, check.taskId);
+    assert.equal(resumedCheck.attempt, firstCheck.attempt + 1);
+    await b.call('ack', resumedCheck);
+    await assert.rejects(a.call('confirmCheck', firstCheck), /stale/i);
+    await b.call('confirmCheck', resumedCheck);
+    assert.equal((await a.call('preparation', check.taskId)).state, 'ready');
+
     const experiment = await a.call('create');
     const firstJob = await a.call('start', experiment.id);
     assert.deepEqual(await b.call('start', experiment.id), firstJob);
@@ -308,6 +352,22 @@ if (process.argv[2] === 'replica') {
     assert.equal(overview.results.filter(row => row.evaluator.key === ref.key && row.score === 67).length, 2);
 
     const d = await startReplica(t, options);
+    const enterprise = await c.call('create', 'enterprise-trace', 1, true);
+    await c.call('start', enterprise.id);
+    const enterpriseRun = await c.call('claim');
+    await c.call('ack', enterpriseRun);
+    await d.call('completeCase', enterpriseRun, await c.call('prepareCase', enterpriseRun, enterpriseRun.input.runIds[0], true));
+    assert.equal(await d.call('finish', enterpriseRun), 'processed');
+    assert.equal(await d.call('verify'), true);
+    const waitingForTrace = await c.call('report', enterprise.id);
+    assert.equal(waitingForTrace.status, 'completed');
+    assert.equal(waitingForTrace.traceLinksPending, true);
+    assert.equal(waitingForTrace.cases[0].execution.traceId, null);
+    assert.equal(await d.call('supplement'), true);
+    const linked = await c.call('report', enterprise.id);
+    assert.equal(linked.traceLinksPending, undefined);
+    assert.equal(linked.cases[0].execution.traceId, enterpriseTraceId);
+
     const cancelled = await c.call('create', 'cancelled-experiment');
     await c.call('start', cancelled.id);
     const running = await c.call('claim');
@@ -331,5 +391,16 @@ if (process.argv[2] === 'replica') {
     const retryVerification = await c.call('retryVerification', replay.id, originalReceipt.evaluationRunId);
     assert.notEqual(retryVerification.id, originalReceipt.evaluationRunId);
     assert.deepEqual(await c.call('submit', gradingCommand, runId), originalReceipt, 'replaying a Case returns the initial evaluation receipt');
+    const resumed = await c.call('create', 'interrupted-on-device');
+    await c.call('start', resumed.id);
+    const interrupted = await c.call('claim');
+    await c.call('ack', interrupted);
+    await c.call('submit', interrupted, interrupted.input.runIds[0]);
+    assert.equal(await c.call('interrupt', interrupted), 'failed');
+    assert.equal(await c.call('recover'), true);
+    const recovery = await d.call('claim');
+    assert.equal(recovery.input.jobId, interrupted.input.jobId);
+    assert.equal(recovery.input.runIds.length, 1);
+    assert.ok(!interrupted.input.runIds.includes(recovery.input.runIds[0]));
   });
 }

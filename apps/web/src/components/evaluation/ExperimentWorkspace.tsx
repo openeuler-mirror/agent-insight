@@ -1,7 +1,6 @@
 'use client';
 
 import { ExperimentReportAnalytics } from './ExperimentReportAnalytics';
-import { ExperimentBaselineTrend } from './ExperimentBaselineTrend';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { ExperimentList } from './ExperimentList';
 import { BenchmarkResultView } from './BenchmarkResultView';
@@ -144,7 +143,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     let polling = false;
     async function load() {
       try {
-        const data = await api.getExperimentReport(projectId, id, request.signal, { includeBaseline: true });
+        const data = await api.getExperimentReport(projectId, id, request.signal);
         if (request.signal.aborted) return;
         setReadError('');
         setReport(data);
@@ -289,9 +288,6 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
       {experiment.plan.mode === 'benchmark'
         ? <>
           <div className="mb-3.5">{summary}</div>
-          {!!report.baselineTrend?.length && <div className="mb-3.5">
-            <ExperimentBaselineTrend key={experiment.id} points={report.baselineTrend} />
-          </div>}
           <h2 className="mb-2 text-base font-semibold">{t('evaluation.experimentWorkspace.scores')}</h2>
           <BenchmarkResultView key={experiment.id} projectId={projectId} experimentId={experiment.id} revision={refresh} />
           {experiment.plan.additionalEvaluators?.length && results.length > 0 ? <div className="my-3 space-y-2">

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, rm } from 'node:fs/promises';
 import type { BenchmarkCallbackProgress, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
-import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import type { BenchmarkDeviceDelivery, HarborPreparationInput, HarborPreparationResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import type { DeviceSocketCommand, DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import { createBenchmarkChannel, parseBenchmarkDelivery, parseHarborJob, type BenchmarkChannel } from '../communication/benchmark-channel';
 import { openDeviceSpool } from '../communication/device-spool';
@@ -115,10 +115,16 @@ async function reportHarborFrame(send: () => Promise<DeviceSocketState>, signal:
 export function createBenchmarkCommandHandler(
   spool: BenchmarkSpool, socket: Pick<DeviceCommandSocket, 'progress' | 'upload'>, config: Parameters<typeof createBenchmarkChannel>[0], run?: Run,
   harbor?: Awaited<ReturnType<typeof createHarborJobRunner>>,
+  checkHarbor?: (input: HarborPreparationInput, signal: AbortSignal) => Promise<HarborPreparationResult>,
 ): DeviceCommandHandler {
   const prepare = run && persistedBenchmarkExecution(spool, run);
   const { upload } = createBenchmarkChannel(config);
   async function execute(command: DeviceSocketCommand, signal?: AbortSignal) {
+    const input = command.input as Partial<HarborPreparationInput> | null;
+    if (input?.kind === 'harbor-prepare' && typeof input.agent === 'string' && typeof input.model === 'string' && typeof input.platform === 'string') {
+      return checkHarbor ? checkHarbor(input as HarborPreparationInput, signal ?? new AbortController().signal)
+        : { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_PREPARATION_UNAVAILABLE' };
+    }
     const job = parseHarborJob(command.input, command.messageId);
     if (job) return harbor ? harbor(job, spool.workspace(command.messageId), {
       progress: (progress, requestSignal) => reportHarborFrame(() => socket.progress(command, progress, requestSignal), requestSignal),

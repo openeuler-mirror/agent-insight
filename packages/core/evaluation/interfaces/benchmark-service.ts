@@ -84,6 +84,7 @@ export interface BenchmarkTarget {
   platform: string;
   agents: string[];
   models: string[];
+  agentModels?: Record<string, string[]>;
   ready: boolean;
   canPrepare: boolean;
   unavailableReasons: string[];
@@ -182,6 +183,7 @@ export interface BenchmarkReport {
   status: ExperimentState;
   benchmark: { key: string; displayName: string; evaluatorKey: string };
   progress: { total: number; completed: number; pending: number; coverageRate: number };
+  traceLinksPending?: boolean;
   outcomes: Record<BenchmarkVerdict, number>;
   metrics: {
     primary: { key: string; value: number | null; numerator: number; denominator: number } | null;
@@ -221,10 +223,10 @@ export interface BenchmarkService {
 }
 
 export interface BenchmarkDeviceSocket {
-  register(context: WorkspaceContext, clientId: string, harbor?: boolean): Promise<void>;
+  register(context: WorkspaceContext, clientId: string, harbor?: boolean, preparation?: boolean): Promise<void>;
   refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
-  readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean): Promise<readonly string[]>;
-  claim(context: WorkspaceContext, clientId: string, harbor?: boolean): Promise<BenchmarkDeviceCommand | null>;
+  readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean, preparation?: boolean): Promise<readonly string[]>;
+  claim(context: WorkspaceContext, clientId: string, harbor?: boolean, canPrepare?: boolean): Promise<BenchmarkDeviceCommand | null>;
   acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
     Promise<{ state: DeviceSocketState }>;
   progress(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; progress: BenchmarkCallbackProgress }):

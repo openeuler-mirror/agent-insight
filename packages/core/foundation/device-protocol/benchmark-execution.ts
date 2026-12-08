@@ -32,16 +32,30 @@ export interface HarborJobInput {
   bundle: { digest: string; sizeBytes: number };
   timeoutSeconds: number;
   callbackToken: string;
+  selection?: { agent: string; model: string };
 }
 
 export interface HarborJobResult {
   kind: 'harbor-job';
-  status: 'succeeded' | 'failed' | 'cancelled';
+  status: 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+  issue?: string;
 }
 
 export interface HarborJobProgress {
   kind: 'harbor-job';
   completedTrials: number;
+}
+
+export interface HarborPreparationInput {
+  kind: 'harbor-prepare';
+  platform: string;
+  agent: string;
+  model: string;
+}
+
+export interface HarborPreparationResult {
+  kind: 'harbor-prepare';
+  issue?: string;
 }
 
 export interface HarborCaseResult<Completion> {
@@ -57,8 +71,12 @@ export function supportsHarborJob(inventory: unknown) {
   return !!inventory && typeof inventory === 'object' && 'harborJob' in inventory && inventory.harborJob === true;
 }
 
+export function supportsHarborPreparation(inventory: unknown) {
+  return !!inventory && typeof inventory === 'object' && 'harborPreparation' in inventory && inventory.harborPreparation === true;
+}
+
 export interface BenchmarkDeviceCommand extends DeviceSocketCommand {
   readonly type: typeof deviceBenchmarkKind;
   readonly version: '1';
-  readonly input: BenchmarkDeviceDelivery | HarborJobInput;
+  readonly input: BenchmarkDeviceDelivery | HarborJobInput | HarborPreparationInput;
 }
