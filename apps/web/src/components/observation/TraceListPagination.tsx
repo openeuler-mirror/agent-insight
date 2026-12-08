@@ -4,13 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { tracePageSizes } from '@/lib/api/trace-operations';
-
-function pageNumbers(page: number, last: number): (number | 'ellipsis')[] {
-  if (last <= 7) return Array.from({ length: last }, (_, index) => index + 1);
-  if (page <= 3) return [1, 2, 3, 4, 'ellipsis', last];
-  if (page >= last - 2) return [1, 'ellipsis', last - 3, last - 2, last - 1, last];
-  return [1, 'ellipsis', page - 1, page, page + 1, 'ellipsis', last];
-}
+import { tracePageItems } from '@/lib/observation/trace-page-items';
 
 export function TraceListPagination({ page, size, total, itemCount, hasMore, onPage, onSize }: {
   page: number; size: number; total?: number; itemCount: number; hasMore: boolean;
@@ -29,10 +23,11 @@ export function TraceListPagination({ page, size, total, itemCount, hasMore, onP
     <div className="flex flex-wrap items-center gap-1.5">
       <Button type="button" variant="outline" size="sm" className="size-8 p-0" aria-label={t('dashboard.table.previous')}
         disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={16} /></Button>
-      {(total === undefined ? [page] : pageNumbers(page, Math.max(page, lastPage))).map((value, index) =>
-        value === 'ellipsis' ? <span key={index} className="px-1 text-xs text-foreground-muted">…</span>
+      {(total === undefined ? [page] : tracePageItems(page, Math.max(page, lastPage))).map(value =>
+        typeof value === 'string' ? <span key={value} aria-hidden="true" className="px-1 text-xs text-foreground-muted">…</span>
           : <Button type="button" key={value} variant={value === page ? 'default' : 'outline'} size="sm"
             className="size-8 p-0 text-xs tabular-nums" aria-current={value === page ? 'page' : undefined}
+            aria-label={t('tracePage.pageNumber', { page: format(value) })}
             onClick={() => onPage(value)}>{format(value)}</Button>)}
       <Button type="button" variant="outline" size="sm" className="size-8 p-0" aria-label={t('dashboard.table.next')}
         disabled={total === undefined ? !hasMore : page >= lastPage} onClick={() => onPage(page + 1)}><ChevronRight size={16} /></Button>

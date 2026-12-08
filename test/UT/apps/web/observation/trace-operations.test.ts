@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTraceOperations, readTracePageFilters, resolveTracePageFilters, traceFilterParams, traceListSelectionId, tracePageFilterParams, traceProductSourceLabel } from '../../../../../apps/web/src/lib/api/trace-operations';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { tracePageItems } from '../../../../../apps/web/src/lib/observation/trace-page-items';
 
 test('applies server filters and binds the cursor to the same filtered request', async () => {
   const api = createTraceOperations(async input => {
@@ -162,7 +163,7 @@ test('legacy links and time presets resolve to project query filters without for
 });
 
 
-test('links numbered pages to the server-side filtered list without changing cursor callers', async () => {
+test('links numbered pages to filtered results and keeps pagination keys unique across window transitions', async () => {
   const api = createTraceOperations(async input => {
     const url = new URL(String(input), 'https://frontend.test');
     assert.deepEqual(Object.fromEntries(url.searchParams), {
@@ -173,6 +174,20 @@ test('links numbered pages to the server-side filtered list without changing cur
   assert.deepEqual((await api.page('team', { framework: 'workbuddy' }, 4, 20)).items, []);
   const invalid = readTracePageFilters(new URLSearchParams('page=-5&size=30&tagIds=v1&bizTag=other'));
   assert.deepEqual(invalid, { tagIds: 'v1' });
+
+  assert.deepEqual(tracePageItems(5, 11), [1, 'left-gap', 4, 5, 6, 'right-gap', 11]);
+  for (const last of [1, 2, 7, 8, 11, 51]) {
+    for (let page = 1; page <= last; page++) {
+      const items = tracePageItems(page, last);
+      assert.equal(new Set(items.map(String)).size, items.length);
+      const numbers = items.filter(value => typeof value === 'number');
+      assert.equal(numbers[0], 1);
+      assert.equal(numbers.at(-1), last);
+      assert.equal(numbers.filter(value => value === page).length, 1);
+      assert.ok(numbers.every((value, i) => i === 0 || value > numbers[i - 1]));
+      if (last <= 7) assert.equal(items.length, last);
+    }
+  }
 });
 
 

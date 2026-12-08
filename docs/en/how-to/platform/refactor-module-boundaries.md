@@ -96,11 +96,11 @@ Trace indexing, deletion and visible-summary synchronization, evaluation tasks a
 
 Trace lists, facets, and statistics use the ClickHouse visibility index to pick summary revisions for the signed-in account. Ordinary accounts use their own receipts, and project administrators use the combined view. Matching synchronization checkpoints let requests skip receipt reads. Requests use the existing receipt-based lookup while synchronization is pending or the checkpoint changes. Edits, tags, rescoring, and reliability filters still read current transactional records. Stop all old API instances before an upgrade or backup restore. Run `npm run observation:migrate` from a single deployment process and wait for the backfill to finish before starting the new API.
 
-The Trace details page requests up to 100 paginated spans at a time. A sub-agent deep link also includes the requested span and a bounded ancestor chain on the first page. Use Load more to continue. A changed Trace invalidates old cursors and prompts a refresh. Full Trace export remains an explicit action.
+The Trace details page requests up to 100 paginated spans at a time. A sub-agent deep link also includes the requested span and a bounded ancestor chain on the first page. Scroll down near the end of the current batch to load the next page automatically. If loading fails, retry at the bottom of the list. A changed Trace invalidates old cursors and triggers a detail refresh. Full Trace export is a separate action.
 
 Typing in the execution tree search highlights the first match. Press Enter or Shift+Enter to move between matches. Select a span to open its details. The search covers the spans loaded so far.
 
-Select **Jump to bottom** or scroll to the bottom to follow new spans. Scroll up, select a span, or search to pause following. New spans arriving while paused show a **New content** notice. Use **Load More** to read the next page of a longer Trace.
+Select **Jump to bottom** to follow new spans. After all pages have loaded, scrolling to the bottom also starts following. Scroll up, select a span, or search to pause following. New spans arriving while paused show a **New content** notice. Loading another page preserves the current reading position.
 
 The Agent overview shows parent and child agents before call and token statistics. View and copy system prompts and Hook context in their respective tabs. Returning to an Agent after inspecting another span restores the previous tab when it is available.
 
