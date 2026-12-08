@@ -61,7 +61,7 @@ function hasOutput(value: ObservationSpan['attributes'][string] | undefined): va
   return value != null && (typeof value !== 'string' || !!value.trim());
 }
 
-function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
+export function outputSpan(trace: Pick<ObservationTraceDetail, 'spans' | 'rootSpanId'>) {
   const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
   if (!root || root.parentSpanId) return;
   const rootOutput = [root.attributes.finalResult, root.attributes.output, root.attributes['output.value']].find(hasOutput);

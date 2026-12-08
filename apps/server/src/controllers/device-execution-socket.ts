@@ -19,7 +19,7 @@ type SocketContext = WorkspaceContext & { readonly ownerId?: string };
 type AckFrame = Extract<DeviceSocketRequest, { type: 'ACK' }>;
 type ProgressFrame = Extract<DeviceSocketRequest, { type: 'PROGRESS' }>;
 type ResultFrame = Extract<DeviceSocketRequest, { type: 'RESULT' }>;
-type Candidate = { readonly clientId: string; readonly context: SocketContext };
+type Candidate = { readonly clientId: string; readonly context: SocketContext; readonly inventory?: unknown };
 
 export interface DeviceSocketHandler {
   readonly type: string;
@@ -27,11 +27,12 @@ export interface DeviceSocketHandler {
   register?(context: SocketContext, clientId: string, inventory?: unknown): Promise<void>;
   refresh?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<void>;
   readyClients?(context: WorkspaceContext, candidates: readonly Candidate[]): Promise<readonly string[]>;
-  claim(context: SocketContext, clientId: string): Promise<DeviceSocketCommand | null>;
+  claim(context: SocketContext, clientId: string, inventory?: unknown): Promise<DeviceSocketCommand | null>;
   acknowledge(context: SocketContext, clientId: string, frame: AckFrame): Promise<DeviceSocketState>;
+  renew?(context: SocketContext, clientId: string, active: Omit<DeviceSocketCancel, 'type'>): Promise<void>;
   progress?(context: SocketContext, clientId: string, frame: ProgressFrame): Promise<{ state: DeviceSocketState; data?: unknown }>;
-  complete(context: SocketContext, clientId: string, frame: ResultFrame): Promise<DeviceSocketState>;
-  stops?(context: SocketContext, clientId: string): Promise<readonly Omit<DeviceSocketCancel, 'type'>[]>;
+  complete(context: SocketContext, clientId: string, frame: ResultFrame): Promise<DeviceSocketState | { state: 'received' }>;
+  stops?(context: SocketContext, clientId: string, active: Omit<DeviceSocketCancel, 'type'>): Promise<readonly Omit<DeviceSocketCancel, 'type'>[]>;
 }
 
 export interface DeviceSocketOperation {
@@ -57,6 +58,7 @@ interface DeviceExecutionSocketOptions {
   readonly publishers?: readonly DeviceSocketPublisher[];
   readonly onError?: (failure: unknown, requestId: string) => void;
   readonly scanIntervalMs?: number;
+  readonly heartbeatIntervalMs?: number;
 }
 
 interface ConnectedDevice {
@@ -189,8 +191,12 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     }
     const state = request.type === 'ACK' ? await handler.acknowledge(context, device.clientId, request) :
       await handler.complete(context, device.clientId, request);
+    // A partial result is acknowledged without changing the active command.
+    if (typeof state !== 'string') return state;
     if (state === 'received') device.active = { handler, messageId: request.messageId, attempt: request.attempt };
-    else if (device.active?.messageId === request.messageId && device.active.handler === handler) device.active = undefined;
+    else if (device.active?.messageId === request.messageId && device.active.attempt === request.attempt && device.active.handler === handler) {
+      device.active = undefined;
+    }
     return { state };
   }
 
@@ -244,7 +250,18 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     socket.on('close', () => {
       if (devices.get(clientId) === device) devices.delete(clientId);
     });
-    socket.on('pong', () => { device.awaitingPong = false; });
+    socket.on('pong', () => {
+      if (!device.awaitingPong) return;
+      device.awaitingPong = false;
+      const active = device.active;
+      if (!active?.handler.renew) return;
+      const requestId = randomUUID();
+      requests = requests.then(async () => {
+        if (!connected(device) || device.active !== active) return;
+        const context = await authenticated(device, requestId);
+        if (connected(device) && device.active === active) await active.handler.renew?.(context, clientId, active);
+      }).catch(error => handleFailure(device, error, requestId));
+    });
     socket.on('message', (frame, binary) => {
       if (!connected(device)) return;
       const bytes = Array.isArray(frame) ? frame.reduce((total, part) => total + part.byteLength, 0) : frame.byteLength;
@@ -293,7 +310,9 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
       const candidates = [...devicesReady.values()].filter(device => device.capabilities.has(handler));
       if (!candidates.length) continue;
       try {
-        const ids = handler.readyClients ? await handler.readyClients(context, candidates) : candidates.map(device => device.clientId);
+        const ids = handler.readyClients ? await handler.readyClients(context,
+          candidates.map(device => ({ clientId: device.clientId, context: device.context, inventory: device.capabilities.get(handler) })))
+          : candidates.map(device => device.clientId);
         readyByHandler.set(handler, new Set(ids));
       } catch (error) { onError?.(error, requestId); }
     }
@@ -307,7 +326,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         const target = await authenticated(device, deliveryId);
         if (!device.ready || !connected(device)) continue;
         for (const handler of candidates) {
-          const command = await handler.claim(target, clientId);
+          const command = await handler.claim(target, clientId, device.capabilities.get(handler));
           if (!connected(device)) break;
           if (!command) continue;
           device.ready = false;
@@ -325,7 +344,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
     if (!active?.handler.stops || !connected(device)) return;
     try {
       const context = await authenticated(device, requestId);
-      const requests = await active.handler.stops(context, device.clientId);
+      const requests = await active.handler.stops(context, device.clientId, { messageId: active.messageId, attempt: active.attempt });
       for (const stop of requests) {
         if (stop.messageId === active.messageId && stop.attempt === active.attempt) send(device, { type: 'CANCEL', ...stop });
       }
@@ -389,7 +408,7 @@ export function createDeviceExecutionSocket(server: Server, options: DeviceExecu
         device.socket.ping();
       }
     }
-  }, 30_000).unref();
+  }, options.heartbeatIntervalMs ?? 30_000).unref();
 
   server.on('upgrade', upgrade);
   return {

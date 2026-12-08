@@ -15,7 +15,25 @@
         "x-websocket": {
           "fromDevice": { "type": "READY" },
           "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
-          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。"
+          "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
+          "harborBenchmark": {
+            "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
+            "progress": {
+              "type": "PROGRESS",
+              "progress": { "kind": "harbor-job", "completedTrials": 0 },
+              "description": "Harbor 启动和逐题回执后上报已确认的 Trial 数。"
+            },
+            "caseResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-case", "runId": "<Case Run ID>", "completion": { "$ref": "./benchmark.openapi.json#/components/schemas/ExecutionCompletion" } },
+              "description": "completion 引用该 Case Run 通过 HTTP 上传的产物。平台持久保存后返回 state 为 received 的 RECEIPT，命令继续执行。相同结果可重放，现有 HTTP 完成回调共用同一回执。"
+            },
+            "jobResult": {
+              "type": "RESULT",
+              "result": { "kind": "harbor-job", "status": "succeeded" },
+              "description": "status 可为 succeeded、failed 或 cancelled。此消息提交整个 Job 的终态。"
+            }
+          }
         },
         "responses": {
           "101": { "description": "WebSocket 握手完成，后续消息遵循 x-websocket 定义。" },

@@ -10,7 +10,7 @@ export function createBenchmarkCaseDiagnosisReader(benchmark: Pick<BenchmarkServ
     const { experiment } = await benchmark.overview(context, experimentId);
     const { dataset: pinned } = experiment.plan;
     const [dataset, report] = await Promise.all([
-      benchmark.dataset(context, pinned.revision),
+      benchmark.dataset(context, pinned.revision, pinned.id),
       benchmark.report(context, experimentId, { caseId, pageSize: 1 }),
     ]);
     if (dataset.id !== pinned.id || dataset.revision !== pinned.revision || dataset.digest !== pinned.digest) {

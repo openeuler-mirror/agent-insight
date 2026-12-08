@@ -1,0 +1,76 @@
+import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
+import { deviceBenchmarkKind, supportsHarborJob, type HarborCaseResult, type HarborJobProgress,
+  type HarborJobResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import type { BenchmarkDeviceSocket, BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
+import { benchmarkError, benchmarkString } from '../../../../packages/core/evaluation/validation/benchmark-input';
+import type { DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
+import { parseBenchmarkDeviceProgress, parseBenchmarkDeviceResult, parseHarborJobResult } from './benchmark';
+import type { DeviceSocketHandler } from './device-execution-socket';
+
+function parseHarborProgress(input: unknown): HarborJobProgress | undefined {
+  if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'harbor-job') return;
+  const completedTrials = 'completedTrials' in input ? input.completedTrials : undefined;
+  if (typeof completedTrials !== 'number' || !Number.isSafeInteger(completedTrials) || completedTrials < 0 || completedTrials > 2000) {
+    throw benchmarkError('HARBOR_JOB_PROGRESS_INVALID', 'invalid-input', 'Invalid Harbor Trial progress.');
+  }
+  return { kind: 'harbor-job', completedTrials };
+}
+
+function parseHarborCaseResult(input: unknown): HarborCaseResult<BenchmarkExecutionCompletion> | undefined {
+  if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'harbor-case') return;
+  return { kind: 'harbor-case', runId: benchmarkString('runId' in input ? input.runId : undefined, 'runId'),
+    completion: parseBenchmarkDeviceResult('completion' in input ? input.completion : undefined) };
+}
+
+export function createBenchmarkDeviceHandler(nativeBenchmark: {
+  deviceSocket: BenchmarkDeviceSocket;
+  completeHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, result: HarborJobResult): Promise<DeviceSocketState>;
+  progressHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, progress: HarborJobProgress): Promise<'received'>;
+  completeHarborCase(context: WorkspaceContext, clientId: string, id: string, attempt: number,
+    result: HarborCaseResult<BenchmarkExecutionCompletion>): Promise<void>;
+  renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number): Promise<void>;
+  stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }): Promise<boolean>;
+}, registeredDeviceOwner: (context: WorkspaceContext & { ownerId?: string }) => WorkspaceContext): DeviceSocketHandler {
+  const benchmarkDevice = nativeBenchmark.deviceSocket;
+  return {
+    type: deviceBenchmarkKind, version: '1',
+    register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId, supportsHarborJob(inventory)),
+    refresh: (context, candidates) => benchmarkDevice.refresh(context, candidates.flatMap(({ clientId, context }) =>
+      context.ownerId ? [{ clientId, ownerId: context.ownerId }] : [])),
+    async readyClients(context, candidates) {
+      const owned = candidates.filter(({ context }) => context.ownerId);
+      const [legacy, harbor] = await Promise.all([
+        benchmarkDevice.readyClients(context, owned.map(({ clientId }) => clientId)),
+        benchmarkDevice.readyClients(context, owned.filter(({ inventory }) => supportsHarborJob(inventory)).map(({ clientId }) => clientId), true),
+      ]);
+      return [...legacy, ...harbor];
+    },
+    claim: (context, clientId, inventory) => benchmarkDevice.claim(registeredDeviceOwner(context), clientId, supportsHarborJob(inventory)),
+    async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
+      return (await benchmarkDevice.acknowledge(registeredDeviceOwner(context), clientId, messageId, { attempt, receivedDigest })).state;
+    },
+    renew: (context, clientId, active) => nativeBenchmark.renewHarborJob(
+      registeredDeviceOwner(context), clientId, active.messageId, active.attempt),
+    async progress(context, clientId, { messageId, attempt, progress }) {
+      const owner = registeredDeviceOwner(context);
+      const jobProgress = parseHarborProgress(progress);
+      if (jobProgress) return { state: await nativeBenchmark.progressHarborJob(owner, clientId, messageId, attempt, jobProgress) };
+      return benchmarkDevice.progress(owner, clientId, messageId, { attempt, progress: parseBenchmarkDeviceProgress(progress) });
+    },
+    async complete(context, clientId, { messageId, attempt, result }) {
+      const owner = registeredDeviceOwner(context);
+      const caseResult = parseHarborCaseResult(result);
+      if (caseResult) {
+        await nativeBenchmark.completeHarborCase(owner, clientId, messageId, attempt, caseResult);
+        return { state: 'received' };
+      }
+      const jobResult = parseHarborJobResult(result);
+      if (jobResult) return nativeBenchmark.completeHarborJob(owner, clientId, messageId, attempt, jobResult);
+      return (await benchmarkDevice.complete(owner, clientId, messageId,
+        { attempt, result: parseBenchmarkDeviceResult(result) })).state;
+    },
+    async stops(context, clientId, active) {
+      return await nativeBenchmark.stopHarborJob(registeredDeviceOwner(context), clientId, active) ? [active] : [];
+    },
+  };
+}

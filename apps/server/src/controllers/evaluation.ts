@@ -90,7 +90,8 @@ export function createEvaluationController(service: DatasetService, config: {
       const benchmark = config.benchmark;
       if (id) {
         const revision = url.searchParams.get('revision') ?? undefined;
-        const version = benchmark?.recognizesDataset(id) ? await benchmark.dataset(context, revision) : await service.get(context, id, revision);
+        const version = benchmark && await benchmark.recognizesDataset(id, context)
+          ? await benchmark.dataset(context, revision, id) : await service.get(context, id, revision);
         return datasetResponse(res, 200, version);
       }
       const cursor = url.searchParams.get('cursor') ?? undefined;
@@ -98,14 +99,19 @@ export function createEvaluationController(service: DatasetService, config: {
       if (!benchmark || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         return json(res, 200, await service.list(context, { cursor, limit }));
       }
-      if (cursor) {
-        return json(res, 200, await service.list(context, { cursor: benchmark.recognizesDataset(cursor) ? undefined : cursor, limit }));
+      if (cursor && !await benchmark.recognizesDataset(cursor, context)) {
+        return json(res, 200, await service.list(context, { cursor, limit }));
       }
-      const { cases: _cases, fields: _fields, ...fixture } = await benchmark.dataset(context);
-      const stored = await service.list(context, { limit: Math.max(limit - 1, 1) });
-      return json(res, 200, limit === 1
-        ? { items: [fixture], nextCursor: stored.items.length ? fixture.id : undefined }
-        : { items: [fixture, ...stored.items], nextCursor: stored.nextCursor });
+      const entries = benchmark.listDatasets ? await benchmark.listDatasets(context)
+        : await benchmark.dataset(context).then(({ cases: _cases, fields: _fields, ...dataset }) => [dataset]);
+      const start = cursor ? entries.findIndex(entry => entry.id === cursor) + 1 : 0;
+      const items = entries.slice(start, start + limit);
+      if (start + items.length < entries.length) return json(res, 200, { items, nextCursor: items.at(-1)?.id });
+      const remaining = limit - items.length;
+      const stored = await service.list(context, { limit: Math.max(remaining, 1) });
+      return json(res, 200, remaining === 0
+        ? { items, nextCursor: stored.items.length ? items.at(-1)?.id : undefined }
+        : { items: [...items, ...stored.items], nextCursor: stored.nextCursor });
     }
     if (req.method === 'POST' && !id) {
       const key = writeKey(req);
@@ -123,7 +129,7 @@ export function createEvaluationController(service: DatasetService, config: {
       return datasetResponse(res, 200, await service.replace(context, id, revision, body, key));
     }
     if (req.method === 'DELETE' && id) {
-      if (config.benchmark?.recognizesDataset(id)) {
+      if (await config.benchmark?.recognizesDataset(id, context)) {
         throw datasetError('DATASET_READ_ONLY', 'forbidden', '此评测集仅供读取。');
       }
       await service.remove(context, id);

@@ -16,7 +16,13 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   const filename = join(dir, 'isolated.sqlite3');
   const schema = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/001-platform.sql',
     import.meta.url), 'utf8');
-  const plan = [{ version: '001-platform.sql', checksum: 'benchmark-device', sql: schema }];
+  const capability = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/003-harbor-job-capability.sql',
+    import.meta.url), 'utf8');
+  const harborRecovery = await readFile(new URL('../../../../packages/core/foundation/storage/schema/transactional/sqlite/upgrades/004-harbor-multi-instance.sql',
+    import.meta.url), 'utf8');
+  const plan = [{ version: '001-platform.sql', checksum: 'benchmark-device', sql: schema },
+    { version: '003-harbor-job-capability.sql', checksum: 'benchmark-harbor-capability', sql: capability },
+    { version: '004-harbor-multi-instance.sql', checksum: 'benchmark-harbor-multi-instance', sql: harborRecovery }];
   await migrateSqlite(filename, plan);
   const notified: string[] = [];
   const first = createSqliteRunner(filename, plan, queue => notified.push(queue));
@@ -63,6 +69,7 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   assert.equal(claims.length, 1);
   const sent = claims[0]!;
   assert.equal(sent.type, 'benchmark.execute');
+  assert('runId' in sent.input);
   assert.equal(sent.input.runId, sent.messageId);
   assert.equal(sent.payload.digest, 'sha256:' + createHash('sha256').update(JSON.stringify(sent.input)).digest('hex'));
   assert.equal(await peer.claim(owner, 'device-1'), null);

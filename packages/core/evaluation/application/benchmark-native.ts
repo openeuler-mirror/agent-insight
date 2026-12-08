@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
-import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName } from '../../foundation/device-protocol/benchmark-execution';
+import type { EvaluationAsset } from '../interfaces/evaluation-service';
+import { benchmarkAdapterKeyPattern, deviceBenchmarkKind, isBenchmarkArtifactName, type HarborCaseResult, type HarborJobProgress,
+  type HarborJobResult } from '../../foundation/device-protocol/benchmark-execution';
 import type { ArtifactStore } from '../../foundation/storage';
+import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type {
   BenchmarkArtifactAdmission, BenchmarkCaseResult, BenchmarkDataset, BenchmarkDeviceJob, BenchmarkDeviceSocket,
-  BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch,
+  BenchmarkDraft, BenchmarkEnvironment, BenchmarkEvaluationDispatch, BenchmarkExecutionCompletion,
   BenchmarkExperimentOverview, BenchmarkManifest, BenchmarkReport, BenchmarkSelection, BenchmarkService, BenchmarkVerdict,
 } from '../interfaces/benchmark-service';
 import { benchmarkError } from '../validation/benchmark-input';
@@ -13,6 +16,10 @@ import { benchmarkFingerprint, settledBenchmarkCase, stableBenchmarkJson } from 
 import { summarizeExperimentList } from './experiment-list';
 import { benchmarkDeviceState, createNativeBenchmarkCallbacks, failBenchmarkExecutionTimeout, staleBenchmarkAttempt } from './benchmark-native-callbacks';
 import type { BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords } from './benchmark-native-records';
+import { createHarborJobs } from './harbor-native-jobs';
+import { harborTaskSnapshot, harborTrialArtifactName, type HarborBenchmark } from '../interfaces/harbor-benchmark';
+import { createHarborAdditionalWorker, unavailableHarborResult, unsupportedHarborEvaluator,
+  type HarborAdditionalEvaluation } from './harbor-additional-evaluation';
 
 const experimentPrefix = 'benchmark-native-';
 const unavailable = () => benchmarkError('BENCHMARK_ENVIRONMENT_NOT_READY', 'conflict', 'A registered Benchmark worker and evaluator are required.', true);
@@ -68,8 +75,12 @@ function publicDataset(manifest: BenchmarkManifest): BenchmarkDataset {
 function status(record: NativeBenchmarkExperiment, rows: readonly NativeBenchmarkCase[]) {
   if (record.cancelled) return 'cancelled' as const;
   if (!record.runId) return 'draft' as const;
-  if (rows.every(row => settledBenchmarkCase(row.result))) return 'completed' as const;
+  if (rows.every(fullySettled)) return 'completed' as const;
   return rows.some(row => row.result.runStatus !== 'pending') ? 'running' as const : 'queued' as const;
+}
+
+function fullySettled(row: NativeBenchmarkCase) {
+  return settledBenchmarkCase(row.result) && row.additionalEvaluation?.state !== 'pending';
 }
 
 function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
@@ -87,27 +98,80 @@ function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
 export interface NativeBenchmarkConfig {
   records: NativeBenchmarkRecords;
   artifacts: ArtifactStore;
-  manifest: BenchmarkManifest;
+  manifest?: BenchmarkManifest;
+  importedManifests?: (context: WorkspaceContext, datasetId?: string) => Promise<readonly BenchmarkManifest[]>;
   signingKey: string;
   devices: Pick<DeviceLifecycleService, 'listRegistered'>;
   dispatchEvaluation?: (task: BenchmarkEvaluationDispatch, signal?: AbortSignal) => Promise<void>;
   reporter?: (error: unknown) => void;
   faultModes?: BenchmarkService['faultModes'];
   deviceLeaseMs?: number;
+  harborExecutionLeaseMs?: number;
+  harborWorkerLeaseMs?: number;
+  harbor?: HarborBenchmark;
+  additionalEvaluation?: HarborAdditionalEvaluation;
   now?: () => number;
 }
 
 export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkService & {
   readonly deviceSocket: BenchmarkDeviceSocket;
   readonly artifactUpload: BenchmarkArtifactAdmission;
-  work(projectId: string): Promise<boolean>;
+  downloadHarborJob(projectId: string, id: string, credential?: string): Promise<{ sizeBytes: number; content: AsyncIterable<Uint8Array> }>;
+  completeHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, result: HarborJobResult): Promise<'received' | 'processed' | 'failed'>;
+  progressHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, progress: HarborJobProgress): Promise<'received'>;
+  completeHarborCase(context: WorkspaceContext, clientId: string, id: string, attempt: number,
+    result: HarborCaseResult<BenchmarkExecutionCompletion>): Promise<void>;
+  renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number): Promise<void>;
+  stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }): Promise<boolean>;
+  retryHarborCase(context: WorkspaceContext, experimentId: string, caseId: string, key: string): Promise<{ id: string; state: 'queued' }>;
+  retryHarborResult(context: WorkspaceContext, experimentId: string, resultId: string, key: string): Promise<{ id: string; state: 'queued' }>;
+  work(projectId: string, signal?: AbortSignal): Promise<boolean>;
+  workHarbor(context: WorkspaceContext): Promise<boolean>;
+  workAdditional(context: WorkspaceContext): Promise<boolean>;
 } {
   if (Buffer.byteLength(config.signingKey) < 32) throw new Error('Benchmark callback signing key must contain at least 32 bytes.');
-  const { records, manifest, devices, now = Date.now, deviceLeaseMs = 30_000 } = config;
-  const dataset = publicDataset(manifest);
-  if (!config.dispatchEvaluation) dataset.benchmark.status = 'evaluator_unavailable';
-  const asset = { id: dataset.id, revision: dataset.revision, digest: dataset.digest };
+  const { records, devices, now = Date.now, deviceLeaseMs = 30_000 } = config;
+  if (config.manifest) validateHarborManifest(config.manifest);
+  function validateHarborManifest(manifest: BenchmarkManifest) {
+    if (manifest.adapterKey !== 'harbor' || (manifest.evaluatorKey === 'harbor' && manifest.requiredArtifacts.length === 1 &&
+        manifest.requiredArtifacts[0] === harborTrialArtifactName && manifest.cases.every(row => harborTaskSnapshot(row.evaluationPayload)))) return;
+    throw benchmarkError('HARBOR_MANIFEST_INVALID', 'invalid-input', 'Configure a Harbor manifest with frozen Tasks and the Trial artifact.');
+  }
+
+  async function manifests(context: WorkspaceContext, datasetId?: string) {
+    const entries = new Map<string, BenchmarkManifest>();
+    if (config.manifest) entries.set(config.manifest.id, config.manifest);
+    for (const manifest of await config.importedManifests?.(context, datasetId) ?? []) {
+      if (!entries.has(manifest.id)) entries.set(manifest.id, manifest);
+    }
+    return [...entries.values()];
+  }
+
+  async function resolveManifest(context: WorkspaceContext, id?: string, revision?: string) {
+    if (config.manifest && (id === undefined || id === config.manifest.id) &&
+      (revision === undefined || revision === config.manifest.revision)) return config.manifest;
+    return (await manifests(context, id)).find(manifest => (id === undefined || id === manifest.id) &&
+      (revision === undefined || revision === manifest.revision));
+  }
+
+  function configuredDataset(manifest: BenchmarkManifest) {
+    validateHarborManifest(manifest);
+    const dataset = publicDataset(manifest);
+    if (!(manifest.adapterKey === 'harbor' ? config.harbor : config.dispatchEvaluation)) dataset.benchmark.status = 'evaluator_unavailable';
+    const evaluation = config.additionalEvaluation;
+    if (manifest.adapterKey === 'harbor' && evaluation && (evaluation.custom ||
+        evaluation.evaluators.list().some(ref => !unsupportedHarborEvaluator(evaluation.evaluators, ref, manifest.evaluatorKey)))) {
+      dataset.benchmark.supportsAdditionalEvaluators = true;
+    }
+    return dataset;
+  }
+
+  function assetFor(manifest: BenchmarkManifest): EvaluationAsset {
+    return { id: manifest.id, revision: manifest.revision, digest: benchmarkFingerprint(manifest) };
+  }
   const callbacks = createNativeBenchmarkCallbacks(config);
+  const harborJobs = createHarborJobs(records, config.artifacts, config.harbor, callbacks.harborToken, now, deviceLeaseMs,
+    config.harborExecutionLeaseMs ?? 90_000, runRows);
 
   function executionJob(record: NativeBenchmarkExperiment, locator: BenchmarkCaseLocator, row: NativeBenchmarkCase): BenchmarkDeviceJob {
     const { plan } = record.experiment;
@@ -125,12 +189,16 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   }
 
   const deviceSocket: BenchmarkDeviceSocket = {
-    register: (context, clientId) => records.recordPoll(context, clientId),
+    register: (context, clientId, harbor) => records.recordPoll(context, clientId, harbor),
     refresh: (context, clients) => records.refreshDevices(context, clients),
-    readyClients: (context, clients) => records.readySocketClients(context, clients, now()),
-    async claim(context, clientId) {
+    readyClients: (context, clients, harbor) => records.readySocketClients(context, clients, now(), harbor),
+    async claim(context, clientId, supportsHarbor) {
+      if (supportsHarbor) {
+        const job = await harborJobs.claim(context, clientId);
+        if (job) return job;
+      }
       const current = now();
-      const sent = await records.claimExecution(context, clientId, current, (row, record, locator) => {
+      const sent = await records.claimExecution(context, clientId, 'socket', current, (row, record, locator) => {
         const { deviceDelivery: previous, result } = row;
         if (record.cancelled || !(result.runStatus === 'pending' || result.runStatus === 'dispatching' &&
           previous && previous.acknowledgedAt === undefined && row.availableAt <= current)) return;
@@ -157,6 +225,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     async acknowledge(context, clientId, messageId, { attempt, receivedDigest }) {
       const locator = await locateDevice(context, clientId, messageId);
+      if ((await records.getCase(locator)).harborJob) return { state: await harborJobs.acknowledge(locator, attempt, receivedDigest) };
       const current = now();
       const record = await records.getExperiment(context, locator.experimentId);
       return records.changeCase(locator, row => {
@@ -183,19 +252,22 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
   };
 
-  async function targets(context: WorkspaceContext) {
-    const [registered, workers] = await Promise.all([devices.listRegistered(context), records.activeDevices(context)]);
+  async function targets(context: WorkspaceContext, adapterKey: string) {
+    const isHarbor = adapterKey === 'harbor';
+    const availableEvaluator = isHarbor ? config.harbor : config.dispatchEvaluation;
+    const [registered, workers] = await Promise.all([devices.listRegistered(context), records.activeDevices(context, isHarbor)]);
     return registered.flatMap(device => device.platforms.map(platform => {
-      const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? ['benchmark-worker'] : [];
-      const unavailableReasons = config.dispatchEvaluation ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
+      const missingCapabilities = device.status !== 'online' || !workers.has(device.id) ? [isHarbor ? 'harbor-job' : 'benchmark-worker'] : [];
+      const unavailableReasons = availableEvaluator ? [] : ['BENCHMARK_EVALUATOR_UNAVAILABLE'];
       const ready = missingCapabilities.length === 0 && unavailableReasons.length === 0;
+      const agents = isHarbor && platform.id === 'openjiuwen' ? ['jiuwenswarm', 'jiuwenswarm-enterprise'] : [platform.id];
       return { clientId: device.id, name: device.name, hostname: device.hostname, platform: platform.id,
-        agents: [platform.id], models: platform.models ?? [], ready, canPrepare: ready,
+        agents, models: platform.models ?? [], ready, canPrepare: ready,
         unavailableReasons, missingCapabilities, parameterDefinitions: [] };
     }));
   }
 
-  function selectionDigest(targetAsset: typeof asset, selection: BenchmarkSelection) {
+  function selectionDigest(targetAsset: EvaluationAsset, selection: BenchmarkSelection) {
     const { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions } = selection;
     return benchmarkFingerprint([targetAsset, { caseIds, clientId, platform, agent, model, timeoutSeconds, concurrency, agentOptions }]);
   }
@@ -205,35 +277,40 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     if (selected.caseIds.some(caseId => !cases.has(caseId)) || selected.agentOptions) throw changed();
   }
 
-  async function selectionReady(context: WorkspaceContext, selection: BenchmarkSelection) {
-    const target = (await targets(context)).find(item => item.clientId === selection.clientId && item.platform === selection.platform);
+  async function selectionReady(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
+    const target = (await targets(context, adapterKey)).find(item => item.clientId === selection.clientId && item.platform === selection.platform);
     return !!target?.ready && target.agents.some(agent => agent === selection.agent) &&
       (!selection.model || target.models.includes(selection.model));
   }
 
-  async function readySelection(context: WorkspaceContext, selection: BenchmarkSelection) {
-    if (!await selectionReady(context, selection)) throw unavailable();
+  async function readySelection(context: WorkspaceContext, selection: BenchmarkSelection, adapterKey: string) {
+    if (!await selectionReady(context, selection, adapterKey)) throw unavailable();
   }
 
   async function recordView(context: WorkspaceContext, id: string): Promise<{ record: NativeBenchmarkExperiment; rows: NativeBenchmarkCase[] }> {
     const record = await records.getExperiment(context, id);
-    const rows = record.runId ? await records.listCases(context, id) : [];
+    const rows = record.runId ? (await records.listCases(context, id)).filter(row => !row.superseded) : [];
     return { record, rows };
   }
 
   function overview(record: NativeBenchmarkExperiment, rows: NativeBenchmarkCase[]): BenchmarkExperimentOverview {
     const state = status(record, rows);
-    const results: BenchmarkExperimentOverview['results'] = rows.flatMap(({ result }) =>
-      result.runStatus === 'evaluated' && result.score !== null ? [{
-        caseId: result.caseId, status: 'scored', score: result.score, minimum: 0, maximum: 100,
-        evaluator: { key: record.manifest.evaluatorKey, version: '1' },
-      }] : []);
+    const results: BenchmarkExperimentOverview['results'] = rows.flatMap(row => {
+      const { result, additionalEvaluation } = row;
+      const official: BenchmarkExperimentOverview['results'] = result.runStatus === 'evaluated' && result.score !== null
+        ? [{ caseId: result.caseId, status: 'scored', score: result.score, minimum: 0, maximum: 100,
+          evaluator: { key: record.manifest.evaluatorKey, version: '1' } }] : [];
+      const supplemental = additionalEvaluation?.results ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
+        result.runStatus !== 'cancelled' ? (record.experiment.plan.additionalEvaluators ?? []).map(ref =>
+          unavailableHarborResult(result.caseId, ref, 'BENCHMARK_ADDITIONAL_CASE_FAILED', result.execution.traceId ?? undefined)) : []);
+      return [...official, ...supplemental];
+    });
     return { experiment: { ...record.experiment, state }, results,
       ...(record.runId && state !== 'draft' && { job: { id: record.runId, state,
-        completedCases: rows.filter(row => settledBenchmarkCase(row.result)).length, totalCases: rows.length } }) };
+        completedCases: rows.filter(fullySettled).length, totalCases: rows.length } }) };
   }
 
-  function draftRecord(draft: BenchmarkDraft, source = manifest): NativeBenchmarkExperiment {
+  function draftRecord(draft: BenchmarkDraft, source: BenchmarkManifest): NativeBenchmarkExperiment {
     const selected = new Set(draft.plan.caseIds);
     return { manifest: { ...source, cases: source.cases.filter(item => selected.has(item.id)) }, experiment: { ...draft, id: experimentPrefix + randomUUID(),
       createdAt: new Date().toISOString(), state: 'draft' } };
@@ -241,32 +318,40 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
 
   const service: BenchmarkService = {
     callbacks,
-    async dataset(_context, revision) {
-      if (revision !== undefined && revision !== asset.revision) throw missing();
-      return structuredClone(dataset);
+    async dataset(context, revision, id) {
+      const manifest = await resolveManifest(context, id, revision);
+      if (!manifest) throw missing();
+      return configuredDataset(manifest);
     },
-    recognizesDataset: id => id === asset.id,
+    async listDatasets(context) {
+      return (await manifests(context)).map(manifest => {
+        const { cases: _cases, fields: _fields, ...dataset } = configuredDataset(manifest);
+        return dataset;
+      });
+    },
+    recognizesDataset: async (id, context) => Boolean(await resolveManifest(context, id)),
     recognizesExperiment: id => id.startsWith(experimentPrefix),
     async targets(context, id, revision) {
-      if (id !== asset.id || revision !== asset.revision) throw missing();
-      return { benchmarkKey: manifest.adapterKey, items: await targets(context) };
+      const manifest = await resolveManifest(context, id, revision);
+      if (!manifest) throw missing();
+      return { benchmarkKey: manifest.adapterKey, items: await targets(context, manifest.adapterKey) };
     },
     async prepare(context, input) {
       const source = 'sourceExperimentId' in input;
-      if (source && !service.recognizesExperiment(input.sourceExperimentId) || !source && input.datasetId !== asset.id) {
-        return { state: 'skipped' };
-      }
+      if (source && !service.recognizesExperiment(input.sourceExperimentId)) return { state: 'skipped' };
       const prior = source ? await records.getExperiment(context, input.sourceExperimentId) : undefined;
+      const manifest = source ? prior?.manifest : await resolveManifest(context, input.datasetId);
+      if (!manifest) return { state: 'skipped' };
       const selection = prior?.experiment.plan ?? input as BenchmarkSelection;
-      const targetAsset = prior?.experiment.plan.dataset ?? asset;
+      const targetAsset = prior?.experiment.plan.dataset ?? assetFor(manifest);
       if (!source && (input.datasetRevision && input.datasetRevision !== targetAsset.revision ||
         input.datasetDigest && input.datasetDigest !== targetAsset.digest)) throw changed();
-      validateCases(selection, prior?.manifest ?? manifest);
+      validateCases(selection, manifest);
       const contextDigest = selectionDigest(targetAsset, selection);
       const taskId = 'bp-' + benchmarkFingerprint([context.projectId, context.workspaceId, context.principalId, input.requestId]).slice(7);
       let preparation: BenchmarkEnvironment = { taskId, contextDigest, state: 'ready',
         message: 'A registered Benchmark worker and an evaluator endpoint are configured.', issues: [] };
-      if (!await selectionReady(context, selection)) {
+      if (!await selectionReady(context, selection, manifest.adapterKey)) {
         preparation = { taskId, contextDigest, state: 'needs_action', message: 'Benchmark worker or evaluator is unavailable.',
           issues: [{ code: 'BENCHMARK_ENVIRONMENT_NOT_READY', message: 'Start the registered Benchmark worker and configure its evaluator.' }] };
       }
@@ -274,21 +359,53 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     },
     preparation: records.getPreparation,
     async create(context, draft, key) {
+      const operation = 'create:' + benchmarkFingerprint(keyValue(key));
+      const digest = benchmarkFingerprint(draft);
+      const prior = await records.created?.(context, operation, digest);
+      if (prior) return prior.experiment;
       const { plan } = draft;
+      const manifest = await resolveManifest(context, plan.dataset.id, plan.dataset.revision);
+      if (!manifest) throw changed();
+      const asset = assetFor(manifest);
       if (benchmarkFingerprint(plan.dataset) !== benchmarkFingerprint(asset) ||
         plan.adapterKey !== manifest.adapterKey || plan.evaluatorKey !== manifest.evaluatorKey ||
-        plan.executionProfileDigest || plan.additionalEvaluators?.length) throw changed();
+        plan.executionProfileDigest) throw changed();
       validateCases(plan, manifest);
       if (!plan.environment) throw unavailable();
       const preparation = await records.getPreparation(context, plan.environment.taskId);
       if (preparation.state !== 'ready' || preparation.contextDigest !== plan.environment.contextDigest ||
         preparation.contextDigest !== selectionDigest(asset, plan)) throw changed();
-      const row = await records.create(context, draftRecord(draft), 'create:' + benchmarkFingerprint(keyValue(key)), benchmarkFingerprint(draft), []);
-      return row.experiment;
+      const row = draftRecord(draft, manifest);
+      if (plan.additionalEvaluators?.length) {
+        const refs = plan.additionalEvaluators;
+        const evaluation = config.additionalEvaluation;
+        const invalid = () => benchmarkError('BENCHMARK_ADDITIONAL_EVALUATOR_INVALID', 'invalid-input',
+          'Select published evaluator versions that can score the Harbor Trace without a reference answer.');
+        if (manifest.adapterKey !== 'harbor' || !evaluation ||
+            new Set(refs.map(ref => JSON.stringify([ref.key, ref.version]))).size !== refs.length) throw invalid();
+        const pinned: NonNullable<NativeBenchmarkExperiment['pinnedAdditionalEvaluators']>[number][] = [];
+        for (const ref of refs) {
+          if (!unsupportedHarborEvaluator(evaluation.evaluators, ref, manifest.evaluatorKey)) continue;
+          if (!evaluation.custom || evaluation.evaluators.get(ref) || ref.key === manifest.evaluatorKey || ref.key.startsWith('benchmark:')) throw invalid();
+          const definition = await evaluation.custom.resolve(context, ref.key, ref.version).catch(error => {
+            if (error instanceof ApplicationError && ['not-found', 'forbidden', 'unsupported-operation'].includes(error.definition.category)) {
+              throw invalid();
+            }
+            throw error;
+          });
+          if (definition.id !== ref.key || definition.version !== ref.version ||
+              /\{\{\s*reference_output\s*\}\}/u.test(definition.systemPrompt + '\n' + (definition.userPrompt ?? ''))) throw invalid();
+          pinned.push(definition);
+        }
+        if (Buffer.byteLength(JSON.stringify(pinned)) > 1024 * 1024) throw invalid();
+        if (pinned.length) row.pinnedAdditionalEvaluators = pinned;
+      }
+      const saved = await records.create(context, row, operation, digest, []);
+      return saved.experiment;
     },
     async listExperiments(context, ids) {
       return Promise.all((await records.list(context, ids)).map(async record => {
-        const rows = record.runId ? await records.listCases(context, record.experiment.id) : [];
+        const rows = record.runId ? (await records.listCases(context, record.experiment.id)).filter(row => !row.superseded) : [];
         const state = status(record, rows);
         const { plan } = record.experiment;
         const listSummary = summarizeExperimentList(state, plan.caseIds.length, rows.map(({ result }) =>
@@ -300,15 +417,17 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async start(context, id, key) {
       const operation = keyValue(key);
       const row = await records.getExperiment(context, id);
-      if (!row.runId) await readySelection(context, row.experiment.plan);
+      if (!row.runId) await readySelection(context, row.experiment.plan, row.manifest.adapterKey);
+      const jobId = 'benchmark-job-' + randomUUID();
+      const cases = row.runId ? [] : await harborJobs.prepare(context, row, runRows(row), jobId);
       return records.changeExperiment(context, id, (record) => {
         if (record.runId) {
           if (record.startKey !== operation) throw benchmarkError('BENCHMARK_ALREADY_STARTED', 'conflict', 'This Benchmark has already started.');
           return { value: { id: record.runId } };
         }
         record.startKey = operation;
-        record.runId = 'benchmark-job-' + randomUUID();
-        return { value: { id: record.runId }, added: runRows(record) };
+        record.runId = jobId;
+        return { value: { id: record.runId }, added: cases };
       });
     },
     async overview(context, id, options) {
@@ -321,29 +440,43 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async cancel(context, id) {
       return records.changeExperiment(context, id, (record, rows) => {
         if (!record.runId) throw benchmarkError('BENCHMARK_NOT_STARTED', 'conflict', 'Start the Benchmark before cancelling it.');
-        if (rows.some(row => !settledBenchmarkCase(row.result))) {
+        if (rows.some(row => !fullySettled(row))) {
           record.cancelled = true;
           for (const row of rows) {
+            if (row.harborJob && !row.harborJob.finish) {
+              row.harborJob.finish = 'cancelled';
+              row.harborJob.recovery = undefined;
+            }
+            if (row.additionalEvaluation?.state === 'pending') {
+              row.additionalEvaluation.state = 'cancelled';
+              row.additionalEvaluation.ticket = undefined;
+            }
             if (settledBenchmarkCase(row.result)) continue;
             row.result.runStatus = 'cancelled';
             if (row.result.evaluation) row.result.evaluation.status = 'cancelled';
           }
         }
-        return { value: overview(record, rows) };
+        return { value: overview(record, rows.filter(row => !row.superseded)) };
       });
     },
     async copy(context, id, environment, key) {
+      const operation = 'copy:' + benchmarkFingerprint(keyValue(key));
+      const digest = benchmarkFingerprint([id, environment]);
+      const prior = await records.created?.(context, operation, digest);
+      if (prior) return { id: prior.experiment.id, runId: prior.runId! };
       const source = await records.getExperiment(context, id);
       if (!environment) throw unavailable();
       const preparation = await records.getPreparation(context, environment.taskId);
       const plan = { ...source.experiment.plan, environment };
       if (preparation.state !== 'ready' || preparation.contextDigest !== environment.contextDigest ||
         preparation.contextDigest !== selectionDigest(plan.dataset, plan)) throw changed();
-      await readySelection(context, plan);
+      await readySelection(context, plan, source.manifest.adapterKey);
       const row = draftRecord({ name: source.experiment.name, plan }, source.manifest);
+      row.pinnedAdditionalEvaluators = source.pinnedAdditionalEvaluators;
       row.startKey = keyValue(key);
       row.runId = 'benchmark-job-' + randomUUID();
-      const saved = await records.create(context, row, 'copy:' + benchmarkFingerprint(key), benchmarkFingerprint([id, environment]), runRows(row));
+      const cases = await harborJobs.prepare(context, row, runRows(row), row.runId);
+      const saved = await records.create(context, row, operation, digest, cases);
       return { id: saved.experiment.id, runId: saved.runId! };
     },
     async report(context, id, filter) {
@@ -353,6 +486,9 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const outcomes: Record<BenchmarkVerdict, number> = { pass: 0, warn: 0, fail: 0, unknown: 0 };
       const scored = items.flatMap(item => item.score === null ? [] : [item.score]);
       const sum = scored.reduce((total, value) => total + value, 0);
+      const rewards = items.flatMap(item => item.primaryMetric?.key === 'reward' && typeof item.primaryMetric.value === 'number'
+        ? [item.primaryMetric.value] : []);
+      const rewardSum = rewards.reduce((total, value) => total + value, 0);
       for (const item of items) if (settledBenchmarkCase(item)) outcomes[item.outcome ?? 'unknown']++;
       const total = record.experiment.plan.caseIds.length;
       const coverageRate = total ? Math.round((complete / total) * 100 * 100) / 100 : 0;
@@ -362,7 +498,8 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const result: BenchmarkReport = { experimentId: id, status: status(record, rows), outcomes,
         benchmark: { key: record.manifest.adapterKey, displayName: record.manifest.name, evaluatorKey: record.manifest.evaluatorKey },
         progress: { total, completed: complete, pending: total - complete, coverageRate },
-        metrics: { primary: scored.length ? { key: 'benchmark.score', value: sum / scored.length,
+        metrics: { primary: rewards.length ? { key: 'reward', value: rewardSum / rewards.length, numerator: rewardSum, denominator: rewards.length } :
+          scored.length ? { key: 'benchmark.score', value: sum / scored.length,
           numerator: sum, denominator: scored.length } : null,
         averageScore: { value: scored.length ? sum / scored.length : null, count: scored.length } },
         cases: matches.slice((page - 1) * pageSize, page * pageSize), pagination: { page, pageSize, total: matches.length } };
@@ -380,11 +517,92 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
   return Object.assign(service, {
     deviceSocket,
     artifactUpload: { authenticate: callbacks.authenticate, prepareUpload: callbacks.prepareUpload },
-    async work(projectId: string) {
+    async downloadHarborJob(projectId: string, id: string, credential?: string) {
+      const context = await callbacks.authenticate({ projectId, kind: 'execution', resourceId: id, credential });
+      if (context.harborAnchorId !== id) throw missing();
+      const locator = await records.lookup(projectId, 'execution', id);
+      if (!locator) throw missing();
+      return harborJobs.bundle(locator);
+    },
+    async completeHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, result: HarborJobResult) {
+      return harborJobs.complete(await locateDevice(context, clientId, id), attempt, result);
+    },
+    async progressHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number, progress: HarborJobProgress) {
+      return harborJobs.progress(await locateDevice(context, clientId, id), attempt, progress);
+    },
+    async completeHarborCase(context: WorkspaceContext, clientId: string, id: string, attempt: number,
+      result: HarborCaseResult<BenchmarkExecutionCompletion>) {
+      await callbacks.completeHarborCase(await locateDevice(context, clientId, result.runId), id, attempt, result.completion);
+    },
+    async renewHarborJob(context: WorkspaceContext, clientId: string, id: string, attempt: number) {
+      const locator = await locateDevice(context, clientId, id);
+      const row = await records.getCase(locator);
+      if (row.harborJob && !row.harborJob.finish && row.deviceDelivery?.acknowledgedAt !== undefined) await harborJobs.renew(locator, attempt);
+    },
+    async stopHarborJob(context: WorkspaceContext, clientId: string, active: { messageId: string; attempt: number }) {
+      const locator = await locateDevice(context, clientId, active.messageId);
+      const row = await records.getCase(locator);
+      return !!row.harborJob && row.deviceDelivery?.attempt === active.attempt &&
+        (Boolean(row.harborJob.recovery) || row.harborJob.finish === 'failed' || row.harborJob.finish === 'cancelled' ||
+          (await records.getExperiment(context, locator.experimentId)).cancelled === true);
+    },
+    async retryHarborCase(context: WorkspaceContext, id: string, caseId: string, key: string) {
+      const operation = benchmarkFingerprint([caseId, keyValue(key)]);
+      const record = await records.getExperiment(context, id);
+      const rows = await records.listCases(context, id);
+      const prior = rows.find(row => row.retryKey === operation);
+      if (prior?.harborJob) return { id: prior.harborJob.id, state: 'queued' as const };
+      const selected = rows.find(row => row.result.caseId === caseId && !row.superseded);
+      const invalid = () => benchmarkError('HARBOR_CASE_RETRY_INVALID', 'conflict', 'The Harbor Case cannot be run again in its current state.');
+      if (record.experiment.plan.adapterKey !== 'harbor' || record.cancelled ||
+          !selected || rows.some(row => !row.superseded && !fullySettled(row))) throw invalid();
+      await readySelection(context, record.experiment.plan, record.manifest.adapterKey);
+      const jobId = 'benchmark-job-' + randomUUID();
+      const next = await harborJobs.prepare(context, record, runRows(record).filter(row => row.result.caseId === caseId), jobId);
+      next[0].retryKey = operation;
+      return records.changeExperiment(context, id, (current, saved) => {
+        const existing = saved.find(row => row.retryKey === operation);
+        if (existing?.harborJob) return { value: { id: existing.harborJob.id, state: 'queued' as const } };
+        const source = saved.find(row => row.result.execution.runId === selected.result.execution.runId);
+        if (!source || source.superseded || current.cancelled || saved.some(row => !row.superseded && !fullySettled(row))) throw invalid();
+        source.superseded = true;
+        return { value: { id: jobId, state: 'queued' as const }, added: next };
+      });
+    },
+    async retryHarborResult(context: WorkspaceContext, id: string, resultId: string, key: string) {
+      const operation = benchmarkFingerprint([resultId, keyValue(key)]);
+      const invalid = () => benchmarkError('HARBOR_EVALUATION_RETRY_INVALID', 'conflict', 'The Harbor evaluation cannot be retried in its current state.');
+      return records.changeExperiment(context, id, (record, rows) => {
+        const previous = rows.map(row => row.harborEvaluationRetries?.[operation]).find(Boolean);
+        if (previous) return { value: { id: previous, state: 'queued' as const } };
+        const row = rows.find(row => !row.superseded && row.result.evaluation?.evaluationId === resultId);
+        if (!config.harbor || record.cancelled || !row?.harborAnchorId || row.result.runStatus !== 'evaluation_failed' || !fullySettled(row) ||
+            !row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName)) throw invalid();
+        const evaluationId = 'be-' + randomUUID();
+        (row.harborEvaluationRetries ??= {})[operation] = evaluationId;
+        if (row.executionReceipt) row.executionReceipt.evaluationRunId ??= row.result.evaluation!.evaluationId;
+        row.result.evaluation = { evaluationId, status: 'queued' };
+        row.result.runStatus = 'submitted';
+        row.result.failure = null;
+        row.result.summary = null;
+        row.result.evidenceArtifacts = [];
+        row.evaluationReceipt = undefined;
+        row.evaluationDeadline = undefined;
+        row.dispatchAttempts = undefined;
+        row.dispatchAccepted = undefined;
+        row.dispatchTicket = undefined;
+        row.dispatchLeaseExpiresAt = undefined;
+        row.availableAt = now();
+        return { value: { id: evaluationId, state: 'queued' as const } };
+      });
+    },
+    async work(projectId: string, signal?: AbortSignal) {
       const locator = await records.due(projectId);
       if (!locator) return false;
-      await callbacks.process(locator);
+      await callbacks.process(locator, signal);
       return true;
     },
+    workHarbor: harborJobs.recover,
+    workAdditional: createHarborAdditionalWorker(records, config.additionalEvaluation, config.reporter, config.harborWorkerLeaseMs),
   });
 }

@@ -1,10 +1,28 @@
 import type { BenchmarkArtifactReceipt } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
-import type { BenchmarkDeviceDelivery } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import type { BenchmarkDeviceDelivery, HarborJobInput } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import { maximumHarborJobBundleBytes } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { createDeviceRequest, deviceIdPattern } from './device-request';
 
 const callbackPattern = /^[!-~]{24,512}$/;
 const safeText = (value: unknown, max: number) => typeof value === 'string' && value.trim() &&
   value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
+type CaseDelivery = Pick<BenchmarkDeviceDelivery, 'runId' | 'callbackToken'>;
+
+export function parseHarborJob(input: unknown, messageId: string): HarborJobInput | undefined {
+  const job = input as Partial<HarborJobInput> | null;
+  if (job?.kind !== 'harbor-job') return;
+  if (typeof job.jobId !== 'string' || !deviceIdPattern.test(job.jobId) ||
+    !Array.isArray(job.runIds) || job.runIds.length < 1 || job.runIds.length > 2000 || job.runIds[0] !== messageId ||
+    !job.runIds.every(id => typeof id === 'string' && deviceIdPattern.test(id)) || new Set(job.runIds).size !== job.runIds.length ||
+    !job.bundle || !/^sha256:[a-f0-9]{64}$/.test(job.bundle.digest) || !Number.isSafeInteger(job.bundle.sizeBytes) ||
+    job.bundle.sizeBytes < 1 || job.bundle.sizeBytes > maximumHarborJobBundleBytes ||
+    typeof job.timeoutSeconds !== 'number' || !Number.isSafeInteger(job.timeoutSeconds) ||
+    job.timeoutSeconds < 1 || job.timeoutSeconds > 30 * 86400 ||
+    typeof job.callbackToken !== 'string' || !callbackPattern.test(job.callbackToken)) {
+    throw new Error('DEVICE_HARBOR_JOB_INVALID');
+  }
+  return job as HarborJobInput;
+}
 
 export function parseBenchmarkDelivery(raw: unknown): BenchmarkDeviceDelivery {
   const item = raw as Partial<BenchmarkDeviceDelivery> | null;
@@ -23,9 +41,8 @@ export function parseBenchmarkDelivery(raw: unknown): BenchmarkDeviceDelivery {
 
 export function createBenchmarkChannel(config: { url: string; projectId: string; clientId: string; token: string }) {
   if (!deviceIdPattern.test(config.clientId)) throw new Error('DEVICE_CLIENT_CONFIGURATION_INVALID');
-
   return {
-    async upload(claim: BenchmarkDeviceDelivery, file: { name: string; mediaType: string; sha256: string; bytes: Buffer }, signal?: AbortSignal) {
+    async upload(claim: CaseDelivery, file: { name: string; mediaType: string; sha256: string; bytes: Buffer }, signal?: AbortSignal) {
       const upload = createDeviceRequest({ ...config, token: claim.callbackToken }, '/artifacts');
       const response = await upload('', 'POST', file.bytes, signal, {
         'Content-Type': file.mediaType, 'X-Artifact-Purpose': 'benchmark.execution', 'X-Artifact-Resource': claim.runId,

@@ -13,6 +13,25 @@ const receiptTimeoutMs = 15_000;
 const invalidFrame = () => new Error('DEVICE_WEBSOCKET_INVALID_FRAME');
 const disconnected = () => new Error('DEVICE_WEBSOCKET_DISCONNECTED');
 
+const retryableReceiptErrors = new Set([
+  'DEVICE_WEBSOCKET_DISCONNECTED', 'DEVICE_WEBSOCKET_HEARTBEAT_TIMEOUT', 'DEVICE_WEBSOCKET_RECEIPT_TIMEOUT',
+  'DEVICE_WEBSOCKET_BUSY', 'ECONNREFUSED', 'ECONNRESET', 'ENETDOWN', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN',
+]);
+
+export async function retryDeviceSocketReceipt(send: () => Promise<DeviceSocketState>, signal: AbortSignal) {
+  for (;;) {
+    signal.throwIfAborted();
+    try { return await send(); }
+    catch (error) {
+      signal.throwIfAborted();
+      const retryable = error instanceof DeviceRequestError ? error.status >= 500 || error.status === 408 || error.status === 429 :
+        error instanceof Error && (retryableReceiptErrors.has(error.message) || retryableReceiptErrors.has((error as NodeJS.ErrnoException).code ?? ''));
+      if (!retryable) throw error;
+      await delay(500, undefined, { signal });
+    }
+  }
+}
+
 type ReceiptCommand = Pick<DeviceSocketCommand, 'type' | 'version' | 'messageId' | 'attempt'>;
 type Request = DeviceSocketRequest | DeviceSocketControlRequest;
 type Waiter<T> = { resolve(value: T): void; reject(error: unknown): void; cleanup(): void };

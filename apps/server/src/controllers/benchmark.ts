@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import {
   benchmarkError, benchmarkInteger, benchmarkObject, benchmarkString, parseBenchmarkEnvironment,
   parseBenchmarkPreparation, parseSkillBenchmarkGeneration,
@@ -10,20 +11,35 @@ import type { BenchmarkArtifactAdmission, BenchmarkCallbackContext, BenchmarkCal
 import { benchmarkCaseStates, type BenchmarkArtifactContent, type BenchmarkReportFilter, type BenchmarkService } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
 import type { ArtifactUploadAdmission } from './artifact-upload';
+import { maximumHarborTrialBytes, type HarborJobResult } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import { harborTrialArtifactName } from '../../../../packages/core/evaluation/interfaces/harbor-benchmark';
+import { parseExperimentRetryKey } from '../../../../packages/core/evaluation/validation/experiment-input';
 
 const credential = (req: IncomingMessage) =>
   typeof req.headers.authorization === 'string' ? /^Bearer ([^\s]+)$/i.exec(req.headers.authorization)?.[1] : undefined;
 
 export const parseBenchmarkDeviceProgress = (input: unknown) => parseBenchmarkCallbackProgress(input, 'execution');
 export const parseBenchmarkDeviceResult = parseBenchmarkExecutionCompletion;
+export function parseHarborJobResult(input: unknown): HarborJobResult | undefined {
+  if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'harbor-job') return;
+  const status = 'status' in input ? input.status : undefined;
+  if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') {
+    throw benchmarkError('HARBOR_JOB_RESULT_INVALID', 'invalid-input', 'Invalid Harbor Job result.');
+  }
+  return { kind: 'harbor-job', status };
+}
 
 export function benchmarkArtifactAdmissions(upload?: BenchmarkArtifactAdmission) {
   const registrations = new Map<string, ArtifactUploadAdmission>();
   if (!upload) return registrations;
   for (const kind of ['execution', 'evaluation'] as const) {
-    registrations.set('benchmark.' + kind, async ({ projectId, credential, resourceId, requestId, file, kind: evidenceKind }) => {
-      const context = await upload.authenticate({ projectId, credential, resourceId, kind });
-      return upload.prepareUpload({ ...context, requestId }, file, evidenceKind);
+    registrations.set('benchmark.' + kind, {
+      maximumBytes: (file, token) => kind === 'execution' && file.name === harborTrialArtifactName && token?.startsWith('harbor.')
+        ? maximumHarborTrialBytes : undefined,
+      async prepare({ projectId, credential, resourceId, requestId, file, kind: evidenceKind }) {
+        const context = await upload.authenticate({ projectId, credential, resourceId, kind });
+        return upload.prepareUpload({ ...context, requestId }, file, evidenceKind);
+      },
     });
   }
   return registrations;
@@ -159,6 +175,11 @@ export function createSkillBenchmarkGenerationController(generate: BenchmarkServ
 
 export function createBenchmarkController(
   benchmark: BenchmarkService, authorize: ProjectRequest, maxBodyBytes = 4 * 1024 ** 2,
+  harbor?: {
+    downloadHarborJob(projectId: string, id: string, credential?: string): Promise<{ sizeBytes: number; content: AsyncIterable<Uint8Array> }>;
+    retryHarborCase(context: Awaited<ReturnType<ProjectRequest>>, experimentId: string, caseId: string, key: string): Promise<{ id: string; state: 'queued' }>;
+    retryHarborResult(context: Awaited<ReturnType<ProjectRequest>>, experimentId: string, resultId: string, key: string): Promise<{ id: string; state: 'queued' }>;
+  },
 ) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, requestId: string) => {
     const query = url.searchParams;
@@ -210,9 +231,25 @@ export function createBenchmarkController(
 
     const artifact = /^benchmark\/(?:evaluations\/([^/]+)\/)?artifacts\/([^/]+)\/content$/.exec(path);
     if (artifact && req.method === 'GET') {
+      if (harbor && !artifact[1] && query.get('view') === 'harbor-job-tasks') {
+        const bundle = await harbor.downloadHarborJob(projectId, identifier(artifact[2], 'artifactId'), credential(req));
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': bundle.sizeBytes,
+          'Content-Disposition': 'attachment; filename="harbor-job.zip"', 'Cache-Control': 'private, no-store' });
+        await pipeline(bundle.content, res);
+        return true;
+      }
       const context = await authorize(req, projectId, requestId);
       sendArtifact(res, await benchmark.artifact(context, identifier(artifact[2], 'artifactId'),
         artifact[1] ? identifier(artifact[1], 'evaluationId') : undefined));
+      return true;
+    }
+
+    const retry = /^experiments\/([^/]+)\/(cases|results)\/([^/]+)\/retry$/.exec(path);
+    if (harbor && retry && req.method === 'POST' && benchmark.recognizesExperiment(identifier(retry[1], 'experimentId'))) {
+      const context = await authorize(req, projectId, requestId);
+      const requestRetry = retry[2] === 'cases' ? harbor.retryHarborCase : harbor.retryHarborResult;
+      json(res, 202, await requestRetry(context, identifier(retry[1], 'experimentId'), identifier(retry[3], 'retryTarget'),
+        parseExperimentRetryKey(req.headers['idempotency-key'])));
       return true;
     }
 

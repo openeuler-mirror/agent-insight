@@ -16,7 +16,7 @@ export interface PinnedTrajectoryEvaluator {
   skills?: readonly { readonly name: string; readonly rubric: string }[];
 }
 
-export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string) => Promise<PinnedTrajectoryEvaluator>;
+export type ResolveTrajectoryEvaluator = (context: WorkspaceContext, id: string, version?: string) => Promise<PinnedTrajectoryEvaluator>;
 
 export function unavailableTrajectoryEvaluator() {
   return trajectoryError('TRAJECTORY_EVALUATOR_UNAVAILABLE', 'unsupported-operation', '请选择已发布且有权访问的模型评估器。');
@@ -26,11 +26,12 @@ export function createTrajectoryCustomEvaluatorResolver(
   catalogue: Pick<CustomEvaluatorService, 'versions' | 'readSavedSkill'>,
   readLibrarySkill: (context: WorkspaceContext, reference: Extract<EvaluationSkillReference, { kind: 'library' }>) => Promise<string>,
 ): ResolveTrajectoryEvaluator {
-  return async (context, id) => {
+  return async (context, id, version) => {
     try {
-      const { selected, publishedVersion } = await catalogue.versions(context, id);
+      const { selected, publishedVersion } = await catalogue.versions(context, id, version);
       const evaluator = selected.evaluator;
-      if (publishedVersion !== selected.version || evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
+      if ((version === undefined ? publishedVersion !== selected.version : !publishedVersion || selected.version > publishedVersion) ||
+          evaluator.status !== 'ready' || evaluator.evaluatorType !== 'LLM') {
         throw unavailableTrajectoryEvaluator();
       }
       const { systemPrompt, userPrompt, model, skills } = evaluator.llmConfig;

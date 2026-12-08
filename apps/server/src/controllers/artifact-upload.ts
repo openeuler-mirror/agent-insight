@@ -4,15 +4,11 @@ import type { ArtifactStore } from '../../../../packages/core/foundation/storage
 import type { ArtifactUploadMetadata, ArtifactUploadTarget } from '../../../../packages/core/foundation/storage/interfaces/artifacts/upload';
 import { persistArtifactUpload } from '../../../../packages/core/foundation/storage/runtime/artifact-upload';
 import { json } from '../http/project-request';
-
-export type ArtifactUploadAdmission = (input: {
-  projectId: string;
-  requestId: string;
-  credential?: string;
-  resourceId: string;
-  file: ArtifactUploadMetadata;
-  kind?: string;
-}) => Promise<ArtifactUploadTarget>;
+export interface ArtifactUploadAdmission {
+  maximumBytes?(file: ArtifactUploadMetadata, credential?: string): number | undefined;
+  prepare(input: { projectId: string; requestId: string; credential?: string; resourceId: string;
+    file: ArtifactUploadMetadata; kind?: string }): Promise<ArtifactUploadTarget>;
+}
 
 const path = /^\/v1\/projects\/([A-Za-z0-9_-]{1,128})\/artifacts$/;
 const invalid = () => new ApplicationError({ code: 'ARTIFACT_UPLOAD_INVALID', category: 'invalid-input',
@@ -27,8 +23,8 @@ export function createArtifactUploadController(store: ArtifactStore, admissions:
       'x-artifact-purpose': purpose, 'x-artifact-resource': resourceId, 'x-artifact-name': name,
       'x-artifact-sha256': sha256, 'x-artifact-kind': kind } = req.headers;
     const sizeBytes = Number(length);
-    const admit = typeof purpose === 'string' ? admissions.get(purpose) : undefined;
-    if (!admit || typeof resourceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(resourceId) ||
+    const admission = typeof purpose === 'string' ? admissions.get(purpose) : undefined;
+    if (!admission || typeof resourceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(resourceId) ||
         typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(name) ||
         name.split('/').some(part => !part || part === '.' || part === '..') ||
         typeof mediaType !== 'string' || mediaType.length > 128 || !/^[\w!#$&.+^_-]+\/[\w!#$&.+^_-]+$/.test(mediaType) ||
@@ -36,12 +32,13 @@ export function createArtifactUploadController(store: ArtifactStore, admissions:
         typeof length !== 'string' || !/^[1-9][0-9]*$/.test(length) || !Number.isSafeInteger(sizeBytes) ||
         (encoding !== undefined && encoding !== 'identity') ||
         (kind !== undefined && (typeof kind !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(kind)))) throw invalid();
-    if (sizeBytes > maxBytes) throw new ApplicationError({ code: 'ARTIFACT_UPLOAD_TOO_LARGE', category: 'payload-too-large',
-      safeMessage: 'The artifact exceeds the accepted size.', retryable: false });
-
     const file = { name, mediaType, sha256, sizeBytes };
     const credential = /^Bearer ([^\s]+)$/i.exec(authorization ?? '')?.[1];
-    const target = await admit({ projectId: route[1], requestId, credential, resourceId, file, kind });
+    if (sizeBytes > (admission.maximumBytes?.(file, credential) ?? maxBytes)) {
+      throw new ApplicationError({ code: 'ARTIFACT_UPLOAD_TOO_LARGE', category: 'payload-too-large',
+        safeMessage: 'The artifact exceeds the accepted size.', retryable: false });
+    }
+    const target = await admission.prepare({ projectId: route[1], requestId, credential, resourceId, file, kind });
     json(res, 201, await persistArtifactUpload(store, target, file, req.iterator({ destroyOnReturn: false })));
     return true;
   };

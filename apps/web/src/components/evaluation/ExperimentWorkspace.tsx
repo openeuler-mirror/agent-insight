@@ -46,6 +46,14 @@ function active(state: ExperimentJob['state']) {
   return state === 'queued' || state === 'running';
 }
 
+const harborEvaluationReasons: Readonly<Record<string, string>> = {
+  BENCHMARK_ADDITIONAL_TRACE_MISSING: 'evaluation.experimentWorkspace.harborTraceMissing',
+  BENCHMARK_ADDITIONAL_TRACE_NOT_READY: 'evaluation.experimentWorkspace.harborTraceNotReady',
+  BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE: 'evaluation.experimentWorkspace.harborEvaluatorUnavailable',
+  BENCHMARK_ADDITIONAL_EVALUATION_FAILED: 'evaluation.experimentWorkspace.harborEvaluationFailed',
+  BENCHMARK_ADDITIONAL_CASE_FAILED: 'evaluation.experimentWorkspace.harborCaseFailed',
+};
+
 function ExperimentResults({ experimentId, items, caseLinks = true }: {
   experimentId: string; items: ExperimentResult[]; caseLinks?: boolean;
 }) {
@@ -68,7 +76,9 @@ function ExperimentResults({ experimentId, items, caseLinks = true }: {
               <td className="p-3">
                 {item.status === 'scored'
                   ? <><span className="font-semibold">{item.score}</span> <span className="text-foreground-muted">（{item.minimum}–{item.maximum}）</span></>
-                  : <span>{t('evaluation.experimentWorkspace.unscored', { reason: item.reason })}</span>}
+                  : <span>{t('evaluation.experimentWorkspace.unscored', {
+                    reason: Object.hasOwn(harborEvaluationReasons, item.reason) ? t(harborEvaluationReasons[item.reason]) : item.reason,
+                  })}</span>}
                 {item.traceId && <Link className="ml-2 text-primary hover:underline"
                   href={`/trace/${encodeURIComponent(item.traceId)}`}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
                 {item.evidence && (

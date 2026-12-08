@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { benchmarkColumnText, benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient } from '@/lib/api/benchmark';
 import type { BenchmarkAgentOptions, BenchmarkPlan, BenchmarkRuntimeDefinition, BenchmarkRuntimeParameter, BenchmarkSelection, BenchmarkTarget, EnvironmentTask } from '@/lib/api/benchmark';
 import { createEvaluationClient } from '@/lib/api/evaluation';
+import { createCustomEvaluatorApi } from '@/lib/api/custom-evaluators';
 import type { DatasetVersion, EvaluatorDescriptor, EvaluatorRef } from '@/lib/api/evaluation';
 import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
@@ -16,6 +17,7 @@ import { ExperimentStepper, experimentSteps } from './ExperimentStepper';
 
 const benchmarkApi = createBenchmarkClient();
 const experiments = createEvaluationClient();
+const customEvaluatorApi = createCustomEvaluatorApi();
 const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
 
 function RuntimeParameter({ definition, value, onChange }: {
@@ -67,6 +69,8 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   const [timeoutSeconds, setTimeoutSeconds] = useState(initialPlan?.timeoutSeconds ?? 900);
   const [concurrency, setConcurrency] = useState(initialPlan?.concurrency ?? 1);
   const [additionalEvaluators, setAdditionalEvaluators] = useState<EvaluatorRef[]>(initialPlan?.additionalEvaluators ?? []);
+  const [customOptions, setCustomOptions] = useState<(EvaluatorRef & { name: string })[]>();
+  const [customError, setCustomError] = useState('');
   const [preparationRefresh, refreshPreparation] = useState(0);
   const [query, setQuery] = useState('');
   const [caseIds, setCaseIds] = useState<string[]>(initialPlan?.caseIds ?? []);
@@ -140,6 +144,45 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
     : [];
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset.benchmark;
+  const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
+  useEffect(() => {
+    if (step !== 4 || !supportsAdditional) return;
+    const active = new AbortController();
+    setCustomOptions(undefined);
+    setCustomError('');
+    async function load() {
+      const { evaluators } = await customEvaluatorApi.list(projectId, active.signal);
+      const entries = evaluators.filter(item => item.status === 'ready' && item.evaluatorType === 'LLM');
+      const options: (EvaluatorRef & { name: string })[] = [];
+      for (let index = 0; index < entries.length && !active.signal.aborted; index += 8) {
+        const batch = await Promise.allSettled(entries.slice(index, index + 8).map(async item => {
+          const preferred = initialPlan?.additionalEvaluators?.find(ref => ref.key === item.id);
+          const { selected, publishedVersion } = await customEvaluatorApi.readVersion(projectId, item.id, preferred?.version, active.signal);
+          const definition = selected.evaluator;
+          const prompt = (definition.llmConfig?.systemPrompt ?? '') + '\n' + (definition.llmConfig?.userPrompt ?? '');
+          if (!publishedVersion || selected.version > publishedVersion || definition.status !== 'ready' ||
+              definition.evaluatorType !== 'LLM' || /\{\{\s*reference_output\s*\}\}/u.test(prompt)) return;
+          return { key: item.id, version: selected.id, name: definition.name };
+        }));
+        for (const item of batch) if (item.status === 'fulfilled' && item.value) options.push(item.value);
+        if (!active.signal.aborted && batch.some(item => item.status === 'rejected')) {
+          setCustomError(t('evaluation.benchmarkExperimentForm.customEvaluatorsUnavailable'));
+        }
+      }
+      if (!active.signal.aborted) setCustomOptions(options);
+    }
+    void load().catch(() => {
+      if (!active.signal.aborted) {
+        setCustomError(t('evaluation.benchmarkExperimentForm.customEvaluatorsUnavailable'));
+        setCustomOptions([]);
+      }
+    });
+    return () => active.abort();
+  }, [initialPlan, projectId, step, supportsAdditional, t]);
+  const builtinOptions = evaluators.filter(item => !item.key.startsWith('benchmark:') && item.key !== benchmark?.evaluatorKey &&
+    !item.required.includes('reference')).map(item => ({ key: item.key, version: item.version, name: item.key }));
+  const evaluatorOptions = [...builtinOptions, ...(customOptions ?? []).filter(item =>
+    !builtinOptions.some(ref => ref.key === item.key && ref.version === item.version))];
   const searchPaths = benchmark?.presentation?.caseTable.searchPaths.length
     ? benchmark.presentation.caseTable.searchPaths : ['externalCaseId', 'input'];
   const matched = dataset.cases.filter(item => !query.trim() ||
@@ -460,18 +503,19 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
         </div>}
         {benchmark?.supportsAdditionalEvaluators && <details className="space-y-2 rounded-md border border-border p-3 text-sm">
           <summary className="cursor-pointer font-medium">{t('evaluation.benchmarkExperimentForm.additionalEvaluators')}</summary>
-          {evaluators.filter(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
-            !item.required.includes('reference')).map(item => <label key={item.key + '@' + item.version} className="flex items-center gap-2">
+          {evaluatorOptions.map(item => <label key={item.key + '@' + item.version} className="flex items-center gap-2">
             <input type="checkbox" checked={additionalEvaluators.some(ref => ref.key === item.key && ref.version === item.version)}
               onChange={event => {
                 const checked = event.target.checked;
                 setAdditionalEvaluators(previous => checked ? [...previous, { key: item.key, version: item.version }]
                   : previous.filter(ref => ref.key !== item.key || ref.version !== item.version));
               }} />
-            {item.key} · {item.version}
+            {item.name} · {item.version}
           </label>)}
-          {!evaluators.some(item => !item.key.startsWith('benchmark:') && item.key !== benchmark.evaluatorKey &&
-            !item.required.includes('reference')) && <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noAdditionalEvaluatorsAreAvailable')}</p>}
+          {customOptions === undefined && <p role="status" className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.loadingCustomEvaluators')}</p>}
+          {customError && <p role="alert" className="text-error">{customError}</p>}
+          {customOptions && !evaluatorOptions.length && !customError &&
+            <p className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noAdditionalEvaluatorsAreAvailable')}</p>}
         </details>}
       </section>}
       {error && <p role="alert" className="break-words text-sm text-error">{error}</p>}

@@ -4,7 +4,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactUploadMetadata, ArtifactUploadReceipt, ArtifactUploadTarget } from '../../foundation/storage/interfaces/artifacts/upload';
 import type { DatasetCase, DatasetValue, DatasetVersion } from './dataset-service';
 import type { EvaluationAsset, EvaluatorRef } from './evaluation-service';
-import type { ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
+import type { CaseResult, ExperimentBaselinePoint, ExperimentListSummary, ExperimentState } from './experiment-service';
 
 export interface BenchmarkDefinition {
   adapterKey: string;
@@ -194,15 +194,16 @@ export interface BenchmarkReport {
 export interface BenchmarkExperimentOverview {
   experiment: BenchmarkExperiment;
   job?: { id: string; state: Exclude<ExperimentState, 'draft'>; completedCases: number; totalCases: number };
-  results: { caseId: string; evaluator: EvaluatorRef; status: 'scored'; score: number; minimum: number; maximum: number }[];
+  results: CaseResult[];
   baselineTrend?: readonly ExperimentBaselinePoint[];
 }
 
 export interface BenchmarkService {
   readonly callbacks?: BenchmarkCallbackService;
   readonly deviceSocket?: BenchmarkDeviceSocket;
-  dataset(context: WorkspaceContext, revision?: string): Promise<BenchmarkDataset>;
-  recognizesDataset(id: string): boolean;
+  dataset(context: WorkspaceContext, revision?: string, id?: string): Promise<BenchmarkDataset>;
+  listDatasets?(context: WorkspaceContext): Promise<Omit<BenchmarkDataset, 'cases' | 'fields'>[]>;
+  recognizesDataset(id: string, context: WorkspaceContext): boolean | Promise<boolean>;
   recognizesExperiment(id: string): boolean;
   targets(context: WorkspaceContext, datasetId: string, revision: string): Promise<{ benchmarkKey: string; items: BenchmarkTarget[] }>;
   prepare(context: WorkspaceContext, input: BenchmarkPreparation): Promise<BenchmarkEnvironment | { state: 'skipped' }>;
@@ -220,10 +221,10 @@ export interface BenchmarkService {
 }
 
 export interface BenchmarkDeviceSocket {
-  register(context: WorkspaceContext, clientId: string): Promise<void>;
+  register(context: WorkspaceContext, clientId: string, harbor?: boolean): Promise<void>;
   refresh(context: WorkspaceContext, devices: readonly { clientId: string; ownerId: string }[]): Promise<void>;
-  readyClients(context: WorkspaceContext, clientIds: readonly string[]): Promise<readonly string[]>;
-  claim(context: WorkspaceContext, clientId: string): Promise<BenchmarkDeviceCommand | null>;
+  readyClients(context: WorkspaceContext, clientIds: readonly string[], harbor?: boolean): Promise<readonly string[]>;
+  claim(context: WorkspaceContext, clientId: string, harbor?: boolean): Promise<BenchmarkDeviceCommand | null>;
   acknowledge(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; receivedDigest: string }):
     Promise<{ state: DeviceSocketState }>;
   progress(context: WorkspaceContext, clientId: string, messageId: string, input: { attempt: number; progress: BenchmarkCallbackProgress }):
@@ -295,6 +296,8 @@ export interface BenchmarkCallbackContext {
   kind: BenchmarkCallbackKind;
   resourceId: string;
   requestId?: string;
+  harborAnchorId?: string;
+  dispatchTicket?: string;
 }
 
 export interface BenchmarkNormalizedResult {

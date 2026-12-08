@@ -124,6 +124,7 @@ for (const fenced of [false, true]) {
     await outcomes.save({ command: { ...input, messageId: input.runId }, started: true });
     const handler = createBenchmarkCommandHandler(outcomes, {
       async progress() { assert.fail('interrupted Benchmark cannot emit new progress'); },
+      async upload() { assert.fail('interrupted Benchmark cannot emit Harbor Case results'); },
     }, config, async () => assert.fail('uncertain Benchmark execution must not run again'));
     const worker = createDeviceCommandWorker(spool, {
       async receive() { assert.fail('unexpected claim'); }, cancelSignal: () => new AbortController().signal,

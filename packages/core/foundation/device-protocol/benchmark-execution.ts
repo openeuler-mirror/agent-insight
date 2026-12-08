@@ -25,8 +25,40 @@ import type { DeviceSocketCommand } from './schemas/socket';
 
 export const deviceBenchmarkKind = 'benchmark.execute';
 
+export interface HarborJobInput {
+  kind: 'harbor-job';
+  jobId: string;
+  runIds: string[];
+  bundle: { digest: string; sizeBytes: number };
+  timeoutSeconds: number;
+  callbackToken: string;
+}
+
+export interface HarborJobResult {
+  kind: 'harbor-job';
+  status: 'succeeded' | 'failed' | 'cancelled';
+}
+
+export interface HarborJobProgress {
+  kind: 'harbor-job';
+  completedTrials: number;
+}
+
+export interface HarborCaseResult<Completion> {
+  kind: 'harbor-case';
+  runId: string;
+  completion: Completion;
+}
+
+export const maximumHarborJobBundleBytes = 1024 ** 3;
+export const maximumHarborTrialBytes = 32 * 1024 ** 2;
+
+export function supportsHarborJob(inventory: unknown) {
+  return !!inventory && typeof inventory === 'object' && 'harborJob' in inventory && inventory.harborJob === true;
+}
+
 export interface BenchmarkDeviceCommand extends DeviceSocketCommand {
   readonly type: typeof deviceBenchmarkKind;
   readonly version: '1';
-  readonly input: BenchmarkDeviceDelivery;
+  readonly input: BenchmarkDeviceDelivery | HarborJobInput;
 }

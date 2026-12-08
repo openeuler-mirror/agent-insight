@@ -1727,7 +1727,7 @@
     "/v1/projects/{projectId}/evaluation/benchmark/artifacts/{artifactId}/content": {
       "get": {
         "operationId": "getBenchmarkExecutionArtifact",
-        "summary": "用户查看执行提交物，或评测服务读取任务已引用的提交物",
+        "summary": "读取执行提交物或设备已领取的 Harbor Job 题包",
         "parameters": [
           {
             "name": "projectId",
@@ -1748,6 +1748,13 @@
               "minLength": 1,
               "maxLength": 256
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "description": "harbor-job-tasks 使用 Job 回调凭据读取已确认的题包，此时 artifactId 使用命令编号。",
+            "schema": { "type": "string", "enum": ["harbor-job-tasks"] }
           },
           {
             "name": "X-Agent-Insight-Evaluation-Id",

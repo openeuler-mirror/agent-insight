@@ -1,11 +1,13 @@
 import { deploymentProjectId } from '../../../packages/core/foundation/common/context/deployment-project';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
+import { createHarborJobRunner } from '../src/capabilities/execution/harbor-job';
 import { startDeviceControl } from '../src/bootstrap/device-control';
 import { createDeviceCommandWorker, openDeviceCommandSpool } from '../src/bootstrap/device-command-worker';
 import { DeviceRequestError } from '../src/communication/device-request';
@@ -70,9 +72,12 @@ async function openWorker(config: { url: string; token: string; projectId: strin
     .filter(handler => handler !== undefined);
   const benchmarkBinary = process.env.DEVICE_BENCHMARK_RUNNER;
   const benchmark = benchmarkBinary ? await createBenchmarkRunner(benchmarkBinary, process.env.DEVICE_BENCHMARK_RUNNER_CONFIG) : undefined;
-  const benchmarkSpool = benchmark ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
+  const harbor = process.env.DEVICE_HARBOR_CLI ? await createHarborJobRunner({ binary: process.env.DEVICE_HARBOR_CLI,
+    python: process.env.DEVICE_HARBOR_PYTHON, script: process.env.DEVICE_HARBOR_JOB_SCRIPT,
+    captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache') }, config) : undefined;
+  const benchmarkSpool = benchmark || harbor ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
   const capabilities = handlers.map(handler => handler.capability);
-  if (benchmark) capabilities.push(benchmarkExecutionCapability);
+  if (benchmark || harbor) capabilities.push({ ...benchmarkExecutionCapability, ...(harbor && { inventory: { harborJob: true } }) });
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
   if (!!readyPath !== !!startId) throw new Error('DEVICE_CLIENT_READINESS_CONFIGURATION_INVALID');
@@ -82,7 +87,7 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   if (!capabilities.length && !process.env.DEVICE_RAS_CONFIG_DIRECTORY && !platforms) throw new Error('DEVICE_CLIENT_CAPABILITY_REQUIRED');
   const spool = await openDeviceCommandSpool(directory, scope);
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(config), config.token, config.projectId, capabilities);
-  if (benchmark && benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark));
+  if (benchmarkSpool) handlers.push(createBenchmarkCommandHandler(benchmarkSpool, channel, config, benchmark, harbor));
   const worker = handlers.length ? createDeviceCommandWorker(spool, channel, handlers) : { work: channel.waitForDisconnect };
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,

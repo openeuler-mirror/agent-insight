@@ -1,0 +1,229 @@
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { constants, createWriteStream } from 'node:fs';
+import { access, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { maximumHarborTrialBytes, type HarborCaseResult, type HarborJobInput, type HarborJobProgress,
+  type HarborJobResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
+import type { BenchmarkExecutionCompletion } from '../../../../../packages/core/evaluation/interfaces/benchmark-service';
+import { harborTrialArtifactName } from '../../../../../packages/core/evaluation/interfaces/harbor-benchmark';
+import { createBenchmarkChannel } from '../../communication/benchmark-channel';
+import { DeviceRequestError, deviceBaseUrl } from '../../communication/device-request';
+
+const execute = promisify(execFile);
+const exists = (path: string) => access(path).then(() => true, (error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+
+interface HarborJobReporter {
+  progress(input: HarborJobProgress, signal: AbortSignal): Promise<void>;
+  complete(input: HarborCaseResult<BenchmarkExecutionCompletion>, signal: AbortSignal): Promise<void>;
+}
+
+export async function createHarborJobRunner(configuration: { binary: string; python?: string; cache: string; script?: string; captureKey?: string },
+  config: Parameters<typeof createBenchmarkChannel>[0]) {
+  const { binary, python = 'python3', cache, captureKey } = configuration;
+  const script = configuration.script ?? (typeof import.meta.url === 'string'
+    ? fileURLToPath(new URL('../../../../../extensions/evaluation/benchmarks/harbor/job.py', import.meta.url))
+    : undefined);
+  if (!isAbsolute(binary) || !isAbsolute(cache) || !script || !isAbsolute(script) || !await exists(script)) {
+    throw new Error('DEVICE_HARBOR_CONFIGURATION_INVALID');
+  }
+  const checked = await execute(binary, ['--version'], { timeout: 10_000, maxBuffer: 8192 });
+  if (checked.stdout.trim() !== '0.27.0') throw new Error('DEVICE_HARBOR_VERSION_UNSUPPORTED');
+  const project = deviceBaseUrl(config).href.replace(/\/$/, '') + '/v1/projects/' + config.projectId;
+  const base = project + '/evaluation/benchmark';
+  const channel = createBenchmarkChannel(config);
+
+  async function download(job: HarborJobInput, path: string, signal: AbortSignal) {
+    const response = await fetch(base + '/artifacts/' + job.runIds[0] + '/content?view=harbor-job-tasks', {
+      headers: { Authorization: 'Bearer ' + job.callbackToken }, signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
+      redirect: 'error', cache: 'no-store',
+    });
+    if (!response.ok) throw new DeviceRequestError(response.status, response.status === 404 ? 'BENCHMARK_NOT_FOUND' : 'DEVICE_HARBOR_BUNDLE_DOWNLOAD_FAILED');
+    if (!response.body || Number(response.headers.get('content-length')) !== job.bundle.sizeBytes) throw new Error('DEVICE_HARBOR_BUNDLE_INVALID');
+    const digest = createHash('sha256');
+    let length = 0;
+    const check = new Transform({ transform(chunk: Buffer, _encoding, done) {
+      length += chunk.length;
+      if (length > job.bundle.sizeBytes) return done(new Error('DEVICE_HARBOR_BUNDLE_INVALID'));
+      digest.update(chunk);
+      done(null, chunk);
+    } });
+    const pending = path + '.part';
+    await rm(pending, { force: true });
+    try {
+      await pipeline(Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>), check,
+        createWriteStream(pending, { flags: 'wx', mode: 0o600 }), { signal });
+      if (length !== job.bundle.sizeBytes || 'sha256:' + digest.digest('hex') !== job.bundle.digest) throw new Error('DEVICE_HARBOR_BUNDLE_INVALID');
+      await rename(pending, path);
+    } finally {
+      await rm(pending, { force: true });
+    }
+  }
+
+  function start(workspace: string, archive: string, signal: AbortSignal) {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      /^(?:PATH|HOME|TMPDIR|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|HARBOR_[A-Z0-9_]+|OPENAI_[A-Z0-9_]+|ANTHROPIC_[A-Z0-9_]+|DEVICE_HARBOR_(?:OPENCODE_CONFIG|XIAOO_CONFIG|MIRRORS)|INSIGHT_HARBOR_[A-Z0-9_]+|AGENT_INSIGHT_(?:HOME|JIUWEN_[A-Z0-9_]+))$/.test(name)));
+    if (captureKey) env.DEVICE_HARBOR_TRACE = '1';
+    const apiKeyName = env.HARBOR_MODEL_API_KEY_NAME;
+    if (apiKeyName && /^[A-Z][A-Z0-9_]{0,63}$/.test(apiKeyName) && !/^(?:DEVICE_|EVALUATION_|AGENT_INSIGHT_|OBS_|PLATFORM_)/.test(apiKeyName)) {
+      env[apiKeyName] = process.env[apiKeyName];
+    }
+    const child = spawn(python, [script!, 'execute', archive, workspace, binary, cache], {
+      cwd: workspace, env, detached: true, shell: false, stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    let timer: NodeJS.Timeout | undefined;
+    function stop() {
+      if (!child.pid || timer) return;
+      try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+      timer = setTimeout(() => {
+        try { process.kill(-child.pid!, 'SIGKILL'); } catch {}
+      }, 1000);
+      timer.unref();
+    }
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    return { stop, finished: new Promise<boolean>(resolve => {
+      child.once('error', () => resolve(false));
+      child.once('close', code => {
+        signal.removeEventListener('abort', stop);
+        if (timer) clearTimeout(timer);
+        if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }
+        resolve(code === 0);
+      });
+    }) };
+  }
+
+  async function sendTrace(workspace: string, runId: string, signal: AbortSignal) {
+    if (!captureKey) return;
+    const directory = join(workspace, 'traces');
+    const metadata = join(directory, runId + '.id');
+    if (!await exists(metadata)) return;
+    const match = /^([0-9a-f]{32})\.(json|pb)$/.exec(await readFile(metadata, 'utf8'));
+    if (!match) return;
+    const [, traceId, extension] = match;
+    const path = join(directory, runId + '.' + extension);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > maximumHarborTrialBytes || !info.size) return;
+    const response = await fetch(project + '/observation/otlp/v1/traces', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      headers: { Authorization: 'Bearer ' + captureKey, 'Content-Type': extension === 'pb' ? 'application/x-protobuf' : 'application/json',
+        'Idempotency-Key': 'harbor-trace-' + runId },
+      body: new Uint8Array(await readFile(path)),
+    });
+    await response.body?.cancel();
+    if (response.ok) return traceId;
+    if (response.status >= 500 || response.status === 408 || response.status === 429) {
+      throw new DeviceRequestError(response.status, 'DEVICE_HARBOR_TRACE_UPLOAD_FAILED');
+    }
+  }
+
+  async function traceReceipt(workspace: string, runId: string, signal: AbortSignal) {
+    if (!captureKey) return;
+    const receipt = join(workspace, runId + '.trace-receipt');
+    if (await exists(receipt)) return (await readFile(receipt, 'utf8')).trim() || undefined;
+    let traceId: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        traceId = await sendTrace(workspace, runId, signal);
+        break;
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    await writeFile(receipt + '.pending', traceId ?? '', { mode: 0o600 });
+    await rename(receipt + '.pending', receipt);
+    return traceId;
+  }
+
+  function reportProgress(job: HarborJobInput, pending: ReadonlySet<string>, reporter: HarborJobReporter, signal: AbortSignal) {
+    return reporter.progress({ kind: 'harbor-job', completedTrials: job.runIds.length - pending.size }, signal);
+  }
+
+  async function deliver(job: HarborJobInput, workspace: string, pending: Set<string>, reporter: HarborJobReporter, signal: AbortSignal) {
+    for (const runId of pending) {
+      const path = join(workspace, 'ready', runId + '.json');
+      if (!await exists(path)) continue;
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      let bytes: Buffer;
+      try {
+        const metadata = await handle.stat();
+        if (!metadata.isFile() || metadata.size < 1 || metadata.size > maximumHarborTrialBytes) throw new Error('DEVICE_HARBOR_TRIAL_INVALID');
+        bytes = await handle.readFile();
+      } finally { await handle.close(); }
+      const sha256 = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+      const delivery = { runId, callbackToken: job.callbackToken };
+      const packet = JSON.parse(bytes.toString('utf8')) as { runId?: string; error?: unknown };
+      if (packet.runId !== runId) throw new Error('DEVICE_HARBOR_TRIAL_INVALID');
+      const receipt = await channel.upload(delivery, { name: harborTrialArtifactName, mediaType: 'application/json', sha256, bytes }, signal);
+      const error = typeof packet.error === 'string'
+        ? { code: 'HARBOR_TRIAL_FAILED', message: 'The Harbor Trial did not produce a valid result. See the submitted Trial packet.' } : undefined;
+      const traceId = await traceReceipt(workspace, runId, signal);
+      const completion: BenchmarkExecutionCompletion = { kind: 'execution', status: error ? 'failed' : 'succeeded',
+        artifacts: [receipt], runFacts: traceId ? { traceId } : {}, cleanup: {}, ...(error && { error }) };
+      await reporter.complete({ kind: 'harbor-case', runId, completion }, signal);
+      await writeFile(join(workspace, runId + '.received'), '', { mode: 0o600 });
+      pending.delete(runId);
+      await reportProgress(job, pending, reporter, signal);
+    }
+  }
+
+  return async (job: HarborJobInput, directory: string, reporter: HarborJobReporter, outer?: AbortSignal): Promise<HarborJobResult> => {
+    const workspace = resolve(directory);
+    await mkdir(workspace, { recursive: true, mode: 0o700 });
+    const info = await lstat(workspace);
+    if (!info.isDirectory() || (info.mode & 0o077)) throw new Error('DEVICE_HARBOR_WORKSPACE_INVALID');
+    const pending = new Set(job.runIds);
+    for (const id of pending) if (await exists(join(workspace, id + '.received'))) pending.delete(id);
+    const signal = outer ?? new AbortController().signal;
+    const started = join(workspace, 'started');
+    const finished = join(workspace, 'finished');
+    let process: ReturnType<typeof start> | undefined;
+    try {
+      if (!await exists(started)) {
+        const archive = join(workspace, 'job.zip');
+        await download(job, archive, signal);
+        const mark = await open(started, 'wx', 0o600);
+        try { await mark.sync(); } finally { await mark.close(); }
+        const directoryHandle = await open(workspace, 'r');
+        try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
+        process = start(workspace, archive, AbortSignal.any([signal, AbortSignal.timeout(job.timeoutSeconds * 1000)]));
+      }
+      await reportProgress(job, pending, reporter, signal);
+      let successful = await exists(finished);
+      if (process) {
+        for (;;) {
+          signal.throwIfAborted();
+          const exit = await Promise.race([process.finished, delay(250, undefined, { signal })]);
+          if (exit !== undefined) {
+            successful = exit;
+            if (successful) await writeFile(finished, '', { mode: 0o600 });
+            break;
+          }
+          try {
+            await deliver(job, workspace, pending, reporter, signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!(error instanceof TypeError) &&
+                !(error instanceof DOMException && error.name === 'TimeoutError') &&
+                !(error instanceof DeviceRequestError && (error.status >= 500 || error.status === 408 || error.status === 429))) throw error;
+            await Promise.race([process.finished, delay(1000, undefined, { signal })]);
+          }
+        }
+      }
+      await deliver(job, workspace, pending, reporter, signal);
+      return { kind: 'harbor-job', status: successful && pending.size === 0 ? 'succeeded' : 'failed' };
+    } finally {
+      process?.stop();
+      await process?.finished;
+    }
+  };
+}
