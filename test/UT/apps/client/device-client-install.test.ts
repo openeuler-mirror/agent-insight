@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
+import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
 const enrollment = 'device-install.collectors.' + 'a'.repeat(43);
@@ -49,6 +50,11 @@ async function buildInto(t: TestContext) {
 const unsupported = process.platform !== 'linux' && process.platform !== 'darwin';
 
 test('the release contains a single portable installer and a standalone device worker', { skip: unsupported }, async t => {
+  assert.equal(deviceInstallOrigin('http://192.0.2.42:4311'), 'http://192.0.2.42:4311');
+  assert.equal(deviceInstallOrigin('https://device.example'), 'https://device.example');
+  for (const invalid of ['ftp://device.example', 'http://user@device.example', 'http://device.example/path']) {
+    assert.equal(deviceInstallOrigin(invalid), undefined);
+  }
   const { root, directory, script } = await buildInto(t);
   const syntax = await command('bash', ['-n'], {}, script);
   assert.equal(syntax.code, 0, syntax.stderr);

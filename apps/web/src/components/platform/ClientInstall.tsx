@@ -3,7 +3,7 @@
 import { useI18n } from '@/i18n/provider';
 import Link from 'next/link';
 import { Boxes, Check, CircleCheck, Cloud, Copy, Download, Info, KeyRound, Terminal, UserCircle } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { copyTraceText } from '@/lib/trace-copy';
@@ -66,12 +66,12 @@ function Enrollment({ platform, makeCommand }: {
   makeCommand?: (enrollment: EnrollmentToken) => string | undefined;
 }) {
   const { localeTag, t } = useI18n();
+  const autoGenerate = Boolean(makeCommand);
   const [result, setResult] = useState<{ installToken?: string; expiresAt: string }>();
   const [visible, setVisible] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(autoGenerate);
   const [error, setError] = useState<unknown>();
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (!result?.installToken) return;
     const remaining = Math.max(0, Date.parse(result.expiresAt) - Date.now());
@@ -81,7 +81,7 @@ function Enrollment({ platform, makeCommand }: {
     return () => window.clearTimeout(expiry);
   }, [result]);
 
-  async function create() {
+  const create = useCallback(async () => {
     if (request.current) return;
     const active = new AbortController();
     request.current = active;
@@ -95,10 +95,19 @@ function Enrollment({ platform, makeCommand }: {
     } catch (failure) {
       if (!active.signal.aborted) setError(failure);
     } finally {
-      request.current = null;
-      if (!active.signal.aborted) setBusy(false);
+      if (request.current === active) {
+        request.current = null;
+        setBusy(false);
+      }
     }
-  }
+  }, [platform]);
+  useEffect(() => {
+    if (autoGenerate) void create();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [autoGenerate, create]);
 
   const token = result?.installToken && !enrollmentTokenExpired(result.expiresAt) ? result.installToken : undefined;
   const command = token && result && makeCommand?.({ installToken: token, expiresAt: result.expiresAt });
@@ -107,9 +116,10 @@ function Enrollment({ platform, makeCommand }: {
     <section className="space-y-3 rounded-md border border-border p-3">
       <h3 className="font-medium">{t(makeCommand ? 'platform.clientInstall.residentInstallCommand' : 'platform.clientInstall.deviceEnrollmentToken')}</h3>
       <p className="text-foreground-muted">{t(makeCommand ? 'platform.clientInstall.residentCommandHint' : 'platform.clientInstall.useTheTokenOnceBeforeItExpiresTo')}</p>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void create()}>
-        {t(busy ? 'platform.clientInstall.generating' : makeCommand ? 'platform.clientInstall.generatePersonalCommand' : 'platform.clientInstall.generateEnrollmentToken')}
-      </Button>
+      {autoGenerate && busy ? <p role="status">{t('platform.clientInstall.generating')}</p>
+        : <Button type="button" variant="outline" disabled={busy} onClick={() => void create()}>
+          {t(busy ? 'platform.clientInstall.generating' : makeCommand ? 'platform.clientInstall.generatePersonalCommand' : 'platform.clientInstall.generateEnrollmentToken')}
+        </Button>}
       {error !== undefined && <p role="alert" className="break-words text-error">{errorMessage(error)}</p>}
       {result && (
         <div className="space-y-2">

@@ -273,7 +273,7 @@ export function enrollmentTokenExpired(expiresAt: string, now = Date.now()): boo
   return !Number.isFinite(deadline) || deadline <= now;
 }
 
-export function createClientInstallApi(transport: typeof fetch = fetch, protocol = globalThis.location?.protocol, hostname = globalThis.location?.hostname) {
+export function createClientInstallApi(transport: typeof fetch = fetch) {
   async function blob(path: string, accepted: Set<string>, signal?: AbortSignal, apiKey?: string): Promise<Blob> {
     const response = await requestResponse(transport, path, signal, apiKey ? { headers: { Authorization: 'Bearer ' + apiKey } } : undefined);
     const contentType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -331,9 +331,6 @@ export function createClientInstallApi(transport: typeof fetch = fetch, protocol
       return blob(`/v1/platform/install-assets/${key}${parameters}`, assetMime, signal);
     },
     async enrollmentToken(platform: 'linux' | 'macos', signal?: AbortSignal): Promise<EnrollmentToken> {
-      if (protocol !== 'https:' && !(protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'))) {
-        throw createUiError("web.errors.clientInstall.httpsRequired", "WEB_HTTPS_REQUIRED");
-      }
       const response = await requestResponse(transport, '/v1/platform/reliability/install-tokens', signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform, installCollectors: true }),
       });

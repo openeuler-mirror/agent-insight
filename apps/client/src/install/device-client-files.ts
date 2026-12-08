@@ -6,8 +6,7 @@ import { deviceIdPattern } from '../communication/device-request';
 export const deviceInstallOrigin = (value: string) => {
   let url: URL;
   try { url = new URL(value); } catch { return; }
-  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  return (url.protocol === 'https:' || url.protocol === 'http:' && loopback) &&
+  return (url.protocol === 'https:' || url.protocol === 'http:') &&
     value === url.origin ? url.origin : undefined;
 };
 
