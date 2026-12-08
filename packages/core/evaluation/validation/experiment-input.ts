@@ -87,7 +87,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     const agentVersion = plan.agentVersion === undefined ? undefined : object(plan.agentVersion);
     if (Object.keys(selected).some(key => !['clientId', 'platform', 'agent', 'model'].includes(key))) throw invalidExperimentPlan();
     const model = selected.model === '' || selected.model === undefined ? undefined :
-      match(selected.model, /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
+      match(selected.model, selected.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]{1,256}$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
     if (model && model.length > 256) throw invalidExperimentPlan();
     return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...executionCaseIds(plan.caseIds), deviceSelection: {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),

@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import { ExperimentReportAnalytics } from './ExperimentReportAnalytics';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { ExperimentList } from './ExperimentList';
@@ -171,7 +172,7 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     setSubmitting(true);
     try {
       if (action === 'start') {
-        startKey.current ??= crypto.randomUUID();
+        startKey.current ??= requestUuid();
         await api.startExperiment(projectId, id, startKey.current, request.signal);
       } else {
         const result = await api.cancelExperiment(projectId, id, request.signal);

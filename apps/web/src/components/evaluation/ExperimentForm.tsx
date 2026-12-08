@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -562,7 +563,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     }
     const draft: ExperimentDraft = { name: experimentName, plan: nextPlan };
     const content = JSON.stringify(draft);
-    if (creation.current?.content !== content) creation.current = { content, key: crypto.randomUUID(), startKey: crypto.randomUUID() };
+    if (creation.current?.content !== content) creation.current = { content, key: requestUuid(), startKey: requestUuid() };
     const active = new AbortController();
     pending.current = active;
     setSaving(true);
@@ -661,7 +662,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     {pendingImport && <p role="status" className="text-sm text-foreground-muted">
       {t(datasetStatus === 'retrying' ? 'evaluation.experimentDataset.state.retrying' : 'evaluation.experimentDataset.state.importing')}
     </p>}
-    {!!datasetId && <div className="flex gap-3 text-sm">
+    {!!datasetId && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      {dataset?.benchmark?.adapterKey === 'harbor' && <span className="text-foreground-muted">{t('evaluation.benchmarkExperimentForm.harborDatasetHelp')}</span>}
       {importedId === datasetId && <span role="status" className="text-success">{t('evaluation.experimentDataset.imported')}</span>}
       <Link href={'/dataset/' + encodeURIComponent(datasetId)} target="_blank" rel="noopener" className="text-primary hover:underline">{viewDataset}</Link>
     </div>}

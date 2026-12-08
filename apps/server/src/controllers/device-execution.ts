@@ -92,6 +92,13 @@ export function parseDeviceEvaluationResult(body: unknown): DeviceEvaluationResu
   const { messageId, outcome } = body;
   if (typeof messageId !== 'string' || !identifier.test(messageId)) throw invalidMessage();
   const attempt = attemptOf(body.attempt);
+  if (outcome === 'processed' && !body.trace && record(body.nativeTrace)) {
+    const { sessionId, requestId, text } = body.nativeTrace;
+    if (typeof sessionId !== 'string' || !identifier.test(sessionId) ||
+        (requestId !== undefined && (typeof requestId !== 'string' || !identifier.test(requestId))) ||
+        typeof text !== 'string' || Buffer.byteLength(JSON.stringify(text)) > 96 * 1024) throw invalidMessage();
+    return { messageId, attempt, outcome, nativeTrace: { sessionId, ...(requestId && { requestId }), text } };
+  }
   if (outcome === 'processed' && record(body.trace)) return { messageId, attempt, outcome, trace: body.trace };
   if (outcome === 'failed') return { messageId, attempt, outcome, error: parseFailure(body.error) };
   throw invalidMessage();

@@ -3657,6 +3657,7 @@
   "evaluation.benchmarkExperimentForm.devicesAndPlatforms": "Devices and platforms",
   "evaluation.benchmarkExperimentForm.selectAnExecutionTarget": "Select an execution target",
   "evaluation.benchmarkExperimentForm.harborAgentHelp": "Candidates are reported by clients. After you select cases and a client, the next step checks the runtime environment.",
+  "evaluation.benchmarkExperimentForm.agentDevices": "{{count}} selectable devices",
   "evaluation.benchmarkExperimentForm.harborDatasetHelp": "The client runs and scores cases in the same Harbor trial. The platform displays the results.",
   "evaluation.benchmarkExperimentForm.configureBenchmarkAnswer": "Configure benchmark execution",
   "evaluation.benchmarkExperimentForm.configureBenchmarkAnswerHelp": "Select the client and model for {{agent}}, then choose the cases to run.",

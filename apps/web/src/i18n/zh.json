@@ -3657,6 +3657,7 @@
   "evaluation.benchmarkExperimentForm.devicesAndPlatforms": "设备与平台",
   "evaluation.benchmarkExperimentForm.selectAnExecutionTarget": "选择执行目标",
   "evaluation.benchmarkExperimentForm.harborAgentHelp": "候选来自客户端上报。选择题目和客户端后，下一步会检查运行环境。",
+  "evaluation.benchmarkExperimentForm.agentDevices": "可选 {{count}} 台",
   "evaluation.benchmarkExperimentForm.harborDatasetHelp": "客户端在同一次 Harbor Trial 中完成作答和评分，平台展示结果。",
   "evaluation.benchmarkExperimentForm.configureBenchmarkAnswer": "配置 Benchmark 作答",
   "evaluation.benchmarkExperimentForm.configureBenchmarkAnswerHelp": "选择运行 {{agent}} 的客户端、模型和本次要作答的题目。",

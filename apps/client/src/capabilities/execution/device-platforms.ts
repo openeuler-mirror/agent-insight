@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { WebSocket } from 'ws';
 import type { DevicePlatformReport } from '../../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { findExecutable, findPython, probeCommand } from './environment-probe';
+import { personalJiuwenEndpoint } from './native-jiuwen-evaluation';
 
 function modelNames(names: unknown[]) {
   return [...new Set(names.flatMap(name => typeof name === 'string' && name.trim() && name.length <= 256 &&
@@ -85,13 +86,8 @@ async function xiaoOPlatform(script?: string): Promise<DevicePlatformReport[numb
 }
 
 function personalJiuwenModels() {
-  let url: URL;
-  try { url = new URL(process.env.AGENT_INSIGHT_JIUWEN_WS_URL || 'ws://127.0.0.1:19000/ws'); }
-  catch { return Promise.resolve([]); }
-  if (url.username || url.password || url.pathname !== '/ws' ||
-      !(url.protocol === 'wss:' || url.protocol === 'ws:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
-    return Promise.resolve([]);
-  }
+  const url = personalJiuwenEndpoint();
+  if (!url) return Promise.resolve([]);
   return new Promise<string[]>(resolve => {
     const socket = new WebSocket(url, { handshakeTimeout: 3500, maxPayload: 128 * 1024 });
     const finish = (models: string[]) => {

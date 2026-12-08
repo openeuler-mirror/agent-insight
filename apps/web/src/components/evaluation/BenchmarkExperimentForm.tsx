@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Search, X } from 'lucide-react';
@@ -21,6 +22,9 @@ const benchmarkApi = createBenchmarkClient();
 const experiments = createEvaluationClient();
 const customEvaluatorApi = createCustomEvaluatorApi();
 const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
+const harborAgentLabels: Readonly<Record<string, string>> = {
+  opencode: 'OpenCode', xiaoo: 'xiaoO', jiuwenswarm: 'JiuwenSwarm', 'jiuwenswarm-enterprise': 'JiuwenSwarm Enterprise',
+};
 type DatasetCase = DatasetVersion['cases'][number];
 
 function caseTaskLabel(item: DatasetCase) {
@@ -184,7 +188,16 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
   const runtime = runtimes.find(item => item.runtimeKey === runtimeKey) ?? runtimes[0];
   const benchmark = dataset.benchmark;
   const isHarbor = benchmark?.adapterKey === 'harbor';
-  const availableAgents = [...new Set(targets?.filter(item => item.ready || item.canPrepare).flatMap(item => item.agents))].sort();
+  const agentDevices = new Map<string, Set<string>>();
+  for (const target of targets ?? []) {
+    if (!target.ready && !target.canPrepare) continue;
+    for (const id of target.agents) {
+      const devices = agentDevices.get(id) ?? new Set<string>();
+      devices.add(target.clientId);
+      agentDevices.set(id, devices);
+    }
+  }
+  const availableAgents = [...agentDevices.keys()].sort();
   const supportsAdditional = benchmark?.supportsAdditionalEvaluators;
   useEffect(() => {
     if (step !== 4 || !supportsAdditional) return;
@@ -333,7 +346,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       if (!benchmark) throw new Error(t('evaluation.benchmarkExperimentForm.theDatasetIsMissingItsBenchmark') + ' · WEB_BENCHMARK_DATASET');
       buildBenchmarkPlan(dataset, benchmark.adapterKey, benchmark.evaluatorKey, selected);
       const content = JSON.stringify(selected);
-      if (preparationRequest.current?.content !== content) preparationRequest.current = { content, key: crypto.randomUUID() };
+      if (preparationRequest.current?.content !== content) preparationRequest.current = { content, key: requestUuid() };
       const task = await benchmarkApi.prepare(projectId, dataset, selected, preparationRequest.current.key, active.signal);
       if (!active.signal.aborted) {
         preparationRequest.current = undefined;
@@ -405,7 +418,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       );
       const draft = { name: name.trim(), plan: { ...plan, ...(additionalEvaluators.length && { additionalEvaluators }) } };
       const content = JSON.stringify(draft);
-      if (request.current?.content !== content) request.current = { content, key: crypto.randomUUID(), startKey: crypto.randomUUID() };
+      if (request.current?.content !== content) request.current = { content, key: requestUuid(), startKey: requestUuid() };
       const created = await experiments.createExperiment(projectId, draft, request.current.key, active.signal);
       if (active.signal.aborted) return;
       setDraftId(created.id);
@@ -439,7 +452,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
       <option value="-1" disabled>{t('evaluation.benchmarkExperimentForm.selectAnExecutionTarget')}</option>
       {targets?.map((item, index) => (item.agents.includes(agent) || index === targetIndex) &&
         <option key={item.clientId + ':' + item.platform} value={index} disabled={!item.ready && !item.canPrepare}>
-          {item.name} · {item.platform}{item.hostname ? ' · ' + item.hostname : ''} · {t(item.ready
+          {item.name} · {item.platform}{item.hostname && item.hostname !== item.name ? ' · ' + item.hostname : ''} · {t(item.ready
             ? 'evaluation.benchmarkExperimentForm.ready' : item.canPrepare ? 'evaluation.benchmarkExperimentForm.setupRequired' : 'evaluation.benchmarkExperimentForm.unavailable')}
         </option>)}
     </select>
@@ -481,7 +494,9 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
               }} required>
                 <option value="">{t('evaluation.experimentForm.chooseAgent')}</option>
                 {agent && !availableAgents.includes(agent) && <option value={agent}>{agent}</option>}
-                {availableAgents.map(value => <option key={value} value={value}>{value}</option>)}
+                {availableAgents.map(value => <option key={value} value={value}>
+                  {harborAgentLabels[value] ?? value} · {t('evaluation.benchmarkExperimentForm.agentDevices', { count: agentDevices.get(value)?.size ?? 0 })}
+                </option>)}
               </select>
             </label>
             <p className="mt-1 text-[10px] text-foreground-muted">{t('evaluation.benchmarkExperimentForm.harborAgentHelp')}</p>
@@ -492,7 +507,6 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           </div>
         </div>
         {children}
-        {isHarbor && <p className="text-xs text-foreground-muted">{t('evaluation.benchmarkExperimentForm.harborDatasetHelp')}</p>}
         <div>
           <p className="mb-1 text-xs font-medium text-foreground-muted">{t('evaluation.experimentParity.experimentType')}</p>
           <span className="ai-badge border border-primary-border bg-primary-subtle text-primary">{t('evaluation.experimentParity.singleGroup')}</span>
@@ -564,7 +578,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full max-w-[420px]">
               <Search aria-hidden className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-foreground-muted" />
-              <Input className="h-8 pl-8 pr-8" value={query} onChange={event => setQuery(event.target.value)}
+              <Input className="h-8" style={{ paddingInlineStart: 32, paddingInlineEnd: query ? 32 : 10 }} value={query} onChange={event => setQuery(event.target.value)}
                 aria-label={t('evaluation.benchmarkExperimentForm.searchBenchmarkCases')}
                 placeholder={benchmark?.presentation?.caseTable.searchPlaceholder ?? t('evaluation.benchmarkExperimentForm.searchBenchmarkCases')} />
               {query && <button type="button" className="absolute right-2 top-2 text-foreground-muted"
@@ -594,7 +608,7 @@ export function BenchmarkExperimentForm({ projectId, dataset, evaluators, childr
           </div>
           {!matched.length && <p className="text-sm text-foreground-muted">{t('evaluation.benchmarkExperimentForm.noMatchingCases')}</p>}
         </fieldset>
-        {target?.canPrepare && <Button type="button" variant="outline" onClick={() => void prepare()}
+        {!isHarbor && target?.canPrepare && <Button type="button" variant="outline" onClick={() => void prepare()}
           disabled={benchmark?.status !== 'ready' || !validExecution || checking}>{busy === 'preparing' ? t('evaluation.benchmarkExperimentForm.submitting') : t('evaluation.benchmarkExperimentForm.checkAndPrepareEnvironment')}</Button>}
         {preparation && <div aria-live="polite" className="space-y-1 text-sm">
           <p role={preparation.task.state === 'failed' || preparation.task.state === 'needs_action' ? 'alert' : 'status'}>

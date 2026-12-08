@@ -1,0 +1,119 @@
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { WebSocket } from 'ws';
+import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import type { DeviceEvaluationInput, NativeEvaluationTrace } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+
+export function personalJiuwenEndpoint() {
+  try {
+    const url = new URL(process.env.AGENT_INSIGHT_JIUWEN_WS_URL || 'ws://127.0.0.1:19000/ws');
+    if (url.username || url.password || url.pathname !== '/ws' || url.search || url.hash ||
+        !(url.protocol === 'wss:' || url.protocol === 'ws:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return;
+    return url;
+  } catch { return; }
+}
+
+type Destination = { url: string | URL; headers?: Record<string, string> };
+type Frame = { id?: string; type?: string; ok?: boolean; event?: string; payload?: Record<string, unknown> };
+const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+const failed = () => new ApplicationError({ code: 'DEVICE_JIUWEN_FAILED', category: 'upstream-failure',
+  safeMessage: 'JiuwenSwarm 未能完成作答。请检查客户端的模型和网关状态。', retryable: false });
+
+function runChat(destination: Destination, input: DeviceEvaluationInput, enterprise: boolean, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<NativeEvaluationTrace>((resolve, reject) => {
+    const socket = new WebSocket(destination.url, { headers: destination.headers, maxPayload: 1024 * 1024, handshakeTimeout: 10_000 });
+    const createId = randomUUID();
+    const requestId = randomUUID();
+    let sessionId = '';
+    let done = false;
+    let finalText = '';
+    const send = (id: string, method: string, params: Record<string, unknown>) => {
+      socket.send(JSON.stringify({ type: 'req', id, method, params }));
+    };
+    const finish = (error?: unknown, reference?: NativeEvaluationTrace, graceful = false) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener('abort', abort);
+      if (graceful) socket.close();
+      else socket.terminate();
+      if (reference) resolve(reference);
+      else reject(error ?? failed());
+    };
+    const abort = () => {
+      if (sessionId && socket.readyState === WebSocket.OPEN) {
+        send(randomUUID(), enterprise ? 'chat.cancel' : 'chat.interrupt',
+          { session_id: sessionId, ...(enterprise && { intent: 'cancel', wait_for_stop: false }) });
+        finish(signal.reason, undefined, true);
+        return;
+      }
+      finish(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    socket.on('error', () => finish(failed()));
+    socket.on('close', () => finish(failed()));
+    socket.once('open', () => send(createId, 'session.create', {
+      mode: 'agent', persist_session: false, title: 'Agent Insight evaluation', create_token: randomUUID(),
+    }));
+    socket.on('message', raw => {
+      if (done || signal.aborted) return;
+      try {
+        const data: Frame = JSON.parse(raw.toString());
+        const payload = data.payload;
+        if (data.type === 'res' && data.id === createId) {
+          const id = payload?.session_id ?? payload?.sessionId;
+          if (!data.ok || !validId(id)) { finish(failed()); return; }
+          sessionId = id;
+          send(requestId, 'chat.send', { session_id: id, content: input.prompt, mode: 'agent',
+            ...(input.model && { model_name: input.model }) });
+        } else if (data.type === 'res' && data.id === requestId && !data.ok) {
+          finish(failed());
+        } else if (sessionId && data.type === 'event' && payload?.session_id === sessionId &&
+            (!enterprise || !payload.request_id || payload.request_id === requestId)) {
+          if (data.event === 'chat.error' || data.event === 'execution.error') { finish(failed()); return; }
+          const content = payload.content ?? payload.text;
+          if (data.event === 'chat.delta' && typeof content === 'string') finalText = (finalText + content).slice(0, 16_000);
+          if (data.event === 'chat.final' && payload.event_type !== 'runtime.accepted') {
+            if (payload.error != null) { finish(failed()); return; }
+            const text = typeof content === 'string' && content.trim() ? content.slice(0, 16_000) : finalText;
+            const id = validId(payload.request_id) ? payload.request_id : requestId;
+            finish(undefined, { sessionId, ...(enterprise && { requestId: id }), text });
+          }
+        }
+      } catch { finish(failed()); }
+    });
+  });
+}
+
+export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
+  return {
+    async execute(input: DeviceEvaluationInput, signal?: AbortSignal) {
+      const deadline = AbortSignal.timeout(input.timeoutMs);
+      const active = signal ? AbortSignal.any([deadline, signal]) : deadline;
+      const enterprise = input.runtime?.agent === 'jiuwenswarm-enterprise';
+      try {
+        let destination: Destination;
+        if (enterprise) {
+          const id = process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT;
+          if (!id || !harborScript) throw failed();
+          const { enterpriseWs } = createRequire(harborScript)(join(dirname(harborScript), 'enterprise-control.cjs')) as {
+            enterpriseWs: { resolve(id: string): Promise<Destination> };
+          };
+          destination = await enterpriseWs.resolve(id);
+        } else {
+          const url = personalJiuwenEndpoint();
+          if (!url) throw failed();
+          destination = { url };
+        }
+        return { nativeTrace: await runChat(destination, input, enterprise, active) };
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (deadline.aborted) throw new ApplicationError({ code: 'DEVICE_JIUWEN_TIMEOUT', category: 'unavailable',
+          safeMessage: 'JiuwenSwarm 作答超时。', retryable: true });
+        if (error instanceof ApplicationError) throw error;
+        throw failed();
+      }
+    },
+  };
+}

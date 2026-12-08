@@ -243,7 +243,7 @@ import { createHarborBenchmark } from '../../../../extensions/evaluation/benchma
 import { createHarborImports } from '../../../../extensions/evaluation/benchmarks/harbor/import-catalog';
 import { createWorkTrigger } from '../http/work-trigger';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { deviceEvaluationKind } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, nativeDeviceEvaluationVersion } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/project-request';
 import { createObservedIpResolver } from '../http/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
@@ -457,7 +457,39 @@ const registeredCommands = createDeviceCommands(registeredCommandRecords, async 
     throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', '没有该设备命令的访问权限。');
   }
 }, 30_000);
-const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service, traceOwner: deviceTraceOwner });
+async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessionId: string; requestId?: string }, enterprise: boolean) {
+  const { sessionId, requestId } = reference;
+  if (enterprise && !requestId) return;
+  const page = await indexedBrowser.listExecutions(context, { taskId: sessionId, scope: 'main', limit: 20 });
+  if (page.nextCursor) return;
+  const matches = new Set<string>();
+  for (const candidate of page.items) {
+    if (!candidate.traceId) continue;
+    const { spans } = await service.getTraceDetail(context, candidate.traceId);
+    if (spans.some(span => {
+      const a = span.attributes;
+      if (!span.endTimeUnixNano || (a['agentteam.session.id'] ?? a['gen_ai.conversation.id']) !== sessionId) return false;
+      if (!enterprise) return !span.parentSpanId && (candidate.framework === 'jiuwen' || candidate.framework === 'openjiuwen' || candidate.framework === 'jiuwenswarm');
+      return a['openjiuwen.execution.subject.kind'] === 'main_agent' && a['openjiuwen.request.id'] === requestId &&
+        (a['openjiuwen.trace.root'] ? a['openjiuwen.trace.complete'] === true : !span.parentSpanId && span.name.startsWith('team.'));
+    })) matches.add(candidate.traceId);
+  }
+  if (matches.size === 1) return [...matches][0];
+}
+const registeredDevice = createDeviceEvaluation({ artifacts, commands: registeredCommands, observation: service,
+  traceOwner: deviceTraceOwner,
+  async resolveNativeTrace(context, reference, enterprise) {
+    const traceId = await resolveJiuwenTrace(context, reference, enterprise);
+    if (!traceId) return;
+    if (reference.text.trim()) return { traceId, text: reference.text };
+    const detail = await service.getTraceDetail(context, traceId);
+    const selected = outputSpan(detail);
+    if (!selected) return;
+    const { outputs } = await experimentEvidence.readOutputs(context, { traceId, revision: detail.revision }, 'device-native:' + traceId);
+    const output = outputs.get(selected.id) ?? selected.value;
+    return { traceId, text: typeof output === 'string' ? output : JSON.stringify(output) };
+  },
+});
 const authorizeDeviceExecution = createDeviceExecutionAuthorizer({
   projectId, fixed: fixedDeviceCredentials, resolve: deviceLifecycle.resolveDevice,
 });
@@ -652,20 +684,7 @@ const nativeBenchmark = !benchmarkMockEnabled && (benchmarkManifest || harborImp
     additionalEvaluation: {
       evaluators, readTrajectory: experimentEvidence.readTrajectory,
       async resolveEnterpriseTrace(context, { sessionId, requestId }) {
-        const page = await indexedBrowser.listExecutions(context, { taskId: sessionId, scope: 'main', limit: 20 });
-        if (page.nextCursor) return;
-        const matches = [];
-        for (const candidate of page.items) {
-          if (!candidate.traceId) continue;
-          const { spans } = await service.getTraceDetail(context, candidate.traceId);
-          if (spans.some(span => {
-            const a = span.attributes;
-            return span.endTimeUnixNano && (a['agentteam.session.id'] ?? a['gen_ai.conversation.id']) === sessionId &&
-              a['openjiuwen.execution.subject.kind'] === 'main_agent' && a['openjiuwen.request.id'] === requestId &&
-              (a['openjiuwen.trace.root'] ? a['openjiuwen.trace.complete'] === true : !span.parentSpanId && span.name.startsWith('team.'));
-          })) matches.push(candidate.traceId);
-        }
-        if (matches.length === 1) return matches[0];
+        return resolveJiuwenTrace(context, { sessionId, requestId }, true);
       },
       custom: { resolve: resolveCustomTrajectoryEvaluator, judge: judgeTrajectory },
       async freezeTrace(context, traceId, key) {
@@ -1296,11 +1315,11 @@ const server = createServer((req, res) => {
 });
 const workFallbackMs = positiveInt('OBS_WORK_FALLBACK_MS', 10_000, 100, 60_000);
 const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: '1' };
-const deviceHandlers: DeviceSocketHandler[] = [{
-  ...ordinaryDeviceCapability,
+const deviceHandlers: DeviceSocketHandler[] = [ordinaryDeviceCapability, { type: deviceEvaluationKind, version: nativeDeviceEvaluationVersion }].map(capability => ({
+  ...capability,
   readyClients: (context, candidates) => registeredCommandRecords.readyClients(
-    context, candidates.map(({ clientId }) => clientId), ordinaryDeviceCapability),
-  claim: registeredDevice.gateway.claim,
+    context, candidates.map(({ clientId }) => clientId), capability),
+  claim: (context, clientId) => registeredDevice.gateway.claim(context, clientId, capability.version),
   async acknowledge(context, clientId, { messageId, attempt, receivedDigest }) {
     const receipt = await registeredDevice.gateway.acknowledge(context, clientId, messageId, { messageId, attempt, receivedDigest });
     return receipt.state === 'processed' || receipt.state === 'failed' ? receipt.state : 'received';
@@ -1313,7 +1332,7 @@ const deviceHandlers: DeviceSocketHandler[] = [{
     const receipt = await registeredDevice.gateway.complete(context, clientId, result);
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
-}];
+}));
 function registeredDeviceOwner(context: WorkspaceContext & { ownerId?: string }): WorkspaceContext {
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
   return { ...context, principalId: context.ownerId };

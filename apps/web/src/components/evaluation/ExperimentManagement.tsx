@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -197,7 +198,7 @@ export function ExperimentManagement({ projectId, id, experiment, onChanged, tab
               let environment: PreparationReference | undefined;
               const nativeExperiment = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id);
               if (!nativeExperiment && !workbenchRuntime && experiment.plan.mode !== 'score_only') {
-                reuseRequest.current ??= crypto.randomUUID();
+                reuseRequest.current ??= requestUuid();
                 let task = await benchmark.prepareReuse(projectId, id, reuseRequest.current, signal);
                 while (task.state === 'checking' || task.state === 'preparing') {
                   setNotice(task.message);

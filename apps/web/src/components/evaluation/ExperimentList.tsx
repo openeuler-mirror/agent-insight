@@ -1,5 +1,6 @@
 'use client';
 
+import { requestUuid } from '@/lib/client/request-uuid';
 import { FlaskConical, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -67,7 +68,7 @@ function ExperimentRow({ projectId, item, onChanged }: { projectId: string; item
       let preparation: PreparationReference | undefined;
       try {
         if (plan.mode === 'benchmark') {
-          preparationKey.current ??= crypto.randomUUID();
+          preparationKey.current ??= requestUuid();
           let current = await benchmark.prepareReuse(projectId, item.id, preparationKey.current, signal);
           while (current.state === 'checking' || current.state === 'preparing') {
             setPreparing(current.message);

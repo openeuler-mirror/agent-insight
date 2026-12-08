@@ -785,6 +785,20 @@
               "type": "string"
             }
           },
+          "evaluationAgents": {
+            "description": "客户端确认能执行普通 Trace 评测的 xiaoO 和 JiuwenSwarm Agent。",
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "models"],
+              "properties": {
+                "id": { "type": "string", "enum": ["xiaoo", "jiuwenswarm", "jiuwenswarm-enterprise"] },
+                "label": { "type": "string", "maxLength": 256 },
+                "models": { "type": "array", "maxItems": 256, "items": { "type": "string" } }
+              }
+            }
+          },
           "agents": {
             "type": "array",
             "items": {

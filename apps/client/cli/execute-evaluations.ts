@@ -5,6 +5,9 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/native-opencode-evaluation';
+import { nativeDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
+import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
 import type { DevicePlatformReport } from '../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { benchmarkExecutionCapability, benchmarkSpoolScope, createBenchmarkCommandHandler, openBenchmarkSpool } from '../src/bootstrap/benchmark-worker';
@@ -81,10 +84,29 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const legacyRuntime = resolve(process.env.AGENT_INSIGHT_HOME || resolve(homedir(), '.agent-insight'), 'client', 'benchmark-runtime');
   const script = process.env.DEVICE_HARBOR_JOB_SCRIPT ?? await harborJobScript(directory).catch(() => undefined);
   const inventory = process.env.DEVICE_CLIENT_PLATFORM_INVENTORY;
-  const [prepare, platforms] = await Promise.all([
+  const [prepare, platforms, xiaoOBinary] = await Promise.all([
     script && detectHarborRuntime(resolve(directory, 'benchmark-runtime'), legacyRuntime, process.env.DEVICE_HARBOR_PYTHON),
     inventory ? readPlatformInventory(inventory) : detectDevicePlatforms(binary, model, script),
+    inventory ? undefined : xiaoOTraceExecutable(),
   ]);
+  const xiaoO = xiaoOBinary ? createNativeXiaoOEvaluationRuntime(xiaoOBinary) : undefined;
+  const jiuwen = createNativeJiuwenEvaluationRuntime(script);
+  for (const platform of platforms) {
+    if (platform.id === 'xiaoo' && xiaoO) {
+      platform.evaluationAgents = [{ id: 'xiaoo', label: 'xiaoO', models: (platform.models ?? []).slice(0, 256) }];
+    }
+    if (platform.id === 'openjiuwen' && platform.benchmarkAgents?.length) {
+      platform.evaluationAgents = platform.benchmarkAgents.map(agent => ({ ...agent, models: agent.models.slice(0, 256),
+        label: agent.id === 'jiuwenswarm-enterprise' ? 'JiuwenSwarm Enterprise' : 'JiuwenSwarm' }));
+    }
+  }
+  if (platforms.some(platform => platform.evaluationAgents?.length)) handlers.push(createEvaluationCommandHandler({
+    execute(input, signal) {
+      if (input.runtime?.platform === 'openjiuwen') return jiuwen.execute(input, signal);
+      if (input.runtime?.platform === 'xiaoo' && xiaoO) return xiaoO.execute(input, signal);
+      throw new Error('DEVICE_EVALUATION_RUNTIME_UNAVAILABLE');
+    },
+  }, config, nativeDeviceEvaluationVersion));
   const harbor = script && prepare ? await createHarborJobRunner({
     prepare, script, openCode: binary, captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache'),
   }, config).catch(error => {

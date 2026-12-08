@@ -16,6 +16,7 @@
           "fromDevice": { "type": "READY" },
           "fromServer": { "type": "COMMAND", "command": { "$ref": "#/components/schemas/Command" } },
           "delivery": "一次 READY 允许发送一条包含完整输入的命令。设备持久化命令后，通过同一连接确认收件和回传结果。断线后重新发送 READY，未确认命令可在租约到期后以原编号和新尝试重发。",
+          "nativeEvaluation": "支持普通 xiaoO 或 JiuwenSwarm 评测的设备声明 evaluation.execute 版本 2。xiaoO 回传 OTLP，JiuwenSwarm 回传原生会话引用及回答，平台等到归属匹配的 Trace 入库后评分。OpenCode 继续使用版本 1。",
           "harborBenchmark": {
             "description": "benchmark.execute 继续使用 version '1'。PROGRESS 和 RESULT 沿用 requestId、commandType、version、messageId 和 attempt，messageId 对应 Harbor Job 命令。",
             "preparation": {
@@ -128,6 +129,14 @@
           "caseId": { "type": "string" },
           "prompt": { "type": "string" },
           "timeoutMs": { "type": "integer", "minimum": 1 },
+          "model": { "type": "string", "maxLength": 256 },
+          "runtime": {
+            "description": "仅版本 2 使用。",
+            "oneOf": [
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["xiaoo"] }, "agent": { "enum": ["xiaoo"] } } },
+              { "type": "object", "required": ["platform", "agent"], "properties": { "platform": { "enum": ["openjiuwen"] }, "agent": { "enum": ["jiuwenswarm", "jiuwenswarm-enterprise"] } } }
+            ]
+          },
           "traceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
           "spanId": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
         }
@@ -138,7 +147,7 @@
         "properties": {
           "messageId": { "$ref": "#/components/schemas/Identifier" },
           "type": { "type": "string", "enum": ["evaluation.execute"] },
-          "version": { "type": "string", "enum": ["1"] },
+          "version": { "type": "string", "enum": ["1", "2"] },
           "correlationId": { "type": "string" },
           "payload": { "$ref": "#/components/schemas/Artifact" },
           "attempt": { "$ref": "#/components/schemas/Attempt" },
@@ -167,6 +176,25 @@
                 "type": "object",
                 "required": ["resourceSpans"],
                 "properties": { "resourceSpans": { "type": "array", "minItems": 1, "items": { "type": "object" } } }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["messageId", "attempt", "outcome", "nativeTrace"],
+            "properties": {
+              "messageId": { "$ref": "#/components/schemas/Identifier" },
+              "attempt": { "$ref": "#/components/schemas/Attempt" },
+              "outcome": { "type": "string", "enum": ["processed"] },
+              "nativeTrace": {
+                "type": "object",
+                "description": "JiuwenSwarm 企业版必须提供 requestId；回答未随网关事件返回时，平台从关联 Trace 取回。",
+                "required": ["sessionId", "text"],
+                "properties": {
+                  "sessionId": { "$ref": "#/components/schemas/Identifier" },
+                  "requestId": { "$ref": "#/components/schemas/Identifier" },
+                  "text": { "type": "string" }
+                }
               }
             }
           },

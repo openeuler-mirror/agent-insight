@@ -296,6 +296,7 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   const next = async () => JSON.parse((await frames.next()).value![0].toString());
   assert.deepEqual(await next(), { type: 'READY', capabilities: [
     { type: 'evaluation.execute', version: '1' },
+    { type: 'evaluation.execute', version: '2' },
     { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
   ] });
   const heartbeat = await next();
@@ -308,7 +309,8 @@ test('the standalone worker outside the repository detects platforms and Harbor 
   assert.equal(inventory.operation, 'device.capabilities');
   assert.deepEqual(inventory.payload.platforms, [{ id: 'opencode', models: ['local/opencode'] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'] },
-    { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }] }]);
+    { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }],
+      evaluationAgents: [{ id: 'jiuwenswarm', label: 'JiuwenSwarm', models: ['local-jiuwen'] }] }]);
   socket.send(JSON.stringify({ type: 'RECEIPT', requestId: inventory.requestId, data: { acceptedRevision: inventory.payload.revision } }));
   while (await stat(readyFile).then(() => false, () => true)) await delay(20, undefined, { signal });
   await frames.return?.();
