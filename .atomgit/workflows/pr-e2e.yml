@@ -46,6 +46,7 @@ jobs:
       - name: Run UT, build Web, and run core E2E 001–005
         shell: bash
         env:
+          CORE_E2E_ARTIFACTS: ${{ runner.temp }}/agent-insight-core-e2e
           CORE_E2E_CASES: all
           CORE_E2E_CHROME_CHANNEL: chromium
           CORE_E2E_OPENCODE_BINARY: /opt/opencode-v2/node_modules/@opencode/cli-linux-x64/bin/opencode
@@ -53,5 +54,16 @@ jobs:
           set -euo pipefail
           test_status=0
           npm test || test_status=1
-          node --test test/ST/core-e2e.test.mjs || test_status=1
+          if ! node --test test/ST/core-e2e.test.mjs; then
+            test_status=1
+            node test/support/core-e2e/ci-failure-summary.mjs "$CORE_E2E_ARTIFACTS"
+          fi
           exit "$test_status"
+
+      - name: Upload E2E failure summary
+        if: ${{ failure() }}
+        uses: upload-artifact
+        with:
+          name: core-e2e-failure
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/agent-insight-core-e2e/failure-summary.json

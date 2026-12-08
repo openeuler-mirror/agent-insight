@@ -81,7 +81,7 @@ CORE_E2E_CASES=all node --test test/ST/core-e2e.test.mjs
 
 AtomGit 的 `PR Build UT E2E` 流水线在目标为 `master` 或 `refactor/frontend-backend-separation` 的 PR 新建、追加提交或重新打开时运行。两个目标共用同一个门禁，运行完整 UT、Web 生产编译和核心 E2E 001–005。PR 的流水线页可查看每项结果。
 
-流水线使用固定摘要的 CI 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。依赖按仓库锁文件安装。CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，通过 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。
+流水线使用固定摘要的 CI 镜像。镜像预装 Node.js、Chromium、OpenCode 和 ClickHouse。依赖按仓库锁文件安装。CI 通过 `CORE_E2E_CHROME_CHANNEL=chromium` 使用随镜像安装的浏览器，读取镜像设置的 `E2E_CLICKHOUSE_BINARY` 启动隔离的 ClickHouse 进程。未设置 `E2E_CLICKHOUSE_BINARY` 时，核心 E2E 继续使用 Docker Compose。核心 E2E 失败时，流水线上传 `core-e2e-failure` 制品，记录场景、阶段、耗时和错误类别。
 
 新代码的引用在当前目录结构内闭合，历史实现可在 Git 历史中查阅。
 

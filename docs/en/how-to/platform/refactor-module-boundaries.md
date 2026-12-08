@@ -51,7 +51,7 @@ Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE
 
 The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Both targets use the same check for all unit tests, the Web production build, and core E2E scenarios 001–005. Check the PR pipeline page for results.
 
-The workflow pins a CI image that supplies Node.js, Chromium, OpenCode, and ClickHouse. It installs dependencies from the repository lockfiles. CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process via `E2E_CLICKHOUSE_BINARY`. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset.
+The workflow pins a CI image that supplies Node.js, Chromium, OpenCode, and ClickHouse. It installs dependencies from the repository lockfiles. CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. When core E2E fails, the pipeline uploads the `core-e2e-failure` artifact with scenario and stage results, durations, and error categories.
 
 ## Run the priority Mock workflows
 
