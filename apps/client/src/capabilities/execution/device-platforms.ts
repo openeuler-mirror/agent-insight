@@ -20,7 +20,9 @@ async function openCodeData(binary: string, args: string[], signal?: AbortSignal
   });
   if (!output) return [];
   try {
-    const { data } = JSON.parse(output);
+    const response: unknown = JSON.parse(output);
+    if (Array.isArray(response)) return response;
+    const data = response && typeof response === 'object' && 'data' in response ? response.data : undefined;
     return Array.isArray(data) ? data : [];
   } catch { return []; }
 }
@@ -55,8 +57,8 @@ export async function resolveHarborOpenCodeModel(binary: string | undefined, mod
     if (integration && /^[a-zA-Z0-9_.-]{1,128}$/.test(integration)) {
       const auth = await openCodeData(binary, ['auth', 'export', integration], signal) as
         { integrationID?: string; active?: boolean; value?: { type?: string; key?: string } }[];
-      const credential = auth.find(item => item?.active && item.integrationID === integration)?.value;
-      if (!credential || credential.type !== 'key') throw missing();
+      const credential = auth.find(item => item?.active === true && item.integrationID === integration)?.value;
+      if (credential?.type !== 'key' || typeof credential.key !== 'string') throw missing();
       apiKey = credential.key;
     }
   }

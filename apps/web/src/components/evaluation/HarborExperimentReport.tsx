@@ -12,6 +12,7 @@ import { averageExperimentScore } from '@/lib/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { harborCaseCanRerun, harborCaseFailed, harborCaseScores, harborProgressSteps, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
 import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -95,7 +96,7 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
       <p className="flex justify-between gap-3 border-t border-border pt-3 text-sm font-medium">
         {status}{duration && <span className="text-foreground-muted">{duration}</span>}
       </p>
-      {item.failure && <p className="mt-2 break-words text-sm text-error">{item.failure.message || item.failure.code}</p>}
+      {item.failure && <p className="mt-2 break-words text-sm text-error">{evaluationPublicText(item.failure.message || item.failure.code)}</p>}
       <ol className="mt-3 divide-y divide-border border-t border-border">
         {harborProgressSteps(trialWaiting ? 'pending' : item.runStatus, item.execution.submissionSource === 'imported').map((state, index) => {
           const Step = state === 'completed' ? Check : state === 'running' ? LoaderCircle : state === 'failed' ? CircleAlert : Circle;
@@ -194,8 +195,8 @@ export function HarborExperimentReport({ projectId, id, revision, results, evalu
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
         {report?.traceLinksPending && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.benchmarkResultView.linkingTraces')}</p>}
       </div>
-      {error !== undefined && <p role="alert" className="break-words p-4 text-xs text-error">{errorMessage(error)}</p>}
-      {operation.error && <p role="alert" className="break-words p-4 text-xs text-error">{operation.error}</p>}
+      {error !== undefined && <p role="alert" className="break-words p-4 text-xs text-error">{evaluationPublicText(errorMessage(error))}</p>}
+      {operation.error && <p role="alert" className="break-words p-4 text-xs text-error">{evaluationPublicText(operation.error)}</p>}
       {!currentPage && error === undefined && <p role="status" className="p-4 text-xs text-foreground-muted">{t('evaluation.benchmarkResultView.loadingBenchmarkResults')}</p>}
       {currentPage && focus && !focusVisible && <p role="status" className="border-b border-border px-4 py-2 text-sm text-foreground-secondary">
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}

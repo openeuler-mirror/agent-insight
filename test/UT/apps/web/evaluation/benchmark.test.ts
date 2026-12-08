@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { benchmarkArtifactPreview } from '../../../../../apps/web/src/lib/client/benchmark-artifact-preview';
-import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult } from '../../../../../apps/web/src/lib/api/benchmark';
+import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClient, sameBenchmarkPreparation, type BenchmarkCaseResult, type BenchmarkTarget } from '../../../../../apps/web/src/lib/api/benchmark';
+import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
+import { evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
+import { experimentAgentChoices } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { harborCaseCanRerun, harborCaseScores, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
@@ -9,7 +12,8 @@ const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: '
   model: 'model', timeoutSeconds: 600, concurrency: 1, executionProfileDigest: 'sha256:profile' };
 
 test('preserves selected cases, canonical dataset identity, and execution settings', () => {
-  const plan = buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', selection, {
+  const fullDataset = { ...dataset, cases: [{ id: 'case-1', expectedOutput: 'hidden' }] };
+  const plan = buildBenchmarkPlan(fullDataset, 'sample-benchmark', 'official-evaluator', selection, {
     taskId: 'prepared', contextDigest: 'sha256:context',
   });
   assert.deepEqual(plan, {
@@ -18,6 +22,37 @@ test('preserves selected cases, canonical dataset identity, and execution settin
   });
   assert.throws(() => buildBenchmarkPlan(dataset, 'sample-benchmark', 'official-evaluator', { ...selection, caseIds: ['case-1', 'case-1'] }), /WEB_BENCHMARK_CASES/);
   assert.equal(sameBenchmarkPreparation(selection, { ...selection, timeoutSeconds: 700 }), false);
+});
+
+test('shares Agent labels while enforcing dataset compatibility and deduplicating execution devices', () => {
+  const device = { clientId: 'host', platform: 'openjiuwen', agent: 'jiuwenswarm', targetKey: 'registered-device',
+    models: [], supportsGenericTrace: true };
+  const agents: ExperimentAgent[] = [
+    { name: 'history', frameworks: [], executable: false, targets: [] },
+    { name: 'jiuwenswarm', label: 'JiuwenSwarm', frameworks: ['jiuwen'], executable: true, targets: [device, device] },
+    { name: 'other', frameworks: [], executable: true, targets: [{ ...device, agent: 'other' }] },
+  ];
+  const target: BenchmarkTarget = { clientId: 'host', name: 'host', hostname: null, platform: 'openjiuwen',
+    agents: ['jiuwenswarm', 'xiaoo'], models: [], ready: false, canPrepare: true, unavailableReasons: [],
+    missingCapabilities: [], parameterDefinitions: [] };
+  const normal = experimentAgentChoices(agents, false);
+  const loading = experimentAgentChoices(agents, true);
+  const compatible = experimentAgentChoices(agents, true, [target, target]);
+  assert.deepEqual(loading.map(item => [item.status, item.disabled]), Array.from({ length: 3 }, () => ['checking', true]));
+  assert.deepEqual(compatible.find(item => item.id === 'jiuwenswarm'), normal.find(item => item.id === 'jiuwenswarm'));
+  assert.deepEqual(compatible.map(item => [item.id, item.count, item.status, item.disabled]), [
+    ['history', 0, 'historyOnly', true], ['jiuwenswarm', 1, 'executable', false],
+    ['other', 0, 'unavailable', true], ['xiaoo', 1, 'executable', false],
+  ]);
+  assert.equal(experimentAgentChoices(agents, false, [target]).find(item => item.id === 'history')?.disabled, false);
+  assert.equal(experimentAgentChoices(agents, true, [{ ...target, canPrepare: false }]).find(item => item.id === 'xiaoo')?.disabled, true);
+});
+
+test('keeps execution implementation terms out of evaluation metadata and error text', () => {
+  assert.equal(evaluationPublicText('执行 Harbor Trial 失败 · DEVICE_HARBOR_PREPARATION_FAILED'),
+    '执行 Benchmark 失败 · DEVICE_BENCHMARK_PREPARATION_FAILED');
+  assert.equal(evaluationPublicText('导入失败 · HARBOR_TASK_BUNDLE_TOO_LARGE'), '导入失败 · BENCHMARK_TASK_BUNDLE_TOO_LARGE');
+  assert.equal(evaluationPublicText('SWE-bench Verified'), 'SWE-bench Verified');
 });
 
 test('advances with preparation proof only for the exact ready Benchmark configuration', () => {

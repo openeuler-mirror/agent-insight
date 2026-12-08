@@ -28,6 +28,7 @@ import {
 } from '@/lib/experiment-evaluator-selection';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { CheckMark } from './ExperimentStepper';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { presetMetadata } from './PresetEvaluatorPresentation';
 
 const sources = ['all', 'preset', 'custom', 'benchmark'] as const;
@@ -58,8 +59,8 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
   const labels = evaluatorLabels(t);
   const isOfficial = (reference: EvaluatorRef) => Boolean(official && sameEvaluator(reference, official));
   const sourceOf = (reference: EvaluatorRef) => isOfficial(reference) ? 'benchmark' : names?.has(reference.key) ? 'custom' : evaluatorSource(reference.key);
-  const nameOf = (reference: EvaluatorRef) => official && isOfficial(reference)
-    ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key;
+  const nameOf = (reference: EvaluatorRef) => evaluationPublicText(official && isOfficial(reference)
+    ? official.name : names?.get(reference.key) ?? labels[reference.key]?.name ?? reference.key);
   const search = query.trim().toLocaleLowerCase();
   const unavailable = selected.filter(reference => !evaluators.some(item => sameEvaluator(item, reference)));
   const cards: { card: EvaluatorDescriptor; issue?: ExperimentEvaluatorIssue }[] = [

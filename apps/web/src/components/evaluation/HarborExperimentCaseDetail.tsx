@@ -9,6 +9,7 @@ import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/experiment-case-page';
 import { harborCaseCanRerun, harborCaseFailed, harborMetrics, harborVerifierArchive, isHarborTrajectoryScore } from '@/lib/harbor-report';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
 import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentCaseAction, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
@@ -156,9 +157,9 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
       </Link> : item?.traceStatus && <span className="text-xs text-foreground-muted">{t('evaluation.harborReport.traceStatus.' + item.traceStatus)}</span>}
     </div>
     {notice && <p role="status" className="mb-3 text-xs text-foreground-muted">{notice}</p>}
-    {operation.error && <p role="alert" className="mb-3 break-words text-xs text-error">{operation.error}</p>}
+    {operation.error && <p role="alert" className="mb-3 break-words text-xs text-error">{evaluationPublicText(operation.error)}</p>}
     {error !== undefined && <div role="alert" className="mb-3 space-y-2 rounded-md border border-border p-4">
-      <p className="break-words text-sm text-error">{errorMessage(error)}</p>
+      <p className="break-words text-sm text-error">{evaluationPublicText(errorMessage(error))}</p>
       {error instanceof ApiRequestError && error.status === 401 && <Link href={'/login?' + new URLSearchParams({ returnTo: casePath })}
         className="text-sm text-primary hover:underline">{t('evaluation.experimentCaseDetail.connectToProject')}</Link>}
     </div>}
@@ -166,7 +167,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
     {report && !item && <p role="alert" className="text-sm text-error">{t('web.errors.evaluationDetails.experimentCaseNotFound')}</p>}
     {item && report && <>
       {harborCaseFailed(item.runStatus) && <ExecutionFailureNotice
-        failure={item.failure ? { code: item.failure.code, message: item.failure.message ?? undefined } : undefined}
+        failure={item.failure ? { code: evaluationPublicText(item.failure.code), message: item.failure.message ? evaluationPublicText(item.failure.message) : undefined } : undefined}
         label={stateNames(t)[item.runStatus]} />}
       <CaseEvidence input={item.instruction ?? ''} referenceContract={{ title: t('evaluation.harborReport.referenceContract'),
         value: t('evaluation.harborReport.referenceDescription') }} />
@@ -175,7 +176,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
         traceId={traceId ?? undefined} onChanged={refresh} diagnosis={diagnosis.selection} allowRetry={!historical}
         official={{ result: official ?? results.find(result => result.evaluator.key === evaluatorKey),
           card: <HarborScoreCard key={item.execution.runId} projectId={projectId} item={item}
-            name={t('evaluation.experimentDataset.evaluatorName', { name: report.benchmark.displayName })}
+            name={t('evaluation.experimentDataset.evaluatorName', { name: evaluationPublicText(report.benchmark.displayName) })}
             adjustment={officialHistory}
             diagnosis={official && { checked: officialChecked, disabled: diagnosisBusy || diagnosis.full && !officialChecked }}
             onDiagnosis={checked => { if (official) diagnosis.selection.update(official.id, checked); }} /> }} />

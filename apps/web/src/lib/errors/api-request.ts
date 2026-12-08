@@ -1,4 +1,5 @@
 import { clientMessage, createUiError, getUiErrorMessage } from '../../i18n/client-message';
+import { evaluationPublicText } from '../evaluation-public-text';
 export interface ApiError {
   code: string;
   error_id: string;
@@ -158,7 +159,7 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ApiRequestError) {
     const { code, error_id, request_id } = error.details;
     return clientMessage('web.errors.request.details', {
-      message: localizedServiceError(code, error.message), code, errorId: error_id, requestId: request_id,
+      message: evaluationPublicText(localizedServiceError(code, error.message)), code: evaluationPublicText(code), errorId: error_id, requestId: request_id,
     });
   }
   return getUiErrorMessage(error) ?? createUiError('web.errors.request.failed', 'WEB_REQUEST_FAILED').message;

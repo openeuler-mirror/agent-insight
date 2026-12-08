@@ -15,6 +15,7 @@ import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/d
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { editableDataset, newDatasetCase, uploadedDatasetFields, type DatasetCase, type DatasetField } from '@/lib/dataset-presentation';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import { DatasetDefinitionDialog } from './DatasetDefinitionDialog';
 import { DeleteDataset } from './DatasetGeneration';
@@ -186,15 +187,15 @@ function BenchmarkCases({ dataset }: { dataset: DatasetVersion }) {
     searchPaths.some(path => benchmarkColumnText(item, path).toLowerCase().includes(needle)));
   return <section className="space-y-3">
     {benchmark && <dl className="grid gap-2 rounded-lg border border-border p-3 text-sm sm:grid-cols-3">
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.dataSource')}</dt><dd>{benchmark.displayName} · {benchmark.adapterKey}</dd></div>
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.evaluators')}</dt><dd>{presentation?.evaluator?.displayName ?? benchmark.evaluatorKey}</dd></div>
-      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.status')}</dt><dd>{benchmark.status}{benchmark.profileKey ? ' · ' + benchmark.profileKey : ''}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.dataSource')}</dt><dd>{evaluationPublicText(benchmark.displayName)}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.evaluators')}</dt><dd>{presentation?.evaluator?.displayName ? evaluationPublicText(presentation.evaluator.displayName) : t('evaluation.experimentForm.officialDatasetEvaluator')}</dd></div>
+      <div><dt className="font-medium">{t('evaluation.datasetWorkspace.status')}</dt><dd>{benchmark.status}</dd></div>
     </dl>}
-    {presentation?.evaluator?.description && <p className="text-sm text-foreground-muted">{presentation.evaluator.description}</p>}
+    {presentation?.evaluator?.description && <p className="text-sm text-foreground-muted">{evaluationPublicText(presentation.evaluator.description)}</p>}
     {presentation?.referencePanel && <details className="text-sm">
-      <summary className="cursor-pointer">{presentation.referencePanel.title}</summary><p>{presentation.referencePanel.description}</p>
+      <summary className="cursor-pointer">{evaluationPublicText(presentation.referencePanel.title)}</summary><p>{evaluationPublicText(presentation.referencePanel.description)}</p>
     </details>}
-    <Input aria-label={t('evaluation.datasetWorkspace.filterCases')} placeholder={caseTable?.searchPlaceholder ?? t('evaluation.datasetWorkspace.filterCases')} value={query} onChange={event => setQuery(event.target.value)} />
+    <Input aria-label={t('evaluation.datasetWorkspace.filterCases')} placeholder={caseTable?.searchPlaceholder ? evaluationPublicText(caseTable.searchPlaceholder) : t('evaluation.datasetWorkspace.filterCases')} value={query} onChange={event => setQuery(event.target.value)} />
     {cases.length ? <div className="overflow-auto rounded-lg border border-border">
       <table className="w-full text-left text-sm">
         <thead className="bg-background-secondary text-foreground-muted"><tr>

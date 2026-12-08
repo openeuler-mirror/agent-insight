@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocketServer } from 'ws';
+import { resolveHarborOpenCodeModel } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { deviceInstallOrigin } from '../../../../apps/client/src/install/device-client-files';
 
 const build = resolve('deploy/collectors/build-device-client.mjs');
@@ -32,7 +33,7 @@ function command(executable: string, args: string[], options: Parameters<typeof 
 
 async function buildInto(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'agent-insight-device-install-test-'));
-  t.after(async () => { const { rm } = await import('node:fs/promises'); await rm(root, { recursive: true, force: true }); });
+  t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, 'release');
   const result = await command(process.execPath, [build, directory], {});
   assert.equal(result.code, 0, result.stderr);
@@ -48,6 +49,49 @@ async function buildInto(t: TestContext) {
 }
 
 const unsupported = process.platform !== 'linux' && process.platform !== 'darwin';
+
+test('reads the active OpenCode provider key from both credential export formats', { skip: unsupported }, async t => {
+  for (const name of ['HARBOR_MODEL_API_KEY_NAME', 'INSIGHT_HARBOR_MODEL_CONFIG', 'DEVICE_OPENCODE_WORKING_DIRECTORY']) {
+    const original = process.env[name];
+    delete process.env[name];
+    if (original !== undefined) t.after(() => { process.env[name] = original; });
+  }
+  const root = await mkdtemp(join(tmpdir(), 'agent-insight-opencode-model-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const binary = join(root, 'mock-opencode');
+  await writeFile(binary, `#!${process.execPath}
+    const [, command, action, integration] = process.argv.slice(2);
+    const providers = ['current', 'legacy', 'unconfigured', 'missing-key'];
+    if (command === 'api' && action === 'model.list') {
+      console.log(JSON.stringify({ data: providers.map(providerID => ({
+        enabled: true, providerID, id: 'test-model', package: '@opencode/ai/providers/test',
+      })) }));
+    } else if (command === 'api' && action === 'provider.list') {
+      console.log(JSON.stringify({ data: providers.map(id => ({ id, integrationID: id })) }));
+    } else if (command === 'auth' && action === 'export') {
+      const data = [
+        { active: true, integrationID: 'unrelated', value: { type: 'key', key: 'unrelated-fixture-key' } },
+        { active: false, integrationID: integration, value: { type: 'key', key: 'inactive-fixture-key' } },
+        ...(integration === 'unconfigured' ? [] : [{
+          active: true, integrationID: integration, value: {
+            type: 'key', ...(integration !== 'missing-key' && { key: 'active-fixture-key' }),
+          },
+        }]),
+      ];
+      console.log(JSON.stringify(integration === 'legacy' ? { data } : data));
+    } else process.exitCode = 1;
+  `, { mode: 0o700 });
+  const signal = AbortSignal.timeout(10_000);
+  for (const provider of ['current', 'legacy']) {
+    const model = provider + '/test-model';
+    const settings = await resolveHarborOpenCodeModel(binary, model, signal);
+    assert.equal(settings?.apiKey, 'active-fixture-key');
+    assert.equal(JSON.parse(settings!.config).model, model);
+  }
+  for (const provider of ['unconfigured', 'missing-key']) {
+    await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', signal), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
+  }
+});
 
 test('the release contains a single portable installer and a standalone device worker', { skip: unsupported }, async t => {
   assert.equal(deviceInstallOrigin('http://192.0.2.42:4311'), 'http://192.0.2.42:4311');

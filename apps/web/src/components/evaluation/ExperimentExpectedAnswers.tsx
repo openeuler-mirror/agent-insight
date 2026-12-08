@@ -6,6 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import type { FaultMode } from '@/lib/api/benchmark';
 import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type DatasetVersion, type ExperimentEvidence } from '@/lib/api/evaluation';
@@ -198,6 +199,21 @@ export function DatasetExpectedAnswers({ cases, dataset, comparison = false, fau
   faultModes?: readonly FaultMode[];
 }) {
   const { t, locale } = useI18n();
+  if (dataset?.benchmark) {
+    const selected = new Set(cases.map(item => item.id));
+    const panel = dataset.benchmark.presentation?.referencePanel;
+    return <section className="space-y-3">
+      <h2 className="text-sm font-extrabold">{t('evaluation.experimentWizard.expectedAnswers')}</h2>
+      <p className="text-sm font-medium">{t('evaluation.benchmarkExperimentForm.hiddenReference')}</p>
+      <p className="text-sm text-foreground-muted">{panel?.description ? evaluationPublicText(panel.description)
+        : t('evaluation.benchmarkExperimentForm.hiddenReferenceDescription')}</p>
+      <ul className="max-h-64 overflow-auto divide-y divide-border rounded-md border border-border text-xs">
+        {dataset.cases.filter(item => selected.has(item.id)).map(item =>
+          <li key={item.id} className="px-3 py-2">{item.externalCaseId || item.id}</li>)}
+      </ul>
+    </section>;
+  }
+
   const covered = cases.filter(item => item.expectedOutput.trim()).length;
   const reliability = dataset?.datasetKind === 'reliability';
   const heading = 'whitespace-nowrap border-b border-border px-3 py-[9px] text-[10.5px] font-semibold uppercase tracking-[0.045em] text-foreground-muted';

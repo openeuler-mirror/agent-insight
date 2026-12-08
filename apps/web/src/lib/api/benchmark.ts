@@ -218,7 +218,8 @@ export function buildBenchmarkPlan(
     throw createUiError("web.errors.benchmark.benchmarkExecutionLimits", "WEB_BENCHMARK_EXECUTION_LIMITS");
   }
   return {
-    mode: 'benchmark', dataset, adapterKey, evaluatorKey, ...selection,
+    mode: 'benchmark', dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+    adapterKey, evaluatorKey, ...selection,
     ...(environment && { environment: { taskId: environment.taskId, contextDigest: environment.contextDigest } }),
   };
 }

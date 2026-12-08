@@ -5,9 +5,10 @@ import { createEvaluationRequests } from '@/lib/api/evaluation-requests';
 import type { DeviceSelection, ExperimentAgents } from '@/lib/api/evaluation-requests';
 import { errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
+import { ExperimentChoiceField } from './ExperimentChoiceField';
 
 const api = createEvaluationRequests();
-const field = 'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground';
+
 
 export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, initialTarget, onChange }: {
   projectId: string; reliability: boolean; scopedAgent?: string;
@@ -55,9 +56,7 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
       </p>)}
       {agents && choices.length === 0 && <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.noDeviceAndAgentCombinationsAre')}</p>}
       {choices.length > 0 && <>
-        <label htmlFor={id}>{t('evaluation.experimentAdvancedTarget.deviceAndAgent')}</label>
-        <select id={id} className={field} value={identifier} onChange={event => {
-          const value = event.target.value;
+        <ExperimentChoiceField id={id} label={t('evaluation.experimentAdvancedTarget.deviceAndAgent')} value={identifier} onChange={value => {
           setIdentifier(value);
           setModel('');
           update(value, '');
@@ -66,7 +65,7 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
           {choices.map(({ id: value, entry, target }) => <option key={value} value={value}>
             {entry.label || entry.name} · {target.platform} · {target.hostname || target.host || target.clientId}
           </option>)}
-        </select>
+        </ExperimentChoiceField>
       </>}
       {selected && <>
         {selected.entry.traces !== undefined && <p className="text-foreground-muted">
@@ -74,12 +73,11 @@ export function ExperimentAdvancedTarget({ projectId, reliability, scopedAgent, 
             traces: selected.entry.traces, value2: selected.entry.frameworks.join(t('evaluation.shared.listSeparator')),
           })}
         </p>}
-        {selected.target.models.length ? <label className="block space-y-1">{t('evaluation.experimentAdvancedTarget.model')}
-          <select className={field} value={model} onChange={event => { setModel(event.target.value); update(identifier, event.target.value); }}>
+        {selected.target.models.length ? <ExperimentChoiceField label={t('evaluation.experimentAdvancedTarget.model')} value={model}
+          onChange={value => { setModel(value); update(identifier, value); }}>
             <option value="">{t('evaluation.experimentAdvancedTarget.deviceDefault')}</option>
             {selected.target.models.filter(item => item.id).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label> : <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.model')} · {t('evaluation.experimentAdvancedTarget.deviceDefault')}</p>}
+        </ExperimentChoiceField> : <p className="text-foreground-muted">{t('evaluation.experimentAdvancedTarget.model')} · {t('evaluation.experimentAdvancedTarget.deviceDefault')}</p>}
       </>}
     </div>
   </details>;

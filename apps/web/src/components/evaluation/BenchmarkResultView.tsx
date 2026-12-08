@@ -9,6 +9,7 @@ import { errorMessage } from '@/lib/errors/api-request';
 import { downloadBlob } from '@/lib/client/download-blob';
 import { benchmarkArtifactPreview, benchmarkHtmlPreview, benchmarkPreviewLimit } from '@/lib/client/benchmark-artifact-preview';
 import { useI18n } from '@/i18n/provider';
+import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import type { Translate } from '@/i18n/messages';
 import { box, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned } from './ExperimentReportPresentation';
 
@@ -71,7 +72,7 @@ export function BenchmarkArtifactItem({ projectId, artifact, evaluationId, downl
 
   return <li className="space-y-2 py-2">
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="break-all font-medium">{artifact.name}</span>
+      <span className="break-all font-medium">{evaluationPublicText(artifact.name)}</span>
       {artifact.kind && <span>{artifact.kind}</span>}
       {artifact.evidenceSource && <span>{artifact.evidenceSource}</span>}
       <span className="text-foreground-muted">{artifact.sizeBytes.toLocaleString(localeTag)} B</span>
@@ -86,7 +87,7 @@ export function BenchmarkArtifactItem({ projectId, artifact, evaluationId, downl
       ? <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background-secondary p-3 text-xs">{preview.text}</pre>
       : <div className="space-y-2">
           <p className="text-xs text-foreground-muted">{t('evaluation.benchmarkResultView.isolatedHtmlPreview')}</p>
-          <iframe {...preview} title={artifact.name} className="h-96 w-full rounded-md border border-border bg-background" />
+          <iframe {...preview} title={evaluationPublicText(artifact.name)} className="h-96 w-full rounded-md border border-border bg-background" />
         </div>)}
   </li>;
 }
@@ -175,10 +176,11 @@ export function BenchmarkResultView({ projectId, experimentId, revision, summary
                   <td style={cell}>{stateNames(t)[item.runStatus] ?? item.runStatus}</td>
                   <td style={{ ...cell, maxWidth: 280 }} className="text-foreground-secondary">
                     {item.submissions.length ? <>
-                      <p className="truncate" title={item.submissions.map(artifact => artifact.name).join('\n')}>
-                        {item.submissions.length} · {item.submissions.map(artifact => artifact.name).join(t('evaluation.shared.listSeparator'))}
+                      <p className="truncate" title={item.submissions.map(artifact => evaluationPublicText(artifact.name)).join('\n')}>
+                        {item.submissions.length} · {item.submissions.map(artifact => evaluationPublicText(artifact.name)).join(t('evaluation.shared.listSeparator'))}
                       </p>
-                      <p className="mt-1 truncate text-xs text-foreground-muted" title={item.submissions.map(artifact => `${artifact.name} ${artifactDigest(artifact.sha256)}`).join('\n')}>
+                      <p className="mt-1 truncate text-xs text-foreground-muted"
+                        title={item.submissions.map(artifact => evaluationPublicText(artifact.name) + ' ' + artifactDigest(artifact.sha256)).join('\n')}>
                         {item.submissions.map(artifact => artifactDigest(artifact.sha256)).join(' · ')}
                       </p>
                     </> : '—'}
@@ -196,8 +198,8 @@ export function BenchmarkResultView({ projectId, experimentId, revision, summary
                 </tr>
                 {open && <tr id={evidenceId}><td colSpan={7} className="border-b border-border p-3.5">
                   <div className="space-y-2 text-sm">
-              {item.summary && <p className="break-words">{item.summary}</p>}
-              {item.failure && <p className="break-words text-error">{item.failure.message || t('evaluation.benchmarkResultView.runFailed')} · {item.failure.code}</p>}
+              {item.summary && <p className="break-words">{evaluationPublicText(item.summary)}</p>}
+              {item.failure && <p className="break-words text-error">{evaluationPublicText(item.failure.message || t('evaluation.benchmarkResultView.runFailed'))} · {evaluationPublicText(item.failure.code)}</p>}
               <p>{t('evaluation.benchmarkResultView.run', { runId: item.execution.runId, value2: item.execution.submissionSource ? ' · ' + item.execution.submissionSource : '' })}</p>
               {item.execution.traceId && <Link href={'/trace/' + encodeURIComponent(item.execution.traceId)}
                 className="text-primary hover:underline">{t('evaluation.benchmarkResultView.viewTrace')}</Link>}
