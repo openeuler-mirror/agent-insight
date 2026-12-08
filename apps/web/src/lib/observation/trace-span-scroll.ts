@@ -16,10 +16,16 @@
 
 type ScrollViewport = { scrollTop: number; scrollHeight: number; clientHeight: number };
 type ScrollSnapshot = { following: boolean; hasNewContent: boolean };
+const nextPageDistance = 200;
+
+function distanceFromBottom(viewport: ScrollViewport) {
+    return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+}
 
 export function createSpanScrollController(getViewport: () => ScrollViewport | null) {
     let snapshot: ScrollSnapshot = { following: false, hasNewContent: false };
     let knownKeys: Set<string> | undefined;
+    let knownRevision: string | undefined;
     let lastScrollTop = getViewport()?.scrollTop ?? 0;
     let userScrolling = false;
     let scrollingUp = false;
@@ -43,6 +49,11 @@ export function createSpanScrollController(getViewport: () => ScrollViewport | n
         publish(false, snapshot.hasNewContent);
     };
 
+    const requestNextPage = (loadNext: () => void) => {
+        pauseFollowing();
+        loadNext();
+    };
+
     return {
         getSnapshot: () => snapshot,
         subscribe: (listener: () => void) => {
@@ -60,29 +71,41 @@ export function createSpanScrollController(getViewport: () => ScrollViewport | n
             pauseFollowing();
             publish(false, false);
         },
-        userScroll: (upward = false) => {
+        userScroll: (upward = false, loadNext?: () => void) => {
             userScrolling = true;
             scrollingUp = upward;
             if (upward) publish(false, snapshot.hasNewContent);
+            const viewport = getViewport();
+            if (!upward && loadNext && viewport && distanceFromBottom(viewport) <= 2) {
+                requestNextPage(loadNext);
+            }
         },
         endUserScroll: () => { userScrolling = false; },
-        onScroll: () => {
+        onScroll: (loadNext?: () => void) => {
             const viewport = getViewport();
             if (!viewport) return;
-            const atBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+            const remaining = distanceFromBottom(viewport);
+            const atBottom = remaining <= 2;
             if (userScrolling) {
-                const following = atBottom && !scrollingUp;
-                publish(following, following ? false : snapshot.hasNewContent);
+                if (loadNext && !scrollingUp && viewport.scrollTop > lastScrollTop && remaining <= nextPageDistance) {
+                    requestNextPage(loadNext);
+                } else {
+                    const following = atBottom && !scrollingUp && !loadNext;
+                    publish(following, following ? false : snapshot.hasNewContent);
+                }
             } else if (snapshot.following && viewport.scrollTop < lastScrollTop - 1 && !atBottom) {
                 publish(false, snapshot.hasNewContent);
             }
             lastScrollTop = viewport.scrollTop;
         },
-        refresh: (keys: Iterable<string>) => {
+        refresh: (keys: Iterable<string>, revision?: string) => {
             const next = new Set(keys);
             const previousKeys = knownKeys;
-            const hasAddedRows = previousKeys !== undefined && [...next].some(key => !previousKeys.has(key));
+            // Pages of the same revision are history, so only a revision change can signal new content.
+            const hasAddedRows = (revision === undefined || revision !== knownRevision) &&
+                previousKeys !== undefined && [...next].some(key => !previousKeys.has(key));
             knownKeys = next;
+            knownRevision = revision;
             if (snapshot.following) pinBottom();
             else if (hasAddedRows) publish(false, true);
         },

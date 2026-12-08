@@ -283,17 +283,12 @@ if ([accountEnabled, localAccountEnabled, Boolean(externalLoginMode)].filter(Boo
 const configuredAccountOrigin = accountEnabled ? required('PLATFORM_ACCOUNT_MOCK_ORIGIN')
   : localAccountEnabled ? required('PLATFORM_LOCAL_ACCOUNT_ORIGIN') : undefined;
 const accountOrigin = configuredAccountOrigin ? new URL(configuredAccountOrigin) : undefined;
-const allowHttpLoopback = localAccountEnabled && process.env.PLATFORM_LOCAL_ACCOUNT_ALLOW_HTTP_LOOPBACK === '1' &&
-  accountOrigin?.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(accountOrigin.hostname) &&
-  (configuredAccountOrigin === accountOrigin.origin || configuredAccountOrigin === accountOrigin.origin + '/');
-if (accountOrigin && ((!allowHttpLoopback && accountOrigin.protocol !== 'https:') || accountOrigin.pathname !== '/' ||
+if (accountOrigin && ((accountOrigin.protocol !== 'https:' && !(localAccountEnabled && accountOrigin.protocol === 'http:')) ||
+    accountOrigin.pathname !== '/' ||
     accountOrigin.username || accountOrigin.password || accountOrigin.search || accountOrigin.hash)) {
-  throw new Error('Configure an HTTPS origin for standalone accounts.');
+  throw new Error('Configure a valid account origin.');
 }
 const listenHost = process.env.OBS_HOST ?? '127.0.0.1';
-if (allowHttpLoopback && listenHost !== '127.0.0.1' && listenHost !== '::1') {
-  throw new Error('HTTP loopback accounts require OBS_HOST to be 127.0.0.1 or ::1.');
-}
 const accountMock = accountEnabled ? createAccountSessionMock({
   projectId, administrator: required('PLATFORM_ACCOUNT_MOCK_ADMIN'), password: required('PLATFORM_ACCOUNT_MOCK_ADMIN_PASSWORD'),
 }) : undefined;
@@ -500,7 +495,7 @@ if (externalAccountMode && externalAccountMode !== 'organization' && externalAcc
 const accountsController = createAccountsController(accountService, maxEvaluationBodyBytes, accountOrigin?.origin,
   accountMock && (externalAccountMode === 'organization' || externalAccountMode === 'idaas_oauth')
     ? { mode: externalAccountMode, service: createExternalLoginFixture(accountMock, projectId) } : undefined,
-  externalIdentity ? { service: externalIdentity, reporter } : undefined, allowHttpLoopback);
+  externalIdentity ? { service: externalIdentity, reporter } : undefined);
 const installDistribution = process.env.PLATFORM_INSTALL_DOWNLOAD_MOCK === '1' ? createClientInstallDownloadMock()
   : createFilesystemInstallDownloads(process.env.PLATFORM_INSTALL_ARTIFACT_DIRECTORY);
 const installDownloadController = createClientInstallDownloadController(

@@ -31,19 +31,21 @@ export interface TraceSpanViewportHandle {
 export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
     navigationKey: unknown;
     contentKeys: ReadonlyArray<string>;
-    hasNextPage: boolean;
+    revision?: string;
+    onLoadMore?: () => void;
     onFollowingLatest?: () => void;
     children: React.ReactNode;
-}>(function TraceSpanViewport({ navigationKey, contentKeys, hasNextPage, onFollowingLatest, children }, ref) {
+}>(function TraceSpanViewport({ navigationKey, contentKeys, revision, onLoadMore, onFollowingLatest, children }, ref) {
     const { t } = useI18n();
     const viewportRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLOListElement>(null);
-    const contentKeysRef = useRef(contentKeys);
+    const content = useRef({ keys: contentKeys, revision });
     const pendingAnchorRef = useRef<SpanScrollAnchor | null>(null);
+    const touchY = useRef<number | undefined>(undefined);
     const [scroll] = useState(() => createSpanScrollController(() => viewportRef.current));
     const { following, hasNewContent } = useSyncExternalStore(scroll.subscribe, scroll.getSnapshot, scroll.getSnapshot);
-    const currentKeys = useCallback(() => contentKeysRef.current, []);
-    useLayoutEffect(() => { contentKeysRef.current = contentKeys; }, [contentKeys]);
+    const refreshContent = useCallback(() => scroll.refresh(content.current.keys, content.current.revision), [scroll]);
+    useLayoutEffect(() => { content.current = { keys: contentKeys, revision }; }, [contentKeys, revision]);
     useLayoutEffect(() => { if (following) onFollowingLatest?.(); }, [following, onFollowingLatest]);
     const scrollRows = useCallback(() => Array.from(
         contentRef.current?.querySelectorAll('[data-span-key]') ?? [], element => {
@@ -69,14 +71,14 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
             viewport.scrollTop += target.top - bounds.top - (viewport.clientHeight - row.offsetHeight) / 2;
         }
     }, [pauseFollowing]);
-    const userScroll = (upward = false) => {
+    const userScroll = (upward: boolean) => {
         pendingAnchorRef.current = null;
-        scroll.userScroll(upward);
+        scroll.userScroll(upward, onLoadMore);
     };
     useImperativeHandle(ref, () => ({ pauseFollowing, captureAnchor, scrollToSpan }), [pauseFollowing, captureAnchor, scrollToSpan]);
 
     useLayoutEffect(() => {
-        scroll.resetView(currentKeys());
+        scroll.resetView(content.current.keys);
         const anchor = pendingAnchorRef.current;
         pendingAnchorRef.current = null;
         const viewport = viewportRef.current;
@@ -84,9 +86,9 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
             const delta = spanScrollAnchorDelta(anchor, viewport.getBoundingClientRect().top, scrollRows());
             if (delta !== null) viewport.scrollTop += delta;
         }
-    }, [navigationKey, scroll, scrollRows, currentKeys]);
+    }, [navigationKey, scroll, scrollRows]);
 
-    useLayoutEffect(() => { scroll.refresh(currentKeys()); }, [contentKeys, scroll, currentKeys]);
+    useLayoutEffect(() => { refreshContent(); }, [contentKeys, revision, refreshContent]);
 
     useLayoutEffect(() => {
         const viewport = viewportRef.current;
@@ -97,10 +99,10 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
             if (frame !== null) return;
             frame = requestAnimationFrame(() => {
                 frame = null;
-                scroll.refresh(currentKeys());
+                refreshContent();
             });
         };
-        scroll.refresh(currentKeys());
+        refreshContent();
         viewport.addEventListener('scrollend', scroll.endUserScroll);
         const mutationObserver = new MutationObserver(schedule);
         mutationObserver.observe(content, { childList: true, subtree: true });
@@ -113,7 +115,7 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
             resizeObserver.disconnect();
             if (frame !== null) cancelAnimationFrame(frame);
         };
-    }, [scroll, currentKeys]);
+    }, [scroll, refreshContent]);
 
     return (
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -122,12 +124,21 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
                 role="tree"
                 aria-label={t('traceTree.spanList')}
                 tabIndex={0}
-                onScroll={scroll.onScroll}
-                onWheel={event => { if (event.deltaY !== 0) userScroll(event.deltaY < 0); }}
-                onTouchMove={() => userScroll()}
-                onPointerDown={event => { if (event.target === event.currentTarget) userScroll(); }}
+                onScroll={() => scroll.onScroll(onLoadMore)}
+                onWheel={event => { if (!event.ctrlKey && event.deltaY !== 0) userScroll(event.deltaY < 0); }}
+                onTouchStart={event => { touchY.current = event.touches.length === 1 ? event.touches[0].clientY : undefined; }}
+                onTouchMove={event => {
+                    if (event.touches.length !== 1 || touchY.current === undefined) return;
+                    const nextY = event.touches[0].clientY;
+                    if (nextY !== touchY.current) userScroll(nextY > touchY.current);
+                    touchY.current = nextY;
+                }}
+                onPointerDown={event => {
+                    if (event.pointerType === 'mouse' && event.target === event.currentTarget) scroll.userScroll();
+                }}
                 onKeyDown={event => {
-                    if (event.ctrlKey || event.metaKey || event.altKey) return;
+                    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+                        (event.key === ' ' && event.target !== event.currentTarget)) return;
                     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
                         userScroll(['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey));
                     }
@@ -144,8 +155,8 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
                     variant="ghost"
                     size="sm"
                     className="h-7 px-2 text-xs"
-                    title={hasNextPage ? t('traceTree.jumpToLoadedBottomHint') : undefined}
-                    onClick={() => { pendingAnchorRef.current = null; scroll.refresh(currentKeys()); scroll.jumpToBottom(); }}
+                    title={onLoadMore ? t('traceTree.jumpToLoadedBottomHint') : undefined}
+                    onClick={() => { pendingAnchorRef.current = null; refreshContent(); scroll.jumpToBottom(); }}
                 >
                     <ArrowDown className="size-3.5" aria-hidden />
                     {t('traceTree.jumpToBottom')}

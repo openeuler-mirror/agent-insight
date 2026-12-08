@@ -122,7 +122,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
       });
     } catch (failure) {
       if (!controller.signal.aborted) {
-        if (failure instanceof ApiRequestError && failure.details.code === 'TRACE_SPAN_PAGE_STALE') void refreshDetail();
+        if (failure instanceof ApiRequestError && failure.details.code === 'TRACE_SPAN_PAGE_STALE') await refreshDetail();
         else setSpanPageError(failure);
       }
     } finally {
@@ -353,7 +353,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
-          spanHref={spanHref} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
+          spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}
           evidence={<div className="space-y-3">
             {reliabilityError !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(reliabilityError)}</p>}

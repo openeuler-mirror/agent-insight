@@ -93,8 +93,8 @@ test('clears the private browser credentials only on same-origin sign-out', asyn
   assert.match(cookies[2], /Path=\/v1\/auth\/password;/);
 });
 
-test('clears account session and password setup cookies on same-origin HTTP loopback sign-out', () => {
-  const browserHost = '127.0.0.1:4311';
+test('clears account session and password setup cookies on same-origin HTTP sign-out by server IP', () => {
+  const browserHost = '192.0.2.40:4311';
   const incoming = new Request('http://localhost:4311/session', {
     method: 'DELETE', headers: { host: browserHost, origin: `http://${browserHost}` },
   });
@@ -105,8 +105,4 @@ test('clears account session and password setup cookies on same-origin HTTP loop
   assert(cookies.every(cookie => cookie.includes('Max-Age=0') && cookie.includes('HttpOnly') && !cookie.includes('Secure')));
   assert.match(cookies[2], /Path=\/v1\/auth\/password;/);
 
-  const remote = clearSession(new Request('http://insight.example/session', {
-    method: 'DELETE', headers: { origin: 'http://insight.example' },
-  }));
-  assert(remote.headers.getSetCookie().slice(1).every(cookie => cookie.includes('Secure')));
 });

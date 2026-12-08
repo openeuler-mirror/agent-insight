@@ -34,9 +34,7 @@ test('sends local password login and IDaaS completion using cookies and discards
   assert.deepEqual(calls, ['/v1/auth/apikey', '/v1/auth/idaas-oauth/complete']);
 });
 
-test('rejects cleartext passwords before transport and only displays known coded callback errors', async () => {
-  const client = createLoginClient(async () => assert.fail('cleartext transport invoked'), 'http:');
-  await assert.rejects(client.password('user', 'sample'), /WEB_HTTPS_REQUIRED/);
+test('only displays known coded callback errors', () => {
   const callback = idaasCallbackError(new URLSearchParams('idaasError=region_restricted&errorId=e-12&requestId=r-15'));
   assert.ok(callback instanceof ApiRequestError);
   assert.equal(callback.details.code, 'REGION_RESTRICTED');
@@ -45,41 +43,19 @@ test('rejects cleartext passwords before transport and only displays known coded
   assert.doesNotMatch(idaasCallbackError(new URLSearchParams('idaasError=raw-provider-text'))?.message ?? '', /raw-provider-text/);
 });
 
-test('submits standalone passwords only on HTTP loopback with explicit server approval', async () => {
-  for (const hostname of ['localhost', '127.0.0.1', '[::1]']) {
-    const calls: string[] = [];
-    const client = createLoginClient(async (path, init) => {
-      calls.push(String(path));
-      if (path === '/v1/auth/login-mode') {
-        assert.equal(init?.body, undefined);
-        return Response.json({ mode: 'standalone', allowHttpLoopback: true });
-      }
-      assert.equal(path, '/v1/auth/apikey');
-      assert.deepEqual(JSON.parse(String(init?.body)), { username: 'user', password: 'example-password' });
-      return Response.json({ state: 'authenticated' });
-    }, 'http:', hostname);
-    assert.equal(await client.password('user', 'example-password'), 'authenticated');
-    await assert.rejects(client.organization(), /WEB_HTTPS_REQUIRED/);
-    await assert.rejects(client.completeIdaas(), /WEB_HTTPS_REQUIRED/);
-    await assert.rejects(client.submitExternalFixture('fixture', 'user', 'example-password'), /WEB_HTTPS_REQUIRED/);
-    assert.deepEqual(calls, ['/v1/auth/login-mode', '/v1/auth/apikey']);
-  }
-});
-
-test('blocks passwords for other HTTP hosts or when standalone loopback permission is absent', async () => {
-  for (const hostname of ['localhost.example', '127.0.0.2', '192.168.0.1']) {
-    const client = createLoginClient(async () => assert.fail('non-loopback request'), 'http:', hostname);
-    await assert.rejects(client.password('user', 'example-password'), /WEB_HTTPS_REQUIRED/);
-  }
-  for (const mode of [{ mode: 'standalone' }, { mode: 'standalone', allowHttpLoopback: 'true' },
-    { mode: 'organization', allowHttpLoopback: true }, { mode: 'project', allowHttpLoopback: true }]) {
-    const client = createLoginClient(async (path, init) => {
-      assert.equal(path, '/v1/auth/login-mode');
-      assert.equal(init?.body, undefined);
-      return Response.json(mode);
-    }, 'http:', 'localhost');
-    await assert.rejects(client.password('user', 'example-password'), /WEB_HTTPS_REQUIRED/);
-  }
+test('submits standalone passwords on the platform IP over HTTP without a login-mode request', async () => {
+  const server = 'http://192.0.2.40:4311';
+  const calls: string[] = [];
+  const client = createLoginClient(async (path, init) => {
+    calls.push(String(path));
+    assert.equal(new URL(String(path), server).origin, server);
+    assert.deepEqual(JSON.parse(String(init?.body)), { username: 'user', password: 'example-password' });
+    return Response.json({ state: 'authenticated' });
+  }, 'http:');
+  assert.equal(await client.password('user', 'example-password'), 'authenticated');
+  await assert.rejects(client.organization(), /WEB_HTTPS_REQUIRED/);
+  await assert.rejects(client.completeIdaas(), /WEB_HTTPS_REQUIRED/);
+  assert.deepEqual(calls, ['/v1/auth/apikey']);
 });
 
 test('submits offline fixture credentials only over HTTPS and accepts only platform callbacks', async () => {

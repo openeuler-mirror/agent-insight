@@ -39,6 +39,8 @@ web_port=${web_port:-4311}
 api_port=${api_port:-4310}
 artifacts=$(path_at_deployment "${artifacts:-$data/artifacts}")
 logs=$(path_at_deployment "${api_logs:-$logs}")
+web_host=$(read_env WEB_BIND_HOST)
+web_host=${web_host:-127.0.0.1}
 mkdir -p -- "$data" "$artifacts" "$logs"
 
 export SQLITE_PATH=$(path_at_deployment "${sqlite:-$data/platform.sqlite3}")
@@ -101,7 +103,7 @@ const delay = require('node:timers/promises').setTimeout;
 JS
 (
   cd apps/web
-  exec node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port "$web_port"
+  exec node node_modules/next/dist/bin/next start --hostname "$web_host" --port "$web_port"
 ) >>"$logs/web.log" 2>&1 &
 web_pid=$!
 printf 'Platform URL %s (Web is starting). Logs are in %s.\n' "$PLATFORM_LOCAL_ACCOUNT_ORIGIN" "$logs"
