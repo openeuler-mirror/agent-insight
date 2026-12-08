@@ -207,6 +207,8 @@ Claude Code 的结构化补充事件使用 `eventName: agent_insight.claude.cont
 
 「客户端安装」的 `curl` 命令从 `/install` 下载 Linux/macOS 安装器。单独安装采集器时使用个人上报 Key。勾选「同时安装常驻客户端」后，页面自动生成带一次性令牌的命令。脚本通过平台的 HTTP 或 HTTPS 地址注册设备、安装所选采集器，并启动用户服务。客户端收到已认证 WebSocket 的心跳确认后，安装器显示已上线。重装沿用同一账号的设备身份。
 
+普通 Agent 支持多选，LangChain / LangGraph、LlamaIndex 和 AutoGen 各自单独选择。选中 Python 方案后，页面只展示该框架的安装或 OTLP 接入步骤，再点一次可收起。
+
 OpenCode 由本地采集器记录事件，上传程序将事件转换为 OTLP Trace。每轮一个 Trace，同一会话的各轮共享会话 ID。开始后先发开始事件和已结束的子 Span，结束后补发最终根 Span。子 Agent 挂在发起它的 `task` 调用下。工具详情显示 OpenCode 上报的调用状态。断网时批次保留在本地，上线后用同一个幂等键重发。
 
 独立账号在「客户端安装」默认勾选 OpenCode。身份校验完成后，可在「Agent 接入」另选框架并复制目标操作系统的命令。同一条命令同时支持 Linux 和 macOS 时，运行时根据系统下载对应脚本。清空选择后，安装脚本会在终端提示选择当前系统可用的框架。右栏可复制个人上报 Key，并查看所选框架的上报通道。OpenCode 安装脚本将账号的 `AGENT_INSIGHT_API_KEY` 与平台地址写入本机 `~/.agent-insight/.env`。重启 OpenCode 后会自动上报。该 Key 可用于 OTLP 和安装产物，改密或停用账号会使已有 Key 失效。

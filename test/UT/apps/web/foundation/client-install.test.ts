@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks } from '../../../../../apps/web/src/lib/api/client-install';
+import {
+  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
+  integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
+  toggleInstallFramework,
+} from '../../../../../apps/web/src/lib/api/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
@@ -97,6 +101,12 @@ test('every installable framework has a project reporting target and channels ar
   assert.equal(Object.hasOwn(installerVariants, 'goal-plus'), false);
   assert.equal(Object.hasOwn(installAssets, 'goal-plus.assets'), false);
   assert.deepEqual(collectorReportingTargets(origin, project, ['goal-plus']), []);
+  for (const python of ['langchain', 'llamaindex', 'autogen']) {
+    assert.deepEqual(collectorReportingTargets(origin, project, [python]), [{
+      key: 'traces', label: 'platform.clientInstall.collectorTraces',
+      url: origin + '/v1/projects/example/observation/otlp/v1/traces', frameworks: [python],
+    }]);
+  }
   for (const name of available) {
     const routes = collectorReportingTargets(origin, project, [name]);
     assert.ok(routes.length, 'missing project reporting target for ' + name);
@@ -135,6 +145,29 @@ test('default OpenCode setup works without entering or exporting a project ID', 
 test('the default OpenCode command downloads the short launcher and supplies the credential to Bash', () => {
   assert.equal(integrationInstallCommands('https://platform.example', ['opencode'], 'sample-personal-key').linux,
     "(set -o pipefail; curl -fsS 'https://platform.example/install' | bash -s -- --key 'sample-personal-key')");
+  for (const sdk of ['langchain', 'autogen']) {
+    const codeOnly = integrationInstallCommands('https://platform.example', [sdk], 'sample-personal-key');
+    assert.equal(codeOnly.linux, undefined);
+    assert.equal(codeOnly.windows, undefined);
+    assert.equal(codeOnly.showWindows, false);
+  }
+});
+
+test('ordinary agents can be combined and Python setups replace or clear the current selection', () => {
+  assert.deepEqual(toggleInstallFramework(['opencode'], 'claude'), ['opencode', 'claude']);
+  assert.deepEqual(toggleInstallFramework(['opencode', 'claude'], 'claude'), ['opencode']);
+  const pythonSetups = ['langchain', 'llamaindex', 'autogen'];
+  for (const python of pythonSetups) {
+    assert.deepEqual(toggleInstallFramework(['opencode', 'claude'], python), [python]);
+    for (const other of pythonSetups.filter(value => value !== python)) {
+      assert.deepEqual(toggleInstallFramework([other], python), [python]);
+    }
+    assert.deepEqual(toggleInstallFramework([python], python), []);
+    assert.deepEqual(toggleInstallFramework([python], 'opencode'), ['opencode']);
+  }
+  const llamaIndex = integrationInstallCommands('https://platform.example', ['llamaindex'], 'sample-personal-key');
+  assert.match(llamaIndex.linux!, /--agents 'llamaindex'\)$/);
+  assert.match(llamaIndex.windows!, /frameworks=llamaindex/);
 });
 
 test('resident installation displays only a fresh enrollment command while keeping Windows on personal installation', () => {

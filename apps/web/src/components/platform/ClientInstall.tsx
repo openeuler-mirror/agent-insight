@@ -9,7 +9,9 @@ import { Input } from '@/components/ui/input';
 import { copyTraceText } from '@/lib/trace-copy';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import {
-  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets, integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
+  autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
+  installationFrameworkLabels, integrationInstallCommands, installerVariants, isPythonSetup, langChainTraceConfig,
+  otlpExporterConfig, toggleInstallFramework,
   type EnrollmentToken, type InstallAsset, type InstallAssetKey, type InstallationAccess, type InstallerPlatform, type InstallerVariant,
 } from '@/lib/api/client-install';
 
@@ -139,7 +141,7 @@ function Enrollment({ platform, makeCommand }: {
     </section>
   );
 }
-const frameworks = Object.entries(supportedFrameworks).map(([value, label]) => ({ value, label }));
+const frameworks = Object.entries(installationFrameworkLabels).map(([value, label]) => ({ value, label }));
 const panelClass = 'space-y-2.5 rounded-xl border px-4 pt-3.5 pb-3';
 const sideHeaderClass = 'flex items-center gap-[7px] border-b border-border pb-2 text-[13px] font-semibold';
 
@@ -173,16 +175,22 @@ export function ClientInstall({ projectId }: { projectId: string }) {
   const username = identity && 'username' in identity ? identity.username : undefined;
   const error = identity && 'error' in identity ? identity.error : undefined;
   const apiKey = access?.apiKey;
+  const langChainSelected = selected.includes('langchain');
+  const llamaIndexSelected = selected.includes('llamaindex');
+  const autoGenSelected = selected.includes('autogen');
+  const pythonSelected = selected.some(isPythonSetup);
+  const usesInstaller = !pythonSelected || llamaIndexSelected;
+  const installResident = resident && !pythonSelected;
   const installOptions = { difyEndpoint, mctsRepository, frameworks: access?.frameworks };
-  const commands = integrationInstallCommands(origin, selected, apiKey, { ...installOptions, enrollment: resident ? null : undefined });
-  const residentAvailable = resident && origin && !commands.invalid && (commands.linuxAvailable || commands.macosAvailable);
+  const commands = integrationInstallCommands(origin, selected, apiKey, { ...installOptions, enrollment: installResident ? null : undefined });
+  const residentAvailable = installResident && origin && !commands.invalid && (commands.linuxAvailable || commands.macosAvailable);
   const isDify = selected.includes('dify');
   const isMcts = selected.includes('mcts-xgovernor');
-  const langChain = origin ? langChainTraceConfig(origin, projectId, apiKey) : undefined;
+  const langChain = origin && langChainSelected ? langChainTraceConfig(origin, projectId, apiKey) : undefined;
   const otlp = otlpExporterConfig(origin, projectId);
   const targets = origin ? collectorReportingTargets(origin, projectId, selected) : [];
   const available = access?.frameworks;
-  const missing = available ? selected.filter(key => !available.linux.includes(key)
+  const missing = available && usesInstaller ? selected.filter(key => !available.linux.includes(key)
     && !available.macos?.includes(key) && !available.windows.includes(key)) : [];
   const pending = t(identity && 'error' in identity ? 'platform.clientInstall.commandUnavailable' : 'common.loading');
   const unavailable = t('platform.clientInstall.selectedFrameworkUnavailable');
@@ -205,9 +213,8 @@ export function ClientInstall({ projectId }: { projectId: string }) {
       <div className="flex min-w-0 flex-col gap-3.5">
         <InstallHeading icon={<Terminal size={14} />} title={t('platform.clientInstall.agentIntegrations')} badge={selected.length}
           hint={t('platform.clientInstall.pickFrameworkHint')} />
-        <FrameworkPicker options={frameworks} selected={selected} onToggle={value => {
-          setSelected(previous => previous.includes(value) ? previous.filter(item => item !== value) : [...previous, value]);
-        }} />
+        <FrameworkPicker options={frameworks} selected={selected}
+          onToggle={value => setSelected(previous => toggleInstallFramework(previous, value))} />
         {isDify && <article style={commandCard}>
           <label className="grid gap-1.5 text-[13px] font-medium">
             {t('platform.clientInstall.difyEndpointOptional')}
@@ -217,50 +224,55 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           <p style={langfuseNote}>{t('platform.clientInstall.difyEndpointHint')}</p>
         </article>}
         {isMcts && <MctsRepositoryField value={mctsRepository} onChange={setMctsRepository} invalid={commands.invalid === 'mcts'} />}
-        <label className="flex cursor-pointer items-start gap-2.5 px-1">
+        {!pythonSelected && <label className="flex cursor-pointer items-start gap-2.5 px-1">
           <input type="checkbox" checked={resident} onChange={event => setResident(event.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
           <span>
             <span className="block font-medium">{t('platform.clientInstall.installResidentClient')}</span>
             <span className="block text-xs text-foreground-muted">{t('platform.clientInstall.residentClientHint')}</span>
           </span>
-        </label>
-        {residentAvailable ? <Enrollment key={projectId} platform="linux" makeCommand={enrollment =>
+        </label>}
+        {usesInstaller && (residentAvailable ? <Enrollment key={projectId} platform="linux" makeCommand={enrollment =>
           integrationInstallCommands(origin, selected, undefined, { ...installOptions, enrollment }).linux} />
           : <CommandCard value={commands.linux} unavailable={linuxMessage} heading={unixHeading}
             hint={t(isDify ? 'platform.clientInstall.difyCommandHint' : isMcts ? 'platform.clientInstall.mctsCommandHint' : 'platform.clientInstall.linuxCommandHint')}>
             {selected.includes('qoder') && commands.linux && <p style={langfuseNote}>{t('platform.clientInstall.qoderCliHint')}</p>}
-          </CommandCard>}
+          </CommandCard>)}
         {commands.showWindows && <CommandCard value={commands.windows} unavailable={commands.windowsAvailable ? pending : unavailable}
-          heading="Windows (PowerShell)" hint={t(resident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')} />}
+          heading="Windows (PowerShell)" hint={t(installResident ? 'platform.clientInstall.windowsCollectorsOnly' : 'platform.clientInstall.windowsCommandHint')} />}
 
-        <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="Python"
-          hint={t('platform.clientInstall.langChainSectionHint')} />
-        <CommandCard icon={<Cloud size={14} />} heading={t('platform.clientInstall.langChainEnvironment')}
-          hint={t('platform.clientInstall.langChainEnvironmentHint')}
-          value={apiKey ? langChain?.environment : undefined} unavailable={langChain?.environment ?? pending}>
-          <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-foreground-muted">
-            {t('platform.clientInstall.langChainTraceEndpoint')}
-            <code className="break-all rounded border border-border bg-background-secondary px-2 py-1">{langChain?.traceEndpoint ?? '—'}</code>
-          </p>
-          <p style={langfuseNote}>{t('platform.clientInstall.langChainCredentialsHint')}</p>
-          {langChain && <CopyText value={langChain.code} label={t('platform.clientInstall.copyApplicationRegistrationCode')} />}
-        </CommandCard>
-
-        <InstallHeading icon={<Terminal size={14} />} title="LlamaIndex Trace Collector" badge={t('platform.clientInstall.llamaindexAppRegistrationShort')}
-          hint={t('platform.clientInstall.llamaIndexInstalledAbove')} />
-        <CommandCard heading={t('platform.clientInstall.llamaIndexCode')}
-          hint={t('platform.clientInstall.afterInstallingAndConfiguringTheLlamaindexCollectorCall')}
-          value="import agent_insight_llamaindex; agent_insight_llamaindex.setup()" />
-
-        <AutoGenCard origin={origin} traceEndpoint={origin ? otlp.traceEndpoint : undefined} apiKey={apiKey} filename={access?.autoGen?.filename} settled={Boolean(identity)} />
-        <div className="mt-1 flex items-center gap-3 rounded-[10px] border border-dashed border-border bg-background-secondary px-[18px] py-3.5">
-          <span className="grid size-[30px] shrink-0 place-items-center rounded-lg bg-primary-subtle text-primary"><Info size={16} aria-hidden /></span>
-          <p className="text-[12.5px] leading-relaxed text-foreground-secondary">
-            <strong className="font-semibold text-foreground">{t('platform.clientInstall.installTip')}</strong>{' · '}{t('platform.clientInstall.installTipDetail')}
-          </p>
-        </div>
-        <AdvancedInstallOptions origin={origin} projectId={projectId} apiKey={apiKey} selected={selected} difyEndpoint={difyEndpoint} mctsRepository={mctsRepository}
-          onMctsRepositoryChange={setMctsRepository} availableFrameworks={access?.frameworks} />
+        {langChainSelected && <>
+          <InstallHeading icon={<Cloud size={14} />} title={t('platform.clientInstall.langChainSection')} badge="Python"
+            hint={t('platform.clientInstall.langChainSectionHint')} />
+          <CommandCard icon={<Cloud size={14} />} heading={t('platform.clientInstall.langChainEnvironment')}
+            hint={t('platform.clientInstall.langChainEnvironmentHint')}
+            value={apiKey ? langChain?.environment : undefined} unavailable={langChain?.environment ?? pending}>
+            <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-foreground-muted">
+              {t('platform.clientInstall.langChainTraceEndpoint')}
+              <code className="break-all rounded border border-border bg-background-secondary px-2 py-1">{langChain?.traceEndpoint ?? '—'}</code>
+            </p>
+            <p style={langfuseNote}>{t('platform.clientInstall.langChainCredentialsHint')}</p>
+            {langChain && <CopyText value={langChain.code} label={t('platform.clientInstall.copyApplicationRegistrationCode')} />}
+          </CommandCard>
+        </>}
+        {llamaIndexSelected && <>
+          <InstallHeading icon={<Terminal size={14} />} title={installationFrameworkLabels.llamaindex}
+            badge={t('platform.clientInstall.llamaindexAppRegistrationShort')} hint={t('platform.clientInstall.llamaIndexInstalledAbove')} />
+          <CommandCard heading={t('platform.clientInstall.llamaIndexCode')}
+            hint={t('platform.clientInstall.afterInstallingAndConfiguringTheLlamaindexCollectorCall')}
+            value="import agent_insight_llamaindex; agent_insight_llamaindex.setup()" />
+        </>}
+        {autoGenSelected && <AutoGenCard origin={origin} traceEndpoint={origin ? otlp.traceEndpoint : undefined}
+          apiKey={apiKey} filename={access?.autoGen?.filename} settled={Boolean(identity)} />}
+        {!pythonSelected && <>
+          <div className="mt-1 flex items-center gap-3 rounded-[10px] border border-dashed border-border bg-background-secondary px-[18px] py-3.5">
+            <span className="grid size-[30px] shrink-0 place-items-center rounded-lg bg-primary-subtle text-primary"><Info size={16} aria-hidden /></span>
+            <p className="text-[12.5px] leading-relaxed text-foreground-secondary">
+              <strong className="font-semibold text-foreground">{t('platform.clientInstall.installTip')}</strong>{' · '}{t('platform.clientInstall.installTipDetail')}
+            </p>
+          </div>
+          <AdvancedInstallOptions origin={origin} projectId={projectId} apiKey={apiKey} selected={selected} difyEndpoint={difyEndpoint} mctsRepository={mctsRepository}
+            onMctsRepositoryChange={setMctsRepository} availableFrameworks={access?.frameworks} />
+        </>}
       </div>
 
       <aside className="grid gap-3.5 lg:sticky lg:top-0">
@@ -295,7 +307,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
           </h3>
           {missing.length > 0 && <p role="status" className="text-[11px] text-foreground-muted">
             {t('platform.clientInstall.missingInstallers', {
-              names: missing.map(key => supportedFrameworks[key as keyof typeof supportedFrameworks]).join(' · '),
+              names: missing.map(key => installationFrameworkLabels[key as keyof typeof installationFrameworkLabels]).join(' · '),
             })}
           </p>}
           {targets.length ? <>
@@ -303,7 +315,7 @@ export function ClientInstall({ projectId }: { projectId: string }) {
               {targets.map(target => <li key={target.key} className="space-y-1 rounded-lg border border-border bg-background-secondary px-2.5 py-2">
                 <p className="text-xs font-semibold">{t(target.label)}</p>
                 <code title={target.url} className="block break-all text-[11px] text-foreground-secondary">{target.url}</code>
-                <p className="text-[11px] text-foreground-muted">{target.frameworks.map(key => supportedFrameworks[key]).join(' · ')}</p>
+                <p className="text-[11px] text-foreground-muted">{target.frameworks.map(key => installationFrameworkLabels[key]).join(' · ')}</p>
               </li>)}
             </ul>
             <p className="text-[11px] leading-relaxed text-foreground-muted">{t('platform.clientInstall.channelsAggregationHint')}</p>
@@ -599,9 +611,9 @@ function FrameworkPicker({
                     );
                 })}
             </div>
-            <div style={langfuseNote}>
+            {!selected.some(isPythonSetup) && <div style={langfuseNote}>
                 {t(selected.length ? 'platform.clientInstall.selectedSkipsPrompt' : 'platform.clientInstall.emptyPromptsInTerminal')}
-            </div>
+            </div>}
         </article>
     );
 }

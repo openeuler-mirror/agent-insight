@@ -48,6 +48,9 @@ export function integrationInstallCommands(origin: string, selected: readonly st
   frameworks?: InstallationAccess['frameworks'];
   enrollment?: EnrollmentToken | null;
 } = {}): { linux?: string; windows?: string; showWindows: boolean; linuxAvailable: boolean; macosAvailable: boolean; windowsAvailable: boolean; invalid?: 'dify' | 'mcts' } {
+  if (selected.includes('langchain') || selected.includes('autogen')) {
+    return { showWindows: false, linuxAvailable: false, macosAvailable: false, windowsAvailable: false };
+  }
   const dify = selected.includes('dify');
   const mcts = selected.includes('mcts-xgovernor');
   const showWindows = !dify && !mcts;
@@ -106,6 +109,20 @@ export const supportedFrameworks = {
   workbuddy: 'WorkBuddy', dify: 'Dify',
 };
 
+export const installationFrameworkLabels = {
+  ...supportedFrameworks, llamaindex: 'LlamaIndex Trace Collector', langchain: 'LangChain / LangGraph', autogen: 'AutoGen',
+};
+
+export function isPythonSetup(value: string) {
+  return value === 'langchain' || value === 'llamaindex' || value === 'autogen';
+}
+
+export function toggleInstallFramework(selected: readonly string[], value: string) {
+  if (selected.includes(value)) return selected.filter(framework => framework !== value);
+  if (isPythonSetup(value) || selected.some(isPythonSetup)) return [value];
+  return [...selected, value];
+}
+
 const collectorChannels = {
   traces: ['otlp/v1/traces', 'platform.clientInstall.collectorTraces'],
   logs: ['otlp/v1/logs', 'platform.clientInstall.collectorLogs'],
@@ -113,9 +130,9 @@ const collectorChannels = {
 } as const;
 type CollectorChannel = keyof typeof collectorChannels;
 
-const collectorFrameworks: Record<keyof typeof supportedFrameworks, readonly CollectorChannel[]> = {
+const collectorFrameworks: Record<keyof typeof installationFrameworkLabels, readonly CollectorChannel[]> = {
   opencode: ['traces'], openclaw: ['traces'], claude: ['logs'], codeagent: ['logs'],
-  hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], qoder: ['traces'],
+  hermes: ['traces'], xiaoo: ['traces'], jiuwen: ['traces'], llamaindex: ['traces'], langchain: ['traces'], autogen: ['traces'], qoder: ['traces'],
   trae: ['traces'], actrail: ['traces'], 'pi-agent': ['traces'],
   qwencode: ['traces', 'logs'], codex: ['traces'], 'deepseek-harness': ['logs'], qwenpaw: ['traces'],
   'mcts-xgovernor': ['traces', 'logs'], workbuddy: ['traces'], dify: ['traces', 'metrics'],
