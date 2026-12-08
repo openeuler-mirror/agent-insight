@@ -214,7 +214,10 @@ async function prepareWeb(workspace, apiUrl, log) {
     { ...safeEnv, AGENT_INSIGHT_API_URL: apiUrl, NEXT_TELEMETRY_DISABLED: '1' }, log);
   const [code] = await once(process.child, 'exit');
   await process.close();
-  assert.equal(code, 0, 'Web production build failed. Log: ' + log);
+  if (code !== 0) {
+    const logTail = (await readFile(log, 'utf8')).trimEnd().split('\n').slice(-30).join('\n');
+    assert.fail('Web production build failed. Log: ' + log + '\n' + logTail);
+  }
   return web;
 }
 
