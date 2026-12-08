@@ -67,15 +67,20 @@ class InstallerTest(unittest.TestCase):
                        "AGENT_INSIGHT_PLATFORM_URL": origin, "AGENT_INSIGHT_OTLP_TRACES_URL": origin + ROUTE,
                        "AGENT_INSIGHT_API_KEY": TOKEN, "AGENT_INSIGHT_CAPTURE_TOKEN": TOKEN}
                 try:
-                    first = subprocess.run(["bash", str(out / installer["path"])], check=True, capture_output=True, env=env)
+                    command = ["bash", str(out / installer["path"])]
+                    platform = "http://platform.example.test:3000"
+                    first = subprocess.run(command, check=True, capture_output=True, env={
+                        **env, "AGENT_INSIGHT_PLATFORM_URL": platform, "AGENT_INSIGHT_OTLP_TRACES_URL": platform + ROUTE,
+                    })
+                    settings = insight / "xiaoo-trace-collector" / "connection.json"
+                    self.assertEqual(json.loads(settings.read_text()), {"endpoint": platform + ROUTE, "token": TOKEN})
                     updated = config.read_bytes()
-                    subprocess.run(["bash", str(out / installer["path"])], check=True, capture_output=True, env=env)
+                    subprocess.run(command, check=True, capture_output=True, env=env)
                     self.assertNotIn(TOKEN.encode(), first.stdout + first.stderr)
                     self.assertNotIn(TOKEN.encode(), updated)
                     self.assertEqual(config.read_bytes(), updated)
                     self.assertEqual(config.stat().st_mode & 0o777, 0o640)
                     plugin = (insight / "xiaoo-trace-collector" / "plugin.json").resolve()
-                    settings = plugin.parent / "connection.json"
                     self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
                     self.assertNotIn(TOKEN, plugin.read_text())
                     self.assertEqual(tomllib.loads(updated.decode()), {

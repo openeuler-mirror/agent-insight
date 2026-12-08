@@ -86,7 +86,7 @@ test('trace rejudge submits as a job and cancels using the returned job identifi
   });
 });
 
-test('experiment Agent choices include historical main Agents across pages and preserve discovered device targets', async () => {
+test('experiment Agent choices preserve device targets and historical main Agents without unknown framework labels', async () => {
   const target = {
     targetKey: 'registered-device', clientId: 'device-1', platform: 'opencode', agent: 'build',
     models: [], supportsGenericTrace: true,
@@ -97,18 +97,19 @@ test('experiment Agent choices include historical main Agents across pages and p
     calls.push(url);
     if (url.pathname.endsWith('/execution-targets')) {
       return Response.json({ agents: [
-        { name: 'build', label: 'Local build', frameworks: ['opencode'], executable: true, targets: [target] },
+        { name: 'build', label: 'Local build', frameworks: ['opencode', 'unknown'], executable: true, targets: [target] },
       ] });
     }
     const items = url.searchParams.get('cursor') === 'next'
-      ? [{ name: 'WorkBuddy', platform: 'workbuddy' }]
-      : [{ name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }];
+      ? [{ name: 'WorkBuddy', platform: 'workbuddy' }, { name: 'Legacy', platform: ' Unknown ' }]
+      : [{ name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }, { name: 'build', platform: 'unknown' }];
     return Response.json(url.searchParams.has('cursor') ? { items } : { items, nextCursor: 'next' });
   });
   const { agents, errors } = await client.wizardAgents('p');
   assert.deepEqual(errors, []);
   assert.deepEqual(agents, [
     { name: 'build', label: 'Local build', frameworks: ['opencode', 'other'], executable: true, targets: [target] },
+    { name: 'Legacy', frameworks: [], executable: false, targets: [] },
     { name: 'WorkBuddy', frameworks: ['workbuddy'], executable: false, targets: [] },
   ]);
   const observationCalls = calls.filter(url => url.pathname.endsWith('/observation/agents'));

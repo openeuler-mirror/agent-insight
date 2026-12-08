@@ -720,7 +720,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
                   {agent.label || agent.name}
                   {agent.frameworks.length ? ' · ' + agent.frameworks.join(' / ') : ''}
                   {agent.traces ? ' · ' + t('evaluation.experimentParity.agentTraces', { count: agent.traces }) : ''}
-                  {agent.targets.length ? ' · ' + t('evaluation.experimentParity.agentTargets', { count: agent.targets.length }) : ''}
+                  {' · ' + (agent.targets.length
+                    ? t('evaluation.experimentParity.agentTargets', { count: agent.targets.length })
+                    : t('evaluation.experimentParity.agentHistoryOnly'))}
                 </option>)}
               </select>
             </label>

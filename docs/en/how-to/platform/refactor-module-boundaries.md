@@ -167,7 +167,7 @@ After a task completes, WorkBuddy 5.11.7 on macOS writes a native Trace under `~
 
 On Linux, xiaoO 0.1.0 provides collection through Hooks. Download `xiaoo-collector.py` from the install page and place it in a stable directory. With Python 3.9 or later, run `python3 /absolute/path/xiaoo-collector.py manifest > /absolute/path/xiaoo-hooks.json`. Add the absolute path to the generated JSON to the `[hooker].plugins` list in your xiaoO configuration. Before starting xiaoO, copy `AGENT_INSIGHT_OTLP_TRACES_URL` and `AGENT_INSIGHT_CAPTURE_TOKEN` from the install page into the process environment. Optionally use `AGENT_INSIGHT_XIAOO_MODEL` to set the model display name. The collector sends the Trace after the session ends, including tool inputs and outputs, model usage, and child-agent relationships. On network failure it retains pending batches and retries on the next session state event. Enable collection for tasks and tools whose contents may be sent to the platform.
 
-xiaoO one-click setup on Linux requires Python 3.11 or later. It registers the Hooks, stores the endpoint and personal key, and preserves existing plugins. Restart xiaoO after setup. The release builder also publishes `xiaoo-collector.py` for manual setup.
+xiaoO one-click setup on Linux requires Python 3.11 or later. It registers the Hooks, stores the endpoint and personal key, and preserves existing plugins. The Trace endpoint supports HTTP and HTTPS. Restart xiaoO after setup. The release builder also publishes `xiaoo-collector.py` for manual setup.
 
 Qoder CN CLI one-click setup on Linux and macOS merges the collector into existing Hooks. Qoder Desktop and JetBrains use their own plugin packages.
 

@@ -6221,6 +6221,7 @@
   "evaluation.experimentParity.allAgents": "全部 Agent",
   "evaluation.experimentParity.agentTraces": "{{count}} 条 Trace",
   "evaluation.experimentParity.agentTargets": "可执行 {{count}} 台",
+  "evaluation.experimentParity.agentHistoryOnly": "仅历史 Trace",
   "evaluation.experimentParity.agentHelp": "候选包含已有 Trace 的 Agent 以及在线设备可执行的 Agent。",
   "evaluation.experimentParity.evaluatorHelp": "确认 Trace 来源和用例范围，再选择本次实验使用的评估器。",
   "evaluation.experimentParity.evaluatorRequirements": "可选多个评估器。依赖预期输出或 Tool/Skill 目录的评估器要求本次所选用例都提供对应证据。",

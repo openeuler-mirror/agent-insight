@@ -6221,6 +6221,7 @@
   "evaluation.experimentParity.allAgents": "All Agents",
   "evaluation.experimentParity.agentTraces": "{{count}} traces",
   "evaluation.experimentParity.agentTargets": "{{count}} available devices",
+  "evaluation.experimentParity.agentHistoryOnly": "Recorded traces only",
   "evaluation.experimentParity.agentHelp": "Options include Agents with recorded traces and Agents available on online devices.",
   "evaluation.experimentParity.evaluatorHelp": "Review the trace source and case scope, then choose the evaluators for this experiment.",
   "evaluation.experimentParity.evaluatorRequirements": "You can select multiple evaluators. A reference output or a tool and Skill catalog is required for every selected case when the evaluator uses that evidence.",

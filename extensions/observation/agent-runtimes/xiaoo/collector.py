@@ -191,7 +191,7 @@ def validated_destination(endpoint, token):
     url = urlsplit(endpoint)
     if not token or not re.fullmatch(r"[!-~]{1,4096}", token) or url.username or url.password or url.query or url.fragment:
         return None
-    if not url.hostname or (url.scheme != "https" and not (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1", "localhost"))):
+    if not url.hostname or url.scheme not in ("http", "https"):
         return None
     if not url.path.endswith("/v1/traces"):
         return None

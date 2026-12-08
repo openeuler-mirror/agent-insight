@@ -128,7 +128,14 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
         });
       }
       const errors = [devices, history].flatMap(source => source.status === 'rejected' ? [source.reason as unknown] : []);
-      return { agents: [...candidateByName.values()].sort((a, b) => a.name.localeCompare(b.name)), errors };
+      const candidates = [...candidateByName.values()].map(agent => ({
+        ...agent,
+        frameworks: agent.frameworks.filter(framework => {
+          const name = framework.trim().toLowerCase();
+          return name !== '' && name !== 'unknown';
+        }),
+      }));
+      return { agents: candidates.sort((a, b) => a.name.localeCompare(b.name)), errors };
     },
     async traces(projectId: string, filters: TraceFilters & { model?: string; ok?: boolean }, cursor?: string, signal?: AbortSignal) {
       const query = traceFilterParams(filters);
