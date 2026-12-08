@@ -3,7 +3,8 @@ import type { ObservationSpan, TraceStatus } from '../interfaces/trace-service';
 import { clickhouseArray, type ClickHouseHttp } from '../../foundation/storage/adapters/analytical/clickhouse/http';
 import type { StorageOperationRegistry } from '../../foundation/storage';
 import { createAnalyticalStore } from '../../foundation/storage/runtime/operation-host';
-import type { ObservationOperations as Catalog } from '../application/storage-operations';
+import type { JiuwenStructure, ObservationOperations as Catalog } from '../application/storage-operations';
+import { isJiuwenSpan, jiuwenDelegatedTools, jiuwenDispatchTargetPaths, jiuwenStructureAttributes, jiuwenToolResult } from './jiuwen-otlp';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -13,6 +14,17 @@ const summaryRevision = /^[0-9a-f]{64}$/;
 
 function parseSpans(response: string): ObservationSpan[] {
   return response.trim().split('\n').filter(Boolean).map(line => JSON.parse(JSON.parse(line).span) as ObservationSpan);
+}
+
+function parseStructure(response: string): JiuwenStructure {
+  const hints = new Map<string, string[]>();
+  const spans = response.trim().split('\n').filter(Boolean).map(line => {
+    const { dispatchTargets, ...row } = JSON.parse(line) as ObservationSpan & { dispatchTargets: string[] };
+    if (dispatchTargets.length) hints.set(row.spanId, dispatchTargets);
+    return { ...row, parentSpanId: row.parentSpanId || undefined, endTimeUnixNano: row.endTimeUnixNano || undefined,
+      attributes: Object.fromEntries(Object.entries(row.attributes).filter(([, value]) => value !== '')) };
+  });
+  return { spans, dispatchTargets: hints };
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -101,7 +113,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           const visible = `FROM observation_spans WHERE project_id={project:String} AND trace_id={trace:String}
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
-          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status FROM
+          const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, tokens, trace_status AS status, framework FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
           const [rows, meta] = await Promise.all([
@@ -114,6 +126,7 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
             root: string; count: string | number; timestamp_ms: string | number; name: string; tokens: number | null; status: TraceStatus;
+            framework: string | null;
           } : undefined;
           const seen = new Map(spans.map(span => [span.spanId, span]));
           const anchors: ObservationSpan[] = [];
@@ -137,7 +150,28 @@ export function createObservationProjection(client: ClickHouseHttp, projectId: s
               span = seen.get(span.parentSpanId);
             }
           }
-          return { spans, anchors, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          let jiuwenStructure: JiuwenStructure | undefined;
+          if (summary?.framework === 'jiuwen' || summary?.framework === 'jiuwenswarm' ||
+              spans.some(isJiuwenSpan) || anchors.some(isJiuwenSpan)) {
+            const fields = jiuwenStructureAttributes.map(key => `'${key}',JSONExtractString(fields,'${key}')`).join(',');
+            const tools = jiuwenDelegatedTools.map(tool => `'${tool}'`).join(',');
+            const targets = jiuwenDispatchTargetPaths.map(keys => `JSONExtractString(result,${keys.map(key => `'${key}'`).join(',')})`).join(',');
+            jiuwenStructure = parseStructure(await client.execute(`WITH
+              if(JSONType(fields,'${jiuwenToolResult}')='String', JSONExtractString(fields,'${jiuwenToolResult}'),
+                JSONExtractRaw(fields,'${jiuwenToolResult}')) AS result
+              SELECT toString(trace_id) AS traceId, toString(span_id) AS spanId,
+              JSONExtractString(span,'parentSpanId') AS parentSpanId, JSONExtractString(span,'startTimeUnixNano') AS startTimeUnixNano,
+              JSONExtractString(span,'endTimeUnixNano') AS endTimeUnixNano, JSONExtractString(span,'name') AS name,
+              if(JSONExtractString(fields,'gen_ai.tool.name') IN (${tools}) OR JSONExtractString(fields,'kind')='task',
+                arrayFilter(target -> notEmpty(target), [${targets}]), []) AS dispatchTargets,
+              map(${fields}) AS attributes
+              FROM (SELECT trace_id, span_id, argMax(span_json,sequence_id) AS span, JSONExtractRaw(span,'attributes') AS fields
+                ${visible} GROUP BY trace_id,span_id)
+              QUALIFY countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_leader') OVER () > 0
+                AND countIf(JSONExtractString(fields,'openjiuwen.execution.subject.kind')='team_member') OVER () > 0
+              FORMAT JSONEachRow`, scope));
+          }
+          return { spans, anchors, jiuwenStructure, count: Number(summary?.count ?? spans.length), root: summary?.root,
             tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };
         },

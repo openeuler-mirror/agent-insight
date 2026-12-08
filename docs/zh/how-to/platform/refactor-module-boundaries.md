@@ -195,6 +195,8 @@ RAS 事件按项目和设备任务编号保存，重复投递复用原事件编�
 
 已有 Agent Insight 采集器发出的 OTLP 中若携带 `agent.insight.framework`，观测层会统一映射框架、会话、模型、Token、工具和输入输出字段。采集器应把目标地址指向新的项目 OTLP 地址，使用该项目的 Bearer 凭据。原始字段仍可按 Span 查看。
 
+在 JiuwenSwarm 团队 Trace 详情中，按执行主体查看模型和工具调用。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下；直接打开某个调用可定位到对应分支。
+
 安装页会按所选框架展示上报地址。表中的路径均从 `/v1/projects/{projectId}/observation/` 开始。
 
 | 框架 | Trace 数据来源及路径 |

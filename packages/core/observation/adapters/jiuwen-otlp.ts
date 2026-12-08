@@ -1,0 +1,214 @@
+import { createHash } from 'node:crypto';
+import type { ObservationSpan, ObservationValue } from '../interfaces/trace-service';
+
+const subjectId = 'openjiuwen.execution.subject.id';
+const subjectKind = 'openjiuwen.execution.subject.kind';
+const subjectParent = 'openjiuwen.execution.subject.parent_id';
+const subjectSession = 'openjiuwen.execution.subject.session_id';
+const recordKind = 'openjiuwen.trajectory.record.kind';
+const runtimeAgent = 'gen_ai.agent.id';
+const agentName = 'gen_ai.agent.name';
+const operation = 'gen_ai.operation.name';
+const toolName = 'gen_ai.tool.name';
+export const jiuwenToolResult = 'gen_ai.tool.call.result';
+const framework = 'agent_insight.framework';
+const roles = new Set(['team_leader', 'team_member', 'subagent']);
+const agentOperations = new Set(['invoke_agent', 'execute_agent', 'create_agent']);
+export const jiuwenDelegatedTools = ['task', 'task_tool', 'spawn_teammate', 'spawn_agent', 'subagent_spawn', 'delegate_task'];
+export const jiuwenDispatchTargetPaths = [[], ['data'], ['result'], ['output']].flatMap(prefix =>
+  ['subagent_id', 'subagentId', 'agent_id', 'agentId', 'session_id', 'sessionId', 'subagent_session_id', 'subagentSessionId']
+    .map(key => [...prefix, key]));
+
+export const jiuwenStructureAttributes = [subjectId, subjectKind, subjectParent, subjectSession, recordKind,
+  runtimeAgent, agentName, operation, toolName, framework, 'agent.framework', 'agent.insight.framework', 'service.name',
+  'gen_ai.conversation.id', 'kind', 'agent.name', 'traceUser', 'otel.status_code'] as const;
+
+type SpanFields = ObservationSpan['attributes'];
+type Subject = { id: string; role: string; span: ObservationSpan; source?: ObservationSpan };
+type SpanChange = { parentSpanId: string | undefined; attributes?: Record<string, ObservationValue> };
+
+function text(fields: SpanFields, key: string) {
+  const value = fields[key];
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+export function isJiuwenSpan(span: ObservationSpan) {
+  return [framework, 'agent.framework', 'agent.insight.framework', 'service.name'].some(key => {
+    const name = text(span.attributes, key)?.toLowerCase();
+    return name === 'jiuwen' || name === 'jiuwenswarm' || name === 'openjiuwen';
+  });
+}
+
+function isAgent(span: ObservationSpan) {
+  const fields = span.attributes;
+  return fields[recordKind] === 'agent' || fields.kind === 'agent' || agentOperations.has(text(fields, operation) ?? '');
+}
+
+function compareSpans(left: ObservationSpan, right: ObservationSpan) {
+  const diff = BigInt(left.startTimeUnixNano) - BigInt(right.startTimeUnixNano);
+  return diff < 0n ? -1 : diff > 0n ? 1 : left.spanId.localeCompare(right.spanId);
+}
+
+function roleOf(span: ObservationSpan) {
+  return text(span.attributes, subjectKind) ?? '';
+}
+
+function isDispatch(span: ObservationSpan) {
+  return span.attributes.kind === 'task' || jiuwenDelegatedTools.includes(text(span.attributes, toolName) ?? '');
+}
+
+function dispatchTargets(input: ObservationValue | undefined): string[] {
+  let body: unknown = input;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { return []; }
+  }
+  return jiuwenDispatchTargetPaths.flatMap(path => {
+    const result = path.reduce<unknown>((value, key) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined, body);
+    return typeof result === 'string' && result.trim() ? [result] : [];
+  });
+}
+
+function addAlias(aliases: Map<string, string | null>, value: string | undefined, id: string) {
+  if (value) aliases.set(value, !aliases.has(value) || aliases.get(value) === id ? id : null);
+}
+
+function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<string>, leader: boolean, rootName?: string): ObservationSpan {
+  const a = source.attributes;
+  let spanId: string;
+  let suffix = 0;
+  do {
+    spanId = createHash('sha256').update(JSON.stringify(['jiuwen-agent', source.traceId, subject, suffix++])).digest('hex').slice(0, 16);
+  } while (usedIds.has(spanId) || /^0+$/.test(spanId));
+  usedIds.add(spanId);
+  const name = text(a, agentName) ?? subject;
+  const session = text(a, subjectSession) ?? text(a, 'gen_ai.conversation.id');
+  const traceUser = text(a, 'traceUser');
+  return {
+    traceId: source.traceId, spanId, name: leader ? rootName ?? name : name, startTimeUnixNano: source.startTimeUnixNano,
+    attributes: { [framework]: 'jiuwen', kind: 'agent', 'agent.name': name, [agentName]: name, [subjectId]: subject,
+      [subjectKind]: roleOf(source), ...(session && { 'gen_ai.conversation.id': session }), ...(traceUser && { traceUser }) },
+  };
+}
+
+export function projectJiuwenTeam(input: readonly ObservationSpan[], originalRoot?: string,
+  projectedTargets?: ReadonlyMap<string, string[]>) {
+  if (!input.some(span => isJiuwenSpan(span) && roleOf(span) === 'team_leader')) return;
+  const ordered = [...input].sort(compareSpans);
+  const byId = new Map(input.map(span => [span.spanId, span]));
+  const declarations = new Map<string, ObservationSpan[]>();
+  const aliases = new Map<string, string | null>();
+  const sessions = new Map<string, string | null>();
+  for (const span of ordered) {
+    const id = text(span.attributes, subjectId);
+    if (!id || !isJiuwenSpan(span) || !roles.has(roleOf(span))) continue;
+    const group = declarations.get(id) ?? [];
+    group.push(span);
+    declarations.set(id, group);
+    addAlias(aliases, text(span.attributes, runtimeAgent), id);
+    addAlias(sessions, text(span.attributes, subjectSession) ?? text(span.attributes, 'gen_ai.conversation.id'), id);
+  }
+  const leaders = [...declarations].filter(([, spans]) => spans.some(span => roleOf(span) === 'team_leader'));
+  if (leaders.length !== 1 || ![...declarations.values()].some(spans => spans.some(span => roleOf(span) === 'team_member'))) return;
+  const [leaderId] = leaders[0];
+  const nativeRoot = (originalRoot ? byId.get(originalRoot) : undefined) ?? ordered.find(span => !span.parentSpanId) ?? ordered[0];
+  const ids = new Set(byId.keys());
+  const subjects = new Map<string, Subject>();
+  for (const [id, reports] of declarations) {
+    const source = reports.find(isAgent);
+    const first = source ?? reports[0];
+    const span = source ?? syntheticAgent(id, first, ids, id === leaderId, nativeRoot?.name);
+    subjects.set(id, { id, role: roleOf(first), span, source });
+  }
+  const leader = subjects.get(leaderId)!;
+  const direct = (span: ObservationSpan) => {
+    const id = text(span.attributes, subjectId) ?? aliases.get(text(span.attributes, runtimeAgent) ?? '');
+    return id && subjects.has(id) ? id : undefined;
+  };
+  const owners = new Map<string, string | undefined>();
+  function owner(span: ObservationSpan | undefined): string | undefined {
+    if (!span) return;
+    const seen = new Set<string>();
+    let cursor: ObservationSpan | undefined = span;
+    let resolved: string | undefined;
+    while (cursor && !seen.has(cursor.spanId)) {
+      if (owners.has(cursor.spanId)) { resolved = owners.get(cursor.spanId); break; }
+      seen.add(cursor.spanId);
+      resolved = direct(cursor);
+      if (resolved) break;
+      cursor = cursor.parentSpanId ? byId.get(cursor.parentSpanId) : undefined;
+    }
+    for (const key of seen) owners.set(key, resolved);
+    return resolved;
+  }
+  const reportedDispatches = new Map<string, Map<string, ObservationSpan | null>>();
+  for (const span of ordered) {
+    if (!isDispatch(span) || span.attributes['otel.status_code'] === 'ERROR') continue;
+    const caller = owner(span);
+    if (!caller) continue;
+    const targets = projectedTargets?.get(span.spanId) ?? dispatchTargets(span.attributes[jiuwenToolResult]);
+    const resolved = new Set(targets.flatMap(target => {
+      const id = subjects.has(target) ? target : aliases.has(target) ? aliases.get(target) : sessions.get(target);
+      return id && id !== caller ? [id] : [];
+    }));
+    if (resolved.size !== 1) continue;
+    const [child] = resolved;
+    const callers = reportedDispatches.get(child) ?? new Map<string, ObservationSpan | null>();
+    callers.set(caller, callers.has(caller) ? null : span);
+    reportedDispatches.set(child, callers);
+  }
+  const parents = new Map<string, { subject: string; dispatch?: ObservationSpan }>();
+  for (const subject of subjects.values()) {
+    if (subject === leader) continue;
+    const reports = declarations.get(subject.id)!;
+    const explicit = new Set(reports.flatMap(row => {
+      const id = text(row.attributes, subjectParent);
+      return id && id !== subject.id && subjects.has(id) ? [id] : [];
+    }));
+    const rawParent = subject.source?.parentSpanId ? byId.get(subject.source.parentSpanId) : undefined;
+    const rawOwner = owner(rawParent);
+    const dispatch = rawParent && rawOwner && rawOwner !== subject.id && isDispatch(rawParent) ? rawParent : undefined;
+    const actor = (explicit.size === 1 ? [...explicit][0] : undefined) ??
+      (rawOwner !== subject.id && (dispatch || subject.role === 'subagent') ? rawOwner : undefined) ?? leaderId;
+    parents.set(subject.id, { subject: actor,
+      dispatch: (actor === rawOwner ? dispatch : undefined) ?? reportedDispatches.get(subject.id)?.get(actor) ?? undefined });
+  }
+  const changes = new Map<string, SpanChange>();
+  const delegations = new Set<ObservationSpan>();
+  const existingAnchors = new Set([...subjects.values()].flatMap(subject => subject.source ? [subject.source.spanId] : []));
+  for (const subject of subjects.values()) {
+    let parent = parents.get(subject.id);
+    const seen = new Set([subject.id]);
+    for (let cursor = parent; cursor; cursor = parents.get(cursor.subject)) {
+      if (seen.has(cursor.subject)) { parent = { subject: leaderId }; break; }
+      seen.add(cursor.subject);
+    }
+    const parentSpanId = parent?.dispatch?.spanId ?? (parent && subjects.get(parent.subject)?.span.spanId);
+    const attributes = subject.span.attributes;
+    changes.set(subject.span.spanId, { parentSpanId, attributes: { kind: 'agent',
+      [operation]: agentOperations.has(text(attributes, operation) ?? '') ? attributes[operation] : 'invoke_agent' } });
+    if (parent?.dispatch) delegations.add(parent.dispatch);
+  }
+
+  for (const span of input) {
+    if (existingAnchors.has(span.spanId)) continue;
+    const actor = owner(span);
+    const parent = span.parentSpanId ? byId.get(span.parentSpanId) : undefined;
+    const ancestor = actor && subjects.get(actor);
+    const parentSpanId = ancestor && owner(parent) !== actor ? ancestor.span.spanId : span.parentSpanId;
+    if (ancestor && span.attributes[toolName] === 'skill_tool') {
+      changes.set(span.spanId, { parentSpanId, attributes: { kind: 'skill' } });
+    } else if (parentSpanId !== span.parentSpanId) changes.set(span.spanId, { parentSpanId });
+  }
+  for (const dispatch of delegations) {
+    changes.set(dispatch.spanId, { parentSpanId: changes.get(dispatch.spanId)?.parentSpanId ?? dispatch.parentSpanId, attributes: { kind: 'task' } });
+  }
+
+  function apply(span: ObservationSpan): ObservationSpan {
+    const change = changes.get(span.spanId);
+    return change ? { ...span, parentSpanId: change.parentSpanId,
+      attributes: change.attributes ? { ...span.attributes, ...change.attributes } : span.attributes } : span;
+  }
+  const synthetic = [...subjects.values()].filter(subject => !subject.source).map(subject => apply(subject.span));
+  return { rootSpanId: leader.span.spanId, synthetic, apply };
+}

@@ -67,10 +67,19 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
       assert.equal(operation, 'observation.project-spans');
       projected.set(input.receiptId, input.spans);
     },
-    async query(operation: string, who: typeof context, input: { receiptIds: readonly string[]; traceIds: readonly string[] }) {
+    async query(operation: string, who: typeof context, input: {
+      receiptIds: readonly string[]; traceIds?: readonly string[]; traceId?: string; limit: number; focus?: string;
+    }) {
       assert.deepEqual(who, context);
+      const visible = input.receiptIds.flatMap(id => projected.get(id) ?? []);
+      if (operation === 'observation.span-page') {
+        const trace = visible.filter(span => span.traceId === input.traceId);
+        const anchors = trace.filter(span => span.spanId === input.focus);
+        return { spans: trace.slice(0, input.limit + 1), anchors, count: trace.length,
+          jiuwenStructure: { spans: trace, dispatchTargets: new Map() } };
+      }
       assert.equal(operation, 'observation.read-spans');
-      return input.receiptIds.flatMap(id => projected.get(id) ?? []).filter(span => input.traceIds.includes(span.traceId));
+      return visible.filter(span => input.traceIds?.includes(span.traceId));
     },
   } as Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>;
   const logger = { log() {} };
@@ -79,6 +88,9 @@ export function createCollectorReplay(options?: Parameters<typeof createTelemetr
 
   return {
     context,
+    readSpanPage(traceId: string, limit: number, focus?: string) {
+      return observation.getTraceSpanPage(context, traceId, { limit, focus });
+    },
     async ingest(signal: 'traces' | 'logs', packet: unknown, wire = jsonWire) {
       const content = packet instanceof Uint8Array ? packet : Buffer.from(JSON.stringify(packet));
       return telemetry.ingestOtlp(context, { signal, content, wire });

@@ -131,6 +131,8 @@ Select **Dify** on the install page. If your containers require another Trace en
 
 When an Agent Insight collector sends OTLP with `agent.insight.framework`, observation normalizes its framework, session, model, token, tool, input, and output fields. Point the collector at the project OTLP URL and use the project Bearer credential. Original attributes remain available on each span.
 
+JiuwenSwarm team Trace details group model and tool calls by execution subject. Experts that share a session ID remain in separate branches, and same-name child Agents appear under their own expert. A link to a call opens its branch in the Trace.
+
 The install page lists the reporting URLs for the selected frameworks. Paths in this table use the prefix `/v1/projects/{projectId}/observation/`.
 
 | Frameworks | Trace source and path |

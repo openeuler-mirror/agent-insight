@@ -174,7 +174,7 @@ export function buildNativeCollaboration(trace: ObservationTraceDetail, offset: 
     if (!from || from === span.spanId || toolEdges.get(from)?.has(span.spanId)) continue;
     const parent = spans.get(span.parentSpanId ?? '');
     const toolName = text(parent?.attributes['gen_ai.tool.name'], parent?.attributes['tool.name']);
-    const delegation = parent && toolName && nativeTools.has(toolName.toLowerCase());
+    const delegation = parent && toolName && (parent.attributes.kind === 'task' || nativeTools.has(toolName.toLowerCase()));
     events.push({ eventId: span.spanId + ':agent', fromSessionId: from, toSessionId: span.spanId,
       description: delegation ? toolName : span.name, sources: ['trace'],
       fromAnchor: { status: 'confirmed', spanId: delegation ? parent.spanId : span.spanId } });

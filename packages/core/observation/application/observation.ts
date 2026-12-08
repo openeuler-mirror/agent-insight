@@ -10,11 +10,12 @@ import type { NormalizedTraceIntake, ObservationService, ObservationSpan, Observ
 import { buildNativeCollaboration, type RelatedLogTrace } from './native-collaboration';
 import { deepSeekHarnessSession, frameworkLogTraceId, structureClaudeSubagents } from '../adapters/framework-otlp-logs';
 import { frameworkCompletion } from './stored-framework-intake';
-import type { BatchRow, ObservationOperations } from './storage-operations';
+import type { BatchRow, JiuwenStructure, ObservationOperations } from './storage-operations';
 import { serializeTraceBundle } from './trace-bundle';
 import { withoutDeletedSpans } from './deletion';
 import { parseNormalizedSpans, parseOtlp, parseTraceImport, serializeOtlpSpans } from './trace-input';
 import { decodeOtlpWire } from '../adapters/otlp-wire';
+import { projectJiuwenTeam } from '../adapters/jiuwen-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision, type SummaryBasis } from './trace-revision';
 
@@ -78,6 +79,24 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
   const status = frameworkCompletion(spans, root) ? 'success' : partialOpenCode ? 'running' : traceRunStatus(visible);
   return { id: traceId, traceId, timestamp, startedAt: timestamp, revision, spanCount: spans.length,
     name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId };
+}
+
+function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string | undefined, jiuwenStructure?: JiuwenStructure) {
+  const team = projectJiuwenTeam(jiuwenStructure?.spans ?? rows, rootSpanId, jiuwenStructure?.dispatchTargets);
+  if (!team) return { rootSpanId, spans: structureClaudeSubagents(rows, rootSpanId), added: 0 };
+  const visible = new Map(rows.map(span => [span.spanId, team.apply(span)]));
+  const context = new Map([...team.synthetic, ...(jiuwenStructure?.spans ?? []).map(span => team.apply(span))].map(span => [span.spanId, span]));
+  const include = (id: string | undefined) => {
+    while (id && !visible.has(id)) {
+      const span = context.get(id);
+      if (!span) break;
+      visible.set(id, span);
+      id = span.parentSpanId;
+    }
+  };
+  include(team.rootSpanId);
+  for (const span of visible.values()) include(span.parentSpanId);
+  return { rootSpanId: team.rootSpanId, spans: [...visible.values()], added: team.synthetic.length };
 }
 
 function checkSnapshot(evidence: TraceEvidence, traceId: string, revision: string) {
@@ -165,8 +184,9 @@ export function createObservation(
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
     const available = withoutDeletedSpans(indexed, mask);
-    const summary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
-    const spans = structureClaudeSubagents(available, summary.rootSpanId);
+    const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
+    const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
+    const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
     const indexing = batches.some(batch => batch.state !== 'indexed' && batch.state !== 'failed');
     const owners = new Set(batches.filter(batch => batch.state === 'indexed').map(batch => batch.principal_id));
     const [owner] = owners;
@@ -203,14 +223,15 @@ export function createObservation(
     'TRACE_ANALYTICAL_UNAVAILABLE');
     const window = result.spans.slice(0, page.limit);
     const rows = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
-    const summary = { ...summarize(traceId, rows, revision), spanCount: result.count,
+    const rawSummary = { ...summarize(traceId, rows, revision),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
       ...(result.timestamp && { timestamp: result.timestamp, startedAt: result.timestamp }), ...(result.name && { name: result.name }) };
     const last = window.at(-1);
     const nextSpanCursor = result.spans.length > page.limit && last
       ? Buffer.from(JSON.stringify([traceId, revision, last.startTimeUnixNano, last.spanId])).toString('base64url')
       : undefined;
-    const spans = structureClaudeSubagents(rows, summary.rootSpanId);
+    const { spans, rootSpanId, added } = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure);
+    const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
     return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
       indexing: batches.some(batch => batch.state === 'accepted'),
       interactions: { items: spans.map(span => ({ id: span.spanId, name: span.name })) } };

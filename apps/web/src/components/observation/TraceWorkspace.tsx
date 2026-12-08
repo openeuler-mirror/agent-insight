@@ -117,8 +117,14 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
       const value = await api.spanPage(projectId, initialTraceId, { cursor }, controller.signal);
       if (!controller.signal.aborted) setDetail(previous => {
         if (!previous || value.revision !== previous.revision || previous.nextSpanCursor !== cursor) return previous;
-        const spans = [...new Map([...previous.spans, ...value.spans].map(span => [span.spanId, span])).values()];
-        return { ...previous, spans, nextSpanCursor: value.nextSpanCursor };
+        const merged = new Map(previous.spans.map(span => [span.spanId, span]));
+        for (const span of value.spans) {
+          const prior = merged.get(span.spanId);
+          merged.set(span.spanId, prior ? {
+            ...span, attributes: { ...prior.attributes, ...span.attributes },
+          } : span);
+        }
+        return { ...previous, spans: [...merged.values()], nextSpanCursor: value.nextSpanCursor };
       });
     } catch (failure) {
       if (!controller.signal.aborted) {

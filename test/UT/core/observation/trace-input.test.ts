@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
+import { buildNativeCollaboration } from '../../../../packages/core/observation/application/native-collaboration';
+import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
 import { serializeTraceBundle } from '../../../../packages/core/observation/application/trace-bundle';
 import { createCollectorReplay, replayCollectorTrace } from '../../../support/observation-collector';
 
@@ -257,6 +259,86 @@ test('a JiuwenSwarm native OTLP report keeps agent, model, and tool evidence in 
   assert.equal(tool.parentSpanId, agent.spanId);
   assert.equal(tool.attributes['gen_ai.tool.name'], 'lookup_order');
   assert.equal(tool.attributes['otel.status_code'], 'ERROR');
+});
+
+test('JiuwenSwarm team spans follow their declared subject across OTLP batches', async () => {
+  const leader = '1'.repeat(16), expertA = '2'.repeat(16), expertB = '3'.repeat(16);
+  const step = '4'.repeat(16), leaderModel = '5'.repeat(16), claim = '6'.repeat(16);
+  const dispatchA = '7'.repeat(16), dispatchB = '8'.repeat(16), browserA = '9'.repeat(16), browserB = 'a'.repeat(16);
+  const modelA = 'b'.repeat(16), browserTool = 'c'.repeat(16), toolOnly = 'd'.repeat(16), nestedDispatch = 'e'.repeat(16);
+  const event = (spanId: string, parentSpanId: string | undefined, kind: string, id?: string, role?: string,
+    extra: Record<string, string> = {}) => ({
+    ...span, spanId, parentSpanId, name: extra['gen_ai.tool.name'] ?? id ?? kind, attributes: otlpTextAttributes({
+      'openjiuwen.trajectory.record.kind': kind,
+      'openjiuwen.execution.subject.session_id': 'shared-session',
+      ...(id && { 'openjiuwen.execution.subject.id': id }),
+      ...(role && { 'openjiuwen.execution.subject.kind': role }),
+      ...extra,
+    }),
+  });
+  const exportPacket = (spans: unknown[]) => ({ resourceSpans: [{
+    resource: { attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm' }) }, scopeSpans: [{ spans }],
+  }] });
+  const replay = createCollectorReplay();
+  await replay.ingest('traces', exportPacket([
+    event(claim, leaderModel, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'claim_task' }),
+    event(modelA, undefined, 'inference', undefined, undefined, { 'gen_ai.agent.id': 'runtime-a' }),
+    event(browserTool, browserB, 'tool', undefined, undefined, { 'gen_ai.tool.name': 'browser_navigate' }),
+    event(toolOnly, leaderModel, 'tool', 'tool-only', 'team_member', { 'gen_ai.tool.name': 'read_file' }),
+  ]));
+  await replay.ingest('traces', exportPacket([
+    event(leader, undefined, 'agent', 'leader', 'team_leader'),
+    event(leaderModel, leader, 'inference', 'leader', 'team_leader'),
+    event(expertA, undefined, 'agent', 'a', 'team_member', { 'gen_ai.agent.id': 'runtime-a', 'gen_ai.agent.name': 'expert',
+      'openjiuwen.execution.subject.parent_id': 'b' }),
+    event(expertB, undefined, 'agent', 'b', 'team_member', { 'gen_ai.agent.name': 'expert' }),
+    event(step, expertB, 'step', 'b', 'team_member'),
+    event(dispatchA, expertA, 'tool', 'a', 'team_member', { 'gen_ai.tool.name': 'task_tool' }),
+    event(dispatchB, step, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'task_tool' }),
+    event(browserA, dispatchA, 'agent', 'a/browser', 'subagent', { 'gen_ai.agent.name': 'browser_agent' }),
+    event(browserB, dispatchB, 'agent', 'b/browser', 'subagent', { 'gen_ai.agent.name': 'browser_agent' }),
+    event(nestedDispatch, step, 'tool', 'b', 'team_member', { 'gen_ai.tool.name': 'spawn_teammate',
+      'gen_ai.tool.call.result': '{"data":{"subagent_id":"a"}}' }),
+  ]));
+  const [{ detail, executions }] = await replay.read();
+  const byId = new Map(detail.spans.map(item => [item.spanId, item]));
+  assert.equal(detail.rootSpanId, leader);
+  assert.equal(byId.get(claim)?.parentSpanId, expertB);
+  assert.equal(byId.get(modelA)?.parentSpanId, expertA);
+  assert.equal(byId.get(expertA)?.parentSpanId, nestedDispatch);
+  assert.equal(byId.get(expertB)?.parentSpanId, leader);
+  assert.equal(byId.get(browserA)?.parentSpanId, dispatchA);
+  assert.equal(byId.get(browserB)?.parentSpanId, dispatchB);
+  assert.equal(byId.get(browserTool)?.parentSpanId, browserB);
+  assert.deepEqual([browserA, browserB].map(id => byId.get(id)?.attributes.kind), ['agent', 'agent']);
+  assert.deepEqual([dispatchA, dispatchB].map(id => byId.get(id)?.attributes.kind), ['task', 'task']);
+  assert.deepEqual(executions.filter(item => item.agentName === 'expert').map(item => item.spanId).sort(), [expertA, expertB]);
+  const toolOnlyAgent = byId.get(byId.get(toolOnly)!.parentSpanId!);
+  assert.equal(toolOnlyAgent?.attributes.kind, 'agent');
+  assert.equal(toolOnlyAgent?.parentSpanId, leader);
+  assert.equal(detail.spans.filter(item => item.attributes.kind === 'task').length, 3);
+  const graph = buildNativeCollaboration(detail, 0, 50);
+  assert.equal(graph.nodes.filter(node => node.name === 'browser_agent').length, 2);
+  assert.ok(graph.automaticEvents.some(edge => edge.fromSessionId === expertB && edge.toSessionId === expertA &&
+    edge.fromAnchor.spanId === nestedDispatch));
+  const page = await replay.readSpanPage(detail.traceId, 1, browserTool);
+  const pageSpans = new Map(page.spans.map(item => [item.spanId, item]));
+  assert.equal(page.rootSpanId, leader);
+  assert.equal(page.spanCount, detail.spanCount);
+  assert.ok(page.nextSpanCursor);
+  assert.equal(pageSpans.get(claim)?.parentSpanId, expertB);
+  assert.equal(pageSpans.get(browserTool)?.parentSpanId, browserB);
+  assert.equal(pageSpans.get(browserB)?.parentSpanId, dispatchB);
+  assert.equal(pageSpans.get(dispatchB)?.parentSpanId, step);
+  assert.equal(pageSpans.get(expertB)?.parentSpanId, leader);
+  assert.equal(pageSpans.has(expertA), false);
+  const focused = await replay.readSpanPage(detail.traceId, 1, expertA);
+  assert.equal(focused.spans.find(item => item.spanId === expertA)?.parentSpanId, nestedDispatch);
+  const archive = createIndexedExecutionArchive({
+    async getTraceDetail() { throw new Error('Opening a team member must not load the entire Trace'); },
+    getTraceSpanPage(_context, traceId, query) { return replay.readSpanPage(traceId, query.limit, query.focus); },
+  }, { async listExecutions() { return { items: [] }; } });
+  assert.equal((await archive.reliability(replay.context, detail.traceId + ':' + expertA)).anomalyCount, 0);
 });
 
 function otlpTextAttributes(values: Record<string, string>) {
